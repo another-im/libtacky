@@ -150,8 +150,10 @@
  *
  * Apart from OTR's handles, no state and no JSON: the Tcl byte array is
  * the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto <code> <NAME>}, NAME
- * one of ARG, CRYPTO, NOTFOUND. An AEAD failure never says which check
- * failed.
+ * one of ARG, CRYPTO, NOTFOUND, INTERNAL. An AEAD failure never says which
+ * check failed. INTERNAL is no verdict on the input: tacky-crypto caught a
+ * panic of its own or was handed a NULL (a bug on this side, never the
+ * peer's forgery), from the OTR and MTProto commands.
  *
  * Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the
  * Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links
@@ -171,6 +173,7 @@
 #define TACKYCRYPTO_E_ARG      1
 #define TACKYCRYPTO_E_CRYPTO   2
 #define TACKYCRYPTO_E_NOTFOUND 3
+#define TACKYCRYPTO_E_INTERNAL 4
 
 /* The envelope's versions (the header comment): box_seal writes the
  * newest, box_open reads both. */
@@ -188,7 +191,7 @@
 static int
 fail(Tcl_Interp *interp, int code, const char *msg)
 {
-    static const char *names[] = { "OK", "ARG", "CRYPTO", "NOTFOUND" };
+    static const char *names[] = { "OK", "ARG", "CRYPTO", "NOTFOUND", "INTERNAL" };
     return atcl_error(interp, PKG, code, names[code], msg);
 }
 
@@ -702,14 +705,22 @@ EqualCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * SMP's secrets stay behind the handle. The header comment lists them.
  */
 
+/* The tables' closers take void *, as atcl_closer is called: a typed
+ * *_free called through a cast pointer is undefined (and what
+ * -fsanitize=function and CFI refuse). */
+static void otr_dsa_close(void *p)  { tacky_otr_dsa_free((tacky_otr_dsa_t *) p); }
+static void otr_dh_close(void *p)   { tacky_otr_dh_free((tacky_otr_dh_t *) p); }
+static void otr_keys_close(void *p) { tacky_otr_keys_free((tacky_otr_keys_t *) p); }
+static void otr_smp_close(void *p)  { tacky_otr_smp_free((tacky_otr_smp_t *) p); }
+
 static atcl_handles *
 otr_table(Tcl_Interp *interp, int kind)
 {
     switch (kind) {
-    case 0: return atcl_handles_get(interp, PKG "_otrdsa", "otrdsa", (atcl_closer *) tacky_otr_dsa_free);
-    case 1: return atcl_handles_get(interp, PKG "_otrdh", "otrdh", (atcl_closer *) tacky_otr_dh_free);
-    case 2: return atcl_handles_get(interp, PKG "_otrkeys", "otrkeys", (atcl_closer *) tacky_otr_keys_free);
-    default: return atcl_handles_get(interp, PKG "_otrsmp", "otrsmp", (atcl_closer *) tacky_otr_smp_free);
+    case 0: return atcl_handles_get(interp, PKG "_otrdsa", "otrdsa", otr_dsa_close);
+    case 1: return atcl_handles_get(interp, PKG "_otrdh", "otrdh", otr_dh_close);
+    case 2: return atcl_handles_get(interp, PKG "_otrkeys", "otrkeys", otr_keys_close);
+    default: return atcl_handles_get(interp, PKG "_otrsmp", "otrsmp", otr_smp_close);
     }
 }
 
@@ -725,15 +736,29 @@ otr_get(Tcl_Interp *interp, int kind, Tcl_Obj *name)
 }
 
 /* A call's status as the command's: 0 is TCL_OK, a code an error naming
- * what failed (CRYPTO: a proof, key or state the object refused). */
+ * what failed: ARG for a length or argument, INTERNAL for a panic tacky-crypto
+ * caught or a NULL it was handed (tacky-crypto's E_INTERNAL exists so a bug
+ * does not read as a forgery; this keeps it apart), CRYPTO for the rest (a
+ * proof, key or state the object refused, or no randomness, said so). */
 static int
 otr_status(Tcl_Interp *interp, int rc, const char *what)
 {
     char msg[160];
+    int code = TACKYCRYPTO_E_CRYPTO;
     if (rc == 0) return TCL_OK;
-    snprintf(msg, sizeof msg, "%s failed (tacky-crypto code %d)", what, rc);
-    return fail(interp, rc == TACKY_CRYPTO_E_ARG || rc == TACKY_CRYPTO_E_LENGTH ? TACKYCRYPTO_E_ARG
-                                                                                : TACKYCRYPTO_E_CRYPTO, msg);
+    if (rc == TACKY_CRYPTO_E_ARG || rc == TACKY_CRYPTO_E_LENGTH) {
+        code = TACKYCRYPTO_E_ARG;
+    } else if (rc == TACKY_CRYPTO_E_INTERNAL || rc == TACKY_CRYPTO_E_NULL) {
+        code = TACKYCRYPTO_E_INTERNAL;
+    }
+    if (rc == TACKY_CRYPTO_E_RANDOM) {
+        snprintf(msg, sizeof msg, "%s failed: the operating system gave no random bytes", what);
+    } else if (code == TACKYCRYPTO_E_INTERNAL) {
+        snprintf(msg, sizeof msg, "%s failed: internal error (tacky-crypto code %d)", what, rc);
+    } else {
+        snprintf(msg, sizeof msg, "%s failed (tacky-crypto code %d)", what, rc);
+    }
+    return fail(interp, code, msg);
 }
 
 /* Bytes of an exact length, or an ARG error. */
@@ -1267,10 +1292,12 @@ otr_init(Tcl_Interp *interp)
  * through. The header comment lists the commands.
  */
 
+static void ige_close(void *p) { tacky_mtproto_ige_free((tacky_mtproto_ige_t *) p); }
+
 static atcl_handles *
 ige_table(Tcl_Interp *interp)
 {
-    return atcl_handles_get(interp, PKG "_mtproto_ige", "ige", (atcl_closer *) tacky_mtproto_ige_free);
+    return atcl_handles_get(interp, PKG "_mtproto_ige", "ige", ige_close);
 }
 
 /* g's condition on p as the message says it, or NULL when g is one of 2 to
@@ -1307,6 +1334,7 @@ mtproto_group_error(Tcl_Interp *interp, const unsigned char *p, int g, int rc)
     char buf[96];
     const char *text;
     if (rc == TACKY_CRYPTO_E_RANDOM) return fail(interp, TACKYCRYPTO_E_CRYPTO, "the operating system gave no random bytes");
+    if (rc == TACKY_CRYPTO_E_INTERNAL || rc == TACKY_CRYPTO_E_NULL) return otr_status(interp, rc, "the group check");
     text = mtproto_generator_text(p, g, buf, sizeof buf);
     return fail(interp, TACKYCRYPTO_E_CRYPTO, text ? text : "p is not a safe prime");
 }
@@ -1328,13 +1356,17 @@ MtprotoDhCheckCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     int g, rc;
     (void) cd;
     if (objc != 3 && objc != 4) return atcl_wrong_args(interp, 1, objv, "p g ?peer?");
-    if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
+    /* G first: one value passed as both P and G would have its byte array
+     * freed by the integer conversion under `p` (as omemo.c's decrypt). */
     if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;
+    if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
     if ((rc = tacky_mtproto_dh_check(p, g, NULL, 0)) != 0) return mtproto_group_error(interp, p, g, rc);
     if (objc == 4) {
         if ((peer = atcl_bytes(interp, objv[3], &peerLen)) == NULL) return TCL_ERROR;
-        if (tacky_mtproto_dh_check(p, g, peer, (size_t) peerLen) != 0)
+        if ((rc = tacky_mtproto_dh_check(p, g, peer, (size_t) peerLen)) != 0) {
+            if (rc == TACKY_CRYPTO_E_INTERNAL || rc == TACKY_CRYPTO_E_NULL) return otr_status(interp, rc, "the peer check");
             return fail(interp, TACKYCRYPTO_E_CRYPTO, "peer value out of range");
+        }
     }
     Tcl_SetObjResult(interp, Tcl_NewBooleanObj(1));
     return TCL_OK;
@@ -1349,8 +1381,8 @@ MtprotoDhKeypairCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     int g, rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "p g random");
+    if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;   /* G first, as dh_check */
     if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
-    if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;
     if ((random = otr_fixed(interp, objv[3], TACKY_MTPROTO_KEY_LEN, "the server's random")) == NULL) return TCL_ERROR;
     if ((rc = tacky_mtproto_dh_keypair(p, g, random, a, ga)) != 0) return mtproto_group_error(interp, p, g, rc);
     pair[0] = atcl_new_bytes(a, sizeof a);
@@ -1366,12 +1398,14 @@ MtprotoDhAgreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     const unsigned char *p, *a, *peer;
     unsigned char key[TACKY_MTPROTO_KEY_LEN];
     Tcl_Size peerLen;
+    int rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "p a peer");
     if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
     if ((a = otr_fixed(interp, objv[2], TACKY_MTPROTO_KEY_LEN, "a")) == NULL) return TCL_ERROR;
     if ((peer = atcl_bytes(interp, objv[3], &peerLen)) == NULL) return TCL_ERROR;
-    if (tacky_mtproto_dh_agree(p, a, peer, (size_t) peerLen, key) != 0) {
+    if ((rc = tacky_mtproto_dh_agree(p, a, peer, (size_t) peerLen, key)) != 0) {
+        if (rc == TACKY_CRYPTO_E_INTERNAL || rc == TACKY_CRYPTO_E_NULL) return otr_status(interp, rc, "key agreement");
         /* g 4 has no condition on p: this asks about p alone. */
         return fail(interp, TACKYCRYPTO_E_CRYPTO, tacky_mtproto_dh_check(p, 4, NULL, 0) != 0
                                                       ? "p is not a safe prime" : "peer value out of range");
@@ -1402,8 +1436,8 @@ MtprotoSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     int x, rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "key x tl");
+    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;   /* X first, as dh_check's G */
     if ((key = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "the key")) == NULL) return TCL_ERROR;
-    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;
     if ((tl = atcl_bytes(interp, objv[3], &tlLen)) == NULL) return TCL_ERROR;
     cap = (size_t) tlLen + TACKY_MTPROTO_SEAL_OVERHEAD;
     out = scratch(cap);
@@ -1423,8 +1457,8 @@ MtprotoOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     int x, rc;
     (void) cd;
     if (objc != 5) return atcl_wrong_args(interp, 1, objv, "key x msgKey ciphertext");
+    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;   /* X first, as seal */
     if ((key = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "the key")) == NULL) return TCL_ERROR;
-    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;
     if ((mk = otr_fixed(interp, objv[3], 16, "the message key")) == NULL) return TCL_ERROR;
     if ((ct = atcl_bytes(interp, objv[4], &ctLen)) == NULL) return TCL_ERROR;
     /* The TL object is shorter than the ciphertext. */
@@ -1432,8 +1466,12 @@ MtprotoOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     rc = tacky_mtproto_open(key, x, mk, ct, (size_t) ctLen, out, (size_t) ctLen, &len);
     if (rc == 0) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
     scratch_free(out, (size_t) ctLen);
-    /* One text for every way a message fails to open. */
-    return rc == 0 ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "message key mismatch");
+    /* One text for every way a message fails to open; what is no verdict on
+     * the message (a caught panic: INTERNAL) keeps its own code. */
+    if (rc == 0 || rc == TACKY_CRYPTO_E_INVALID) {
+        return rc == 0 ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "message key mismatch");
+    }
+    return otr_status(interp, rc, "opening");
 }
 
 static int

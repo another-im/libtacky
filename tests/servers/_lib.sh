@@ -57,7 +57,10 @@ export XMPP_CONNECT_HOST=127.0.0.1
 COMPONENT_PORT_HOST="${XMPP_COMPONENT_PORT:-5347}"
 export XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST"
 export XMPP_COMPONENT_SECRET="tacky-component-secret"
-COMPONENT_DOMAIN="component.${DOMAIN}"
+# The component's domain: XMPP_COMPONENT_DOMAIN, else component.<domain>
+# (Openfire keeps that one for itself; with_openfire.sh names another).
+COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-component.${DOMAIN}}"
+export XMPP_COMPONENT_DOMAIN="$COMPONENT_DOMAIN"
 
 USERS=(
   "test:testpass"
@@ -100,6 +103,10 @@ USERS=(
   # else's rosters and archives.
   "smwina:smwinapass"
   "smwinb:smwinbpass"
+  # test_stream_caps.tcl: the victim an over-cap stanza is aimed at, and the
+  # attacker that raw-sends it; on no other suite's roster or archive.
+  "xmlcapa:xmlcapapass"
+  "xmlcapb:xmlcapbpass"
   # test_tier_keep.tcl: an account locked and unlocked on a split store,
   # and the peer that watches its presence.
   "tierkeepa:tierkeepapass"
@@ -108,6 +115,10 @@ USERS=(
   # other suite's roster or archive.
   "strangera:strangerapass"
   "strangerb:strangerbpass"
+  # test_omemo_trust_start.tcl: an account with two devices of its own and
+  # the contact whose device one of them verifies.
+  "trustpa:trustpapass"
+  "trustpb:trustpbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
@@ -116,6 +127,56 @@ USERS=(
   "smoke-legacy:smokepass"
   "smoke-v2:smokepass"
   "smoke-dual:smokepass"
+  # COV-SUITES-B's suites, each on accounts of its own so no other suite's
+  # rosters, rooms, bookmarks or passwords meet them:
+  # test_muc_moderation.tcl, test_muc_config.tcl (owner, occupant, outsider)
+  "modera:moderapass"
+  "moderb:moderbpass"
+  "moderc:modercpass"
+  "cfga:cfgapass"
+  "cfgb:cfgbpass"
+  "cfgc:cfgcpass"
+  # test_bookmarks_autojoin.tcl: the bookmarker and the rooms' owner.
+  "bmauto:bmautopass"
+  "bmowner:bmownerpass"
+  # test_account_password.tcl: an account whose password that suite
+  # changes (and changes back).
+  "pwchange:pwchangepass"
+  # test_entity_answers.tcl: the one asked, its contact, a stranger.
+  "answera:answerapass"
+  "answerb:answerbpass"
+  "answerc:answercpass"
+  # test_two_devices.tcl: the two-device account and its contact.
+  "twodev:twodevpass"
+  "twopeer:twopeerpass"
+  # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
+  "pepa:pepapass"
+  "pepb:pepbpass"
+  "pepc:pepcpass"
+  # The messaging suites of 2026-11-07 (test_receipts, test_corrections,
+  # test_reactions, test_retraction, test_replies, test_chatstates,
+  # test_carbons, test_delay): a set each, on no other suite's roster or
+  # archive. rcptc and the state pair statea/stateb stay strangers to
+  # their peers; statec/stated are made contacts.
+  "rcpta:rcptapass"
+  "rcptb:rcptbpass"
+  "rcptc:rcptcpass"
+  "corra:corrapass"
+  "corrb:corrbpass"
+  "reacta:reactapass"
+  "reactb:reactbpass"
+  "retra:retrapass"
+  "retrb:retrbpass"
+  "replya:replyapass"
+  "replyb:replybpass"
+  "statea:stateapass"
+  "stateb:statebpass"
+  "statec:statecpass"
+  "stated:statedpass"
+  "carba:carbapass"
+  "carbb:carbbpass"
+  "delaya:delayapass"
+  "delayb:delaybpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
@@ -204,13 +265,32 @@ lib_generate_certs() {
   export SPOOF_SSL_CERT="${certs}/ca.crt"
 }
 
-# Pull the Docker image.
+# Pull the Docker image, with three ways of not depending on the registry
+# (Docker Hub's anonymous pull limit, met by several lanes' rigs at once on
+# 2026-11-07, fails every rig at its pull otherwise):
+#   - XMPP_PULL=0 takes an image already here as it is, tag or digest;
+#   - an image pinned by digest cannot change, so a local copy of it is it
+#     and is never pulled again;
+#   - a tag whose pull fails (a rate limit, no network) runs on the local
+#     copy, said so, when there is one.
+lib_image_here() {
+  "$CTR" image exists "$1" 2>/dev/null || "$CTR" image inspect "$1" >/dev/null 2>&1
+}
 lib_pull_image() {
   local image="$1"
   # A local build has nowhere to be pulled from.
   case $image in localhost/*) return 0 ;; esac
+  if [ "${XMPP_PULL:-1}" = 0 ] && lib_image_here "$image"; then
+    return 0
+  fi
+  case $image in
+    *@sha256:*) lib_image_here "$image" && return 0 ;;
+  esac
   echo ">>> Pulling image: ${image}"
-  "$CTR" pull --quiet "$image"
+  if ! "$CTR" pull --quiet "$image"; then
+    lib_image_here "$image" || return 1
+    echo ">>> WARNING: could not pull ${image}; running the local copy" >&2
+  fi
 }
 
 # Wait for the server to become ready.

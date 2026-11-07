@@ -81,6 +81,33 @@ test matrix-our-other-device-reads-the-carbon-with-the-shared-key \
             [dict get $row unreadable] [dict get $row from_jid]
     } -result {{from the balcony} matrix 1 {} juliet@capulet.lit}
 
+# Until 1.2.0 the parser read `mx.example?x@evil.example` as the bare
+# gateway domain mx.example with a ?query, so a <sent/> from a user named
+# so was the gateway's word on a send of ours (the review of 2026-11-07, H1).
+test matrix-a-sent-receipt-from-a-lookalike-of-the-gateway-is-ignored \
+    {a <sent/> from a user whose localpart holds a ? (mx.example?x at evil.example) is not the gateway's: it confirms nothing, and the gateway's own <sent/> for the same id still confirms the row} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "first"
+        ::mxg::pump
+        set before [llength [::mxg::events message <Confirmed>]]
+        c message send -chat $::mxg::BOBJID -body "second"
+        update
+        set id ""
+        foreach s [c conn get_written] {
+            if {[dict get $s tag] eq "message" && [xsearch $s event -ns $::mxg::NS -get node] ne ""} {
+                set id [xsearch $s -get @id]
+            }
+        }
+        c conn feed [j message -from mx.example?x@evil.example -to [::mxg::full c] {
+            j sent -ns $::mxg::NS -id $id -event {$forged} -room !forged:evil.example
+        }]
+        update
+        set forged [expr {[llength [::mxg::events message <Confirmed>]] - $before}]
+        ::mxg::pump
+        list [expr {$id ne ""}] $forged [expr {[llength [::mxg::events message <Confirmed>]] - $before}]
+    } -result {1 0 1}
+
 test matrix-a-message-from-the-peer-is-decrypted-on-both-devices \
     {bob shares his session to both of our devices and writes: each stores the text, encryption matrix, sender_fp his device's Ed25519 key, origin_id the event id} \
     {*}$::mxg::common -body {
@@ -482,6 +509,19 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
             [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
             [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
     } -result {0 0 service-unavailable 0 {}}
+
+test matrix-unset-is-off \
+    {matrix_e2e_enabled unset (off by default since 1.2.0, the gateway ships in 1.3): nothing is advertised or registered, a gateway iq is answered service-unavailable} \
+    {*}$::mxg::common -body {
+        [c cget -owner] setting set -key matrix_e2e_enabled -value ""
+        c matrix OnSetting matrix_e2e_enabled ""
+        ::mxg::up c
+        set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
+        ::mxg::pump
+        list [c matrix Enabled] [expr {$::mxg::NS in [set [lindex [c.caps info vars features] 0]]}] \
+            [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
+            [c matrix Routes $::mxg::BOBJID]
+    } -result {0 0 0 service-unavailable 0}
 
 # ---- the chat list, a backup, the wire ---------------------------------------------------
 

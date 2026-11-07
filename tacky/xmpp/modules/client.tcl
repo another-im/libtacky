@@ -237,7 +237,11 @@ snit::type tacky_client {
     # includes them, so no <a/> goes out again on this stream -- the next
     # one would ack them too, and the server would drop them (the audit of
     # 2026-10-23). The stream's resume offers the count made durable before
-    # it, and the server sends them again. Cleared on the next ready stream.
+    # it, and the server sends them again. Cleared on the next ready stream
+    # of a new connection; a stream kept across a tier switch (HandOver)
+    # carries it to the next client, since nothing rewinds the session's
+    # count on a kept stream and the next client's first Durable would ack
+    # the rolled-back stanzas (the review of 2026-11-07, A-H2).
     variable AckHeld 0
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
@@ -382,6 +386,12 @@ snit::type tacky_client {
     variable Handed 0
     # 1 when the adopted stream bound afresh between the two clients.
     variable AdoptFresh 0
+    # The iq id count the stream's previous client reached, for this
+    # client's iq module (the constructor seeds it after Adopt): the two
+    # clients' requests share one stream, so they share one id space, or an
+    # answer to the old client's request still on its way would be taken
+    # by a request of this one made under the same id.
+    variable AdoptIqCounter ""
 
     # The constructor's half of an adoption: HANDOVER is what HandOver
     # returned; the conn's callbacks are pointed here.
@@ -392,6 +402,8 @@ snit::type tacky_client {
         set LedgerSubs [dict get $handover subs]
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
+        set AdoptIqCounter [dict getdef $handover iqcounter ""]
+        set AckHeld [expr {[dict getdef $handover ackheld 0] ? 1 : 0}]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -413,7 +425,16 @@ snit::type tacky_client {
     # neither closes nor destroys it) and it writes nothing. A full client
     # leaves its rooms first, as the closed stream left them until now: the
     # call tier keeps no rooms, and the account's next full client joins
-    # its autojoin rooms again through its bookmarks.
+    # its autojoin rooms again through its bookmarks. The iq id count goes
+    # with the stream (iqcounter): the next client's requests are numbered
+    # above this one's, so an answer to a request of ours still on its way
+    # (a catch-up page, a roster get) finds no request of the next client
+    # under its id and is dropped, not handed to that client's handler. So
+    # does the ack hold (ackheld): a burst whose commit failed here left
+    # the session's handled count above what is on disk, and only a new
+    # connection rewinds it, so the next client acks nothing on this
+    # stream either and the server sends the rolled-back stanzas again on
+    # the stream after it.
     method HandOver {} {
         if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
         if {[$conn state] eq "disconnected"} { return "" }
@@ -433,11 +454,17 @@ snit::type tacky_client {
             -onstanza [list ::tacky_client::HoldStanza $c] \
             -onready [list ::tacky_client::HoldReady $c]
         set Handed 1
+        # Every request of ours still out is answered now, while the
+        # stream is still ours to take them off (WithdrawRequest): one
+        # waiting offline would otherwise go out under the next client,
+        # which has no handler for its answer, and one unacknowledged be
+        # replayed for nothing. A handler that asks again is refused.
+        $iq configure -refuse "account handed over"
+        catch {$iq failAll "account handed over"}
         set conn ""
         set options(-enabled) 0
-        $iq configure -refuse "account handed over"
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
-            wirepresence $WirePresence]
+            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
     }
 
     proc HoldStanza {c stanza} {
@@ -479,11 +506,12 @@ snit::type tacky_client {
         }
     }
 
-    # The modules' first ready on an adopted stream (see above).
+    # The modules' first ready on an adopted stream (see above). AckHeld is
+    # the stream's, not this client's: it stays as the handover said until
+    # a new connection's ready (OnReady), whose Connected rewound the count.
     method AdoptedReady {} {
         set ModulesFresh 0
         set options(-jid) [$self BoundJid]
-        set AckHeld 0
         catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
         $bus publish <Ready>
@@ -709,7 +737,9 @@ snit::type tacky_client {
 
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
-            -own-jid-command [mymethod cget -jid]
+            -own-jid-command [mymethod cget -jid] \
+            -withdraw-command [mymethod WithdrawRequest]
+        if {$AdoptIqCounter ne ""} { $iq seed $AdoptIqCounter }
         $self SetEnabled -enabled $options(-enabled)
 
         # Create internal pub/sub bus
@@ -717,6 +747,8 @@ snit::type tacky_client {
         install bus using tacky_client_bus $self.bus -onerror [list apply {{event msg opts} {
             jlog error "a subscriber of $event failed: $msg\n[dict get $opts -errorinfo]"
         }}]
+        # The server's acks, for the removal's footer rule (unregister).
+        $bus subscribe $self sm:<Ack> [mymethod OnSmAck]
 
         # Create modules
         $self InitModules
@@ -952,6 +984,17 @@ snit::type tacky_client {
     # Whether a burst's commit failed on this stream (AckHeld).
     method ackHeld {} { return $AckHeld }
 
+    # A request the iq module gave up on (its timeout answered the caller,
+    # failAll): off the stream's queues, so one made while the link was
+    # down is not written when it returns, nor replayed on the next session
+    # (iq.tcl -withdraw-command, conn withdraw). Nothing without a conn.
+    method WithdrawRequest {id to} {
+        if {$conn eq ""} return
+        if {[catch {$conn withdraw $id $to} err]} {
+            jlog debug "a request given up on was not withdrawn: $err" -obj $self
+        }
+    }
+
     # A message with a body or a payload of an encryption (OMEMO's, JET's
     # key transport): one whose writes must precede it.
     proc CarriesContent {stanza} {
@@ -1037,7 +1080,10 @@ snit::type tacky_client {
     method OnReady {resumed} {
         if {$resumed && $ModulesFresh} {
             # An adopted stream that was on its way: its resume is the
-            # modules' first ready (TakeOver).
+            # modules' first ready (TakeOver). A new connection: the
+            # session rewound its count to what was durable, so a hold on
+            # the acks from the stream before it is over.
+            set AckHeld 0
             $self AdoptedReady
             return
         }
@@ -1271,7 +1317,19 @@ snit::type tacky_client {
     # (it has nothing left to sign in to; the row and its data are the
     # caller's to remove) and then the callers hear success. A second call
     # while one is out waits for the same answer.
+    #
+    # The footer alone (RFC 6120's </stream:stream>, RFC 7395's <close/>)
+    # counts only once the server has acknowledged the <remove/> (the
+    # XEP-0198 <a/>, or the ping that stands in for it on a stream without
+    # stream management: UnregisterId, UnregisterAcked): a server or proxy
+    # closing politely for its own reasons in the round trip is otherwise
+    # read as the removal, and the host wipes the local data of an account
+    # the server still has (the review of 2026-11-07, A-M3). A footer the
+    # ack has not preceded is no answer: the request waits, and the next
+    # dial's SASL not-authorized (the account gone) answers it.
     variable Unregistering {}
+    variable UnregisterId ""
+    variable UnregisterAcked 0
     variable Removed 0
 
     method unregister {args} {
@@ -1280,9 +1338,22 @@ snit::type tacky_client {
         set first [expr {![llength $Unregistering]}]
         lappend Unregistering [list $opts(-command) $opts(-onerror)]
         if {!$first} return
-        $iq request -type set \
+        set UnregisterAcked 0
+        set UnregisterId [$iq request -type set \
             -payload [j query -ns jabber:iq:register { j remove }] \
-            -command [mymethod OnUnregistered]
+            -command [mymethod OnUnregistered]]
+    }
+
+    # The server acknowledged stanzas (sm <Ack>): the <remove/> among them
+    # makes the footer that may follow the removal's answer (ServerEnded).
+    method OnSmAck {args} {
+        if {$UnregisterId eq "" || $UnregisterAcked} return
+        foreach st [dict getdef $args -stanzas {}] {
+            if {[dict get $st tag] eq "iq" && [dict getdef $st attrs id ""] eq $UnregisterId} {
+                set UnregisterAcked 1
+                return
+            }
+        }
     }
 
     method OnUnregistered {stanza} {
@@ -1297,6 +1368,7 @@ snit::type tacky_client {
             }
             set callers $Unregistering
             set Unregistering {}
+            set UnregisterId ""
             foreach c $callers {
                 set onerror [lindex $c 1]
                 if {$onerror ne ""} { {*}$onerror $errText }
@@ -1312,6 +1384,7 @@ snit::type tacky_client {
     method Unregistered {} {
         set callers $Unregistering
         set Unregistering {}
+        set UnregisterId ""
         set Removed 1
         set acc [jid bare $options(-jid)]
         jlog inform "the server removed the account (XEP-0077); disabling it" -obj $self
@@ -1327,15 +1400,19 @@ snit::type tacky_client {
 
     # Whether a connection's end, by its reason (stream.tcl's words), is
     # how a server ends the stream of an account it has just removed: the
-    # footer alone, <conflict/> (ejabberd, "User removed") or
-    # <not-authorized/> (Prosody, "Account deleted"). While a removal is out
-    # that is its answer. Any other stream error (a restart's
-    # system-shutdown, a timeout, a reset, see-other-host) says nothing of
-    # the account, and taking it for one would disable and wipe an account
-    # the server still has: the request waits, as it does over a link that
-    # dropped.
+    # footer alone once the server has acknowledged the <remove/>
+    # (UnregisterAcked; a footer before that is a proxy's or a restart's,
+    # the server had nothing of ours yet), <conflict/> (ejabberd, "User
+    # removed") or <not-authorized/> (Prosody, "Account deleted"), and the
+    # SASL not-authorized of the dial after a footer, when the account is
+    # gone. While a removal is out that is its answer. Any other stream
+    # error (a restart's system-shutdown, a timeout, a reset,
+    # see-other-host) says nothing of the account, and taking it for one
+    # would disable and wipe an account the server still has: the request
+    # waits, as it does over a link that dropped.
     method ServerEnded {msg} {
-        if {$msg eq "stream closed by the server"} { return 1 }
+        if {$msg eq "stream closed by the server"} { return $UnregisterAcked }
+        if {$msg eq "authentication failed: not-authorized"} { return 1 }
         if {![regexp {^stream error: ([^:[:space:]]+)} $msg -> condition]} { return 0 }
         expr {$condition in {conflict not-authorized}}
     }
@@ -1390,6 +1467,13 @@ snit::type tacky_client {
         }
         if {$from ne "" && ![jid valid $from]} { return "" }
         if {$to ne "" && ![jid valid $to]} { return "" }
+        # A ?query is Tacky's own addressing (room@muc?join), never a wire
+        # address: no server routes one, and nothing of ours sends one. A
+        # stanza carrying one is as unroutable as one that does not parse
+        # (the review of 2026-11-07, H1: until the parser allowed `?` in a
+        # localpart, `myserver.org?x@evil.com` read as our bare domain with
+        # a query, and a remote user named so passed as our server).
+        if {($from ne "" && [jid query $from] ne "") || [jid query $to] ne ""} { return "" }
         return $stanza
     }
 

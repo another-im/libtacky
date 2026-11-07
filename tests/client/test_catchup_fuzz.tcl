@@ -50,4 +50,23 @@ test catchup-fuzz-moderated-anchor-loses-nothing {with the newest rows moderated
         [::catchupFuzz::losses {8 12 24 32} {-moderate 1 -skew -3600000000}]
 } -result {}
 
+# A walk from a stamp of ours -- a send the link lost, pending at the next
+# connect; a wake after a sleep the link died in -- under a server clock
+# behind ours: bounded by `start` on our clock it skipped what the server
+# stamped below the bound, and its complete settle swept the holes
+# (RVL-TCL M1). These seeds lost messages so before the walk continued
+# after a stored row (message.tcl CatchupFromStart) or bounded on the
+# server's clock (ServerBound); the default events never reached that
+# walk at all (fromStart counts it).
+test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and room trims and the server an hour behind, the seeds that lost messages to a start bound on our clock lose none, and their walks did start from a stamp} -body {
+    set lost {}
+    set walks 0
+    foreach seed {2 4 5 9 11 15 16 28} {
+        set r [sim::seed $seed 80 {-wake 1 -skew -3600000000}]
+        if {[llength [dict get $r lost]]} { lappend lost $seed [lrange [dict get $r lost] 0 5] }
+        incr walks [dict get $r fromStart]
+    }
+    list $lost [expr {$walks > 0}]
+} -result {{} 1}
+
 cleanupTests

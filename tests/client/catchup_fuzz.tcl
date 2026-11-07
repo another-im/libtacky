@@ -11,13 +11,20 @@
 # for a longer sweep (one line per losing seed, then a total):
 #
 #   tclsh9.0 tests/client/catchup_fuzz.tcl ?-from 1 -to 200? ?-events 80?
-#       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-seed N -v 1?
+#       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-wake 0|1?
+#       ?-seed N -v 1?
 #
 # -skew fixes the server's clock offset in microseconds, -sec whole-second
 # stamps, -pages MaxCatchupPages, -moderate 1 adds the moderated anchor
 # (sim::moderate, sim::dropNewest; off, every seed replays as it did before
-# they were added); -seed N -v 1 replays one seed with its
-# event log. Environment, for digging into one seed: FUZZ_TRACE=<chat>
+# they were added), -wake 1 the walks that start from a stamp of ours
+# (sim::sleepWake: a process that slept, its link dead under it;
+# sim::sendLost: a send of ours the stream took and the server never
+# got, pending at the next connect) and the room archive's trims
+# (sim::trimRoom) -- without them no walk ever started from a stamp, and
+# a server clock behind ours could not cost a row there (RVL-TCL M1,
+# L-RVL2); -seed N -v 1 replays one seed with its event log. The run's
+# result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
 # FUZZ_EXTRA=<file> is sourced before the run, FUZZ_LOG prints jlog.
@@ -130,6 +137,8 @@ proc sim::reset {seed} {
     if {[dict exists $force -sec]} { set secondStamps [dict get $force -sec] }
     if {[dict exists $force -pages]} { set maxPages [dict get $force -pages] }
     variable moderating [dict getdef $force -moderate 0]
+    variable waking [dict getdef $force -wake 0]
+    variable fromStart 0
     set ::tacky_message::MaxCatchupPages $maxPages
     say "seed $seed skew $skew secStamps $secondStamps cap $pageCap neverComplete $neverComplete sidLive $stanzaIdLive late $lateAnswers auto $autoAnswer maxPages $maxPages"
 }
@@ -269,6 +278,58 @@ proc sim::dropNewest {} {
     }
 }
 
+# The phone sleeps: what came in before the link died under it sits in the
+# kernel's buffer and is read at the wake, stamped then; what came after
+# reached only the archive (and the offline store, with no other device of
+# ours online). The drop is noticed at the wake, the link last heard when
+# the sleep began, so the next walk starts from before it (SuspectFromUs).
+proc sim::sleepWake {} {
+    variable online; variable now; variable joined; variable pending
+    variable lateAnswers
+    if {!$online} return
+    set heardMs [expr {$now / 1000}]
+    set buffered {}
+    foreach _ [lrepeat [between 0 3] x] {
+        lappend buffered [archiveMsg [pick $::CONTACTS]/phone $::ACC [body slept]]
+    }
+    say "sleep: [llength $buffered] buffered"
+    # The link dies; what follows is the archive's alone.
+    set online 0
+    foreach _ [lrepeat [between 1 4] x] {
+        if {[chance 0.7]} { contactSays } else { otherDeviceSends }
+    }
+    incr now [pick {600000000 3600000000 7200000000}]
+    say "wake"
+    # The buffer, read at the wake: no delay, our clock's stamp.
+    foreach m $buffered {
+        feed [msgNode $m [list [stanzaId [dict get $m id] $::ACC]]]
+    }
+    set joined 0
+    if {!$lateAnswers} { set pending {} }
+    $::_client conn set_heard $heardMs 1
+    $::_client conn fire_disconnect slept
+    $::_client conn set_heard [expr {$now / 1000}] 0
+}
+
+# A send of ours the stream took and the link lost: the server archives
+# it (or not), nothing acks it, and the stream drops at once; it is
+# pending at the next connect, and the walk starts from before it.
+proc sim::sendLost {} {
+    variable online; variable sends; variable joined; variable pending
+    variable lateAnswers
+    if {!$online} return
+    set c [pick $::CONTACTS]
+    set b [body lost]
+    lappend sends [list $c $b]
+    say "we send $c $b, the link drops"
+    if {[catch {tacky message send -acc $::ACC -chat $c -body $b} err]} { fail "send: $err" }
+    if {[chance 0.7]} { collect } else { variable cursor; set cursor [llength [$::_client conn get_written]] }
+    set online 0
+    set joined 0
+    if {!$lateAnswers} { set pending {} }
+    $::_client conn fire_disconnect lost
+}
+
 # --- our own sends ------------------------------------------------------
 
 proc sim::weSend {} {
@@ -321,6 +382,15 @@ proc sim::joinRoom {} {
         feed [roomMsgNode $m [list [delay $::ROOM [dict get $m ts]] \
             [stanzaId [dict get $m id] $::ROOM]]]
     }
+}
+
+# The room archive's oldest few go.
+proc sim::trimRoom {} {
+    variable roomArchive
+    if {[llength $roomArchive] < 10} return
+    set n [between 1 5]
+    set roomArchive [lrange $roomArchive $n end]
+    say "trim room $n"
 }
 
 proc sim::kick {} {
@@ -387,6 +457,16 @@ proc sim::collect {} {
             continue
         }
         if {[dict get $s tag] ne "iq"} continue
+        # XEP-0202: the server's clock, ours plus the skew.
+        if {[xsearch $s time -ns urn:xmpp:time] ne "" && $online} {
+            variable now; variable skew
+            set utc [FormatTimestampISO [expr {$now + $skew}]]
+            regsub {\.\d+Z$} $utc Z utc
+            catch {$::_client iq feed [j iq -type result -id [dict get $s attrs id] -from $::DOMAIN {
+                j time -ns urn:xmpp:time { j tzo -body Z; j utc -body $utc }
+            }]}
+            continue
+        }
         if {[xsearch $s query -ns urn:xmpp:mam:2] eq ""} continue
         if {!$online} { say "query written offline dropped"; continue }
         lappend pending [list $s $stream]
@@ -689,10 +769,18 @@ set ::sim::moderateEvents {
      3 moderate
      2 dropNewest
 }
+# Under -wake 1.
+set ::sim::wakeEvents {
+     4 sleepWake
+     3 sendLost
+     1 trimRoom
+}
 
 proc sim::nextEvent {} {
     variable events; variable moderateEvents; variable moderating
+    variable wakeEvents; variable waking
     set all [expr {$moderating ? [concat $events $moderateEvents] : $events}]
+    if {$waking} { set all [concat $all $wakeEvents] }
     set total 0
     foreach {w e} $all { incr total $w }
     set r [expr {[rnd] % $total}]
@@ -711,6 +799,10 @@ proc sim::run {seed nEvents} {
     variable autoAnswer; variable flushLater
     reset $seed
     traceProcs
+    # The walks from a stamp of ours (message.tcl CatchupFromStart), the
+    # account's: counted, so a sweep shows it reached them.
+    trace add execution ::tacky_message::Snit_methodCatchupFromStart enter \
+        [list apply {{args} { incr ::sim::fromStart }}]
     foreach c $::CONTACTS {
         catch {tacky omemo setEnabled -acc $::ACC -jid $c -value 0}
     }
@@ -755,8 +847,10 @@ proc sim::seed {seed nEvents {force {}}} {
         uplevel #0 [dict get $tenv -cleanup]
     } finally {
         sim::useClock 0
+        catch {trace remove execution ::tacky_message::Snit_methodCatchupFromStart enter \
+            [list apply {{args} { incr ::sim::fromStart }}]}
     }
-    dict create lost [concat $lost $::sim::errors] inversions $inv
+    dict create lost [concat $lost $::sim::errors] inversions $inv fromStart $::sim::fromStart
 }
 
 interp bgerror {} [list apply {{msg opts} {
@@ -767,16 +861,18 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages -moderate]
+set force [dict filter $opts key -skew -sec -pages -moderate -wake]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0
+set fromStartTotal 0
 set invTotal 0
 set invSeeds 0
 foreach seed $seeds {
     set res [sim::seed $seed [dict get $opts -events] $force]
     set lost [dict get $res lost]
     set inv [dict get $res inversions]
+    incr fromStartTotal [dict get $res fromStart]
     if {$inv} { incr invTotal $inv; incr invSeeds; puts "seed $seed order-inversions $inv" }
     if {[llength $lost]} {
         incr fails
@@ -784,4 +880,4 @@ foreach seed $seeds {
         if {$::sim::verbose} { puts [join $::sim::log \n] }
     } elseif {![dict get $opts -quiet]} { puts "seed $seed ok" }
 }
-puts "done: [llength $seeds] seeds, $fails with loss or errors; order: $invTotal inversions in $invSeeds seeds"
+puts "done: [llength $seeds] seeds, $fails with loss or errors; order: $invTotal inversions in $invSeeds seeds; walks from a stamp: $fromStartTotal"

@@ -806,6 +806,34 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 OMEMO}} 1 1 {{one for all}}}
 
+# Until 1.2.0 our own device on both lists took the peers' profile outright:
+# with the peer on 0.3 alone and the device's legacy bundle failed this
+# connection (a timeout, a stale listing) it was skipped as failed, and every
+# send to that contact was unreadable on it (the review of 2026-11-07, M8).
+test omemo-client-own-device-whose-legacy-bundle-failed-is-written-in-v2 {a send to a peer on the 0.3 list alone still reaches our other device on both lists when its legacy bundle could not be had: it gets the :2 element, which it reads, beside the peer's 0.3 one} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set me [c omemo device_id]
+        set J2 [omemo_peer $::test::omemoclient::JBARE 777]
+        foreach q {legacy v2} {
+            srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode $q] current \
+                [::xmpp::client::omemo::deviceListToNode $q [list $me 777]]
+            c omemo FetchDevicelist $::test::omemoclient::JBARE $q [list apply {args {}}]
+        }
+        # Its :2 bundle is there; its legacy one is not (item-not-found).
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::bundlesNode v2 777] 777 \
+            [::xmpp::client::omemo::bundleToNode [$J2 bundle v2]]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        set s [::test::omemoclient::sendRomeo "for you and my phone"]
+        ::test::omemoclient::learnJuliet $::R legacy
+        ::test::omemoclient::learnJuliet $J2 v2
+        set out [list [::test::omemoclient::shape $s] \
+            [::test::omemoclient::readsAs $::R $s legacy] [::test::omemoclient::readsAs $J2 $s v2]]
+        $J2 destroy
+        set out
+    } -result [list [list [list legacy 4242] [list v2 777]] {for you and my phone} {for you and my phone}]
+
 # A XEP-0449 sticker (stickers send) is content like the body: under :2 its
 # <sticker/> and its XEP-0447 share ride inside the envelope, and nothing of
 # either stands beside the ciphertext. Its body is the fallback a client

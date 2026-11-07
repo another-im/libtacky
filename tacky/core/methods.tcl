@@ -129,12 +129,12 @@ namespace eval ::tacky::core::wire {
             accept create invite leave reject retract services
         }
         message {
-            cancel chat_state clear_history clear_reactions edit forward goto
-            goto_reply history mark_displayed mark_own_read media media_counts
-            moderate own_read p2p_target pending_uploads pull raw_xml react
-            readers resend retract retry retry_upload revisions search
-            select_action send send_album send_contact send_file send_location
-            set_caption thread_id threads upload_slot uploaded
+            cancel chat_state clear_history clear_reactions delete edit
+            forward goto goto_reply history mark_displayed mark_own_read media
+            media_counts moderate own_read p2p_target pending_uploads pull
+            raw_xml react readers resend retract retry retry_upload revisions
+            search select_action send send_album send_contact send_file
+            send_location set_caption thread_id threads upload_slot uploaded
         }
         microblog {
             attachments comment comments create_feed feed feeds posts publish
@@ -472,6 +472,7 @@ namespace eval ::tacky::core::wire {
         message/chat_state {acc chat state}
         message/clear_history {acc}
         message/clear_reactions {acc chat}
+        message/delete {acc chat ids}
         message/edit {acc body chat}
         message/forward {acc chat to}
         message/goto {acc chat date}
@@ -856,6 +857,7 @@ namespace eval ::tacky::core::wire {
         mam/query {max int}
         mam/set_prefs {always list never list}
         message/clear_reactions {timestamp int}
+        message/delete {ids list}
         message/edit {timestamp int}
         message/forward {timestamp int}
         message/goto {date int limit int}
@@ -1159,6 +1161,7 @@ namespace eval ::tacky::core::wire {
         message/chat_state {acc jid chat jid}
         message/clear_history {acc jid chat jid}
         message/clear_reactions {acc jid chat jid}
+        message/delete {acc jid chat jid}
         message/edit {acc jid chat jid}
         message/forward {acc jid chat jid to jid}
         message/goto {acc jid chat jid}

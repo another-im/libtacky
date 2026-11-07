@@ -3,7 +3,8 @@
 # room makes juliet a member, juliet keeps the room as a bookmark without
 # being in it, romeo mentions her by a XEP-0372 reference, and the room's
 # forwarded copy reaches her as message <Mentioned>. ejabberd 26.09 has no
-# such module, so the suite is Prosody's.
+# such module, nor have Openfire 5.1.2 (`notOpenfire`) and MongooseIM
+# 6.10.0 (`notMongoose`), so the suite is Prosody's.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -26,18 +27,22 @@ namespace eval ::test::muc_mention_int {
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
+        # Signed in and caught up within the suites' budget: on a rig that has
+        # run the whole tree (one rig, as make test-tacky-prosody runs it) the
+        # first catch-up takes longer than wait_events' ten seconds
+        # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
             {message <CatchupDone> -acc romeo@example.local}
             {message <CatchupDone> -acc juliet@example.local}
-        }
+        } 30000
     }
 
     proc cleanup {} { catch {tacky destroy} }
 
     set common {
-        -constraints {withServer notEjabberd}
+        -constraints {withServer notEjabberd notOpenfire notMongoose}
         -setup { ::test::muc_mention_int::setup }
         -cleanup { ::test::muc_mention_int::cleanup }
     }

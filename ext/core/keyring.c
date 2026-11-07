@@ -728,22 +728,52 @@ lock_handles(Tcl_Interp *interp)
 static void
 lock_holder(const void *native, char *out, size_t outlen)
 {
-    FILE *f;
-    size_t n;
+    size_t n = 0;
     char buf[256];
     char *nl;
     char *label;
     long pid;
 
     snprintf(out, outlen, "another process");
+    /* Opened as the lock is: a link (or reparse point) at the name is not
+     * followed and anything but a regular file is not read, so the message
+     * cannot echo a file planted there by name. */
 #ifdef _WIN32
-    f = _wfopen((const wchar_t *) native, L"rb");
+    {
+        HANDLE h;
+        DWORD got = 0;
+        BY_HANDLE_FILE_INFORMATION info;
+        h = CreateFileW((const WCHAR *) native, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                        NULL);
+        if (h == INVALID_HANDLE_VALUE) return;
+        if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info)
+            || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+            || !ReadFile(h, buf, (DWORD) (sizeof buf - 1), &got, NULL)) {
+            CloseHandle(h);
+            return;
+        }
+        CloseHandle(h);
+        n = got;
+    }
 #else
-    f = fopen((const char *) native, "rb");
+    {
+        struct stat st;
+        ssize_t got;
+        int fd = open((const char *) native, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) return;
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            close(fd);
+            return;
+        }
+        do {
+            got = read(fd, buf, sizeof buf - 1);
+        } while (got < 0 && errno == EINTR);
+        close(fd);
+        if (got <= 0) return;
+        n = (size_t) got;
+    }
 #endif
-    if (f == NULL) return;
-    n = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
     buf[n] = '\0';
 
     nl = strchr(buf, '\n');

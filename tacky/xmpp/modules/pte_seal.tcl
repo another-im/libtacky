@@ -275,6 +275,11 @@ snit::type tacky_pte_seal {
         return [[dict get $Lists $name] nodeTs]
     }
 
+    method settling {name} {
+        if {![dict exists $Lists $name]} { return 0 }
+        return [[dict get $Lists $name] settling]
+    }
+
     # -- the envelope ----------------------------------------------------
 
     # The PTE item payload for $text in item $itemId of $node: <encrypted
@@ -832,6 +837,10 @@ snit::type tacky_pte_seal {
 #   -lazy CMD         -> 1 when the node is read at <Ready>; "" (the
 #                     default) reads it at every <Ready>, else only then or
 #                     at `want`
+#   -settled CMD      once a session's list here is in step with the node:
+#                     its read answered (and applied), or the stream resumed.
+#                     `settling` answers 1 until then while a session is up
+#                     or coming up (a -lazy list not asked for: 0)
 
 snit::type tacky_pte_list {
     option -client -readonly yes
@@ -846,6 +855,7 @@ snit::type tacky_pte_list {
     option -ahead -readonly yes -default ""
     option -published -readonly yes -default ""
     option -lazy -readonly yes -default ""
+    option -settled -readonly yes -default ""
 
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable ITEM current
@@ -893,6 +903,19 @@ snit::type tacky_pte_list {
     }
 
     method nodeTs {} { return $NodeTs }
+
+    # Whether a session is up or coming up whose read of the node is not
+    # answered yet (-settled not called for it).
+    method settling {} {
+        if {$Ready} { return 0 }
+        if {$Live} { return [expr {$Asked || $options(-lazy) eq ""}] }
+        if {$options(-lazy) ne ""} { return 0 }
+        expr {[$client conn state] in {connecting authenticating binding connected}}
+    }
+
+    method Settled {} {
+        if {$options(-settled) ne ""} { {*}$options(-settled) }
+    }
 
     # -- the session --------------------------------------------------------
 
@@ -951,7 +974,10 @@ snit::type tacky_pte_list {
     # (a -lazy list's node not asked for yet still waits for its `want`).
     method OnResumed {args} {
         set Live 1
-        if {$Asked || $options(-lazy) eq ""} { set Ready 1 }
+        if {$Asked || $options(-lazy) eq ""} {
+            set Ready 1
+            $self Settled
+        }
     }
 
     method OnDown {args} {
@@ -973,6 +999,7 @@ snit::type tacky_pte_list {
             }
         }
         if {$behind || [$self Ahead]} { $self publish }
+        $self Settled
     }
 
     method Ahead {} {

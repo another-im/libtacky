@@ -312,6 +312,20 @@ test client-ingress-refuses-unparseable-address \
                   -type chat {j body -body hi}]]
     } -result {{} {}}
 
+test client-ingress-refuses-a-query \
+    {a from or to carrying Tacky's ?query (room@muc?join) is no wire address: nothing of ours sends one and no server routes one, so the stanza is refused like one that does not parse; a ? inside a localpart is the user's and passes} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        list [c ingressAddresses [j message -from test.example.com?x -type chat {j body -body hi}]] \
+             [c ingressAddresses [j message -from peer@example.org -to room@muc.example?join \
+                  -type chat {j body -body hi}]] \
+             [c ingressAddresses [j iq -type result -id 7 -from test.example.com?x] 0] \
+             [xsearch [c ingressAddresses [j message -from test.example.com?x@evil.example/r -type chat {
+                  j body -body hi
+              }]] -get @from]
+    } -result {{} {} {} test.example.com?x@evil.example/r}
+
 test client-stanza-unaddressed-does-not-throw \
     {an absent or unparseable address costs the stanza, not the stream} \
     {*}$common \
@@ -458,13 +472,13 @@ test client-unregister-stream-conflict-is-success {the server ends the stream wi
         lappend r [expr {[$::_client.conn cget -resource] eq $before}]
     } -result {{gone {}} 0 0 1 0 1}
 
-test client-unregister-stream-error-is-success {the stream errors a removal ends with (conflict, not-authorized) or the server's footer while the removal is out answer it (XEP-0077 3.2's SHOULD), however conn reports the end} \
+test client-unregister-stream-error-is-success {the stream errors a removal ends with (conflict, not-authorized) while the removal is out answer it (XEP-0077 3.2's SHOULD), however conn reports the end, and so does the SASL not-authorized of the dial after it} \
     {*}$pw_common \
     -body {
         set out {}
         foreach {how msg} {interrupted {stream error: not-authorized: Account deleted}
-                           disconnect {stream closed by the server}
-                           autherror {stream error: conflict: User removed}} {
+                           autherror {stream error: conflict: User removed}
+                           autherror {authentication failed: not-authorized}} {
             tacky account enable -acc user@test.example.com
             set ::_client [tacky client user@test.example.com]
             unreg_bound
@@ -472,6 +486,55 @@ test client-unregister-stream-error-is-success {the stream errors a removal ends
         }
         set out
     } -result {{{gone {}} 0} {{gone {}} 0} {{gone {}} 0}}
+
+# The footer alone (the review of 2026-11-07, A-M3): the removal's answer
+# once the server has acknowledged the <remove/>, a proxy's or a restart's
+# before that.
+test client-unregister-footer-after-the-ack-is-success {the server's footer after its ack of the <remove/> (XEP-0198, or the ping that stands in for it) answers the removal: the account disabled, no redial} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        unreg_after {
+            $::_client.conn fire_acked [list [lindex [$::_client.conn get_written] end]]
+            $::_client.conn fire_disconnect "stream closed by the server"
+        }
+    } -result {{gone {}} 0 0 1 0}
+
+test client-unregister-footer-before-the-ack-waits {a footer (or a WebSocket <close/>) the server's ack of the <remove/> has not preceded is a proxy's or a restart's, no answer: the request waits, the account stays enabled; an ack of other stanzas counts for nothing} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        lrange [unreg_after {
+            $::_client.conn fire_acked [list [j message -to peer@example.com -id m1 { j body -body hi }]]
+            $::_client.conn fire_disconnect "stream closed by the server"
+        }] 0 1
+    } -result {pending 1}
+
+test client-unregister-footer-then-not-authorized-is-success {a footer without the ack, then the next dial refused with SASL not-authorized: the account is gone, the removal answered} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        lrange [unreg_after {
+            $::_client.conn fire_disconnect "stream closed by the server"
+            $::_client.conn fire_autherror "authentication failed: not-authorized"
+        }] 0 1
+    } -result {{gone {}} 0}
+
+test client-unregister-footer-of-an-earlier-removal-s-ack-does-not-count {a second removal after a refused first one watches its own <remove/>: the first one's ack does not make the footer its answer} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        set ::unreg_err ""
+        $::_client unregister -onerror {apply {{msg} {set ::unreg_err $msg}}}
+        set first [lindex [$::_client.conn get_written] end]
+        pw_reply -type error {
+            j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        lrange [unreg_after {
+            $::_client.conn fire_acked [list $first]
+            $::_client.conn fire_disconnect "stream closed by the server"
+        }] 0 1
+    } -result {pending 1}
 
 test client-unregister-other-stream-error-waits {any other stream error while the removal is out (a server's restart, a timeout, a reset, a redirect, a policy) is no answer: the request waits, the account stays enabled} \
     {*}$pw_common \
@@ -496,6 +559,40 @@ test client-unregister-link-drop-waits {a link that drops while the removal is o
         unreg_bound
         lrange [unreg_after { $::_client.conn fire_interrupted "connection reset by peer" }] 0 1
     } -result {pending 1}
+
+# A request made while the link is down that its offline deadline answers
+# is withdrawn from the stream (iq.tcl -withdraw-command, conn withdraw): the
+# server never gets what the caller was told had failed (the review of
+# 2026-11-07, A-M1).
+test client-unregister-timed-out-is-withdrawn {an unregister made with the link down, answered by its offline deadline, tells -onerror, clears the removal and is taken off the stream; the account stays} \
+    {*}$pw_common \
+    -body {
+        $::_client iq configure -offline-timeout 20
+        set ::unreg pending
+        $::_client unregister -onerror {apply {{msg} {set ::unreg [list error $msg]}}}
+        set id [xsearch [lindex [$::_client.conn get_written] end] -get @id]
+        after 80 {set ::unreg_wait 1}
+        vwait ::unreg_wait
+        # The removal is over: a new call asks the server again.
+        set before [llength [$::_client.conn get_written]]
+        $::_client unregister
+        list $::unreg [expr {[$::_client.conn get_withdrawn] eq [list [list $id ""]]}] \
+            [$::_client cget -enabled] [expr {[llength [$::_client.conn get_written]] - $before}]
+    } -result {{error {No response from the server}} 1 1 1}
+
+test client-password-timed-out-is-withdrawn {a password change made with the link down, answered by its offline deadline, tells -onerror and is taken off the stream: the old password stays} \
+    {*}$pw_common \
+    -body {
+        $::_client iq configure -offline-timeout 20
+        set before [$::_client cget -password]
+        set ::pw_err pending
+        $::_client change_password -password newpass -onerror {apply {{msg} {set ::pw_err $msg}}}
+        set id [xsearch [lindex [$::_client.conn get_written] end] -get @id]
+        after 80 {set ::pw_wait 1}
+        vwait ::pw_wait
+        list $::pw_err [expr {[$::_client.conn get_withdrawn] eq [list [list $id test.example.com]]}] \
+            [expr {[$::_client cget -password] eq $before}]
+    } -result {{No response from the server} 1 1}
 
 test client-unregister-a-second-call-shares-the-answer {a second unregister while one is out sends nothing more and hears the same answer} \
     {*}$pw_common \

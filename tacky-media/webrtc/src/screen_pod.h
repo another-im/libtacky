@@ -157,6 +157,27 @@ inline bool ParseVideoFormat(const void* pod, size_t max, uint32_t* format, uint
     return have_format && have_size;
 }
 
+// Where a whole frame of `width` x `height` 4-byte pixels lies in a mapped
+// buffer of `maxsize` bytes whose chunk says `offset`, `size` (0: not said)
+// and `stride` (0 or less: packed rows): the first row's offset and the row
+// step, or false when the frame does not fit -- a row shorter than its
+// pixels (the converter reads width*4 bytes from each row start), a side
+// past the 8192 the offer allows, or rows past the chunk or the buffer.
+inline bool FrameInBuffer(uint32_t maxsize, uint32_t offset, uint32_t size, int32_t stride,
+                          int width, int height, size_t* start, int* step) {
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || maxsize == 0) return false;
+    int64_t row = int64_t{width} * 4;
+    int64_t s = stride > 0 ? stride : row;
+    if (s < row) return false;
+    uint64_t need = static_cast<uint64_t>(s) * static_cast<uint64_t>(height);
+    if (size != 0 && size < need) return false;
+    uint64_t off = offset % maxsize;
+    if (off + need > maxsize) return false;
+    *start = static_cast<size_t>(off);
+    *step = static_cast<int>(s);
+    return true;
+}
+
 }  // namespace spa
 
 // The portal's request object for a handle token (org.freedesktop.portal.

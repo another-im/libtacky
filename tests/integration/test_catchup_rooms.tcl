@@ -11,9 +11,24 @@
 # a room's newest page (its peek), one with no `to` the account's.
 #
 # The recipient, catchupb, and the room owner, catchup9, are accounts no
-# other suite uses this way; catchup8 writes the 1:1 backlog. ejabberd
-# only: the Prosody rig's MUC keeps no archive (no mod_muc_mam), so a room
-# there has nothing to walk.
+# other suite uses this way; catchup8 writes the 1:1 backlog. On ejabberd
+# and on Prosody (its rig's rooms archive with mod_muc_mam, 50 a page, and
+# serve ejabberd's kick_session through the rig's mod_rig_api), but for
+# the moderated case on Prosody: mod_muc_moderation keeps a tombstone
+# under the moderated row's id, so the room's peek holds that id, no walk
+# is asked, and the case's subject, a walk after an id the archive
+# dropped, never arises there.
+#
+# Not on Openfire but the stale-joins case (which reads no room archive):
+# its room archive (the monitoring plugin) answers a <result id='103112'>
+# (the log's numeric messageId) for a message whose <stanza-id by='room'
+# id='b1cf2495-...'/> and the page's RSM <first>/<last> are the room's
+# UUIDs, so the archive's id names no row the room's live copy made, and
+# a page orders by the log's millisecond (ORDER BY logTime around a
+# subquery paged by messageId, PaginatedMucMessageFromOpenfireDatabaseQuery),
+# a burst's lines within one millisecond coming in no fixed order (a page
+# with "line 2" ahead of "line 1", both stamped 04:03:20.554); nor does it
+# have XEP-0425 moderation.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -86,6 +101,20 @@ namespace eval ::test::catchup_rooms {
         wait_value ::test::catchup_rooms::pinged [llength $accs] $TIMEOUT
     }
 
+    # $room has handled everything $acc said to it before: a room answers
+    # its disco#info in turn with the groupchat it is sent after, so the
+    # lines are archived, in the order said, when this returns. A ping to
+    # the server proves the client's stream was read, not that the room's
+    # own process (ejabberd runs one per room) got round to them.
+    proc roomFlush {acc room} {
+        variable TIMEOUT
+        set ::test::catchup_rooms::disco 0
+        [tacky client $acc] iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command {apply {{args} { set ::test::catchup_rooms::disco 1 }}}
+        wait_value ::test::catchup_rooms::disco 1 $TIMEOUT
+    }
+
     proc OnWire {dir xml args} {
         variable Wire
         lappend Wire [list $dir $xml]
@@ -148,9 +177,19 @@ namespace eval ::test::catchup_rooms {
                 -command {apply {args { set ::test::catchup_rooms::made 1 }}}
             wait_value ::test::catchup_rooms::made 1 $TIMEOUT
             set ::test::catchup_rooms::j 0
+            set ::test::catchup_rooms::bm 0
             set l [tacky listen muc <Joined> -acc $ME -jid $room {apply {args { set ::test::catchup_rooms::j 1 }}}]
-            $me bookmarks item -jid $room -autojoin 1 -nick me
+            # The bookmark stored as well as the room joined: the join is
+            # local and at once, the publish waits for the server's answer
+            # and, on MongooseIM, which refuses publish-options, for three
+            # more (the node's form asked, the node configured, the bare
+            # publish; pubsub.tcl). A disable in the middle of those left
+            # the last room with no bookmark, never joined again
+            # (drop-while-walking, 2026-11-07).
+            $me bookmarks item -jid $room -autojoin 1 -nick me \
+                -command {apply {args { set ::test::catchup_rooms::bm 1 }}}
             wait_value ::test::catchup_rooms::j 1 $TIMEOUT
+            wait_value ::test::catchup_rooms::bm 1 $TIMEOUT
             tacky unlisten $l
             $owner muc say -jid $room -body "anchor $Tag $r"
         }
@@ -188,6 +227,13 @@ namespace eval ::test::catchup_rooms {
                 set body "$Tag [lsearch $Rooms $room] $i"
                 $owner muc say -jid $room -body $body
                 lappend Sent($room) $body
+                # The last round one room at a time, each line archived
+                # before the next room's: the rooms' newest lines are then
+                # newest in the order of $Rooms, which the walk order is
+                # judged by. Said at once, the room processes of a loaded
+                # server may archive them in another order (ejabberd,
+                # catchup-rooms-walks-scheduled, 2026-11-05).
+                if {$i == $most - 1} { roomFlush $OWNER $room }
             }
             if {$i < $direct} {
                 set body "$Tag direct $i"
@@ -341,17 +387,28 @@ namespace eval ::test::catchup_rooms {
         }
     }
 
-    # The recipient's session ended on the server (mod_http_api
-    # kick_session from the loopback), so the next stream is a fresh one
-    # that joins every room again rather than resuming.
+    # The recipient's session ended on the server (ejabberd's mod_http_api
+    # kick_session, MongooseIM's GraphQL admin kickUserSession, from the
+    # loopback), so the next stream is a fresh one that joins every room
+    # again rather than resuming.
     proc kick {resource} {
         variable HOST
         package require http
         set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
             ? $::env(XMPP_HTTP_PORT) : 5280}]
-        set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-        set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-            -type application/json -query $body -timeout 10000]
+        if {$::env(TACKY_SERVER) eq "mongoose"} {
+            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
+            # rig serves unprotected on the loopback (with_mongooseim.sh).
+            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
+                catchupb $HOST $resource]
+            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
+            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
+                -type application/json -query $body -timeout 10000]
+        } else {
+            set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
+            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
+                -type application/json -query $body -timeout 10000]
+        }
         ::http::cleanup $tok
     }
 
@@ -504,7 +561,7 @@ namespace eval ::test::catchup_rooms {
 
     test catchup-rooms-every-room-whole \
         {five rooms with 120 lines each and a 1:1 backlog, all missed while away: every room and the 1:1 come back whole, in order, once each} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             setup 120 300
             comeBack
             verify
@@ -512,10 +569,11 @@ namespace eval ::test::catchup_rooms {
 
     # Rooms 0, 2 and 4 get more new lines than a room's newest page holds,
     # 1 and 3 fewer; the last line of all goes to room 4, so by activity the
-    # walks go 4, 2, 0.
+    # walks go 4, 2, 0 -- by the stamps the archive gave those lines, which
+    # are what the client orders by.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer lane_O2 notOpenfire} -body {
             variable Rooms
             setup {120 20 120 20 120} [expr {[pageSize] * 3}]
             comeBack
@@ -550,7 +608,14 @@ namespace eval ::test::catchup_rooms {
                 }
                 incr i
             }
-            set big [list [lindex $Rooms 4] [lindex $Rooms 2] [lindex $Rooms 0]]
+            # Newest first by the stamps the archive gave the rooms' last
+            # lines: rooms 0, 2 and 4 get theirs within a millisecond of each
+            # other, each from its own room process, and a server may stamp
+            # them out of the order they were sent in (MongooseIM does).
+            set big [lsort -integer -decreasing -index 1 [lmap r [lmap i {0 2 4} { lindex $Rooms $i }] {
+                list $r [dict get [lindex [roomRows $r] 0] timestamp]
+            }]]
+            set big [lmap e $big { lindex $e 0 }]
             list [expr {$firstWalk ne "" && $lastPeekAnswer < $firstWalk}] \
                 [expr {$firstWalk ne "" && $accDoneAt >= 0 && $accDoneAt < $firstWalk}] \
                 [expr {$most <= 2}] [expr {$walkOrder eq $big}] [verify]
@@ -567,7 +632,7 @@ namespace eval ::test::catchup_rooms {
     # stanzas and 10 MB for five minutes away.
     test catchup-rooms-short-absence-costs-the-missed-rows \
         {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and the rooms answer with about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             setup 3 3
             comeBack
             set t [tally "short absence"]
@@ -589,7 +654,7 @@ namespace eval ::test::catchup_rooms {
     # them asking the room's default history (CATCHUP3-REPORT §5).
     test catchup-rooms-stale-joins-are-not-replayed \
         {a disable with five room joins unacknowledged: the next enable joins each room once, all five without history, and no room replays its history} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer} -body {
             variable StaleUnacked
             setup 3 3 0 1
             comeBack
@@ -603,9 +668,12 @@ namespace eval ::test::catchup_rooms {
     # item-not-found. From the archive's start that walk read the whole
     # room (8,780 rows, the user's team@, 2026-11-06); it now walks after
     # the stored row before it, and the room answers with the rows since.
+    # Not on MongooseIM (`notMongoose`): its rooms have no XEP-0425
+    # moderation (6.10.0 advertises XEP-0424 retraction and its own
+    # urn:esl:message-retract-by-stanza-id:0 only).
     test catchup-rooms-moderated-newest-walks-after-the-row-before \
         {a room whose newest stored row a moderator removed: the walk goes on after its id or, refused, after the stored row before it, never from the room's archive start, and the room ends whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire notMongoose} -body {
             variable Wire
             variable Rooms
             variable OWNER
@@ -710,9 +778,11 @@ namespace eval ::test::catchup_rooms {
     # next stream starts continues after the room's newest stored row,
     # which the join's history (the newest lines, filed live at the join)
     # has moved past the lines the cut walk never brought.
+    # Not on Openfire (the header), whose stream, besides, resumes here:
+    # `kick` is ejabberd's mod_http_api, and nothing ends the session.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer lane_O2 notOpenfire} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1

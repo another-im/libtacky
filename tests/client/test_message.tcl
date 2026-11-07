@@ -818,12 +818,13 @@ test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
         }}}
         msg_ready
         msg_peek_empty
-        # The walk starts from before the link's last moment, by time, not
-        # after the newest row's id (which is the row read at the wake).
+        # The walk starts from before the link's last moment: after the
+        # stored row below it (yesterday's), not after the newest row's id
+        # (which is the row read at the wake), nor from a stamp of our
+        # clock's, which a server behind ours filters short (RVL-TCL M1).
         set iq [msg_last_mam_iq]
-        set start [msg_mam_start $iq]
-        set startsBefore [expr {$start ne "" && [ParseTimestamp $start] < $heardMs * 1000}]
-        set noAfter [expr {[msg_mam_after $iq] eq ""}]
+        set startsBefore [expr {[msg_mam_after $iq] eq "arch1"}]
+        set noAfter [expr {[msg_mam_start $iq] eq ""}]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         set stamp [msg_recent_stamp 5400]
         msg_mam_finish $iq [list \
@@ -2332,7 +2333,30 @@ test message-catchup-walks-from-before-a-send-pending-at-close \
             status [dict get $r server_status] sid [dict get $r server_id] \
             resent [expr {[msg_written_messages] - $before}] \
             rows [$::_client message messagestore count alice@example.com message]
-    } -result {start 2024-06-01T11:30:00Z after 0 status {} sid s-question resent 0 rows 2}
+    } -result {start 2024-06-01T09:30:00Z after 0 status {} sid s-question resent 0 rows 2}
+
+# With no stored row below the pending send to continue after, the walk
+# starts from a stamp: on the server's clock, as last learnt (XEP-0202):
+# an hour behind moves the bound back an hour, ahead leaves it; never
+# learnt, it widens by ServerSkewWidenUs (2 h) -- as above (RVL-TCL M1).
+test message-catchup-start-bound-is-on-the-server-clock \
+    {a walk from a pending send's stamp with nothing stored below it is bounded on the server's clock as learnt, an hour behind moving it back, an hour ahead leaving it} \
+    {*}$msg_common \
+    -body {
+        msg_pending_then_answer oid-clock
+        set out {}
+        foreach offMs {-3600000 3600000} {
+            $::_client message OnServerTime [dict create offset_ms $offMs]
+            lappend out [FormatTimestampISO [$::_client message ServerBound \
+                [expr {$::pending_sent - 1800000000}]]]
+        }
+        msg_ready
+        msg_peek_empty
+        lappend out [mam_iq_field [msg_last_mam_iq] start]
+        set times [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st time -ns urn:xmpp:time] eq ""} continue; set st }]]
+        lappend out $times
+    } -result {2024-06-01T10:30:00Z 2024-06-01T11:30:00Z 2024-06-01T11:30:00Z 1}
 
 test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
     {a send pending at close that never reached the archive is sent once more, under the same id} \
@@ -2508,7 +2532,7 @@ test message-room-walk-confirms-a-send-pending-at-close \
         list start [mam_iq_field $iq start] after [mam_iq_has_rsm $iq after] \
             early $early sent [msg_sent_to room@conf.example.com "to room"] \
             status [dict get [msg_row {own_id oid-room}] server_status]
-    } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
+    } -result {start 2024-06-01T09:30:00Z after 0 early 0 sent 0 status {}}
 
 test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
     {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
@@ -2524,7 +2548,64 @@ test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
         set iq [msg_room_walk_iq room@conf.example.com]
         list [expr {$iq ne ""}] [mam_iq_field $iq start] \
             [llength [$::_client message messagestore hole list room@conf.example.com?join]]
-    } -result {1 2024-06-01T11:30:00Z 1}
+    } -result {1 2024-06-01T09:30:00Z 1}
+
+# RVL-TCL M1: a walk from a pending send's stamp (our clock) bounded by
+# `start` lost what a server further behind than the margin had stamped
+# below the bound: the walk came back complete and its settle swept the
+# holes. With a stored row at or below the stamp the walk continues after
+# that row's id instead, so the archive's order decides, not its clock.
+test message-catchup-walks-after-a-stored-row-below-a-pending-send \
+    {a send pending at close with a stored row an hour or more below it: the walk continues after that row's id, and a message the server stamped an hour behind, under the old start bound, is stored} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid bob@example.com body "older" \
+            from_jid bob@example.com/phone server_id s-older \
+            timestamp [expr {$::pending_sent - 7200000000}]]]
+        msg_pending_then_answer oid-behind
+        msg_ready
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
+        # The server's clock an hour behind ours: our send at 12:00 is
+        # stamped 11:00, bob's message after it 11:10 -- below the 11:30
+        # a start bound would have asked from.
+        msg_archive_answer $iq [list \
+            [mam_result id s-older from bob@example.com/phone to $acc \
+                body "older" stamp 2024-06-01T09:00:00Z] \
+            [mam_result id s-question from $acc/res to alice@example.com \
+                origin_id oid-behind body "question" stamp 2024-06-01T11:00:02Z] \
+            [mam_result id s-gap from bob@example.com/phone to $acc \
+                body "in the gap" stamp 2024-06-01T11:10:00Z] \
+            [mam_result id s-answer from alice@example.com/phone to $acc \
+                body "answer" stamp 2024-06-01T12:01:00Z]]
+        list after [mam_iq_rsm $iq after] start [mam_iq_field $iq start] \
+            gap [expr {[msg_row {server_id s-gap}] ne ""}] \
+            status [dict get [msg_row {own_id oid-behind}] server_status]
+    } -result {after s-older start {} gap 1 status {}}
+
+test message-room-walk-after-a-stored-row-below-a-pending-send \
+    {a room send pending at close with a stored room row below it: the room's peek bounded from that row finds no id of it and the walk continues after it, not from our clock's stamp} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "older" \
+            from_jid room@conf.example.com/bob server_id r-older \
+            timestamp [expr {$::pending_sent - 7200000000}]]]
+        msg_room_pending_then_newer oid-room-row
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        set peek ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [mam_iq_has_rsm $st before]
+                    && [xsearch $st -get @to] eq "room@conf.example.com"} { set peek $st }
+        }
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T11:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        list peekStart [mam_iq_field $peek start] \
+            after [mam_iq_rsm $iq after] start [mam_iq_field $iq start]
+    } -result {peekStart 2024-06-01T09:55:00Z after r-older start {}}
 
 test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
     {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
@@ -3362,6 +3443,73 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
              [dict get $m2 content body] [dict get $m2 server_id]
     } -result {2 {first msg} bob@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
 
+# An archive stamping milliseconds (Openfire's) gives a burst one stamp; a
+# page paged back into that ends inside it holds the burst's older rows,
+# whose stamp the newer rows stored first already have. They read under
+# those, in the page's order (message.tcl MarkOlderThanStored), not bumped
+# above them.
+test message-history-older-page-at-a-stored-stamp-reads-under-it \
+    {rows of a page paged back into that share a stored row's stamp read below it, in the page's order} \
+    {*}$msg_common \
+    -body {
+        # 2024-01-01T10:00:00.500Z
+        set t 1704103200500000
+        msg_store [list [msg_msg timestamp $t server_id n1 body "newer one"] \
+                       [msg_msg timestamp [expr {$t + 1}] server_id n2 body "newer two"]]
+        tacky message history -acc $acc -chat alice@example.com -before $t -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {o1 "older one" o2 "older two" o3 "older three"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        set rows [msg_store_latest alice@example.com 10]
+        list [lmap m $rows { dict get $m content body }] \
+            [expr {[dict get [lindex $rows 2] timestamp] < $t}]
+    } -result {{{older one} {older two} {older three} {newer one} {newer two}} 1}
+
+# The other end of the same gap: a row of the walk's, stored below the
+# page's cursor, is older than the page, and the page's rows at its stamp
+# read above it.
+test message-history-older-page-at-an-older-stored-stamp-reads-above-it \
+    {rows of a page paged back into that share the stamp of a stored row below the page's cursor read after it} \
+    {*}$msg_common \
+    -body {
+        # 2024-01-01T10:00:00.500Z, and the cursor's row 5 ms later
+        set t 1704103200500000
+        set c [expr {$t + 5000}]
+        msg_store [list [msg_msg timestamp $t server_id w1 body "walk one"] \
+                       [msg_msg timestamp $c server_id c1 body "cursor"]]
+        # The gap between them, as a cut walk leaves it.
+        $::_client message messagestore hole add alice@example.com older $c
+        tacky message history -acc $acc -chat alice@example.com -before $c -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {p1 "page one" p2 "page two"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        lmap m [msg_store_latest alice@example.com 10] { dict get $m content body }
+    } -result {{walk one} {page one} {page two} cursor}
+
+# A newer row the page brings again (stored before by the peek, below the
+# cursor's row): the page's own order says the new row is older.
+test message-history-older-page-row-under-a-later-row-of-the-page \
+    {a row of a page paged back into that shares the stamp of a stored row coming later in the same page reads below it} \
+    {*}$msg_common \
+    -body {
+        set t 1704103200500000
+        set c [expr {$t + 5000}]
+        msg_store [list [msg_msg timestamp $t server_id n1 body "peek one"] \
+                       [msg_msg timestamp $c server_id c1 body "cursor"]]
+        $::_client message messagestore hole add alice@example.com older $c
+        tacky message history -acc $acc -chat alice@example.com -before $c -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {o1 "page one" n1 "peek one"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        lmap m [msg_store_latest alice@example.com 10] { dict get $m content body }
+    } -result {{page one} {peek one} cursor}
+
 # A chat's first open fills from the archive; the page it stores holds the
 # chat's newest row, so a host tracking the tail from <Tail> learns it here
 # (the reference Tk client's scroll-to-newest waits on it).
@@ -3629,6 +3777,28 @@ test message-history-archive-error-still-answers-a-partial-page \
         msg_history_fails
         list [llength $::result] $::failure
     } -result {1 none}
+
+test message-history-no-archive-takes-the-bounding-hole-away \
+    {paging back to a hole on a server that keeps no archive: the hole goes, and the rows stored beyond it are the page rather than the end of the chat} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 500 server_id s5 body e]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        set ::result none
+        set ::failure none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{m} { set ::failure $m }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type error -id $iqId {
+            j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [lmap m $::result {dict get $m content body}] $::failure \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {a none 0}
 
 test message-goto-remote-error-with-nothing-local-is-reported \
     {a jump that reached neither the archive nor the store failed} \
@@ -4211,12 +4381,55 @@ test message-catchup-mam-error {a MAM error is retried once, then CatchupDone ca
         set ::_done {}
         tacky listen message <CatchupDone> {apply {{ev} { set ::_done $ev }}}
         msg_ready
-        msg_mam_fail [mam_catchup_iq] feature-not-implemented
+        msg_mam_fail [mam_catchup_iq] internal-server-error
         set retried [msg_mam_query_count]
         set doneAfterOne [expr {$::_done ne ""}]
-        msg_mam_fail [msg_last_mam_iq] feature-not-implemented
+        msg_mam_fail [msg_last_mam_iq] internal-server-error
         list $retried $doneAfterOne [dict get $_done -count] [msg_mam_query_count]
     } -result {2 0 0 2}
+
+# RVL-TCL M2/M11: a server with no archive answered every catch-up with
+# an error, and each connect left a `newer` hole above every chat; after
+# the next live row the chat's view stopped at the hole, and paging back
+# failed with the archive's error. A query refused as a service the
+# server does not have ends the run with no hole, takes back the holes
+# earlier runs left, and the next connect asks nothing.
+test message-catchup-no-archive-places-no-hole {a catch-up refused service-unavailable is not retried, places no hole, takes the old ones back and tells no-archive; the next connect asks the archive nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s_old body anchor]]
+        $::_client message messagestore hole add alice@example.com newer \
+            [ParseTimestamp 2024-01-01T09:00:00Z]
+        set ::_done {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] eq ""} { set ::_done $ev }
+        }}}
+        msg_ready
+        msg_mam_fail [msg_last_mam_iq] service-unavailable
+        set asked [msg_mam_query_count]
+        set holes [llength [$::_client message messagestore hole list alice@example.com]]
+        set reason [dict getdef $::_done -reason ""]
+        msg_ready
+        list $asked $holes $reason [msg_mam_query_count]
+    } -result {1 0 no-archive 1}
+
+test message-catchup-transient-error-still-places-holes {a catch-up error of type wait (or any other condition) is retried and then leaves the reconnect hole, as before} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s_old body anchor]]
+        msg_ready
+        msg_peek_empty
+        foreach k {1 2} {
+            set iq [msg_last_mam_iq]
+            $::_client iq feed [j iq -type error -id [dict get $iq attrs id] {
+                j error -type wait { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        list [msg_mam_query_count] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {3 1}
 
 test message-catchup-skips-empty-body {catchup skips messages without body} \
     {*}$msg_common \
@@ -4628,11 +4841,12 @@ proc msg_join_presence {room} {
     return $found
 }
 
-test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
+test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id, or known to archive (urn:xmpp:mam:2 kept from its disco#info), is joined with <history maxstanzas='0'/>; a room with neither is joined with the room's default; a -history the host gives stands} \
     {*}$msg_common -body {
         set room r1@muc.example.com
         msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c1 body old \
             timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc KeepFeatures $room {urn:xmpp:mam:2}
         $::_client muc join -jid $room -nick me
         set read [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
         $::_client muc join -jid r2@muc.example.com -nick me
@@ -4645,8 +4859,44 @@ test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a s
             timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
         $::_client muc join -jid r4@muc.example.com -nick me
         set plain [llength [xsearch [msg_join_presence r4@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
-        list $read $unread $given $plain
-    } -result {0 0 7 0}
+        # Nothing stored, but the room said it archives (its disco#info,
+        # kept from a past connection): no history either; a room kept
+        # with other features only keeps the default.
+        $::_client muc KeepFeatures r5@muc.example.com {urn:xmpp:mam:2 muc_open}
+        $::_client muc join -jid r5@muc.example.com -nick me
+        set archived [xsearch [msg_join_presence r5@muc.example.com] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        $::_client muc KeepFeatures r6@muc.example.com {muc_membersonly}
+        $::_client muc join -jid r6@muc.example.com -nick me
+        set other [llength [xsearch [msg_join_presence r6@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        list $read $unread $given $plain $archived $other
+    } -result {0 0 7 0 0 0}
+
+# RVL-TCL M3: a room read from its archive was joined with no history for
+# ever, whether or not it still kept the archive: an owner turning
+# archiving off, or a room that never said, lost every absence. Only a
+# room that says it keeps one (now, or when it last answered) is joined
+# with none; the others ask for the span since their newest stored row.
+test message-muc-join-without-the-room-archive-asks-the-absence {a room read from its archive that says it keeps none, or never said, is joined with <history seconds/> covering the time since its newest stored row; one that says it keeps one with maxstanzas 0} \
+    {*}$msg_common -body {
+        set newest [expr {[clock microseconds] - 3600 * 1000000}]
+        foreach room {r5@muc.example.com r6@muc.example.com r7@muc.example.com} {
+            msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c-$room \
+                body old timestamp $newest]]
+        }
+        # r5 said it keeps none (archiving turned off); r6 never said; r7
+        # said it keeps one.
+        $::_client muc KeepFeatures r5@muc.example.com {muc_membersonly}
+        $::_client muc KeepFeatures r7@muc.example.com {urn:xmpp:mam:2}
+        set out {}
+        foreach room {r5@muc.example.com r6@muc.example.com r7@muc.example.com} {
+            $::_client muc join -jid $room -nick me
+            set h [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get node]
+            set secs [xsearch $h -get @seconds]
+            lappend out [expr {$secs ne "" && $secs >= 3600 && $secs <= 3600 + 300 + 5}] \
+                [xsearch $h -get @maxstanzas]
+        }
+        set out
+    } -result {1 {} 1 {} 0 0}
 
 test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps the reconnect hole} \
     {*}$msg_common \
@@ -5157,11 +5407,27 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         msg_ready
         msg_catchup_finish {}
         msg_muc_join room@muc.example.com me
-        msg_mam_fail [mam_iq_to room@muc.example.com] service-unavailable
+        msg_mam_fail [mam_iq_to room@muc.example.com] internal-server-error
         msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
         set next [msg_last_mam_iq]
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
+
+test message-muc-catchup-room-without-archive-places-no-hole {a room whose archive is refused as a service it does not have walks no further and places no hole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id old1 body old]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        set asked [msg_mam_query_count]
+        msg_mam_fail [mam_iq_to room@muc.example.com] feature-not-implemented
+        list [expr {[msg_mam_query_count] - $asked}] \
+            [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {0 0 0}
 
 test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
@@ -6985,6 +7251,98 @@ test message-retract-incoming-1to1 {a peer self-retraction tombstones the messag
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m retracted] [llength [msg_store_latest alice@example.com]]
     } -result {1 1}
+
+test message-retract-refused-is-no-message \
+    {a retraction its sender may not make (a peer naming our message, our other device naming the peer's) is dropped, its fallback body never a row (XEP-0424 6.1, interop 2026-11-07)} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set own [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        set ::new 0
+        tacky listen message <New> {apply {{ev} { incr ::new }}}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id h1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $own
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            j body -body "fallback hijack"
+        }]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from user@test.example.com/other -to alice@example.com -id h2 {
+                        j retract -ns urn:xmpp:message-retract:1 -id p1
+                        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+                        j body -body "fallback own hijack"
+                    }
+                }
+            }
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] $::new [lmap m $rows {dict get $m retracted}] \
+            [lsort [lmap m $rows {dict get $m content body}]]
+    } -result {2 0 {0 0} {mine theirs}}
+
+test message-react-refused-reverts \
+    {an error answering our reaction puts our reactions on the message back as they were, with <Reactions> (XEP-0444 3.3, interop 2026-11-07)} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 💯
+        set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        set before [dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]]
+        set ::rx {}
+        tacky listen message <Reactions> {apply {{ev} { lappend ::rx [dict get $ev -timestamp] }}}
+        $::_client conn feed [j message -type error -from alice@example.com/phone -id $rid {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list $before [dict keys [dict get $m reactions]] [expr {$::rx eq [list $ts]}] \
+            [dict get $m server_status]
+    } -result {{👍 💯} 👍 1 pending}
+
+test message-react-refused-after-a-newer-one-keeps-it \
+    {an error answering an older reaction send leaves a newer set of ours alone} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        after 2
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 💯
+        $::_client conn feed [j message -type error -from alice@example.com/phone -id $rid {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]
+    } -result {👍 💯}
+# A retraction from someone who did not write the message it names is
+# refused, and its body -- the XEP-0428 fallback for clients without
+# XEP-0424 -- is no message of the sender's either: nothing is stored
+# (2026-11-07, test_retraction.tcl on a real server showed the fallback
+# text as a row of the peer's).
+test message-retract-refused-stores-no-fallback \
+    {a peer's retraction of our message leaves it and stores no row with the fallback text} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "ours"
+        set own [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $own
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            j body -body "This person attempted to retract a previous message, but it's unsupported by your client."
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
+    } -result {1 ours 0}
 
 test message-retract-wipes-what-raw_xml-returns \
     {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
@@ -11924,11 +12282,13 @@ test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
             {s2 alice@example.com 2024-01-01T11:05:00Z newer}}] true
         set rows [msg_store_latest alice@example.com 10]
         set t [ParseTimestamp 2024-01-01T11:05:00Z]
-        # The older row takes the first free microsecond under the peek's
-        # row: the peek's `older` hole stood at the one right below it,
-        # so it is two under (the walk's page then sweeps the hole).
+        # The older row goes under the peek's row, a millisecond under it
+        # with nothing stored nearer below (messagestore BelowRunUs: room
+        # for others of the stamp, oldest first); the peek's `older` hole
+        # right below the peek's row is no row (the walk's page then
+        # sweeps it).
         list [lmap m $rows {dict get $m content body}] \
             [lmap m $rows {expr {[dict get $m timestamp] - $t}}] \
             [lmap m $rows {dict get $m server_id}] [$::_client message CatchupRun ""] \
             [$::_client message messagestore hole list alice@example.com]
-    } -result {{anchor older newer} {-7500000000 -2 0} {s0 s1 s2} {} {}}
+    } -result {{anchor older newer} {-7500000000 -1000 0} {s0 s1 s2} {} {}}

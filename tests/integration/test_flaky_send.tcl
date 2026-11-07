@@ -181,6 +181,18 @@ namespace eval ::test::flaky {
             [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
             [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
         }
+        # No XEP-0466 timer on the chat: one an earlier suite left in the
+        # archive (test_ephemeral.tcl's 3 s, on a server that archives the
+        # message sent under it but not the bodiless one that turned it
+        # off -- Openfire, which ignores XEP-0334's <store/>) would take
+        # the cases' messages away before they are counted.
+        foreach {a b} [list $ROMEO $JULIET $JULIET $ROMEO] {
+            if {[[tacky client $a] ephemeral get_timer -jid $b] != 0} {
+                tacky ephemeral set_timer -acc $a -jid $b -seconds 0
+                until {[[tacky client $a] ephemeral get_timer -jid $b] == 0
+                    && [[tacky client $b] ephemeral get_timer -jid $a] == 0} 15000 "no timer"
+            }
+        }
         variable Wire
         array unset Wire
         foreach acc [list $ROMEO $JULIET] {
@@ -278,6 +290,41 @@ namespace eval ::test::flaky {
         $proxy mode s2c pass
     }
 
+    # The stall a resume meets, made one: from the moment Romeo writes his
+    # <resume/> (seen on his console) the proxy holds what the server says
+    # on that link, so its <resumed/> comes after -resume-timeout however
+    # fast the server is, and lets the bytes go once Romeo has given the
+    # id up and dialled again (the proxy's next connection, whose own
+    # bytes the hold kept). Without it the case raced the server's answer
+    # against the timer: Openfire's resume, on a plain stream rather than
+    # inline in SASL2, answered within the few milliseconds.
+    variable HoldResume 0
+    proc holdNextResume {} {
+        variable ROMEO
+        variable HoldResume
+        set HoldResume 1
+        set c [tacky client $ROMEO]
+        $c conn configure -onconsole ::test::flaky::OnRomeoConsole
+        $c conn console 1
+    }
+    proc OnRomeoConsole {dir xml args} {
+        variable HoldResume
+        variable proxy
+        if {!$HoldResume || $dir ne "out" || ![regexp {<resume\M} $xml]} return
+        set HoldResume 0
+        $proxy mode s2c hold
+        releaseOnDial [$proxy conns]
+    }
+    proc releaseOnDial {n} {
+        variable proxy
+        if {$proxy eq ""} return
+        if {[$proxy conns] > $n} {
+            $proxy release
+            return
+        }
+        after 5 [list ::test::flaky::releaseOnDial $n]
+    }
+
     proc waitConnected {acc {n 1}} {
         until {[[tacky client $acc] conn state] eq "connected"} 30000 "$acc connected"
         # The catch-up and replays settle.
@@ -314,6 +361,7 @@ namespace eval ::test::flaky {
                 set c [tacky client $ROMEO]
                 $c conn configure -resume-timeout 1
                 $c conn ConfigureSession 0
+                ::test::flaky::holdNextResume
             }
             waitConnected $ROMEO
             [tacky client $ROMEO] conn configure -resume-timeout 5000
@@ -349,6 +397,17 @@ namespace eval ::test::flaky {
         sleep 500
     }
 
+    # Romeo's row for $body and Juliet's both there: the replay or the
+    # resumption has run its course, however long the rig takes to decrypt
+    # (2026-11-05: a fixed two seconds was short on a loaded rig). The
+    # sleep after it is the window a second copy would show in.
+    proc arrived {body} {
+        variable ROMEO
+        variable JULIET
+        until {[count $JULIET $ROMEO $body] >= 1 && [count $ROMEO $JULIET $body] >= 1} \
+            30000 "both rows of \"$body\""
+    }
+
     proc dumpRows {acc chat} {
         set v [namespace current]::_dump[incr [namespace current]::Seq]
         set ${v}_done 0
@@ -374,8 +433,10 @@ namespace eval ::test::flaky {
                 set c [tacky client $ROMEO]
                 $c conn configure -resume-timeout 1
                 $c conn ConfigureSession 0
+                ::test::flaky::holdNextResume
             }
             waitConnected $ROMEO
+            arrived $b
             sleep 2000
             puts stderr "wire: juliet in [wireId $JULIET in [oid $b]] copies"
             dumpRows $JULIET $ROMEO
@@ -392,6 +453,7 @@ namespace eval ::test::flaky {
             set b [body "omemo lost ack, resumed"]
             sendIntoTheVoid $b
             waitConnected $ROMEO
+            arrived $b
             sleep 2000
             dumpRows $JULIET $ROMEO
             list [dict get [[tacky client $ROMEO] conn status] link resumed] \

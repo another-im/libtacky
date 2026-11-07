@@ -520,6 +520,21 @@ test mtproto-an-offer-from-no-gateway-is-refused \
             [d mtproto isChat mallory@evil.example/e2e-9] [llength [::mtg::events mtproto <Request>]]
     } -result {error forbidden 0 0}
 
+# Until 1.2.0 the parser read `tg.example?x@evil.example` as the bare gateway
+# domain tg.example with a ?query (the review of 2026-11-07, H1): a user
+# named so must not pass as the gateway's user, nor as the gateway.
+test mtproto-an-offer-from-a-lookalike-of-the-gateway-is-refused \
+    {an <offer> from a user whose localpart holds a ? (tg.example?x at evil.example) is from no transport user of ours: answered forbidden, no row, no <Request>} \
+    {*}$::mtg::common -body {
+        set id [::mtg::deliver d tg.example?x@evil.example/e2e-9 [j offer -ns urn:tacky:mtproto-e2e:0 \
+            -id 9 -access_hash 1 -admin 1 -date 1 -g_a [binary encode base64 abc]]]
+        ::mtg::pump
+        set a $::mtg::Answers($id)
+        list [xsearch $a -get @type] [xsearch $a error forbidden -get tag] \
+            [d mtproto isChat tg.example?x@evil.example/e2e-9] [llength [::mtg::events mtproto <Request>]] \
+            [d mtproto Capable tg.example?x@evil.example]
+    } -result {error forbidden 0 0 0}
+
 test mtproto-a-ready-state-for-an-accepted-chat-changes-nothing \
     {a gateway that lost the answer to an <accept/> queues <state kind='ready'> for the chat: while the accept is in flight it is answered result (not <not-owner/>) and the accept's own answer makes the chat ready with the key; for a chat ready already it is answered result and the state, the key and the messages both ways are unchanged} \
     {*}$::mtg::common -body {

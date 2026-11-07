@@ -906,11 +906,13 @@ test-olm: olm $(FAULT_SHIM)
 ##   fail closed with the right -errorcode; the hashcash against tcllib's
 ##   SHA-256; HMAC and PBKDF2 against RFC 4231, 2202 and 6070; `equal`. Then
 ##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest in one
-##   call or streamed, HMAC, PBKDF2) under the fault link: the same object with tests/crypto_faults.c
+##   call or streamed, HMAC, PBKDF2; OTR and MTProto calls answering a
+##   caught panic, INTERNAL, or no randomness) under the fault link: the same object with tests/crypto_faults.c
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
 ##   reaches (its index provides tacky::crypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
-TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
+TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f)) \
+    $(foreach f,otr_dh_new otr_dsa_generate mtproto_dh_check mtproto_open,-Wl,--wrap=tacky_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)
@@ -1267,7 +1269,7 @@ test-libressl: $(LIBRESSL_LIB)
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/tests/emnotify
 
 .PHONY: test-tclemnotify test-tclemnotify-native test-tacky test-tacky-prosody \
-        test-tacky-ejabberd test-tacky-mongooseim test-integration test-tackyd-json test-lib
+        test-tacky-ejabberd test-tacky-mongooseim test-tacky-openfire test-integration test-tackyd-json test-lib
 
 ## test-build: the makefiles' own suite (tests/build/test_build.sh): a
 ##   tarball that fails its checksum is never kept, an offline build names
@@ -1417,7 +1419,7 @@ coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl
 	cd $(TACKY_DIR) && TACKY_COVER=$(COV_DIR)/tcl $(TACKY_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
-## test-tacky-prosody / test-tacky-ejabberd (/ test-tacky-mongooseim, below): Tacky's integration suites against
+## test-tacky-prosody / test-tacky-ejabberd (/ test-tacky-mongooseim, -openfire, below): Tacky's integration suites against
 ##   a real server (tests/integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
@@ -1462,6 +1464,19 @@ MONGOOSEIM_PORTS = XMPP_PORT=$${XMPP_PORT:-17222} XMPP_HTTP_PORT=$${XMPP_HTTP_PO
 	XMPP_COMPONENT_PORT=$${XMPP_COMPONENT_PORT:-17347}
 test-tacky-mongooseim: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && $(MONGOOSEIM_PORTS) tests/servers/with_mongooseim.sh \
+		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
+
+## test-tacky-openfire: the same suites against Openfire 5.1.2
+##   (tests/servers/with_openfire.sh: the server from its release tarball
+##   with the monitoring, httpfileupload, pushnotification and restAPI
+##   plugins, set up once at image build, in a network namespace of its own
+##   whose ports alone reach the host). Its own ports by default,
+##   18222/18280/18347 (and 18443 for the uploads), so it runs beside the
+##   other rigs; XMPP_PORT and friends move it.
+OPENFIRE_PORTS = XMPP_PORT=$${XMPP_PORT:-18222} XMPP_HTTP_PORT=$${XMPP_HTTP_PORT:-18280} \
+	XMPP_COMPONENT_PORT=$${XMPP_COMPONENT_PORT:-18347}
+test-tacky-openfire: $(INTEGRATION_TREE)
+	cd $(TACKY_DIR) && $(OPENFIRE_PORTS) tests/servers/with_openfire.sh \
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
 ## test-tacky-rigs: the integration suites on Prosody and ejabberd at once,
@@ -1592,7 +1607,10 @@ audit:
 ##   lines of code by part and the test cases the tree defines, always; the
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
-##   README is current is left unchanged whatever an old COV_DIR holds
+##   README is current is left unchanged whatever an old COV_DIR holds.
+##   docs/rigs.md's matrix of the integration suites per server comes with
+##   it (tools/rig-matrix.py), its measured part from the sharded.sh logs
+##   RIG_LOGS names (`make stats RIG_LOGS=_build/shards`), else kept
 ## docs: every generated document at once -- gen-api (tacky/core/methods.tcl),
 ##   doc (rustdoc of the three crates into $(CARGO_TARGET_DIR)/doc, never
 ##   committed; it checks tacky_ffi.h first), stats, doap and handbook.
@@ -1611,9 +1629,10 @@ audit:
 ##   committed, so the README can link it. Like stats, refreshed by `make
 ##   docs` for a release or a docs commit, and not a gate
 STATS_COV ?=
+RIG_LOGS ?=
 .PHONY: stats doap docs handbook
 stats:
-	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
+	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(if $(RIG_LOGS),--rig-logs $(abspath $(RIG_LOGS))) $(TACKY_DIR)
 
 doap:
 	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR)

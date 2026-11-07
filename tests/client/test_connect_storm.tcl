@@ -261,6 +261,7 @@ set storm_env [tacky_env -mock conn -account $ACC -extra-setup {
 } -extra-cleanup {
     set ::storm::Seen 0
     set ::storm::GwType telegram
+    catch {[$::_client cget -owner] setting set -key matrix_e2e_enabled -value ""}
 }]
 
 # The account's own nodes asked for (pubsub items gets with no `to`), in order.
@@ -358,6 +359,9 @@ test storm-matrix-lists-once-a-matrix-gateway-is-seen \
     {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} \
     {*}$storm_env -body {
         set ::storm::GwType matrix
+        # Off by default since 1.2.0: on, as a host's experimental setting.
+        [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
+        $::_client matrix OnSetting matrix_e2e_enabled 1
         set first [::storm::own_nodes [::storm::connect]]
         ::storm::conn fire_disconnect "gone"
         set second [::storm::own_nodes [::storm::connect]]

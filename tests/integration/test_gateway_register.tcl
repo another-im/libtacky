@@ -186,10 +186,14 @@ namespace eval ::test::gwreg_int {
         server_tacky
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account enable -acc $ROMEO
+        # Signed in and caught up within the suites' budget: on a rig that has
+        # run the whole tree (one rig, as make test-tacky-prosody runs it) the
+        # first catch-up takes longer than wait_events' ten seconds
+        # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {message <CatchupDone> -acc romeo@example.local}
-        }
+        } 30000
         # A roster left from an earlier run starts clean.
         set acc [tacky client $ROMEO]
         foreach item [$acc roster get] {
@@ -273,7 +277,7 @@ namespace eval ::test::gwreg_int {
             0 {Enter the code we sent.} {FORM_TYPE step code} \
             0 {Wrong code.} \
             {registered 1} both 1 Linked. \
-            {} {} {{component.example.local 1}}]
+            {} {} [list [list $::test::server::COMPONENT_DOMAIN 1]]]
 
     componentDown
 }

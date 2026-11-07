@@ -1041,7 +1041,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Parallel shell calls share one working directory: use absolute paths and
   `git -C`, never a `cd` another call could race.
 - Integration rigs (`tests/servers/with_prosody.sh`, `with_ejabberd.sh`,
-  `with_mongooseim.sh`) run on the host from the checkout root. `run.tcl -integration` takes suites
+  `with_mongooseim.sh`, `with_openfire.sh`) run on the host from the checkout root. `run.tcl -integration` takes suites
   by path (`integration/test_x.tcl`, several at once). The Prosody rig needs `PROSODY_MODULES_CACHE`
   in a directory you own. `tests/servers/sharded.sh -n N -base PORT prosody
   ejabberd` (`make test-tacky-rigs`, SHARDS=3, PORT_BASE=20000) runs N rigs
@@ -1058,7 +1058,21 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   releases are not on a public registry), with PostgreSQL and RustFS (S3,
   for XEP-0363) in one network namespace that only its ports leave; its
   header lists what MongooseIM lacks and the faults the suites hit
-  (`notMongoose` marks each skip with its reason). The
+  (`notMongoose` marks each skip with its reason). It is not in
+  `docker/gate.sh`'s rigs: on 2026-11-07 a whole run on two rigs took
+  430 s (ejabberd's 1152 s) with 277 passed, 2 intermittent failures and
+  83 skipped, not yet stable enough to gate a release. The Openfire rig
+  (`make test-tacky-openfire`, 18222/18280/18347 and 18443 by default;
+  `sharded.sh openfire`) is Openfire 5.1.2 from its release tarball with
+  the monitoring, httpfileupload, pushnotification and restAPI plugins,
+  set up once at image build (`tests/servers/openfire/`), one container in
+  a namespace of its own; its component is `gateway.example.local`
+  (`XMPP_COMPONENT_DOMAIN`: Openfire keeps `component.<domain>` for
+  itself), the image carries one upstream fix (`patches/`), and its header
+  lists what Openfire lacks and its faults (`notOpenfire`).
+  `XMPP_PULL=0` makes any rig take a server image already pulled (Docker
+  Hub's anonymous limit); an image pinned by digest is never pulled again
+  once here, and a tag whose pull fails runs on the local copy. The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
   messages, roster presence, pubsub iqs) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines
@@ -1510,7 +1524,32 @@ test on the component port).
 
 **Stanza bounds (2026-10-08).** Inbound, the stream core's reader holds
 every element to 1 MiB, 100 levels, 65,536 elements and 256 attributes in
-a start tag, and a breach is CLOSED io. Outbound, the writer holds itself
+a start tag. On the live server stream (`Reader::new_stream`, the native
+`conn` and the browser), a top-level stanza that breaches one of these is
+*skipped*, not fatal: the reader counts it to its foot without building its
+tree and hands back a flagged stub -- the stanza's name, namespace and the
+attributes read before the cap, plus a `<refused xmlns='urn:tacky:refused:0'
+cap='depth|attributes|elements|bytes'/>` child -- which the session
+(stream.tcl's `Deliver`/`Refused`, sm.tcl's `Skipped`) counts for
+XEP-0198, takes as handled and durable when everything before it is, and
+drops with one debug line. A breach inside a start tag (the byte cap on an
+attribute) waits for the head's close, the rest of the head dropped, so the
+skip counts that element's foot. Before (reader audit 2026-11-07, H1) a breach was CLOSED io
+with no stream error: the server kept the session, replayed the unacked
+stanza on resume, and the stream died again -- and after the resume window
+offline storage, MAM, carbons and MUC history replayed it at every login,
+so one such stanza from any sender looped every device of the account. A
+stanza past a hard 16 MiB skip ceiling, or with one token (a name, an
+attribute value) over 1 MiB, which rxml cannot read past, still ends the
+stream, as CLOSED oversize (8, `Reader::refused_oversize`): counting a
+single entity that large is itself the resource the caps defend, and the
+session drops its resume id on that code (stream.tcl's `closed`), so the
+next stream binds afresh and the server does not replay it (the audit's
+M1, for this case only: not well-formed input stays CLOSED io and is
+resumed, test_chaos.tcl's chaos-malformed-stanza). `parse_element` (carried XML: SCE envelopes, bookmark blobs) and the
+STARTTLS preamble keep the hard refusal (`Reader::new`), since there is no
+stream to keep up and a breach there is a genuine error. Outbound, the
+writer holds itself
 to the same (`check_written` in tacky-core/src/stream/xml.rs, asked by the
 stream's `send` native and browser and by `tacky_xml_write`), and per
 stream to the server's XEP-0478 `<max-bytes/>` (`check_sent`, the
@@ -1619,7 +1658,16 @@ every room's `<CatchupDone>`, with nothing missed and with a backlog over
 ten chats and a few rooms, as a timeline of events and IQ round trips; and
 `tests/client/bench_catchup_page.tcl` is the walk's CPU per archived result
 through mock_conn, no server, quick enough to run after every change (each
-header has its command and knobs). Integration suites
+header has its command and knobs). `tests/client/catchup_fuzz.tcl` is the
+catch-up's model-based fuzzer (a simulated server and archive against one
+client; `test_catchup_fuzz.tcl` replays the seeds that once lost
+messages). Its default events never start a walk from a stamp of ours (a
+pending send, a wake), so a server clock behind ours could not cost a row
+there and RVL-TCL M1 (2026-11-07) went unseen; `-wake 1` adds a sleep with
+the link dead under it, a send the link lost, and room trims, and each run
+counts its walks from a stamp (`fromStart`, the sweep's last line). What
+it still does not model: SM, OMEMO, MUC/Sub, two rooms, gateways.
+Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
 two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`

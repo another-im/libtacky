@@ -55,10 +55,14 @@ namespace eval ::test::push_int {
             -domain $HOST -username romeo
         tacky account enable -acc $ROMEO
 
+        # Signed in and caught up within the suites' budget: on a rig that has
+        # run the whole tree (one rig, as make test-tacky-prosody runs it) the
+        # first catch-up takes longer than wait_events' ten seconds
+        # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {message <CatchupDone> -acc romeo@example.local}
-        }
+        } 30000
         waitPushSettled $ROMEO
     }
 

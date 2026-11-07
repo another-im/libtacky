@@ -668,7 +668,7 @@ impl Stream {
                 self.disarm();
                 let c = self.current.clone().unwrap_or(Candidate { url: String::new(), source: "manual" });
                 let link = link_of(&c);
-                self.reader = Some(Reader::new(Framing::Framed));
+                self.reader = Some(Reader::new_stream(Framing::Framed));
                 self.link = Some(link.clone());
                 self.state = State::Open;
                 self.ready.push_back(Event::Open(link));
@@ -803,6 +803,9 @@ impl Stream {
                 None
             }
             Err(e) => {
+                // A stanza too large to skip is told apart: the host must not
+                // resume, or the server replays it (ClosedCode::Oversize).
+                let code = if r.refused_oversize() { ClosedCode::Oversize } else { ClosedCode::Io };
                 // The reader's bounds, or input that is not XML: the end of
                 // the connection, never of the process; what was queued
                 // behind it goes with it.
@@ -810,7 +813,7 @@ impl Stream {
                 self.mail.items.borrow_mut().clear();
                 self.ready.clear();
                 self.ended = true;
-                Some(Event::Closed(ClosedCode::Io, e.to_string()))
+                Some(Event::Closed(code, e.to_string()))
             }
         }
     }

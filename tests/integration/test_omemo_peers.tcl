@@ -178,21 +178,20 @@ namespace eval ::test::omemo_peer_int {
         return ""
     }
 
+    # The access model alone, which a service merges into the node's
+    # configuration (XEP-0060 8.2.4): Openfire 5.1 refuses its own form
+    # sent back whole (its empty pubsub#collection, not-acceptable).
     proc setAccessModel {client node model} {
         variable NS_OWNER
-        set reply [iqCall $client -type get -payload \
-            [j pubsub -ns $NS_OWNER {
-                j configure -node $node
-            }]]
-        set form [::tacky::forms::apply \
-            [::tacky::forms::parse [xsearch $reply pubsub configure x \
-                -ns jabber:x:data -get node]] \
-            [list pubsub#access_model $model]]
-        set submit [::tacky::forms::serialize $form]
         set ack [iqCall $client -type set -payload \
             [j pubsub -ns $NS_OWNER {
                 j configure -node $node {
-                    j #as-is $submit
+                    j x -ns jabber:x:data -type submit {
+                        j field -var FORM_TYPE -type hidden {
+                            j value -body http://jabber.org/protocol/pubsub#node_config
+                        }
+                        j field -var pubsub#access_model { j value -body $model }
+                    }
                 }
             }]]
         return [xsearch $ack -get @type]

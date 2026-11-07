@@ -352,6 +352,9 @@ namespace eval ::xmpp::client::omemo {
     # until a fetch reads it, since it may name our other devices.
     variable NEW_DEVICE_RETRY_MS 5000
     variable NEW_DEVICE_RETRIES 4
+    # A pull of <NewDevice> while the session's read of our trust list is
+    # still out waits for it this long at most (PullNewDevice).
+    variable PULL_HOLD_MS 20000
     # A peer's list whose fetch failed for a passing reason (a timeout, an
     # unreachable server, a wait-type error) stays unknown, so the send waits
     # rather than fail, and is asked for again after this long, doubling,
@@ -1156,6 +1159,10 @@ snit::type tacky_omemo {
     # told as <NewDevice> once one does (PromptListed): SettleProvisional may
     # forget it first.
     variable Unannounced {}
+    # The pulls of <NewDevice> held for the trust list's read (PullNewDevice):
+    # the JIDs asked for, "" for everyone; the bound's timer.
+    variable PullsHeld {}
+    variable PullHoldToken ""
     # jid -> device -> profile: the devices a key exchange under that profile
     # made known before the JID's list under it was (Unwrap), until the list
     # comes (SettleProvisional). Kept across reconnects, as rows are.
@@ -1250,7 +1257,7 @@ snit::type tacky_omemo {
         }
         # Known before the stream binds, so an offline account answers the
         # introspection methods; only a test client has no jid.
-        catch {set accountJid [jid bare [$client cget -jid]]}
+        catch {set accountJid [jid norm [jid bare [$client cget -jid]]]}
 
         # Without the ratchet nothing is registered: the +notify feature would
         # tell every contact this client reads OMEMO. The module stays, since
@@ -1298,7 +1305,8 @@ snit::type tacky_omemo {
                 -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
                 -stamp [mymethod TrustSyncTs] -snapshot [mymethod DecisionsItem] \
                 -apply [mymethod ApplyDecisionsItem] -merge 1 \
-                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished]
+                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished] \
+                -settled [mymethod ReleasePulls]
         }
     }
 
@@ -1312,6 +1320,7 @@ snit::type tacky_omemo {
         after cancel $NewDeviceRetry
         after cancel $DecisionRetryToken
         after cancel $DecisionCompactToken
+        after cancel $PullHoldToken
         foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
@@ -1495,12 +1504,31 @@ snit::type tacky_omemo {
 
     method LoadDevices {} {
         set Devs {}
+        # Rows an older build keyed by a wire spelling (SenderOf kept the
+        # case until 1.2.0) are merged under the prepared JID once: the row
+        # there, or the older of the two when both exist, keeps the pin,
+        # and the other's key is recorded as the device's new_key when it
+        # differs, so the user sees the change rather than a second
+        # identity. The session rows under the old spelling go with them.
+        set moved {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE device/] {
             if {![regexp {^device/(.+)/([0-9]+)$} $key -> jid dev]} continue
             set row [encoding convertfrom utf-8 $value]
             if {[catch {dict get $row trust}]} continue
-            dict set Devs $jid $dev $row
+            if {[catch {jid norm $jid} norm] || $norm eq $jid} {
+                if {[dict exists $Devs $jid $dev]} {
+                    set row [$self MergedRow [dict get $Devs $jid $dev] $row]
+                }
+                dict set Devs $jid $dev $row
+                continue
+            }
+            lappend moved [list $jid $norm $dev]
+            if {[dict exists $Devs $norm $dev]} {
+                set row [$self MergedRow [dict get $Devs $norm $dev] $row]
+            }
+            dict set Devs $norm $dev $row
         }
+        if {[llength $moved]} { $self MigrateSpellings $moved }
         set RefusedKept {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE refused/] {
             if {![regexp {^refused/(v2|legacy)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
@@ -1515,6 +1543,63 @@ snit::type tacky_omemo {
             if {$state ne "untrusted" || [dict exists $Devs $jid $dev]} continue
             dict set PendingTrust [list $jid $dev] $state
         }
+    }
+
+    # Of two rows for one device under two spellings of its JID, the one to
+    # keep: the older pin (first_seen, the one that was there first), the
+    # other's key as new_key when it is another; a decided trust (anything
+    # but undecided) wins over an undecided one of the same age.
+    method MergedRow {a b} {
+        set fa [dict getdef $a first_seen 0]
+        set fb [dict getdef $b first_seen 0]
+        if {$fb != 0 && ($fa == 0 || $fb < $fa)} { lassign [list $b $a] a b }
+        if {[dict getdef $a trust ""] eq "undecided" && [dict getdef $b trust ""] ni {"" undecided}
+                && [dict getdef $a key ""] eq [dict getdef $b key ""]} {
+            dict set a trust [dict get $b trust]
+        }
+        if {[dict getdef $b key ""] ne "" && [dict getdef $b key ""] ne [dict getdef $a key ""]
+                && [dict getdef $a new_key ""] eq ""} {
+            dict set a new_key [dict get $b key]
+        }
+        return $a
+    }
+
+    # The device/, session/ and pending/ rows of the devices in $moved
+    # ({old norm dev} each) written under the prepared JID and the old
+    # spelling's deleted, in one commit; a session already under the
+    # prepared key stays and the old one goes.
+    method MigrateSpellings {moved} {
+        set m $::xmpp::client::omemo::MODULE
+        set ops {}
+        set sessions [$store module_prefix $accountId $m session/]
+        set pendings [$store module_prefix $accountId $m pending/]
+        foreach entry $moved {
+            lassign $entry old norm dev
+            lappend ops [::tacky::core::storage::op_module_delete $accountId $m device/$old/$dev]
+            lappend ops [::tacky::core::storage::op_module_put_text $accountId $m device/$norm/$dev \
+                [dict get $Devs $norm $dev]]
+            foreach p $::xmpp::client::omemo::PROFILES {
+                set from session/$p/$old/$dev
+                set to session/$p/$norm/$dev
+                if {![dict exists $sessions $from]} continue
+                lappend ops [::tacky::core::storage::op_module_delete $accountId $m $from]
+                if {![dict exists $sessions $to]} {
+                    lappend ops [::tacky::core::storage::op_module_put $accountId $m $to [dict get $sessions $from]]
+                }
+            }
+            if {[dict exists $pendings pending/$old/$dev]} {
+                lappend ops [::tacky::core::storage::op_module_delete $accountId $m pending/$old/$dev]
+                if {![dict exists $pendings pending/$norm/$dev]} {
+                    lappend ops [::tacky::core::storage::op_module_put_text $accountId $m pending/$norm/$dev \
+                        [encoding convertfrom utf-8 [dict get $pendings pending/$old/$dev]]]
+                }
+            }
+        }
+        if {[catch {$store commit $ops} err]} {
+            jlog warn "OMEMO: rows under an unprepared JID spelling could not be re-keyed: $err"
+            return
+        }
+        jlog inform "OMEMO: [llength $moved] device row(s) re-keyed under the prepared JID"
     }
 
     # A new identity for an account that has none. The device/ and pending/
@@ -1591,7 +1676,7 @@ snit::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
-        set accountJid [jid bare [$client cget -jid]]
+        set accountJid [jid norm [jid bare [$client cget -jid]]]
         $self NoteWatching
         $self HandOverRoomMemory
         if {![$self LoadAccount]} {
@@ -1925,8 +2010,16 @@ snit::type tacky_omemo {
         dict unset DownDomains $domain
     }
 
-    # The bare JID a stanza is from: our account's when it has no `from`.
-    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid bare $from]} }
+    # The bare JID a stanza is from, prepared (jid norm): our account's when
+    # it has no `from`. Devs, Lists, Provisional, Sessions and the device/
+    # rows are keyed by that form, so a sender spelled otherwise on the wire
+    # (JULIET@example.org from a server that keeps the case written) finds
+    # the rows pinned for juliet: until 1.2.0 the wire spelling was the key,
+    # and a key exchange under a fresh identity from a case-changed JID was
+    # a new TOFU row beside the verified contact's, read and shown in the
+    # contact's chat with no KeyChanged and no untrusted_sender (the review
+    # of 2026-11-07, H2).
+    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid norm [jid bare $from]]} }
 
     # A query to $jid's PEP service, ours when $jid is our account.
     method PepGet {jid payload command} {
@@ -3069,6 +3162,10 @@ snit::type tacky_omemo {
     # again.
     method NewRowMade {jid dev} {
         set k [list $jid $dev]
+        # A decision our other device took about it is put in force before
+        # it is asked about: one asked and then answered by the sync at once
+        # was a question that closed itself.
+        $self TryDecision $jid $dev
         $self RetryDecisions $jid $dev
         $self AtmNewRow $jid $dev
         if {![$self DeviceWaits $jid $dev]} return
@@ -3106,6 +3203,33 @@ snit::type tacky_omemo {
         }]]
         $client emit omemo <NewDevice> -jid $jid -device $dev -fingerprint [$self Fingerprint $jid $dev] \
             -profiles $ps -own [expr {$jid eq $accountJid}]
+    }
+
+    # pull -event <NewDevice>: told at once, or, while this session's read of
+    # our trust list is still out (a start: the decisions our other devices
+    # took while this one was away come with it), once that read is in or
+    # after PULL_HOLD_MS, so a device decided elsewhere is not asked about
+    # and then closed by the sync. A session that is not coming up holds
+    # nothing: there is no read to wait for.
+    method PullNewDevice {only} {
+        if {$Keys eq "" || [catch {$client pte_seal settling omemo-trust} settling] || !$settling} {
+            $self PromptWaiting $only
+            return
+        }
+        if {$only ni $PullsHeld} { lappend PullsHeld $only }
+        if {$PullHoldToken eq ""} {
+            set PullHoldToken [after $::xmpp::client::omemo::PULL_HOLD_MS [mymethod ReleasePulls]]
+        }
+    }
+
+    # The held pulls told, the trust list's read being in (or the bound up).
+    method ReleasePulls {args} {
+        after cancel $PullHoldToken
+        set PullHoldToken ""
+        set held $PullsHeld
+        set PullsHeld {}
+        if {"" in $held} { set held [list ""] }
+        foreach only $held { $self PromptWaiting $only }
     }
 
     # <NewDevice> for every device still waiting (of $only, or of everyone):
@@ -3356,11 +3480,34 @@ snit::type tacky_omemo {
                 # a device not proven to speak :2 whose :2 bundle could not be
                 # had.
                 set p ""
-                foreach q $order {
-                    if {$dev ni [dict get $Lists [list $jid $q]]} continue
-                    set p $q
-                    if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
-                            || ![dict getdef $Bundles [list $jid $dev v2] failed 0]} break
+                if {$jid eq $accountJid} {
+                    # Our own device: the first profile in order it is
+                    # listed under whose slot has a session or a bundle not
+                    # failed this connection, so a device on both lists is
+                    # written in :2 when the peers' 0.3 slot of it timed
+                    # out or is stale -- until 1.2.0 the peers' profile was
+                    # taken outright and the device skipped as failed, every
+                    # send to that contact unreadable on it (the review of
+                    # 2026-11-07, M8). None usable: the first listed, which
+                    # the failed check below skips as before.
+                    set first ""
+                    foreach q $order {
+                        if {$dev ni [dict get $Lists [list $jid $q]]} continue
+                        if {$first eq ""} { set first $q }
+                        if {[$self Session $jid $dev $q] ne ""
+                                || ![dict getdef $Bundles [list $jid $dev $q] failed 0]} {
+                            set p $q
+                            break
+                        }
+                    }
+                    if {$p eq ""} { set p $first }
+                } else {
+                    foreach q $order {
+                        if {$dev ni [dict get $Lists [list $jid $q]]} continue
+                        set p $q
+                        if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
+                                || ![dict getdef $Bundles [list $jid $dev v2] failed 0]} break
+                    }
                 }
                 if {$p eq "legacy" && "v2" in $ps && [$self Downgraded $jid $dev]} {
                     lappend left [list $jid $dev downgrade]
@@ -7057,7 +7204,7 @@ snit::type tacky_omemo {
         switch -- $opts(-event) {
             <TrustList>  { $self EmitTrustList $opts(-jid) }
             <BlindTrust> { $client emit omemo <BlindTrust> -value [$self blind_trust] }
-            <NewDevice>  { $self PromptWaiting [expr {[info exists opts(-jid)] ? $opts(-jid) : ""}] }
+            <NewDevice>  { $self PullNewDevice [expr {[info exists opts(-jid)] ? $opts(-jid) : ""}] }
             <Enabled>    {
                 $client emit omemo <Enabled> -jid $opts(-jid) -value [$self IsEnabled $opts(-jid)]
             }
@@ -7560,10 +7707,15 @@ snit::type tacky_omemo {
     # ~220 entries on the user's account, 47 KB at each read (2026-11-06),
     # most of them about devices long gone from their owners' lists, of
     # contacts no longer in the roster, or our own pruned ones. Now a
-    # decision the user made by hand that still says something -- trusted
-    # (verified) or untrusted -- is kept for good; an undecided one (a
-    # decision taken back) or an accepted key only while its device is on
-    # one of its owner's lists. Judged when the owner's lists are all known
+    # decision the user made by hand -- trusted (verified), untrusted, or
+    # undecided (a verification taken back) -- is kept for good; an
+    # accepted key only while its device is on one of its owner's lists.
+    # The take-back stays because it outranks what another device of ours
+    # may still hold: one offline across the compaction keeps the older
+    # `trusted`, finds it missing from the node and puts it back up, and a
+    # new verified-signer device adopts it -- the device's old key, which a
+    # server could re-list, trusted again (the review of 2026-11-07, M9);
+    # the stone against that return is this device's alone. Judged when the owner's lists are all known
     # this connection and one of them changed (ApplyDevicelist; the first
     # answer of a connection counts as a change), and once at the upgrade
     # (CompactDecisionsOnce) for those of JIDs that are no peer at all.
@@ -7574,7 +7726,7 @@ snit::type tacky_omemo {
 
     # Whether the decision $d about $jid's device $dev may go.
     method DecisionDroppable {jid dev d} {
-        if {[dict get $d state] in {trusted untrusted}} { return 0 }
+        if {[dict get $d state] in {trusted untrusted undecided}} { return 0 }
         if {$jid eq $accountJid && $dev == $Device} { return 0 }
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![dict exists $Lists [list $jid $p]]} { return 0 }
@@ -7616,7 +7768,7 @@ snit::type tacky_omemo {
         set gone {}
         dict for {k d} $Decisions {
             lassign $k j v
-            if {[dict get $d state] in {trusted untrusted} || $j eq $accountJid} continue
+            if {[dict get $d state] in {trusted untrusted undecided} || $j eq $accountJid} continue
             if {[$self DecisionPeer $j]} continue
             lappend gone $k
         }

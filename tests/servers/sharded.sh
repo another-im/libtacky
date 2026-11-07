@@ -4,9 +4,11 @@
 # suites' image, each rig on its own ports and with its own containers), the
 # suites split between them by their earlier times, the results merged.
 #
-#   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] server... [-- pattern...]
+#   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] [-step PORTS] [server...|all] [-- pattern...]
 #
-#   server     prosody, ejabberd or mongooseim (with_<server>.sh)
+#   server     any launcher tests/servers/with_<server>.sh has (prosody,
+#              ejabberd, mongooseim, ...); `all`, or none named, runs every
+#              one present, in that order
 #   -n         rigs per server (default $SHARDS, else 3)
 #   -base      the first port block (default $PORT_BASE, else 20000): rig i
 #              of the run (counted over all servers) takes the thousand
@@ -14,6 +16,9 @@
 #              at +280 and the component listener at +347 (and so, by the
 #              launchers' own offsets, ejabberd's Erlang distribution port at
 #              +210, its uploads at +443 and its XEP-0065 proxy at +777)
+#   -step      the ports between two rigs' blocks (default $PORT_STEP, else
+#              1000): 200 fits six rigs in two thousand ports, since no two
+#              of the offsets above differ by a multiple of 200
 #   pattern    the suites, as tests/run.tcl takes them (default: all)
 #
 # Why it is the same check as one rig: the suites run one at a time on each
@@ -24,8 +29,13 @@
 # _build/suite-times.tsv holds from earlier runs, one set per server.
 #
 # The logs: _build/shards/<server>-<i>.log, the whole of each rig's output
-# (SHARD_OUT names another directory). The exit status is 0 only when every
-# rig's was. RUN_TCL_ARGS adds options to every rig's run.tcl (-slowest 20,
+# (SHARD_OUT names another directory), with the commit they ran at in
+# COMMIT; every rig's run.tcl is given -skips, so a log names each skipped
+# case and the constraint that skipped it (tools/rig-matrix.py reads them:
+# `make stats RIG_LOGS=_build/shards`). The exit status is 0 only when every
+# rig's was. The report ends with one line of sums per server, as
+# docker/gate.sh's lane_report prints a lane's, which is the README's rig
+# table row. RUN_TCL_ARGS adds options to every rig's run.tcl (-slowest 20,
 # say). Prosody's community modules are cached in PROSODY_MODULES_CACHE,
 # by default _build/prosody-cache (the launcher's /tmp default may belong to
 # another user); each rig unpacks them into a directory of its own.
@@ -50,8 +60,21 @@ if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
 fi
 cd "$root"
 
+# Every launcher present, the three first rigs in their old order, any newer
+# one after them by name.
+launchers() {
+  local s known="prosody ejabberd mongooseim" out=""
+  for s in $known; do [ -f "tests/servers/with_$s.sh" ] && out="$out $s"; done
+  for f in tests/servers/with_*.sh; do
+    s=${f#tests/servers/with_}; s=${s%.sh}
+    case " $known " in *" $s "*) ;; *) out="$out $s" ;; esac
+  done
+  echo $out
+}
+
 shards=${SHARDS:-3}
 base=${PORT_BASE:-20000}
+step=${PORT_STEP:-1000}
 out=${SHARD_OUT:-$root/_build/shards}
 servers=()
 patterns=()
@@ -59,18 +82,26 @@ while [ "$#" -gt 0 ]; do
   case $1 in
     -n)    shards=$2; shift 2 ;;
     -base) base=$2; shift 2 ;;
+    -step) step=$2; shift 2 ;;
     --)    shift; patterns=("$@"); break ;;
-    prosody|ejabberd|mongooseim) servers+=("$1"); shift ;;
-    *) echo "sharded.sh: unknown argument $1 (servers: prosody ejabberd mongooseim)" >&2; exit 2 ;;
+    all)   servers+=($(launchers)); shift ;;
+    -*)    echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] [-step PORTS] [server...|all] [-- pattern...]" >&2; exit 2 ;;
+    *)
+      [ -f "tests/servers/with_$1.sh" ] || { echo "sharded.sh: no launcher tests/servers/with_$1.sh (servers: $(launchers))" >&2; exit 2; }
+      servers+=("$1"); shift ;;
   esac
 done
-[ "${#servers[@]}" -gt 0 ] || { echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] server... [-- pattern...]" >&2; exit 2; }
+[ "${#servers[@]}" -gt 0 ] || servers=($(launchers))
 case $shards in ''|*[!0-9]*|0) echo "sharded.sh: -n wants a positive count" >&2; exit 2 ;; esac
+case $step in ''|*[!0-9]*) echo "sharded.sh: -step wants a port count" >&2; exit 2 ;; esac
+[ "$step" -ge 778 ] || [ $((step % 200)) = 0 ] && [ "$step" -ge 200 ] \
+  || { echo "sharded.sh: -step $step lets two rigs' ports meet (778 or more, or a multiple of 200)" >&2; exit 2; }
 export PROSODY_MODULES_CACHE="${PROSODY_MODULES_CACHE:-$root/_build/prosody-cache}"
 read -r -a run_args <<< "${RUN_TCL_ARGS-}"
 
 mkdir -p "$out"
-rm -f "$out"/*.log "$out"/*.plan
+rm -f "$out"/*.log "$out"/*.log.start-* "$out"/*.plan "$out"/COMMIT
+git rev-parse --short=8 HEAD > "$out/COMMIT" 2>/dev/null || rm -f "$out/COMMIT"
 
 # run.tcl's name for a server (its per-server constraints and times).
 server_name() { case $1 in mongooseim) echo mongoose ;; *) echo "$1" ;; esac; }
@@ -82,34 +113,54 @@ for s in "${servers[@]}"; do
       ${patterns[@]+"${patterns[@]}"} > "$out/$s.plan"
 done
 
+# One rig: the server, the bot and the suites, its whole output in $log. A
+# rig whose server never came up (its launcher's start timed out on a
+# loaded machine: no run.tcl summary in the log) is started once more, the
+# first attempt's log kept beside it as $log.start-1; a rig that ran its
+# suites is never run again, whatever they gave.
+rig() {
+  local s=$1 block=$2 log=$3 rc attempt
+  shift 3
+  for attempt in 1 2; do
+    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
+    XMPP_COMPONENT_PORT=$((block + 347)) \
+      "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
+      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -skips \
+      ${run_args[@]+"${run_args[@]}"} -integration "$@" \
+      > "$log" 2>&1 < /dev/null && rc=0 || rc=$?
+    if [ $rc = 0 ] || grep -qE '^suites +[0-9]+ found' "$log" || [ $attempt = 2 ]; then
+      return $rc
+    fi
+    mv "$log" "$log.start-$attempt"
+    echo ">>> $s rig on $((block + 222)) did not start (exit $rc, $log.start-$attempt); once more"
+  done
+}
+
 pids=() logs=()
 i=0
 for s in "${servers[@]}"; do
   k=0
   while IFS= read -r suites || [ -n "$suites" ]; do
     k=$((k + 1))
-    block=$((base + 1000 * i))
+    block=$((base + step * i))
     i=$((i + 1))
     [ -n "$suites" ] || continue
     log="$out/$s-$k.log"
     logs+=("$log")
     read -r -a list <<< "$suites"
     echo ">>> $s rig $k of $shards on $((block + 222)): ${#list[@]} suites -> $log"
-    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
-    XMPP_COMPONENT_PORT=$((block + 347)) \
-      "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
-      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v \
-      ${run_args[@]+"${run_args[@]}"} -integration "${list[@]}" \
-      > "$log" 2>&1 < /dev/null &
+    rig "$s" "$block" "$log" "${list[@]}" &
     pids+=($!)
   done < "$out/$s.plan"
 done
 
 status=0
+declare -A failed_rig=()
 for n in "${!pids[@]}"; do
   if ! wait "${pids[$n]}"; then
     status=1
     echo ">>> FAILED: ${logs[$n]} (exit status nonzero)"
+    s=$(basename "${logs[$n]}"); failed_rig[${s%-*}]=1
   fi
 done
 
@@ -147,5 +198,23 @@ for s in "${servers[@]}"; do
            { on = 0 }' "$f"
     fi
   done
+done
+
+# One line of sums per server, as gate.sh's lane_report prints a lane's.
+for s in "${servers[@]}"; do
+  set -- "$out/$s"-*.log
+  echo ""
+  echo "=== rig $s: exit ${failed_rig[$s]:-0} ($shards rigs, $out/$s-*.log)"
+  [ -e "$1" ] || continue
+  awk '
+    /^suites +[0-9]+ found/ { found += $2; broken += $4 }
+    /^total +[0-9]+$/   { total += $2 }
+    /^passed +[0-9]+$/  { passed += $2 }
+    /^failed +[0-9]+$/  { failed += $2 }
+    /^skipped +[0-9]+$/ { skipped += $2 }
+    END {
+      printf "tcl     suites  %d found, %d would not load, total %d, passed %d, failed %d, skipped %d\n",
+             found, broken, total, passed, failed, skipped
+    }' "$@"
 done
 exit $status

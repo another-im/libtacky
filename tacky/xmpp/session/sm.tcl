@@ -193,6 +193,22 @@ proc ::tacky::xmpp::session::sm::Durable {S} {
     if {$d != 0 && $d < 0x80000000} { P $S durable_h $h }
 }
 
+# A stanza the core refused over a parser cap (a stub, stream.tcl's
+# Refused), which never reaches the host: counted as any inbound stanza,
+# and, when the host has handled and stored everything before it, taken as
+# handled and durable at once, so the next <a/> covers it and the server
+# does not replay it on a resume. Otherwise the host's next `handled`, of a
+# stanza behind it, covers it.
+proc ::tacky::xmpp::session::sm::Skipped {S node} {
+    set prior [expr {([G $S base_h] + [G $S received]) & 0xFFFFFFFF}]
+    Count $S $node
+    if {[G $S handled_h] == $prior && [G $S durable_h] == $prior} {
+        set h [expr {($prior + 1) & 0xFFFFFFFF}]
+        P $S handled_h $h
+        P $S durable_h $h
+    }
+}
+
 # An inbound stanza (message, presence, iq) on this stream. The id of an
 # IQ's answer (result or error) is noted while requests wait in the
 # unacked queue: a fresh session does not replay a request already answered
@@ -297,6 +313,40 @@ proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
     if {$n > [G $S max_unacked]} {
         session::Log $S warning "a stanza went out past the SM window: $n unacknowledged"
     }
+}
+
+# Whether $node is the request (an iq get or set) with $id addressed to $to
+# ("" for none: the server), as session::withdraw names one.
+proc ::tacky::xmpp::session::sm::IsRequest {node id to} {
+    if {[dict get $node tag] ne "iq"} { return 0 }
+    set attrs [dict get $node attrs]
+    return [expr {[dict getdef $attrs type ""] in {get set}
+        && [dict getdef $attrs id ""] eq $id && [dict getdef $attrs to ""] eq $to}]
+}
+
+# The request $id to $to the host withdrew (session::withdraw), off the
+# unacknowledged queue with its bytes, so neither a resume nor a fresh
+# session writes it again. The rest keep their seq: Pop goes by them, and
+# the server's h counts what it received, withdrawn or not. How many came
+# off.
+proc ::tacky::xmpp::session::sm::Withdraw {S id to} {
+    set unacked [G $S unacked]
+    set keep {}
+    set n 0
+    set freed 0
+    foreach e $unacked {
+        if {[IsRequest [lindex $e 1] $id $to]} {
+            incr n
+            incr freed [lindex $e 3]
+            continue
+        }
+        lappend keep $e
+    }
+    if {$n} {
+        P $S unacked $keep
+        P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+    }
+    return $n
 }
 
 # Whether a node is a stanza of the client namespace (RFC 6120 §8): a
@@ -700,11 +750,20 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # and asking again only makes the server do it twice -- a second MAM page, a
 # second upload slot, a second publish (the coordinator, 2026-10-26).
 #
-# Messages are always replayed. Returns {replay rejoins}, both lists of
-# {node op} pairs.
+# Messages are always replayed, all but a room's (type groupchat to the
+# room's bare JID) when $holdJoins: that one is held and handed up with the
+# joins, in `rejoins` too, for the room module to write once the fresh
+# session is in the room again. A room takes a message only from an
+# occupant, and the fresh session is none until it has rejoined: where the
+# server binds a new resource to every session (MongooseIM's Bind 2,
+# <tag>/<random>) the message replayed ahead of the join was refused
+# (not-acceptable) and its row failed, though the room had the first copy
+# (test_flaky_send.tcl's flaky-room-ack-lost-fresh). Returns {replay
+# rejoins}, both lists of {node op} pairs.
 proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}} {
     set out {}
     set held {}
+    set roomSends {}
     foreach e $replay {
         set node [lindex $e 0]
         set tag [dict get $node tag]
@@ -712,6 +771,11 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
         if {$tag eq "presence" && ![dict exists $attrs to]} continue
         if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
                 && [dict exists $answered [dict getdef $attrs id ""]]} continue
+        if {$holdJoins && $tag eq "message" && [dict getdef $attrs type ""] eq "groupchat"
+                && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0} {
+            lappend roomSends $e
+            continue
+        }
         if {$holdJoins && $tag eq "presence"} {
             set room [string tolower [lindex [split [dict get $attrs to] /] 0]]
             switch -- [RoomPresence $node] {
@@ -730,7 +794,7 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
     }
     set rejoins {}
     foreach {- h} $held { lappend rejoins $h }
-    return [list $out $rejoins]
+    return [list $out [concat $rejoins $roomSends]]
 }
 
 # join for a directed available presence to room/nick carrying XEP-0045's

@@ -183,6 +183,13 @@ snit::type tacky_message {
     # page is a round trip, which on a phone is the walk's cost as much as
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
+    # How many stranger-dropped results one account run keeps for a later
+    # page that may show we wrote to their sender (HoldStranger).
+    typevariable StrangerHeldMax 500
+    # How far back a walk from a stamp of ours with no stored row to
+    # continue after starts when our server's clock offset was never
+    # learnt (ServerBound): the skew it forgives.
+    typevariable ServerSkewWidenUs [expr {2 * 3600 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -371,6 +378,24 @@ snit::type tacky_message {
     # -> features, absent until known.
     variable OwnFeatures {}
     variable OwnFeaturesKnown 0
+    # Whether our account has an archive (XEP-0313): "" not known yet, 1
+    # it answered a catch-up page or our account's disco#info (or the
+    # server's) lists urn:xmpp:mam:2, 0 when the disco#info lists it
+    # nowhere or a query was refused as a service it does not have
+    # (NoArchiveError). Kept across streams; each says again. Under 0 the
+    # catch-up asks nothing and places no hole (DoCatchup): a hole the
+    # archive can never fill cut the chat's view at it, and paging back
+    # past it failed with the archive's error (RVL-TCL M2).
+    variable AccountArchive ""
+    # Our server's clock less ours (XEP-0202, ServerOffset), "" until
+    # learnt or read from the store; whether this session asked.
+    variable ServerOffsetUs ""
+    variable ServerOffsetAsked 0
+    variable ArchiveHolesDropped 0
+    # The account run's results the stranger rule dropped, kept for a
+    # later page of the run that shows we wrote to their sender
+    # (HoldStranger): {run R n N held {bareJid {resultNode ...} ...}}.
+    variable StrangerHeld {}
     variable OwnFeaturesAsked 0
     variable RoomFeatures {}
     # An album source message's id -> {chat ts} of its row, while the
@@ -384,6 +409,11 @@ snit::type tacky_message {
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
+    # Our reaction sends a bounce may still name (SetReactions,
+    # RevertReaction): stanza id -> {chat target target_ts sender label old
+    # sent at}, the newest ReactionSendsMax of them.
+    variable ReactionSends {}
+    typevariable ReactionSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
 
@@ -539,6 +569,7 @@ snit::type tacky_message {
         set OwnFeatures {}
         set OwnFeaturesKnown 0
         set OwnFeaturesAsked 0
+        set ServerOffsetAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
         set MdsKnown 0
@@ -902,6 +933,14 @@ snit::type tacky_message {
     method DoCatchup {} {
         if {![$self CatchupStart ""]} return
         set CatchupRetried 0
+        # Whether the account has an archive at all, asked beside the walk
+        # (OnOwnFeatures): one known to have none is not asked.
+        $self NeedOwnFeatures
+        if {$AccountArchive eq "0"} {
+            $self SettleNoArchive [dict create counts {} mins {} floor "" mode forward \
+                run [dict get $CatchupInFlight ""]]
+            return
+        }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
         if {$anchorTs eq ""} {
             $self FirstWalk
@@ -990,10 +1029,15 @@ snit::type tacky_message {
             return
         }
         if {[dict exists $mamResult error]} {
+            if {[NoArchiveError $mamResult]} {
+                $self SettleNoArchive $acc
+                return
+            }
             jlog debug "catch-up: the peek's page $page errored; walking from the anchor"
             $self StartWalk $acc
             return
         }
+        set AccountArchive 1
         set ids [dict create]
         foreach resultNode [dict get $mamResult messages] {
             dict set ids [xsearch $resultNode -get @id] 1
@@ -1017,8 +1061,10 @@ snit::type tacky_message {
             # `complete` alone no longer does: under the page's start
             # bound (PeekStart) it says only that nothing between the
             # bound and now was left out, and the bound is our clock's.
-            set closed [expr {[dict exists $acc after] && $anchorSid ne ""
-                && [dict exists $ids $anchorSid]}]
+            # From a stored row below the anchor (CatchupFromStart) that
+            # row's id on the page closes it the same way.
+            set closed [expr {[dict exists $acc after] && [dict get $acc after] ne ""
+                && [dict exists $ids [dict get $acc after]]}]
             if {!$closed} {
                 set holes [dict getdef $acc peekHoles {}]
                 dict for {jid aboveMin} $holes {
@@ -1172,11 +1218,22 @@ snit::type tacky_message {
         return $out
     }
 
-    # The forward walk without an id to continue after: from a little
-    # before the newest 1:1 timestamp, or before the oldest pending send
-    # (pendingTs) when that is earlier, oldest first. The archive's own
-    # order from a start bound is oldest-first, so `-after` paging carries
-    # on from the page's last id as it does from the anchor.
+    # The forward walk from before the anchor: a little before the newest
+    # 1:1 timestamp, before the oldest pending send (pendingTs) or before
+    # a wake's rows (suspectTs) when that is earlier. That stamp is our
+    # clock's, and the archive filters a `start` on its own: a server
+    # further behind than the margin left the rows it stamped below the
+    # bound off every page, the walk ended complete, its settle swept the
+    # holes above the bound and nothing fetched them again (RVL-TCL M1).
+    # So the walk continues after a stored row instead, the newest 1:1 row
+    # with an archive id at or below the stamp (StoredCursorBelow): the
+    # archive answers what it archived after that row, whatever either
+    # clock says. Its probes (ProbeIds) answer an item-not-found as the
+    # anchor's do. Only a store with no such row -- nothing it holds with
+    # an archive id is that old -- starts from the stamp, moved to the
+    # server's clock (ServerBound), the archive's order from a start
+    # bound being oldest-first, so `-after` paging carries on from the
+    # page's last id as it does from a row.
     method CatchupFromStart {acc} {
         set from [expr {[dict get $acc anchorTs] - $AnchorMarginUs}]
         if {[dict exists $acc pendingTs]} {
@@ -1186,10 +1243,83 @@ snit::type tacky_message {
             set from [expr {min($from, [dict get $acc suspectTs] - $AnchorMarginUs)}]
         }
         set from [expr {max($from, 0)}]
-        dict set acc start [FormatTimestampISO $from]
+        lassign [$self StoredCursorBelow [dict keys [dict getdef $acc newest {}]] $from] \
+            chat sid ts
+        if {$sid ne ""} {
+            dict unset acc start
+            dict set acc after $sid
+            dict set acc sweepFloor $ts
+            dict set acc probes [$self ProbeIds $chat $ts]
+            return $acc
+        }
+        dict set acc start [FormatTimestampISO [$self ServerBound $from]]
         dict set acc sweepFloor $from
         dict unset acc after
         return $acc
+    }
+
+    # A `start` bound for the archive from $us, a stamp of ours: the
+    # server's clock is the one the archive filters on, so a server behind
+    # ours by its offset (XEP-0202, LearnServerOffset) has the bound moved
+    # back by that much; one ahead leaves it (the bound only widens), and
+    # with no offset ever learnt it moves back ServerSkewWidenUs. Asks the
+    # offset for the next time when this session has not.
+    method ServerBound {us} {
+        $self LearnServerOffset
+        set off [$self ServerOffset]
+        if {$off eq ""} {
+            set us [expr {$us - $ServerSkewWidenUs}]
+        } elseif {$off < 0} {
+            set us [expr {$us + $off}]
+        }
+        expr {max($us, 0)}
+    }
+
+    # Our server's clock less ours in microseconds (XEP-0202), as last
+    # learnt (this session, or kept from an earlier one in module_state
+    # message/server_offset); "" when never.
+    method ServerOffset {} {
+        if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
+        if {[catch {[$client store] module_get_text [$client account_id] message server_offset} v]
+                || ![string is wide -strict $v]} { return "" }
+        set ServerOffsetUs $v
+        return $v
+    }
+
+    # Ask our server its time once a session (caps time), kept for the
+    # walks that must bound by a stamp (ServerBound).
+    method LearnServerOffset {} {
+        if {$ServerOffsetAsked || !$Live} return
+        set ServerOffsetAsked 1
+        if {[catch {$client caps time -command [mymethod OnServerTime] \
+                -onerror [list apply {{e} {}}]}]} return
+    }
+
+    method OnServerTime {answer} {
+        set off [expr {[dict get $answer offset_ms] * 1000}]
+        set ServerOffsetUs $off
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] message server_offset $off]]}
+    }
+
+    # Of the chats $chats, the stored row with an archive id at or below
+    # $ts whose stamp is the newest, as {chatJid serverId timestamp}, {}
+    # for none: where a walk from a stamp of ours continues instead
+    # (CatchupFromStart, MucWalkStart). A row held as retracted is left
+    # out, as ProbeIds leaves it (a moderated row's id is the one the
+    # archive dropped).
+    method StoredCursorBelow {chats ts} {
+        set best {}
+        set bestTs ""
+        foreach jid $chats {
+            lassign [$messagestore archivedIdsBelow $jid [expr {$ts + 1}] 1] sid sts
+            if {$sid eq ""} continue
+            if {$bestTs eq "" || $sts > $bestTs} {
+                set best [list $jid $sid $sts]
+                set bestTs $sts
+            }
+        }
+        return $best
     }
 
     # A new account's first walk (§5, CHATLIST.md §3): the last 30 days
@@ -1315,7 +1445,9 @@ snit::type tacky_message {
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             return [dict get $acc start]
         }
-        set anchorTs [dict getdef $acc anchorTs ""]
+        # The stored row the walk continues after: the anchor's, or one
+        # below it (CatchupFromStart), whose id on the page closes it.
+        set anchorTs [dict getdef $acc sweepFloor [dict getdef $acc anchorTs ""]]
         if {$anchorTs eq ""} { return "" }
         return [FormatTimestampISO [expr {max($anchorTs - $AnchorMarginUs, 0)}]]
     }
@@ -1402,6 +1534,12 @@ snit::type tacky_message {
                 $self CatchupQuery $acc $page
                 return
             }
+            # A service the server does not have: no archive to walk, now
+            # or at a retry.
+            if {[NoArchiveError $mamResult]} {
+                $self SettleNoArchive $acc
+                return
+            }
             # One more try at the same page: a timeout on a link that is
             # in fact up is the usual error here. A link that died has
             # settled this run already (<Interrupted>), and the next
@@ -1418,6 +1556,7 @@ snit::type tacky_message {
             return
         }
 
+        set AccountArchive 1
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0
@@ -1532,7 +1671,11 @@ snit::type tacky_message {
             set complete 1
             set reason ""
         }
-        if {!$complete} {
+        if {[dict getdef $acc noArchive 0]} {
+            # No archive: nothing a hole marks can ever be fetched, so none
+            # is placed, and those earlier runs left go (DropArchiveHoles).
+            $self DropArchiveHoles
+        } elseif {!$complete} {
             if {$forward} {
                 # Stopped short of now: what follows the run's top is
                 # unknown until the next connect walks again. Not for a
@@ -1635,6 +1778,16 @@ snit::type tacky_message {
         if {[dict exists $RoomWalkQueue $roomChatJid]} return
         if {![$self CatchupStart $roomChatJid]} return
         set run [dict get $CatchupInFlight $roomChatJid]
+        # A room whose disco#info of this connection lists no archive is
+        # not asked for one: its join asked for the history instead (muc
+        # ReadRoomHistory), and nothing is bracketed that no walk could
+        # fill (RVL-TCL M3).
+        regsub {\?join$} $roomChatJid {} roomJid
+        if {![catch {$client muc RoomInfoOf $roomJid} info] && [dict get $info fetched]
+                && ![dict get $info archived]} {
+            $self CatchupSettled $roomChatJid 0 no-archive
+            return
+        }
         set start [$self MucWalkStart $roomChatJid]
         if {$start eq ""} {
             # The first join's page is read in its turn, not as a peek
@@ -1683,8 +1836,10 @@ snit::type tacky_message {
     # Where a room's forward walk would start, read from the store before
     # the room's peek stores anything (after it, the room's newest is the
     # peek's): {mode after value <id> sweepFloor <its stamp>} past the
-    # room's newest stored id, {mode start value <stamp> sweepFloor
-    # <stamp>} from a stamp, "" when the room has nothing stored.
+    # room's newest stored id (or, from a pending send's or a wake's
+    # stamp, past the stored row at or below it), {mode start value
+    # <stamp> sweepFloor <stamp>} from a stamp the store holds nothing
+    # of the room below, "" when the room has nothing stored.
     method MucWalkStart {roomChatJid} {
         set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
         set sid ""
@@ -1734,7 +1889,19 @@ snit::type tacky_message {
         }
         if {$from ne ""} {
             set from [expr {max($from, 0)}]
-            return [dict create mode start value $from sweepFloor $from]
+            # After the room's stored row at or below the stamp rather
+            # than from the stamp, which is our clock's: a room whose
+            # clock is further behind left the rows it stamped below the
+            # bound off the walk, and its peek, complete from the bound,
+            # saw no gap (RVL-TCL M1, CatchupFromStart). From the stamp
+            # only when the store holds nothing of the room that old.
+            lassign [$self StoredCursorBelow [list $roomChatJid] $from] _ csid cts
+            if {$csid ne ""} {
+                return [dict create mode after value $csid sweepFloor $cts]
+            }
+            # The bound on the server's clock (ServerBound); the sweep
+            # floor stays the store's.
+            return [dict create mode start value [$self ServerBound $from] sweepFloor $from]
         }
         if {$frontier ne ""} { return $frontier }
         if {$sid eq ""} { return "" }
@@ -1761,6 +1928,12 @@ snit::type tacky_message {
         set start [dict get $RoomWalkStart $roomChatJid]
         dict unset RoomWalkStart $roomChatJid
         if {[dict exists $mamResult error]} {
+            # No archive at all: no walk, and no hole it could never fill.
+            if {[NoArchiveError $mamResult]} {
+                $self RoomFrontier $roomChatJid clear
+                $self CatchupSettled $roomChatJid 0 no-archive
+                return
+            }
             # No peek: the walk is all the room gets, as before peeks.
             dict set start peeked 0
             dict set RoomWalkQueue $roomChatJid $start
@@ -1896,7 +2069,7 @@ snit::type tacky_message {
     method OnMucCatchup {roomChatJid run mamResult} {
         if {![$self CatchupCurrent $roomChatJid $run]} return
         if {[dict exists $mamResult error]} {
-            $self CatchupSettled $roomChatJid 0
+            $self CatchupSettled $roomChatJid 0 [expr {[NoArchiveError $mamResult] ? "no-archive" : ""}]
             return
         }
         lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount _ mins
@@ -1959,6 +2132,10 @@ snit::type tacky_message {
                     return
                 }
                 $self CatchupSettled $roomChatJid $count
+                return
+            }
+            if {[NoArchiveError $mamResult]} {
+                $self CatchupSettled $roomChatJid $count no-archive
                 return
             }
             if {!$peeked} { $self MucStoppedShortHole $roomChatJid }
@@ -2088,8 +2265,19 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
-    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
+    #
+    # $replay is 1 for the results the stranger rule held earlier in the
+    # run (HoldStranger), filed again once a page showed we wrote to their
+    # sender: they bound and sweep nothing (their own page did), and are
+    # not held again.
+    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
         set myBareJid [jid bare [$client cget -jid]]
+        # Who the page shows we wrote to, judged before any of its results
+        # is filed (OwnRecipients): the written-to rule (IsStranger) asks
+        # the store at each row, and a newest-first page put a reply ahead
+        # of our own older message to its sender (RVL-TCL M4).
+        set pageWrote [expr {$fixedChatJid eq ""
+            ? [$self OwnRecipients [dict get $mamResult messages] $myBareJid] : {}}]
         set perChatCount [dict create]
         set peerRows 0
         # The archive ids this page has brought so far, in its order.
@@ -2194,8 +2382,12 @@ snit::type tacky_message {
                 # already judged (RoomKnownOrAdmitted) and a PM from a room we
                 # know pass, as they do live. It still bounds the page.
                 if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                        && ![dict exists $pageWrote $fromBare]
                         && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
                     jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                    # A page further down this run may hold our message to
+                    # them (a walk newest-first): kept until the run ends.
+                    if {!$replay} { $self HoldStranger $fromBare $resultNode }
                     set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
                     if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                         set archiveFloor $rts
@@ -2312,7 +2504,7 @@ snit::type tacky_message {
             # followed came in live, not archived yet) the page's own span is
             # empty.
             set now [clock microseconds]
-            dict for {jid maxTs} $perChatMax {
+            dict for {jid maxTs} [expr {$replay ? {} : $perChatMax}] {
                 set minTs [dict get $perChatMin $jid]
                 set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
                 if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
@@ -2338,6 +2530,19 @@ snit::type tacky_message {
         }
         } finally {
             $self PageMemo 0
+        }
+
+        # What the rule held earlier in the run from someone this page
+        # shows we wrote to is no stranger's: filed now, as its page would
+        # have filed it with our row stored first.
+        if {!$replay && [dict size $pageWrote]} {
+            set again [$self TakeStrangerHeld [dict keys $pageWrote]]
+            if {[llength $again]} {
+                lassign [$self CatchupPage [dict create messages $again complete 0] \
+                    "" "" 0 "" 1] againCounts _ _ _ againPeers
+                dict for {jid n} $againCounts { dict incr perChatCount $jid $n }
+                incr peerRows $againPeers
+            }
         }
 
         foreach {cFrom cNick cTs} $carriedNicks {
@@ -2456,6 +2661,8 @@ snit::type tacky_message {
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
+                # A reaction of ours refused: no row to fail, the set reverted.
+                if {[$self RevertReaction $chatJid $id]} return
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -2562,6 +2769,60 @@ snit::type tacky_message {
 
     # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
     # omemo's IsRoom (RoomMemo).
+    # The bare JIDs (normalised) a page of the account archive shows we
+    # wrote to: the `to` of each 1:1 message of ours on it with a body or
+    # an encrypted payload, the rows messagestore hasOwn finds once
+    # stored. The stranger rule admits them for the whole page
+    # (CatchupPage), as it does once our row is in the store.
+    method OwnRecipients {results myBareJid} {
+        set out [dict create]
+        foreach resultNode $results {
+            set msgNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0 message] 0]
+            if {$msgNode eq ""} continue
+            if {[xsearch $msgNode -get @type] in {groupchat error}} continue
+            set from [xsearch $msgNode -get @from]
+            set to [xsearch $msgNode -get @to]
+            if {![jid valid $from] || ![jid valid $to]} continue
+            if {![string equal -nocase [jid norm [jid bare $from]] $myBareJid]} continue
+            if {[xsearch $msgNode body] eq "" && [xsearch $msgNode encrypted] eq ""} continue
+            dict set out [jid norm [jid bare $to]] 1
+        }
+        return $out
+    }
+
+    # The account run's results the stranger rule dropped (CatchupPage),
+    # by sender: a later page of the same run that shows we wrote to the
+    # sender files them (TakeStrangerHeld). Kept for the run in flight
+    # only, StrangerHeldMax at most; a new run starts empty.
+    method HoldStranger {fromBare resultNode} {
+        set run [$self CatchupRun ""]
+        if {$run eq ""} return
+        if {[dict getdef $StrangerHeld run ""] ne $run} {
+            set StrangerHeld [dict create run $run n 0 held {}]
+        }
+        if {[dict get $StrangerHeld n] >= $StrangerHeldMax} return
+        dict set StrangerHeld n [expr {[dict get $StrangerHeld n] + 1}]
+        set held [dict get $StrangerHeld held]
+        dict lappend held $fromBare $resultNode
+        dict set StrangerHeld held $held
+    }
+
+    # The held results of the senders $jids, in the order they came, and
+    # forgotten; {} when the run in flight held none of theirs.
+    method TakeStrangerHeld {jids} {
+        set run [$self CatchupRun ""]
+        if {$run eq "" || [dict getdef $StrangerHeld run ""] ne $run} { return {} }
+        set held [dict get $StrangerHeld held]
+        set out {}
+        foreach jid $jids {
+            if {![dict exists $held $jid]} continue
+            lappend out {*}[dict get $held $jid]
+            dict unset held $jid
+        }
+        dict set StrangerHeld held $held
+        return $out
+    }
+
     method PageMemo {on} {
         set InPage $on
         set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]
@@ -5304,7 +5565,9 @@ snit::type tacky_message {
     #   3. the caption as a message of its own attached to the announcement
     #      (send's -attach_ts), folded into the row.
     # A room that does not advertise both urn:xmpp:sid:0 and urn:xmpp:mam:2
-    # (the desktop's test that a message there can be referenced), or a url
+    # (the desktop's test that a message there can be referenced; XEP-0045's
+    # muc#stable_id, MongooseIM's word for the stanza-ids, does for the
+    # first), or a url
     # file without a hash, sends the files one by one (send_file) instead,
     # the caption attached to the last. Into an encrypted chat each file
     # goes as a send_file of its own, the caption one encrypted message
@@ -5360,7 +5623,8 @@ snit::type tacky_message {
             lappend hashes $h
         }
         set room [IsRoomChatJid $chatJid]
-        set referable [expr {!$room || ([$client muc MayHave $toJid urn:xmpp:sid:0]
+        set referable [expr {!$room || (([$client muc MayHave $toJid urn:xmpp:sid:0]
+                || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
         # An encrypted Matrix chat likewise: each file its own event.
         if {$at eq "" && ($encMode ne "" || $hashless || !$referable
@@ -5914,6 +6178,7 @@ snit::type tacky_message {
     }
 
     method MarkP2pSendFailed {chatJid oid ts reason {text ""}} {
+        if {[$messagestore rowByOwnId $chatJid $oid] eq ""} return
         $messagestore markUploadFailed $chatJid $oid $text
         $messagestore setP2pRow $chatJid $ts -fail_reason $reason
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
@@ -5954,9 +6219,12 @@ snit::type tacky_message {
     # OMEMO peer's element carries the body alone (BuildMessageStanza):
     # the row on the device that took the file is its session-initiate's.
     method SendAnnouncement {chatJid oid ts att encMode url sid peer} {
+        set ownRow [$messagestore rowByOwnId $chatJid $oid]
+        # The row is gone (`delete`): nothing of it is announced.
+        if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
+        lassign [RowThread $ownRow] thread threadParent
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
@@ -6288,9 +6556,11 @@ snit::type tacky_message {
             $self FailUpload $chatJid $oid $ts $text
             return
         }
+        set ownRow [$messagestore rowByOwnId $chatJid $oid]
+        # The row is gone (`delete`): nothing of it is sent.
+        if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set ownRow [$messagestore rowByOwnId $chatJid $oid]
         lassign [RowThread $ownRow] thread threadParent
         # A file sent as a reply (send_file -reply_to_ts with no caption).
         set replyId [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_id]}]
@@ -6965,6 +7235,11 @@ snit::type tacky_message {
         set oid     [dict get $msg own_id]
         # double check encryption desire
         set dbRow [$messagestore rowByOwnId $chatJid $oid]
+        # A row deleted here (`delete`) before it left is never sent.
+        if {$dbRow eq "" && [$messagestore deletedId $chatJid $oid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: deleted here, not sent"
+            return
+        }
         # Only a row still pending goes out, and not while the current
         # stream holds it: one the server confirmed, or one already failed,
         # is past retrying (resend flips a failed row back to pending
@@ -7449,7 +7724,59 @@ snit::type tacky_message {
         if {$feats eq "unknown"} return
         set OwnFeatures $feats
         set OwnFeaturesKnown 1
+        set serverFeats {}
+        catch {set serverFeats [$client caps server_features]}
+        set was $AccountArchive
+        if {"urn:xmpp:mam:2" in $feats || "urn:xmpp:mam:2" in $serverFeats} {
+            set AccountArchive 1
+            # Known to have none until now, so this stream's catch-up
+            # asked nothing: it walks now.
+            if {$was eq "0" && $Live && ![dict exists $CatchupInFlight ""]} {
+                $self DoCatchup
+            }
+        } elseif {[llength $serverFeats] && $AccountArchive ne "1"} {
+            # Listed by neither our account nor our server (both answered),
+            # and no page answered yet: none (a page that answers later
+            # says otherwise).
+            set AccountArchive 0
+        }
         $self SettleProvisionalSids ""
+    }
+
+    # Whether a MAM error says the archive is not there at all: a service
+    # the server does not have (RFC 6120 §8.3.3.19 service-unavailable, as
+    # a server answers a namespace it does not serve, or
+    # feature-not-implemented), rather than one that failed this once: an
+    # error of type `wait` says to try again later, and is not this.
+    proc NoArchiveError {mamResult} {
+        expr {[dict getdef $mamResult error_condition ""]
+                in {service-unavailable feature-not-implemented}
+            && [dict getdef $mamResult error_type ""] ne "wait"}
+    }
+
+    # Settle the account run on a server with no archive (AccountArchive
+    # 0): what came in live is all there is, so the run places no hole
+    # (SettleCatchup) and says so (<CatchupDone> -reason no-archive).
+    method SettleNoArchive {acc} {
+        if {$AccountArchive ne "0"} {
+            jlog warn "catch-up: the account has no archive (XEP-0313); no catch-up"
+        }
+        set AccountArchive 0
+        dict set acc noArchive 1
+        $self SettleCatchup $acc 0 no-archive
+    }
+
+    # The holes of the 1:1 chats, gone: on an account with no archive
+    # they mark nothing that can be fetched, and the chat's view stopped
+    # at each (messagestore get latest). Once per client, at the first
+    # run that finds the archive missing.
+    method DropArchiveHoles {} {
+        if {$ArchiveHolesDropped} return
+        set ArchiveHolesDropped 1
+        foreach {jid _} [$messagestore newestArchived] {
+            if {[string match {*\?join} $jid]} continue
+            $messagestore hole removeBetween $jid 0 9223372036854775807
+        }
     }
 
     # A joined room's disco#info: whether its stanza-ids are its own.
@@ -7638,6 +7965,64 @@ snit::type tacky_message {
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
         return $n
+    }
+
+    # delete -chat $chatJid -ids $ids
+    # Delete messages of one chat from this device's history: the rows
+    # whose ids (Message.id) are $ids, any number of them, each
+    # with the captions folded into it (messagestore deleteRows). With
+    # `preserve_history` on (the default) they move to the store's archive,
+    # their revisions, reactions and downloaded files kept; off, they are
+    # deleted with them, their files uncached. Unlike clear_history's rows
+    # they do not come back: the ids they went by are kept, and a copy the
+    # archive, a carbon or a room's reflection brings again is dropped.
+    # Local only, nothing is retracted. Every id must name a message of the
+    # chat, or nothing is deleted. Answers the count of rows that went;
+    # emits message <Deleted> -jid $chat -ids {...} once, which the chat
+    # list hears to re-emit the chat's row (its preview and tallies).
+    tackymethod delete {args} {
+        array set opts {-chat "" -ids {}}
+        array set opts $args
+        set chatJid $opts(-chat)
+        if {$chatJid eq ""} { error "delete: -chat is required" }
+        set chatJid [jid norm $chatJid]
+        set ids {}
+        set seen {}
+        foreach id $opts(-ids) {
+            if {[dict exists $seen $id]} continue
+            dict set seen $id 1
+            lappend ids $id
+        }
+        if {![llength $ids]} { error "delete: -ids names no message" }
+        set sending {}
+        foreach id $ids {
+            set ts [$messagestore stampOf $chatJid $id]
+            set row [expr {$ts eq "" ? "" : [$self MessageRowAt $chatJid $ts]}]
+            if {$row eq ""} { error "no message $id in $chatJid" }
+            if {[dict get $row own_id] ne ""
+                    && [dict get $row server_status] in {uploading pending}} {
+                lappend sending [list $ts [dict get $row own_id]]
+            }
+        }
+        set out [$messagestore deleteRows $chatJid $ids]
+        $self UncacheUrls [dict get $out urls]
+        set gone [dict get $out ids]
+        # A send of ours still on its way stops here: its upload or direct
+        # transfer (the file module's transfer under the row's stamp) is
+        # cancelled, and it holds no later send of the chat any more (Held).
+        # What finishes anyway finds no row and sends nothing (OnUploaded,
+        # SendAnnouncement, RetrySend), so a message deleted before it left
+        # never leaves.
+        foreach s $sending {
+            lassign $s ts oid
+            dict unset Held $oid
+            catch {$client file cancel -id $ts}
+        }
+        if {[llength $sending]} { $self FlushHeld $chatJid }
+        if {[llength $gone]} {
+            $client emit message <Deleted> -jid $chatJid -ids $gone
+        }
+        return [llength $gone]
     }
 
     # mark_own_read -chat $chatJid -timestamp $ts
@@ -8449,7 +8834,7 @@ snit::type tacky_message {
         # Megolm event of its own (matrix.tcl React), after the set is ours
         # here.
         set matrix [$self MatrixRoutes $chatJid]
-        if {$matrix} { set old [$messagestore ownReactions $chatJid $targetId $ownId] }
+        set old [$messagestore ownReactions $chatJid $targetId $ownId]
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
             $emojis [clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
@@ -8458,7 +8843,36 @@ snit::type tacky_message {
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        $self SendReactions $toJid $msgType $targetId $emojis
+        set rid [$self SendReactions $toJid $msgType $targetId $emojis]
+        dict set ReactionSends $rid [dict create chat $chatJid target $targetId \
+            target_ts $targetTs sender $ownId label $ownLabel old $old sent $emojis \
+            at [clock microseconds]]
+        if {[dict size $ReactionSends] > $ReactionSendsMax} {
+            set ReactionSends [dict remove $ReactionSends [lindex [dict keys $ReactionSends] 0]]
+        }
+    }
+
+    # A bounce of our reaction send $id (XEP-0444 3.3: the receiver may
+    # refuse it with an error naming the stanza, and the sender MUST revert
+    # the reactions to their previous state -- interop 2026-11-07, XEP-0444
+    # on all three servers): our set on the target goes back to what it was
+    # before the send, unless a newer reaction of ours has replaced it
+    # since. 1 when $id was such a send (handled), else 0.
+    method RevertReaction {chatJid id} {
+        if {![dict exists $ReactionSends $id]} { return 0 }
+        set r [dict get $ReactionSends $id]
+        dict unset ReactionSends $id
+        if {[jid norm [dict get $r chat]] ne [jid norm $chatJid]} { return 0 }
+        if {[dict get $r at] < [clock microseconds] - $BounceWindowUs} { return 1 }
+        set target [dict get $r target]
+        if {[$messagestore ownReactions $chatJid $target [dict get $r sender]] ne [dict get $r sent]} {
+            return 1
+        }
+        jlog inform "reaction $id to $target in $chatJid refused: our reactions back to what they were"
+        $messagestore applyReaction $chatJid $target [dict get $r sender] [dict get $r label] 1 \
+            [dict get $r old] [clock microseconds] local
+        $self EmitReactionPatch $chatJid [dict get $r target_ts]
+        return 1
     }
 
     # Wire id an XEP-0308 correction / XEP-0424 retraction must reference:
@@ -8588,6 +9002,7 @@ snit::type tacky_message {
             }
             j store -ns urn:xmpp:hints
         }]
+        return $rid
     }
 
     # history -chat $chatJid ?-before $ts? ?-after $ts? ?-limit 50?
@@ -8790,6 +9205,41 @@ snit::type tacky_message {
         $client mam queryChat $chatJid {*}$mamArgs
     }
 
+    # A page paged back into ($before: the stamp its cursor is at or above,
+    # "" for the chat's oldest citizen) is older than every row stored at or
+    # above that. A row of it whose stamp a stored citizen has already -- an
+    # archive stamping milliseconds (Openfire's), a burst across the page's
+    # newer edge -- goes under that row (messagestore `store`,
+    # before_stored) when the citizen is newer: one later in this page
+    # (stored before, by the peek, and here again), or one not of this page
+    # at or above $before; bumped above it as ever when it is older (earlier
+    # in this page, or below $before: the walk's, stored from the gap's
+    # other end). Bumped above a newer one, the burst read out of its order.
+    method MarkOlderThanStored {chatJid mamResult toStore before} {
+        set order [dict create]
+        set i 0
+        foreach resultNode [dict get $mamResult messages] {
+            set id [xsearch $resultNode -get @id]
+            if {$id ne "" && ![dict exists $order $id]} { dict set order $id $i }
+            incr i
+        }
+        lmap m $toStore {
+            set at [$messagestore rowAt $chatJid [dict get $m timestamp]]
+            set atSid [expr {$at eq "" ? "" : [dict getdef $at server_id ""]}]
+            if {$atSid ne ""} {
+                set mSid [dict getdef $m server_id ""]
+                if {[dict exists $order $atSid]} {
+                    set newer [expr {[dict exists $order $mSid]
+                        && [dict get $order $atSid] > [dict get $order $mSid]}]
+                } else {
+                    set newer [expr {$before eq "" || [dict get $at timestamp] >= $before}]
+                }
+                if {$newer} { dict set m before_stored 1 }
+            }
+            set m
+        }
+    }
+
     method OnFetch {chatJid before after limit callback onerror tag direction \
                     wasBounded cursorId attempt scope page mamResult} {
         if {[dict exists $mamResult error]} {
@@ -8806,6 +9256,14 @@ snit::type tacky_message {
                     $onerror $tag $wasBounded [expr {$attempt + 1}] $scope
                 return
             }
+            # No archive at all (NoArchiveError): the store is all there
+            # is, so the hole that sent the read here marks nothing to
+            # fetch. It goes, and the rows stored beyond it are the page:
+            # left, the chat's view stopped at it for good (RVL-TCL M2).
+            # With nothing beyond, the error says there is no archive.
+            if {[NoArchiveError $mamResult]} {
+                $self ClearBoundingHole $chatJid $direction $before $after $wasBounded
+            }
             set local [$self GetLocal $chatJid $before $after $limit $scope]
             # A short page is an ordinary answer; an empty one reads as "the
             # archive ends here", and callers stop paging for good on it.
@@ -8821,6 +9279,9 @@ snit::type tacky_message {
         # (each carries a timestamp) so the hole ops below still span the
         # true archive range.
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
+        if {$direction eq "older" && [llength $toStore]} {
+            set toStore [$self MarkOlderThanStored $chatJid $mamResult $toStore $before]
+        }
         # Store the new batch (even if cancelled - data is useful). A page
         # can hold the chat's newest row (the first open's, or a newer page
         # read up to the end), so the tail moves with it like every other
@@ -9953,6 +10414,14 @@ snit::type tacky_message {
                     sealed [dict getdef $v sealed 0]]
             }
         }
+        # A message the user deleted here (`delete`): its copy -- the
+        # archive's, a carbon, a room's reflection -- is known and dropped
+        # before anything is opened. By its stanza-id or our own id here; by
+        # an origin-id, which only its author names, once it is parsed
+        # (messagestore store).
+        if {[$messagestore isDeleted $chatJid $serverId $ownId ""]} {
+            return [dict create verdict drop timestamp $ts]
+        }
         # A scheduled message of ours that its scheduler released (a carbon,
         # the archive's copy): the row this device holds, plaintext and all,
         # becomes the history's, matched by origin-id before anything is
@@ -10105,6 +10574,9 @@ snit::type tacky_message {
             return [dict create verdict edit timestamp $ts clock $clock {*}$edit]
         }
         set retract [$self ParseRetraction $chatJid $msgNode]
+        if {[dict exists $retract drop]} {
+            return [dict create verdict drop timestamp $ts]
+        }
         if {$retract ne ""} {
             return [dict create verdict retract timestamp $ts {*}$retract]
         }
@@ -10396,8 +10868,13 @@ snit::type tacky_message {
     }
 
     # Extract an XEP-0424/0425 retraction into {target_id from sender
-    # moderated_by reason}, or "" when the stanza carries none or it is not
-    # authorized; `pending 1` when the target is not stored yet (ParsePatch).
+    # moderated_by reason}, or "" when the stanza carries none; `pending 1`
+    # when the target is not stored yet (ParsePatch); {drop 1} when its
+    # sender may not retract the message it names. That one is no message
+    # either: XEP-0424 6.1 says a <body/> beside a <retract/> is never shown,
+    # fallback or not, and stored as a row of its own a refused retraction
+    # put its fallback text in the chat (interop 2026-11-07, XEP-0424 on all
+    # three servers).
     # Two forms: <retract> (a sender's own, or in a room the moderated
     # broadcast with <moderated by/> and <reason/> inside), and in a room the
     # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>.
@@ -10442,7 +10919,10 @@ snit::type tacky_message {
             dict set r pending 1
             return $r
         }
-        if {$row eq ""} { return "" }
+        if {$row eq ""} {
+            jlog inform "retraction of '$targetId' in $chatJid from $rawFrom refused: not its author's"
+            return [dict create drop 1]
+        }
         dict set r target_ts [dict get $row timestamp]
         return $r
     }
@@ -12192,7 +12672,10 @@ proc ReplyBody {msgNode body} {
 #   direct    XEP-0249: <x jabber:x:conference jid=.../> from the inviter.
 # A relayed one often carries both; the mediated reading wins, since the
 # direct element's sender there is the room. `inviter` is a bare JID, ""
-# when the room does not say.
+# when the room does not say or names the inviter by occupant JID (7.8.2
+# allows that; its bare JID is the room's own). `decline_to` is the address
+# a decline names, the inviter as the room gave it: the occupant JID kept
+# whole, a real JID bare (muc decline_invite).
 proc ParseInvite {msgNode} {
     set from [xsearch $msgNode -get @from]
     # Neither kind is a room's traffic: an occupant posting one to the room
@@ -12217,9 +12700,23 @@ proc ParseInvite {msgNode} {
     }
     if {![jid valid $room] || [jid username $room] eq ""
             || [jid resource $room] ne "" || [jid query $room] ne ""} { return "" }
-    set inviter [expr {[jid valid $inviter] ? [jid norm [jid bare $inviter]] : ""}]
+    set declineTo ""
+    if {[jid valid $inviter]} {
+        set bare [jid norm [jid bare $inviter]]
+        if {$relayed && $bare eq [jid norm $room] && [jid resource $inviter] ne ""} {
+            # An occupant of the room: a decline to the room's bare JID
+            # would be addressed to the room itself and reach nobody.
+            set declineTo [jid norm $inviter]
+            set inviter ""
+        } else {
+            set inviter $bare
+            set declineTo $bare
+        }
+    } else {
+        set inviter ""
+    }
     dict create kind room room [jid norm $room] inviter $inviter \
-        reason $reason password $password relayed $relayed
+        reason $reason password $password relayed $relayed decline_to $declineTo
 }
 
 # An XEP-0482 invite to a Muji call (urn:xmpp:call-invites:0 <invite> with

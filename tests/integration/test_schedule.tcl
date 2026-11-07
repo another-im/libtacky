@@ -276,14 +276,23 @@ namespace eval ::test::schedule_int {
             # merged tree's whole set of 2026-11-02, Prosody: the list still
             # empty, the case's third result 0 for the keys alone), so the
             # wait is for the list, 3 s at least and 20 s at most.
+            # Nor is a list that just landed settled: its keys and trust
+            # come in after it, device by device (2026-11-07, Prosody under
+            # six rigs: the baseline taken mid-way, the third result 0). So
+            # the baseline is the list once it has stayed the same for two
+            # seconds, within the same 20 s.
             set end [expr {[clock milliseconds] + 3000}]
             set most [expr {[clock milliseconds] + 20000}]
-            while {[clock milliseconds] < $end
-                    || ([clock milliseconds] < $most && [llength [ownKeys $c $ROMEO]] == 0)} {
+            set own [ownKeys $c $ROMEO]
+            set since [clock milliseconds]
+            while {[clock milliseconds] < $most
+                    && ([clock milliseconds] < $end || [llength $own] == 0
+                        || [clock milliseconds] - $since < 2000)} {
                 after 100 {set ::test::schedule_int::tick 1}
                 vwait ::test::schedule_int::tick
+                set now [ownKeys $c $ROMEO]
+                if {$now ne $own} { set own $now; set since [clock milliseconds] }
             }
-            set own [ownKeys $c $ROMEO]
             foreach what {added changed} {
                 tacky::xmpp::component send $Evil [j message -type headline -to $ROMEO {
                     j changed -ns urn:tacky:schedule:0 -with x@$dom -id E1 -what $what
@@ -301,7 +310,9 @@ namespace eval ::test::schedule_int {
             foreach row [scheduled $ROMEO x@$dom] {
                 catch {tacky schedule cancel -acc $ROMEO -chat x@$dom -timestamp [dict get $row timestamp]}
             }
+            set after [ownKeys $c $ROMEO]
+            if {$after ne $own} { puts stderr "schedule-int: own devices before {$own} after {$after}" }
             list $EvilAsked [expr {"planted1" in $rows}] \
-                [expr {[ownKeys $c $ROMEO] eq $own && [llength $own] > 0}]
+                [expr {$after eq $own && [llength $own] > 0}]
         } -result {{} 0 1}
 }

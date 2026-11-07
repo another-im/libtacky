@@ -292,48 +292,6 @@ test pubsub-private-precondition-after-our-configuration-publishes-bare \
             [llength [xsearch $bare pubsub publish-options]] [xsearch $::ans -get @type]
     } -result {x 0 result}
 
-test pubsub-private-precondition-never-publishes-bare \
-    {a node the server will not configure stays unwritten: the caller hears the refusal, and no publish without options goes out} \
-    {*}$ps_common -body {
-        set ::ans ""
-        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
-        answer_last error [precondition_error]
-        config_form_answer
-        set req [lindex [c.conn get_written] end]
-        c.conn clear
-        c.conn feed [j iq -type error -id [xsearch $req -get @id] {
-            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
-        }]
-        update
-        list [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
-    } -result {0 precondition-not-met}
-
-test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
-    {a server that refuses max_items=max in the configuration form is asked again with a number} \
-    {*}$ps_common -body {
-        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
-        answer_last error [precondition_error]
-        answer_last result {
-            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
-                j configure -node test:a {
-                    j x -ns jabber:x:data -type form {
-                        j field -var pubsub#max_items -type text-single { j value -body 10 }
-                        j field -var pubsub#access_model -type list-single { j value -body presence }
-                    }
-                }
-            }
-        }
-        set first [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
-        answer_last error {
-            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
-        }
-        set second [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
-        answer_last result
-        set again [lindex [c.conn get_written] end]
-        list $first $second \
-            [xsearch $again pubsub publish-options x field @var pubsub#max_items value -get body]
-    } -result {max 1000 1000}
-
 # MongooseIM (6.10, mod_pubsub_old) at times answers a fetch of a node's
 # configuration with undefined-condition: the configuration is then
 # submitted as our fields alone, which a service merges into the node's.
@@ -361,6 +319,81 @@ proc field_values {x} {
     }
     return $out
 }
+
+test pubsub-private-precondition-never-publishes-bare \
+    {a node the server will not configure stays unwritten: its own form refused, then our fields alone, the caller hears the refusal, and no publish without options goes out} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        config_form_answer
+        clear_and_answer error {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set alone [lindex [c.conn get_written] end]
+        clear_and_answer error {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        list [field_values [lindex [xsearch $alone pubsub configure x] 0]] \
+            [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
+    } -result {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config pubsub#persist_items true pubsub#max_items 250 pubsub#access_model whitelist} 0 precondition-not-met}
+
+# Openfire 5.1 refuses its own node form sent back (an empty
+# pubsub#collection it offers is looked up as a collection): the node is
+# configured with our fields alone, and the item published again.
+test pubsub-own-form-refused-submits-our-fields-alone \
+    {the node's own form refused back: a form of our fields alone goes up, and once taken the item is published with the options} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishItem test:o [j item -id x] {pubsub#access_model open} {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        answer_last result {
+            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node test:o {
+                    j x -ns jabber:x:data -type form {
+                        j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#node_config }
+                        j field -var pubsub#collection -type text-single
+                        j field -var pubsub#access_model -type list-single { j value -body presence }
+                    }
+                }
+            }
+        }
+        set full [lindex [xsearch [lindex [c.conn get_written] end] pubsub configure x] 0]
+        answer_last error { j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        set alone [lindex [xsearch [lindex [c.conn get_written] end] pubsub configure x] 0]
+        answer_last result
+        set again [lindex [c.conn get_written] end]
+        answer_last result
+        list [expr {"pubsub#collection" in [field_values $full]}] [field_values $alone] \
+            [xsearch $again pubsub publish-options x field @var pubsub#access_model value -get body] \
+            [xsearch $::ans -get @type]
+    } -result {1 {FORM_TYPE http://jabber.org/protocol/pubsub#node_config pubsub#access_model open} open result}
+
+test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
+    {a server that refuses max_items=max in the configuration form is asked again with a number} \
+    {*}$ps_common -body {
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        answer_last result {
+            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node test:a {
+                    j x -ns jabber:x:data -type form {
+                        j field -var pubsub#max_items -type text-single { j value -body 10 }
+                        j field -var pubsub#access_model -type list-single { j value -body presence }
+                    }
+                }
+            }
+        }
+        set first [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
+        answer_last error {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set second [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
+        answer_last result
+        set again [lindex [c.conn get_written] end]
+        list $first $second \
+            [xsearch $again pubsub publish-options x field @var pubsub#max_items value -get body]
+    } -result {max 1000 1000}
 
 test pubsub-private-form-fetch-refused-submits-our-fields-alone \
     {a refused configuration fetch: the node is configured with a form of our fields alone, whitelist among them, and after the server took it a publish refused again goes out bare} \

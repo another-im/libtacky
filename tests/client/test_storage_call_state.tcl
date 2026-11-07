@@ -1539,3 +1539,93 @@ test keep-an-account-removed-between-closes-the-handed-stream \
         t DropHandovers
         list [expr {[lindex $kept 0] ne ""}] [lindex $kept 1] [info commands $cn]
     } -result {1 0 {}}
+
+# The iq id space across the switch (the review of 2026-11-07, A-H1): the
+# two clients' requests share one stream, so the next client's ids start
+# above the last one's, and an answer to the old client's request still on
+# its way reaches no handler of the new one.
+proc keep_iq_ids {stanzas} {
+    set out {}
+    foreach st $stanzas {
+        if {[dict get $st tag] eq "iq" && [dict getdef $st attrs type ""] in {get set}} {
+            lappend out [dict get $st attrs id]
+        }
+    }
+    return $out
+}
+
+test keep-the-iq-ids-go-on-across-the-switch \
+    {the call tier's first request on the kept stream is numbered above the full client's last one, and the full client's answer arriving after the switch is dropped, not handed to the call tier's handler} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a conn clear
+        $a iq request -type get -payload [j query -ns urn:test:old] \
+            -command {apply {{st} { lappend ::keep_old $st }}}
+        set oldId [lindex [keep_iq_ids [$a conn get_written]] end]
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn clear
+        set ::keep_new {}
+        $c iq request -type get -payload [j query -ns urn:test:new] \
+            -command {apply {{st} { lappend ::keep_new [xsearch $st 0 -get ns] }}}
+        set newId [lindex [keep_iq_ids [$c conn get_written]] end]
+        # The old client's answer, late: nobody asked for it here.
+        $c conn feed [j iq -type result -id $oldId -to alice@example.com/res {
+            j query -ns urn:test:old
+        }]
+        set stray $::keep_new
+        $c conn feed [j iq -type result -id $newId -to alice@example.com/res {
+            j query -ns urn:test:new
+        }]
+        list [$c tier] [expr {$newId > $oldId}] $stray $::keep_new
+    } -result {call 1 {} urn:test:new}
+
+test keep-the-iq-ids-go-on-across-the-unlock-too \
+    {the full client built at the unlock numbers its requests above the call tier's} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn clear
+        $c iq request -type get -payload [j query -ns urn:test:call]
+        set callId [lindex [keep_iq_ids [$c conn get_written]] end]
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f conn clear
+        $f iq request -type get -payload [j query -ns urn:test:full]
+        set fullId [lindex [keep_iq_ids [$f conn get_written]] end]
+        list [$f tier] [expr {$fullId > $callId}]
+    } -result {full 1}
+
+# The ack hold across the switch (the review of 2026-11-07, A-H2): a burst
+# whose commit failed leaves the session's handled count above what is on
+# disk, and only a new connection rewinds it; the next client on the kept
+# stream must not ack either.
+test keep-the-ack-hold-goes-with-the-stream \
+    {a burst whose commit failed in the full client holds the acks on the kept stream for the call tier too (its Durable sends no <a/>), and for the full client built at the unlock, until a new connection's ready} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set db [[$a store] db]
+        $db commit_hook {expr 1}
+        $a conn feed [closetest_chat alice@example.com peer@example.com m1 "rolled back"]
+        catch {$a Durable}
+        $db commit_hook {}
+        set held [$a ackHeld]
+        set durables [$a conn get_durables]
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com m2 "sealed"]
+        $c Durable
+        set call [list [$c tier] [$c ackHeld] [expr {[$c conn get_durables] - $durables}]]
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f Durable
+        set full [list [$f tier] [$f ackHeld] [expr {[$f conn get_durables] - $durables}]]
+        # The stream dropped and resumed: a new connection, its count rewound.
+        $f conn fire_ready 1
+        $f Durable
+        list $held $call $full [$f ackHeld] [expr {[$f conn get_durables] - $durables}]
+    } -result {1 {call 1 0} {full 1 0} 0 1}

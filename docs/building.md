@@ -55,6 +55,7 @@ Other platforms:
     make test-tacky-prosody                    # against a real Prosody
     make test-tacky-ejabberd                   # against a real ejabberd
     make test-tacky-mongooseim                 # against a real MongooseIM
+    make test-tacky-openfire                   # against a real Openfire
 
 The Tcl suites need no server; in-process peers stand in for it.
 

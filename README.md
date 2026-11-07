@@ -138,10 +138,21 @@ Integration results, measured on 1.2.0-rc5 (2026-11-06, at commit
 |---|---:|---:|---:|
 | Prosody 13 | 298 | 0 | 62 |
 | ejabberd 26.09 | 336 | 0 | 24 |
-| MongooseIM 6.10.0 | 160 | 0 | 49 |
+| MongooseIM 6.10.0 | 277 | 2 | 83 |
+| Openfire 5.1.2 | 277 | 1 | 84 |
 
-MongooseIM's row is from v1.1 (2026-10-23); it was not rerun since. Skips
-are features a server or its rig lacks.
+MongooseIM's row is from 2026-11-07, two rigs, at the head of
+test/mongooseim-12; its two failures are intermittent (an OMEMO sticker
+and a mixed-case chat case, each passing on rerun).
+Openfire's is from 2026-11-07 (branch test/openfire-rig, two rigs, 7 min):
+its one failure is a hosted three-way group call whose mesh did not come
+up in time, which fails now and then on every rig under load. Skips are
+features a server or its rig lacks.
+
+[docs/rigs.md](docs/rigs.md) has the matrix behind this table: per suite
+and server, the cases that run and those skipped, with the reason, and the
+cases no server runs. `make stats` regenerates it, from a
+`tests/servers/sharded.sh all` run with `RIG_LOGS=_build/shards`.
 
 Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
@@ -188,7 +199,7 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make tackyd-json`, `make tackyd` | the two executables |
 | `make test` | every suite that needs no server |
-| `make test-tacky-prosody`, `-ejabberd`, `-mongooseim` | integration suites against a server in a container |
+| `make test-tacky-prosody`, `-ejabberd`, `-mongooseim`, `-openfire` | integration suites against a server in a container |
 | `make coverage-all` | the coverage run behind the table above |
 | `make audit` | every `Cargo.lock` against the RustSec advisory database (`audit.toml` is the allow-list); in `make gate` |
 | `make docs` | handbook, README numbers, DOAP file, Rust API docs |

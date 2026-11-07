@@ -172,16 +172,28 @@ namespace eval ::test::catchup_hist {
             foreach u $omemo {
                 # The recipient's device id is there before its device list
                 # is published: asked too early, the sender finds no device
-                # and writes in the clear. Asked again until it would encrypt.
+                # and writes in the clear. Asked again until it would encrypt
+                # to this device: a list read before the publish that still
+                # names a device an earlier case left behind (a front end
+                # killed with its device on the list, a retire cut short)
+                # reads as encrypting too, and every message then goes to
+                # that device alone -- not for this one, all folded into one
+                # unreadable run (2026-11-05 and 11-07 on loaded ejabberd
+                # rigs: catchup0, the first one asked, 1 row for 500 sent).
                 set c [tacky client $u@$HOST]
+                set mine [$me omemo device_id]
                 set deadline [expr {[clock milliseconds] + $TIMEOUT}]
                 while 1 {
                     set ::test::catchup_hist::prep 0
                     $c omemo prepare_chat -jid $ME \
                         -command {apply {args { set ::test::catchup_hist::prep 1 }}}
                     wait_value ::test::catchup_hist::prep 1 $TIMEOUT
-                    if {[dict get [$c omemo chat_state -jid $ME] enabled]} break
-                    if {[clock milliseconds] > $deadline} { error "$u never saw $ME's OMEMO device" }
+                    set listed [$c omemo device_list -jid $ME]
+                    if {[dict get [$c omemo chat_state -jid $ME] enabled] && $mine in $listed} break
+                    if {[clock milliseconds] > $deadline} { error "$u never saw $ME's OMEMO device $mine (listed: $listed)" }
+                    if {[llength $listed]} {
+                        puts stderr "note: $u listed $ME's devices $listed, not yet $mine; asking again"
+                    }
                     settle 200
                 }
                 if {$exchange} { converse $u }
@@ -213,7 +225,11 @@ namespace eval ::test::catchup_hist {
     # as a plain client writes it, asking a receipt and markable) or
     # `omemo` (the sender's own `message send`, encrypted to the
     # recipient's device). The senders take turns, one message each.
-    proc fill {plan} {
+    # $every: the rounds between two flushes. Each sender has a stream of
+    # its own, and a loaded server reads one stream's burst before
+    # another's, so between flushes the archive's order across senders is
+    # the server's; $every 1 archives each round before the next is sent.
+    proc fill {plan {every 100}} {
         variable HOST
         variable ME
         variable Sent
@@ -241,7 +257,7 @@ namespace eval ::test::catchup_hist {
             }
             # Keep the senders' queues short: a burst of thousands waits
             # in the shaper rather than in this interpreter's memory.
-            if {$i % 100 == 99} {
+            if {$i % $every == $every - 1} {
                 flush [lmap {u n mode} $plan { string cat $u @ $HOST }]
             }
         }
@@ -253,11 +269,11 @@ namespace eval ::test::catchup_hist {
             if {$mode ne "omemo"} continue
             set c [tacky client $u@$HOST]
             waitUntil {[::test::catchup_hist::unsent $c] == 0}
-            set failed [lsearch -all -inline -exact \
-                [lmap m [dict get [$c message messagestore get latest $ME 100000] messages] {
-                    dict getdef $m server_status ""
-                }] failed]
-            if {[llength $failed]} { error "$u: [llength $failed] sends failed" }
+            set failed [lmap m [dict get [$c message messagestore get latest $ME 100000] messages] {
+                if {[dict getdef $m server_status ""] ne "failed"} continue
+                set m
+            }]
+            if {[llength $failed]} { error "$u: [llength $failed] sends failed (the first: [lindex $failed 0])" }
         }
     }
 
@@ -623,8 +639,9 @@ namespace eval ::test::catchup_hist {
     # -- drops ---------------------------------------------------------------
 
     # The recipient's link cut as a network would (the proxy's kill), and on
-    # ejabberd its session ended on the server as well (mod_http_api
-    # kick_session, from the loopback the rig lets run every command), so
+    # ejabberd and MongooseIM its session ended on the server as well
+    # (ejabberd's mod_http_api kick_session, from the loopback the rig lets
+    # run every command; MongooseIM's GraphQL admin kickUserSession), so
     # the stream that follows is a fresh one, not a resumption.
     proc drop {{fresh 1}} {
         variable ME
@@ -632,7 +649,7 @@ namespace eval ::test::catchup_hist {
         variable Proxy
         set resource [jid resource [[tacky client $ME] cget -jid]]
         $Proxy kill
-        if {$fresh && $::env(TACKY_SERVER) eq "ejabberd"} {
+        if {$fresh && $::env(TACKY_SERVER) in {ejabberd mongoose}} {
             after 0 [list ::test::catchup_hist::kick $resource]
         }
     }
@@ -641,9 +658,19 @@ namespace eval ::test::catchup_hist {
         variable HOST
         set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
             ? $::env(XMPP_HTTP_PORT) : 5280}]
-        set body [format {{"user":"catchupa","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-        set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-            -type application/json -query $body -timeout 10000]
+        if {$::env(TACKY_SERVER) eq "mongoose"} {
+            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
+            # rig serves unprotected on the loopback (with_mongooseim.sh).
+            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
+                catchupa $HOST $resource]
+            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
+            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
+                -type application/json -query $body -timeout 10000]
+        } else {
+            set body [format {{"user":"catchupa","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
+            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
+                -type application/json -query $body -timeout 10000]
+        }
         set ::test::catchup_hist::kicked [::http::ncode $tok]
         ::http::cleanup $tok
     }
@@ -697,7 +724,12 @@ namespace eval ::test::catchup_hist {
         {at the first chat's <CatchupDone> of a 600-message absence, the chat's newest page is answered at once, without an archive query, with the anchor stored before the absence beside the page's rows; the run then ends whole} \
         {*}$common -constraints {withServer lane_F1} -body {
             set senders [start 10]
-            fill [concat {*}[lmap u $senders { list $u 60 plain }]]
+            # Round by round: catchup0's newest line is then among the
+            # account archive's newest page, the peek's, whatever the
+            # server's load (2026-11-07: on a loaded Prosody rig its 60
+            # lines were archived ahead of the others' and the page held
+            # none of them).
+            fill [concat {*}[lmap u $senders { list $u 60 plain }]] 1
             arm
             set ::test::catchup_hist::Probe {}
             set OnFirstChatDone {
@@ -731,9 +763,15 @@ namespace eval ::test::catchup_hist {
 
     # Fewer missed messages than the peek's page: the peek reaches the
     # anchor, the gap is closed, and no walk follows.
+    # Not on Openfire (`notOpenfire`): its account archive now and then
+    # answers a message under a second id (the "row had stanza-id 1236, the
+    # archive's is 1636" warnings of the full runs) and pages by messageID
+    # while ordering by sentDate, so in one run of three the peek's page
+    # brought a message the store already had and the run counted 31 rows
+    # for 30; the store stayed whole (verify), but this case counts.
     test catchup-hist-peek-closes-the-gap \
         {an absence of fewer messages than the peek's page takes exactly one archive query, no walk (no RSM <after> on the wire), and the store ends whole} \
-        {*}$common -constraints {withServer lane_F1} -body {
+        {*}$common -constraints {withServer lane_F1 notOpenfire} -body {
             set senders [start 3]
             fill [concat {*}[lmap u $senders { list $u 10 plain }]]
             arm

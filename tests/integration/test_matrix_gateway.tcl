@@ -484,6 +484,9 @@ namespace eval ::test::mx_int {
         httpUp
         componentUp
         server_tacky
+        # Off by default since 1.2.0 (the gateway ships in 1.3): the suite
+        # turns it on as a host's experimental setting would.
+        tacky setting set -key matrix_e2e_enabled -value 1
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account enable -acc $ROMEO
         wait_events {
@@ -523,6 +526,7 @@ namespace eval ::test::mx_int {
                 }
             }
         }
+        catch {tacky setting set -key matrix_e2e_enabled -value ""}
         catch {tacky destroy}
         httpDown
     }

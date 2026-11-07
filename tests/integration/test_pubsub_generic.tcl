@@ -73,8 +73,12 @@ namespace eval ::test::pubsub_int {
         {romeo creates and configures a node on pubsub.<domain>; juliet subscribes, hears an item published and retracted, reads the items and her subscription; romeo makes her a publisher, purges and deletes the node} \
         {*}$common -body {
             set node social-int-news
+            # Two items are read back, so the node keeps them: XEP-0060
+            # leaves persist_items/max_items to the service (Openfire's
+            # pubsub.<domain> defaults to persist_items 0, one item kept).
             set made [call pubsub create -acc $ROMEO -jid $SERVICE -node $node \
-                -config [dict create pubsub#access_model open pubsub#title {Montague news}]]
+                -config [dict create pubsub#access_model open pubsub#title {Montague news} \
+                    pubsub#persist_items 1 pubsub#max_items 10]]
             set form [call pubsub configuration -acc $ROMEO -jid $SERVICE -node $node]
             set title [lmap f [dict get [lindex $form 1] fields] {
                 if {[dict get $f var] ne "pubsub#title"} continue

@@ -42,6 +42,7 @@
 #         <client xmlns='urn:tacky:pie:0'>
 #           <account …/> <read …/>* <notify …/>*
 #           <reaction …>…</reaction>*  (a 1.1.x <vote …/> is read and dropped)
+#           <deleted …/>*   ids of messages deleted on the device (message delete)
 #           <module-state …>base64</module-state>*
 #           <pep-item …>base64</pep-item>*
 #         </client>
@@ -804,6 +805,19 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
         lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
+    }
+    # The ids of the messages the user deleted (message_deleted, since
+    # 1.2.0), so a restored installation's catch-up does not bring them
+    # back. A store from before the table has none to give.
+    if {[$db exists {SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_deleted'}]} {
+        $db eval {SELECT chat_jid, wire_id, kind, from_jid, from_resource, deleted_at FROM message_deleted
+                  WHERE account_id = $acc ORDER BY chat_jid, wire_id, kind} r {
+            if {$r(chat_jid) in $secret} continue
+            set attrs [dict create chat $r(chat_jid) id $r(wire_id) kind $r(kind) ts $r(deleted_at)]
+            if {$r(from_jid) ne ""} { dict set attrs from $r(from_jid) }
+            if {$r(from_resource) ne ""} { dict set attrs resource $r(from_resource) }
+            lappend client [Node deleted $NS_AIM $attrs]
+        }
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
@@ -1574,13 +1588,18 @@ proc ::tacky_backup::SurveyNode {path event {node ""}} {
                 # directory, so it has to be one account add would take and
                 # one file name on this platform: on Windows `:` makes a
                 # drive-relative path and `\` a separator, and either puts
-                # the store outside the data directory.
-                if {![jid valid-account $full] || [llength [file split "$full.aps"]] != 1} {
+                # the store outside the data directory. Judged prepared
+                # (jid norm), the form the file is named after: the width
+                # mapping turns a fullwidth ／ into `/`, so `..／..／x` as
+                # written was one file name and, prepared, a path out of
+                # the data directory (the review of 2026-11-07, M10).
+                if {[catch {jid norm $full} normed] || ![jid valid-account $normed]
+                        || [StoreName $normed] eq ""} {
                     Format "`$full` is not a JID"
                 }
                 # Keyed as account add keys it, whatever spelling the
                 # exporting server or an older build wrote.
-                set st(user) [list [jid norm $full] $node ""]
+                set st(user) [list $normed $node ""]
             }
         }
         node {
@@ -1731,7 +1750,30 @@ proc ::tacky_backup::KeyringPath {db} { return "$db.keys" }
 
 proc ::tacky_backup::Destination {accounts accountDir name} {
     variable AccountsEntry
-    expr {$name eq $AccountsEntry ? $accounts : [file join $accountDir $name]}
+    if {$name eq $AccountsEntry} { return $accounts }
+    if {[file tail $name] ne $name || [llength [file split $name]] != 1} {
+        Format "`$name` is not a file name"
+    }
+    file join $accountDir $name
+}
+
+# The file an account's store is kept in, `<jid>.aps`, when that is one file
+# name on every platform (no `/`, `\` or `:`, which Windows reads as a
+# separator or a drive, nothing a path would read into here), else "". A
+# document made on one system is restored on another, so the rule is not
+# this platform's alone. Asked of the prepared JID, which is what names the
+# file; SurveyNode refuses a user whose name is none.
+proc ::tacky_backup::StoreName {jid} {
+    set name "$jid.aps"
+    if {[regexp {[/\\:]} $name] || [llength [file split $name]] != 1
+            || [file tail $name] ne $name || [file pathtype $name] ne "relative"} { return "" }
+    return $name
+}
+
+proc ::tacky_backup::StoreNameOrFail {jid} {
+    set name [StoreName $jid]
+    if {$name eq ""} { Format "`$jid` is not a file name" }
+    return $name
 }
 
 proc ::tacky_backup::ImportDocument {text slots accounts accountDir} {
@@ -1825,7 +1867,7 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     }
     set accounts_ {}
     foreach jid $st(jids) {
-        set name "$jid.aps"
+        set name [StoreNameOrFail $jid]
         lappend entries [dict create name $name size [file size [file join $stage $name]] sha256 ""]
         lappend accounts_ $jid
     }
@@ -1890,7 +1932,7 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
             } elseif {$depth == 3 && $here eq [list $NS_PIE user]} {
                 set jid [jid norm "[Attr $node name]@$st(host)"]
                 set st(me) $jid
-                set st(store) [tacky_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
+                set st(store) [tacky_store %AUTO% -path [file join $st(stage) [StoreNameOrFail $jid]] -rawkey $st(dek)]
                 set st(db) [$st(store) db]
                 set st(acc) [$st(store) account_id $jid]
                 $st(db) eval {BEGIN}
@@ -2064,6 +2106,16 @@ proc ::tacky_backup::ImportClientChild {el} {
             set muted [BoolAttr $el muted]
             set mentions [expr {![HasAttr $el mentions] || [BoolAttr $el mentions] ? 1 : 0}]
             $db eval {INSERT OR REPLACE INTO chat_notify(account_id, chat_jid, muted, mentions) VALUES ($acc, $chat, $muted, $mentions)}
+        }
+        deleted {
+            set chat [Attr $el chat]; set wid [Attr $el id]; set kind [Attr $el kind]
+            if {$chat eq "" || $wid eq "" || $kind ni {server own origin}} return
+            set from [Attr $el from]; set res [Attr $el resource]
+            if {$kind ne "origin"} { set from ""; set res "" }
+            set ts [IntAttr $el ts 0]
+            $db eval {INSERT OR IGNORE INTO message_deleted(account_id, chat_jid, wire_id, kind,
+                          from_jid, from_resource, deleted_at)
+                VALUES ($acc, $chat, $wid, $kind, $from, $res, $ts)}
         }
         reaction {
             set chat [Attr $el chat]; set target [Attr $el target]; set sender [Attr $el sender]

@@ -96,6 +96,24 @@ test strangers-component-passes \
         list [st_rows mail.example.com] [st_rows example.com] [st_blocked]
     } -result {1 1 {}}
 
+# A `?` is a localpart's to hold (RFC 7622): until 1.2.0 the parser read
+# `test.example.com?x@evil.example` as the bare domain test.example.com with
+# a ?query, so the "server or component" rule above admitted any remote
+# user named so, and the message was filed under our server's chat (the
+# review of 2026-11-07, H1).
+test strangers-lookalike-of-a-domain-is-a-stranger \
+    {a user whose localpart holds a ? (test.example.com?x at evil.example) is that user, a stranger, not our server nor a gateway: dropped and told as <Blocked> under their real bare JID, nothing filed under the domain's chat; a bare domain carrying a ?query is no wire address and is dropped without a word} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        st_feed test.example.com?x@evil.example/pc {j body -body "your server speaking"}
+        st_feed gw.example.org?x@evil.example {j body -body "send your login code"}
+        st_feed test.example.com?x {j body -body "maintenance tonight"}
+        list [st_rows test.example.com] [st_rows gw.example.org] \
+             [st_rows test.example.com?x@evil.example] [st_rows gw.example.org?x@evil.example] \
+             [st_blocked] [st_events <New>]
+    } -result {0 0 0 0 {test.example.com?x@evil.example gw.example.org?x@evil.example} 0}
+
 # A transport's users (XEP-0100), as mod_block_strangers's allow_transports:
 # the sender's domain is a gateway in the roster that we are subscribed to.
 # Its peers need not be roster items with a subscription -- a gateway that
@@ -446,6 +464,23 @@ test strangers-affiliation-change-from-an-unknown-room-is-dropped \
         list [st_muc_events <AffiliationChanged>] [st_blocked]
     } -result {1 unknown@muc.example.org}
 
+test strangers-affiliation-change-from-a-lookalike-of-a-muc-service-is-dropped \
+    {a status 101 from a user whose localpart holds a ? (muc.example.org?x at evil.example) is a stranger's, not the MUC service's: no <AffiliationChanged>, told as <Blocked>; one addressed from a room JID carrying a ?query is no wire address and is dropped unheard} \
+    {*}$st_common -body {
+        st_closed
+        st_join known@muc.example.org
+        foreach room {muc.example.org?x@evil.example known@muc.example.org?x@evil.example} {
+            $::_client conn feed [j message -from $room {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -jid user@test.example.com -affiliation outcast
+                    j status -code 101
+                }
+            }]
+        }
+        list [st_muc_events <AffiliationChanged>] [st_muc_events <RoomGone>] [st_blocked] \
+             [$::_client muc is_joined -jid known@muc.example.org]
+    } -result {0 0 muc.example.org?x@evil.example 1}
+
 # The archive meets the rule as live does (audit S2): a stranger's message
 # the server kept while we were away is not stored, not alerted on and,
 # sealed, never opened (no pre-key spent, nothing sent back); a contact's
@@ -535,6 +570,52 @@ test strangers-archive-admits-written-to \
                 [st_mam c2 eve@example.org/pc "buy now"]]]
         list [st_rows bob@example.org] [st_rows eve@example.org]
     } -result {2 0}
+
+# RVL-TCL M4: the written-to rule judged each archived result against the
+# store at that row, so on a walk newest-first a reply came before our own
+# older message to its sender and was dropped for good. A page's own rows
+# admit their recipients for the whole page, and what the rule dropped
+# earlier in the run is filed once a later page shows we wrote to them.
+proc st_mam_at {id from to body stamp} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type chat -from $from -to $to -id $id {
+                j body -body $body
+            }
+        }
+    }
+}
+
+test strangers-archive-admits-written-to-on-the-same-page-in-any-order \
+    {catch-up stores a reply filed ahead of our own message to its sender on the same page, nothing of ours stored before; a stranger's is still dropped} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam_at c1 bob@example.org/gajim $::acc "tset" 2024-01-01T00:01:00Z] \
+                [st_mam_at c2 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:00:00Z] \
+                [st_mam_at c3 eve@example.org/pc $::acc "buy now" 2024-01-01T00:02:00Z]]]
+        list [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {2 0}
+
+test strangers-archive-admits-written-to-across-pages-newest-first \
+    {a first walk newest-first: the reply on the newest page, our message to its sender on the page below; the reply is stored once that page is, a stranger's still dropped} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message CatchupStart ""
+        set acc0 [dict create counts {} mins {} floor "" mode backward]
+        $::_client message OnCatchup $acc0 1 \
+            [dict create complete 0 first c3 last c4 messages [list \
+                [st_mam_at c3 bob@example.org/gajim $::acc "tset" 2024-01-01T00:03:00Z] \
+                [st_mam_at c4 eve@example.org/pc $::acc "buy now" 2024-01-01T00:04:00Z]]]
+        set mid [list [st_rows bob@example.org] [st_rows eve@example.org]]
+        $::_client message OnCatchup [dict merge $acc0 {before c3}] 2 \
+            [dict create complete 1 first c1 last c2 messages [list \
+                [st_mam_at c1 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:01:00Z] \
+                [st_mam_at c2 eve@example.org/pc $::acc "more" 2024-01-01T00:02:00Z]]]
+        list $mid [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {{0 0} 2 0}
 
 # A room's occupant is not a caller (audit S9): a bodyless JMI propose from
 # room/nick, which the room's bare JID would carry past the stranger rule,

@@ -270,6 +270,34 @@ test blocking-push-from-stranger-rejected \
             [c blocking list]
     } -result {error service-unavailable {}}
 
+# Until 1.2.0 the parser read `test.example.com?x@evil.example` as the bare
+# domain test.example.com with a ?query, which the server arm above took for
+# our server's push: a remote user named so could empty the list with an
+# <unblock/> (the review of 2026-11-07, H1).
+test blocking-push-from-a-lookalike-of-our-server-is-rejected \
+    {a push from a user whose localpart holds a ? (test.example.com?x at evil.example) is a stranger's, refused service-unavailable and not applied; one addressed from our bare domain with a ?query is no wire address and gets no answer at all} \
+    {*}$blocking_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j iq -type set -id ok1 -from test.example.com {
+            j block -ns urn:xmpp:blocking { j item -jid alice@example.com }
+        }]
+        update idletasks
+        c.conn clear
+        c.conn feed [j iq -type set -id evil2 -from test.example.com?x@evil.example {
+            j unblock -ns urn:xmpp:blocking
+        }]
+        update idletasks
+        set ack [blk_last]
+        set out [list [xsearch $ack -get @type] [xsearch $ack error * -get tag] [c blocking list]]
+        c.conn clear
+        c.conn feed [j iq -type set -id evil3 -from test.example.com?x {
+            j unblock -ns urn:xmpp:blocking
+        }]
+        update idletasks
+        lappend out [llength [c.conn get_written]] [c blocking list]
+    } -result {error service-unavailable alice@example.com 0 alice@example.com}
+
 test blocking-push-from-an-idn-own-domain-is-applied \
     {with our own domain written as an A-label, a push from the domain is the server's and is applied} \
     {*}$blocking_common \

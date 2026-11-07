@@ -1,12 +1,21 @@
 # XEP-0494 Client Access Management against a real server: `clients list`
 # and `clients revoke` from one device, about two others.
 #
-# Prosody only (with_prosody.sh; `notEjabberd notMongoose`): its community
-# mod_client_management is the one implementation, and it still speaks its pre-XEP namespace
-# (xmpp:prosody.im/protocol/manage-clients), which clients.tcl falls back
-# to; ejabberd has none. The server keys a SASL2 client by its user-agent
-# id ("client/<id>") and lists how it signed in since the last password
-# change: password, grant (an OAuth token) or fast.
+# Two servers. Prosody's community mod_client_management still speaks its
+# pre-XEP namespace (xmpp:prosody.im/protocol/manage-clients), which
+# clients.tcl falls back to; it keys a SASL2 client by its user-agent id
+# ("client/<id>") and lists how it signed in since the last password
+# change: password, grant (an OAuth token) or fast. ejabberd runs
+# anotherim-server's mod_client_access on urn:xmpp:cam:0 when the rig has
+# it (with_ejabberd.sh: XMPP_CLIENT_ACCESS=1, `clientAccess`); the release
+# has no such module. Its ids are hashes of the user-agent id ("c...",
+# `entry` computes them). The listing and the unknown id are the same on
+# both; a revoke's answer differs: Prosody refuses one of a client that
+# signed in with the password (password-reset-required, the XEP's answer),
+# ejabberd's module revokes it all the same (its FAST tokens deleted, its
+# sessions ended, the client forgotten), and the revoke cases expect each
+# server's. MongooseIM has none. Openfire has none either
+# (`notOpenfire`).
 #
 # The device asking is a `tacky` signed in with the password. The others
 # are bare `conn` sessions beside it, as another phone would be: one linked
@@ -24,11 +33,17 @@ namespace import ::tcltest::*
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
+package require sha256
 
 namespace eval ::test::clients_int {
 
     variable HOST "example.local"
     variable TEST "test@example.local"
+    # A server that manages clients: Prosody's module, or ejabberd's when
+    # the rig turned anotherim-server's on (see the header).
+    ::tcltest::testConstraint clientAccess [expr {
+        ![info exists ::env(XMPP_SERVER)] || $::env(XMPP_SERVER) ne "ejabberd"
+        || ([info exists ::env(XMPP_CLIENT_ACCESS)] && $::env(XMPP_CLIENT_ACCESS) eq "1")}]
     variable TIMEOUT 20000
     variable PHONE "Integration phone"
     variable DESKTOP "Integration desktop"
@@ -133,10 +148,14 @@ namespace eval ::test::clients_int {
             [string range $h 12 15] [string range $h 16 19] [string range $h 20 31]] -]
     }
 
-    # The entry for user-agent id $ua in `clients list`, or "".
+    # The entry for user-agent id $ua in `clients list`, or "": Prosody's id
+    # is "client/<ua>"; ejabberd's module's is "c" and nine bytes of
+    # SHA-256(user NUL domain NUL SHA-256(ua)), base64url without padding.
     proc entry {clients ua} {
+        set h [::sha2::sha256 -bin "test\0example.local\0[::sha2::sha256 -bin $ua]"]
+        set cam c[string map {+ - / _} [binary encode base64 [string range $h 0 8]]]
         foreach c $clients {
-            if {[dict get $c id] in [list "client/$ua" $ua]} { return $c }
+            if {[dict get $c id] in [list "client/$ua" $ua $cam]} { return $c }
         }
         return ""
     }
@@ -157,7 +176,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-list-shows-both-devices \
         {clients list shows the asking device and a linked phone under their user-agent ids, connected, with their device names, by password and by fast} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -175,9 +194,30 @@ namespace eval ::test::clients_int {
                 [expr {"fast" in [dict get $it auth]}]
         } -result [list 1 $DESKTOP 1 1 1 $PHONE 1]
 
-    test clients-int-revoke-of-the-linked-phone-needs-a-password-reset-and-kills-its-token \
-        {clients revoke of a linked phone answers the password-reset-required error, since link_device's session signed in with the password under the phone's user-agent id and the server records the phone as password-authenticated, yet the phone's FAST token is revoked all the same and its next sign-in is refused} \
-        -constraints {withServer notEjabberd notMongoose} \
+    # A revoke's answer, by server (see the header): Prosody's "error" with
+    # the password-reset-required words, ejabberd's module's "ok" with the
+    # client gone from the list; $1 is the second of those.
+    proc revoked {status msg ua} {
+        variable TEST
+        if {[server_cam]} {
+            return [list $status [expr {[entry [wait_call tacky clients list -acc $TEST] $ua] eq ""}]]
+        }
+        list $status [string match "*signed in with the account's password*" $msg]
+    }
+    proc server_cam {} { expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd"} }
+    # The id the server lists the agent $ua under.
+    proc clientId {ua} {
+        variable TEST
+        if {![server_cam]} { return "client/$ua" }
+        set it [entry [wait_call tacky clients list -acc $TEST] $ua]
+        if {$it eq ""} { error "$ua is not listed" }
+        dict get $it id
+    }
+    variable RevokeAnswer [expr {[server_cam] ? "ok" : "error"}]
+
+    test clients-int-revoke-of-the-linked-phone-kills-its-token \
+        {clients revoke of a linked phone that signed out: Prosody answers the password-reset-required error, since link_device's session signed in with the password under the phone's user-agent id and the server records the phone as password-authenticated; ejabberd's module answers success and forgets it; either way the phone's FAST token is revoked and its next sign-in is refused} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -185,17 +225,17 @@ namespace eval ::test::clients_int {
             set phone [linkPhone]
             set c [dict get $phone conn]
             signOut $c
-            lassign [call tacky clients revoke -acc $TEST -id "client/[dict get $phone ua]"] status msg
+            lassign [call tacky clients revoke -acc $TEST -id [clientId [dict get $phone ua]]] status msg
+            set answer [revoked $status $msg [dict get $phone ua]]
             dict set ::test::clients_int::Dev($c) ready 0
             $c connect
             set refused [waitDev $c autherror]
-            list $status [string match "*signed in with the account's password*" $msg] \
-                [expr {$refused ne ""}] [dict get $::test::clients_int::Dev($c) ready]
-        } -result {error 1 1 0}
+            list {*}$answer [expr {$refused ne ""}] [dict get $::test::clients_int::Dev($c) ready]
+        } -result [list $RevokeAnswer 1 1 0]
 
-    test clients-int-revoke-of-a-password-session-needs-a-password-reset \
-        {clients revoke of a device that signed in with the password fails with the password-reset-required answer} \
-        -constraints {withServer notEjabberd notMongoose} \
+    test clients-int-revoke-of-a-password-session \
+        {clients revoke of a device that signed in with the password and signed out: Prosody fails it with the password-reset-required answer; ejabberd's module answers success and forgets it, and the password still signs it in} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -205,14 +245,17 @@ namespace eval ::test::clients_int {
             $c connect
             waitDev $c ready
             signOut $c
-            lassign [call tacky clients revoke -acc $TEST -id "client/$ua"] status msg
-            if {$status ne "error"} { error "the revoke answered $status" }
-            list $status [string match "*signed in with the account's password*" $msg]
-        } -result {error 1}
+            lassign [call tacky clients revoke -acc $TEST -id [clientId $ua]] status msg
+            set answer [revoked $status $msg $ua]
+            if {![server_cam]} { return $answer }
+            dict set ::test::clients_int::Dev($c) ready 0
+            $c connect
+            list {*}$answer [waitDev $c ready]
+        } -result [expr {[server_cam] ? {ok 1 1} : {error 1}}]
 
     test clients-int-revoke-of-an-unknown-client-fails \
         {clients revoke of an id the server never saw answers an error} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {

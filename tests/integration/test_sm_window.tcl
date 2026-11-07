@@ -40,6 +40,7 @@ namespace eval ::test::smwin {
 
     proc onStanza {who c stanza} {
         variable got
+        if {[dict get $stanza tag] eq "presence"} { set ::test::smwin::available($who) 1 }
         if {[dict get $stanza tag] eq "message"} {
             set body [xsearch $stanza body -get body]
             if {$body ne ""} { lappend got($who) [lindex $body 0] }
@@ -66,9 +67,17 @@ namespace eval ::test::smwin {
             -resource win -autoreconnect 1 -backoff {500} \
             -onready [list ::test::smwin::onReady $name] \
             -onstanza [list ::test::smwin::onStanza $name $name]
+        set ::test::smwin::available($name) 0
         $name connect
         wait_value ::test::smwin::ready($name) 1 20000
         $name write [j presence]
+        # Available once the server has taken the initial presence (its
+        # copy back to us says so): a message to the bare JID before that
+        # finds no available resource (RFC 6121 8.5.2), and with no offline
+        # store, as on the rigs, it is gone -- Openfire, slower to take the
+        # presence than the peer's first sends, lost the burst's first one
+        # or two that way.
+        wait_value ::test::smwin::available($name) 1 20000
         return $name
     }
     proc hangup {args} {

@@ -22,7 +22,7 @@ namespace eval ::fjt {
     variable Wire   ;# who -> stanzas it wrote for the other, in order
     variable Drop {} ;# a command prefix; a stanza it returns 1 for is not carried
     variable Dirs
-    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS DONE_GRACE_MS ROW_MEMORY_MS}
+    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS DONE_GRACE_MS ROW_MEMORY_MS TERMINATE_WAIT_MS}
     variable Saved
 }
 
@@ -382,6 +382,95 @@ test jinglefile-sender-unconfirmed-without-a-receipt \
         [dict get $crow server_status]/[dict get $crow fail_reason] \
         [llength [lsearch -all -index 1 $::_emitted <UploadNeeded>]]
 } -result {flushing 1 {failed unconfirmed} 1 failed/unconfirmed 0}
+
+# Juliet sends a file over the data channel to romeo, every byte crosses,
+# and from then on romeo's word never reaches her: the test speaks for him.
+# The sid.
+proc ::fjt::send_until_flushing {} {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC $::fjt::NS_IBB]
+    set path [::fjt::write_file pic.png 20000]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    mockrtc::fire [::fjt::pc c $sid] localDescription sdp [::fjt::sdp offer] sdpType offer
+    ::fjt::pump
+    mockrtc::fire [::fjt::pc d $sid] localDescription sdp [::fjt::sdp answer] sdpType answer
+    ::fjt::pump
+    set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
+    set ddc [::fjt::pc d $sid]
+    ::fjt::opened $ddc
+    set cdc [::fjt::dc c $sid]
+    ::fjt::opened $cdc
+    update
+    foreach chunk [mockrtc::sent $cdc] {
+        mockrtc::fire $ddc dataMessage bytes $chunk
+        update
+    }
+    ::fjt::pump
+    c conn clear
+    return $sid
+}
+
+# Romeo's session-info or session-terminate for $sid, as iq $id.
+proc ::fjt::from_romeo {sid id what} {
+    c conn feed [j iq -type set -from $::fjt::RFULL -to $::fjt::JFULL -id $id {
+        if {$what eq "received"} {
+            j jingle -ns $::fjt::NS_JINGLE -action session-info -sid $sid {
+                j received -ns $::fjt::NS_FT -creator initiator -name 0
+            }
+        } else {
+            j jingle -ns $::fjt::NS_JINGLE -action session-terminate -sid $sid {
+                j reason { j success }
+            }
+        }
+    }]
+    update
+}
+
+# The type juliet answered iq $id with, and the actions of the jingles she wrote.
+proc ::fjt::juliet_wrote {id} {
+    set type ""
+    set actions {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "iq"} continue
+        if {[xsearch $s -get @id] eq $id && [xsearch $s -get @type] in {result error}} {
+            set type [xsearch $s -get @type]
+        }
+        set jg [xsearch $s jingle -ns $::fjt::NS_JINGLE -get node]
+        if {$jg ne ""} {
+            lappend actions [xsearch $jg -get @action]/[xsearch $jg reason * -get tag]
+        }
+    }
+    return [list $type $actions]
+}
+
+test jinglefile-sender-acks-the-terminate-after-the-receipt \
+    {the receiver's success terminate that follows its <received/> is acknowledged, not refused unknown-session: the host hears done at the receipt and the session ends at the terminate (XEP-0166 6.7, interop 2026-11-07)} \
+    {*}$::fjt::common -body {
+    set ::tacky_jinglefile::TERMINATE_WAIT_MS 60000
+    set sid [::fjt::send_until_flushing]
+    ::fjt::from_romeo $sid r1 received
+    set afterReceipt [list [::fjt::last_update c] [dict get [::fjt::session c $sid] state] \
+        [c jinglefile live_count]]
+    ::fjt::from_romeo $sid t1 terminate
+    set answer [::fjt::juliet_wrote t1]
+    list $afterReceipt [lindex [::fjt::juliet_wrote r1] 0] $answer \
+        [expr {$sid in [::fjt::sids c]}] \
+        [lsearch -all -inline [lmap u [::fjt::updates c] {dict get $u -state}] failed]
+} -result {{{done {}} done 0} result {result {}} 0 {}}
+
+test jinglefile-sender-ends-a-session-the-receiver-leaves-open \
+    {a receiver that confirms with <received/> and never terminates gets our success terminate once the wait is over, and the transfer stays done} \
+    {*}$::fjt::common -body {
+    set ::tacky_jinglefile::TERMINATE_WAIT_MS 50
+    set sid [::fjt::send_until_flushing]
+    ::fjt::from_romeo $sid r1 received
+    set gone [::fjt::until {$sid ni [::fjt::sids c]}]
+    set ours [lmap jg [::fjt::jingles c session-terminate] {xsearch $jg reason * -get tag}]
+    list $gone $ours [::fjt::last_update c] \
+        [llength [lsearch -all [lmap u [::fjt::updates c] {dict get $u -state}] done]]
+} -result {1 success {done {}} 1}
 
 # ---- the stall watch ------------------------------------------------------------
 

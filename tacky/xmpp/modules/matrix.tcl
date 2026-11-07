@@ -98,8 +98,10 @@
 #      from an own verified device, and a key request is answered only to one.
 #   5. A gateway item is taken (stored) before its iq is answered and
 #      processed after; its seq deduplicates a redelivery.
-#   6. With matrix_e2e_enabled 0 nothing is advertised or registered, and the
-#      gateway's iqs are answered service-unavailable.
+#   6. With matrix_e2e_enabled 0 or unset (the default since 1.2.0; the
+#      gateway ships in 1.3, a host turns it on as an experimental setting)
+#      nothing is advertised or registered, and the gateway's iqs are
+#      answered service-unavailable.
 
 namespace eval ::tacky::xmpp::client::matrix {
     variable NS urn:tacky:matrix-e2e:0
@@ -339,7 +341,7 @@ snit::type tacky_matrix {
     method Enabled {} {
         if {!$Crypto} { return 0 }
         set v ""
-        catch {set v [tacky_setting_get $client matrix_e2e_enabled 1]}
+        catch {set v [tacky_setting_get $client matrix_e2e_enabled 0]}
         expr {$v ne "0"}
     }
 

@@ -886,6 +886,33 @@ test backup-format-a-jid-that-is-no-file-name-is-refused \
         {colon-user=FORMAT {`c:juliet@capulet.lit` is not a JID}} 1 \
         {colon-host=FORMAT {`juliet@c:capulet.lit` is not a JID}} 1]
 
+# The JID is judged prepared (jid norm): norm's width mapping turns a
+# fullwidth ／ (U+FF0F) into `/`, ＼ into `\` and ： into `:`, so a name that
+# was one file name as written was, prepared, a path out of the data
+# directory -- `..／..／x@evil.tld.aps` made directories and a store two
+# levels up (the review of 2026-11-07, M10).
+test backup-format-a-jid-that-prepares-to-a-path-is-refused \
+    {a user whose name holds a fullwidth slash, backslash, colon or at-sign -- one file name as written, a path or another JID once prepared -- is refused before anything is written, and nothing lands outside the staging directory} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        foreach {tag name} [list \
+            slashes "..\uFF0F..\uFF0Fx" \
+            backslash "..\uFF3Cx" \
+            colon "c\uFF1Ajuliet" \
+            at "ju\uFF20liet"] {
+            set f [file join $root $tag.xml]
+            bf_write_text $f [bf_doc "<host jid='evil.tld'><user name='$name'/></host>"]
+            set t [bf_fresh $root $tag]
+            set r [bf_refusal {tacky_backup import $f "" {*}$t}]
+            lappend results $tag=[lindex $r 0] [string match "*is not a JID*" [lindex $r 1]] [bf_is_fresh $t]
+        }
+        set results
+    } -result {slashes=FORMAT 1 1 backslash=FORMAT 1 1 colon=FORMAT 1 1 at=FORMAT 1 1}
+
 test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore \
     {a <row/> without a stamp, or a stanza with neither <row/> nor <delay/>, fails the whole restore rather than landing at time zero} \
     -setup {
@@ -1634,3 +1661,30 @@ test backup-format-failed-swap-leaves-the-target-as-it-was \
         set ok [dict get [tacky_backup import $file "" {*}$t [list $secret]] accounts]
         list $failed $fresh $ok
     } -result {1 1 juliet@capulet.lit}
+
+test backup-format-deleted-message-ids-travel \
+    {the ids of messages the user deleted (message_deleted) are in the document and back after a restore, so the restored catch-up does not bring the messages back} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO message_deleted (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at)
+                      VALUES (1, 'romeo@montague.lit', 's-7', 'server', '', '', 11),
+                             (1, 'romeo@montague.lit', 'o-7', 'origin', 'romeo@montague.lit', 'garden', 11)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set xml [encoding convertfrom utf-8 [bf_read $out]]
+        set inDoc [regexp {<deleted [^>]*id='o-7'[^>]*/>} $xml]
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            set rows [$db eval {SELECT chat_jid, wire_id, kind, from_jid, from_resource, deleted_at
+                FROM message_deleted ORDER BY wire_id}]
+        }
+        list $inDoc $rows
+    } -result {1 {romeo@montague.lit o-7 origin romeo@montague.lit garden 11 romeo@montague.lit s-7 server {} {} 11}}

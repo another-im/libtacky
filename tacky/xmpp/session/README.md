@@ -21,7 +21,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::open -command CB            -> handle (tackysessionN)
     tacky::xmpp::session::configure H ?-option value ...?
     tacky::xmpp::session::connect H | close H | destroy H
-    tacky::xmpp::session::send H NODE | handled H N | durable H | durable_all
+    tacky::xmpp::session::send H NODE | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
     tacky::xmpp::session::suspend H | network_changed H       -> 0|1
     tacky::xmpp::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
@@ -73,7 +73,13 @@ ready event's `rejoins` (oldest first; a leave queued after a join to the
 same room takes it back and is replayed), for the room module to judge
 (muc.tcl OnFreshStream), since the fresh session joins its rooms itself
 and a second join has the room replay its history once more (sm.tcl
-FreshReplay).
+FreshReplay). A room's message (groupchat, to the room) goes up there too,
+after the joins, for the room module to write once the session is an
+occupant again: a server may bind the fresh session a new resource, and a
+room refuses a message from a non-occupant. Nor a request the host
+withdrew (`withdraw H ID ?TO?`: its iq timeout answered the caller, so the
+server is not to get it later), which comes off the pending and the
+unacknowledged queue alike.
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,

@@ -615,6 +615,27 @@ test sm-r14-a-fresh-session-holds-the-room-joins {a refused resume replays no ro
         [rejoins_of [rig::notable]] [rig::st unacked]
 } -result {0 0 1 1 1 {a@muc.example.test/me b@muc.example.test/me} 3}
 
+# A room takes a message from an occupant only, and the fresh session is
+# none until it has joined again (a server may bind it a new resource).
+test sm-r14-a-fresh-session-holds-a-room-message {a refused resume replays no room message: it goes up with the joins, after them, for the room module to write once rejoined; a chat message and a private message in a room are replayed} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [j message -type groupchat -to a@muc.example.test -id g1 { j body -body hi }]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [j message -type chat -to a@muc.example.test/nurse -id p1 { j body -body psst }]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    list [string match *id='g1'* $w] [string match *id='m1'* $w] [string match *id='p1'* $w] \
+        [lmap n [dict getdef $e rejoins {}] { list [dict get $n tag] [dict get $n attrs to] }]
+} -result {0 1 1 {{presence a@muc.example.test/me} {message a@muc.example.test}}}
+
 test sm-r14-a-queued-leave-takes-the-join-back {a join and then a leave of the same room in the old queue: the leave is replayed, the join not handed up; another room's join still is} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
@@ -671,6 +692,39 @@ test sm-r14-a-fresh-session-replays-no-answered-request {a refused resume does n
     set w [rig::wire]
     list [string match *id='q1'* $w] [string match *id='q2'* $w]
 } -result {0 1}
+
+test sm-r14-a-withdrawn-request-is-not-written {a request queued while no stream was ready and then withdrawn (the host's iq gave up on it) is not written at the ready; the other one is; a withdraw of an id nobody queued takes nothing} -body {
+    set S [rig::new]
+    tacky::xmpp::session::send $S [j iq -type set -id q1 { j query -ns jabber:iq:register { j remove } }]
+    tacky::xmpp::session::send $S [j iq -type get -id q2 -to example.test { j ping -ns urn:xmpp:ping }]
+    set n [list [tacky::xmpp::session::withdraw $S q1] [tacky::xmpp::session::withdraw $S q9] [rig::st pending]]
+    rig::connect
+    set w [rig::wire]
+    list $n [string match *id='q1'* $w] [string match *id='q2'* $w]
+} -result {{1 0 1} 0 1}
+
+test sm-r14-a-withdrawn-request-is-not-replayed {a request out unacknowledged and then withdrawn is replayed neither by a resume nor by a fresh session, and the rest of the queue is} -body {
+    set out {}
+    foreach mode {resumed failed} {
+        set S [ready -autoreconnect 1 -backoff {100}]
+        tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]
+        tacky::xmpp::session::send $S [j message -id m1 -to you@example.test { j body -body hi }]
+        rig::wire
+        set before [rig::st unacked]
+        set n [tacky::xmpp::session::withdraw $S q1 example.test]
+        set after [rig::st unacked]
+        drop
+        rig::advance 100
+        set ::rig::Server(resume) $mode
+        set ::rig::Server(failed_h) 0
+        set ::rig::Server(resume_h) 0
+        rig::open
+        rig::login
+        set w [rig::wire]
+        lappend out [list $before $n $after [string match *id='q1'* $w] [string match *id='m1'* $w]]
+    }
+    set out
+} -result {{2 1 1 0 1} {2 1 1 0 1}}
 
 test sm-r14-a-forged-answer-marks-nothing-answered {a `result` with a pending request's id from anyone but the entity asked does not mark the request answered: a fresh session still replays it (the audit of 2026-10-26 #23)} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
@@ -1208,3 +1262,51 @@ test sm-serr-over-a-console-element-drops-no-stanza {a stream error over a conso
     set w [rig::wire]
     lappend out [string match *id='m1'* $w] [string match *interop-unknown-element* $w]
 } -result {{} 1 0}
+
+# -- A stanza the core refused over a parser cap (reader audit 2026-11-07) ------
+
+# The stub of a skipped stanza: what tacky-core's new_stream reader hands
+# back for a stanza over a cap (stream/xml.rs NS_REFUSED).
+proc stub {id {cap depth}} {
+    rig::el "<message from='you@example.test/p' id='$id'><refused xmlns='urn:tacky:refused:0' cap='$cap'/></message>"
+}
+
+test sm-skip-a-stub-is-counted-acked-and-not-delivered {a stub the core hands back for an over-cap stanza is no stanza for the host: counted, taken as handled and durable when all before it is, so an <r/> is answered past it; the stanza behind it is delivered with the count that includes it} -body {
+    set S [ready]
+    in m1
+    set h1 [ev_h [rig::events]]
+    tacky::xmpp::session::handled $S 1
+    tacky::xmpp::session::durable $S
+    rig::wire
+    stub p1
+    set evs [rig::notable]
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    set w [rig::wire]
+    in m2
+    list $h1 [llength $evs] $w [ev_h [rig::events]]
+} -result {1 0 {<a xmlns='urn:xmpp:sm:3' h='2'/>} 3}
+
+test sm-skip-a-stub-behind-unhandled-stanzas-waits-for-them {a stub behind a stanza the host has not stored is not acked ahead of it; the host's handled of the stanza after the stub covers both} -body {
+    set S [ready]
+    in m1
+    stub p1
+    in m2
+    set hs [ev_h [rig::events]]
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    set w1 [rig::wire]
+    tacky::xmpp::session::handled $S [lindex $hs end]
+    tacky::xmpp::session::durable $S
+    list $hs $w1 [rig::wire]
+} -result {{1 3} {<a xmlns='urn:xmpp:sm:3' h='0'/>} {<a xmlns='urn:xmpp:sm:3' h='3'/>}}
+
+test sm-skip-oversize-is-not-resumed {the core refused a stanza too large to skip (CLOSED oversize: past the 16 MiB ceiling, or a token over 1 MiB): the next connection binds afresh rather than resume, so the server does not replay it} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    mockstream::Deliver [rig::h] closed [dict create reason oversize text "a stanza over the 16777216-byte ceiling, past which it is not skipped"]
+    rig::drain
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    rig::advance 100
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [llength [lsearch -all -glob $logs "*does not resume*"]] [string match *<resume* $w] [string match *<enable* $w]
+} -result {1 0 1}

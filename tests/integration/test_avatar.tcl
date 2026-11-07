@@ -186,7 +186,14 @@ namespace eval ::test::avatar_int {
         }
 
         # Passthrough advertises the caller-supplied type/width/height in <info>.
+        # The same image's metadata from an earlier test (no dimensions) may
+        # be the <Update> that came first (a loaded MongooseIM rig, once):
+        # this item's is waited for, a few seconds at most.
         set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        for {set i 0} {$i < 50 && [dict get $meta width] != 128} {incr i} {
+            after 100; update
+            set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        }
         list [expr {[dict get $meta hash] eq $SAMPLE_PNG_HASH}] \
             [dict get $meta type] \
             [expr {[dict get $meta bytes] > 0}] \
@@ -299,7 +306,12 @@ namespace eval ::test::avatar_int {
         return 0
     }
 
-    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -body {
+    # Not on Openfire (`notOpenfire`): it advertises
+    # urn:xmpp:pep-vcard-conversion:0, so the mirror is its own, but its
+    # converter (UserAvatarToVCardConvertor.itemsPublished) acts only on a
+    # metadata item with an <info/>: the empty <metadata/> of a disabled
+    # avatar leaves the vCard's PHOTO in place, and juliet still reads it.
+    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -constraints {withServer notOpenfire} -body {
         variable SAMPLE_PNG_RAW
         variable SAMPLE_PNG_B64
         variable ROMEO

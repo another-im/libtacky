@@ -107,6 +107,11 @@ snit::type tacky_messagestore {
     # newest. Written in the next transaction that writes anyway (store, a
     # correction, a reaction), so a catch-up costs no write a message.
     variable Marks {}
+    # How far below the row at its stamp a row older than it may go
+    # (`store`, before_stored): the room a run of such rows with the one
+    # stamp has to keep its order in. A millisecond, against the clocks'
+    # five minutes a later copy is forgiven (message.tcl ResumeSkewUs).
+    typevariable BelowRunUs 1000
 
     constructor args {
         $self configurelist $args
@@ -173,6 +178,15 @@ snit::type tacky_messagestore {
     # binds the caller's variables, as every helper here does.
     proc Rows {db sql} {
         set vals [uplevel 1 [list $db eval [Sql $sql]]]
+        RowDicts $vals
+    }
+
+    # Rows of a statement that names its index (Hinted).
+    proc HintedRows {db sql} {
+        RowDicts [uplevel 1 [list Hinted eval $db [Sql $sql]]]
+    }
+
+    proc RowDicts {vals} {
         set cols [Cols]
         set n [llength $cols]
         set rows {}
@@ -375,6 +389,14 @@ snit::type tacky_messagestore {
                 set below [dict getdef $m before_stored 0]
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m] dupTs status
+                # A copy of a message the user deleted here (deleteRows) is
+                # known as a stored row is, and stored no more.
+                if {$dupTs eq "" && [IsDeleted $db $account $jid \
+                        [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
+                        [dict get $m from_jid] [dict get $m from_resource]]} {
+                    set hadRealOverlap 1
+                    continue
+                }
                 if {$dupTs ne ""} {
                     if {$status eq "pending"} {
                         set newTs [ConfirmPending $db $account $jid $dupTs \
@@ -391,14 +413,33 @@ snit::type tacky_messagestore {
                 if {$ts <= $prevTs} { set ts [expr {$prevTs + 1}] }
                 if {$below && [Exists $db {SELECT 1 FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]} {
-                    # Older than the row at its stamp: the first free
-                    # microsecond below it, so it reads before it. The row
+                    # Older than the row at its stamp: under it, so it
+                    # reads before it. The row
                     # there stays where it is -- its stamp is its key, the
                     # host's handle on it, what captions attach to and what
                     # holes stand beside -- and the newcomer's stamp, a
-                    # microsecond under the archive's, is within any skew a
-                    # later copy is judged by (message.tcl Relocate).
-                    set ts [BumpTs $db $account $jid [expr {$ts - 1}] -1]
+                    # millisecond at most under the archive's, is within any
+                    # skew a later copy is judged by (message.tcl Relocate).
+                    # Several such rows with the one stamp (an archive
+                    # stamping milliseconds, Openfire's, where a burst
+                    # shares one) come oldest first, so each goes just
+                    # above the newest row below the stamp -- the one
+                    # before it; a hole marker there is no row -- within
+                    # BelowRunUs of it, and they read in their order; "the
+                    # first free microsecond below it" for each stood them
+                    # on their heads. Only with no room left there does a
+                    # row take the first free one below.
+                    set lo [One $db {SELECT MAX(timestamp) FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid
+                          AND kind != 'hole' AND timestamp < $ts}]
+                    set at [expr {$lo eq "" || $lo < $ts - $BelowRunUs
+                        ? $ts - $BelowRunUs : $lo + 1}]
+                    set at [BumpTs $db $account $jid $at 1]
+                    if {$at < $ts} {
+                        set ts $at
+                    } else {
+                        set ts [BumpTs $db $account $jid [expr {$ts - 1}] -1]
+                    }
                 } else {
                     set ts [BumpTs $db $account $jid $ts 1]
                 }
@@ -555,16 +596,25 @@ snit::type tacky_messagestore {
 
     # A stored row's {timestamp server_status}, found by id or by content, or
     # "" when the message is new. The ids: the sender's XEP-0359 origin-id
-    # (or @id) from the same full sender -- another sender may pick the same
+    # (or @id) from the same sender -- another sender may pick the same
     # @id -- then the server's stanza-id, then our own send id. A XEP-0198
     # replay from a server that adds no stanza-id is caught by the first
-    # (CHAOS-FINDINGS.md §4).
+    # (CHAOS-FINDINGS.md §4). In a 1:1 the same id and the same body from
+    # another resource of the sender is the same message too: a send
+    # replayed on a fresh session comes from that session's resource, and a
+    # server may bind a new one every time (MongooseIM's Bind 2 does,
+    # <tag>/<random>), so the replay matched nothing by the full JID and
+    # was a second row (test_flaky_send.tcl's fresh-session cases there).
+    # The body keeps two devices' counter ids ("1" and "1") two messages; in
+    # a room the resource is the occupant's nick and stays part of the key.
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
         set origin_id [dict get $m origin_id]
         set from_jid [dict get $m from_jid]
         set from_resource [dict get $m from_resource]
+        set anyResource [expr {![string match {*\?join} $jid]}]
+        set body [dict get $m body]
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
             # The earliest row matching any of the ids, one indexed lookup
             # per id (DirectTargetTs says why).
@@ -581,7 +631,9 @@ snit::type tacky_messagestore {
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                           AND origin_id != '' AND origin_id=$origin_id
-                          AND from_jid=$from_jid AND from_resource=$from_resource
+                          AND from_jid=$from_jid
+                          AND (from_resource=$from_resource
+                               OR ($anyResource AND body=$body))
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -648,7 +700,7 @@ snit::type tacky_messagestore {
     # device alone, with them on every other (2026-10-29).
     proc MoveCaptions {db account jid ts newTs} {
         $db eval {UPDATE chat_message SET attached_ts=$newTs WHERE account_id=$account
-            AND chat_jid=$jid AND attached_ts=$ts}
+            AND chat_jid=$jid AND attached_ts=$ts AND attached_ts != 0}
     }
 
     # Move the row at $ts to $newTs -- the server's stamp for a row stored
@@ -1327,23 +1379,9 @@ snit::type tacky_messagestore {
             if {[$self applyRetractAt $chatJid $ts $at] eq ""} { return "" }
             return [dict create row $row urls {} kept 1]
         }
-        set ids {}
-        foreach k {server_id origin_id own_id} {
-            if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
-        }
-        set urls {}
+        set ids [RowWireIds $row]
         $db transaction {
-            $db eval {DELETE FROM chat_message WHERE account_id=$account
-                AND chat_jid=$chatJid AND timestamp=$ts}
-            $db eval {SELECT attachments AS atts FROM message_revision
-                WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
-                  AND attachments != ''} {
-                foreach a $atts { lappend urls [dict getdef $a url ""] }
-            }
-            $db eval {DELETE FROM message_revision WHERE account_id=$account
-                AND chat_jid=$chatJid AND target_ts=$ts}
-            $db eval {DELETE FROM message_archive WHERE account_id=$account
-                AND chat_jid=$chatJid AND timestamp=$ts}
+            set urls [$self DropRow $chatJid $row]
             # The ids it went by, kept a while (the newest MaxGoneIds of the
             # chat): a correction, retraction, reaction or vote that names
             # it after its end is dropped, not held as a pending patch for
@@ -1360,22 +1398,100 @@ snit::type tacky_messagestore {
                 $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
                     VALUES ($account, 'ephemeral', $key, @value)}
             }
-            foreach id $ids {
-                $db eval {DELETE FROM message_reaction WHERE account_id=$account
-                    AND chat_jid=$chatJid AND target_id=$id}
-                $db eval {DELETE FROM message_patch WHERE account_id=$account
-                    AND chat_jid=$chatJid AND target_id=$id}
-                $db eval {DELETE FROM message_alias WHERE account_id=$account
-                    AND chat_jid=$chatJid AND (target_id=$id OR alias_id=$id)}
-            }
         }
-        foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
-        set out {}
-        foreach u [lsort -unique $urls] {
-            if {$u ne "" && ![$self showsUrl $u]} { lappend out $u }
-        }
+        set out [$self UnshownUrls $urls]
         $self Scrub
         return [list row $row urls $out]
+    }
+
+    # The wire ids a row dict goes by: its server_id, origin_id and own_id,
+    # those it has.
+    proc RowWireIds {row} {
+        set ids {}
+        foreach k {server_id origin_id own_id} {
+            if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
+        }
+        return $ids
+    }
+
+    # Delete the message row $row (a column dict, rowAt's) for good, in the
+    # caller's transaction: the row, its revisions, an archived copy of it,
+    # the reactions, votes, patches and aliases that name it and, for a
+    # WebXDC app, its state. Answers
+    # the urls of the files it and its revisions named (UnshownUrls says
+    # which no live row still shows). expireRow's and deleteRows'.
+    method DropRow {chatJid row} {
+        set ts [Int [dict get $row timestamp]]
+        set urls {}
+        $db eval {DELETE FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
+        $db eval {SELECT attachments AS atts FROM message_revision
+            WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
+              AND attachments != ''} {
+            foreach a $atts { lappend urls [dict getdef $a url ""] }
+        }
+        $db eval {DELETE FROM message_revision WHERE account_id=$account
+            AND chat_jid=$chatJid AND target_ts=$ts}
+        $db eval {DELETE FROM message_archive WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
+        foreach id [RowWireIds $row] {
+            $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_id=$id}
+            $db eval {DELETE FROM message_patch WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_id=$id}
+            $db eval {DELETE FROM message_alias WHERE account_id=$account
+                AND chat_jid=$chatJid AND (target_id=$id OR alias_id=$id)}
+        }
+        # A WebXDC app (XEP-0491, webxdc.tcl): its instance is the row's
+        # thread, its state the updates filed under it, which go with it
+        # unless another row of the chat is the same app.
+        set app [dict get $row thread]
+        if {$app ne "" && "webxdc" in [dict get $row media]
+                && ![$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND thread=$app AND kind='message'
+                    AND instr(media, 'webxdc') > 0}]} {
+            $db eval {DELETE FROM webxdc_update WHERE account_id=$account
+                AND chat_jid=$chatJid AND instance=$app}
+            $db eval {DELETE FROM webxdc_instance WHERE account_id=$account
+                AND chat_jid=$chatJid AND instance=$app}
+        }
+        foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
+        return $urls
+    }
+
+    # Of $urls, those no live row of the account shows, once each. A few
+    # are asked one by one (showsUrl); many -- a large delete's -- in one
+    # pass over the account's rows with files, each attachment's values
+    # looked up among them, where a query per url read the whole account
+    # each time (the review of 2026-11-07, M2: seconds for 1,500 files).
+    method UnshownUrls {urls} {
+        set cand {}
+        foreach u $urls { if {$u ne ""} { dict set cand $u 1 } }
+        if {[dict size $cand] <= 8} {
+            set out {}
+            foreach u [lsort [dict keys $cand]] {
+                if {![$self showsUrl $u]} { lappend out $u }
+            }
+            return $out
+        }
+        $db eval {SELECT attachments AS atts FROM chat_message WHERE account_id=$account
+                AND retracted=0 AND attachments != ''} {
+            if {[catch {
+                foreach a $atts {
+                    foreach v [dict values $a] {
+                        if {[dict exists $cand $v]} { dict unset cand $v }
+                    }
+                }
+            }]} {
+                # A column that is no list of dicts: what it names, as
+                # showsUrl's instr would find it.
+                foreach u [dict keys $cand] {
+                    if {[string first $u $atts] >= 0} { dict unset cand $u }
+                }
+            }
+            if {![dict size $cand]} break
+        }
+        lsort [dict keys $cand]
     }
 
     # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments silent}.
@@ -1562,6 +1678,9 @@ snit::type tacky_messagestore {
         if {$targetId eq "" || $senderId eq ""} { return "" }
         # Nor a reaction to one whose end has passed (L8).
         if {[$self expired $chatJid $targetId]} { return "" }
+        # Nor to one the user deleted here (deleteRows), a poll's vote
+        # among them: what they asked to delete gets no new part.
+        if {[$self deletedId $chatJid $targetId]} { return "" }
         set ts [Int $ts]
         set isOwn [expr {$isOwn ? 1 : 0}]
         set out ""
@@ -1821,6 +1940,8 @@ snit::type tacky_messagestore {
         # A patch for an ephemeral row whose end has passed is dropped
         # (expireRow keeps its ids).
         if {[$self expired $chatJid $targetId]} return
+        # So is one for a message deleted here (deleteRows).
+        if {[$self deletedId $chatJid $targetId]} return
         set sender [expr {[catch {dict getdef $patch sender_key ""} k] ? "" : $k}]
         $db transaction {
             $db eval {INSERT INTO message_patch(account_id, chat_jid, target_id, kind, ts, patch)
@@ -2836,11 +2957,16 @@ snit::type tacky_messagestore {
         return ""
     }
 
+    # The caption of the row at $ts. By the partial index of folded rows
+    # (chat_message_attached), named: for a bound stamp the planner took
+    # the chat's whole key range instead, a read of every row of the chat
+    # per call (the review of 2026-11-07, M2; a page asks it per row).
     method captionOf {chatJid ts} {
         set ts [Int $ts]
         if {$ts == 0} { return "" }
-        lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND retracted=0
+        lindex [HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+            WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND attached_ts != 0 AND retracted=0
             ORDER BY timestamp DESC LIMIT 1}] 0
     }
 
@@ -2848,8 +2974,9 @@ snit::type tacky_messagestore {
     method captionsOf {chatJid ts} {
         set ts [Int $ts]
         if {$ts == 0} { return {} }
-        Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts ORDER BY timestamp}
+        HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+            WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND attached_ts != 0 ORDER BY timestamp}
     }
 
     # Fold the caption row at $captionTs into the row at $targetTs ($targetTs
@@ -3016,6 +3143,119 @@ snit::type tacky_messagestore {
     method Scrub {} {
         catch {$options(-store) scrub}
         return
+    }
+
+    # Delete the message rows of $chatJid whose ids (chat_message.id) are
+    # $ids (`message delete`), with the captions folded into each
+    # (foldCaption): the row a view draws is the file and its words. With
+    # `preserve_history` on (the default) nothing is deleted: each row moves
+    # to message_archive as clearChat moves one, its revisions, reactions
+    # and downloaded files kept. Off, each is deleted with its revisions,
+    # its reactions, votes, patches and aliases and an archived copy of it
+    # (DropRow). Either way the ids it went by go into message_deleted, so
+    # the copy the archive, a carbon or a room's reflection brings later is
+    # known (isDeleted) and not stored again, which clearChat's rows are.
+    # Any number of ids, in one transaction: every statement names one row
+    # (bound by its own few variables, never an IN list of the ids), so
+    # SQLite's limit on a statement's variables is never met. An id no
+    # message row of the chat has is passed over (message.tcl checks them
+    # first). The read watermark is not touched: a point a row
+    # deleted there stood at still reads the rows below it as read. Answers
+    # {ids I urls U}: the ids of the rows that went, those named first and
+    # the captions after, and with the setting off the urls of their files
+    # no live row still shows, for message.tcl UncacheUrls.
+    method deleteRows {chatJid ids} {
+        set keep [$self preserving]
+        set now [clock microseconds]
+        set gone {}
+        set urls {}
+        $db transaction {
+            set rows {}
+            set seen {}
+            foreach id $ids {
+                set ts [$self stampOf $chatJid $id]
+                if {$ts eq ""} continue
+                set row [$self rowAt $chatJid $ts]
+                if {$row eq "" || [dict get $row kind] ne "message"} continue
+                lappend rows $row
+                dict set seen [dict get $row id] 1
+            }
+            foreach row $rows {
+                foreach cap [$self captionsOf $chatJid [dict get $row timestamp]] {
+                    if {[dict exists $seen [dict get $cap id]]} continue
+                    dict set seen [dict get $cap id] 1
+                    lappend rows $cap
+                }
+            }
+            foreach row $rows {
+                set ts [Int [dict get $row timestamp]]
+                foreach {kind col} {server server_id own own_id origin origin_id} {
+                    set wid [dict get $row $col]
+                    if {$wid eq ""} continue
+                    set fj ""
+                    set fr ""
+                    if {$kind eq "origin"} {
+                        set fj [dict get $row from_jid]
+                        set fr [dict get $row from_resource]
+                    }
+                    $db eval {INSERT OR IGNORE INTO message_deleted
+                        (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at)
+                        VALUES ($account, $chatJid, $wid, $kind, $fj, $fr, $now)}
+                }
+                if {$keep} {
+                    $db eval {SELECT * FROM chat_message WHERE account_id=$account
+                            AND chat_jid=$chatJid AND timestamp=$ts} r {
+                        set copy {}
+                        foreach c $r(*) { if {$c ne "account_id"} { dict set copy $c $r($c) } }
+                        $db eval {INSERT OR REPLACE INTO message_archive
+                            (account_id, chat_jid, timestamp, archived_at, row)
+                            VALUES ($account, $chatJid, $ts, $now, $copy)}
+                    }
+                    $db eval {DELETE FROM chat_message WHERE account_id=$account
+                        AND chat_jid=$chatJid AND timestamp=$ts}
+                } else {
+                    lappend urls {*}[$self DropRow $chatJid $row]
+                }
+                lappend gone [dict get $row id]
+            }
+        }
+        if {$keep} {
+            set urls {}
+        } else {
+            set urls [$self UnshownUrls $urls]
+            if {[llength $gone]} { $self Scrub }
+        }
+        return [dict create ids $gone urls $urls]
+    }
+
+    # Whether a message of $chatJid with these ids is one the user deleted
+    # here (deleteRows): its stanza-id or our own id, or its origin-id from
+    # the same author (from_jid and from_resource as the row had them; ""
+    # for $fromJid skips that test), as IsDuplicate matches a row.
+    method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""}} {
+        IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource
+    }
+
+    proc IsDeleted {db account jid serverId ownId originId fromJid fromResource} {
+        foreach {kind wid} [list server $serverId own $ownId] {
+            if {$wid ne "" && [$db exists {SELECT 1 FROM message_deleted
+                    WHERE account_id=$account AND chat_jid=$jid AND wire_id=$wid
+                      AND kind=$kind}]} { return 1 }
+        }
+        if {$originId ne "" && $fromJid ne "" && [$db exists {SELECT 1 FROM message_deleted
+                WHERE account_id=$account AND chat_jid=$jid AND wire_id=$originId
+                  AND kind='origin' AND from_jid=$fromJid AND from_resource=$fromResource}]} {
+            return 1
+        }
+        return 0
+    }
+
+    # Whether $id, any wire id, named a message of $chatJid deleted here
+    # (deleteRows): a patch naming it is dropped, not held (addPendingPatch).
+    method deletedId {chatJid id} {
+        if {$id eq ""} { return 0 }
+        $db exists {SELECT 1 FROM message_deleted
+            WHERE account_id=$account AND chat_jid=$chatJid AND wire_id=$id}
     }
 
     # The rows clearChat moved out of $chatJid (every chat's with ""), as

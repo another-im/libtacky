@@ -37,7 +37,11 @@
 #     CSI, carbons, blocking, vCard, roster versioning,
 #     XEP-0357 push (mod_event_pusher), XEP-0114 components;
 #   - none of XEP-0065 (no proxy65), XEP-0158 on registration, OAuth
-#     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494.
+#     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494; nor
+#     XEP-0401 invitations (test_register_invite.tcl), XEP-0317 hats
+#     (test_muc_hats.tcl), XEP-0452 mention notifications
+#     (test_muc_mention.tcl), XEP-0425 moderation in rooms
+#     (test_catchup_rooms.tcl) or subscription pre-approval (test_roster.tcl).
 #
 # MongooseIM's own faults the suites ran into (2026-10-21, 6.10.0), each
 # where it bites: FAST without a responder proof (below, off); a MAM
@@ -49,7 +53,20 @@
 # the access model, a whitelist node's too (test_mood_geoloc.tcl); a node
 # default max_payload_size above the 60000 its configure form takes; a
 # resumed stream's room presence lost (test_groupcall.tcl); and a
-# function_clause in mod_privacy on an iq before authentication.
+# function_clause in mod_privacy on an iq before authentication. And
+# (2026-11-07, at 1.2.0): mod_pubsub_old's node disco#info carries no
+# pubsub#meta-data form and its items no publisher, whatever
+# pubsub#itemreply says (test_spaces.tcl, test_microblog.tcl);
+# publish-options refused even on a node configured to exactly those
+# options (test_mds.tcl's foreign client); no occupant id in a room, so a
+# message of ours under another nick or from the room's archive is not
+# known as ours (test_muc_own_nick.tcl, test_album.tcl); Bind 2 giving
+# every sign-in a fresh resource rather than one from the SASL2
+# user-agent id, so a device addressed by its full JID is gone after a
+# reconnect (test_mtproto_direct.tcl); a member's invite refused by
+# forbidden with no text (taken, test_muc_invite.tcl); a message to an
+# offline account bounced though archived, and a join past ten rooms
+# refused (both set right below).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -110,8 +127,14 @@ _pg_ready() {
     psql -U "${PG_USER}" -d "${PG_DB}" -c "SELECT 1" >/dev/null 2>&1
 }
 
+# Up once it answers below 500: RustFS listens before its store is ready
+# and answers 503 meanwhile, and a bucket made then fails the rig (seen
+# 2026-11-07 with three rigs starting at once).
 _s3_ready() {
-  curl -s -o /dev/null --cacert "$SPOOF_SSL_CERT" "https://127.0.0.1:${UPLOAD_PORT_HOST}/" 2>/dev/null
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$SPOOF_SSL_CERT" \
+    "https://127.0.0.1:${UPLOAD_PORT_HOST}/" 2>/dev/null) || true
+  [[ $code =~ ^[1-4][0-9][0-9]$ ]]
 }
 
 # with_bot.sh's register command for the bots is the image's mim-register
@@ -189,6 +212,15 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
     host = "_"
     path = "/ws-xmpp"
 
+  # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
+  # (no username and password), on the loopback alone, for the suites that
+  # end a session from the server's side (kickUserSession, where ejabberd
+  # has kick_session: test_catchup_rooms.tcl, test_catchup_history.tcl).
+  [[listen.http.handlers.mongoose_graphql_handler]]
+    host = "_"
+    path = "/api/graphql"
+    schema_endpoint = "admin"
+
 # XEP-0114 (tacky/xmpp/component's suite, the people directory): the one
 # component the rig accepts, with the secret _lib.sh exports. MongooseIM
 # routes a component's domain once it has connected; it is listed in the
@@ -231,6 +263,19 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 [modules.mod_sasl2]
 [modules.mod_bind2]
 [modules.mod_stream_management]
+  # As ejabberd's max_ack_queue (5000): with MongooseIM's 100, a session the
+  # server writes more than 100 stanzas into without an ack (deadlink-002's
+  # 400 messages to a frozen link) is ended and its buffer re-routed to the
+  # account's next resource, which it floods past the limit in turn ("too
+  # many unacked stanzas": test_connection.tcl's stream-error case after
+  # test_connection_interrupts.tcl on the same rig).
+  buffer_max = 5000
+  # A session dropped without a close waits this long to be resumed (600 s
+  # by default). Bind 2 gives each sign-in a fresh resource here, so no new
+  # session takes an old one's place as on the other rigs, and dropped ones
+  # stayed online to their contacts for the next suites (test_mtproto_direct's
+  # "stale sessions").
+  resume_timeout = 60
 [modules.mod_csi]
 [modules.mod_register]
   ip_access = [
@@ -247,7 +292,13 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 # No mod_offline, as on the ejabberd rig: MAM is the store a client catches
 # up from. With it, a backlog comes twice -- flushed live at sign-in and
 # again by the archive walk, which then stores nothing new -- and
-# test_catchup.tcl's count of what the walk brought is 0.
+# test_catchup.tcl's count of what the walk brought is 0. mod_offline_stub
+# in its place: without either, MongooseIM archives a message to an
+# account that is offline and bounces it all the same with
+# service-unavailable (what its own mod_offline_stub.erl calls against RFC
+# 6121 8.5.2.2.1), so the sender's row fails (test_catchup_history.tcl's
+# fills, 2026-11-07).
+[modules.mod_offline_stub]
 [modules.mod_roster]
   versioning = true
   store_current_id = true
@@ -256,10 +307,14 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 [modules.mod_last]
 [modules.mod_time]
 [modules.mod_version]
-# PEP and pubsub.<domain> (see the header); push nodes for mod_event_pusher.
+# PEP and pubsub.<domain> (see the header).
 [modules.mod_pubsub_old]
   host = "pubsub.@HOST@"
-  plugins = ["flat", "pep", "push"]
+  # Not "push": a <subscriptions/> asks every plugin and node_push has no
+  # retrieve-subscriptions, so every such ask was answered
+  # feature-not-implemented (test_pubsub_generic.tcl); no suite pushes
+  # (test_push.tcl is notMongoose).
+  plugins = ["flat", "pep"]
   max_items_node = 1000
   last_item_cache = "mnesia"
 # XEP-0357, enabled though no suite gets to use it: the feature is in the
@@ -276,11 +331,15 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # A page as large as ejabberd's (test_catchup.tcl); 50 by default.
   max_result_limit = 250
   # Off: MongooseIM advertises XEP-0431's {urn:xmpp:fulltext:0}fulltext
-  # field but reads the term only from a field named `fulltext`
+  # field but reads the term only from a field named "fulltext"
   # (mod_mam_utils:form_to_text), so a search by the field it advertises is
   # ignored and answers the whole archive. Without the field the client
   # says the archive cannot search (test_message.tcl), as on Prosody.
   full_text_search = false
+  # Where XEP-0313 preferences are kept: without a store a set of them is
+  # answered feature-not-implemented, though a get works (test_ephemeral's
+  # mamprefs case).
+  user_prefs_store = "rdbms"
   [modules.mod_mam.pm]
   [modules.mod_mam.muc]
     host = "conference.@HOST@"
@@ -295,6 +354,10 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # Two sessions of one account may share a nick, as on ejabberd
   # (test_groupcall.tcl's shared-nick cases); off by default.
   default_room.allow_multiple_sessions = true
+  # As many rooms an account may be in as on ejabberd (MongooseIM's
+  # default is 10): test_catchup_rooms.tcl's account joins five a test, and
+  # rejoins, and past ten is refused with service-unavailable.
+  max_user_conferences = 100
 # XEP-0363 on upload.<domain> (see the header).
 [modules.mod_http_upload]
   host = "upload.@HOST@"

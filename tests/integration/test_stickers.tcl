@@ -25,7 +25,9 @@ namespace eval ::test::stickers_int {
 
     # The rig's XEP-0363 service, https on the loopback: with_ejabberd.sh
     # says its port; the Prosody rig runs none, and a client refuses a slot
-    # over plain http, so there the two cases are skipped, not failed.
+    # over plain http, so there the two cases are skipped, not failed. The
+    # slot's path is the service's (ejabberd /upload/..., Openfire's plugin
+    # /httpfileupload/...), so only the scheme, host and file are checked.
     ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
 
     proc setup {} {
@@ -82,17 +84,32 @@ namespace eval ::test::stickers_int {
             {*}[split [expr {[info exists ::env(TACKY_AUTOPATH)] ? $::env(TACKY_AUTOPATH) : ""}] "\n"]]
         set extra {}
         foreach {k v} [server_args backend] { lappend extra $k $v }
+        # stdout alone is the answer (the URI); stderr, the tool's log, is
+        # kept apart and added to it only when the tool failed. Read
+        # together, a warning logged as the tool signed off (MongooseIM
+        # answering an iq still in flight with "shutting down", once) was
+        # the last line and taken for the URI.
+        set errFile [file join [::tcltest::temporaryDirectory] stickers-tool-[pid].err]
         try {
             set rc [catch {exec [info nameofexecutable] [file join $ROOT tacky programs stickers.tcl] \
-                publish {*}$args {*}$extra 2>@1} out opts]
+                publish {*}$args {*}$extra 2> $errFile} out opts]
         } finally {
             array unset ::env
             array set ::env $env
         }
+        set err ""
+        catch {
+            set f [open $errFile]
+            set err [read $f]
+            close $f
+        }
+        file delete -force $errFile
         set status 0
         if {$rc} {
             set code [dict get $opts -errorcode]
             set status [expr {[lindex $code 0] eq "CHILDSTATUS" ? [lindex $code 2] : -1}]
+            # exec's own message names the child's exit; the log says why.
+            set out "$out\n$err"
         }
         list $status $out
     }
@@ -139,7 +156,7 @@ namespace eval ::test::stickers_int {
                 [dict get $p name] [dict get $p summary] [dict get $p held] [expr {[dict get $p uri] eq $uri}] \
                 $fok [dict get $preview held] [llength [dict get $preview stickers]] \
                 [lmap s [dict get $preview stickers] { dict get $s name }] \
-                [string match "https://127.0.0.1:*/upload/*" $url] $fileOk \
+                [string match "https://127.0.0.1:*/*" $url] $fileOk \
                 $iok [expr {$iid eq $id}] $held [expr {$id in $mine}]
         } -result {pubsub.example.local urn:xmpp:stickers:0 ok {Rig cats} {Three of them} 0 1 ok 0 3 {s1 s2 s3} 1 1 ok 1 1 1}
 
@@ -209,8 +226,8 @@ namespace eval ::test::stickers_int {
             regexp {<body>([^<]*)</body>} $raw -> rawBody
             set url [dict get [lindex [dict get $m content attachments] 0] url]
             list [dict get $m encryption] [dict get $m content caption] \
-                [string match "https://127.0.0.1:*/upload/*" $url] \
-                [string match "aesgcm://127.0.0.1:*/upload/*/sticker.png#*" $rawBody] \
+                [string match "https://127.0.0.1:*/*" $url] \
+                [string match "aesgcm://127.0.0.1:*/*/sticker.png#*" $rawBody] \
                 [regexp -all -inline {for='urn:xmpp:[a-z]+:0'} $raw] \
                 [string match *jabber:x:oob* $raw] [dict get $ours body]
         } -result {omemo tulip 1 1 {for='urn:xmpp:sfs:0' for='urn:xmpp:stickers:0'} 0 tulip}

@@ -6,6 +6,15 @@
 # ejabberd's after the bind, often after the roster get) are read as they
 # come. Every roster get carries ver: "" on the first fetch of a fresh
 # store, the last push's version on the next session's.
+#
+# Not on Openfire (`notOpenfire`): 5.1.2 has no SASL2 and no Bind 2, and
+# advertises no pre-approval (urn:xmpp:features:pre-approval); its roster
+# versioning on a plain bind works (the first get says ver="", a push
+# moves it), which is not what these cases look at.
+#
+# MongooseIM 6.10.0 offers no pre-approval (no
+# urn:xmpp:features:pre-approval among its stream features, so the client
+# rightly refuses preapprove): that case is notMongoose.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -73,7 +82,7 @@ namespace eval ::test::rosterver {
 
 test rosterver-bind2-get-carries-ver \
     {on a SASL2 + Bind 2 session the first roster get of a fresh store says ver="", and after a push the next session's get says the push's version} \
-    -constraints withServer \
+    -constraints {withServer notOpenfire} \
     -setup ::test::rosterver::setup -cleanup ::test::rosterver::cleanup -body {
         namespace upvar ::test::rosterver A A HOST HOST gets gets
         set c [tacky client $A]
@@ -97,7 +106,7 @@ test rosterver-bind2-get-carries-ver \
 
 test rosterver-bind2-features-name-rosterver-and-pre-approval \
     {the conn's features on a Bind 2 session name roster versioning and pre-approval once the server's own have come, and preapprove sends without an error} \
-    -constraints withServer \
+    -constraints {withServer notOpenfire notMongoose} \
     -setup ::test::rosterver::setup -cleanup ::test::rosterver::cleanup -body {
         namespace upvar ::test::rosterver A A HOST HOST
         set c [tacky client $A]

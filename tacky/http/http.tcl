@@ -86,7 +86,7 @@
 # taken as ready and does its handshake inside the first reads and writes.
 # A plug that raises ends the transfer with "https: MESSAGE". Over a
 # tacky::core::net::tls channel whose certificate passed only by the
-# user's exception (`-ignore-until`; a pin does not count), a request that
+# user's exception (`-ignore-sha256` until `-ignore-until`, the one leaf the user was shown, unverified; a pin does not count), a request that
 # would send a credential (an Authorization, Proxy-Authorization or Cookie
 # header, or a text body carrying an OAuth secret) ends with "the server's
 # certificate is accepted only by an exception; no credential is sent over

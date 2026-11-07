@@ -176,6 +176,12 @@ snit::type tacky_muc {
     # every disconnect).
     variable RejoinTimer ""
     variable StreamSerial 0
+    # The old session's room messages a fresh stream held back, by room,
+    # waiting for the room's self-presence (OnFreshStream), and the timers
+    # that write them anyway after HeldSendMs.
+    variable HeldSends -array {}
+    variable HeldSendTimers {}
+    typevariable HeldSendMs 30000
     # Rooms ever joined hidden in this process (JoinHidden): room -> 1. Not
     # the room's state, so neither OnDisconnect nor a plain join clears it:
     # a group call's room the old session joined is never rejoined as a
@@ -270,6 +276,7 @@ snit::type tacky_muc {
         if {$PingTimer ne ""} { after cancel $PingTimer }
         after cancel $StaleTimer
         after cancel $RejoinTimer
+        dict for {- t} $HeldSendTimers { after cancel $t }
     }
 
     method OnDisconnect {args} {
@@ -318,22 +325,58 @@ snit::type tacky_muc {
     # the <Ready>, the initial presence out:
     #   a join still pending here under the same nick: our own, its answer
     #       still awaited; written again as it was (its <history/> chose
-    #       by the same rule)
+    #       by the same rule) -- unless the user left the room meanwhile
+    #       (`leave` while the link was down: its presence went to the
+    #       pending queue, where FreshReplay does not see it take the
+    #       join back), then dropped
     #   a room we are in or joining under another nick here, a room joined
     #       hidden in this process (a group call's), an autojoin bookmark
     #       (bookmarks joins it this session): dropped
     #   any other room: joined through `join`, so the history rule applies
     #       and the room is tracked -- unless a join of this session got to
     #       it first
+    #
+    # The old session's room messages the fresh stream held back with the
+    # joins (a room takes a message from an occupant only, and a server may
+    # bind the fresh session a resource no occupant has: MongooseIM's Bind 2
+    # does, and refused the replay with not-acceptable) wait in HeldSends
+    # for the room's self-presence on this session and are written then; a
+    # room this session is not to join again (no autojoin bookmark, no join
+    # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
         after cancel $RejoinTimer
         set RejoinTimer ""
         set actions {}
+        set sends {}
         if {![catch {$client conn TakeRejoins} held]} {
             foreach node $held {
+                if {[dict get $node tag] eq "message"} {
+                    lappend sends $node
+                    continue
+                }
                 set action [$self JudgeRejoin $node]
                 if {$action ne ""} { lappend actions $action }
+            }
+        }
+        foreach node $sends {
+            set room [jid norm [xsearch $node -get @to]]
+            set back [expr {[info exists HeldSends($room)]
+                || ![catch {$client bookmarks autojoin -jid $room} auto] && $auto in {1 true}}]
+            # A join of the old session's redone here (resend, join) brings
+            # its self-presence; a send action an earlier message of the
+            # same room got is none, and the next one goes the same way.
+            foreach action $actions {
+                if {[lindex $action 0] in {resend join} && [lindex $action 1] eq $room} {
+                    set back 1
+                }
+            }
+            if {$back} {
+                lappend HeldSends($room) $node
+                after cancel [dict getdef $HeldSendTimers $room ""]
+                dict set HeldSendTimers $room [after $HeldSendMs [mymethod FlushHeldSends $room]]
+            } else {
+                lappend actions [list send $room $node]
             }
         }
         if {[llength $actions]} {
@@ -358,6 +401,10 @@ snit::type tacky_muc {
         set nick [jid resource $to]
         if {$room eq "" || $nick eq ""} { return "" }
         if {[info exists Rooms($room)]} {
+            if {[dict get $Rooms($room) leaving]} {
+                jlog debug "$room: the old session's join dropped (the room was left)"
+                return ""
+            }
             if {![dict get $Rooms($room) joined] && [dict get $Rooms($room) nick] eq $nick} {
                 jlog debug "$room: the old session's join is still awaited; sent again"
                 return [list resend $room [dict get $Rooms($room) serial] $node]
@@ -386,9 +433,14 @@ snit::type tacky_muc {
                 resend {
                     lassign $action - room joinSerial node
                     if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
+                            && ![dict get $Rooms($room) leaving]
                             && [dict get $Rooms($room) serial] == $joinSerial} {
                         $client write $node
                     }
+                }
+                send {
+                    lassign $action - room node
+                    $client write $node
                 }
                 join {
                     lassign $action - room nick password
@@ -402,6 +454,18 @@ snit::type tacky_muc {
                 }
             }
         }
+    }
+
+    # The room's held messages written (OnFreshStream): at its
+    # self-presence on this session, or when HeldSendMs passed without one
+    # (the room refuses then, and the rows fail as they did unheld).
+    method FlushHeldSends {room} {
+        after cancel [dict getdef $HeldSendTimers $room ""]
+        dict unset HeldSendTimers $room
+        if {![info exists HeldSends($room)]} return
+        set nodes $HeldSends($room)
+        unset HeldSends($room)
+        foreach node $nodes { $client write $node }
     }
 
     method LeaveStale {stale} {
@@ -465,15 +529,23 @@ snit::type tacky_muc {
     }
 
     # Ping each joined room that is due and not already being pinged; keep
-    # ticking while any room is joined.
+    # ticking while any room is joined. No ping while there is no stream
+    # to answer it (the iq module not live: the link is down and the
+    # session is bringing it back, which under -autoreconnect no
+    # <Disconnect> says): one made now would wait in the session's queue
+    # and go out when the link returned, one per room per retry, ahead of
+    # the user's sends, and say nothing of the room -- a fresh session
+    # settles the rooms itself (OnFreshStream) and a resumed one pings
+    # them (OnResumed). The review of 2026-11-07, A-M1.
     method PingTick {} {
         set PingTimer ""
         set now [clock milliseconds]
         set any 0
+        set live [$client iq IsLive]
         foreach roomJid [array names Rooms] {
             if {![dict get $Rooms($roomJid) joined]} continue
             set any 1
-            if {[dict get $Rooms($roomJid) pinging]} continue
+            if {!$live || [dict get $Rooms($roomJid) pinging]} continue
             if {$now >= [dict get $Rooms($roomJid) nextPing]} {
                 $self SelfPing $roomJid
             }
@@ -777,8 +849,13 @@ snit::type tacky_muc {
     # this connection's disco#info answers: a message written to a private
     # room before the join is encrypted and waits for it. Only the features
     # below are kept; "-" is a room seen with none of them, unlike a room
-    # never seen.
-    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0}
+    # never seen. urn:xmpp:mam:2 says whether the room keeps an archive,
+    # which a join asking for no history needs to know before the room's
+    # disco#info answers (join, ArchivesNow).
+    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0 urn:xmpp:mam:2}
+    # How far before the newest stored row a join without the room's
+    # archive asks the history from (ReadRoomHistory), in seconds.
+    typevariable RoomHistoryMarginS 300
     # room -> its kept features, as read or written once (each presence
     # asks).
     variable KeptFeaturesOf -array {}
@@ -1191,8 +1268,9 @@ snit::type tacky_muc {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
-        if {$opts(-history) eq "" && [$self ArchiveRead $opts(-jid)]} {
-            set opts(-history) {maxstanzas 0}
+        if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]
+                || [$self ArchivesNow $opts(-jid)])} {
+            set opts(-history) [$self ReadRoomHistory $opts(-jid)]
         }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
@@ -1294,6 +1372,40 @@ snit::type tacky_muc {
     # 2026-11-06). A room not read yet keeps the history: its first join's
     # page stores it, and a room whose messages no archive holds is told
     # only this way.
+    # The history a join of a room read from its archive asks for
+    # (ArchiveRead): none while the room says it still keeps the archive
+    # (ArchivesNow), which the catch-up then reads; else the span since
+    # its newest stored row, less RoomHistoryMarginS for the two clocks
+    # (XEP-0045 §7.2.13, `seconds`: counted on the room's own clock from
+    # now, so ours only measures the absence). A room whose owner turned
+    # archiving off, or whose archive was never said to be there, kept
+    # nothing of an absence with no history asked (RVL-TCL M3).
+    method ReadRoomHistory {roomJid} {
+        if {[$self ArchivesNow $roomJid]} { return {maxstanzas 0} }
+        set newest ""
+        catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
+        if {![string is wide -strict $newest]} { return {} }
+        set gone [expr {max(([clock microseconds] - $newest) / 1000000, 0)}]
+        return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
+    }
+
+    # Whether the room says it keeps an archive (urn:xmpp:mam:2): its
+    # disco#info of this connection, else what it said last time it
+    # answered (KeptFeatures). 0 for a room that never said: its rows
+    # kept from before urn:xmpp:mam:2 was among the remembered features
+    # cannot tell.
+    # A room that says so is joined with no history even before its
+    # archive was read here: Prosody stamps a join's history to the
+    # second and its archive to the microsecond, so the two together
+    # filed the same rows twice at two precisions and a read point put at
+    # one left the older rows unread (integration/test_tier_keep.tcl on
+    # Prosody, 2026-11-07).
+    method ArchivesNow {roomJid} {
+        set info [$self InfoOf $roomJid]
+        if {[dict get $info fetched]} { return [expr {"urn:xmpp:mam:2" in [dict get $info features]}] }
+        expr {"urn:xmpp:mam:2" in [$self KeptFeatures $roomJid]}
+    }
+
     method ArchiveRead {roomJid} {
         if {[catch {$client message messagestore newestArchived $roomJid?join} newest]} {
             return 0
@@ -1867,9 +1979,13 @@ snit::type tacky_muc {
         if {$row eq "" || [dict getdef [dict get $row invite] kind ""] ne "room"} return
         set invite [dict get $row invite]
         set relayed [string match {*\?join} $chatJid]
-        if {$relayed && [dict getdef $invite inviter ""] ne ""} {
-            $self decline -jid [dict get $invite room] \
-                -to [dict get $invite inviter] -reason $opts(-reason)
+        # The inviter as the room named it (ParseInvite's decline_to: an
+        # occupant JID kept whole); a row stored before 1.2.0 has only the
+        # bare `inviter`, which for an occupant was the room's own JID and
+        # names nobody to tell.
+        set to [dict getdef $invite decline_to [dict getdef $invite inviter ""]]
+        if {$relayed && $to ne "" && $to ne [dict get $invite room]} {
+            $self decline -jid [dict get $invite room] -to $to -reason $opts(-reason)
         }
         {*}$store setInviteState $chatJid $ts declined
         if {$relayed && [{*}$store onlyDeclinedInvites $chatJid]} {
@@ -1976,7 +2092,8 @@ snit::type tacky_muc {
         }
 
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnAffiliationSet [jid norm $opts(-jid)] $opts(-target) \
+                $opts(-affiliation) $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#admin {
                 j item {*}$itemAttrs {
                     if {$opts(-reason) ne ""} {
@@ -2692,6 +2809,7 @@ snit::type tacky_muc {
 
             $self CancelJoinTimer $roomJid
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
+            if {[info exists HeldSends($roomJid)]} { $self FlushHeldSends $roomJid }
 
             $self emit muc <Joined> -jid $roomJid -nick $nick
             if {![info exists Rooms($roomJid)]} return
@@ -3381,6 +3499,20 @@ snit::type tacky_muc {
     # =====================================================================
     # Internal: IQ result handlers
     # =====================================================================
+
+    # Our own affiliation change taken: the member list has it on the
+    # room's result alone. A room tells its occupants when someone not in
+    # it gains or loses an affiliation only as it chooses (XEP-0045 9.3-9.8;
+    # Openfire 5.1 and MongooseIM 6.10 tell no one), and a private room's
+    # readers must not wait for that: a member the list missed is one an
+    # OMEMO room message is not encrypted to.
+    method OnAffiliationSet {roomJid target affil command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                && $affil in {owner admin member none outcast}} {
+            $self NoteAffiliation $roomJid $target $affil
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
 
     # Result handler for every change asked of a room (kick/ban/role/
     # affiliation, the owner's configuration, instant creation and
@@ -4388,9 +4520,14 @@ snit::type tacky_muc {
         if {![jid valid $room] || [jid resource $room] ne ""} {
             error "muc: -jid is a room's bare JID"
         }
+        # Who hears a refusal (HatsRefused): the method's name beside the
+        # caller's two callbacks.
+        set method [dict get {list hats list-assigned assigned_hats create create_hat
+            destroy destroy_hat assign assign_hat unassign unassign_hat} $name]
+        set onerror [list $method $opts(-command) $opts(-onerror)]
         $client adhoc execute -jid $room -node [::tacky::hats::node $name] -action execute \
-            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $opts(-onerror)] \
-            -onerror [mymethod Refuse $opts(-onerror)]
+            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $onerror] \
+            -onerror [mymethod HatsRefused $onerror]
     }
 
     method OnHatsStage {room name values submitted command onerror stage} {
@@ -4414,16 +4551,16 @@ snit::type tacky_muc {
             }
             $client adhoc execute {*}$ex \
                 -command [mymethod OnHatsStage $room $name $values 1 $command $onerror] \
-                -onerror [mymethod Refuse $onerror]
+                -onerror [mymethod HatsRefused $onerror]
             return
         }
         if {$status ne "completed"} {
-            $self Refuse $onerror "The room did not complete the hats command ($status)"
+            $self HatsRefused $onerror "The room did not complete the hats command ($status)"
             return
         }
         foreach n [dict get $stage notes] {
             if {[dict get $n type] eq "error"} {
-                $self Refuse $onerror [dict get $n text]
+                $self HatsRefused $onerror [dict get $n text]
                 return
             }
         }
@@ -4437,5 +4574,22 @@ snit::type tacky_muc {
 
     method Refuse {onerror text} {
         if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc: $text" }
+    }
+
+    # A hats command's refusal reaches -onerror; with a -command and no
+    # -onerror it is an error <MethodError>, as a synchronous error of the
+    # call would be, so a caller waiting on -command hears of it (a room
+    # without XEP-0317 left it waiting).
+    method HatsRefused {who text} {
+        lassign $who method command onerror
+        if {$onerror ne ""} {
+            {*}$onerror $text
+        } elseif {$command ne ""} {
+            set acc [jid norm [jid bare [$client cget -jid]]]
+            tacky emit error <MethodError> -module muc -method $method \
+                -message $text -errorinfo $text -acc $acc
+        } else {
+            jlog warn "muc $method: $text"
+        }
     }
 }

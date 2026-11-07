@@ -436,6 +436,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     -- And v5's (REVISION_SQL), and the cleared rows (ARCHIVE_SQL).
     @REVISION_SQL@
     @ARCHIVE_SQL@
+    @DELETED_SQL@
     @STICKER_SQL@
     @SCHEDULE_SQL@
     @MTPROTO_SQL@
@@ -815,6 +816,28 @@ set ::tacky::core::storage::ARCHIVE_SQL {
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 }
+# The rows the user deleted from this device's history (messagestore.tcl
+# deleteRows, `message delete`, since 1.2.0): the ids each went by, so the
+# copy the archive, a carbon or a room's reflection brings again is known and
+# not stored a second time. `kind` names the column the id was: `server` (a
+# stanza-id), `own` (our own send's id) or `origin` (an origin-id, which only
+# its author names, so with the author's from_jid and from_resource as the
+# store's duplicate check compares them; '' for the other two). Kept while
+# the account is, through every setting of `preserve_history`. In
+# HISTORY_SQL for a fresh file and made in place in an older one (Migrate),
+# a table an older build never reads, so the version does not move.
+set ::tacky::core::storage::DELETED_SQL {
+    CREATE TABLE IF NOT EXISTS message_deleted (
+        account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid      TEXT    NOT NULL,
+        wire_id       TEXT    NOT NULL,
+        kind          TEXT    NOT NULL CHECK (kind IN ('server','own','origin')),
+        from_jid      TEXT    NOT NULL DEFAULT '',
+        from_resource TEXT    NOT NULL DEFAULT '',
+        deleted_at    INTEGER NOT NULL,
+        PRIMARY KEY (account_id, chat_jid, wire_id, kind, from_jid, from_resource)
+    ) STRICT;
+}
 # The account's XEP-0449 sticker packs (stickers.tcl, 1.0.6), in HISTORY_SQL
 # for a fresh file and made in place in an older one (Migrate), as the
 # columns above are: tables an older build never reads, so the version does
@@ -960,6 +983,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
     @ARCHIVE_SQL@ $::tacky::core::storage::ARCHIVE_SQL \
+    @DELETED_SQL@ $::tacky::core::storage::DELETED_SQL \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @SCHEDULE_SQL@ $::tacky::core::storage::SCHEDULE_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
@@ -1071,6 +1095,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
     foreach {t c} {
         chat_message from_jid  chat_message invite_room  chat_unreadable_msg from_jid
         message_archive from_jid  mtproto_chat peer  chat_reader real_jid
+        message_deleted from_jid
     } {
         if {[HasColumn $db $t $c]} { RekeyColumn $db $t $c plain }
     }
@@ -1090,6 +1115,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         scheduled_message   chat_jid    kept
         chat_unreadable_msg chat_jid    kept
         message_revision    chat_jid    kept
+        message_deleted     chat_jid    kept
         mtproto_file        chat_jid    kept
         chat_reader         chat_jid    kept
         roster              bare_jid    kept
@@ -1593,6 +1619,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL; variable READER_SQL
+        variable DELETED_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
@@ -1653,6 +1680,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval {ALTER TABLE mtproto_file ADD COLUMN source TEXT NOT NULL DEFAULT ''}
             }
             $db eval $ARCHIVE_SQL
+            $db eval $DELETED_SQL
             $db eval $READER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {

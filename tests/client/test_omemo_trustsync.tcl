@@ -322,6 +322,101 @@ test omemo-trustsync-decision-about-this-device-is-carried-not-applied {what ano
             [expr {[ot_stored] eq $before}] $::ot_events
     } -match glob -result {* 1 1 {}}
 
+# -- the start's pull of <NewDevice> -------------------------------------------
+
+# The devices told as <NewDevice> since the last call, romeo's only.
+proc ot_asked {} {
+    set out [lsort -integer [lmap e $::ot_asked { lindex $e 1 }]]
+    set ::ot_asked {}
+    return $out
+}
+
+# Two of romeo's devices known here and waiting (blind trust off), our
+# other device 777 verified; the session then goes, and the node holds
+# 777's list trusting 4242, stamped $ts. The handles of 4242 and 5151.
+proc ot_away {ts} {
+    set other [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $other
+    ::drafts_h::up $::_client $::acc laptop
+    ot_verify_other
+    $::_client omemo set_blind_trust -value 0
+    set h1 [ot_romeo 4242]
+    set h2 [ot_romeo 5151]
+    ot_fetch 4242; ot_fetch 5151
+    ::drafts_h::settle $::acc
+    $::_client bus publish <Disconnect>
+    $::_client conn fire_state waiting
+    ::drafts_srv put $::acc $::NS_OT current [ot_from_other $other $ts \
+        [list [list $::ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+    set ::ot_asked {}
+    tacky listen omemo <NewDevice> -jid $::ROMEO {apply {{ev} {
+        lappend ::ot_asked [list [dict get $ev -jid] [dict get $ev -device]]
+    }}}
+    list $h1 $h2
+}
+
+test omemo-trustsync-start-pull-waits-for-the-trust-list {a pull of <NewDevice> at a start's connected, before the trust list is read, is told once the read is in: a device our other device verified meanwhile is not told, and is trusted here; one still waiting is} \
+    {*}$ot_env -body {
+        ot_away [expr {[clock microseconds] + 1000000}]
+        set held [tacky listen conn <State> -state connected {apply {{ev} {
+            $::_client omemo pull -event <NewDevice>
+        }}}]
+        $::_client conn fire_ready 0
+        tacky unlisten $held
+        set before [ot_asked]
+        ::drafts_h::settle $acc
+        update
+        list $before [ot_asked] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {{} 5151 {trusted 1} {undecided 0}}
+
+test omemo-trustsync-start-pull-held-at-most-the-bound {a pull held for a read of the trust list that never answers is told after PULL_HOLD_MS, everything still waiting} \
+    {*}$ot_env -body {
+        set saved $::xmpp::client::omemo::PULL_HOLD_MS
+        set ::xmpp::client::omemo::PULL_HOLD_MS 50
+        ot_away [expr {[clock microseconds] + 1000000}]
+        $::_client conn fire_ready 0
+        $::_client omemo pull -event <NewDevice> -jid $ROMEO
+        set before [ot_asked]
+        after 200 {set ::ot_tick 1}; vwait ::ot_tick
+        set ::xmpp::client::omemo::PULL_HOLD_MS $saved
+        list $before [ot_asked]
+    } -result {{} {4242 5151}}
+
+test omemo-trustsync-pull-with-no-session-coming-is-told-at-once {a pull while no session is up or coming up, or once this session's read is in, or on a resumed stream, is told at once} \
+    {*}$ot_env -body {
+        ot_away [expr {[clock microseconds] + 1000000}]
+        $::_client omemo pull -event <NewDevice>
+        set down [ot_asked]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        update
+        ot_asked
+        $::_client omemo pull -event <NewDevice>
+        set read [ot_asked]
+        $::_client bus publish <Disconnect>
+        $::_client conn fire_ready 1
+        $::_client omemo pull -event <NewDevice>
+        list $down $read [ot_asked]
+    } -result {{4242 5151} 5151 5151}
+
+test omemo-trustsync-decision-in-before-the-key-is-not-asked {a device whose key lands after our other device's decision about it came in is put in force at once and never told as <NewDevice>} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        $::_client omemo set_blind_trust -value 0
+        set h1 [ot_romeo 4242]
+        set ::ot_asked {}
+        tacky listen omemo <NewDevice> -jid $::ROMEO {apply {{ev} {
+            lappend ::ot_asked [list [dict get $ev -jid] [dict get $ev -device]]
+        }}}
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        list [ot_asked] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {5151 {trusted 1} {undecided 0}}
+
 # -- what the list keeps (2026-11-06: ~220 entries, 47 KB a read) -------------
 
 # The decisions kept here: {jid device state} each, sorted.
@@ -336,7 +431,7 @@ proc ot_put {jid dev state ts} {
     $::_client omemo PutDecision $jid $dev [dict create fp [string repeat ab 32] state $state ts $ts done 1]
 }
 
-test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a contact's lists are all known and one changed, a decision about a device on none of them goes unless the user verified or refused it; the list goes up without it once, a little after, and the node's copy or another device's no newer list does not bring it back} \
+test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a contact's lists are all known and one changed, an accepted key of a device on none of them goes, while what the user verified, refused or took back stays; the list goes up without it once, a little after, and the node's copy or another device's no newer list does not bring it back} \
     {*}$ot_env -body {
         set ::xmpp::client::omemo::DECISION_COMPACT_MS 0
         set other [::drafts_h::other $acc 777]
@@ -346,8 +441,7 @@ test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a con
         foreach d {4242 5151 6161 7171} { set h($d) [ot_romeo $d]; ot_fetch $d }
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         $::_client omemo trust -jid $ROMEO -device 5151 -state untrusted
-        $::_client omemo trust -jid $ROMEO -device 6161 -state trusted
-        $::_client omemo trust -jid $ROMEO -device 6161 -state undecided
+        ot_put $ROMEO 6161 accepted [clock microseconds]
         $::_client omemo trust -jid $ROMEO -device 7171 -state undecided
         ::drafts_h::settle $acc
         set gone [dict get [lindex [lmap e [$::_client omemo decisionsSnapshot] {
@@ -363,13 +457,13 @@ test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a con
         set up [lsort [lmap e [ot_opened $other] { if {[lindex $e 0] ne $ROMEO} continue; list [lindex $e 1] [lindex $e 3] }]]
         # Another device's list carrying the dropped one, no newer.
         set ts [expr {[clock microseconds] + 1000000}]
-        ot_event [ot_from_other $other $ts [list [list $ROMEO 6161 [$h(6161) fingerprint] undecided $gone]]]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 6161 [$h(6161) fingerprint] accepted $gone]]]
         ::drafts_h::settle $acc
         set after [lsearch -all -inline -index 1 [ot_kept] 6161]
         # Offline, no list known: the stone alone keeps it out; a newer
         # decision about the device is taken.
         $::_client bus publish <Disconnect>
-        ot_event [ot_from_other $other [incr ts 1000000] [list [list $ROMEO 6161 [$h(6161) fingerprint] undecided $gone]]]
+        ot_event [ot_from_other $other [incr ts 1000000] [list [list $ROMEO 6161 [$h(6161) fingerprint] accepted $gone]]]
         lappend after [lsearch -all -inline -index 1 [ot_kept] 6161]
         ot_event [ot_from_other $other [incr ts 1000000] [list [list $ROMEO 6161 [$h(6161) fingerprint] untrusted $ts]]]
         lappend after [lsearch -all -inline -index 1 [ot_kept] 6161]
@@ -379,7 +473,42 @@ test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a con
         [list $ROMEO 5151 untrusted] [list $ROMEO 7171 undecided]]] \
         {{4242 trusted} {5151 untrusted} {7171 undecided}} [list {} [list [list $ROMEO 6161 untrusted]]] {}]
 
-test omemo-trustsync-compaction-once-for-strangers {at the first connect of this version, with a roster stored, what may go of the decisions about JIDs that are no peer goes (verified or refused ones stay), once, the mark set; with no roster stored it waits} \
+# Until 1.2.0 an undecided decision (a verification taken back) was dropped
+# with the device off its owner's lists; an own device offline across the
+# compaction still held the older `trusted`, found it missing from the node
+# and put it back, and a new verified-signer device adopted it (the review
+# of 2026-11-07, M9).
+test omemo-trustsync-a-take-back-survives-compaction {a verification taken back (undecided) is kept when the device leaves its owner's lists, goes up with the list, and another own device's older `trusted` for the device, published after the compaction, is not taken back in} \
+    {*}$ot_env -body {
+        set ::xmpp::client::omemo::DECISION_COMPACT_MS 0
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        foreach d {4242 6161} { set h($d) [ot_romeo $d]; ot_fetch $d }
+        $::_client omemo trust -jid $ROMEO -device 6161 -state trusted
+        ::drafts_h::settle $acc
+        set trustedTs [dict get [lindex [lmap e [$::_client omemo decisionsSnapshot] {
+            if {[dict get $e device] != 6161} continue; set e
+        }] 0] ts]
+        $::_client omemo trust -jid $ROMEO -device 6161 -state undecided
+        ::drafts_h::settle $acc
+        $::_client omemo ApplyDevicelist $ROMEO legacy {4242}
+        $::_client omemo ApplyDevicelist $ROMEO v2 {}
+        after 0 {set ::ot_tick 1}; vwait ::ot_tick
+        ::drafts_h::settle $acc
+        set kept [lsearch -all -inline -index 1 [ot_kept] 6161]
+        set up [lsort [lmap e [ot_opened $other] { if {[lindex $e 0] ne $ROMEO} continue; list [lindex $e 1] [lindex $e 3] }]]
+        # The offline device's list, published after ours: its `trusted`
+        # is the one taken back, older than what is kept here.
+        ot_event [ot_from_other $other [expr {[clock microseconds] + 1000000}] \
+            [list [list $ROMEO 6161 [$h(6161) fingerprint] trusted $trustedTs]]]
+        ::drafts_h::settle $acc
+        set ::xmpp::client::omemo::DECISION_COMPACT_MS 3000
+        list $kept $up [lsearch -all -inline -index 1 [ot_kept] 6161] [lindex [ot_row 6161] 0]
+    } -result [list [list [list $ROMEO 6161 undecided]] {{6161 undecided}} [list [list $ROMEO 6161 undecided]] undecided]
+
+test omemo-trustsync-compaction-once-for-strangers {at the first connect of this version, with a roster stored, what may go of the decisions about JIDs that are no peer (their accepted keys) goes, while verified, refused and taken-back ones stay, once, the mark set; with no roster stored it waits} \
     {*}$ot_env -body {
         ::drafts_h::up $::_client $acc laptop
         set ts [clock microseconds]
@@ -405,10 +534,10 @@ test omemo-trustsync-compaction-once-for-strangers {at the first connect of this
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
         list $waited $once $mark [llength [lsearch -all -inline -index 0 [ot_kept] juliet@capulet.lit]]
-    } -result [list {5 {}} [lsort [list [list $ROMEO 11 undecided] \
-        [list juliet@capulet.lit 23 trusted] [list nurse@capulet.lit 31 untrusted]]] 1 2]
+    } -result [list {5 {}} [lsort [list [list $ROMEO 11 undecided] [list juliet@capulet.lit 21 undecided] \
+        [list juliet@capulet.lit 23 trusted] [list nurse@capulet.lit 31 untrusted]]] 1 3]
 
-test omemo-trustsync-compaction-bench {a synthetic 200-device history of one contact (every 10th verified, every 20th refused, the rest taken back or accepted) with 10 devices left on the lists keeps the hand-made decisions and the listed ones} \
+test omemo-trustsync-compaction-bench {a synthetic 200-device history of one contact (every 10th verified, every 20th refused, the rest taken back or accepted) with 10 devices left on the lists keeps the hand-made decisions, the take-backs and the listed ones} \
     {*}$ot_env -body {
         set ::xmpp::client::omemo::DECISION_COMPACT_MS 0
         ::drafts_h::up $::_client $acc laptop
@@ -426,4 +555,4 @@ test omemo-trustsync-compaction-bench {a synthetic 200-device history of one con
         set ::xmpp::client::omemo::DECISION_COMPACT_MS 3000
         puts "bench: omemo-trust compaction, 200-device history: $before entries before, $after after ($us us)"
         list $before $after
-    } -result {200 39}
+    } -result {200 124}

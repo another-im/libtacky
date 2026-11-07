@@ -775,6 +775,43 @@ test omemo-muc-members-stale-reply-ignored {a list answered for an earlier join 
         list [llength $old] [dict get [c omemo room_status -jid $::t::ROOM] member_list] [::t::memberJids]
     } -result {3 pending {}}
 
+# Our own affiliation change, once the room takes it, is in the member list
+# at once: a room need not tell its occupants of one made to someone out of
+# it (MongooseIM's does not), and a member missing from the list is not
+# encrypted to. One the room refuses changes nothing.
+proc ::t::answerAffiliation {type} {
+    variable ROOM
+    foreach s [c conn get_written] {
+        if {[xsearch $s -get @type] ne "set"
+                || [xsearch $s query -ns http://jabber.org/protocol/muc#admin] eq ""} continue
+        set id [xsearch $s -get @id]
+        if {$type eq "result"} {
+            c conn feed [j iq -type result -id $id -from $ROOM]
+        } else {
+            c conn feed [j iq -type error -id $id -from $ROOM {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+    }
+    settle
+}
+
+test omemo-muc-own-affiliation-change-is-a-member-at-once {a member we add to a room, out of it and never announced by the room, is in its member list once the room answers; a refused one is not} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        ::t::join $::t::PRIVATE {}
+        set before [::t::memberJids]
+        c conn clear
+        c muc affiliation -jid $::t::ROOM -target $::t::MAL -affiliation member
+        ::t::answerAffiliation error
+        set refused [::t::memberJids]
+        c conn clear
+        c muc affiliation -jid $::t::ROOM -target $::t::MERC -affiliation member
+        ::t::answerAffiliation result
+        list $before $refused [::t::memberJids]
+    } -result [list {} {} [list $::t::MERC]]
+
 test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show its affiliation lists is encrypted to the members it shows in it} \
     {*}$::t::common -body {
         ::t::up

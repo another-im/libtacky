@@ -2,7 +2,124 @@
 
 ## Unreleased
 
+Security
+- A `?` in a remote user's localpart (RFC 7622 allows it) no longer parses
+  as our server's, or a gateway's, bare domain with a query: such a sender
+  passed the stranger rule as a server, could forge XEP-0191 blocking
+  pushes (an `<unblock/>` emptied the list), had its proof of work solved
+  as our server's and its PEP events filed as the gateway's. A wire from
+  or to carrying Tacky's own `?query` is refused at the door.
+- OMEMO keys a 1:1 sender by the prepared bare JID: a key exchange from a
+  contact's JID in another case met a fresh TOFU row beside the verified
+  one and was shown clean; rows an older build keyed by a wire spelling
+  are merged under the prepared JID at load.
+- Backup import judges a user's JID prepared: a fullwidth slash in a user
+  name, one file name as written, became a path out of the data directory
+  once prepared; `jid valid` and `valid-account` judge the prepared form too.
+
+OMEMO
+- Our own other device is written in OMEMO 2 when a send to a 0.3-only
+  peer finds its legacy bundle failed this connection; until now it was
+  left out of every such send, and its copy was unreadable.
+- A verification taken back (`undecided`) is kept across the trust-list
+  compaction, so an own device offline across it cannot bring the older
+  `trusted` back onto the node.
+
+Session
+- The iq id count goes with a stream kept across a tier switch: the next
+  client's requests are numbered above the last one's, so an answer to
+  the old client's request still on its way (a catch-up page, a roster
+  get) is dropped as unrequested instead of reaching a request of the new
+  client made under the same id (the review of 2026-11-07, A-H1).
+- The hold on the acks after a burst whose commit failed goes with the
+  kept stream too: the next client acks nothing on it either, so the
+  rolled-back stanzas are sent again on the stream after it instead of
+  being acked by the call tier's (or the unlocked client's) first Durable
+  and lost (A-H2).
+- A request answered by its timeout is withdrawn from the stream's
+  queues (`conn withdraw`, session `withdraw`): an account removal or
+  password change made with the link down and told as failed is no
+  longer carried out when the link returns, nor replayed on the next
+  session, and a room's self-pings are not made while the link is down,
+  so none pile up ahead of the user's sends (A-M1).
+- A fresh session no longer joins again a room the user left while the
+  link was down: the old session's held join of a room marked leaving is
+  dropped (A-M2, a narrow regression of 8e5d3b8b).
+- `account unregister` no longer takes a bare stream footer (or a
+  WebSocket close) as "account removed" before the server has
+  acknowledged the <remove/>: a proxy's or a restart's close in the round
+  trip leaves the request waiting, and the dial after it refused with
+  SASL not-authorized answers it; the handbook says which ends count
+  (A-M3).
+
+History
+- `message delete {acc, chat, ids}` deletes chosen messages, one or any
+  number, from this device's history, beside `clear_history`: they leave
+  every read, search, media list and preview, the chat's row is
+  re-emitted, and message `<Deleted> {acc, jid, ids}` says which rows went
+  (a file's folded caption with it). With `preserve_history` on they move
+  to the store's archive with their revisions and files; off, they are
+  deleted with them (a WebXDC app with its state). A send of ours still on
+  its way is cancelled and never sent. Unlike a cleared chat's rows they
+  do not come back: their ids are kept (table message_deleted, carried by
+  the portable backup) and the copy a catch-up, a carbon or a room's
+  reflection brings again is dropped, as is a late correction, reaction or
+  vote naming one. The read watermark is left where it is. Local only,
+  nothing is retracted. Limits: the kept ids are never pruned (up to three
+  rows a message, until the account goes); turning `preserve_history` off
+  later drops a deleted row's archived copy but not the reactions, patches
+  and aliases naming it, and a correction of a correction naming only an
+  alias is held as a pending patch; a copy carrying a stanza-id a peer
+  forged to name a deleted message is dropped as that message.
+- Captions are found by their index (chat_message_attached): a chat page
+  no longer reads the whole chat once per row to look for them.
+
+- A stanza over a stream-reader cap (nested past depth 100, over 256
+  attributes on a tag, over 65,536 elements or over 1 MiB) no longer ends
+  the connection. The reader now skips such a top-level stanza to its foot
+  without building it and hands back a flagged stub, which the session
+  counts for XEP-0198, acks and drops. Before, the cut connection carried no
+  stream error, so the server kept the session, replayed the unacked stanza
+  on resume, and the stream died again -- and once resumption lapsed,
+  offline storage, MAM, carbons and MUC history brought it back at every
+  login: any sender could loop every device of an account for as long as the
+  stanza stayed in the archive. The catch-up walks past a stub in the
+  archive. A stanza past a hard 16 MiB ceiling, or with a single token over
+  1 MiB, still ends the stream, now as its own CLOSED code (oversize, 8),
+  and the session does not resume after it, so the server does not replay
+  it. A keepalive after a stanza near the byte cap is no longer charged to
+  that stanza.
+
+Catch-up
+- A walk from a send still pending or from before a sleep continues after
+  the stored message at or below that moment, not from a time of our
+  clock, which a server more than 5 (30) minutes behind filtered short:
+  the messages it stamped below were never fetched, and nothing marked
+  them. With none stored, the time is put on the server's clock
+  (XEP-0202, asked once a session and kept) or taken 2 hours earlier.
+- An account with no archive (its disco#info lists none, or the archive
+  is refused as service-unavailable or feature-not-implemented) is not
+  asked at the catch-up and gets no holes, those of earlier runs taken
+  back (`<CatchupDone> -reason no-archive`); paging back to such a hole no
+  longer stops the chat there. A room the same.
+- A room read from its archive is joined with no history only while it
+  says it keeps one (urn:xmpp:mam:2, now remembered with its features);
+  otherwise the join asks for the time since its newest stored message.
+
+Rooms
+- A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
+  from an earlier connection) is joined with no history to replay even
+  before anything of it is stored here: the catch-up's first archive page
+  brings the same messages. On Prosody, which stamps a join's history to
+  the second and its archive to the microsecond, the two together filed
+  the newest messages ahead of older ones from the same second, and a read
+  point set on another device left those older ones unread.
+
 Strangers
+- The archive catch-up judges the written-to rule over a page as a whole
+  and keeps what it dropped for the rest of the run: a reply above our
+  own older message to its sender (a first walk reads newest first) is
+  no longer dropped.
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
   another device of ours) or asked to subscribe to (a roster item at none
@@ -10,6 +127,105 @@ Strangers
   call from them are no longer dropped, live or at the catch-up
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
+
+Matrix
+- `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
+  neither advertised nor registered until a host turns it on as an
+  experimental setting; the Matrix gateway ships in 1.3.
+
+Native
+- webrtc: attaching a video sender, or switching to or from the screen, on
+  a pc whose video sender failed to be made or was taken away by a
+  renegotiation no longer crashes the process through a NULL sender, nor
+  holds the camera open with nothing sent; it is `error op
+  attachVideoSender fatal 0` (C review M1, L4).
+- webrtc: a PipeWire screen buffer whose rows are shorter than the frame's
+  width, or whose rows run past the chunk or the buffer, is dropped instead
+  of read past its end (C review L1).
+- tacky::crypto: the OTR and IGE handle tables free through closers of
+  their own type, not typed free functions called through a cast (undefined
+  behaviour, refused by -fsanitize=function and CFI; C review L3).
+- keyring: the "already open by" message reads the holder's stamp the way
+  the lock is opened, not following a link (or reparse point) and only from
+  a regular file, so it cannot echo a file planted at the lock's name (C
+  review L6, AUDIT-2026-10-13).
+- tacky::crypto::mtproto: dh_check, dh_keypair, seal and open read their
+  integer argument before taking the bytes of the one before it, so one
+  value passed as both no longer has its byte array freed under the
+  pointer (as omemo.c since d82a60fa; Rust review L2).
+- tacky::crypto: a panic tacky-crypto caught, or a NULL it was handed, in
+  the OTR and MTProto commands raises `{TACKY tacky::crypto 4 INTERNAL}`
+  instead of CRYPTO, so a bug on this side no longer reads as the peer's
+  failed proof or a message key mismatch; no randomness says so (Rust
+  review L1).
+- Docs: the certificate exception is described as what it is since
+  1.2.0-rc3, bound to the one leaf the user was shown (tacky_core.h,
+  view.rs, transport.rs, tacky/http/README.md, HANDBOOK), not as accepting
+  any certificate for its host (Rust review A-L2, B-L5).
+- `ring` (RUSTSEC-2025-0007, unmaintained) stays in tacky-core's
+  Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
+  it is not compiled on any target or feature set; tacky-core/Cargo.toml
+  says why (Rust review L3).
+
+OMEMO
+- A new-device question already answered on another device of ours is no
+  longer asked at a start and then closed by itself (the user,
+  2026-11-07: the phone, started cold after the desktop verified a
+  contact's new device). `omemo pull -event <NewDevice>` at a start
+  answered from the store before the session's read of the account's
+  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
+  while that read is out now waits for it (20 s at most), and a device
+  whose key comes in after our other device's decision about it is
+  decided at once rather than told and then decided.
+
+Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
+- Jingle file transfer: after the receiver's `<received/>` the sender keeps
+  the session for the receiver's `session-terminate`, which it now
+  acknowledges (XEP-0166 6.7) instead of refusing it unknown-session, and
+  ends it with its own `<success/>` 5 s later when none comes; the host
+  hears `done` at the receipt as before.
+- Rooms: a relayed invite whose inviter the room names by occupant JID
+  (Prosody, XEP-0045 7.8.2) is declined to that occupant JID; its bare JID,
+  the room's own, had the decline sent to the room, which told nobody.
+  Such an invite's `inviter` reads `""`, as the schema has it for an
+  inviter the room hides, not the room's JID.
+- Retractions: one its sender may not make (a peer naming our message, our
+  other device naming the peer's, an occupant naming another's line) is
+  dropped; it was stored as a message showing its fallback body (XEP-0424
+  6.1: such a body is never shown).
+- Reactions: an error answering our reaction in a one-to-one chat puts our
+  set on the message back as it was, with `message <Reactions>` (XEP-0444
+  3.3); a newer reaction of ours since stays.
+
+Catch-up
+- Messages that share one archive stamp keep their order when they are
+  older than a row already stored at it: an archive stamping milliseconds
+  (Openfire's), where a burst the peek page cut shares a stamp, stored
+  them upside down below that row; each now goes just above the row before
+  it, within a millisecond. And a page paged back into whose rows tie a
+  stored row's stamp goes under that row when it is the newer one, not
+  above it.
+
+Registration
+- A refusal of `register invite` or `register create_account` (a server
+  without XEP-0401's commands answers item-not-found, as Openfire does)
+  called with a `-command` and no `-onerror` is now an `error
+  <MethodError>`, as a synchronous error of the call is; it was only
+  logged, and the caller never heard back. The same for a room's refusal
+  of a XEP-0317 hats command (`muc create_hat` and the rest).
+
+Rooms
+- `muc affiliation` takes our own change into the room's member list on
+  the room's result, not only when the room tells its occupants about it:
+  Openfire tells no one when someone outside the room gains or loses an
+  affiliation, so a private room's OMEMO readers missed a new member.
+
+PEP
+- When a server refuses a node's own configuration form sent back with our
+  fields in it (Openfire offers pubsub#collection empty and refuses that
+  very value), the configuration goes again as our fields alone, which the
+  service merges (XEP-0060 8.2.4); a node stuck at another access model
+  (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
 
 ## 1.2.0-rc5 — 2026-11-07
 

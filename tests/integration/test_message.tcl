@@ -48,6 +48,31 @@ namespace eval ::test::message_int {
         return [set $var]
     }
 
+    # awaitEvent's, for the first event $test (an expression over the
+    # event's dict, `ev`) holds for: a catch-up of earlier cases' rows may
+    # bring their events into the window too (2026-11-07, both servers:
+    # an <Edited> of another row, with another text, taken for this one).
+    proc awaitEventWhere {test args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set listenerArgs [lrange $args 0 end-1]
+        set var [namespace current]::_await_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        set tag [tacky listen {*}$listenerArgs [list apply {{var test ev} {
+            if {[set $var] eq "" && [expr $test]} { set $var $ev } \
+            else { puts stderr "awaitEventWhere: passed over $ev" }
+        }} $var $test]]
+        uplevel 1 $script
+        try {
+            wait_var $var $TIMEOUT
+        } on error {msg} {
+            tacky unlisten $tag
+            error "awaitEvent timeout waiting for [lrange $listenerArgs 0 1] where $test: $msg"
+        }
+        tacky unlisten $tag
+        return [set $var]
+    }
+
     # Helper: call tacky message history with -command and wait for result
     proc historyWait {args} {
         variable TIMEOUT
@@ -130,7 +155,13 @@ namespace eval ::test::message_int {
         variable ROMEO
         variable JULIET
 
-        set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+        # The <New> of this body: another row of the chat (an OMEMO session
+        # notice is one) can come first and would be taken for it
+        # (2026-11-07, Prosody: a forward of the notice's row, a search
+        # before the needle was stored).
+        variable Want $body
+        set ev [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq $::test::message_int::Want} \
+                message <New> -acc $ROMEO -jid $JULIET {
             set client [tacky client $JULIET]
             $client conn writeImmediate [j message \
                 -type chat -to $ROMEO {
@@ -296,9 +327,12 @@ namespace eval ::test::message_int {
             set found
         } -result {1}
 
+    # Not on ejabberd nor Openfire: their archives search (Openfire's
+    # monitoring plugin offers XEP-0431's {urn:xmpp:fulltext:0}fulltext in
+    # its form and answers a search by it), so the premise fails there.
     test message-int-search-remote-reports-unsupported \
         {an archive advertising no fulltext field fails the search saying so, not answering the whole archive} \
-        {*}$common -constraints {withServer notEjabberd} \
+        {*}$common -constraints {withServer notEjabberd notOpenfire} \
         -body {
             sendAndReceive "another needle"
             historyWait -acc $ROMEO -chat $JULIET -limit 50
@@ -327,10 +361,15 @@ namespace eval ::test::message_int {
         } -result {1 0}
 
     # -- server_id is a valid archive ID ---
+    #
+    # Not on Openfire: a 1:1 message reaches the recipient with no XEP-0359
+    # <stanza-id by='account'/> (Openfire stamps a room's messages only,
+    # StanzaIDUtil being called by its MUC service alone), though the
+    # account advertises urn:xmpp:mam:2, so the live row has no archive id.
 
     test message-int-server-id-valid \
         {stored server_id is a valid MAM archive ID} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             sendAndReceive "server id test"
 
@@ -478,7 +517,8 @@ namespace eval ::test::message_int {
             }]
             set rid [dict get $sent -message id]
             set jid [dict get $heard -message id]
-            set edited [awaitEvent message <Edited> -acc $JULIET -jid $ROMEO {
+            set edited [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq "by id, edited"} \
+                    message <Edited> -acc $JULIET -jid $ROMEO {
                 tacky message edit -acc $ROMEO -chat $JULIET -id $rid -body "by id, edited"
             }]
             set reacted [awaitEvent message <Reactions> -acc $ROMEO -jid $JULIET {
@@ -521,11 +561,15 @@ namespace eval ::test::message_int {
     # -- A stanza-id by the recipient that the sender wrote is not taken ---
     #
     # XEP-0359 §3: the recipient's server strips it, or (Prosody) delivers
-    # it ahead of its own; either way the row's id is the server's.
+    # it ahead of its own; either way the row's id is the server's. Not on
+    # Openfire: it stamps no 1:1 message and strips nothing, so Juliet's
+    # <stanza-id by='romeo@example.local' id='forged-me'/> reaches Romeo
+    # as she wrote it, from an account advertising urn:xmpp:mam:2, whose
+    # stanza-ids by the account a client takes.
 
     test message-int-forged-stanza-id-not-taken \
         {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
                 [tacky client $JULIET] conn writeImmediate [j message \

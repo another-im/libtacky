@@ -107,6 +107,17 @@ pub const MAX_ELEMENTS: usize = 65_536;
 /// attributes in one tag, which minidom then stores and every consumer walks.
 pub const MAX_ATTRIBUTES: usize = 256;
 
+/// The namespace of the marker a skipped (over-cap) stanza's stub carries
+/// (see [`Reader::new_stream`]). The host keys the drop on it.
+pub const NS_REFUSED: &str = "urn:tacky:refused:0";
+/// The hard byte ceiling for a stanza the stream reader is *skipping* past
+/// (over a per-stanza cap but still being counted to its foot): past this,
+/// the stream still dies, since counting a single top-level entity this
+/// large is itself the resource the caps defend against. Sixteen times
+/// [`MAX_STANZA_BYTES`]: far above any legitimate stanza, far below anything
+/// that threatens the process.
+pub const SKIP_CEILING: usize = 16 * MAX_STANZA_BYTES;
+
 /// A parser with the token bound of [`MAX_TOKEN_BYTES`], for every
 /// document this module reads: the stream's, each WebSocket frame, and
 /// [`parse_element`]'s (`tacky_xml_parse`, the browser build's frames).
@@ -259,6 +270,37 @@ pub struct Reader {
     /// their excess has been reported.
     after_close: usize,
     overrun_said: bool,
+    /// Whether a per-stanza cap breached *inside* a top-level stanza is
+    /// skipped past (a flagged stub delivered) rather than ending the
+    /// stream. Set only on the live stream reader ([`Reader::new_stream`]);
+    /// [`parse_element`] and the STARTTLS preamble keep the hard refusal, so
+    /// an over-cap carried blob or pre-auth element is still an error.
+    skip_over_cap: bool,
+    /// While skipping a top-level stanza past a cap: which cap it breached
+    /// (the stub's `cap`). `None` when not skipping.
+    skip_cap: Option<&'static str>,
+    /// The count of open elements (a start tag `+1`, a foot `-1`) while
+    /// skipping: the stanza is done when it falls back to `content_depth`.
+    /// Counted off the wire's own events, not the frozen builder.
+    skip_nest: usize,
+    /// A start tag whose attributes have passed [`MAX_ATTRIBUTES`]: the rest
+    /// of its attributes are dropped (not fed to the builder, so it never
+    /// grows past the cap), and its body is skipped once the head closes.
+    pending_head_cap: Option<&'static str>,
+    /// Whether a start tag is being read (its name seen, its head not yet
+    /// closed): a cap breached there is deferred to the head's close, when
+    /// the element is open in the builder and its foot is one to count.
+    in_head: bool,
+    /// Whether the error [`Reader::next`] returned last refused a stanza
+    /// too large to skip ([`Reader::refused_oversize`]).
+    oversize: bool,
+    /// A snapshot of `scopes.len()` and `bindings` once the stream header is
+    /// read: what the namespace bookkeeping is restored to after a skipped
+    /// stanza, whose own declarations were never popped (its foots were
+    /// skipped). The root's declarations outlive every stanza; a stanza's do
+    /// not. Unused in `Framed`, where each frame starts a fresh document.
+    root_scope_count: usize,
+    root_bindings: HashMap<String, Vec<String>>,
 }
 
 impl core::fmt::Debug for Reader {
@@ -292,7 +334,50 @@ impl Reader {
             lookups: 0,
             after_close: 0,
             overrun_said: false,
+            skip_over_cap: false,
+            skip_cap: None,
+            skip_nest: 0,
+            pending_head_cap: None,
+            in_head: false,
+            oversize: false,
+            root_scope_count: 0,
+            root_bindings: HashMap::new(),
         }
+    }
+
+    /// A reader for the live server stream (RFC 6120 or RFC 7395), which
+    /// *skips* a top-level stanza that breaches a per-stanza cap instead of
+    /// tearing the connection down: it counts the stanza to its foot without
+    /// building its tree and hands back a flagged stub (the stanza's name,
+    /// namespace, the attributes read before the cap, and a `<refused/>` in
+    /// [`NS_REFUSED`] naming the cap). The host counts the stub for XEP-0198,
+    /// acks it and drops it, so a single over-cap stanza no longer ends the
+    /// stream, gets replayed on resume (and from offline storage, MAM,
+    /// carbons and MUC history), and loops every device of the account
+    /// (`xml.rs`'s long-token note; the reader audit of 2026-11-07). A
+    /// stanza past [`SKIP_CEILING`] still ends the stream: counting it is the
+    /// resource the caps defend against.
+    pub fn new_stream(framing: Framing) -> Self {
+        Self { skip_over_cap: true, ..Self::new(framing) }
+    }
+
+    /// Whether the error [`Reader::next`] returned last was a stanza too
+    /// large to skip: past [`SKIP_CEILING`], or with a single token (a name
+    /// or an attribute value) past [`MAX_TOKEN_BYTES`], which the parser
+    /// cannot read past. The server would replay such a stanza on a resume
+    /// and it would end the stream again, so the stream reports it apart
+    /// (`ClosedCode::Oversize`) and the host binds afresh. Any other error
+    /// (not well-formed input, bytes after the footer) is not that.
+    pub fn refused_oversize(&self) -> bool {
+        self.oversize
+    }
+
+    /// Whether a top-level stanza is being read: inside one (past its
+    /// head), or in its own start tag. Not the stream header, and not the
+    /// text between stanzas.
+    fn in_stanza(&self) -> bool {
+        let (depth, content) = (self.builder.depth(), self.content_depth());
+        depth > content || (self.in_head && depth == content)
     }
 
     /// The depth at which the top-level entity these caps guard begins.
@@ -315,7 +400,9 @@ impl Reader {
     /// A stream restart is a genuinely new document: the old parser state, the
     /// namespace bindings and the half-read root all go.
     pub fn reset(&mut self) {
+        let skip = self.skip_over_cap;
         *self = Self::new(self.framing);
+        self.skip_over_cap = skip;
     }
 
     /// Restart at an element boundary, keeping the bytes not yet parsed:
@@ -328,7 +415,9 @@ impl Reader {
     pub fn restart(&mut self) {
         self.pending.drain(..self.pos);
         let pending = core::mem::take(&mut self.pending);
+        let skip = self.skip_over_cap;
         *self = Self::new(self.framing);
+        self.skip_over_cap = skip;
         self.pending = pending;
     }
 
@@ -345,6 +434,12 @@ impl Reader {
         self.head_decls.clear();
         self.bindings.clear();
         self.scopes.clear();
+        self.skip_cap = None;
+        self.skip_nest = 0;
+        self.pending_head_cap = None;
+        self.in_head = false;
+        self.root_scope_count = 0;
+        self.root_bindings.clear();
     }
 
     /// The framing this reader parses.
@@ -396,6 +491,14 @@ impl Reader {
                 return Ok(None);
             }
 
+            // Skipping a top-level stanza past a cap (`new_stream` only): the
+            // builder is frozen, and the wire's events are counted, not
+            // built, to the stanza's foot, where a flagged stub is handed
+            // back. `Ok(None)` means the stanza is not over yet.
+            if self.skip_cap.is_some() {
+                return self.skip_body();
+            }
+
             // A stanza finished during an earlier call.
             //
             // `Open` framing only. Depth 1 means "a direct child of the root",
@@ -440,9 +543,19 @@ impl Reader {
                 // for more.
                 Err(rxml::error::EndOrError::NeedMoreData) => {
                     self.stanza_bytes += consumed;
-                    if self.stanza_bytes > MAX_STANZA_BYTES {
+                    // Inside a stanza, a `new_stream` reader waits up to the
+                    // skip ceiling and lets the event boundary engage skip
+                    // mode; the header and the between-stanzas text keep the
+                    // hard 1 MiB refusal (no stanza to skip there).
+                    let bound = if self.skip_over_cap && self.in_stanza() {
+                        SKIP_CEILING
+                    } else {
+                        MAX_STANZA_BYTES
+                    };
+                    if self.stanza_bytes > bound {
+                        self.oversize = bound == SKIP_CEILING;
                         return Err(Error::Xml(format!(
-                            "stanza exceeds the {MAX_STANZA_BYTES}-byte parser limit"
+                            "stanza exceeds the {bound}-byte parser limit"
                         )));
                     }
                     return Ok(None);
@@ -455,6 +568,7 @@ impl Reader {
                 Err(rxml::error::EndOrError::Error(rxml::Error::RestrictedXml(_)))
                     if self.stanza_bytes.saturating_add(consumed) > MAX_STANZA_BYTES =>
                 {
+                    self.oversize = self.skip_over_cap && self.in_stanza();
                     return Err(Error::Xml(format!(
                         "stanza exceeds the {MAX_STANZA_BYTES}-byte parser limit"
                     )));
@@ -468,13 +582,21 @@ impl Reader {
             // zeroed when the depth changed, which let one stanza spend a
             // mebibyte in its start tag and another in its content).
             let starts_entity = matches!(event, RawEvent::ElementHeadOpen(..)) && depth_before == self.content_depth();
+            let is_head_close = matches!(event, RawEvent::ElementHeadClose(..));
+            let is_foot = matches!(event, RawEvent::ElementFoot(..));
+            // An attribute past the cap is dropped (not fed to the builder,
+            // which would then store more than the cap), the start tag marked
+            // for its body to be skipped once the head closes. Set below.
+            let mut drop_event = false;
             match &event {
                 RawEvent::ElementHeadOpen(..) => {
+                    self.in_head = true;
                     self.head_attrs.clear();
                     self.head_prefixed.clear();
                     self.head_decls.clear();
                 }
                 RawEvent::ElementHeadClose(..) => {
+                    self.in_head = false;
                     self.head_attrs.clear();
                     // The tag's own declarations are in scope for its
                     // attributes: bound first, then checked.
@@ -496,13 +618,27 @@ impl Reader {
                         }
                     }
                 }
+                RawEvent::Attribute(..) if self.pending_head_cap.is_some() => {
+                    // This tag already breached a cap: what is left of its
+                    // head is dropped, and its body skipped once it closes.
+                    drop_event = true;
+                }
                 RawEvent::Attribute(_, name, value) => {
                     if self.head_attrs.len() >= MAX_ATTRIBUTES {
-                        return Err(Error::Xml(format!(
-                            "a start tag with more than {MAX_ATTRIBUTES} attributes"
-                        )));
-                    }
-                    if self.head_attrs.contains(name) {
+                        // Over the cap inside a stanza on a `new_stream`
+                        // reader: drop this attribute and every one after it
+                        // in this tag, and skip the stanza's body once the
+                        // head closes. Elsewhere (the header, `parse_element`)
+                        // it is still a hard refusal.
+                        if self.skip_over_cap && self.builder.depth() >= self.content_depth() {
+                            self.pending_head_cap = Some("attributes");
+                            drop_event = true;
+                        } else {
+                            return Err(Error::Xml(format!(
+                                "a start tag with more than {MAX_ATTRIBUTES} attributes"
+                            )));
+                        }
+                    } else if self.head_attrs.contains(name) {
                         let (prefix, local) = name;
                         let shown = match prefix {
                             Some(p) => format!("{p}:{local}"),
@@ -510,21 +646,25 @@ impl Reader {
                         };
                         return Err(Error::Xml(format!("attribute {shown} given twice in one tag")));
                     }
-                    self.head_attrs.insert(name.clone());
-                    match name {
-                        (Some(p), local) if p.as_str() == "xmlns" => {
-                            self.head_decls.push((local.to_string(), value.to_string()));
+                    if !drop_event {
+                        self.head_attrs.insert(name.clone());
+                        match name {
+                            (Some(p), local) if p.as_str() == "xmlns" => {
+                                self.head_decls.push((local.to_string(), value.to_string()));
+                            }
+                            (Some(p), local) => self.head_prefixed.push((p.to_string(), local.to_string())),
+                            (None, _) => {}
                         }
-                        (Some(p), local) => self.head_prefixed.push((p.to_string(), local.to_string())),
-                        (None, _) => {}
                     }
                 }
                 _ => {}
             }
 
-            self.builder
-                .process_event(event)
-                .map_err(|e| Error::Xml(e.to_string()))?;
+            if !drop_event {
+                self.builder
+                    .process_event(event)
+                    .map_err(|e| Error::Xml(e.to_string()))?;
+            }
 
             let depth_after = self.builder.depth();
             let content_depth = self.content_depth();
@@ -555,6 +695,39 @@ impl Reader {
             let over_shape = depth_after > content_depth
                 && (self.stanza_elements > MAX_ELEMENTS || depth_after - content_depth > MAX_DEPTH);
             if over_size || over_shape {
+                let cap = if depth_after - content_depth > MAX_DEPTH {
+                    "depth"
+                } else if self.stanza_elements > MAX_ELEMENTS {
+                    "elements"
+                } else {
+                    "bytes"
+                };
+                // A `new_stream` reader skips an over-cap top-level stanza to
+                // its foot and delivers a stub, rather than ending the stream
+                // (and so looping the account on resume/MAM/carbons). Only
+                // inside a stanza (`depth_after > content_depth`: text between
+                // stanzas has no stanza to skip), and only below the hard
+                // ceiling, past which counting the entity is itself the DoS.
+                //
+                // Inside a start tag (the byte cap passed on its name or an
+                // attribute) the element is not open in the builder yet, and
+                // its foot would be one the skip did not count: the breach is
+                // held until the head closes, the rest of the head dropped.
+                // That holds for the stanza's own start tag as well, which is
+                // still a stanza to skip.
+                if self.skip_over_cap && self.stanza_bytes <= SKIP_CEILING {
+                    if self.in_head && depth_after >= content_depth {
+                        self.pending_head_cap.get_or_insert(cap);
+                        continue;
+                    }
+                    if depth_after > content_depth {
+                        self.enter_skip(cap, depth_after);
+                        continue;
+                    }
+                }
+                // Past the ceiling inside a stanza (the text between stanzas
+                // is no stanza a server replays).
+                self.oversize = self.skip_over_cap && (depth_after > content_depth || self.in_head);
                 return Err(Error::Xml(format!(
                     "stanza exceeds parser limits (size {} depth {} elements {})",
                     self.stanza_bytes,
@@ -563,10 +736,38 @@ impl Reader {
                 )));
             }
 
+            // The head of a start tag whose attributes passed the cap has
+            // closed: the element is in the builder with its first
+            // [`MAX_ATTRIBUTES`], and the rest of the stanza is skipped.
+            if is_head_close {
+                if let Some(cap) = self.pending_head_cap.take() {
+                    self.enter_skip(cap, depth_after);
+                    continue;
+                }
+            }
+
+            // A stanza is over: its cost is settled here, not carried until
+            // the next stanza's start tag. Otherwise a whitespace keepalive
+            // (or the first bytes of the next stanza read on their own) after
+            // a stanza that came near the byte cap was charged to that
+            // stanza and tripped the cap with no stanza over it at all (the
+            // reader audit's L1). The between-stanzas text that follows is
+            // still bounded, counted from zero against the content depth.
+            if is_foot && depth_after == content_depth {
+                self.stanza_bytes = 0;
+                self.stanza_elements = 0;
+            }
+
             // In Open framing the root is <stream:stream>; reaching depth 1
             // means the header is complete but the document is not.
             if self.framing == Framing::Open && !self.header_seen && self.builder.depth() == 1 {
                 self.header_seen = true;
+                // The root's declarations are in scope for every stanza and
+                // outlive them all; a skipped stanza's own declarations are
+                // never popped (its foots go unseen), so the bookkeeping is
+                // restored to this snapshot when the stanza ends.
+                self.root_scope_count = self.scopes.len();
+                self.root_bindings = self.bindings.clone();
                 if let Some(top) = self.builder.top() {
                     // The root of an RFC 6120 stream is its header and
                     // nothing else; a `<message/>` there is not a stream.
@@ -603,6 +804,127 @@ impl Reader {
                 }));
             }
         }
+    }
+
+    /// Begin skipping the top-level stanza in progress: the builder, frozen
+    /// at `depth` (its truncated subtree), is unwound to the stub when the
+    /// stanza's foot is reached. `skip_nest` is the open-element count the
+    /// wire's foots count back down to `content_depth`.
+    fn enter_skip(&mut self, cap: &'static str, depth: usize) {
+        self.pending_head_cap = None;
+        self.in_head = false;
+        self.skip_cap = Some(cap);
+        self.skip_nest = depth;
+    }
+
+    /// One pass of skip mode: parse the stanza's remaining events without
+    /// building them, counting opens and foots, until the stanza's foot
+    /// brings `skip_nest` back to `content_depth`, where [`Reader::finish_skip`]
+    /// hands back the stub. `Ok(None)` means the stanza is not over yet; a
+    /// stanza past [`SKIP_CEILING`], or malformed, still ends the stream.
+    fn skip_body(&mut self) -> Result<Option<Incoming>, Error> {
+        let content_depth = self.content_depth();
+        loop {
+            let mut slice: &[u8] = &self.pending[self.pos..];
+            let before = slice.len();
+            let result = self.parser.parse(&mut slice, false);
+            let consumed = before - slice.len();
+            self.pos += consumed;
+            self.stanza_bytes = self.stanza_bytes.saturating_add(consumed);
+            if self.stanza_bytes > SKIP_CEILING {
+                self.oversize = true;
+                return Err(Error::Xml(format!(
+                    "a stanza over the {SKIP_CEILING}-byte ceiling, past which it is not skipped"
+                )));
+            }
+            let event = match result {
+                Ok(Some(ev)) => ev,
+                // End of document in the middle of a stanza: the stream is
+                // over (the server's footer, or EOF). Nothing more to skip.
+                Ok(None) => {
+                    self.close();
+                    return Ok(Some(Incoming::Closed));
+                }
+                Err(rxml::error::EndOrError::NeedMoreData) => return Ok(None),
+                // A token past MAX_TOKEN_BYTES, which the parser cannot read
+                // past: a stanza too large to skip.
+                Err(rxml::error::EndOrError::Error(rxml::Error::RestrictedXml(_)))
+                    if self.stanza_bytes > MAX_STANZA_BYTES =>
+                {
+                    self.oversize = true;
+                    return Err(Error::Xml(format!(
+                        "a stanza over the {MAX_STANZA_BYTES}-byte parser limit with a token too long to skip"
+                    )));
+                }
+                // Malformed XML inside the skipped stanza: the parser cannot
+                // go on, so the stream ends, as for any not-well-formed
+                // input.
+                Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
+            };
+            match event {
+                RawEvent::ElementHeadOpen(..) => self.skip_nest += 1,
+                RawEvent::ElementFoot(..) => {
+                    self.skip_nest -= 1;
+                    if self.skip_nest == content_depth {
+                        return Ok(Some(self.finish_skip()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The skipped stanza is complete: pop the frozen builder back to
+    /// `content_depth` with synthetic foots (the real ones were skipped),
+    /// take the truncated stanza element, flag it with a `<refused/>` in
+    /// [`NS_REFUSED`] naming the cap, and restore the namespace bookkeeping
+    /// to the stream root's. The host counts the stub for XEP-0198, acks and
+    /// drops it.
+    fn finish_skip(&mut self) -> Incoming {
+        let content_depth = self.content_depth();
+        let cap = self.skip_cap.take().unwrap_or("size");
+        // Close the elements the builder still holds open (the stanza's head
+        // and whatever little was built before the cap tripped). minidom
+        // pops the stack and appends to the parent on a foot, whatever its
+        // contents; a synthetic foot stands in for each real one skipped.
+        while self.builder.depth() > content_depth {
+            let _ = self
+                .builder
+                .process_event(RawEvent::ElementFoot(rxml::parser::EventMetrics::zero()));
+        }
+        let full = match self.framing {
+            Framing::Open => self.builder.unshift_child(),
+            Framing::Framed => self.builder.root.take(),
+        };
+        // The stub is small by construction: the stanza's own name,
+        // namespace and start-tag attributes (its from/id/to/type), and a
+        // `<refused/>` naming the cap -- never the subtree that was skipped,
+        // which is dropped with `full`.
+        let mut stub = match &full {
+            Some(el) => {
+                let mut s = Element::builder(el.name(), el.ns()).build();
+                *s.attrs_mut() = el.attrs().clone();
+                s
+            }
+            None => Element::builder("stanza", NS_CLIENT).build(),
+        };
+        stub.append_child(Element::builder("refused", NS_REFUSED).attr(super::common::nc("cap"), cap).build());
+        // The skipped stanza's own declarations were never popped (its foots
+        // went unseen); the stream root's are all that may remain.
+        match self.framing {
+            Framing::Open => {
+                self.scopes.truncate(self.root_scope_count);
+                self.bindings = self.root_bindings.clone();
+            }
+            Framing::Framed => self.next_document(),
+        }
+        self.head_attrs.clear();
+        self.head_prefixed.clear();
+        self.head_decls.clear();
+        self.stanza_bytes = 0;
+        self.stanza_elements = 0;
+        self.skip_nest = 0;
+        Incoming::Stanza(stub)
     }
 
     /// The closing start tag's prefixed attributes by their resolved names:
@@ -692,6 +1014,227 @@ mod tests {
 
     fn feed_str(r: &mut Reader, s: &str) {
         r.feed(s.as_bytes());
+    }
+
+    /// As [`opened`], but the live-stream reader that *skips* an over-cap
+    /// stanza (a flagged stub) instead of ending the stream.
+    fn opened_stream() -> Reader {
+        let mut r = Reader::new_stream(Framing::Open);
+        r.feed(HEADER.as_bytes());
+        assert!(matches!(r.next(), Ok(Some(Incoming::Header(_)))));
+        r
+    }
+
+    /// The cap a stub was refused over, or `None` if `el` is not a stub.
+    fn refused_cap(el: &Element) -> Option<String> {
+        el.get_child("refused", NS_REFUSED).map(|c| c.attr("cap").unwrap_or("").to_owned())
+    }
+
+    #[test]
+    fn an_over_depth_stanza_is_skipped_and_the_next_stanza_arrives() {
+        let mut r = opened_stream();
+        // A ~700-byte message nested past MAX_DEPTH (the report's H1 input),
+        // then an ordinary message behind it.
+        let deep = format!(
+            "<message to='victim' id='poison'><x xmlns='urn:a'>{}{}</x></message>",
+            "<a>".repeat(MAX_DEPTH + 2),
+            "</a>".repeat(MAX_DEPTH + 2),
+        );
+        feed_str(&mut r, &deep);
+        feed_str(&mut r, "<message type='chat' id='good'><body>hi</body></message>");
+        // The poison comes back as a flagged stub, not a stream error.
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub stanza, got {other:?}"),
+        };
+        assert!(stub.is("message", "jabber:client"), "{stub:?}");
+        assert_eq!(stub.attr("id"), Some("poison"));
+        assert_eq!(stub.attr("to"), Some("victim"));
+        assert_eq!(refused_cap(&stub).as_deref(), Some("depth"));
+        // The stub carries no deep subtree, only the marker.
+        assert_eq!(stub.children().count(), 1, "the stub must not carry the skipped tree");
+        // The stanza behind the poison still parses, cleanly.
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("good") && refused_cap(el).is_none()),
+            "the stanza after a skipped one should parse normally, got {next:?}",
+        );
+    }
+
+    #[test]
+    fn an_over_attributes_start_tag_is_skipped_keeping_from_and_id() {
+        let mut r = opened_stream();
+        let mut tag = String::from("<message to='victim' id='poison'");
+        for i in 0..MAX_ATTRIBUTES + 4 {
+            tag.push_str(&format!(" a{i}='v'"));
+        }
+        tag.push_str("><body>x</body></message>");
+        feed_str(&mut r, &tag);
+        feed_str(&mut r, "<presence id='after'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("attributes"));
+        // from/id were read before the cap, so the stub still names them.
+        assert_eq!(stub.attr("id"), Some("poison"));
+        assert_eq!(stub.attr("to"), Some("victim"));
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.is("presence", "jabber:client") && el.attr("id") == Some("after")),
+            "got {next:?}",
+        );
+    }
+
+    #[test]
+    fn an_element_bomb_is_skipped_not_fatal() {
+        let mut r = opened_stream();
+        let bomb: String = std::iter::once("<message id='bomb'>".to_string())
+            .chain((0..MAX_ELEMENTS + 10).map(|_| "<a/>".to_string()))
+            .chain(std::iter::once("</message>".to_string()))
+            .collect();
+        feed_str(&mut r, &bomb);
+        feed_str(&mut r, "<message id='after'><body>ok</body></message>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("elements"));
+        assert_eq!(stub.children().count(), 1);
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after")),
+            "got {next:?}",
+        );
+    }
+
+    #[test]
+    fn a_carbon_wrapped_deep_message_is_skipped() {
+        // The report's +3-level path: a 98-deep message a peer may legally
+        // send arrives inside <message><received><forwarded> three levels
+        // deeper, past MAX_DEPTH, on another device of the account.
+        let mut r = opened_stream();
+        let inner = format!("{}{}", "<a>".repeat(MAX_DEPTH - 1), "</a>".repeat(MAX_DEPTH - 1));
+        let carbon = format!(
+            "<message from='me' id='c1'><received xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'><message to='me'>{inner}</message></forwarded></received></message>"
+        );
+        feed_str(&mut r, &carbon);
+        feed_str(&mut r, "<iq id='ping' type='result'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("depth"));
+        assert_eq!(stub.attr("id"), Some("c1"));
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("ping")));
+    }
+
+    #[test]
+    fn a_byte_cap_passed_inside_a_start_tag_is_skipped_at_its_close() {
+        // The byte cap trips on an attribute of a nested tag: the tag is not
+        // open in the builder yet, so the skip starts at its head's close
+        // and counts its foot. The stanza behind still parses, and the
+        // stream root is intact (no foot taken for the root's).
+        let mut r = opened_stream();
+        let half = "x".repeat(MAX_STANZA_BYTES / 2 + 1024);
+        feed_str(
+            &mut r,
+            &format!("<message id='big'><body>{half}</body><x a='{half}' b='c'><y/></x></message>"),
+        );
+        feed_str(&mut r, "<presence id='after'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("bytes"));
+        assert_eq!(stub.attr("id"), Some("big"));
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after")),
+            "got {next:?}",
+        );
+        // And on the stanza's own start tag.
+        let mut tag = String::from("<message id='head'");
+        for i in 0..3 {
+            tag.push_str(&format!(" a{i}='{half}'"));
+        }
+        tag.push_str("><body>x</body></message>");
+        feed_str(&mut r, &tag);
+        feed_str(&mut r, "<presence id='after2'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("bytes"));
+        assert_eq!(stub.attr("id"), Some("head"));
+        assert!(stub.attr("a2").is_none(), "the attributes past the cap are dropped");
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after2")),
+            "got {next:?}",
+        );
+    }
+
+    #[test]
+    fn a_stanza_over_the_skip_ceiling_still_ends_the_stream() {
+        let mut r = opened_stream();
+        // An element bomb engages skip at MAX_ELEMENTS; then the skipped
+        // stanza goes on, never closing, past the skip ceiling. Counting a
+        // single top-level entity this large is the resource the caps
+        // defend, so the stream still ends -- with the ceiling named.
+        feed_str(&mut r, "<message id='flood'>");
+        // A chunk of tiny self-closing elements, small tokens each; no single
+        // token nears MAX_TOKEN_BYTES, so only the byte ceiling can trip.
+        let chunk = "<a/>".repeat(256 * 1024 / 4); // 256 KiB of wire per feed
+        let err = loop {
+            match r.next() {
+                Ok(None) => feed_str(&mut r, &chunk),
+                Ok(Some(_)) => panic!("an unbounded over-ceiling stanza must not complete"),
+                Err(e) => break e.to_string(),
+            }
+        };
+        assert!(err.contains("ceiling"), "got {err}");
+        assert!(r.refused_oversize(), "the stream reports it apart, not to be resumed");
+    }
+
+    #[test]
+    fn a_token_past_its_bound_is_oversize_and_input_not_xml_is_not() {
+        // One attribute value longer than MAX_TOKEN_BYTES: the parser
+        // cannot read past it, so the stanza cannot be skipped.
+        let mut r = opened_stream();
+        feed_str(&mut r, &format!("<message id='{}'/>", "A".repeat(MAX_TOKEN_BYTES + 1)));
+        assert!(matches!(r.next(), Err(Error::Xml(_))));
+        assert!(r.refused_oversize());
+        let mut r = opened_stream();
+        feed_str(&mut r, "<<<&&&not xml");
+        assert!(matches!(r.next(), Err(Error::Xml(_))));
+        assert!(!r.refused_oversize(), "not well-formed input is no stanza to replay");
+    }
+
+    #[test]
+    fn the_default_reader_still_refuses_an_over_cap_stanza() {
+        // parse_element and the STARTTLS preamble keep the hard refusal.
+        let mut r = opened(); // Reader::new, skip off
+        feed_str(&mut r, &"<a>".repeat(MAX_DEPTH + 5));
+        assert!(matches!(r.next(), Err(Error::Xml(m)) if m.contains("depth")));
+    }
+
+    #[test]
+    fn a_keepalive_after_a_near_cap_stanza_does_not_trip_the_byte_cap() {
+        // The reader audit's L1: a stanza near the byte cap, then whitespace
+        // keepalives; the keepalive is not charged to the stanza that closed.
+        let mut r = opened_stream();
+        let near = "x".repeat(MAX_STANZA_BYTES - 4096);
+        feed_str(&mut r, &format!("<message id='big'><body>{near}</body></message>"));
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("big")));
+        // Keepalive whitespace well over the remaining 4 KiB of the cap.
+        feed_str(&mut r, &" ".repeat(8192));
+        feed_str(&mut r, "<presence id='alive'/>");
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("alive")),
+            "a keepalive after a near-cap stanza must not end the stream, got {next:?}",
+        );
     }
 
     #[test]

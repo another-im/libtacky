@@ -7,7 +7,7 @@
 # mucsub.tcl, the message and muc integration).
 #
 # Prosody has no MUC/Sub, so every test but the load is notProsody, and
-# neither has MongooseIM (notMongoose). The rig
+# neither has MongooseIM (notMongoose) nor Openfire (notOpenfire). The rig
 # (tests/servers/with_ejabberd.sh) turns allow_subscription on in the
 # default room options and archives a subscriber's mucsub copies in the
 # user's own archive (mod_mam default: always, user_mucsub_from_muc_archive
@@ -194,7 +194,7 @@ namespace eval ::test::mucsub_int {
     }
 
     set common {
-        -constraints {withServer notProsody notMongoose}
+        -constraints {withServer notProsody notMongoose notOpenfire}
         -setup { ::test::mucsub_int::setup }
         -cleanup { ::test::mucsub_int::cleanup }
     }
@@ -268,7 +268,10 @@ namespace eval ::test::mucsub_int {
             awaitEvent message <CatchupDone> -acc $JULIET {
                 tacky account enable -acc $JULIET
             }
-            pollUntil {[count $JULIET "while away one"] && [count $JULIET "while away two"]}
+            # Both there within the suites' 30 s, not pollUntil's 10: on a
+            # loaded ejabberd rig the second came later (2026-11-07). The
+            # three seconds after are the window a second copy shows in.
+            pollUntil {[count $JULIET "while away one"] && [count $JULIET "while away two"]} 30000
             settle 3000
             list [count $JULIET "while away one"] [count $JULIET "while away two"]
         } -result {1 1}

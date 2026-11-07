@@ -696,7 +696,7 @@ snit::type tacky_mam {
                 set errCond [dict get $condNode tag]
             }
             {*}$callback [dict create messages {} complete 0 first "" last "" \
-                error 1 error_condition $errCond]
+                error 1 error_condition $errCond error_type [xsearch $stanza error -get @type]]
             $client emit mam <QueryEnd> -id $queryId
             return
         }

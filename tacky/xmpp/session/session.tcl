@@ -403,6 +403,23 @@ proc ::tacky::xmpp::session::handled {S n} {
     return
 }
 
+# A request the host gave up on -- its iq timeout answered the caller, or
+# the module that made it is gone -- is taken out of the queues: the iq get
+# or set with $id addressed to $to ("" for the server) comes off the
+# pending queue, where it waited for a stream, and off stream management's
+# unacknowledged queue, so neither a resume nor a fresh session writes it
+# (the review of 2026-11-07, A-M1: a MUC self-ping made every few minutes
+# offline went out, one per room per tick, ahead of the user's sends when
+# the link returned, and an account removal or password change the user
+# was told had failed was carried out later). One the server has already
+# acknowledged is its to act on; its answer finds no handler. How many
+# were taken out.
+proc ::tacky::xmpp::session::withdraw {S id {to ""}} {
+    Check $S
+    if {$id eq ""} { Arg "withdraw: an id is required" }
+    return [session::Withdraw $S $id $to]
+}
+
 # Everything this session handed to the host and the host reported handled
 # is on disk: the acks held for it go out (ROBOTS.md's "The store").
 proc ::tacky::xmpp::session::durable {S} {
@@ -787,6 +804,20 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
         console::Record $S out $node $bytes
     }
     sm::Sent $S $node $op $bytes
+}
+
+# The request $id to $to (withdraw), off the pending queue and off stream
+# management's unacknowledged one; how many came off.
+proc ::tacky::xmpp::session::session::Withdraw {S id to} {
+    set n 0
+    set keep {}
+    foreach e [Get $S pending] {
+        if {[sm::IsRequest [lindex $e 0] $id $to]} { incr n; continue }
+        lappend keep $e
+    }
+    if {$n} { Set $S pending $keep }
+    incr n [sm::Withdraw $S $id $to]
+    return $n
 }
 
 # Send what the pending queue holds, oldest first, as far as stream

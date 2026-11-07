@@ -1303,6 +1303,18 @@ test muc-decline-invite-forgets-room {declining tells the inviter through the ro
              [muc_rows room@muc.example.com?join] $::gone
     } -result {room@muc.example.com alice@example.com {not now} 0 room@muc.example.com?join}
 
+test muc-decline-invite-to-an-occupant-inviter {a relayed invite whose inviter the room names by occupant JID is declined to that occupant JID, not to the room itself (XEP-0045 7.8.2, interop 2026-11-07 on Prosody)} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-occ inviter room@muc.example.com/Alice]
+        set content [dict get [muc_latest room@muc.example.com?join] content]
+        c muc decline_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        set m [lindex [c.conn get_written] end]
+        list [dict get $content inviter] [dict get $content body] [xsearch $m -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to]
+    } -result {{} {alice invites you} room@muc.example.com room@muc.example.com/Alice}
+
 test muc-decline-invite-keeps-history {declining in a room with history keeps the invite as a record} \
     {*}$muc_common \
     -body {
@@ -1559,6 +1571,14 @@ proc muc_with_ping_clock {tick idle retry script} {
     }
 }
 
+# The stream up (bound and fresh), as the self-pings need since 2026-11-07:
+# none is made while the iq module is not live.
+proc muc_ping_stream_up {} {
+    c.conn configure -bound-jid user@test.example.com/res
+    c.conn fire_ready 0
+    update
+}
+
 proc muc_wait {ms} {
     after $ms {set ::muc_waited 1}
     vwait ::muc_waited
@@ -1683,6 +1703,7 @@ test muc-self-ping-retries-after-a-transient-error \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 100000 30 {
+            muc_ping_stream_up
             muc_join room@muc.example.com me
             c.conn clear
             c bus publish <Resumed>
@@ -1713,6 +1734,7 @@ test muc-self-ping-idle-room-in-a-live-session \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 40 30 {
+            muc_ping_stream_up
             muc_join room@muc.example.com me
             c.conn clear
             muc_wait 200
@@ -1742,6 +1764,7 @@ test muc-self-ping-not-sent-before-the-join-completes \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 20 20 {
+            muc_ping_stream_up
             muc_join room1@muc.example.com me
             c muc join -jid room2@muc.example.com -nick me
             c.conn clear
@@ -1749,6 +1772,22 @@ test muc-self-ping-not-sent-before-the-join-completes \
             lsort -unique [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
         }
     } -result {room1@muc.example.com/me}
+
+test muc-self-ping-not-sent-while-the-link-is-down \
+    {a joined room is not pinged while there is no stream to answer (the iq module not live): nothing queues up offline, and the resume pings it once} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 20 20 {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            c.conn fire_interrupted "connection reset by peer"
+            c.conn clear
+            muc_wait 150
+            set offline [llength [muc_self_ping_iqs]]
+            c.conn fire_ready 1
+            list $offline [llength [muc_self_ping_iqs]] [c muc is_joined -jid room@muc.example.com]
+        }
+    } -result {0 1 1}
 
 test muc-self-ping-answer-for-an-earlier-join-is-ignored \
     {an answer to a ping of a room since left and joined again does not act on the new join} \
@@ -2465,6 +2504,57 @@ test muc-held-join-of-an-autojoin-room-is-dropped \
         muc_join_presences room@muc.example.com me
     } -result 1
 
+proc muc_held_message {room id} {
+    j message -type groupchat -to $room -id $id { j body -body "held $id" }
+}
+proc muc_written_ids {tag} {
+    set out {}
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq $tag} { lappend out [xsearch $st -get @id] }
+    }
+    return $out
+}
+
+# A room takes a message from an occupant only: the old session's message
+# to an autojoin room waits for the fresh session to be in the room again.
+test muc-held-message-waits-for-the-rejoin \
+    {the old session's room message, held by the fresh stream, is written at the room's self-presence on it, after bookmarks' join, once} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_message room@muc.example.com g1]]
+        muc_stream_up 0
+        set before [muc_written_ids message]
+        set joins [muc_join_presences room@muc.example.com me]
+        muc_burst room@muc.example.com {a} me
+        update
+        list $before $joins [muc_written_ids message]
+    } -result {{} 1 g1}
+
+test muc-held-message-to-a-room-not-rejoined-goes-at-once \
+    {the old session's message to a room this session does not join again is written in the turn after the <Ready>, as unheld} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_message other@muc.example.com g2]]
+        muc_stream_up 0
+        muc_written_ids message
+    } -result g2
+
+test muc-held-messages-to-a-room-not-rejoined-all-go-at-once \
+    {two of the old session's messages to a room this session does not join again are both written in the turn after the <Ready>, in their order: the first one's send is no join to wait for} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_message other@muc.example.com g3] \
+            [muc_held_message other@muc.example.com g4]]
+        muc_stream_up 0
+        muc_written_ids message
+    } -result {g3 g4}
+
 test muc-held-join-of-a-pending-join-is-sent-again \
     {the old session's join still awaited here under the same nick is written again as it was, once} \
     {*}$muc_common \
@@ -2477,6 +2567,27 @@ test muc-held-join-of-a-pending-join-is-sent-again \
         list [muc_join_presences room@muc.example.com me] \
             [xsearch [lindex [c.conn get_written] end] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
     } -result {1 3}
+
+test muc-held-join-of-a-room-left-meanwhile-is-dropped \
+    {the old session's join of a room the user left while the link was down is dropped: the leave alone goes out on the fresh stream, and the room is not joined again (the review of 2026-11-07, A-M2)} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set mine [lindex [c.conn get_written] end]
+        c.conn fire_interrupted "connection reset by peer"
+        c muc leave -jid room@muc.example.com
+        c.conn set_rejoins [list $mine]
+        muc_stream_up 0
+        set kinds {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [string match room@muc.example.com/* [dict getdef $st attrs to ""]]} {
+                lappend kinds [dict getdef $st attrs type available]
+            }
+        }
+        # The one join is the user's own, before the drop; the leave after it;
+        # nothing for the fresh stream.
+        list [muc_join_presences room@muc.example.com me] $kinds
+    } -result {1 {available unavailable}}
 
 test muc-held-join-of-a-hidden-room-is-dropped \
     {the old session's join of a room joined hidden (a group call's) is never joined again as the host's room} \
@@ -4487,6 +4598,29 @@ test muc-members-notice-adds-absent {the room's notice that someone not in it be
         }]
         muc_members
     } -result {complete {benvolio@montague.lit member}}
+
+test muc-members-own-change-taken {our own affiliation change, answered by the room, changes the member list without the room's notice} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member}
+        c.conn clear
+        set ::got ""
+        c muc affiliation -jid room@muc.example.com -target benvolio@montague.lit/x \
+            -affiliation member -command {apply {{r} { set ::got done }}}
+        set set1 [lindex [c.conn get_written] end]
+        c muc affiliation -jid room@muc.example.com -target romeo@montague.lit \
+            -affiliation none
+        set set2 [lindex [c.conn get_written] end]
+        c muc affiliation -jid room@muc.example.com -target tybalt@capulet.lit \
+            -affiliation admin
+        set set3 [lindex [c.conn get_written] end]
+        set before [muc_members]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $set1 -get @id]]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $set2 -get @id]]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $set3 -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $before [muc_members] $::got
+    } -result {{complete {romeo@montague.lit member}} {complete {benvolio@montague.lit member}} done}
 
 test muc-members-notice-from-occupant-ignored {an occupant cannot announce affiliations} \
     {*}$muc_common -body {
