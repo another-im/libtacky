@@ -228,6 +228,10 @@ snit::type tacky_muc {
     variable MemberSerial 0
     # roomJid -> the JoinHidden caller's command, answered with a dict.
     variable JoinResults -array {}
+    # room -> the bookmark row it had before accept_invite bookmarked it
+    # ("" for none), until the join that followed came in or was refused:
+    # a refused one is undone (UndoAcceptedInvite).
+    variable AcceptedInvites -array {}
     # Set while JoinHidden runs join.
     variable JoiningHidden 0
     # XEP-0045 §7.12: room -> our reserved nick there ("" for none), as the
@@ -2082,8 +2086,33 @@ snit::type tacky_muc {
         if {[dict getdef $invite password ""] ne ""} {
             lappend bm -password [dict get $invite password]
         }
+        set room [jid norm [jid bare [dict get $invite room]]]
+        if {![$self is_joined -jid $room]} {
+            set before ""
+            catch {set before [$client bookmarks Row $room]}
+            set AcceptedInvites($room) $before
+        }
         $client bookmarks item {*}$bm
         return
+    }
+
+    # The join an accepted invite started was refused for good (not a
+    # passing condition): its bookmark goes back to what it was, none for
+    # a room it made, so the room is not joined again at every connect
+    # and the invite reads pending again (interop issue 1, M22).
+    method UndoAcceptedInvite {roomJid stanza} {
+        if {![info exists AcceptedInvites($roomJid)]} return
+        set err [stanza_error $stanza]
+        if {[xsearch $stanza error -get @type] eq "wait" || [dict get $err condition] in
+                {remote-server-timeout remote-server-not-found resource-constraint}} return
+        set before $AcceptedInvites($roomJid)
+        unset AcceptedInvites($roomJid)
+        if {$before eq ""} {
+            catch {$client bookmarks remove -jid $roomJid -leave 0}
+        } else {
+            catch {$client bookmarks item -jid $roomJid -autojoin [dict get $before autojoin] \
+                -password [dict get $before password]}
+        }
     }
 
     # Say no. A relayed invite tells its inviter so through the room; a
@@ -2923,6 +2952,7 @@ snit::type tacky_muc {
                 set text "Could not join the room"
             }
             $self FailJoin $roomJid $text
+            $self UndoAcceptedInvite $roomJid $stanza
         }
 
         # Clean up room tracking if we never joined
@@ -2978,6 +3008,7 @@ snit::type tacky_muc {
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
             if {[info exists HeldSends($roomJid)]} { $self FlushHeldSends $roomJid }
 
+            unset -nocomplain AcceptedInvites($roomJid)
             $self emit muc <Joined> -jid $roomJid -nick $nick
             if {![info exists Rooms($roomJid)]} return
             # A private room has its members asked now we are in.

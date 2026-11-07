@@ -1273,6 +1273,27 @@ test muc-accept-invite-joins {accepting bookmarks the room with the invite's pas
              [dict get [muc_latest room@muc.example.com?join] content state]
     } -result {1 roompass {{room@muc.example.com?join joined}} joined}
 
+test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted invite started that the room refuses for good removes the bookmark accept_invite made, and the invite reads pending again} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-22]
+        c muc accept_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        catch {muc_info_answer room@muc.example.com $::muc_features}
+        set join [lindex [lmap st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence" || ![string match room@muc.example.com/* [xsearch $st -get @to]]} continue
+            set st
+        }] end]
+        set to [xsearch $join -get @to]
+        c.conn feed [j presence -type error -from $to {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list [expr {$to ne ""}] [c bookmarks Row room@muc.example.com] \
+            [dict get [muc_latest room@muc.example.com?join] content state]
+    } -result {1 {} pending}
+
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
 test muc-invite-state-follows-membership {an invite's state tracks the room's bookmark} \
