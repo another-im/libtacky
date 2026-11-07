@@ -1109,6 +1109,7 @@ snit::type tacky_muc {
     method members {args} {
         array set opts {-command "" -onerror "" -withrefused 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc members $opts(-command) $opts(-onerror)]
         set roomJid [jid norm $opts(-jid)]
         # XEP-0463: a room that confirmed our versioned list this join
         # answers from it, nothing asked.
@@ -1202,6 +1203,7 @@ snit::type tacky_muc {
     method search {args} {
         array set opts {-command "" -onerror "" -text ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc search $opts(-command) $opts(-onerror)]
         set roomJid [jid norm [jid bare [dict get $args -jid]]]
         set text [string trim $opts(-text)]
         if {$text eq ""} { error "search: -text is empty" }
@@ -1267,6 +1269,7 @@ snit::type tacky_muc {
     method join {args} {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc join $opts(-command) $opts(-onerror)]
         set opts(-jid) [jid norm $opts(-jid)]
         if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]
                 || [$self ArchivesNow $opts(-jid)])} {
@@ -2058,12 +2061,15 @@ snit::type tacky_muc {
     # =====================================================================
 
     method kick {args} {
+        dict set args -onerror [tacky_onerror $client muc kick \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self role {*}[dict set args -role none]
     }
 
     method role {args} {
         array set opts {-reason "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc role $opts(-command) $opts(-onerror)]
 
         set itemAttrs [list -nick $opts(-nick) -role $opts(-role)]
 
@@ -2085,6 +2091,7 @@ snit::type tacky_muc {
     method affiliation {args} {
         array set opts {-reason "" -nick "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc affiliation $opts(-command) $opts(-onerror)]
 
         set itemAttrs [list -jid $opts(-target) -affiliation $opts(-affiliation)]
         if {$opts(-nick) ne ""} {
@@ -2110,6 +2117,7 @@ snit::type tacky_muc {
     method get_list {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc get_list $opts(-command) $opts(-onerror)]
 
         lassign [$self ListQuerySpec $opts(-what)] attr val
 
@@ -2127,6 +2135,7 @@ snit::type tacky_muc {
     method get_config {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc get_config $opts(-command) $opts(-onerror)]
 
         $client iq request -type get -to $opts(-jid) \
             -command [mymethod OnConfigGetResult $opts(-command) $opts(-onerror)] \
@@ -2136,6 +2145,7 @@ snit::type tacky_muc {
     method set_config {args} {
         array set opts {-form "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
@@ -2147,6 +2157,7 @@ snit::type tacky_muc {
     method cancel_config {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc cancel_config $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
@@ -2158,6 +2169,8 @@ snit::type tacky_muc {
     method create_instant {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc create_instant \
+                $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
@@ -2173,6 +2186,7 @@ snit::type tacky_muc {
     method destroy_room {args} {
         array set opts {-altRoom "" -reason "" -password "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc destroy_room $opts(-command) $opts(-onerror)]
 
         set destroyAttrs {}
         if {$opts(-altRoom) ne ""} {
@@ -2211,6 +2225,7 @@ snit::type tacky_muc {
     method set_avatar {args} {
         array set opts {-data "" -type image/png -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc set_avatar $opts(-command) $opts(-onerror)]
         set roomJid [jid norm $opts(-jid)]
         if {[string length $opts(-data)] > $AvatarMaxBytes} {
             error "The image is too large for a room avatar"
@@ -2269,6 +2284,8 @@ snit::type tacky_muc {
     method get_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc get_registration \
+                $opts(-command) $opts(-onerror)]
 
         $client iq request -type get -to $opts(-jid) \
             -command [mymethod OnConfigGetResult $opts(-command) $opts(-onerror)] \
@@ -2278,6 +2295,8 @@ snit::type tacky_muc {
     method set_registration {args} {
         array set opts {-form "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc set_registration \
+                $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
@@ -2293,6 +2312,8 @@ snit::type tacky_muc {
     method discover_rooms {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc discover_rooms \
+                $opts(-command) $opts(-onerror)]
 
         $client iq request -type get -to $opts(-jid) \
             -command [mymethod OnDiscoverRoomsResult $opts(-command) $opts(-onerror)] \
@@ -4353,6 +4374,8 @@ snit::type tacky_muc {
     method create_invite_link {args} {
         array set opts {-command "" -onerror "" -expires "" -reusable 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc create_invite_link \
+                $opts(-command) $opts(-onerror)]
         set room [$self TokenRoom $opts(-jid)]
         set req {}
         if {$opts(-expires) ne ""} {
@@ -4380,6 +4403,8 @@ snit::type tacky_muc {
     method revoke_invite_link {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc revoke_invite_link \
+                $opts(-command) $opts(-onerror)]
         set room [$self TokenRoom $opts(-jid)]
         set token $opts(-token)
         set u [::tacky::muctoken::parse_uri $token]
@@ -4398,6 +4423,7 @@ snit::type tacky_muc {
     method invite_links {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc invite_links $opts(-command) $opts(-onerror)]
         set room [$self TokenRoom $opts(-jid)]
         set iq [::tacky::muctoken::list_request $room]
         $client iq request -type get -to $room -payload [lindex [dict get $iq children] 0] \
@@ -4421,6 +4447,7 @@ snit::type tacky_muc {
     method join_by_link {args} {
         array set opts {-command "" -onerror "" -nick ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client muc join_by_link $opts(-command) $opts(-onerror)]
         set u [::tacky::muctoken::parse_uri $opts(-uri)]
         if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
         set room [jid norm [dict get $u room]]
