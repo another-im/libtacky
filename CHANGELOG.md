@@ -361,6 +361,10 @@ Lows of the Tcl review (2026-11-07)
   -shm) a crash or a kill left in the cache directory are deleted once the
   next process holds the profile's lock; they could not be read (their key
   died with them) but piled up (E-L1).
+- Catch-up: a walk frontier refused as the anchor (stamped above every
+  stored row) keeps its origin when the run rewrites it, so the complete
+  end still takes back the brackets the walks since the last complete one
+  left; they were swept again as stale holes, extra fetches only (L-RVL1).
 
 ## 1.2.0-rc5 — 2026-11-07
 

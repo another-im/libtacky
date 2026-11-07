@@ -12090,6 +12090,17 @@ test message-catchup-refused-frontier-is-rewritten-at-the-start \
         expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $t0]}
     } -result 1
 
+test message-catchup-refused-frontier-keeps-its-origin \
+    {a refused frontier's origin (where the walks since the last complete one began proving the archive) is kept when it is rewritten, so the complete end still takes back the brackets those walks left (the review's L-RVL1)} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        set from [expr {$t0 - 3600000000}]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
+        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}] $from
+        msg_ready
+        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $from]}
+    } -result 1
+
 test message-room-peek-answered-after-a-leave-settles \
     {the answer to a room's peek after the room was left settles the room's bracket with nothing, rather than raise and leave the room syncing until the next stream} \
     {*}$msg_common -body {

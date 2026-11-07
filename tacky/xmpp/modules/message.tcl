@@ -848,7 +848,13 @@ snit::type tacky_message {
         if {$fSid ne "" && $fTs ne "" && $fTs <= $bestTs} {
             return [list $fJid $fSid $fTs $newest $fFrom]
         }
-        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest $bestTs]
+        # A frontier refused (stamped above every stored row) keeps its
+        # origin: the walks since the last complete one proved the archive
+        # from there to its stamp, above the newest row, so the complete
+        # end still takes back the brackets they left.
+        set from $bestTs
+        if {$fFrom ne "" && $fFrom < $bestTs} { set from $fFrom }
+        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest $from]
     }
 
     # Where the account walk has read the archive to, kept in the store
