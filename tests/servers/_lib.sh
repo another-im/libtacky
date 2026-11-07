@@ -207,11 +207,16 @@ lib_generate_certs() {
   export SPOOF_SSL_CERT="${certs}/ca.crt"
 }
 
-# Pull the Docker image.
+# Pull the Docker image. XMPP_PULL=0 takes one already here as it is (Docker
+# Hub's anonymous pull limit, met by several lanes' rigs in one afternoon,
+# fails every rig at its pull otherwise).
 lib_pull_image() {
   local image="$1"
   # A local build has nowhere to be pulled from.
   case $image in localhost/*) return 0 ;; esac
+  if [ "${XMPP_PULL:-1}" = 0 ] && "$CTR" image exists "$image" 2>/dev/null; then
+    return 0
+  fi
   echo ">>> Pulling image: ${image}"
   "$CTR" pull --quiet "$image"
 }
