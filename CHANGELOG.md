@@ -200,6 +200,8 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   one-to-one chat, a private message and, through the room's error, a
   room; a newer reaction of ours since stays, and an occupant echoing the
   reaction's id changes nothing.
+- Chat markers: XEP-0333's `received` is kept beside XEP-0184's receipt
+  (1.0.0 dropped it); features.md says why. No change on the wire.
 - Corrections, retractions and reactions naming a one-to-one message by its
   id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
   has a retraction name the id attribute) land on it, live and when they
