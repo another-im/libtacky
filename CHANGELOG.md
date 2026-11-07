@@ -36,6 +36,10 @@ Native
   instead of CRYPTO, so a bug on this side no longer reads as the peer's
   failed proof or a message key mismatch; no randomness says so (Rust
   review L1).
+- Docs: the certificate exception is described as what it is since
+  1.2.0-rc3, bound to the one leaf the user was shown (tacky_core.h,
+  view.rs, transport.rs, tacky/http/README.md, HANDBOOK), not as accepting
+  any certificate for its host (Rust review A-L2, B-L5).
 
 ## 1.2.0-rc5 — 2026-11-07
 
