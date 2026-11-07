@@ -182,6 +182,27 @@ namespace eval ::test::moodgeo_int {
             [dict get [call geoloc fetch -acc $JULIET -jid $ROMEO] active]
     } -result {1 {} error 0}
 
+    # Interop C9: Prosody 13 pushes the owner its own node's <delete/>
+    # event, before the delete's result, which read as a stop: the
+    # location was forgotten and never published again.
+    test geoloc-int-a-reader-taken-off-leaves-the-sharing-going {taking one reader off deletes the node and publishes afresh: the location stays ours and the reader left on reads it} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        variable ROMEO
+        variable JULIET
+        variable OTHER
+        call geoloc set_allowed -acc $ROMEO -jids [list $JULIET $OTHER]
+        call geoloc publish -acc $ROMEO -lat 7.5 -lon 8.5
+        call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]
+        # The fresh publish follows set_allowed's answer: wait for it.
+        set f {active 0}
+        for {set i 0} {$i < 40 && ![dict get $f active]} {incr i} {
+            after 250
+            update
+            set f [call geoloc fetch -acc $JULIET -jid $ROMEO]
+        }
+        list [dict get [tacky geoloc get -acc $ROMEO -jid $ROMEO] active] \
+            [dict get $f active] [dict get $f lat] [lindex [fetch_location $OTHER] 0]
+    } -result {1 1 7.5 error}
+
     # Not on Openfire: member stored as outcast, see above.
     test geoloc-int-stop-is-heard {romeo stopping his location is heard by juliet as inactive} {*}$common -constraints {withServer notOpenfire} -body {
         variable ROMEO
