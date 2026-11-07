@@ -572,6 +572,56 @@ namespace eval ::test::omemo2_int {
             left_out [list search6b@example.local] \
             unreachable [list [list jid search6b@example.local reason no_devices]]]
 
+    # ---- group-call invites (XEP-0482) inside the envelope ---------------
+
+    # Interop#1 S1 (since 1.2.1): in a chat whose OMEMO is on, `groupcall
+    # invite` goes inside an OMEMO 2 envelope to the peer's :2 devices, with
+    # nothing of the invite beside the ciphertext, and is refused to a peer
+    # whose devices speak 0.3 alone. Answers the profiles keyed for the
+    # peer's devices, whether the call-invites namespace shows anywhere in
+    # the stanza, and the error code of a refusal.
+    proc callInvite {peer} {
+        variable ME
+        prepare $peer
+        set mark [consoleMark]
+        set room "call-[incr [namespace current]::Seq]@conference.example.local"
+        if {[catch {tacky groupcall invite -acc $ME -jid $room -to $peer} err opts]} {
+            pause 1000
+            # Any message to the peer at all, sealed or in the clear.
+            variable Console
+            set wire 0
+            foreach line [lrange $Console $mark end] {
+                lassign $line d xml
+                if {$d eq "out" && [string match "<message*" [string trimleft $xml]]
+                        && [jid bare [rootAttr $xml to]] eq $peer} { incr wire }
+            }
+            return [list refused [dict get $opts -errorcode] on_the_wire $wire]
+        }
+        waitFor {[llength [stanzas $mark out $peer]] > 0}
+        set sent [lindex [stanzas $mark out $peer] 0]
+        list sent [peerProfilesIn $sent $peer] \
+            clear [expr {[string first urn:xmpp:call-invites:0 $sent] >= 0}] \
+            body [expr {[string first <body $sent] >= 0}]
+    }
+
+    test omemo2-int-groupcall-invite-v2-peer \
+        {a call invite to a Kaidan-like peer goes inside the OMEMO 2 envelope, nothing of it in the clear} \
+        {*}[with botV2 omemo2] -body {
+            ::test::omemo2_int::callInvite $::test::omemo2_int::V2
+        } -result {sent v2 clear 0 body 0}
+
+    test omemo2-int-groupcall-invite-dual-peer \
+        {a call invite to a peer that speaks both goes to its OMEMO 2 device alone, inside the envelope} \
+        {*}[with botDual omemo2] -body {
+            ::test::omemo2_int::callInvite $::test::omemo2_int::DUAL
+        } -result {sent v2 clear 0 body 0}
+
+    test omemo2-int-groupcall-invite-legacy-peer-refused \
+        {a call invite to a Gajim-like peer (OMEMO 0.3 alone) is refused, nothing sent} \
+        {*}[with botLegacy] -body {
+            ::test::omemo2_int::callInvite $::test::omemo2_int::LEGACY
+        } -result {refused {TACKY GROUPCALL ENCRYPTED} on_the_wire 0}
+
     # ---- our own second device -------------------------------------------
 
     # Two libtacky clients on one account: what the first sends to a peer
