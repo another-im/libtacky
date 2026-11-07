@@ -6852,7 +6852,7 @@
         },
         "react": {
           "kind": "request",
-          "doc": "Toggle one emoji in our reactions to a message (XEP-0444). Since 1.2.0, when the peer answers the send with an error (XEP-0444 3.3, a not-acceptable from a chat that restricts reactions), our reactions on the message go back to what they were before it, told as `message <Reactions>`; a newer reaction of ours made since stays.",
+          "doc": "Toggle one emoji in our reactions to a message (XEP-0444). Since 1.2.0, when the peer, or the room, answers the send with an error (XEP-0444 3.3, a not-acceptable from a chat that restricts reactions), our reactions on the message go back to what they were before it, told as `message <Reactions>`; a newer reaction of ours made since stays.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

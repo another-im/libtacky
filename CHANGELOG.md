@@ -195,9 +195,11 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   other device naming the peer's, an occupant naming another's line) is
   dropped; it was stored as a message showing its fallback body (XEP-0424
   6.1: such a body is never shown).
-- Reactions: an error answering our reaction in a one-to-one chat puts our
-  set on the message back as it was, with `message <Reactions>` (XEP-0444
-  3.3); a newer reaction of ours since stays.
+- Reactions: an error answering our reaction puts our set on the message
+  back as it was, with `message <Reactions>` (XEP-0444 3.3), in a
+  one-to-one chat, a private message and, through the room's error, a
+  room; a newer reaction of ours since stays, and an occupant echoing the
+  reaction's id changes nothing.
 - Corrections, retractions and reactions naming a one-to-one message by its
   id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
   has a retraction name the id attribute) land on it, live and when they

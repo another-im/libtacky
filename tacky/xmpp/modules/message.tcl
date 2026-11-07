@@ -8861,8 +8861,10 @@ snit::type tacky_message {
     method RevertReaction {chatJid id} {
         if {![dict exists $ReactionSends $id]} { return 0 }
         set r [dict get $ReactionSends $id]
+        # Only the chat it went to answers for it: in a room an occupant
+        # (room/nick) saw the id too and neither reverts nor spends it.
+        if {[string tolower [dict get $r chat]] ne [string tolower $chatJid]} { return 0 }
         dict unset ReactionSends $id
-        if {[jid norm [dict get $r chat]] ne [jid norm $chatJid]} { return 0 }
         if {[dict get $r at] < [clock microseconds] - $BounceWindowUs} { return 1 }
         set target [dict get $r target]
         if {[$messagestore ownReactions $chatJid $target [dict get $r sender]] ne [dict get $r sent]} {

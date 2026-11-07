@@ -3130,6 +3130,43 @@ test muc-own-reaction-keyed-by-occupant-id \
         dict get [lindex $msgs 0] reactions
     } -result {👍 {reactors me mine 1}}
 
+# XEP-0444 3.3: a room that refuses our reaction (not-acceptable from a
+# room restricting reactions) answers with the reaction's id, and our set on
+# the message goes back as it was, told as <Reactions>; the one-to-one
+# revert came first (interop 2026-11-07, R18), the room's error comes here.
+test muc-reaction-refused-reverts \
+    {a room's error answering our reaction puts our reactions back and says so with <Reactions>} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        set chat room@muc.example.com?join
+        set ts [dict get [lindex [dict get [c message messagestore get latest $chat] messages] 0] timestamp]
+        c message react -chat $chat -timestamp $ts -emoji 👍
+        set rid [xsearch [lindex [c.conn get_written] end] -get @id]
+        set ::got {}
+        tacky listen message <Reactions> {apply {{ev} { lappend ::got [dict get $ev -timestamp] }}}
+        # An occupant echoing the id is not the room: nothing changes.
+        c.conn feed [j message -type error -id $rid -from room@muc.example.com/someone {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set mid [dict keys [dict get [lindex [dict get [c message messagestore get latest $chat] messages] 0] reactions]]
+        c.conn feed [j message -type error -id $rid -from room@muc.example.com {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set m [lindex [dict get [c message messagestore get latest $chat] messages] 0]
+        list $mid [dict getdef $m reactions {}] [expr {$::got eq [list $ts]}] [dict get $m content body] \
+            [c muc is_joined -jid room@muc.example.com]
+    } -result {👍 {} 1 {hi all} 1}
+
 test muc-occupant-id-stored-on-message {a peer message persists its occupant-id} \
     {*}$muc_common \
     -body {
@@ -3911,6 +3948,26 @@ test muc-error-from-an-occupant-fails-our-private-message {an error from room/ni
         list [dict get $row server_status] [dict get $row fail_reason] \
             [c muc is_joined -jid room@muc.example.com]
     } -result {failed item-not-found 1}
+
+test muc-reaction-refused-in-a-private-chat-reverts \
+    {an error from room/nick answering our reaction in its private chat puts our reactions back} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set chat room@muc.example.com/bob
+        c message send -chat $chat -body "psst"
+        set ts [dict get [lindex [c message messagestore rows $chat] end] timestamp]
+        c message react -chat $chat -timestamp $ts -emoji 👍
+        set rid [xsearch [lindex [c.conn get_written] end] -get @id]
+        set mid [dict keys [dict getdef [lindex [dict get [c message messagestore get latest $chat] messages] 0] reactions {}]]
+        c.conn feed [j message -type error -from $chat -id $rid {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set m [lindex [dict get [c message messagestore get latest $chat] messages] 0]
+        list $mid [dict getdef $m reactions {}] [dict get $m server_status]
+    } -result {👍 {} pending}
 
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
