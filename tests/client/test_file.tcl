@@ -2715,6 +2715,11 @@ test sims-thumbnail-cap {a thumbnail past the cap is dropped} -body {
     thumb_data_uri image/png [string repeat A [expr {[thumb_max_bytes] * 2}]]
 } -result {}
 
+test sims-outgoing-thumbnail-cap {a thumbnail past the cap never goes on the wire (XEP-0264 5, interop C15): thumb_data_parts refuses it; one at the cap passes} -body {
+    list [thumb_data_parts "data:image/png;base64,[string repeat A [expr {[thumb_max_bytes] * 2}]]"] \
+         [llength [thumb_data_parts "data:image/png;base64,[string repeat A 87380]"]]
+} -result {{} 2}
+
 test sims-thumbnail-rejects-non-base64 {a fragment that is not base64 is dropped} -body {
     list [thumb_data_uri image/png "not base64!"] \
          [thumb_data_parts "data:image/png;base64,not base64!"] \

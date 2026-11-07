@@ -2780,12 +2780,14 @@ proc thumb_data_uri {mime b64} {
 
 # The inverse: {mime base64} out of a `data:` URI, or {} if it is not one we
 # made. What goes back on the wire as XEP-0231, so it is checked as strictly
-# on the way out as on the way in.
+# on the way out as on the way in: the size cap too (a host's 70 KB
+# thumbnail made a 95 KB stanza; XEP-0264 5, interop C15).
 proc thumb_data_parts {uri} {
     if {![regexp {^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$} $uri -> mime b64]} {
         return {}
     }
     if {![is_thumb_mime $mime]} { return {} }
+    if {[string length $b64] / 4 * 3 > [thumb_max_bytes]} { return {} }
     return [list $mime $b64]
 }
 
