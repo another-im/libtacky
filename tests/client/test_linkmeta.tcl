@@ -164,6 +164,18 @@ test linkmeta-received-preview-of-a-link-not-in-the-body-is-dropped \
         dict exists [lm_last bob@example.com] link_metadata
     } -result 0
 
+test linkmeta-received-preview-of-a-link-the-body-only-starts-with-is-dropped \
+    {M25: a description about a URL the body has only as the start of a longer link is not shown; one the body has whole, in brackets and before a full stop, is} \
+    {*}$common -body {
+        lm_setup sender
+        lm_feed r31 "see https://bank.example.evil/login" https://bank.example
+        set prefix [dict exists [lm_last bob@example.com] link_metadata]
+        lm_feed r32 "see (https://ex.example/p)." https://ex.example/p
+        set whole [dict exists [lm_last bob@example.com] link_metadata]
+        list $prefix $whole [linkmeta::in_body https://a.example/x "https://a.example/xy"] \
+            [linkmeta::in_body https://a.example/x "go https://a.example/x, now"]
+    } -result {0 1 0 1}
+
 test linkmeta-a-correction-that-drops-the-link-drops-the-preview \
     {a correction whose body no longer has the previewed link shows no preview (final audit L5); one that keeps it keeps the preview} \
     {*}$common -body {
