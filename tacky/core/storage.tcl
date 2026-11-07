@@ -822,7 +822,11 @@ set ::tacky::core::storage::ARCHIVE_SQL {
 # not stored a second time. `kind` names the column the id was: `server` (a
 # stanza-id), `own` (our own send's id) or `origin` (an origin-id, which only
 # its author names, so with the author's from_jid and from_resource as the
-# store's duplicate check compares them; '' for the other two). Kept while
+# store's duplicate check compares them, and `body_hash`, the sha-256 of the
+# body in hex, so that in a 1:1 chat the same message replayed from another
+# resource of the sender -- a fresh session's, as the duplicate check takes
+# it -- is known by its text, while another message that reuses the id is
+# not; '' for the other two). Kept while
 # the account is, through every setting of `preserve_history`. In
 # HISTORY_SQL for a fresh file and made in place in an older one (Migrate),
 # a table an older build never reads, so the version does not move.
@@ -835,6 +839,7 @@ set ::tacky::core::storage::DELETED_SQL {
         from_jid      TEXT    NOT NULL DEFAULT '',
         from_resource TEXT    NOT NULL DEFAULT '',
         deleted_at    INTEGER NOT NULL,
+        body_hash     TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, wire_id, kind, from_jid, from_resource)
     ) STRICT;
 }
@@ -1681,6 +1686,10 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             $db eval $ARCHIVE_SQL
             $db eval $DELETED_SQL
+            # A table made by a build before body_hash (2026-11-07) gains it in place.
+            if {![HasColumn $db message_deleted body_hash]} {
+                $db eval {ALTER TABLE message_deleted ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''}
+            }
             $db eval $READER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
