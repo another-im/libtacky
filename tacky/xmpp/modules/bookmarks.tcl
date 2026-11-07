@@ -552,7 +552,11 @@ snit::type tacky_bookmarks {
     method OnRetractResult {jid command onerror seq stanza} {
         $self Settled $jid $seq $stanza
         $self Done $jid $seq
-        if {[xsearch $stanza -get @type] ne "error"} {
+        # item-not-found is the removal done (since 1.2.1): the item is not
+        # there, because a publish chain the remove cut short never put it
+        # on the server (Openfire) or another device removed it first.
+        if {[xsearch $stanza -get @type] ne "error"
+                || [$self ErrorCondition $stanza] eq "item-not-found"} {
             if {$command ne ""} { {*}$command "" }
             return
         }

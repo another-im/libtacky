@@ -151,6 +151,26 @@ test bookmarks-retract-error-without-condition {an error reply with no condition
         list [catch {bma_answer error {}} msg] $msg
     } -result {1 {Could not remove bookmark for room@muc.example.com: unknown}}
 
+# A retract the server answers item-not-found has what it asked: the item
+# is not there (a publish chain cut short by the remove never put it on the
+# server, Openfire's case, or another device removed it first).
+test bookmarks-retract-of-no-item-is-done {a retract answered item-not-found is the removal done: the caller hears "", nothing raised} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        set ::got NONE
+        c bookmarks remove -jid room@muc.example.com \
+            -command {apply {{args} { set ::got [list ok {*}$args] }}} \
+            -onerror {apply {{msg} { set ::got [list error $msg] }}}
+        bma_answer error {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        list $::got [llength [c bookmarks get]]
+    } -result {{ok {}} 0}
+
 test bookmarks-retract-result-is-quiet {an accepted retract raises nothing} \
     {*}$bookmarks_common \
     -body {

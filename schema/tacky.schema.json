@@ -3431,7 +3431,7 @@
             "leave": {"type": "bool", "required": false, "doc": "0 keeps us in the room."}
           },
           "reply": "string",
-          "notes": "The local row goes at once; the retract waits for a write of the room still on the wire and cuts a publish chain short (see `item`, since 1.2.1), so the publish cannot put the item back. An item of the room asked before the retract went supersedes it, and this call answers \"\"."
+          "notes": "The local row goes at once; the retract waits for a write of the room still on the wire and cuts a publish chain short (see `item`, since 1.2.1), so the publish cannot put the item back. An item of the room asked before the retract went supersedes it, and this call answers \"\". A retract the server answers item-not-found is the removal done and answers \"\" too (since 1.2.1)."
         },
         "request": {
           "kind": "request",
