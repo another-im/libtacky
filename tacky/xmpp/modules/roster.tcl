@@ -288,7 +288,8 @@ snit::type tacky_roster {
         $client iq request \
             -payload [j query -ns jabber:iq:roster {*}$verAttr] \
             -command [mymethod OnResult [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client roster request \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     # Add or update a roster item (atomic replace per RFC 6121 2.4): what the
@@ -881,6 +882,8 @@ snit::type tacky_roster {
     method last_activity {args} {
         array set opts {-jid "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client roster last_activity \
+                $opts(-command) $opts(-onerror)]
         if {$opts(-jid) eq "" || ![jid valid $opts(-jid)]} {
             error "roster last_activity: -jid is a JID"
         }
