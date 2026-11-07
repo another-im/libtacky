@@ -341,17 +341,28 @@ namespace eval ::test::catchup_rooms {
         }
     }
 
-    # The recipient's session ended on the server (mod_http_api
-    # kick_session from the loopback), so the next stream is a fresh one
-    # that joins every room again rather than resuming.
+    # The recipient's session ended on the server (ejabberd's mod_http_api
+    # kick_session, MongooseIM's GraphQL admin kickUserSession, from the
+    # loopback), so the next stream is a fresh one that joins every room
+    # again rather than resuming.
     proc kick {resource} {
         variable HOST
         package require http
         set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
             ? $::env(XMPP_HTTP_PORT) : 5280}]
-        set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-        set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-            -type application/json -query $body -timeout 10000]
+        if {$::env(TACKY_SERVER) eq "mongoose"} {
+            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
+            # rig serves unprotected on the loopback (with_mongooseim.sh).
+            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
+                catchupb $HOST $resource]
+            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
+            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
+                -type application/json -query $body -timeout 10000]
+        } else {
+            set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
+            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
+                -type application/json -query $body -timeout 10000]
+        }
         ::http::cleanup $tok
     }
 
@@ -512,7 +523,8 @@ namespace eval ::test::catchup_rooms {
 
     # Rooms 0, 2 and 4 get more new lines than a room's newest page holds,
     # 1 and 3 fewer; the last line of all goes to room 4, so by activity the
-    # walks go 4, 2, 0.
+    # walks go 4, 2, 0 -- by the stamps the archive gave those lines, which
+    # are what the client orders by.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
         {*}$common -constraints {withServer notProsody lane_O2} -body {
@@ -550,7 +562,14 @@ namespace eval ::test::catchup_rooms {
                 }
                 incr i
             }
-            set big [list [lindex $Rooms 4] [lindex $Rooms 2] [lindex $Rooms 0]]
+            # Newest first by the stamps the archive gave the rooms' last
+            # lines: rooms 0, 2 and 4 get theirs within a millisecond of each
+            # other, each from its own room process, and a server may stamp
+            # them out of the order they were sent in (MongooseIM does).
+            set big [lsort -integer -decreasing -index 1 [lmap r [lmap i {0 2 4} { lindex $Rooms $i }] {
+                list $r [dict get [lindex [roomRows $r] 0] timestamp]
+            }]]
+            set big [lmap e $big { lindex $e 0 }]
             list [expr {$firstWalk ne "" && $lastPeekAnswer < $firstWalk}] \
                 [expr {$firstWalk ne "" && $accDoneAt >= 0 && $accDoneAt < $firstWalk}] \
                 [expr {$most <= 2}] [expr {$walkOrder eq $big}] [verify]
@@ -603,9 +622,12 @@ namespace eval ::test::catchup_rooms {
     # item-not-found. From the archive's start that walk read the whole
     # room (8,780 rows, the user's team@, 2026-11-06); it now walks after
     # the stored row before it, and the room answers with the rows since.
+    # Not on MongooseIM (`notMongoose`): its rooms have no XEP-0425
+    # moderation (6.10.0 advertises XEP-0424 retraction and its own
+    # urn:esl:message-retract-by-stanza-id:0 only).
     test catchup-rooms-moderated-newest-walks-after-the-row-before \
         {a room whose newest stored row a moderator removed: the walk goes on after its id or, refused, after the stored row before it, never from the room's archive start, and the room ends whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notMongoose} -body {
             variable Wire
             variable Rooms
             variable OWNER

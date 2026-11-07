@@ -253,11 +253,11 @@ namespace eval ::test::catchup_hist {
             if {$mode ne "omemo"} continue
             set c [tacky client $u@$HOST]
             waitUntil {[::test::catchup_hist::unsent $c] == 0}
-            set failed [lsearch -all -inline -exact \
-                [lmap m [dict get [$c message messagestore get latest $ME 100000] messages] {
-                    dict getdef $m server_status ""
-                }] failed]
-            if {[llength $failed]} { error "$u: [llength $failed] sends failed" }
+            set failed [lmap m [dict get [$c message messagestore get latest $ME 100000] messages] {
+                if {[dict getdef $m server_status ""] ne "failed"} continue
+                set m
+            }]
+            if {[llength $failed]} { error "$u: [llength $failed] sends failed (the first: [lindex $failed 0])" }
         }
     }
 
@@ -623,8 +623,9 @@ namespace eval ::test::catchup_hist {
     # -- drops ---------------------------------------------------------------
 
     # The recipient's link cut as a network would (the proxy's kill), and on
-    # ejabberd its session ended on the server as well (mod_http_api
-    # kick_session, from the loopback the rig lets run every command), so
+    # ejabberd and MongooseIM its session ended on the server as well
+    # (ejabberd's mod_http_api kick_session, from the loopback the rig lets
+    # run every command; MongooseIM's GraphQL admin kickUserSession), so
     # the stream that follows is a fresh one, not a resumption.
     proc drop {{fresh 1}} {
         variable ME
@@ -632,7 +633,7 @@ namespace eval ::test::catchup_hist {
         variable Proxy
         set resource [jid resource [[tacky client $ME] cget -jid]]
         $Proxy kill
-        if {$fresh && $::env(TACKY_SERVER) eq "ejabberd"} {
+        if {$fresh && $::env(TACKY_SERVER) in {ejabberd mongoose}} {
             after 0 [list ::test::catchup_hist::kick $resource]
         }
     }
@@ -641,9 +642,19 @@ namespace eval ::test::catchup_hist {
         variable HOST
         set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
             ? $::env(XMPP_HTTP_PORT) : 5280}]
-        set body [format {{"user":"catchupa","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-        set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-            -type application/json -query $body -timeout 10000]
+        if {$::env(TACKY_SERVER) eq "mongoose"} {
+            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
+            # rig serves unprotected on the loopback (with_mongooseim.sh).
+            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
+                catchupa $HOST $resource]
+            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
+            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
+                -type application/json -query $body -timeout 10000]
+        } else {
+            set body [format {{"user":"catchupa","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
+            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
+                -type application/json -query $body -timeout 10000]
+        }
         set ::test::catchup_hist::kicked [::http::ncode $tok]
         ::http::cleanup $tok
     }
