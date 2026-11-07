@@ -17,6 +17,9 @@ Native
   renegotiation no longer crashes the process through a NULL sender, nor
   holds the camera open with nothing sent; it is `error op
   attachVideoSender fatal 0` (C review M1, L4).
+- webrtc: a PipeWire screen buffer whose rows are shorter than the frame's
+  width, or whose rows run past the chunk or the buffer, is dropped instead
+  of read past its end (C review L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 
