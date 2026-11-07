@@ -73,7 +73,9 @@ ready event's `rejoins` (oldest first; a leave queued after a join to the
 same room takes it back and is replayed), for the room module to judge
 (muc.tcl OnFreshStream), since the fresh session joins its rooms itself
 and a second join has the room replay its history once more (sm.tcl
-FreshReplay).
+FreshReplay). Nor a request the host withdrew (`withdraw H ID ?TO?`: its iq
+timeout answered the caller, so the server is not to get it later), which
+comes off the pending and the unacknowledged queue alike.
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
