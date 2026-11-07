@@ -778,7 +778,9 @@ snit::type tacky_muc {
     # room before the join is encrypted and waits for it. Only the features
     # below are kept; "-" is a room seen with none of them, unlike a room
     # never seen.
-    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0}
+    # urn:xmpp:mam:2 among them: a room known to archive is joined with no
+    # history even before its archive was read here (ArchiveRead).
+    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0 urn:xmpp:mam:2}
     # room -> its kept features, as read or written once (each presence
     # asks).
     variable KeptFeaturesOf -array {}
@@ -1191,7 +1193,8 @@ snit::type tacky_muc {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
-        if {$opts(-history) eq "" && [$self ArchiveRead $opts(-jid)]} {
+        if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]
+                || [$self KnownArchived $opts(-jid)])} {
             set opts(-history) {maxstanzas 0}
         }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
@@ -1291,14 +1294,33 @@ snit::type tacky_muc {
     # otherwise -- 20 messages by default, the same ones at every join, up
     # to 50 KB each in a room whose messages carry an OMEMO header for 139
     # devices -- is what the archive page brings again (the user,
-    # 2026-11-06). A room not read yet keeps the history: its first join's
-    # page stores it, and a room whose messages no archive holds is told
-    # only this way.
+    # 2026-11-06). A room not read yet keeps the history unless it is known
+    # to archive (KnownArchived): its first join's page stores it, and a
+    # room whose messages no archive holds is told only this way.
     method ArchiveRead {roomJid} {
         if {[catch {$client message messagestore newestArchived $roomJid?join} newest]} {
             return 0
         }
         expr {$newest ne ""}
+    }
+
+    # Whether the room said it archives (urn:xmpp:mam:2 in its disco#info,
+    # this connection's or as kept from a past one), though nothing of it is
+    # stored yet. Such a room's join asks for no history either: the
+    # catch-up's first page (message.tcl DoMucCatchup, MucCatchupPage) is
+    # the newest of the same archive. Both together filed the overlap twice
+    # over at two precisions -- Prosody stamps a join's history to the
+    # second, its archive to the microsecond -- so the history's rows, kept
+    # under their whole-second stamps, sorted before the archive's older
+    # rows of the same second, and a read point (XEP-0490) put at one of
+    # them left those older rows unread (integration/test_tier_keep.tcl on
+    # Prosody, 2026-11-07). A room never seen keeps its default history.
+    method KnownArchived {roomJid} {
+        set info [$self InfoOf $roomJid]
+        if {[dict get $info fetched]} {
+            return [expr {"urn:xmpp:mam:2" in [dict get $info features]}]
+        }
+        expr {"urn:xmpp:mam:2" in [$self KeptFeatures $roomJid]}
     }
 
     # -history's {maxstanzas maxchars seconds since} as <history/>

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Rooms
+- A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
+  from an earlier connection) is joined with no history to replay even
+  before anything of it is stored here: the catch-up's first archive page
+  brings the same messages. On Prosody, which stamps a join's history to
+  the second and its archive to the microsecond, the two together filed
+  the newest messages ahead of older ones from the same second, and a read
+  point set on another device left those older ones unread.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
