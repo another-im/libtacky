@@ -66,7 +66,11 @@
 # reconnect (test_mtproto_direct.tcl); a member's invite refused by
 # forbidden with no text (taken, test_muc_invite.tcl); a message to an
 # offline account bounced though archived, and a join past ten rooms
-# refused (both set right below).
+# refused (both set right below). And, among the suites of 2026-11-07:
+# no occupant id, so a room's archived correction is tied to no author
+# (test_corrections; live ones go by the present occupant's nick); no
+# status 104 to the occupants for a changed configuration
+# (test_muc_config); no XEP-0425 (test_retraction).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

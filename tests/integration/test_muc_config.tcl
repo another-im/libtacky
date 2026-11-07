@@ -150,9 +150,11 @@ namespace eval ::test::muc_config_int {
                 [expr {[fieldOf muc#roomconfig_roomdesc] eq [list $desc]}]
         } -result {ok 1}
 
+    # Not on MongooseIM (`notMongoose`): 6.10.0 tells the occupants
+    # nothing of a new configuration, no status 104 (XEP-0045 §10.2.1).
     test muc-config-int-a-new-name-is-told \
         {a new name is told to an occupant as a configuration change (104), and the occupant's room info carries it} \
-        {*}$common \
+        {*}$common -constraints {withServer notMongoose} \
         -body {
             variable B
             variable ROOM
