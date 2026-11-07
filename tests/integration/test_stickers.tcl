@@ -18,8 +18,8 @@ namespace eval ::test::stickers_int {
 
     variable HOST "example.local"
     variable TIMEOUT 20000
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "stka@example.local"
+    variable JULIET "stkb@example.local"
     variable ROOT [file dirname [file dirname [file dirname [file normalize [info script]]]]]
     variable NS urn:xmpp:stickers:0
 
@@ -37,8 +37,8 @@ namespace eval ::test::stickers_int {
         server_tacky
         # The uploads' https (the rig's own CA) trusts what the sessions do.
         tacky setting set -key tls_ca_file -value [server_tls_ca]
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password stkapass -domain $HOST -username stka
+        tacky account add -acc $JULIET -password stkbpass -domain $HOST -username stkb
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
         wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
     }
@@ -129,7 +129,7 @@ namespace eval ::test::stickers_int {
             variable HOST
             variable NS
             set dir [images cat 3]
-            lassign [tool -acc $ROMEO -password romeopass -dir $dir -name "Rig cats" \
+            lassign [tool -acc $ROMEO -password stkapass -dir $dir -name "Rig cats" \
                 -summary "Three of them"] status out
             set uri [lindex [split [string trim $out] \n] end]
             if {$status != 0} { error "the tool failed ($status): $out" }
@@ -186,7 +186,7 @@ namespace eval ::test::stickers_int {
             set m [set $var]
             lassign [call stickers fetch_pack -acc $JULIET -uri [dict get $m sticker_pack_uri]] fok preview
             list $cok [dict get $m sticker_pack] [expr {[dict get $m sticker_pack_uri] eq [dict get $p uri]}] \
-                [string match "xmpp:romeo@example.local?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=*" [dict get $p uri]] \
+                [string match "xmpp:stka@example.local?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=*" [dict get $p uri]] \
                 $fok [expr {[dict get $preview id] eq $id}] [lmap s [dict get $preview stickers] { dict get $s name }] \
                 [dict get $m content caption] [dict get $m encryption]
         } -result {ok * 1 1 ok 1 {rose s2} rose {}} -match glob

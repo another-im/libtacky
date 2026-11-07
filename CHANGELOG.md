@@ -331,6 +331,10 @@ Bookmarks
   with its fetch's write-back. A refusal settles a write, as before; one
   of type wait (the request's own timeout) and an undefined-condition (our
   own answer for a request given up at `account disable`) are tried again.
+- A remove of a room whose publish is still under way (MongooseIM's
+  four round trips) waits for that publish's answer: sent at once, the
+  retract reached the server before the chain's last publish, which put
+  the item back, and the next fetch brought the room back too.
 
 Avatars
 - An avatar image is fetched once per contact and hash: the same XEP-0084
@@ -435,6 +439,21 @@ Lows of the Tcl review (2026-11-07)
 - HANDBOOK: `message history` says a page drawn while a catch-up covers
   the chat may span stretches the walk has yet to fill, to be read again
   at <CatchupDone> (L-RVL3).
+
+Tests
+- The rig suites that want one live session of each peer (test_caps2,
+  test_jinglefile_s5b, _p2p, _jet2, test_mtproto_direct) sign in accounts
+  of their own: on a rig running the whole tree they met a session of
+  romeo or juliet an earlier suite left for resumption and failed their
+  setups.
+- test_mucsub too: its offline subscriber missed a line when the suite
+  followed test_groupcall or test_flaky_send on an ejabberd rig.
+- test_stickers and test_message's mixed-case case too: on MongooseIM
+  they met romeo's sessions and OMEMO devices of earlier suites.
+- test_bookmarks too: its sign-out case compares the whole list, and
+  romeo's carried the rooms test_flaky_send and test_muc_own_nick left.
+- test_ephemeral too, and test_message's forged stanza-id case waits for
+  the <New> of its own body.
 
 ## 1.2.0-rc5 — 2026-11-07
 

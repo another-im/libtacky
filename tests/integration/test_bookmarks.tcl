@@ -13,7 +13,7 @@ namespace eval ::test::bookmarks_int {
     variable HOST "example.local"
     variable TIMEOUT 10000
 
-    variable ROMEO "romeo@example.local"
+    variable ROMEO "bmplain@example.local"
     variable ROOM "bmtest@conference.example.local"
 
     variable _awaitCounter 0
@@ -25,13 +25,13 @@ namespace eval ::test::bookmarks_int {
         variable ROMEO
 
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass \
-            -domain $HOST -username romeo
+        tacky account add -acc $ROMEO -password bmplainpass \
+            -domain $HOST -username bmplain
         uplevel 1 $beforeEnable
         tacky account enable -acc $ROMEO
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {conn <State> -acc bmplain@example.local -state connected}
+            {message <CatchupDone> -acc bmplain@example.local}
         }
     }
 
@@ -133,7 +133,7 @@ namespace eval ::test::bookmarks_int {
             # whole list, not one add per item.
             bringUp {
                 set seen [expect_events {
-                    {bookmarks <Changed> -acc romeo@example.local -action clear}
+                    {bookmarks <Changed> -acc bmplain@example.local -action clear}
                 }]
             }
             wait_expected $seen
@@ -170,4 +170,31 @@ namespace eval ::test::bookmarks_int {
             list [expr {$conf eq "" ? "not on the server" : [xsearch $conf -get @name]}] \
                 [lmap row [tacky bookmarks get -acc $ROMEO] { dict get $row jid }]
         } -result [list "Cut short" $::test::bookmarks_int::ROOM]
+
+    # A remove right behind the bookmark's publish: on a server that
+    # refuses publish-options (MongooseIM: four round trips) the retract
+    # reached the server before the chain's last publish, which put the
+    # item back. The remove now waits for the room's publish to be answered.
+    test bookmarks-int-remove-during-the-publish-stays-removed \
+        {a bookmark removed while its publish is still under way is gone from the server and locally once the remove is answered, and stays gone} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable ROOM
+            variable TIMEOUT
+            set done [namespace current]::_removed
+            set $done ""
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Gone again"
+            tacky bookmarks remove -acc $ROMEO -jid $ROOM -leave 0 \
+                -command [list apply {{var args} { set $var ok }} $done] \
+                -onerror [list apply {{var msg} { set $var $msg }} $done]
+            wait_var $done $TIMEOUT
+            # Long enough for a publish still on its way to land.
+            set tick [namespace current]::_tick
+            set $tick 0
+            after 3000 [list set $tick 1]
+            vwait $tick
+            list [set $done] [expr {[serverItem $ROMEO] eq "" ? "gone" : "on the server"}] \
+                [llength [tacky bookmarks get -acc $ROMEO]]
+        } -result {ok gone 0}
 }

@@ -16,8 +16,8 @@ namespace eval ::test::eph_int {
 
     variable HOST example.local
     variable TIMEOUT 20000
-    variable ROMEO romeo@example.local
-    variable JULIET juliet@example.local
+    variable ROMEO epha@example.local
+    variable JULIET ephb@example.local
     variable B ""
     variable Seq 0
 
@@ -37,8 +37,8 @@ namespace eval ::test::eph_int {
 
     proc twin {name resource} {
         variable HOST
-        set c [tacky_client [namespace current]::$name -username romeo \
-            -password romeopass -host $HOST -resource $resource -owner ::tacky \
+        set c [tacky_client [namespace current]::$name -username epha \
+            -password ephapass -host $HOST -resource $resource -owner ::tacky \
             -core [tacky::xmpp::session::core_open] {*}[server_args]]
         $c connect
         waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
@@ -52,8 +52,8 @@ namespace eval ::test::eph_int {
         variable B
         variable TIMEOUT
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password ephapass -domain $HOST -username epha
+        tacky account add -acc $JULIET -password ephbpass -domain $HOST -username ephb
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
         wait_events [list \
@@ -120,7 +120,7 @@ namespace eval ::test::eph_int {
                 }
             }
             list [timer $a $JULIET] [timer $ju $ROMEO] [timer $B $JULIET] $notices
-        } -result {3600 3600 3600 {{romeo@example.local 0} {romeo@example.local 1}}}
+        } -result {3600 3600 3600 {{epha@example.local 0} {epha@example.local 1}}}
 
     test ephemeral-int-a-message-under-the-timer-carries-it-and-goes \
         {a message A sends under a 3 s timer reaches juliet and B with ttl 3 (juliet's chat timer is romeo's 3 s as named); A and B end it about 3 s after the send, juliet 3 s after her read (retracted with preserve_history on, deleted with it off: gone from view either way)} \
@@ -256,5 +256,5 @@ namespace eval ::test::eph_int {
             list [lindex $first 0] [lsearch -exact {always never roster} [dict get [lindex $first 1] default]] \
                 [dict get [lindex $set1 1] default] [dict get [lindex $again 1] default] \
                 [dict get [lindex $again 1] always] [dict get [lindex $back 1] default]
-        } -result {ok 0 never never juliet@example.local always}
+        } -result {ok 0 never never ephb@example.local always}
 }

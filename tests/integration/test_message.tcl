@@ -180,10 +180,11 @@ namespace eval ::test::message_int {
     # -- A host's spelling of a JID is not a second account or chat ---
     #
     # RFC 7622 compares the localpart and the domain without case: an
-    # account added as Romeo@EXAMPLE.local signs in, its events carry
-    # romeo@example.local before and after the bind, and a send to
-    # JULIET@Example.Local and her reply are one chat whichever spelling
-    # history asks by.
+    # account added as Casea@EXAMPLE.local signs in, its events carry
+    # casea@example.local before and after the bind, and a send to
+    # CASEB@Example.Local and the reply are one chat whichever spelling
+    # history asks by. The pair is this case's own (_lib.sh): romeo's and
+    # juliet's sessions and devices of earlier suites stay out of it.
 
     test message-int-mixed-case-acc-and-chat \
         {an account and a chat named in capitals are the server's one account and one chat} \
@@ -201,41 +202,39 @@ namespace eval ::test::message_int {
         } \
         -body {
             variable HOST
-            tacky account add -acc Romeo@EXAMPLE.local -password romeopass
-            tacky account add -acc juliet@$HOST -password julietpass
-            tacky account enable -acc ROMEO@example.LOCAL
-            tacky account enable -acc juliet@$HOST
+            tacky account add -acc Casea@EXAMPLE.local -password caseapass
+            tacky account add -acc caseb@$HOST -password casebpass
+            tacky account enable -acc CASEA@example.LOCAL
+            tacky account enable -acc caseb@$HOST
             wait_events [list \
-                [list conn <State> -acc romeo@$HOST -state connected] \
-                [list conn <State> -acc juliet@$HOST -state connected] \
-                [list message <CatchupDone> -acc romeo@$HOST] \
-                [list message <CatchupDone> -acc juliet@$HOST]]
-            tacky omemo set_enabled -acc Romeo@Example.Local -jid JULIET@Example.Local -value 0
-            tacky omemo set_enabled -acc juliet@$HOST -jid Romeo@Example.Local -value 0
-            set heard [awaitEvent message <New> -acc juliet@$HOST -jid romeo@$HOST {
-                tacky message send -acc Romeo@Example.Local -chat JULIET@Example.Local -body "to juliet"
+                [list conn <State> -acc casea@$HOST -state connected] \
+                [list conn <State> -acc caseb@$HOST -state connected] \
+                [list message <CatchupDone> -acc casea@$HOST] \
+                [list message <CatchupDone> -acc caseb@$HOST]]
+            tacky omemo set_enabled -acc Casea@Example.Local -jid CASEB@Example.Local -value 0
+            tacky omemo set_enabled -acc caseb@$HOST -jid Casea@Example.Local -value 0
+            set heard [awaitEvent message <New> -acc caseb@$HOST -jid casea@$HOST {
+                tacky message send -acc Casea@Example.Local -chat CASEB@Example.Local -body "to juliet"
             }]
-            set back [awaitEvent message <New> -acc romeo@$HOST -jid juliet@$HOST {
-                tacky message send -acc juliet@$HOST -chat ROMEO@EXAMPLE.LOCAL -body "to romeo"
+            set back [awaitEvent message <New> -acc casea@$HOST -jid caseb@$HOST {
+                tacky message send -acc caseb@$HOST -chat CASEA@EXAMPLE.LOCAL -body "to romeo"
             }]
-            # The rig's archive may hold other suites' rows for these two
-            # accounts (test_otr's, on a shared rig): only this case's
-            # bodies are counted, and every chat stored must be in one
-            # spelling, juliet's among them.
+            # Only this case's bodies are counted, and every chat stored
+            # must be in one spelling, caseb's among them.
             set bodies {}
-            foreach m [historyWait -acc ROMEO@example.local -chat Juliet@EXAMPLE.local -limit 50] {
+            foreach m [historyWait -acc CASEA@example.local -chat Caseb@EXAMPLE.local -limit 50] {
                 set text [::test::helpers::msgText $m]
                 if {$text in {{to juliet} {to romeo}}} { lappend bodies $text }
             }
-            set chats [lsort -unique [lmap r [[tacky client romeo@$HOST] message messagestore rows] {
+            set chats [lsort -unique [lmap r [[tacky client casea@$HOST] message messagestore rows] {
                 dict get $r chat_jid }]]
             list [tacky account list] [lsort -unique $::test::message_int::accs] \
                 [::test::helpers::msgText [dict get $heard -message]] \
                 [::test::helpers::msgText [dict get $back -message]] \
                 [lsort $bodies] \
-                [expr {"juliet@$HOST" in $chats}] \
+                [expr {"caseb@$HOST" in $chats}] \
                 [lmap c $chats { if {$c eq [string tolower $c]} continue; set c }]
-        } -result {{romeo@example.local juliet@example.local} {juliet@example.local romeo@example.local} {to juliet} {to romeo} {{to juliet} {to romeo}} 1 {}}
+        } -result {{casea@example.local caseb@example.local} {casea@example.local caseb@example.local} {to juliet} {to romeo} {{to juliet} {to romeo}} 1 {}}
 
     # -- Basic: history returns messages after send ---
 
@@ -571,7 +570,11 @@ namespace eval ::test::message_int {
         {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
         {*}$common -constraints {withServer notOpenfire} \
         -body {
-            set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+            # The <New> of this body, not another row of the chat (an
+            # OMEMO session notice, a line an earlier suite left).
+            variable Want "sid forged"
+            set ev [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq $::test::message_int::Want} \
+                    message <New> -acc $ROMEO -jid $JULIET {
                 [tacky client $JULIET] conn writeImmediate [j message \
                     -type chat -to $ROMEO -id forged-1 {
                         j body -body "sid forged"
