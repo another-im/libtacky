@@ -40,7 +40,7 @@
 # tacky bookmarks request -acc $jid
 # tacky bookmarks item -acc $jid -jid $roomJid ?-name ...? ?-autojoin ...? ?-nick ...? ?-password ...?
 # tacky bookmarks remove -acc $jid -jid $roomJid ?-leave 0|1?
-#   -leave defaults to 1 (leaves the room first if currently joined, matching
+#   -leave defaults to 1 (leaves the room first if in it or joining it, matching
 #   the native GUI's "Leave Room" menu item, which is this call unadorned).
 #   Pass -leave 0 to drop the bookmark without leaving a room you're in -
 #   a plain unstar, as opposed to leaving-and-forgetting.
@@ -694,14 +694,14 @@ snit::type tacky_bookmarks {
         }
     }
 
-    # Remove a bookmark, leaving the room first if currently joined unless
+    # Remove a bookmark, leaving the room first if in it or joining it unless
     # -leave 0 asks to just unstar it and stay.
     method remove {args} {
         array set opts {-leave 1}
         array set opts $args
         set jid [jid norm [jid bare $opts(-jid)]]
         set doLeave [expr {$opts(-leave) ni {0 false}}]
-        if {$doLeave && [$client muc is_joined -jid $jid]} {
+        if {$doLeave && [$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
 
@@ -863,7 +863,7 @@ snit::type tacky_bookmarks {
     }
 
     method LeaveIfJoined {jid} {
-        if {[$client muc is_joined -jid $jid]} {
+        if {[$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
     }

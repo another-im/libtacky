@@ -301,6 +301,10 @@ Lows of the Tcl review (2026-11-07)
   when the session's bookmark fetch lands: the room got two join presences
   after every non-resumed reconnect, and replayed its history twice
   (C-L1).
+- A bookmark removed (`bookmarks remove`, the GUI's Leave Room), retracted
+  by another device or set to autojoin off while its room's join is still
+  in flight leaves the room: the join used to complete into a room the
+  user had left, unbookmarked, until the next fresh stream (C-L2).
 
 ## 1.2.0-rc5 — 2026-11-07
 

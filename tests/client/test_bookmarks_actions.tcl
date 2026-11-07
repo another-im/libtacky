@@ -640,3 +640,28 @@ test bookmarks-autojoin-skips-a-room-still-joining \
         bma_join_presences room@muc.example.com me
     } -result 1
 
+test bookmarks-remove-leaves-a-room-still-joining \
+    {a bookmark removed while its room's join is in flight leaves the room: the join does not complete into a room the user left} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        set pres [lindex [bma_written presence] end]
+        list [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {room@muc.example.com/me unavailable}
+
+test bookmarks-autojoin-off-leaves-a-room-still-joining \
+    {another device turning autojoin off while the room's join is in flight leaves the room} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        bma_event me Room false
+        set pres [lindex [bma_written presence] end]
+        list [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {room@muc.example.com/me unavailable}
