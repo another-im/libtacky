@@ -130,6 +130,25 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Calls
+- A group-call leg whose participant's OMEMO keys did not come within the
+  wait (a loaded server, a long device list) fails with `timeout`, not
+  `security-error`: neither side takes it for a seal failure, so it is
+  dialled again like a dropped leg (at most three times, each wait twice
+  the last) instead of never, and the mesh of a three-party call no longer
+  stays one leg short. It never goes out unsealed; a seal that will not
+  open, or a device undecided, declined or changed, still fails closed and
+  is not redialled.
+- A sealed fingerprint our own OMEMO session could not read (a broken or
+  missing session, which the decrypt sets healing: `[OMEMO] Could not
+  decrypt message`) no longer counts as a seal failure on our side: the
+  leg still fails with `security-error`, and we dial it again after the
+  redial wait, by when the heal has gone out, instead of leaving the
+  participant without a leg for good. A
+  seal not for this device, one whose payload fails its tag, an untrusted
+  device and every mismatch against what was announced stay seal failures,
+  not redialled.
+
 Matrix
 - `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
   neither advertised nor registered until a host turns it on as an

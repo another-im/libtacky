@@ -4461,7 +4461,8 @@ snit::type tacky_omemo {
     # An <encrypted/> not in a <message/> (a call's DTLS fingerprint) opened
     # with a message's rules: the same sessions, trust and heal. The result
     # names the sealing device and its trust, which a "verified" badge is made
-    # of.
+    # of; one that did not open carries the ratchet's `cause` (DoDecrypt's
+    # status: crypto and no_session are a broken session, which is healing).
     method decryptElement {encNode peerJid} {
         set peer [jid bare $peerJid]
         if {$Keys eq ""} {
@@ -4477,7 +4478,8 @@ snit::type tacky_omemo {
         set dev [dict get $r dev]
         if {$kind ne "plaintext"} {
             set reason [expr {$body ne "" ? $body : $kind}]
-            return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp]]
+            return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp] \
+                cause [dict getdef $r status ""]]
         }
         return [dict create status ok plaintext $body device $dev fingerprint [dict get $r fp] \
             trust [$self trustOf $peer $dev]]

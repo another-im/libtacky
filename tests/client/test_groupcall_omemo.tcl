@@ -454,6 +454,81 @@ test groupcall-omemo-seal-failure-is-not-redialled {a leg failed closed on its s
             [dict get [::test::gcomemo::row bob] leg]
     } -result {1 2 failed failed 0 1 connecting}
 
+
+# Keys that are slow to come (a loaded server, a long device list) are no
+# seal that failed: the leg fails with timeout, not security-error, goes out
+# unsealed never, and is dialled again as a dropped leg is.
+test groupcall-omemo-keys-late-leg-is-redialled {a leg whose participant's keys did not come in time fails with timeout, unsealed never, and is dialled again} \
+    {*}$::test::gcomemo::env -body {
+        set ::test::gcomemo::expect $::tacky_groupcall::EXPECT_MS
+        set ::tacky_groupcall::EXPECT_MS 5
+        ::test::gcomemo::up
+        ::test::gcomemo::room \
+            [::test::gcomemo::presence romeo -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        ::test::gcomemo::answerExtdisco
+        set rsid [::test::gcomemo::sidOf romeo]
+        # The PEP server is never answered: romeo's keys never come.
+        mockmedia::drive localDescription [::test::gcomemo::pcOf $rsid] $::test::gcomemo::OFFER offer
+        after 150 {set ::test::gcomemo::waited 1}
+        vwait ::test::gcomemo::waited
+        set ::tacky_groupcall::EXPECT_MS $::test::gcomemo::expect
+        set term [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-terminate]
+        set inits 0
+        set plain 0
+        foreach w [c conn get_written] {
+            set jg [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jg eq "" || [xsearch $jg -get @action] ne "session-initiate"} continue
+            incr inits
+            if {[xsearch [::test::gcomemo::transportOf $jg] fingerprint \
+                    -ns $::test::gcomemo::NS_DTLS -get node] ne ""} { incr plain }
+        }
+        set joined 0
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <PeerJoined>}} { incr joined }
+        }
+        list [xsearch $term reason * -get tag] $inits $plain [expr {$joined >= 2}]
+    } -result {timeout 0 0 1}
+
+# A sealed accept our OMEMO session could not open (a broken session, which
+# the decrypt heals) is no tampered seal: the leg fails with security-error,
+# and is dialled again.
+test groupcall-omemo-unreadable-seal-is-redialled {a sealed accept our broken session cannot open fails that leg, the session heals, and the leg is dialled again} \
+    {*}$::test::gcomemo::env -body {
+        set ::test::gcomemo::expect $::tacky_groupcall::EXPECT_MS
+        set ::tacky_groupcall::EXPECT_MS 5
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        ::test::gcomemo::room \
+            [::test::gcomemo::presence romeo -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        set rsid [::test::gcomemo::offer romeo]
+        set init [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-initiate]
+        set sealed [xsearch [::test::gcomemo::transportOf $init] fingerprint \
+            -ns $::test::gcomemo::NS -get node]
+        ::test::gcomemo::romeoOpens [xsearch $sealed encrypted -get node]
+        ::test::gcomemo::romeoLearnsJuliet
+        # Romeo's chain runs 2001 messages ahead of what we have read: his
+        # seal is one our session cannot follow (the ratchet's GAP, crypto).
+        for {set i 0} {$i < 2001} {incr i} {
+            ::test::gcomemo::romeoSeals lost
+        }
+        c conn feed [::test::gcomemo::session session-accept $rsid $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::sealedFp [::test::gcomemo::romeoSeals DD:EE:FF] active]]]
+        ::test::gcomemo::settle
+        set term [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-terminate]
+        set why [string match "*could not be opened*" \
+            [dict get [lindex [::test::gcomemo::callsEvents <Failed>] 0] -reason]]
+        after 100 {set ::test::gcomemo::waited 1}
+        vwait ::test::gcomemo::waited
+        set ::tacky_groupcall::EXPECT_MS $::test::gcomemo::expect
+        set joined 0
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <PeerJoined>}} { incr joined }
+        }
+        list [xsearch $term reason * -get tag] $why $joined
+    } -result {security-error 1 2}
+
 # -- Whose word the device is --
 
 test groupcall-omemo-device-only-from-the-rooms-word {a device counts only from the room's presence of a participant with their real full JID, and only for that JID} \
