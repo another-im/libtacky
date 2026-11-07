@@ -1065,6 +1065,33 @@ proc forget_room_kinds {} {
     foreach v [c.muc info vars KindOfRoom] { array unset $v * }
 }
 
+# --- name: a room whose bookmark names none (libtacky #21) -----------------
+
+test chatlist-room-named-by-its-disco-when-the-bookmark-names-none {a bookmark with an empty name leaves the row named as the room's disco#info identity names itself, and the answer re-emits the row; a bookmark's own name wins} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com
+        bookmark_insert chat@tg.example.com name Chat
+        set before [dict get [by_jid [c chatlist get] name] news@tg.example.com?join]
+        set ::evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] name] }}}
+        room_answers_kind news@tg.example.com ""
+        set told [dict get $::evs news@tg.example.com?join]
+        room_answers_kind chat@tg.example.com ""
+        list $before $told [by_jid [c chatlist get] name]
+    } -result {{} News {chat@tg.example.com?join Chat news@tg.example.com?join News}}
+
+test chatlist-room-name-kept-across-a-restart {the room's disco#info name is kept in the account's store: with the memory gone and no answer yet, the row is still named} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com
+        room_answers_kind news@tg.example.com ""
+        foreach v [c.muc info vars NameOfRoom] { array unset $v * }
+        list [[c store] module_get_text [c account_id] muc_name {news@tg.example.com}] \
+            [by_jid [c chatlist get] name]
+    } -result {News {news@tg.example.com?join News}}
+
 test chatlist-channel-from-the-rooms-form {a room whose disco#info names kind channel in a urn:tacky:room:1 form is a channel; a group, a plain room and a contact are not} \
     {*}$chatlist_common \
     -body {

@@ -68,7 +68,8 @@
 # among them; a change of either re-emits the row (caps:<Bot>,
 # muc:<Kind>).
 #
-# `name` is what names the row: a room's bookmark name, a MUC PM's nick,
+# `name` is what names the row: a room's bookmark name (else, since 1.2.1,
+# the name the room's disco#info identity gives), a MUC PM's nick,
 # and for a person the roster name, else the nickname they publish
 # (XEP-0172 over PEP), else the <nick/> their own latest 1:1 message or
 # subscribe carried (XEP-0172 §4.2/§4.3, kept by nick.tcl, whose header has
@@ -156,6 +157,12 @@ snit::type tacky_chatlist {
         # Rows deleted here (message delete): the preview and the tallies
         # are the store's again, whichever rows went.
         $client bus subscribe $self message:<Deleted> [mymethod OnChatUpdated]
+        # A disappearing message deleted at its end (ephemeral, with
+        # preserve_history off) may have been the preview or counted
+        # unread; a row taken off its chat (a run moved, a placeholder
+        # gone) matters when it was the tail.
+        $client bus subscribe $self message:<Expired> [mymethod OnChatUpdated]
+        $client bus subscribe $self message:<Removed> [mymethod OnRowGone]
         # A message this device cannot read is stored past the store's
         # announcement chats:<Updated> hears (a run, messagestore
         # absorbUnreadable), and a run that lands in a chat with nothing
@@ -175,6 +182,9 @@ snit::type tacky_chatlist {
         # A room's urn:tacky:room:1 kind (`channel`), a contact's bot
         # identity (`bot`): learnt, kept and told by muc and caps.
         $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
+        # The name a room's disco#info gives, which names a room whose
+        # bookmark names none (muc NameOf).
+        $client bus subscribe $self muc:<Name> [mymethod OnRoomState]
         $client bus subscribe $self caps:<Bot> [mymethod OnBot]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
@@ -657,6 +667,13 @@ snit::type tacky_chatlist {
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
         if {![dict exists $entry name]} { dict set entry name "" }
+        # A room whose bookmark names none (one accept_invite or a host's
+        # bookmarks join wrote, another client's) is named as its disco#info
+        # names itself (muc NameOf, kept across restarts).
+        if {$isRoomEntry && [dict get $entry name] eq ""
+                && ![catch {$client muc NameOf [regsub {\?join$} $chatJid {}]} rn]} {
+            dict set entry name $rn
+        }
         # A MUC PM (room@muc/nick, the only chat JID with a resource): its
         # room's chat JID, the nick, and the room's bookmark name ("" for a
         # room without one), so a front end can say whose and where; the
@@ -669,7 +686,9 @@ snit::type tacky_chatlist {
             set bm [$self BookmarkEntry $roomBare]
             dict set entry room $roomBare?join
             dict set entry nick $nick
-            dict set entry room_name [expr {$bm ne "" && [dict exists $bm name] ? [dict get $bm name] : ""}]
+            set roomName [expr {$bm ne "" && [dict exists $bm name] ? [dict get $bm name] : ""}]
+            if {$roomName eq "" && [catch {$client muc NameOf $roomBare} roomName]} { set roomName "" }
+            dict set entry room_name $roomName
             if {[dict get $entry name] eq ""} { dict set entry name $nick }
         }
         # A person's row is named as the author module names its messages
@@ -944,6 +963,16 @@ snit::type tacky_chatlist {
     # (XEP-0367, messagestore foldCaption): a mark on the picture whose
     # caption came after it is a mark on the row the list shows
     # (libtacky #14).
+    # The row at -timestamp is gone, so EmitIfTail cannot ask whether it
+    # was the tail: it was when nothing in the chat is newer.
+    method OnRowGone {args} {
+        array set opts {-jid "" -timestamp ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || $opts(-timestamp) eq ""} return
+        set max [$client message max_timestamp -chat $opts(-jid)]
+        if {$max ne "" && $max > $opts(-timestamp)} return
+        $self EmitEntry $opts(-jid)
+    }
     method EmitIfTail {chatJid ts} {
         if {$chatJid eq "" || $ts eq ""} return
         set max [$client message max_timestamp -chat $chatJid]

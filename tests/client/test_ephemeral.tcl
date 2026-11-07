@@ -314,6 +314,28 @@ test ephemeral-the-sweep-deletes-the-row-with-what-names-it \
             [expr {[lsearch -inline -index 0 $::eph_events expired] eq [list expired alice@example.com m1 $ts]}]
     } -result {{2 1} 0 0 0 1}
 
+test ephemeral-an-expired-tail-leaves-the-chat-list-preview \
+    {with preserve_history off a chat whose newest message expires comes again as chatlist <Item>, its preview the message before} \
+    {*}$eph_common -body {
+        eph_from_alice m0 "stays" ""
+        eph_from_alice m1 "goes" 300
+        set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
+        update
+        tacky setting set -key preserve_history -value 0
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        set ::eph_items {}
+        tacky listen -tag eph5 chatlist <Item> {apply {{ev} {
+            if {[dict get $ev -jid] ne "alice@example.com"} return
+            set item [dict get $ev -item]
+            lappend ::eph_items [expr {[dict exists $item last_message]
+                ? [dict get $item last_message content body] : ""}]
+        }}}
+        [eph_db] eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
+        $::_client ephemeral Sweep
+        tacky unlisten eph5
+        lindex $::eph_items end
+    } -result stays
+
 test ephemeral-a-row-expires-on-its-own-when-its-time-is-up \
     {with a one-second timer and preserve_history off our sent row is deleted about a second later by the armed sweep, unasked} \
     {*}$eph_common -body {

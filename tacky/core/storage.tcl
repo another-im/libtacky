@@ -1410,6 +1410,7 @@ namespace eval ::tacky::core::storage {
         muc_occupant   {^(\S+) \S+$}
         muc_space      {^(\S+)$}
         muc_kind       {^(\S+)$}
+        muc_name       {^(\S+)$}
         muc_mav        {^(\S+)$}
     }
     variable JID_VALUES {

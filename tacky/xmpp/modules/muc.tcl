@@ -250,6 +250,8 @@ snit::type tacky_muc {
     variable SpaceOfRoom -array {}
     # room -> the kind its urn:tacky:room:1 form names, as read (KindOf).
     variable KindOfRoom -array {}
+    # room -> the name its disco#info identity gives, as read (NameOf).
+    variable NameOfRoom -array {}
     # XEP-0452 notifications told already (room|id|body), the latest 256.
     variable MentionsTold {}
     variable PersonFields {}
@@ -705,6 +707,7 @@ snit::type tacky_muc {
         if {![info exists Hidden($roomJid)]} {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
+            $self LearnName $roomJid $info
         }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
@@ -3869,6 +3872,7 @@ snit::type tacky_muc {
         if {$info eq ""} return
         dict set SubRooms($room) info $info
         $self LearnKind $room $info
+        $self LearnName $room $info
         # A joined room's own answer has been told already.
         if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
         $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
@@ -4326,6 +4330,40 @@ snit::type tacky_muc {
         set v ""
         catch {set v [[$client store] module_get_text [$client account_id] muc_kind [list $roomJid]]}
         set KindOfRoom($roomJid) $v
+        return $v
+    }
+
+    # -- a room's own name (its disco#info identity) ---------------------
+    #
+    # A bookmark may carry no name (one `accept_invite` or a host's
+    # `bookmarks join` wrote, or another client's); the chat list then
+    # names the room by the name its disco#info identity gives. The name is
+    # kept in the account's store (module state muc_name), so the row is
+    # named across restarts before the room answers again; an answer
+    # naming none forgets it. A change is told on the bus as muc:<Name>
+    # -jid ROOM.
+    #   $client muc NameOf $room   -> the name, "" for none
+
+    method LearnName {roomJid info} {
+        set roomJid [jid norm $roomJid]
+        set name [dict getdef $info name ""]
+        if {$name eq [$self NameOf $roomJid]} return
+        set NameOfRoom($roomJid) $name
+        catch {
+            set acct [$client account_id]
+            [$client store] commit [list [expr {$name eq ""
+                ? [::tacky::core::storage::op_module_delete $acct muc_name [list $roomJid]]
+                : [::tacky::core::storage::op_module_put_text $acct muc_name [list $roomJid] $name]}]]
+        }
+        $client bus publish muc:<Name> -jid $roomJid
+    }
+
+    method NameOf {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists NameOfRoom($roomJid)]} { return $NameOfRoom($roomJid) }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_name [list $roomJid]]}
+        set NameOfRoom($roomJid) $v
         return $v
     }
 
