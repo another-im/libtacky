@@ -588,10 +588,57 @@ test otr-a-secret-chat-pin-moves-and-stays-here \
         set after [c chatlist move -jid $::otrt::RBARE -place 1]
         lassign [c chatlist PinsItem] ts2 xml2
         list [expr {$got eq [list $::otrt::RFULL $::otrt::RBARE]}] \
-            [string match "*$::otrt::RFULL*" $xml] [string match "*$::otrt::RBARE*" $xml] \
+            [string match "*$::otrt::RFULL*" $xml] [string match "*jid=?$::otrt::RBARE?*" $xml] \
             [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RBARE] pinned] \
             [expr {$after eq [list $::otrt::RBARE $::otrt::RFULL]}] [string match "*$::otrt::RFULL*" $xml2]
     } -result {1 0 1 2 1 1 0}
+
+test otr-a-move-of-a-secret-pin-alone-is-kept-here \
+    {a move, pin or unpin that changes only where a secret chat's pin sits keeps the stamp and publishes nothing; a move of a synced pin past it stamps anew} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c chatlist pin -jid $::otrt::RBARE
+        set ts [c setting get -key chatlist_pinned_ts]
+        c conn clear
+        c chatlist pin -jid $::otrt::RFULL
+        c chatlist move -jid $::otrt::RFULL -place 1
+        set kept [list [expr {[c setting get -key chatlist_pinned_ts] == $ts}] \
+            [expr {[c setting get -key chatlist_pinned] eq [list $::otrt::RFULL $::otrt::RBARE]}]]
+        c chatlist unpin -jid $::otrt::RFULL
+        lappend kept [expr {[c setting get -key chatlist_pinned_ts] == $ts}]
+        set pub 0
+        foreach st [c conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq "urn:tacky:chatpins:0"} { incr pub }
+        }
+        # Two synced pins: moving one of them is a change of the synced list.
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] tybalt@capulet.lit \
+            -subscription both -name Tybalt]]
+        c chatlist pin -jid tybalt@capulet.lit
+        set ts2 [c setting get -key chatlist_pinned_ts]
+        c chatlist move -jid tybalt@capulet.lit -place 1
+        list $kept $pub [expr {[c setting get -key chatlist_pinned_ts] > $ts2}]
+    } -result {{1 1 1} 0 1}
+
+test otr-a-secret-pin-keeps-its-place-through-a-remote-list \
+    {another device's newer list keeps each secret pin right after the pin before it here, at the head when none is left} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set F $::otrt::RFULL
+        set B $::otrt::RBARE
+        c setting set -key chatlist_pinned -value [list a@x.lit $F $B]
+        set ts [expr {[clock microseconds] + 60000000}]
+        c chatlist applyRemotePins $ts [list $B a@x.lit b@x.lit]
+        set after [c setting get -key chatlist_pinned]
+        c chatlist move -jid $F -place 1
+        c chatlist applyRemotePins [incr ts 1000000] [list b@x.lit $B]
+        set head [c setting get -key chatlist_pinned]
+        # Its neighbour gone from the list: the one before that holds.
+        c setting set -key chatlist_pinned -value [list a@x.lit b@x.lit $F]
+        c chatlist applyRemotePins [incr ts 1000000] [list a@x.lit c@x.lit]
+        list [expr {$after eq [list $B a@x.lit $F b@x.lit]}] \
+            [expr {$head eq [list $F b@x.lit $B]}] \
+            [expr {[c setting get -key chatlist_pinned] eq [list a@x.lit $F c@x.lit]}]
+    } -result {1 1 1}
 
 test otr-a-backup-leaves-every-trace-of-a-secret-chat-out \
     {the export's setting filter drops a secret chat's draft and takes it out of the pins, closed chats, mutes and pinned messages} \

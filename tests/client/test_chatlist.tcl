@@ -686,6 +686,34 @@ test chatlist-move-counts-rowless-pins {places count a pinned chat with no row h
         list $got [by_jid [c chatlist get] pinned]
     } -result {{alice@example.com bob@example.com ghost@example.com} {alice@example.com 1 bob@example.com 2}}
 
+test chatlist-move-emits-no-remove-for-a-rowless-pin {a move tells nothing of a chat pinned on another device that has no row here: no <Remove>, no <Item>} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c setting set -key chatlist_pinned -value {alice@example.com ghost@example.com bob@example.com}
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs item [dict get $ev -jid] }}}
+        tacky listen chatlist <Remove> \
+            {apply {{ev} { lappend ::evs remove [dict get $ev -jid] }}}
+        c chatlist move -jid bob@example.com -place 1
+        set evs
+    } -result {item alice@example.com item bob@example.com}
+
+test chatlist-move-on-a-locked-store-writes-nothing {with the store locked (settings unreadable and unwritable) a move fails with the store's error and writes nothing} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        set real [lindex [info commands ::c.setting] 0]
+        rename $real ::chatlist_real_setting
+        proc $real {args} { error "store is locked" }
+        set code [catch {c chatlist move -jid bob@example.com -place 1} err]
+        rename $real {}
+        rename ::chatlist_real_setting $real
+        list $code $err [c setting get -key chatlist_pinned]
+    } -result {1 {store is locked} {alice@example.com bob@example.com cy@example.com dan@example.com}}
+
 test chatlist-move-needs-jid-and-place {move without a chat, or without an integer place, is an error} \
     {*}$chatlist_common \
     -body {

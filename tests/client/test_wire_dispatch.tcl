@@ -121,6 +121,19 @@ test dispatch-a-required-typed-argument-sent-empty-is-missing \
         }
     } -result {{message upload_slot: missing argument "size"} {message upload_slot: missing argument "size"}}
 
+test dispatch-chatlist-move-place-must-be-an-int \
+    {chatlist move with a place that is a fraction or a word, or none, is refused before backend sees it; an int goes through} \
+    {*}$dw -body {
+        set out [lmap place {1.5 {"two"} {""} {}} {
+            set args {"acc":"a@b","jid":"c@d"}
+            if {$place ne ""} { append args ",\"place\":$place" }
+            catch {::tacky::core::wire::dispatch "\[\"chatlist\",\"move\",{$args}\]"} err
+            set err
+        }]
+        ::tacky::core::wire::dispatch {["chatlist","move",{"acc":"a@b","jid":"c@d","place":2}]}
+        list $out [llength $::dwCalls]
+    } -result {{{chatlist move: argument "place" is not a valid int} {chatlist move: argument "place" is not a valid int} {chatlist move: missing argument "place"} {chatlist move: missing argument "place"}} 1}
+
 test dispatch-a-list-of-objects-is-checked-element-by-element \
     {an album whose files are not objects is refused before the method reads them} \
     {*}$dw -body {
