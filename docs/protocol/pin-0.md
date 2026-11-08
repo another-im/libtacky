@@ -40,40 +40,50 @@ A message to the chat (type `chat` or `groupchat`):
 
 - `id`: the message pinned, as the chat references it: the room's
   stanza-id in a room, the origin-id (else the message's id) in a 1:1
-  chat, as XEP-0461 replies and XEP-0444 reactions name it.
+  chat, as XEP-0461 replies and XEP-0444 reactions name it. A reader
+  finds a room's message by its stanza-id alone: an origin-id is the
+  occupant's to choose.
 - `action`: `pin` or `unpin`.
 - The body is a fallback for other clients (`unpinned a message` for an
   unpin), marked whole by XEP-0428.
+- The message's own id is an ordinary send id: nothing outside an
+  envelope says it is a pin.
 - Nothing else is read. A later version may add an optional `by`, for a
   marker the room itself sends on a moderator's behalf.
 
 Under OMEMO the marker goes as the chat's messages do: inside the
 OMEMO 2 (XEP-0420) envelope with the fallback text, nothing of it beside
 the ciphertext; under OMEMO 0.3, which has no envelope, `<pin/>` stands in
-the clear beside the ciphertext and shows the pinned message's id. A
-reader takes an outer `<pin/>` only beside a 0.3 ciphertext.
+the clear beside the ciphertext and shows the pinned message's id and
+the action. A reader takes an outer `<pin/>` only beside a 0.3
+ciphertext; a 0.3 message carrying one that this device cannot open is
+dropped, not shown as unreadable.
 
 ## 4. Processing
 
 Sending (`chats pin_shared`, `unpin_shared`): refused locally unless we
 may pin there (section 1: our subscription with the contact is `both`;
 our role in the room is moderator or our affiliation admin or owner; a
-room's private chat, OTR, MTProto and encrypted Matrix chats are refused).
-The new state applies here at once.
+room's private chat, OTR, MTProto and encrypted Matrix chats are refused),
+and refused while the stream is down. The new state applies here at once,
+stamped by our clock until the server's copy (a room's echo, the archive)
+gives its stamp; an error bounce of the marker puts the state back.
 
 Receiving: a message carrying `<pin/>` is never stored as a message, its
 fallback body included. It is accepted when it is:
 
-- from one of our own devices (a carbon, the archive, a room's echo);
-- in a 1:1 chat, from the contact while the subscription is `both`;
+- from one of our own devices (a carbon, the archive, a room's echo); a
+  room's marker from history is ours only by the occupant id the room
+  vouches for;
+- in a 1:1 chat, from the contact while the subscription is `both`, in a
+  message of type `chat` or `normal`;
 - in a room, live: from an occupant whose role is moderator or whose
   affiliation is admin or owner now, by the room's presence (the
   occupant id must match where the room vouches for ids);
 - in a room, from history (the join's replay or the archive): from an
   admin or owner now, identified by the occupant id the room vouches for
   (an occupant present with it, or the real JID the room once showed for
-  it), or, in a room that vouches for none and shows real JIDs, by the
-  real JID on the archived copy.
+  it). A room without XEP-0421 occupant ids has live pins only.
 
 Anything else is dropped (logged once per sender). Per pinned message the
 newest accepted marker decides; a marker whose own id was applied already
@@ -85,7 +95,11 @@ here is kept by its id.
 
 - An unpin changes pin state only; the message stays.
 - `<SharedPins>` names every shared pin of the chat after a change.
-- Kept per chat on the device (module state), rebuilt from the markers.
+- Kept per chat on the device (module state), rebuilt from the markers,
+  and forgotten with the chat (OTR and MTProto forget, a declined room).
+- At most 50 pins and 200 kept unpins per chat: past that the oldest
+  unpins go, then the oldest pins of messages not stored here, and a pin
+  still past the cap is dropped.
 
 ## 6. Security considerations
 
@@ -93,10 +107,11 @@ The rules are each client's: a peer or occupant not allowed can send a
 marker, and other clients that read it may show it. A room's history
 counts a marker only for an admin or owner now, so a moderator who lost
 the role cannot pin from the archive, and neither can whoever held a nick
-before. Under OMEMO 0.3 the server sees which message was pinned. A room
-that vouches for no occupant ids and does not strip a sender's own
-`muc#user` item would let an occupant claim an admin's real JID on its
-archived copy.
+before. Under OMEMO 0.3 the server sees which message was pinned and
+whether it was pinned or unpinned, and can add a marker to a 0.3 message,
+which then reads as a pin by its sender (the same power as dropping it).
+Room history counts only senders known by occupant id, so a sender's own
+`muc#user` item or a reused nick proves nothing.
 
 ## 7. Interoperability
 

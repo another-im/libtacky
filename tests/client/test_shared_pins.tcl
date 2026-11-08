@@ -354,4 +354,196 @@ test sharedpin-disco-feature \
         expr {"urn:tacky:pin:0" in [dict get [$::_client caps own] features]}
     } -result 1
 
+# --- audit fixes (AUDIT-SHARED S1-S10) -----------------------------------------
+
+# Join the room as "me" with no occupant ids (a room without XEP-0421) and
+# the occupants {nick role affiliation ...}.
+proc sp_join_anon {myRole myAffil occupants} {
+    $::_client muc join -jid $::ROOM -nick me
+    foreach {nick role affil} $occupants {
+        $::_client conn feed [j presence -from $::ROOM/$nick {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role $role -affiliation $affil }
+        }]
+    }
+    $::_client conn feed [j presence -from $::ROOM/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role $myRole -affiliation $myAffil
+            j status -code 110
+        }
+    }]
+    update
+    $::_client conn clear
+}
+# A marker node from $from in $chat; archived when $history.
+proc sp_node {from type target action id {history 0} {occ ""}} {
+    set n [j message -type $type -id $id -from $from -to user@test.example.com/res {
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+        j pin -ns $::NS_PIN -id $target -action $action
+        j body -body "pinned a message"
+    }]
+    if {$history} { dict set n archived 1 }
+    return $n
+}
+proc sp_apply {chat node {ts ""} {clock server}} {
+    if {$ts eq ""} { set ts [clock microseconds] }
+    set r [$::_client message ParsePatch $chat $node $ts [list "" "" [xsearch $node -get @id]] $clock]
+    $::_client message ApplyPatchVerdict $chat $r 1
+    dict get $r verdict
+}
+
+test sharedpin-s1-room-target-by-stanza-id-only \
+    {a room pin names its message by stanza-id alone: another occupant's message whose origin-id copies it is not the pinned one} \
+    {*}$sp_env -body {
+        sp_join participant member {bob moderator member bob-occ}
+        $::_client message messagestore store [list [dict create timestamp 4000000 \
+            chat_jid $RCHAT from_jid $ROOM/eve body "fake" origin_id S-REAL server_id s-eve own_id ""]]
+        $::_client conn feed [sp_room_marker_node bob bob-occ S-REAL pin g1]
+        update
+        set a [lmap p [tacky chats shared_pins -acc $acc -jid $RCHAT] { dict get $p timestamp }]
+        sp_store $RCHAT x 5000000 S-REAL
+        set b [lmap p [tacky chats shared_pins -acc $acc -jid $RCHAT] { dict get $p timestamp }]
+        list $a $b
+    } -result {0 5000000}
+
+test sharedpin-s2-unknown-targets-evicted-past-the-cap \
+    {past 50 pins the oldest naming no stored message go, so a chat keeps 50} \
+    {*}$sp_env -body {
+        for {set i 0} {$i < 60} {incr i} {
+            sp_apply alice@example.com [sp_node alice@example.com/phone chat t$i pin mk$i] [expr {1000 + $i}]
+        }
+        set ids [lmap p [tacky chats shared_pins -acc $acc -jid alice@example.com] { dict get $p id }]
+        list [llength $ids] [lindex $ids 0] [lindex $ids end]
+    } -result {50 t10 t59}
+
+test sharedpin-s2-a-pin-past-the-cap-of-stored-messages-is-refused \
+    {with 50 pins of stored messages a 51st pin is refused and the 50 stay} \
+    {*}$sp_env -body {
+        for {set i 0} {$i < 51} {incr i} {
+            sp_store alice@example.com t$i [expr {1000000 + $i}]
+            sp_apply alice@example.com [sp_node alice@example.com/phone chat t$i pin mk$i] [expr {1000 + $i}]
+        }
+        set ids [lmap p [tacky chats shared_pins -acc $acc -jid alice@example.com] { dict get $p id }]
+        list [llength $ids] [expr {"t50" in $ids}]
+    } -result {50 0}
+
+test sharedpin-s2-unpins-kept-at-most-200 \
+    {kept unpins are capped at 200, the oldest going first} \
+    {*}$sp_env -body {
+        for {set i 0} {$i < 210} {incr i} {
+            sp_apply alice@example.com [sp_node alice@example.com/phone chat t$i unpin mk$i] [expr {1000 + $i}]
+        }
+        set v [[$::_client store] module_get_text [$::_client account_id] chats shared_pins:alice@example.com]
+        list [dict size $v] [dict exists $v t9] [dict exists $v t10]
+    } -result {200 0 1}
+
+test sharedpin-s2-warn-list-bounded \
+    {refused senders are logged once each, the list capped} \
+    {*}$sp_env -body {
+        for {set i 0} {$i < 300} {incr i} {
+            sp_apply stranger$i@example.com [sp_node stranger$i@example.com/r$i chat x pin w$i]
+        }
+        set v [lindex [$::_client chats info vars SharedWarned] 0]
+        expr {[dict size [set $v]] <= 256}
+    } -result 1
+
+test sharedpin-s3-our-marker-takes-the-servers-stamp \
+    {our pin goes out on our clock; its archive copy's server stamp replaces it, so a peer's unpin stamped after that wins} \
+    {*}$sp_env -body {
+        sp_store alice@example.com o1
+        tacky chats pin_shared -acc $acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]
+        set m [lindex [sp_written] end]
+        set id [xsearch $m -get @id]
+        # Our copy in the archive, the server's stamp far before our clock.
+        set copy [j message -type chat -id $id -from user@test.example.com/res -to alice@example.com {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j pin -ns $NS_PIN -id o1 -action pin
+            j body -body "pinned a message"
+        }]
+        sp_apply alice@example.com [dict set copy archived 1] 2000000
+        sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 unpin u1 1] 3000000
+        list [string is wide -strict $id] [sp_pins alice@example.com]
+    } -result {1 {}}
+
+test sharedpin-s4-anonymous-room-history-not-counted \
+    {in a room vouching for no occupant ids an admin's marker counts live but not from history} \
+    {*}$sp_env -body {
+        sp_join_anon participant member {bob participant admin}
+        set h [sp_apply $RCHAT [sp_node $ROOM/bob groupchat s1 pin h1 1]]
+        set l [sp_apply $RCHAT [sp_node $ROOM/bob groupchat s1 pin h2 0]]
+        list $h $l
+    } -result {drop sharedpin}
+
+test sharedpin-s5-history-under-our-nick-not-ours-without-occupant-id \
+    {in a room vouching for no occupant ids a marker from history under our nick, copying one of our ids, is not ours} \
+    {*}$sp_env -body {
+        sp_join_anon participant member {}
+        $::_client message messagestore store [list [dict create timestamp 6000000 \
+            chat_jid $RCHAT from_jid $ROOM/me body "mine" origin_id our-1 server_id s9 own_id our-1]]
+        sp_apply $RCHAT [sp_node $ROOM/me groupchat s9 pin our-1 1]
+    } -result drop
+
+test sharedpin-s6-groupchat-typed-1to1-marker-dropped \
+    {a groupchat-typed marker filed under a mutual contact's chat (a MIX channel) is dropped} \
+    {*}$sp_env -body {
+        sp_apply alice@example.com [sp_node alice@example.com/someone groupchat o1 pin g1]
+    } -result drop
+
+test sharedpin-s8-unreadable-marker-no-row \
+    {an OMEMO message this device cannot open carrying an outer <pin/> makes no unreadable row} \
+    {*}$sp_env -body {
+        set n [sp_node alice@example.com/phone chat o1 pin z1]
+        dict set n omemo_unreadable crypto
+        set r [$::_client message Classify alice@example.com $n [clock microseconds] [list "" z1 z1]]
+        expr {[dict get $r verdict] in {drop sharedpin}}
+    } -result 1
+
+test sharedpin-s9-refused-while-offline \
+    {pin_shared with the stream down is refused and nothing is kept as pinned} \
+    {*}$sp_env -body {
+        sp_store alice@example.com o1
+        $::_client conn fire_state disconnected
+        set code [catch {tacky chats pin_shared -acc $acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]} err]
+        list $code [string match "not connected*" $err] [sp_pins alice@example.com] [llength [sp_written]]
+    } -result {1 1 {} 0}
+
+test sharedpin-s9-a-bounce-puts-it-back \
+    {an error bounce of our marker from the contact puts the pin state back} \
+    {*}$sp_env -body {
+        sp_store alice@example.com o1
+        tacky chats pin_shared -acc $acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]
+        set id [xsearch [lindex [sp_written] end] -get @id]
+        $::_client conn feed [j message -type error -id $id -from alice@example.com -to user@test.example.com/res {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list [sp_pins alice@example.com] $::spEvents
+    } -result {{} {{alice@example.com o1} {alice@example.com {}}}}
+
+test sharedpin-s10-forget-drops-the-state \
+    {chats Forget and chatsync forgetChat (otr, mtproto forget) drop the chat's shared pins, kept state too} \
+    {*}$sp_env -body {
+        sp_marker alice@example.com/phone o1 pin
+        sp_sent_carbon bob@example.com x1 pin c1
+        $::_client chats Forget alice@example.com
+        $::_client chatsync forgetChat bob@example.com
+        list [sp_pins alice@example.com] [sp_pins bob@example.com] \
+            [[$::_client store] module_get_text [$::_client account_id] chats shared_pins:alice@example.com]
+    } -result {{} {} {}}
+
+test sharedpin-room-pm-and-room-jid-markers-dropped \
+    {a marker in a room's private chat, and one from the room's own JID, are dropped} \
+    {*}$sp_env -body {
+        sp_join participant member {bob moderator member bob-occ}
+        list [sp_apply $ROOM/bob [sp_node $ROOM/bob chat s1 pin p1]] \
+            [sp_apply $RCHAT [sp_node $ROOM groupchat s1 pin p2]]
+    } -result {drop drop}
+
+test sharedpin-room-wrong-occupant-id-dropped \
+    {in a room vouching for ids a moderator's nick with another occupant id is dropped live} \
+    {*}$sp_env -body {
+        sp_join participant member {bob moderator member bob-occ}
+        sp_apply $RCHAT [sp_node $ROOM/bob groupchat s1 pin p1 0 not-bob]
+    } -result drop
+
 cleanupTests

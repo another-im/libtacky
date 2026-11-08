@@ -73,6 +73,7 @@ snit::type tacky_chats {
     # arriving later is new again, whatever its timestamp.
     method Forget {chatJid} {
         dict unset MaxTimestamps $chatJid
+        $self ForgetShared $chatJid
     }
 
     method OnMessage {chat_jid timestamp} {
@@ -141,9 +142,19 @@ snit::type tacky_chats {
     # from the archive does not bring a message back.
     variable SharedPins {}
     variable SharedLoaded {}
+    # {chat sender} -> 1: senders whose refused markers were logged (at most
+    # SHARED_WARN_MAX, then the list starts again).
     variable SharedWarned {}
+    # Our markers out: marker id -> {chat target prev to sent}, so a bounce
+    # puts the entry back (SharedPinBounced).
+    variable SharedOut {}
     typevariable NS_PIN urn:tacky:pin:0
     typevariable PIN_FALLBACK {pin "pinned a message" unpin "unpinned a message"}
+    # Per chat at most this many pins and kept unpins (S2).
+    typevariable SHARED_MAX_PINS 50
+    typevariable SHARED_MAX_UNPINS 200
+    typevariable SHARED_WARN_MAX 256
+    typevariable SHARED_BOUNCE_US [expr {10 * 60 * 1000000}]
 
     tackymethod pin_shared {args} { $self SendSharedPin pin $args }
     tackymethod unpin_shared {args} { $self SendSharedPin unpin $args }
@@ -162,14 +173,45 @@ snit::type tacky_chats {
             return -code error -errorcode {CHATS NO_ID} \
                 "the message at $ts in $chat has no id the chat knows yet"
         }
+        # Nothing goes out while the stream is down: refused, not kept
+        # here as sent (S9).
+        if {[catch {$client conn state} st] || $st ne "connected"} {
+            return -code error -errorcode {CHATS NOT_CONNECTED} \
+                "not connected: the pin was not sent"
+        }
         lassign [$client message DeriveAddressing $chat] msgType toJid
-        set oid pin-[clock microseconds]
+        # The id a send has (message send), nothing saying what it is.
+        set oid [clock microseconds]
         set stanza [$self SharedPinStanza $chat $toJid $msgType $oid $target $action]
         $client write $stanza
+        $self LoadShared $chat
+        set prev [dict getdef [dict getdef $SharedPins $chat {}] $target ""]
+        dict set SharedOut $oid [list $chat $target $prev [jid norm [jid bare $toJid]] [clock microseconds]]
+        if {[dict size $SharedOut] > 32} {
+            set SharedOut [dict remove $SharedOut [lindex [dict keys $SharedOut] 0]]
+        }
         $self ApplySharedPin $chat [dict create verdict sharedpin \
-            timestamp [clock microseconds] target_id $target action $action \
+            timestamp [clock microseconds] clock local target_id $target action $action \
             marker_id $oid by [$self OwnLabel $chat] own 1]
         $self SharedList $chat
+    }
+
+    # message.tcl OnMessage: an error bounce naming a marker of ours, from
+    # the address it went to and within SHARED_BOUNCE_US of the send, puts
+    # the message's entry back as it was before (S9).
+    method SharedPinBounced {id from} {
+        if {![dict exists $SharedOut $id]} return
+        lassign [dict get $SharedOut $id] chat target prev to sent
+        if {[catch {jid norm [jid bare $from]} f] || $f ne $to} return
+        dict unset SharedOut $id
+        if {[clock microseconds] - $sent > $SHARED_BOUNCE_US} return
+        $self LoadShared $chat
+        set pins [dict getdef $SharedPins $chat {}]
+        if {![dict exists $pins $target] || [dict get $pins $target marker] ne $id} return
+        if {$prev eq ""} { dict unset pins $target } else { dict set pins $target $prev }
+        jlog inform "shared pin of $target in $chat bounced: put back"
+        $self StoreShared $chat $pins
+        $client emit chats <SharedPins> -jid $chat -pins [$self SharedList $chat]
     }
 
     # Whether we may pin for everyone in $chat now, else an error naming why.
@@ -203,7 +245,7 @@ snit::type tacky_chats {
 
     # The marker message: in the clear, or under OMEMO as the chat's sends
     # go -- inside the OMEMO 2 envelope, beside a 0.3 ciphertext (which has
-    # no envelope: the pinned message's id is all it shows).
+    # no envelope: the pinned message's id and the action are all it shows).
     method SharedPinStanza {chat toJid msgType oid target action} {
         set body [dict get $PIN_FALLBACK $action]
         set pin [j pin -ns $NS_PIN -id $target -action $action]
@@ -246,9 +288,15 @@ snit::type tacky_chats {
         jid norm [jid bare [$client cget -jid]]
     }
 
+    proc History {msgNode} {
+        expr {[dict getdef $msgNode archived 0]
+            || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]] > 0}
+    }
+
     # message.tcl ParsePatch: the verdict of a message carrying a marker,
-    # `sharedpin` when its sender may set it, else `drop`.
-    method SharedPinVerdict {chat msgNode ts markerId} {
+    # `sharedpin` when its sender may set it, else `drop`. $clock is the
+    # stamp's (server or local, Classify's).
+    method SharedPinVerdict {chat msgNode ts markerId {clock server}} {
         set drop [dict create verdict drop timestamp $ts]
         set node [lindex [xsearch $msgNode pin -ns $NS_PIN] 0]
         set target [xsearch $node -get @id]
@@ -257,17 +305,35 @@ snit::type tacky_chats {
         if {[catch {$client message resolveSender $chat $msgNode} sender]} { return $drop }
         set own [dict get $sender is_own]
         set from [xsearch $msgNode -get @from]
+        # A room's marker from history is ours only by the occupant id the
+        # room vouches for: a nick may have been anyone's while we were
+        # away (S5).
+        if {$own && [string match {*\?join} $chat] && [History $msgNode]} {
+            regsub {\?join$} $chat {} room
+            set occ ""
+            catch {set occ [$client message OccupantIdOf $msgNode]}
+            set mine ""
+            catch {set mine [$client muc my_occupant_id -jid $room]}
+            if {$occ eq "" || $occ ne $mine} { set own 0 }
+        }
         if {$own} {
             set by [$self OwnLabel $chat]
         } elseif {[catch {$self MayPinFrom $chat $msgNode $from} by] || $by eq ""} {
-            if {![dict exists $SharedWarned $chat/$from]} {
-                dict set SharedWarned $chat/$from 1
-                jlog inform "shared pin in $chat from $from dropped: not allowed to pin there"
-            }
+            $self WarnRefused $chat $from
             return $drop
         }
-        dict create verdict sharedpin timestamp $ts target_id $target action $action \
-            marker_id $markerId by $by own $own
+        dict create verdict sharedpin timestamp $ts clock $clock target_id $target \
+            action $action marker_id $markerId by $by own $own
+    }
+
+    # Log a refused sender once: keyed by chat and bare JID (a room's by
+    # nick), at most SHARED_WARN_MAX kept.
+    method WarnRefused {chat from} {
+        set who [expr {[string match {*\?join} $chat] ? [jid resource $from] : [jid bare $from]}]
+        if {[dict exists $SharedWarned [list $chat $who]]} return
+        if {[dict size $SharedWarned] >= $SHARED_WARN_MAX} { set SharedWarned {} }
+        dict set SharedWarned [list $chat $who] 1
+        jlog inform "shared pin in $chat from $from dropped: not allowed to pin there"
     }
 
     # Who $from is in $chat's pins when not one of ours and allowed to pin
@@ -280,41 +346,37 @@ snit::type tacky_chats {
             regsub {\?join$} $chat {} room
             if {$bare ne [jid norm $room] || $nick eq ""} { return "" }
             set occ [$client message OccupantIdOf $msgNode]
-            set history [expr {[dict getdef $msgNode archived 0]
-                || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]] > 0}]
-            if {$history} {
-                set ok [$self AdminNow $room $occ $msgNode]
+            if {[History $msgNode]} {
+                set ok [$self AdminNow $room $occ]
             } else {
                 set ok [$client muc Moderates $room $nick $occ 0]
             }
             return [expr {$ok ? $nick : ""}]
         }
+        # A contact's own chat message alone: a groupchat-typed one (a MIX
+        # channel in the roster, a relay) speaks for others (S6).
+        if {[xsearch $msgNode -get @type] ni {chat normal ""}} { return "" }
         if {[jid resource $chat] ne "" || $bare ne [jid norm [jid bare $chat]]} { return "" }
         if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} { return "" }
         return $bare
     }
 
-    # Whether a room's message from history is an admin's or owner's now:
-    # its sender known by the occupant id the room vouches for (an
-    # occupant here with it, or the real JID the room showed for it), or,
-    # in a room that vouches for none and shows real JIDs, by the real JID
-    # the room put on the archived copy; then that JID's affiliation now,
-    # an occupant's here or the room's member lists'.
-    method AdminNow {room occ msgNode} {
+    # Whether a room's message from history is an admin's or owner's now,
+    # its sender known by the occupant id the room vouches for (an occupant
+    # here with it, or the real JID the room showed for it): then that
+    # JID's affiliation now, an occupant's here or the room's member
+    # lists'. A room that vouches for no occupant ids counts no pin from
+    # history (S4): live pins only there.
+    method AdminNow {room occ} {
+        if {$occ eq "" || ![$client muc TrustsOccupantId $room]} { return 0 }
         set occs [$client muc OccupantsOf $room]
         set real ""
-        if {[$client muc TrustsOccupantId $room]} {
-            if {$occ eq ""} { return 0 }
-            dict for {n o} $occs {
-                if {[dict getdef $o occupant_id ""] ne $occ} continue
-                if {[dict getdef $o affiliation ""] in {owner admin}} { return 1 }
-                set real [$client muc OccupantRealJid $o]
-            }
-            if {$real eq ""} { set real [$client muc OccupantJid $room $occ] }
-        } elseif {[$client muc ShowsRealJids $room]} {
-            set item [xsearch $msgNode x -ns http://jabber.org/protocol/muc#user item -get @jid]
-            if {$item ne "" && [jid valid $item]} { set real [jid norm [jid bare $item]] }
+        dict for {n o} $occs {
+            if {[dict getdef $o occupant_id ""] ne $occ} continue
+            if {[dict getdef $o affiliation ""] in {owner admin}} { return 1 }
+            set real [$client muc OccupantRealJid $o]
         }
+        if {$real eq ""} { set real [$client muc OccupantJid $room $occ] }
         if {$real eq ""} { return 0 }
         dict for {n o} $occs {
             if {[$client muc OccupantRealJid $o] eq $real
@@ -324,30 +386,84 @@ snit::type tacky_chats {
         expr {[dict getdef $members $real ""] in {owner admin}}
     }
 
-    # A marker's verdict applied: the newest per message wins, a marker seen
-    # before (its own id) changes nothing. Told when the pins changed.
+    # A marker's verdict applied: the newest per message wins. A marker seen
+    # before (its own id) changes nothing, except that a server stamp (its
+    # echo, its archive copy) replaces the local one ours went out with
+    # (S3). Told when the pins changed.
     method ApplySharedPin {chat r} {
         $self LoadShared $chat
         set target [dict get $r target_id]
         set at [dict get $r timestamp]
         set mid [dict get $r marker_id]
+        set clock [dict getdef $r clock server]
         set pins [dict getdef $SharedPins $chat {}]
         set wasPinned 0
         if {[dict exists $pins $target]} {
             set old [dict get $pins $target]
-            if {$mid ne "" && [dict get $old marker] eq $mid} return
+            if {$mid ne "" && [dict get $old marker] eq $mid} {
+                if {$clock eq "server" && [dict getdef $old clock server] ne "server"} {
+                    dict set old at $at
+                    dict set old clock server
+                    dict set pins $target $old
+                    $self StoreShared $chat $pins
+                }
+                return
+            }
             if {$at < [dict get $old at]} return
             set wasPinned [expr {[dict get $old action] eq "pin"}]
         }
         set action [dict get $r action]
-        dict set pins $target [dict create action $action at $at \
+        dict set pins $target [dict create action $action at $at clock $clock \
             by [dict get $r by] own [dict get $r own] marker $mid]
-        dict set SharedPins $chat $pins
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] chats shared_pins:$chat $pins]]}
+        if {![$self PruneShared $chat pins $target]} {
+            jlog inform "shared pin of $target in $chat dropped: the chat has $SHARED_MAX_PINS pins"
+            return
+        }
+        $self StoreShared $chat $pins
         if {$wasPinned || $action eq "pin"} {
             $client emit chats <SharedPins> -jid $chat -pins [$self SharedList $chat]
         }
+    }
+
+    # Keep a chat's state bounded (S2): the oldest unpins past
+    # SHARED_MAX_UNPINS go; past SHARED_MAX_PINS pins the oldest naming a
+    # message not stored here go, and if none does, the new pin ($new) is
+    # refused (0).
+    method PruneShared {chat pinsVar new} {
+        upvar 1 $pinsVar pins
+        set unpins {}
+        set pinned {}
+        dict for {id p} $pins {
+            if {[dict get $p action] eq "pin"} {
+                lappend pinned [list [dict get $p at] $id]
+            } else {
+                lappend unpins [list [dict get $p at] $id]
+            }
+        }
+        if {[llength $unpins] > $SHARED_MAX_UNPINS} {
+            foreach e [lrange [lsort -integer -index 0 $unpins] 0 end-$SHARED_MAX_UNPINS] {
+                dict unset pins [lindex $e 1]
+            }
+        }
+        set over [expr {[llength $pinned] - $SHARED_MAX_PINS}]
+        if {$over <= 0} { return 1 }
+        foreach e [lsort -integer -index 0 $pinned] {
+            if {$over <= 0} break
+            set id [lindex $e 1]
+            if {$id eq $new} continue
+            if {[$self TargetTs $chat $id] ne ""} continue
+            dict unset pins $id
+            incr over -1
+        }
+        if {$over <= 0} { return 1 }
+        dict unset pins $new
+        return 0
+    }
+
+    method StoreShared {chat pins} {
+        dict set SharedPins $chat $pins
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] chats shared_pins:$chat $pins]]}
     }
 
     method LoadShared {chat} {
@@ -358,22 +474,37 @@ snit::type tacky_chats {
         if {$v ne "" && ![catch {dict size $v}]} { dict set SharedPins $chat $v }
     }
 
+    # The chat's shared pins forgotten with it (Forget, chatsync
+    # forgetChat: otr and mtproto forget) (S10).
+    method ForgetShared {chat} {
+        dict unset SharedPins $chat
+        dict set SharedLoaded $chat 1
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] chats shared_pins:$chat]]}
+    }
+
+    # The stored message a pin names: in a room by its stanza-id alone (an
+    # origin-id is the occupant's to choose, S1), as reactions and replies
+    # find theirs; "" when not stored here.
+    method TargetTs {chat id} {
+        set ts ""
+        catch {set ts [$client message messagestore refTargetTs $chat $id]}
+        return $ts
+    }
+
     # The chat's shared pins, oldest pin first.
     method SharedList {chat} {
         $self LoadShared $chat
         set out {}
         dict for {id p} [dict getdef $SharedPins $chat {}] {
             if {[dict get $p action] ne "pin"} continue
-            set ts ""
-            catch {set ts [$client message messagestore resolveTargetTs $chat $id]}
-            lappend out [dict create id $id by [dict get $p by] own [dict get $p own] \
-                at [expr {[dict get $p at] / 1000000}] \
+            set ts [$self TargetTs $chat $id]
+            lappend out [list [dict get $p at] [dict create id $id by [dict get $p by] \
+                own [dict get $p own] at [expr {[dict get $p at] / 1000000}] \
                 timestamp [expr {$ts eq "" ? 0 : $ts}] \
-                message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $chat $ts]}] \
-                stamp [dict get $p at]]
+                message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $chat $ts]}]]]
         }
-        set out [lsort -integer -index 0 [lmap p $out { list [dict get $p stamp] $p }]]
-        lmap e $out { dict remove [lindex $e 1] stamp }
+        lmap e [lsort -integer -index 0 $out] { lindex $e 1 }
     }
 
     tackymethod show {args} {
