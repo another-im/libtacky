@@ -2712,6 +2712,8 @@ snit::type tacky_message {
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
+                # A shared pin of ours refused: the entry as it was (chats.tcl).
+                if {[$client has chats]} { catch {$client chats SharedPinBounced $id [xsearch $stanza -get @from]} }
                 # A reaction of ours refused: no row to fail, the set reverted.
                 if {[$self RevertReaction $chatJid $id]} return
                 # The server's own words, when it gave any, are kept with it.
@@ -10768,6 +10770,12 @@ snit::type tacky_message {
         }
         set why [dict getdef $msgNode omemo_unreadable ""]
         if {$why ne ""} {
+            # A shared pin's marker beside a 0.3 ciphertext this device
+            # cannot open is no row either (chats.tcl; the marker is
+            # pointer enough, the fallback text not worth a placeholder).
+            if {[llength [xsearch $msgNode pin -ns urn:tacky:pin:0]]} {
+                return [dict create verdict drop timestamp $ts]
+            }
             if {[$messagestore isAbsorbed $chatJid $serverId]} {
                 return [dict create verdict unreadable timestamp $ts seen 1]
             }
@@ -10823,7 +10831,7 @@ snit::type tacky_message {
             set markerId [lindex [lmap c [list $originId $ownId $serverId \
                 [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
                 [xsearch $msgNode -get @id]] { if {$c eq ""} continue; set c }] 0]
-            return [$client chats SharedPinVerdict $chatJid $msgNode $ts $markerId]
+            return [$client chats SharedPinVerdict $chatJid $msgNode $ts $markerId $clock]
         }
         set reaction [$self ParseReaction $chatJid $msgNode]
         if {$reaction ne ""} {

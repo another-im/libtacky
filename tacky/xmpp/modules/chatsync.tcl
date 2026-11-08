@@ -1212,6 +1212,7 @@ snit::type tacky_chatsync {
             $client setting set -key $PINS_KEY -value $Pins
         }
         catch {$client message messagestore setNotifyPolicy $jid 0 1}
+        if {[$client has chats]} { catch {$client chats ForgetShared $jid} }
     }
 
     proc IsChatJid {id} {

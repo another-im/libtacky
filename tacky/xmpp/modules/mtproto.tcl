@@ -988,6 +988,7 @@ snit::type tacky_mtproto {
         }
         $store commit [list [::tacky::core::storage::op_mtproto_chat_delete $accountId $jid]]
         catch {$client chatlist forgetChat $jid}
+        catch {$client chats ForgetShared $jid}
         catch {$client chatlist EmitEntry $jid}
     }
 

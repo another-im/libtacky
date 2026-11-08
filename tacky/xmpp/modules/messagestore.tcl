@@ -2069,6 +2069,12 @@ snit::type tacky_messagestore {
         ResolveTargetTs $db $account $chatJid $targetId
     }
 
+    # The message a reaction, a reply or a shared pin names (RefTargetTs:
+    # in a room by its stanza-id alone).
+    method refTargetTs {chatJid targetId} {
+        RefTargetTs $db $account $chatJid $targetId
+    }
+
     # Whether the store holds any message of $chatJid.
     method hasChat {chatJid} {
         Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
