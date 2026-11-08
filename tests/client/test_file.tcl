@@ -1171,6 +1171,27 @@ test file-autofetch-room-occupant-no-contact {contacts policy admits no room occ
              direct=[$::_client file AutofetchAllowed friend@test.example.com/phone]
     } -result {friend=0 self=1 anonymous=0 stranger=0 gone=0 room=0 direct=1}
 
+# Since 1.2.2 a service of our own server counts as a contact (the user,
+# 2026-11-08): no localpart, no resource, the account's domain or a
+# subdomain (the sticker catalogue's pubsub service, a pack sheet served
+# from there). Another server's service, a user of ours who is no
+# contact, a service JID with a resource and a look-alike domain are not.
+test file-autofetch-own-server-service-is-a-contact {contacts policy admits our own server's services (pubsub.<domain>, the domain itself), not another server's, a stranger of ours, a resource or a look-alike} \
+    {*}$file_env -body {
+        af_policy contacts
+        set out {}
+        foreach from {pubsub.test.example.com test.example.com PubSub.Test.Example.COM
+                      pubsub.elsewhere.example stranger@test.example.com
+                      pubsub.test.example.com/bot nottest.example.com} {
+            lappend out $from=[$::_client file AutofetchAllowed $from]
+        }
+        lappend out [$::_client file AutofetchRefusal \
+            https://upload.test.example.com/s.webp pubsub.test.example.com]
+        af_policy never
+        lappend out never=[$::_client file AutofetchAllowed pubsub.test.example.com]
+        set out
+    } -result {pubsub.test.example.com=1 test.example.com=1 PubSub.Test.Example.COM=1 pubsub.elsewhere.example=0 stranger@test.example.com=0 pubsub.test.example.com/bot=0 nottest.example.com=0 {} never=0}
+
 # Strangers never auto-download, wherever the file is (the user, 2026-10-27;
 # until then our own server's files came from anyone): the sender is judged
 # first, then the host -- our own server's, or any with foreign hosts on.

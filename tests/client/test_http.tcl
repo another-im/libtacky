@@ -446,6 +446,24 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
 
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 
+# The sticker catalogue's service on our own server counts as a contact
+# for stickers too (since 1.2.2, the user, 2026-11-08); another server's
+# service does not.
+test http-download-sticker-own-server-service {a sticker from our own server's pubsub service passes the contacts policy; another server's service's and a stranger of ours' are refused} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        [the_backend] client user@example.com
+        set u https://upload.example.com/s.webp
+        set res {}
+        foreach from {pubsub.example.com pubsub.example.org stranger@example.com} {
+            lappend res [[the_backend] http StickerRefusal user@example.com $u $from]
+        }
+        join $res \n
+    } -result {
+pubsub.example.org is not a contact (attachment_autofetch_stickers is contacts)
+stranger@example.com is not a contact (attachment_autofetch_stickers is contacts)}
+
 test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (contacts by default since 1.2.2, anyone, never; the older everyone and an unknown value are contacts), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com

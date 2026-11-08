@@ -707,8 +707,14 @@ snit::type tacky_file {
     # bookmarked -- counts only when the room told us the nick is ourselves,
     # and a room's private message is the same room/nick. Until 1.2.2 an
     # occupant whose real JID the room showed counted as that contact.
+    # A service of our own server counts as a contact (since 1.2.2; the
+    # user, 2026-11-08): a JID with no localpart and no resource whose
+    # domain is the account's or a subdomain of it (pubsub.example.org, the
+    # sticker catalogue's service, and a pack sheet served from there);
+    # another server's service is not, nor a user of ours who is no contact.
     method SenderIsContact {from} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
+        if {[$self OwnService $from]} { return 1 }
         set subscribed {to from both}
         set bare [jid norm [jid bare $from]]
         set self [jid norm [jid bare [$client cget -jid]]]
@@ -727,6 +733,17 @@ snit::type tacky_file {
             return [expr {[jid norm [jid bare [dict get $occ jid]]] eq $self}]
         }
         return [expr {[$client roster subscription -jid $bare] in $subscribed}]
+    }
+
+    # A service of our own server (SenderIsContact): no localpart, no
+    # resource, the domain the account's or a subdomain of it.
+    method OwnService {from} {
+        if {[catch {
+            list [jid username $from] [jid resource $from] [jid domain $from]
+        } parts]} { return 0 }
+        lassign $parts user resource domain
+        if {$user ne "" || $resource ne ""} { return 0 }
+        return [host_within $domain [jid domain [$client cget -jid]]]
     }
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
