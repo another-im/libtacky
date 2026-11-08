@@ -1107,19 +1107,40 @@ test file-autofetch-contacts {contacts policy admits only a subscribed contact} 
              nofrom=[$::_client file AutofetchAllowed ""]
     } -result {friend=1 pending=0 stranger=0 nofrom=0}
 
-# MUC images need "everyone" picked deliberately; there is no room exemption.
+# MUC images need "anyone" picked deliberately; there is no room exemption.
 test file-autofetch-muc-not-a-contact {contacts policy does not autofetch a room} \
     {*}$file_env -body {
         af_policy contacts
         set room room@conference.test.example.com
         set underContacts [$::_client file AutofetchAllowed $room/nick]
-        af_policy everyone
+        af_policy anyone
         list contacts=$underContacts \
-             everyone=[$::_client file AutofetchAllowed $room/nick]
-    } -result {contacts=0 everyone=1}
+             anyone=[$::_client file AutofetchAllowed $room/nick]
+    } -result {contacts=0 anyone=1}
 
-# A room's sender is room/nick, never a roster item; it counts as the real
-# JID the room gave for that nick, and an anonymous occupant as a stranger.
+# Since 1.2.2 the policy takes contacts (unset), never and anyone; the
+# older `everyone` is contacts, not anyone (the user, 2026-11-08), and so
+# is any value it does not know.
+test file-autofetch-policy-values {anyone admits a stranger; everyone, an unknown value and unset read as contacts; never admits nobody} \
+    {*}$file_env -body {
+        af_contact friend@test.example.com both
+        set out {}
+        foreach v {anyone everyone EVERYONE always "" contacts never} {
+            af_policy $v
+            lappend out [list $v [$::_client file AutofetchPolicy] \
+                stranger=[$::_client file AutofetchAllowed stranger@elsewhere.example] \
+                friend=[$::_client file AutofetchAllowed friend@test.example.com] \
+                [$::_client file AutofetchRefusal \
+                    https://upload.test.example.com/x.png stranger@elsewhere.example]]
+        }
+        set out
+    } -result {{anyone anyone stranger=1 friend=1 {}} {everyone contacts stranger=0 friend=1 autofetch-blocked} {EVERYONE contacts stranger=0 friend=1 autofetch-blocked} {always contacts stranger=0 friend=1 autofetch-blocked} {{} contacts stranger=0 friend=1 autofetch-blocked} {contacts contacts stranger=0 friend=1 autofetch-blocked} {never never stranger=0 friend=0 autofetch-blocked}}
+
+# A room's sender is room/nick, never a roster item; and since 1.2.2 a
+# room's occupant is no contact whoever the room says is behind the nick
+# (the user, 2026-11-08: a room's pictures and stickers are not fetched by
+# themselves), ourselves excepted. A room's private message comes from the
+# same room/nick.
 proc af_occupant {room nick {real ""} {self 0}} {
     set item [list -role participant -affiliation member]
     if {$real ne ""} { lappend item -jid $real }
@@ -1131,7 +1152,7 @@ proc af_occupant {room nick {real ""} {self 0}} {
     }]
 }
 
-test file-autofetch-room-contact-by-real-jid {contacts policy admits a roster contact in a room by the real JID the room gave} \
+test file-autofetch-room-occupant-no-contact {contacts policy admits no room occupant, a roster contact by the real JID the room gave neither; our own nick is ourselves} \
     {*}$file_env -body {
         af_policy contacts
         af_contact friend@test.example.com both
@@ -1142,11 +1163,13 @@ test file-autofetch-room-contact-by-real-jid {contacts policy admits a roster co
         af_occupant $room masked
         af_occupant $room stranger stranger@elsewhere.example/x
         list friend=[$::_client file AutofetchAllowed $room/fr] \
+             self=[$::_client file AutofetchAllowed $room/me] \
              anonymous=[$::_client file AutofetchAllowed $room/masked] \
              stranger=[$::_client file AutofetchAllowed $room/stranger] \
              gone=[$::_client file AutofetchAllowed $room/nobody] \
-             room=[$::_client file AutofetchAllowed $room]
-    } -result {friend=1 anonymous=0 stranger=0 gone=0 room=0}
+             room=[$::_client file AutofetchAllowed $room] \
+             direct=[$::_client file AutofetchAllowed friend@test.example.com/phone]
+    } -result {friend=0 self=1 anonymous=0 stranger=0 gone=0 room=0 direct=1}
 
 # Strangers never auto-download, wherever the file is (the user, 2026-10-27;
 # until then our own server's files came from anyone): the sender is judged
@@ -1403,7 +1426,7 @@ test file-host-within {a host is within a domain on a label boundary only} -body
 
 test file-autofetch-foreign-blocked {an automatic fetch from a host outside the account's domain ends idle} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
-        af_policy everyone
+        af_policy anyone
         set url https://cdn.elsewhere.example/tracker.png
         $::_client file download -url $url -auto 1 -from friend@test.example.com
         set full [$::_client file AttachPath $url]
@@ -2283,7 +2306,7 @@ test file-cancel-unknown-transfer {cancelling something that isn't running does 
 # the http callback too.
 test file-autofetch-max-live-request {an over-cap fetch on the wire ends idle, not failed} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
-        af_policy everyone
+        af_policy anyone
         tacky setting set -key attachment_autofetch_max -value 4096
         lassign [cx_start slow 100000000] srv port
         set url http://127.0.0.1:$port/big.png
@@ -3360,7 +3383,7 @@ set rd_env [tacky_env -mock conn -account user@127.0.0.1 -capture-emit 1]
 test file-autofetch-foreign-redirect-is-never-dialed \
     {an automatic fetch redirected outside the account's domain ends idle and the foreign host gets no connection} \
     {*}$rd_env -body {
-        af_policy everyone
+        af_policy anyone
         lassign [rd_server "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"] s2 p2
         set ::_rd_to http://localhost:$p2/far.png
         lassign [rd_server "HTTP/1.1 302 Found\r\nLocation: \$::_rd_to\r\nContent-Length: 0\r\n\r\n"] s1 p1
