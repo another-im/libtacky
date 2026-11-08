@@ -103,6 +103,14 @@ test draft-publishes-once-per-change {a draft is published, the same text again 
         list [draft_iqs] [draft_texts] $::draft_events
     } -result {{{publish alice@example.com hello} {publish alice@example.com {hello there}}} {alice@example.com {hello there}} {{alice@example.com hello 1} {alice@example.com {hello there} 1}}}
 
+test draft-a-character-xml-cannot-carry-is-left-out-of-the-published-copy \
+    {a draft holding U+0001 is kept here as typed and published without it, as a sent body is (interop issue 1, C3.1: the write refused it and the draft never left)} \
+    {*}$drafts_env -body {
+        $::_client conn clear
+        tacky chats draft -acc $acc -jid alice@example.com -text "hi\x01\x02 there"
+        list [draft_iqs] [string equal [dict get [draft_texts] alice@example.com] "hi\x01\x02 there"]
+    } -result {{{publish alice@example.com {hi there}}} 1}
+
 test draft-item-shape {the item is keyed by the chat JID, private, with an RFC 3339 stamp} \
     {*}$drafts_env -body {
         $::_client conn clear

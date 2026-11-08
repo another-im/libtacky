@@ -980,11 +980,20 @@ snit::type tacky_chatsync {
     # Sealed to our own devices, or not published at all: never in clear.
     # The plaintext is the draft as the first clients wrote it in clear,
     # <draft xmlns='urn:tacky:drafts:0' ts usec><body/></draft>.
+    #
+    # The text goes as a body sent does (message.tcl XmlText): the
+    # characters XML 1.0 cannot carry (a pasted U+0001) are left out of the
+    # published copy, the draft kept here as typed; the write refused for
+    # anything else is logged, not raised (interop issue 1, C3.1: the draft
+    # never reached the other devices and the error escaped as a bgerror).
     method PublishDraft {jid ts text} {
-        set xml [::tacky::core::xml::write [j draft -ns $NS_DRAFT \
-            -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
-                j body -body $text
-            }]]
+        if {[catch {::tacky::core::xml::write [j draft -ns $NS_DRAFT \
+                -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
+                    j body -body [XmlText $text]
+                }]} xml]} {
+            jlog warn "chatsync: the draft of $jid not published: $xml"
+            return
+        }
         set sealed [$client pte_seal sealFor drafts $NS_DRAFT $jid $ts $xml]
         if {$sealed eq ""} return
         $client pubsub publishPrivate $NS_DRAFT [j item -id $jid { j #as-is $sealed }] \
