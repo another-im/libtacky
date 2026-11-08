@@ -108,6 +108,13 @@ namespace eval ::test::sharedpins_int {
     proc pins {acc chat} {
         lmap p [tacky chats shared_pins -acc $acc -jid $chat] { list [dict get $p by] [dict get $p own] }
     }
+    # Whether $acc knows an active OMEMO device of $peer.
+    proc hasDevice {acc peer} {
+        foreach d [[c $acc] omemo trust_list -jid $peer] {
+            if {[dict getdef $d active 0]} { return 1 }
+        }
+        return 0
+    }
     proc rows {acc chat} {
         llength [dict get [[c $acc] message messagestore get latest $chat] messages]
     }
@@ -152,6 +159,11 @@ namespace eval ::test::sharedpins_int {
             variable TIMEOUT
             [c $A] omemo set_enabled -jid $B -value 1
             [c $B] omemo set_enabled -jid $A -value 1
+            # Each knows a device of the other first: the fresh accounts'
+            # device lists may not be published when the setup ends
+            # (MongooseIM), and a send to a peer whose list is still empty
+            # fails at once ("no devices on ... device lists").
+            waitUntil {[hasDevice $B $A] && [hasDevice $A $B]} [expr {3 * $TIMEOUT}]
             set body "sealed pin me [clock microseconds]"
             tacky message send -acc $B -chat $A -body $body
             waitUntil {[row $A $B $body] ne ""} [expr {3 * $TIMEOUT}]
@@ -219,8 +231,12 @@ namespace eval ::test::sharedpins_int {
             lappend got [llength [pins $A $chat]] [llength [pins $B $chat]] [expr {[rows $B $chat] == $n + 1}]
         } -result {{{owner 1}} {{owner 0}} {{owner 0}} 1 1 1 1 1}
 
+    # From history a pin counts only by the occupant id the room vouches
+    # for (XEP-0421): a room that stamps none (MongooseIM 6.10.0) has live
+    # pins only, so there the rejoined occupant gets no pin from history and
+    # then the owner's next pin live.
     test sharedpins-int-room-history-from-the-owner \
-        {an occupant out of the room when the owner pinned reads the pin from the room's history on rejoining} \
+        {an occupant out of the room when the owner pinned reads the pin from the room's history on rejoining where the room vouches for occupant ids, and only the next live pin where it does not} \
         {*}$common -body {
             variable A
             variable B
@@ -233,12 +249,27 @@ namespace eval ::test::sharedpins_int {
             waitUntil {[row $C $chat $body] ne ""}
             [c $C] muc leave -jid $ROOM
             waitUntil {![[c $C] muc is_joined -jid $ROOM]}
-            tacky chats pin_shared -acc $A -jid $chat -id [dict get [row $A $chat $body] id]
+            set id [dict get [row $A $chat $body] id]
+            tacky chats pin_shared -acc $A -jid $chat -id $id
             waitUntil {[llength [pins $B $chat]] == 1}
             join $C sea
+            if {[[c $C] muc TrustsOccupantId $ROOM]} {
+                waitUntil {[llength [pins $C $chat]] == 1} 15000
+                return [list pinned [pins $C $chat]]
+            }
+            # The join's replay and the room's archive are in by the time a
+            # message sent after the rejoin lands.
+            set after "after [clock microseconds]"
+            tacky message send -acc $B -chat $chat -body $after
+            waitUntil {[row $C $chat $after] ne ""}
+            settle 2000
+            set none [pins $C $chat]
+            tacky chats unpin_shared -acc $A -jid $chat -id $id
+            tacky chats pin_shared -acc $A -jid $chat -id $id
             waitUntil {[llength [pins $C $chat]] == 1} 15000
-            pins $C $chat
-        } -result {{owner 0}}
+            if {$none ne ""} { return [list "history counted in a room without occupant ids" $none] }
+            list pinned [pins $C $chat]
+        } -result {pinned {{owner 0}}}
 }
 
 cleanupTests
