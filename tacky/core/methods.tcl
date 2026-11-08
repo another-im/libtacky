@@ -57,7 +57,7 @@ namespace eval ::tacky::core::wire {
             answer cancel
         }
         chatlist {
-            close get pin reopen unpin
+            close get move pin reopen unpin
         }
         chats {
             draft drafts hide latest looking mute pin_message pinned_messages
@@ -354,6 +354,7 @@ namespace eval ::tacky::core::wire {
         captcha/cancel {acc id}
         chatlist/close {acc jid}
         chatlist/get {acc}
+        chatlist/move {acc jid place}
         chatlist/pin {acc jid}
         chatlist/reopen {acc jid}
         chatlist/unpin {acc jid}
@@ -822,6 +823,7 @@ namespace eval ::tacky::core::wire {
         calls/set_video {on bool}
         calls/start {video bool}
         captcha/answer {values dict}
+        chatlist/move {place int}
         chats/mute {mentions bool}
         chats/pin_message {timestamp int}
         chats/unpin_message {timestamp int}
@@ -1051,6 +1053,7 @@ namespace eval ::tacky::core::wire {
         captcha/cancel {acc jid}
         chatlist/close {acc jid jid jid}
         chatlist/get {acc jid}
+        chatlist/move {acc jid jid jid}
         chatlist/pin {acc jid jid jid}
         chatlist/reopen {acc jid jid jid}
         chatlist/unpin {acc jid jid jid}

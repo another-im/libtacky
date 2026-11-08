@@ -22,7 +22,7 @@
 # last_activity is the newest of those, so it is listed all the same.
 #
 # `pinned` is the chat's 1-based place among the chats the user pinned to the
-# top of the list, 0 for the rest; `pin` and `unpin` move it. The order lives
+# top of the list, 0 for the rest; `pin`, `unpin` and `move` change it. The order lives
 # in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs)
 # with its stamp (chatlist_pinned_ts, microseconds; 0 for pins made before
 # the sync), and goes to the account's other devices through a private PEP
@@ -316,14 +316,44 @@ snit::type tacky_chatlist {
         return [$self Pins]
     }
 
+    # move -jid J -place N: the pinned chat J to place N of the pin list
+    # (1-based, the numbering `pinned` reports, a chat pinned elsewhere that
+    # has no row here counted), the others shifting; a place before the
+    # first is the first, one past the foot the foot. Stamped, re-emitted
+    # and published as a pin is; a move to the place it has is neither. A
+    # secret chat's pin stays on this device wherever it moves (PinsItem).
+    tackymethod move {args} {
+        set chatJid [$self PinArg $args move]
+        if {![dict exists $args -place]
+                || ![string is entier -strict [dict get $args -place]]} {
+            error "chatlist move needs -place, an integer"
+        }
+        if {[$self EntryFor $chatJid] eq ""} {
+            error "no such chat: $chatJid"
+        }
+        set pins [$self Pins]
+        set at [lsearch -exact $pins $chatJid]
+        if {$at < 0} {
+            error "not pinned: $chatJid"
+        }
+        set to [expr {[dict get $args -place] - 1}]
+        if {$to < 0} { set to 0 }
+        if {$to > [llength $pins] - 1} { set to [expr {[llength $pins] - 1}] }
+        if {$to != $at} {
+            set pins [linsert [lreplace $pins $at $at] $to $chatJid]
+            $self PinsChangedHere $pins
+        }
+        return $pins
+    }
+
     method PinsChangedHere {pins} {
         $self SetPins $pins [$self FreshPinsTs] EmitEntry
         catch {$client pte_seal publish chatpins}
     }
 
-    method PinArg {opts} {
+    method PinArg {opts {verb pin/unpin}} {
         if {![dict exists $opts -jid] || [dict get $opts -jid] eq ""} {
-            error "chatlist pin/unpin needs -jid"
+            error "chatlist $verb needs -jid"
         }
         return [dict get $opts -jid]
     }

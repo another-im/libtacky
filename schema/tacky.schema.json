@@ -338,7 +338,7 @@
         "otr_tagged": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact whose message once carried OTR's whitespace tag offering version 3 (any OTR client may add one to a plaintext message): it speaks OTR though no caps say so. Remembered in the account's store from the first such message (while otr_enabled is on, from a contact, never a room's), and kept."},
         "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0-beta1."},
         "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0-beta1."},
-        "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
+        "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin` / `move`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
         "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0-beta1."},
@@ -4104,6 +4104,17 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<ChatEntry>"
+        },
+        "move": {
+          "kind": "request",
+          "doc": "Move a pinned chat to another place in the pinned run, the chats between shifting by one: a place before the first is the first, one past the foot the foot. Places count as ChatEntry.pinned does, a chat pinned on another device that has no row here among them. Every row whose place changed is re-emitted, and the new order is synced as `pin`'s is; a secret chat's pin stays on this device wherever it moves. A move to the place the chat has changes nothing. Fails on a chat the list has no row for and on one that is not pinned (\"not pinned: J\"). Answers the pin list.",
+          "since": "1.2.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "place": {"type": "int", "required": true, "doc": "The 1-based place the chat goes to."}
+          },
+          "reply": "string"
         },
         "pin": {
           "kind": "request",

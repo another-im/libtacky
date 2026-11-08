@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:chatpins:0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.0.0-beta1 |
-| **Code** | `tacky/xmpp/modules/chatlist.tcl`, `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Code** | `tacky/xmpp/modules/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `urn:tacky:chatpins:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
@@ -104,11 +104,11 @@ Writer:
 
 - The order and its stamp live in the account's settings `chatlist_pinned`
   (a list of chat JIDs) and `chatlist_pinned_ts` (microseconds).
-- `pin`/`unpin` stamp the list past both the clock and the stamp it had
-  (`chatlist.tcl:FreshPinsTs`), so a change here is newer than a list from
-  a device whose clock runs ahead, then publish
-  (`chatlist.tcl:PinsChangedHere`). A pin or unpin that changes nothing
-  publishes nothing.
+- `pin`/`unpin`/`move` stamp the list past both the clock and the stamp it
+  had (`chatlist.tcl:FreshPinsTs`), so a change here is newer than a list
+  from a device whose clock runs ahead, then publish
+  (`chatlist.tcl:PinsChangedHere`). A pin, unpin or move that changes
+  nothing publishes nothing.
 - A list with stamp 0 is never published (`pte_seal.tcl:tacky_pte_list
   publish`).
 - After the read on `<Ready>`, the list here goes up when its stamp is newer
@@ -141,6 +141,10 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   names that has no row on this device yet keeps its place, and the places
   count it, so a row's `pinned` may skip a number until that chat appears.
 - Pinning needs a row for the chat (`chatlist.tcl:pin`); unpinning does not.
+- `move` (since 1.2.3) takes a pinned chat with a row to a 1-based place in
+  the list, the others shifting; a place before the first is the first, one
+  past the foot the foot (`chatlist.tcl:move`). A secret chat's pin moves
+  among the others here and still stays out of the published list.
 - Closed chats are this device's alone (`chatlist_closed`); closing a chat
   does not touch the pin list.
 
