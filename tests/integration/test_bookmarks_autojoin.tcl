@@ -286,4 +286,97 @@ namespace eval ::test::bookmarks_autojoin_int {
             list [[c $ME] muc is_joined -jid $room] [ownerSees $room leaver] \
                 [tacky bookmarks autojoin -acc $ME -jid $room] [serverHas $room]
         } -result {0 0 0 1}
+
+    # bmauto's own persistent room (it owns it), joined and bookmarked with
+    # autojoin.
+    proc ownRoom {tag} {
+        variable HOST
+        variable ME
+        variable TIMEOUT
+        variable Made
+        set jid "bm$tag-[clock microseconds]@conference.$HOST"
+        lappend Made $jid
+        set seen [expect_events [list [list muc <Joined> -acc $ME -jid $jid]]]
+        [c $ME] muc join -jid $jid -nick boss
+        wait_expected $seen $TIMEOUT
+        lassign [call [c $ME] muc get_config -jid $jid] ok form
+        if {$ok ne "ok"} { error "no configuration form for $jid: $form" }
+        lassign [call [c $ME] muc set_config -jid $jid -form [::tacky::forms::apply $form \
+            {muc#roomconfig_persistentroom 1}]] ok err
+        if {$ok ne "ok"} { error "$jid was not configured: $err" }
+        [c $ME] bookmarks item -jid $jid -autojoin 1 -nick boss
+        waitUntil {[serverHas $jid]}
+        return $jid
+    }
+
+    # The autojoin of bmauto's bookmark of $room as its PEP holds it.
+    proc serverAutojoin {room} {
+        variable ME
+        variable TIMEOUT
+        set var [namespace current]::_item[incr [namespace current]::Seq]
+        set $var ""
+        [c $ME] iq request -type get \
+            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:bookmarks:1 { j item -id $room }
+            }] -command [list apply {{var s} { set $var $s }} $var]
+        wait_var $var $TIMEOUT
+        xsearch [set $var] pubsub items item conference -get @autojoin
+    }
+
+    # What $room's disco#info answers bmowner: "result", "absent" for a
+    # room that is not there (ejabberd's item-not-found, Prosody's gone for
+    # a destroyed room it keeps a tombstone of), else the error's condition.
+    proc roomInfo {room} {
+        variable OWNER
+        variable TIMEOUT
+        set var [namespace current]::_info[incr [namespace current]::Seq]
+        set $var ""
+        [c $OWNER] iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [list apply {{var s} { set $var $s }} $var]
+        wait_var $var $TIMEOUT
+        set s [set $var]
+        if {[xsearch $s -get @type] eq "result"} { return result }
+        set condition [dict get [stanza_error $s] condition]
+        expr {$condition in {item-not-found gone} ? "absent" : $condition}
+    }
+
+    test bookmarks-autojoin-int-a-room-destroyed-by-us-is-not-made-again \
+        {interop issue 1, comment 1015: the owner destroys its autojoin room; the bookmark's autojoin is cleared (on the server too), and the next session neither joins nor creates the room} \
+        {*}$common \
+        -body {
+            variable ME
+            variable TIMEOUT
+            set room [ownRoom destroyed]
+            set seen [expect_events [list [list muc <Destroyed> -acc $ME -jid $room]]]
+            lassign [call [c $ME] muc destroy_room -jid $room] ok
+            wait_expected $seen $TIMEOUT
+            waitUntil {[serverAutojoin $room] eq "false"}
+            set before [roomInfo $room]
+            reconnect
+            settle 1000
+            list $ok [[c $ME] muc is_joined -jid $room] \
+                [tacky bookmarks autojoin -acc $ME -jid $room] [serverHas $room] \
+                $before [roomInfo $room]
+        } -result {ok 0 0 1 absent absent}
+
+    test bookmarks-autojoin-int-a-room-gone-while-away-is-not-made-again \
+        {an autojoin room destroyed while we were away (its bookmark still autojoin): the sign-in asks the room, hears it is not there, tells <Gone> and does not create it; the bookmark is kept} \
+        {*}$common \
+        -body {
+            variable ME
+            variable OWNER
+            variable TIMEOUT
+            set room [fresh away]
+            bookmarkJoined $room -nick roamer
+            tacky account disable -acc $ME
+            lassign [call [c $OWNER] muc destroy_room -jid $room] ok
+            set seen [expect_events [list [list muc <Gone> -acc $ME -jid $room] \
+                [list message <CatchupDone> -acc $ME -jid ""]]]
+            tacky account enable -acc $ME
+            wait_expected $seen $TIMEOUT
+            settle 1000
+            list $ok [[c $ME] muc is_joined -jid $room] \
+                [tacky bookmarks autojoin -acc $ME -jid $room] [roomInfo $room]
+        } -result {ok 0 1 absent}
 }

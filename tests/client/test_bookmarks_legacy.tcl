@@ -227,6 +227,7 @@ test bookmarks-legacy-autojoin-joins-the-rooms \
     -body {
         bl_connect 0 {}
         bl_fetched $bl_store
+        muc_room_there lobby@muc.example.com
         # The rooms' joins: directed presence (the session's own initial
         # presence, written at the fresh ready, has no `to`).
         set joins [lmap p [c.conn get_written] {

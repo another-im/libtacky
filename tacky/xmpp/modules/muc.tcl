@@ -59,6 +59,7 @@
 # tacky listen muc <ConfigChanged> $cmd      ;# -jid $room -codes $statusCodes
 # tacky listen muc <RoomCreated> $cmd        ;# -jid $room
 # tacky listen muc <Destroyed> $cmd          ;# -jid $room -altRoom $jidOrEmpty -reason $text
+# tacky listen muc <Gone> $cmd               ;# -jid $room -error item-not-found|gone: an autojoin not made (JoinIfExists)
 # tacky listen muc <VoiceRequest> $cmd       ;# -jid $room -from $jid -nick $nick -form $formDict
 # tacky listen muc <AffiliationChanged> $cmd ;# -jid $room -target $bareJid -affiliation $new
 # tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
@@ -234,6 +235,13 @@ snit::type tacky_muc {
     variable AcceptedInvites -array {}
     # Set while JoinHidden runs join.
     variable JoiningHidden 0
+    # Set while JoinIfExists runs join: the presence waits for the room's
+    # disco#info, and a room that says it does not exist is not joined.
+    variable JoiningExisting 0
+    # room -> 1 once its <Destroyed> was told, until our own destroy_room's
+    # answer (which tells it for a room that sent no <destroy/> presence)
+    # or a new join of the room.
+    variable DestroyTold -array {}
     # XEP-0045 §7.12: room -> our reserved nick there ("" for none), as the
     # room answered disco#info node x-roomuser-item this session, and the
     # rooms asked (ReservedAsked) so a session asks each room once.
@@ -720,6 +728,15 @@ snit::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial} return
         dict set Rooms($roomJid) infoPending 0
+        if {[dict getdef $Rooms($roomJid) await 0]} {
+            dict set Rooms($roomJid) await 0
+            if {[xsearch $stanza -get @type] eq "error"
+                    && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
+                $self JoinGone $roomJid $stanza
+                return
+            }
+            $self SendJoinPresence $roomJid
+        }
         set info [$self ParseRoomInfo $roomJid $stanza]
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
@@ -1392,6 +1409,7 @@ snit::type tacky_muc {
         }
 
         # Initialize room tracking state
+        unset -nocomplain DestroyTold($opts(-jid))
         $self CancelJoinTimer $opts(-jid)
         if {$JoiningHidden} {
             set Hidden($opts(-jid)) 1
@@ -1430,8 +1448,45 @@ snit::type tacky_muc {
         $self FetchRoomInfo $opts(-jid)
 
         dict set Rooms($opts(-jid)) enter [list $opts(-password) $historyAttrs]
-        $self SendJoinPresence $opts(-jid)
+        if {$JoiningExisting && [dict get $Rooms($opts(-jid)) infoPending]} {
+            # JoinIfExists: the presence goes out on the disco#info's
+            # answer (OnRoomInfo), unless the room is not there.
+            dict set Rooms($opts(-jid)) await 1
+        } else {
+            $self SendJoinPresence $opts(-jid)
+        }
         $self emit muc <Joining> -jid $opts(-jid)
+    }
+
+    # A join made by the library itself, not asked by the user: bookmarks'
+    # autojoin at sign-in, its rejoin after a fresh stream or a removal, an
+    # autojoin another device turned on. Its presence waits for the room's
+    # disco#info (the one every join asks), and a room that answers
+    # item-not-found or gone is not joined: a join presence to a room that
+    # does not exist creates it, so a destroyed room with a bookmark left
+    # behind would come back, empty and with the server's defaults, on every
+    # sign-in (interop issue 1, comment 1015). The join is answered as
+    # failed, <Gone> and <Error> say why, and the bookmark is left as it is.
+    # Any other answer (the room there, a timeout, a server that does not
+    # answer disco#info) joins as before. `join` itself, the user's, still
+    # creates a room that is not there: that is how rooms are made.
+    method JoinIfExists {args} {
+        set JoiningExisting 1
+        try {
+            $self join {*}$args
+        } finally {
+            set JoiningExisting 0
+        }
+    }
+
+    # JoinIfExists' room answered that it does not exist: no presence.
+    method JoinGone {roomJid stanza} {
+        set condition [dict get [stanza_error $stanza] condition]
+        jlog inform "$roomJid: not joined, the room does not exist (disco#info $condition)"
+        $self FailJoin $roomJid "The room does not exist"
+        $self CleanupRoom $roomJid
+        $self emit muc <Gone> -jid $roomJid -error $condition
+        $self emit muc <Error> -jid $roomJid -error $condition -stanza $stanza
     }
 
     # The join's presence, under the room's nick as Rooms has it, with the
@@ -2367,7 +2422,8 @@ snit::type tacky_muc {
         # an action token as the action having gone through, and only an
         # error reply raises actionFailed.
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnDestroyResult [jid norm $opts(-jid)] $opts(-altRoom) \
+                $opts(-reason) $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j destroy {*}$destroyAttrs {
                     if {$opts(-reason) ne ""} {
@@ -2378,6 +2434,33 @@ snit::type tacky_muc {
                     }
                 }
             }]
+    }
+
+    # The room took our destroy. We are out of it: a room we are in sent
+    # its <destroy/> presence before this answer (XEP-0045 10.9), and one
+    # that did not, or a room we were not in, is told <Destroyed> here, so
+    # every destroy is told once and the room is left either way (and
+    # bookmarks clears the room's autojoin on it, so a sign-in does not
+    # create the room again).
+    method OnDestroyResult {roomJid altRoom reason command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            if {[info exists Rooms($roomJid)] || ![info exists DestroyTold($roomJid)]} {
+                $self RoomDestroyed $roomJid $altRoom $reason
+            }
+            unset -nocomplain DestroyTold($roomJid)
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
+
+    # The room is gone (its <destroy/>, or our destroy_room's answer): a
+    # join it cuts short is a failed join, and we are out of it.
+    method RoomDestroyed {roomJid altRoom reason} {
+        $self FailJoin $roomJid "The room was destroyed"
+        $self CleanupRoom $roomJid
+        set DestroyTold($roomJid) 1
+        $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $reason
+        $self ForgetHidden $roomJid
+        $self RoomGone $roomJid destroyed
     }
 
     # =====================================================================
@@ -3117,12 +3200,7 @@ snit::type tacky_muc {
             set altRoom [xsearch $destroyNode -get @jid]
             set destroyReason [xsearch $destroyNode reason -get body]
 
-            # A join the room's end cuts short is a failed join.
-            $self FailJoin $roomJid "The room was destroyed"
-            $self CleanupRoom $roomJid
-            $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $destroyReason
-            $self ForgetHidden $roomJid
-            $self RoomGone $roomJid destroyed
+            $self RoomDestroyed $roomJid $altRoom $destroyReason
             return
         }
 
@@ -4003,6 +4081,7 @@ snit::type tacky_muc {
         if {$destroy ne ""} {
             set altRoom [xsearch $destroy -get @jid]
             set destroyReason [xsearch $destroy reason -get body]
+            set DestroyTold($room) 1
             $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
             $self RoomGone $room destroyed
             return

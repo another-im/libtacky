@@ -126,6 +126,7 @@ snit::type tacky_bookmarks {
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Error> [mymethod OnMucError]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
     }
@@ -486,7 +487,7 @@ snit::type tacky_bookmarks {
         } else {
             $client emit bookmarks <Changed> -action add -jid $bm(jid)
         }
-        $self AutojoinOne $bm(jid)
+        $self AutojoinOne $bm(jid) 0
         $self Publish bm [dict getdef $args -command ""] [tacky_onerror $client bookmarks item \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
@@ -603,14 +604,20 @@ snit::type tacky_bookmarks {
 
     # Join with a bookmark row's nick/password; an empty nick falls back to
     # the account default, an empty password means the room is unlocked.
-    method Join {jid nick password} {
+    # A join of the library's own (autojoin: GATE 1) goes through
+    # muc JoinIfExists, which does not join -- and so does not create -- a
+    # room whose disco#info says it does not exist (a destroyed room whose
+    # bookmark is left); one the host asked for (force_join, `item` turning
+    # autojoin on) joins as `muc join` does.
+    method Join {jid nick password {gate 0}} {
         if {$nick eq ""} {
             set nick [$self default_nick]
         }
+        set how [expr {$gate ? "JoinIfExists" : "join"}]
         if {$password ne ""} {
-            $client muc join -jid $jid -nick $nick -password $password
+            $client muc $how -jid $jid -nick $nick -password $password
         } else {
-            $client muc join -jid $jid -nick $nick
+            $client muc $how -jid $jid -nick $nick
         }
     }
 
@@ -1436,16 +1443,34 @@ snit::type tacky_bookmarks {
         foreach row [$self Rows] {
             if {![dict get $row autojoin]} continue
             if {[$self InOrJoining [dict get $row jid]]} continue
-            $self Join [dict get $row jid] [dict get $row nick] [dict get $row password]
+            $self Join [dict get $row jid] [dict get $row nick] [dict get $row password] 1
         }
     }
 
-    method AutojoinOne {jid} {
+    # GATE 0 for the host's own `item` turning autojoin on: a room it is
+    # making has no disco#info yet, and the join creates it.
+    method AutojoinOne {jid {gate 1}} {
         set row [$self Row $jid]
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
         if {[$self InOrJoining $jid]} return
-        $self Join $jid [dict get $row nick] [dict get $row password]
+        $self Join $jid [dict get $row nick] [dict get $row password] $gate
+    }
+
+    # A room destroyed (muc <Destroyed>: its <destroy/>, ours or another
+    # owner's, or our destroy_room's answer) is not joined again: its
+    # bookmark's autojoin is cleared, so no sign-in's autojoin turns the
+    # destroy into a recreate. The bookmark itself is kept for the host to
+    # remove or keep (since 1.2.2).
+    method OnMucDestroyed {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        set row [$self Row $jid]
+        if {$row eq "" || ![dict get $row autojoin]} return
+        jlog inform "$jid: destroyed; its bookmark's autojoin cleared"
+        if {[catch {$self item -jid $jid -autojoin 0 -onerror [list jlog warn]} err]} {
+            jlog warn "bookmarks: autojoin of destroyed $jid not cleared: $err"
+        }
     }
 
 

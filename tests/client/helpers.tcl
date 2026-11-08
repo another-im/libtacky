@@ -402,3 +402,24 @@ proc method_errors {script} {
     }
     return $::_method_errors
 }
+
+# A join the library makes by itself (bookmarks' autojoin: muc JoinIfExists)
+# sends its presence once the room's disco#info has answered: answer the
+# last such query written to $room as a plain conference room would.
+proc muc_room_there {room} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st query -get @node] eq ""} {
+            set q $st
+        }
+    }
+    if {$q eq ""} { error "muc_room_there: no disco#info asked of $room" }
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            j feature -var http://jabber.org/protocol/muc
+        }
+    }]
+}

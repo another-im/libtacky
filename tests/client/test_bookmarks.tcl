@@ -192,7 +192,11 @@ test bookmarks-wire-result {items result populates the store and triggers autojo
     {*}$bookmarks_common \
     -body {
         bm_items_result room@muc.example.com
-        set p [lindex [c.conn get_written] end]
+        muc_room_there room@muc.example.com
+        set p [lindex [lmap st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            set st
+        }] end]
         list [bm_state room@muc.example.com] \
             [xsearch $p -get @to] \
             [expr {[xsearch $p x -ns http://jabber.org/protocol/muc] ne ""}]

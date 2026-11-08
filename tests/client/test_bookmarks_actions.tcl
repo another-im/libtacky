@@ -279,6 +279,7 @@ test bookmarks-event-turning-autojoin-on-joins-the-room \
         bma_insert room@muc.example.com nick me autojoin 0
         c.conn clear
         bma_event [bma_item room@muc.example.com true]
+        muc_room_there room@muc.example.com
         set pres [lindex [bma_written presence] end]
         list [xsearch $pres -get @to] [expr {[xsearch $pres x -ns http://jabber.org/protocol/muc] ne ""}]
     } -result {room@muc.example.com/me 1}
@@ -657,6 +658,7 @@ test bookmarks-autojoin-skips-a-room-still-joining \
         c.conn clear
         c bookmarks AutojoinOne room@muc.example.com
         c bookmarks AutojoinAll
+        muc_room_there room@muc.example.com
         bma_join_presences room@muc.example.com me
     } -result 1
 
