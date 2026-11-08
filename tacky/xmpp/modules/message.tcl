@@ -672,7 +672,11 @@ snit::type tacky_message {
         catch {dict unset JoinHistory [jid norm [jid bare $opts(-jid)]]}
         set chatJid $opts(-jid)?join
         dict unset RoomWalkQueue $chatJid
-        dict unset RoomWalkStart $chatJid
+        if {[dict exists $RoomWalkStart $chatJid]} {
+            # Its peek out held the line (PumpRoomWalks): no longer.
+            dict unset RoomWalkStart $chatJid
+            $self PumpRoomWalks
+        }
         if {!$opts(-involuntary)} {
             # Left for good as far as this client knows: the walk's
             # frontier goes with the line; a kick keeps it for the rejoin.
@@ -1953,6 +1957,7 @@ snit::type tacky_message {
             if {[NoArchiveError $mamResult]} {
                 $self RoomFrontier $roomChatJid clear
                 $self CatchupSettled $roomChatJid 0 no-archive
+                $self PumpRoomWalks
                 return
             }
             # No peek: the walk is all the room gets, as before peeks.
@@ -2016,16 +2021,22 @@ snit::type tacky_message {
             incr n [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
         }
         $self CatchupSettled $roomChatJid $n
-        if {$gap} { $self PumpRoomWalks }
+        # Its walk, or the walks in line that waited for this peek.
+        $self PumpRoomWalks
     }
 
     # Start the room walks in line while there is room for them: none
     # beside the account's walk, whose new 1:1 messages come first; at most
     # MaxRoomWalks at once; the room with the newest message first -- the
     # chat list's order, so the rooms the user looks at fill first. Each
-    # walk's settle starts the next (CatchupSettled).
+    # walk's settle starts the next (CatchupSettled). None either while a
+    # room's peek is still out (RoomWalkStart): its room may hold the
+    # newest message, and a join that waits for its disco#info (muc
+    # JoinIfExists, C34) peeks late, after the account's walk; the last
+    # peek's answer starts the line.
     method PumpRoomWalks {} {
         if {!$Live || $RoomWalksHeld || [dict exists $CatchupInFlight ""]} return
+        if {[dict size $RoomWalkStart]} return
         while {[dict size $RoomWalking] < $MaxRoomWalks && [dict size $RoomWalkQueue]} {
             set next ""
             set nextTs ""

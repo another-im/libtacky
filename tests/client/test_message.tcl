@@ -11474,6 +11474,23 @@ test message-room-joined-while-the-line-runs-joins-it \
         list $before $queued [msg_room_walks]
     } -result {{r1 r2} {r1 r2} {r1 r2 r3}}
 
+test message-room-walks-wait-for-the-peeks-out \
+    {a room walk waits for every room peek still out, so the room with the newest message walks first though its peek is answered last (a join that waits for its disco#info peeks late, C34)} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_ready
+        foreach n {1 2 3} { msg_muc_join r$n@muc.example.com me }
+        msg_catchup_finish {}
+        msg_room_peek r1@muc.example.com [list [mam_result id p-r1 from r1@muc.example.com/bob \
+            type groupchat body new stamp [msg_min_stamp 10]]]
+        set oneOut [msg_room_walks]
+        msg_room_peek r2@muc.example.com [list [mam_result id p-r2 from r2@muc.example.com/bob \
+            type groupchat body new stamp [msg_min_stamp 30]]]
+        msg_room_peek r3@muc.example.com [list [mam_result id p-r3 from r3@muc.example.com/bob \
+            type groupchat body new stamp [msg_min_stamp 20]]]
+        list $oneOut [msg_room_walks]
+    } -result {{} {r2 r3}}
+
 test message-room-walks-wait-for-a-resumed-account-walk \
     {a resumed stream walks the account again before the rooms in line: settling the old account run starts no room walk} \
     {*}$msg_common -body {
