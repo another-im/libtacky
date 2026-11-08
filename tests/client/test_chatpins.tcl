@@ -1,5 +1,5 @@
 # Tests for the sync of the chat list's pinned chats (chatlist.tcl pin /
-# unpin, pte_seal.tcl): the pin order published to the account's private
+# unpin / move, pte_seal.tcl): the pin order published to the account's private
 # node urn:tacky:chatpins:0 sealed and signed as a draft is, on every change
 # and never in clear; a newer list from another own device replacing the
 # pins here and re-emitting the rows it moves, an older, unsigned, foreign
@@ -159,6 +159,37 @@ test chatpins-no-change-publishes-nothing {pinning a pinned chat again or unpinn
         list [chatpins_publishes] [expr {[chatpins_ts] == $ts}]
     } -result {0 1}
 
+test chatpins-move-is-published {a move publishes the list in its new order, sealed, stamped as the list here} \
+    {*}$chatpins_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        chatpins_roster alice@example.com bob@example.com cy@example.com
+        foreach j {alice bob cy} { $::_client chatlist pin -jid $j@example.com }
+        ::drafts_h::settle $acc
+        set ts [chatpins_ts]
+        $::_client conn clear
+        $::_client chatlist move -jid cy@example.com -place 1
+        ::drafts_h::settle $acc
+        list [chatpins_publishes] [lindex [chatpins_opened $other] 2] [expr {[chatpins_ts] > $ts}] \
+            [expr {[::drafts_h::stamp [chatpins_stored]] == [chatpins_ts]}]
+    } -result {1 {cy@example.com alice@example.com bob@example.com} 1 1}
+
+test chatpins-move-to-the-same-place-publishes-nothing {a move to the place the chat has, a clamp included, publishes nothing and keeps the stamp} \
+    {*}$chatpins_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        chatpins_roster alice@example.com bob@example.com
+        $::_client chatlist pin -jid alice@example.com
+        $::_client chatlist pin -jid bob@example.com
+        ::drafts_h::settle $acc
+        set ts [chatpins_ts]
+        $::_client conn clear
+        $::_client chatlist move -jid alice@example.com -place 1
+        $::_client chatlist move -jid bob@example.com -place 9
+        ::drafts_h::settle $acc
+        list [chatpins_publishes] [expr {[chatpins_ts] == $ts}]
+    } -result {0 1}
+
 test chatpins-closed-chats-are-never-published {closing a chat publishes nothing, and the published pins name no closed chat that is not pinned} \
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
@@ -228,6 +259,26 @@ test chatpins-remote-list-re-emits-the-rows-it-moves {a remote list re-emits eve
         chatpins_event [chatpins_from_other $other $ts {cy@example.com bob@example.com}]
         set ::chatpins_events
     } -result {alice@example.com 0 bob@example.com 2 cy@example.com 1}
+
+test chatpins-newer-remote-list-replaces-a-moved-one {a newer list from another device replaces an order moved here, re-emitting the rows it moves; an older one does not} \
+    {*}$chatpins_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        chatpins_roster alice@example.com bob@example.com cy@example.com
+        foreach j {alice bob cy} { $::_client chatlist pin -jid $j@example.com }
+        $::_client chatlist move -jid cy@example.com -place 1
+        set moved [chatpins_ts]
+        # A list another device made before the move here is older: kept out.
+        ::drafts_h::settle $acc
+        $::_client conn clear
+        chatpins_event [chatpins_from_other $other [expr {$moved - 1}] {bob@example.com}]
+        set kept [$::_client setting get -key chatlist_pinned]
+        set ::chatpins_events {}
+        chatpins_event [chatpins_from_other $other [expr {$moved + 5000000}] {bob@example.com alice@example.com cy@example.com}]
+        list $kept [chatpins_places] [lsort -stride 2 $::chatpins_events] [chatpins_publishes]
+    } -result {{cy@example.com alice@example.com bob@example.com} {bob@example.com 1 alice@example.com 2 cy@example.com 3} {alice@example.com 2 bob@example.com 1 cy@example.com 3} 0}
 
 test chatpins-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
     {*}$chatpins_env -body {

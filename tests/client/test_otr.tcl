@@ -577,6 +577,22 @@ test otr-secret-chats-are-kept-out-of-every-sync \
             [dict get [::otrt::entry c $::otrt::RFULL] muted]
     } -result {0 0 1 {secret draft} 1}
 
+test otr-a-secret-chat-pin-moves-and-stays-here \
+    {a secret chat's pin moves among the synced ones (chatlist move) and still stays out of the synced pins, which keep their own order} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c chatlist pin -jid $::otrt::RBARE
+        c chatlist pin -jid $::otrt::RFULL
+        set got [c chatlist move -jid $::otrt::RFULL -place 1]
+        lassign [c chatlist PinsItem] ts xml
+        set after [c chatlist move -jid $::otrt::RBARE -place 1]
+        lassign [c chatlist PinsItem] ts2 xml2
+        list [expr {$got eq [list $::otrt::RFULL $::otrt::RBARE]}] \
+            [string match "*$::otrt::RFULL*" $xml] [string match "*$::otrt::RBARE*" $xml] \
+            [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RBARE] pinned] \
+            [expr {$after eq [list $::otrt::RBARE $::otrt::RFULL]}] [string match "*$::otrt::RFULL*" $xml2]
+    } -result {1 0 1 2 1 1 0}
+
 test otr-a-backup-leaves-every-trace-of-a-secret-chat-out \
     {the export's setting filter drops a secret chat's draft and takes it out of the pins, closed chats, mutes and pinned messages} \
     {*}$::otrt::common -body {

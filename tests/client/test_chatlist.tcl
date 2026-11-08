@@ -590,6 +590,112 @@ test chatlist-unpin-unpinned-is-quiet {unpinning a chat that was not pinned chan
         list $n [by_jid [c chatlist get] pinned]
     } -result {0 {alice@example.com 0}}
 
+# move -jid J -place N: the pinned chat to place N, the others shifting.
+proc chatlist_pin_four {} {
+    foreach who {alice bob cy dan} {
+        roster_insert $who@example.com name $who
+        c chatlist pin -jid $who@example.com
+    }
+}
+
+test chatlist-move-up {a pinned chat moved up takes the place, the ones it passes shift down; the pin list is answered} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        set got [c chatlist move -jid cy@example.com -place 1]
+        list $got [by_jid [c chatlist get] pinned]
+    } -result {{cy@example.com alice@example.com bob@example.com dan@example.com} {alice@example.com 2 bob@example.com 3 cy@example.com 1 dan@example.com 4}}
+
+test chatlist-move-down {a pinned chat moved down takes the place, the ones it passes shift up} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        c chatlist move -jid alice@example.com -place 3
+        by_jid [c chatlist get] pinned
+    } -result {alice@example.com 3 bob@example.com 1 cy@example.com 2 dan@example.com 4}
+
+test chatlist-move-to-the-foot {a move to the last place puts the chat at the foot} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        c chatlist move -jid bob@example.com -place 4
+    } -result {alice@example.com cy@example.com dan@example.com bob@example.com}
+
+test chatlist-move-clamps {a place before the first is the first, one past the foot the foot} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        list [c chatlist move -jid dan@example.com -place 0] \
+            [c chatlist move -jid dan@example.com -place -5] \
+            [c chatlist move -jid alice@example.com -place 99]
+    } -result {{dan@example.com alice@example.com bob@example.com cy@example.com} {dan@example.com alice@example.com bob@example.com cy@example.com} {dan@example.com bob@example.com cy@example.com alice@example.com}}
+
+test chatlist-move-same-place-is-quiet {a move to the place the chat has (or a clamp back to it) changes nothing and emits nothing} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        set ts [c setting get -key chatlist_pinned_ts]
+        set n 0
+        tacky listen chatlist <Item> \
+            {apply {{e} { incr ::n }}}
+        c chatlist move -jid bob@example.com -place 2
+        c chatlist move -jid dan@example.com -place 7
+        c chatlist move -jid alice@example.com -place 0
+        list $n [expr {[c setting get -key chatlist_pinned_ts] == $ts}] [c setting get -key chatlist_pinned]
+    } -result {0 1 {alice@example.com bob@example.com cy@example.com dan@example.com}}
+
+test chatlist-move-emits-every-touched-row {a move re-emits each pinned row, once, with its new place, and stamps the list anew} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        set ts [c setting get -key chatlist_pinned_ts]
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] pinned]
+            }}}
+        c chatlist move -jid dan@example.com -place 2
+        list $evs [expr {[c setting get -key chatlist_pinned_ts] > $ts}]
+    } -result {{alice@example.com 1 bob@example.com 3 cy@example.com 4 dan@example.com 2} 1}
+
+test chatlist-move-not-pinned-refused {a chat that is not pinned cannot be moved; nothing changes} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        roster_insert erin@example.com name Erin
+        list [catch {c chatlist move -jid erin@example.com -place 1} err] $err \
+            [c setting get -key chatlist_pinned]
+    } -result {1 {not pinned: erin@example.com} {alice@example.com bob@example.com cy@example.com dan@example.com}}
+
+test chatlist-move-unknown-chat-refused {a chat the list has no row for cannot be moved, pinned or not} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        c setting set -key chatlist_pinned -value {alice@example.com ghost@example.com bob@example.com}
+        list [catch {c chatlist move -jid nobody@example.com -place 1} e1] $e1 \
+            [catch {c chatlist move -jid ghost@example.com -place 1} e2] $e2
+    } -result {1 {no such chat: nobody@example.com} 1 {no such chat: ghost@example.com}}
+
+test chatlist-move-counts-rowless-pins {places count a pinned chat with no row here, as `pinned` does} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c setting set -key chatlist_pinned -value {alice@example.com ghost@example.com bob@example.com}
+        set got [c chatlist move -jid bob@example.com -place 2]
+        list $got [by_jid [c chatlist get] pinned]
+    } -result {{alice@example.com bob@example.com ghost@example.com} {alice@example.com 1 bob@example.com 2}}
+
+test chatlist-move-needs-jid-and-place {move without a chat, or without an integer place, is an error} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_pin_four
+        catch {c chatlist move -place 1} e1
+        catch {c chatlist move -jid alice@example.com} e2
+        catch {c chatlist move -jid alice@example.com -place two} e3
+        list $e1 $e2 $e3
+    } -result {{chatlist move needs -jid} {chatlist move needs -place, an integer} {chatlist move needs -place, an integer}}
+
 test chatlist-pins-live-in-the-account-setting {the order is the account's chatlist_pinned setting} \
     {*}$chatlist_common \
     -body {
