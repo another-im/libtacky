@@ -264,6 +264,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         sticker     {size int width int height int suggest list}
         story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
+        shared_pin  {own bool at int timestamp int}
         tag         {builtin bool filter tag_filter}
         tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool}
         tag_match   {}
@@ -402,6 +403,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
+        chats/pin_shared        {list shared_pin}
+        chats/unpin_shared      {list shared_pin}
+        chats/shared_pins       {list shared_pin}
         tags/list               {list tag}
         tags/set                tag
         tags/order              {list tag}
@@ -717,6 +721,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         microblog/<Attachments> {dict {attachment microblog_attachment}}
         stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
+        chats/<SharedPins>      {dict {pins {list shared_pin}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}

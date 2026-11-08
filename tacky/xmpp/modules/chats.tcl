@@ -54,6 +54,7 @@ snit::type tacky_chats {
         # never announced), so this replaces the old insert trigger.
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self <Active> [mymethod ApplyHeld]
+        catch {$client caps addFeature $NS_PIN}
     }
 
     destructor {
@@ -116,6 +117,264 @@ snit::type tacky_chats {
     method pin_message     {args} { $client chatsync pin_message {*}$args }
     method unpin_message   {args} { $client chatsync unpin_message {*}$args }
     method pinned_messages {args} { $client chatsync pinned_messages {*}$args }
+
+    # =====================================================================
+    # Shared pins (urn:tacky:pin:0, docs/protocol/pin-0.md), since 1.2.3
+    # =====================================================================
+    #
+    # A pin for everyone in the chat, beside the account's own pins above:
+    #   chats pin_shared   -acc A -jid J -id ID   -> [SharedPin...]
+    #   chats unpin_shared -acc A -jid J -id ID   -> [SharedPin...]
+    #   chats shared_pins  -acc A -jid J          -> [SharedPin...]
+    # A message to the chat carries <pin xmlns='urn:tacky:pin:0' id=T
+    # action='pin|unpin'/>, T the id the chat references the message by
+    # (message ReferenceId: the room's stanza-id, else the origin-id or our
+    # send id). Who may: in a 1:1 chat either party while the subscription
+    # is mutual (`both`), in a room a moderator, admin or owner; our own
+    # devices' markers always count. Live, a room's sender counts by the
+    # role or affiliation the room shows now (muc Moderates); from history
+    # only an admin or owner now, known by the occupant id the room vouches
+    # for or the real JID it shows (AdminNow). Per message the newest
+    # accepted marker decides (pin or unpin); a marker is never a row, and
+    # one not allowed is dropped. Kept per chat as module state
+    # (chats shared_pins:<chat>), the unpins too, so an older pin read later
+    # from the archive does not bring a message back.
+    variable SharedPins {}
+    variable SharedLoaded {}
+    variable SharedWarned {}
+    typevariable NS_PIN urn:tacky:pin:0
+    typevariable PIN_FALLBACK {pin "pinned a message" unpin "unpinned a message"}
+
+    tackymethod pin_shared {args} { $self SendSharedPin pin $args }
+    tackymethod unpin_shared {args} { $self SendSharedPin unpin $args }
+
+    tackymethod shared_pins {args} {
+        $self SharedList [dict get $args -jid]
+    }
+
+    method SendSharedPin {action argv} {
+        set argv [$client message RowArgs $argv 1 -id -timestamp -jid]
+        set chat [dict get $argv -jid]
+        set ts [dict get $argv -timestamp]
+        $self MayPinHere $chat
+        set target [$client message ReferenceId $chat $ts]
+        if {$target eq ""} {
+            return -code error -errorcode {CHATS NO_ID} \
+                "the message at $ts in $chat has no id the chat knows yet"
+        }
+        lassign [$client message DeriveAddressing $chat] msgType toJid
+        set oid pin-[clock microseconds]
+        set stanza [$self SharedPinStanza $chat $toJid $msgType $oid $target $action]
+        $client write $stanza
+        $self ApplySharedPin $chat [dict create verdict sharedpin \
+            timestamp [clock microseconds] target_id $target action $action \
+            marker_id $oid by [$self OwnLabel $chat] own 1]
+        $self SharedList $chat
+    }
+
+    # Whether we may pin for everyone in $chat now, else an error naming why.
+    method MayPinHere {chat} {
+        if {[catch {$client message PrivateChat $chat} p] || $p ne ""
+                || (![catch {$client message MatrixRoutes $chat} m] && $m)} {
+            return -code error -errorcode {CHATS NOT_ALLOWED} \
+                "not allowed: $chat is no XMPP chat to pin for everyone in"
+        }
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} room
+            set role [$client muc my_role -jid $room]
+            set affil [$client muc my_affiliation -jid $room]
+            if {$role ne "moderator" && $affil ni {owner admin}} {
+                return -code error -errorcode {CHATS NOT_ALLOWED} \
+                    "not allowed: pinning for everyone in $room takes a moderator, admin or owner"
+            }
+            return
+        }
+        if {[jid resource $chat] ne ""} {
+            return -code error -errorcode {CHATS NOT_ALLOWED} \
+                "not allowed: a room's private chat has no pins for everyone"
+        }
+        set bare [jid norm [jid bare $chat]]
+        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} {
+            return -code error -errorcode {CHATS NOT_ALLOWED} \
+                "not allowed: $bare and this account have no mutual subscription"
+        }
+    }
+
+    # The marker message: in the clear, or under OMEMO as the chat's sends
+    # go -- inside the OMEMO 2 envelope, beside a 0.3 ciphertext (which has
+    # no envelope: the pinned message's id is all it shows).
+    method SharedPinStanza {chat toJid msgType oid target action} {
+        set body [dict get $PIN_FALLBACK $action]
+        set pin [j pin -ns $NS_PIN -id $target -action $action]
+        set fb [j fallback -ns urn:xmpp:fallback:0 -for $NS_PIN { j body }]
+        if {[$client message OutgoingEncMode $chat $msgType] ne "omemo"} {
+            return [j message -to $toJid -type $msgType -id $oid {
+                j origin-id -ns urn:xmpp:sid:0 -id $oid
+                j #as-is $pin
+                j #as-is $fb
+                j body -body $body
+                j store -ns urn:xmpp:hints
+            }]
+        }
+        try {
+            set enc [$client omemo encrypt_message $chat $body [list $pin $fb]]
+        } trap TACKY_OMEMO_NOT_READY {} {
+            return -code error -errorcode {CHATS NOT_READY} \
+                "the chat's encryption is not ready yet: try again in a moment"
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
+            return -code error -errorcode {CHATS ENCRYPT} $emsg
+        }
+        set profiles [lmap n $enc {::xmpp::client::omemo::profileOf $n}]
+        j message -to $toJid -type $msgType -id $oid {
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            foreach n $enc { j #as-is $n }
+            if {"legacy" in $profiles} { j #as-is $pin }
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
+            j encryption -ns urn:xmpp:eme:0 -namespace \
+                [::xmpp::client::omemo::ns [expr {"v2" in $profiles ? "v2" : "legacy"}]]
+            j store -ns urn:xmpp:hints
+        }
+    }
+
+    # Who we are in a chat's pins: our nick in a room, else our bare JID.
+    method OwnLabel {chat} {
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} room
+            return [$client muc my_nick -jid $room]
+        }
+        jid norm [jid bare [$client cget -jid]]
+    }
+
+    # message.tcl ParsePatch: the verdict of a message carrying a marker,
+    # `sharedpin` when its sender may set it, else `drop`.
+    method SharedPinVerdict {chat msgNode ts markerId} {
+        set drop [dict create verdict drop timestamp $ts]
+        set node [lindex [xsearch $msgNode pin -ns $NS_PIN] 0]
+        set target [xsearch $node -get @id]
+        set action [xsearch $node -get @action]
+        if {$target eq "" || $action ni {pin unpin}} { return $drop }
+        if {[catch {$client message resolveSender $chat $msgNode} sender]} { return $drop }
+        set own [dict get $sender is_own]
+        set from [xsearch $msgNode -get @from]
+        if {$own} {
+            set by [$self OwnLabel $chat]
+        } elseif {[catch {$self MayPinFrom $chat $msgNode $from} by] || $by eq ""} {
+            if {![dict exists $SharedWarned $chat/$from]} {
+                dict set SharedWarned $chat/$from 1
+                jlog inform "shared pin in $chat from $from dropped: not allowed to pin there"
+            }
+            return $drop
+        }
+        dict create verdict sharedpin timestamp $ts target_id $target action $action \
+            marker_id $markerId by $by own $own
+    }
+
+    # Who $from is in $chat's pins when not one of ours and allowed to pin
+    # there (a 1:1 peer's bare JID, a room occupant's nick), else "".
+    method MayPinFrom {chat msgNode from} {
+        if {$from eq "" || ![jid valid $from]} { return "" }
+        set bare [jid norm [jid bare $from]]
+        set nick [jid resource $from]
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} room
+            if {$bare ne [jid norm $room] || $nick eq ""} { return "" }
+            set occ [$client message OccupantIdOf $msgNode]
+            set history [expr {[dict getdef $msgNode archived 0]
+                || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]] > 0}]
+            if {$history} {
+                set ok [$self AdminNow $room $occ $msgNode]
+            } else {
+                set ok [$client muc Moderates $room $nick $occ 0]
+            }
+            return [expr {$ok ? $nick : ""}]
+        }
+        if {[jid resource $chat] ne "" || $bare ne [jid norm [jid bare $chat]]} { return "" }
+        if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} { return "" }
+        return $bare
+    }
+
+    # Whether a room's message from history is an admin's or owner's now:
+    # its sender known by the occupant id the room vouches for (an
+    # occupant here with it, or the real JID the room showed for it), or,
+    # in a room that vouches for none and shows real JIDs, by the real JID
+    # the room put on the archived copy; then that JID's affiliation now,
+    # an occupant's here or the room's member lists'.
+    method AdminNow {room occ msgNode} {
+        set occs [$client muc OccupantsOf $room]
+        set real ""
+        if {[$client muc TrustsOccupantId $room]} {
+            if {$occ eq ""} { return 0 }
+            dict for {n o} $occs {
+                if {[dict getdef $o occupant_id ""] ne $occ} continue
+                if {[dict getdef $o affiliation ""] in {owner admin}} { return 1 }
+                set real [$client muc OccupantRealJid $o]
+            }
+            if {$real eq ""} { set real [$client muc OccupantJid $room $occ] }
+        } elseif {[$client muc ShowsRealJids $room]} {
+            set item [xsearch $msgNode x -ns http://jabber.org/protocol/muc#user item -get @jid]
+            if {$item ne "" && [jid valid $item]} { set real [jid norm [jid bare $item]] }
+        }
+        if {$real eq ""} { return 0 }
+        dict for {n o} $occs {
+            if {[$client muc OccupantRealJid $o] eq $real
+                    && [dict getdef $o affiliation ""] in {owner admin}} { return 1 }
+        }
+        set members [dict get [$client muc MemberList $room] members]
+        expr {[dict getdef $members $real ""] in {owner admin}}
+    }
+
+    # A marker's verdict applied: the newest per message wins, a marker seen
+    # before (its own id) changes nothing. Told when the pins changed.
+    method ApplySharedPin {chat r} {
+        $self LoadShared $chat
+        set target [dict get $r target_id]
+        set at [dict get $r timestamp]
+        set mid [dict get $r marker_id]
+        set pins [dict getdef $SharedPins $chat {}]
+        set wasPinned 0
+        if {[dict exists $pins $target]} {
+            set old [dict get $pins $target]
+            if {$mid ne "" && [dict get $old marker] eq $mid} return
+            if {$at < [dict get $old at]} return
+            set wasPinned [expr {[dict get $old action] eq "pin"}]
+        }
+        set action [dict get $r action]
+        dict set pins $target [dict create action $action at $at \
+            by [dict get $r by] own [dict get $r own] marker $mid]
+        dict set SharedPins $chat $pins
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] chats shared_pins:$chat $pins]]}
+        if {$wasPinned || $action eq "pin"} {
+            $client emit chats <SharedPins> -jid $chat -pins [$self SharedList $chat]
+        }
+    }
+
+    method LoadShared {chat} {
+        if {[dict exists $SharedLoaded $chat]} return
+        dict set SharedLoaded $chat 1
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] chats shared_pins:$chat]}
+        if {$v ne "" && ![catch {dict size $v}]} { dict set SharedPins $chat $v }
+    }
+
+    # The chat's shared pins, oldest pin first.
+    method SharedList {chat} {
+        $self LoadShared $chat
+        set out {}
+        dict for {id p} [dict getdef $SharedPins $chat {}] {
+            if {[dict get $p action] ne "pin"} continue
+            set ts ""
+            catch {set ts [$client message messagestore resolveTargetTs $chat $id]}
+            lappend out [dict create id $id by [dict get $p by] own [dict get $p own] \
+                at [expr {[dict get $p at] / 1000000}] \
+                timestamp [expr {$ts eq "" ? 0 : $ts}] \
+                message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $chat $ts]}] \
+                stamp [dict get $p at]]
+        }
+        set out [lsort -integer -index 0 [lmap p $out { list [dict get $p stamp] $p }]]
+        lmap e $out { dict remove [lindex $e 1] stamp }
+    }
 
     tackymethod show {args} {
         array set opts $args

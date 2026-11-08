@@ -2045,6 +2045,19 @@
         "identities": {"type": "list<dict>"}
       }
     },
+    "SharedPin": {
+      "doc": "Since 1.2.3. One message pinned for everyone in a chat (chats pin_shared / shared_pins), not the account's own pins (PinnedMessage): set by a message to the chat carrying urn:tacky:pin:0 (docs/protocol/pin-0.md), which everyone in it with a client that reads it sees. In a 1:1 chat either party pins while their subscription is mutual, in a room a moderator, admin or owner.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned (the marker's stamp)."},
+        "by": {"type": "string", "required": true, "doc": "Who pinned it: the contact's (or our) bare JID in a 1:1 chat, the occupant's nick (ours for our own) in a room."},
+        "id": {"type": "string", "required": true, "doc": "The message's id as the chat references it: the room's stanza-id, else its origin-id, else the sender's id."},
+        "message_id": {"type": "string", "required": true, "doc": "The stored message's own id (Message.id) on this device, '' while the message is not stored here."},
+        "own": {"type": "bool", "required": true, "doc": "Pinned by this account (on any of its devices)."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
+      }
+    },
     "SignalDevice": {
       "doc": "One Signal device of a peer (signal devices). Reserved at 1.2.0; nothing returns it yet.",
       "kind": "object",
@@ -4241,6 +4254,18 @@
           },
           "reply": "list<PinnedMessage>"
         },
+        "pin_shared": {
+          "kind": "request",
+          "doc": "Pin a message for everyone in the chat: a message to the chat carrying <pin xmlns='urn:tacky:pin:0' action='pin'/> (with a fallback body \"pinned a message\" for other clients), and answer the chat's shared pins, oldest first. `chats <SharedPins>` follows.",
+          "since": "1.2.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The message's id (Message.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID as its messages are filed: a contact's bare JID, or a room's room@service?join."}
+          },
+          "reply": "list<SharedPin>",
+          "notes": "Refused (error, nothing sent) where we may not pin for everyone: in a 1:1 chat without a mutual subscription (`both`), in a room without the role moderator or the affiliation admin or owner, in a room's private chat, an OTR, MTProto or encrypted Matrix chat; for a message the chat has no id for yet (our own room message before its echo); and an error under OMEMO while the chat's keys are being fetched (try again). In an OMEMO chat the marker goes as the chat's messages do: inside the OMEMO 2 envelope, beside a 0.3 ciphertext (the message id alone in the clear)."
+        },
         "pinned_messages": {
           "kind": "request",
           "doc": "The chat's pinned messages, in the order they were pinned.",
@@ -4250,6 +4275,16 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "list<PinnedMessage>"
+        },
+        "shared_pins": {
+          "kind": "request",
+          "doc": "The chat's messages pinned for everyone, oldest pin first.",
+          "since": "1.2.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID as its messages are filed: a contact's bare JID, or a room's room@service?join."}
+          },
+          "reply": "list<SharedPin>"
         },
         "show": {
           "kind": "request",
@@ -4284,6 +4319,18 @@
           },
           "reply": "list<PinnedMessage>"
         },
+        "unpin_shared": {
+          "kind": "request",
+          "doc": "Unpin a message pinned for everyone (whoever pinned it), as pin_shared pins it (action='unpin'), and answer the shared pins left. The message itself is untouched.",
+          "since": "1.2.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The message's id (Message.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID as its messages are filed: a contact's bare JID, or a room's room@service?join."}
+          },
+          "reply": "list<SharedPin>",
+          "notes": "Refused as pin_shared is."
+        },
         "view": {
           "kind": "request",
           "doc": "The newest message on screen in a shown chat. While the chat is looked at it reads up to there: message mark_own_read, and mark_displayed (a 1:1's XEP-0333 marker, a room's XEP-0490 read point), forward only, so a stamp at or behind the watermark changes nothing and the marker goes out once. Call it on every scroll and arrival. A view while the app is inactive is held and read when conn set_active says active again; a view of a chat not shown is dropped.",
@@ -4316,6 +4363,15 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
             "pins": {"type": "list<PinnedMessage>", "doc": "Every pin of the chat, in the order pinned."}
+          }
+        },
+        "SharedPins": {
+          "doc": "The chat's shared pins changed: our pin_shared or unpin_shared, or a marker from someone allowed to set it, live or from history (the newest marker per message decides; one from someone not allowed is dropped).",
+          "since": "1.2.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The chat's JID."},
+            "pins": {"type": "list<SharedPin>", "doc": "Every shared pin of the chat, oldest first."}
           }
         },
         "Updated": {

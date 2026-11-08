@@ -3749,6 +3749,7 @@ snit::type tacky_message {
             retract  { $self ApplyRetractVerdict $chatJid $r }
             sources  { $self ApplySourcesVerdict $chatJid $r }
             call     { $self ApplyCallVerdict $chatJid $r }
+            sharedpin { $client chats ApplySharedPin $chatJid $r }
             default  { return 0 }
         }
         return 1
@@ -10813,6 +10814,17 @@ snit::type tacky_message {
     # same authorisation, against the row then) when a row carrying that id
     # is stored (OnInserted).
     method ParsePatch {chatJid msgNode ts {ids {}} {clock server}} {
+        # A shared pin's marker (urn:tacky:pin:0, chats.tcl): pin state of
+        # the message it names, never a row of its own, its fallback body
+        # included; one its sender may not set is dropped there.
+        if {[llength [xsearch $msgNode pin -ns urn:tacky:pin:0]]} {
+            if {![$client has chats]} { return [dict create verdict drop timestamp $ts] }
+            lassign $ids serverId ownId originId
+            set markerId [lindex [lmap c [list $originId $ownId $serverId \
+                [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [xsearch $msgNode -get @id]] { if {$c eq ""} continue; set c }] 0]
+            return [$client chats SharedPinVerdict $chatJid $msgNode $ts $markerId]
+        }
         set reaction [$self ParseReaction $chatJid $msgNode]
         if {$reaction ne ""} {
             return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]

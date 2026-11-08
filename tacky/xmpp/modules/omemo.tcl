@@ -928,7 +928,9 @@ namespace eval ::xmpp::client::omemo {
     # quote marker. And since 1.1.5 a caption's XEP-0367 <attach-to/>, which
     # anotherim-desktop (Dino) puts beside a 0.3 ciphertext with the sfs
     # fallback: a pointer, the words the ratchet's; message.tcl folds it
-    # only into an encrypted media row of the same sender's device.
+    # only into an encrypted media row of the same sender's device. Since
+    # 1.2.3 a shared pin's <pin/> (urn:tacky:pin:0, chats.tcl): the id of
+    # the message pinned, which is all it shows the server.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
         urn:xmpp:reply:0                      reply
@@ -940,6 +942,7 @@ namespace eval ::xmpp::client::omemo {
         urn:tacky:p2p:0                       p2p
         urn:xmpp:jinglepub:1                  jinglepub
         urn:xmpp:fallback:0                   fallback
+        urn:tacky:pin:0                       pin
     }
 
     # XEP-0380's names for the methods a message may say it is encrypted with.
