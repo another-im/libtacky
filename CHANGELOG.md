@@ -1,6 +1,9 @@
 # Changes
 
-## Unreleased
+## 1.2.3 — 2026-11-08
+
+Built on 1.2.2 (203bcc86), with the same toolchain. A patch of the 1.2
+line: pinned chats re-arranged and shared pins, "pin for everyone".
 
 Host-visible
 - Shared pins, "pin for everyone" (urn:tacky:pin:0, docs/protocol/pin-0.md):
@@ -9,7 +12,10 @@ Host-visible
   subscription is mutual, in a room a moderator, admin or owner; anyone
   allowed to pin may unpin. The account's own pins (`pin_message`) are
   unchanged. Not allowed is an error, and so is an OMEMO chat whose keys
-  are still being fetched (try again).
+  are still being fetched (try again), and so is a stream not connected
+  (`CHATS NOT_CONNECTED`); a marker bounced by the peer or room puts the
+  entry back and tells `<SharedPins>`. A room's pins come from its history
+  only where it stamps occupant ids (XEP-0421).
 - New request `chatlist move {acc, jid, place}`: a pinned chat goes to
   another 1-based place of the pin list (as ChatEntry.pinned counts), the
   others shifting; a place out of range is clamped to the first or the
