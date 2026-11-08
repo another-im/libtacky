@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- Shared pins, "pin for everyone" (urn:tacky:pin:0, docs/protocol/pin-0.md):
+  `chats pin_shared`, `unpin_shared`, `shared_pins` and `chats <SharedPins>`
+  (type `SharedPin`). In a 1:1 chat either party pins while the
+  subscription is mutual, in a room a moderator, admin or owner; anyone
+  allowed to pin may unpin. The account's own pins (`pin_message`) are
+  unchanged. Not allowed is an error, and so is an OMEMO chat whose keys
+  are still being fetched (try again).
+
 ## 1.2.2 — 2026-11-08
 
 Built on 1.2.1 (8919dc12), with the same toolchain. A patch of the 1.2

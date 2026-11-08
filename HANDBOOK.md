@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 642 methods, 207 events, 198 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 645 methods, 208 events, 199 types.
 
 ## Contents
 
@@ -861,14 +861,19 @@ Per-chat mute policy, pinned messages and drafts, synced to our other devices (N
     chats looking {acc: jid, jid: jid}                          -> bool
     chats mute {acc: jid, jid: jid, mentions?: bool, until?: int|string} -> string
     chats pin_message {acc: jid, jid: jid, id?: string, timestamp?: timestamp_us} -> [PinnedMessage]
+    chats pin_shared {acc: jid, id: string, jid: jid}           -> [SharedPin]
     chats pinned_messages {acc: jid, jid: jid}                  -> [PinnedMessage]
+    chats shared_pins {acc: jid, jid: jid}                      -> [SharedPin]
     chats show {acc: jid, jid: jid}                             -> string
     chats unmute {acc: jid, jid: jid}                           -> string
     chats unpin_message {acc: jid, jid: jid, id?: string, timestamp?: timestamp_us} -> [PinnedMessage]
+    chats unpin_shared {acc: jid, id: string, jid: jid}         -> [SharedPin]
     chats view {acc: jid, jid: jid, id?: string, timestamp?: timestamp_us} -> string
 
     Draft = {ts?: int, ...}
     PinnedMessage = {at: timestamp_s, id: string, timestamp: timestamp_us, message_id?: string, ...}
+    SharedPin = {at: timestamp_s, by: string, id: string, message_id: string, own: bool,
+                 timestamp: timestamp_us, ...}
 
 - `draft`: Save a chat's draft and publish it sealed to our own devices whose OMEMO identity we trust (never in clear) and signed by this device's OMEMO identity; a draft from another device is applied only when its signature verifies under an own device we trust, so the server cannot plant one, and a plaintext item of an older client is ignored. Without an OMEMO identity it stays on this device. An empty text retracts it.
 - `drafts`: Every chat's synced draft, as jid to {text ts}.
@@ -877,24 +882,31 @@ Per-chat mute policy, pinned messages and drafts, synced to our other devices (N
 - `looking`: Whether the user is looking at the chat: it is shown (chats show) and the app is active (conn set_active, active until the host says otherwise).
 - `mute`: Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`, which puts the room on its default, mentions only.
 - `pin_message`: Pin a message of the chat for this account, on every device of ours, and answer the chat's pins in the order they were pinned.
+- `pin_shared`: Pin a message for everyone in the chat: a message to the chat carrying \<pin xmlns='urn:tacky:pin:0' action='pin'/\> (with a fallback body "pinned a message" for other clients), and answer the chat's shared pins, oldest first. `chats <SharedPins>` follows. Refused (error, nothing sent) where we may not pin for everyone: in a 1:1 chat without a mutual subscription (`both`), in a room without the role moderator or the affiliation admin or owner, in a room's private chat, an OTR, MTProto or encrypted Matrix chat; for a message the chat has no id for yet (our own room message before its echo); and an error under OMEMO while the chat's keys are being fetched (try again). In an OMEMO chat the marker goes as the chat's messages do: inside the OMEMO 2 envelope, beside a 0.3 ciphertext (the message id alone in the clear).
 - `pinned_messages`: The chat's pinned messages, in the order they were pinned.
+- `shared_pins`: The chat's messages pinned for everyone, oldest pin first.
 - `show`: The chat is on screen. Membership, not a count: show a chat once however many windows show it. While shown and the app active (conn set_active) the chat is looked at: chats view reads it and notify never alerts for it. Memory-only, and only the host knows when the user cannot see the screen: hide every shown chat when the app goes to the background or the screen locks, else what arrives meanwhile is read by the next view and never alerts.
 - `unmute`: Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through, whatever it was before the mute (a room that should alert on all of its traffic is set with `notify set -muted 0`; a timed mute that lapses by itself goes back to the room's level before it, since 1.0.5).
 - `unpin_message`: Unpin a message of the chat and answer the pins left.
+- `unpin_shared`: Unpin a message pinned for everyone (whoever pinned it), as pin_shared pins it (action='unpin'), and answer the shared pins left. The message itself is untouched. Refused as pin_shared is.
 - `view`: The newest message on screen in a shown chat. While the chat is looked at it reads up to there: message mark_own_read, and mark_displayed (a 1:1's XEP-0333 marker, a room's XEP-0490 read point), forward only, so a stamp at or behind the watermark changes nothing and the marker goes out once. Call it on every scroll and arrival. A view while the app is inactive is held and read when conn set_active says active again; a view of a chat not shown is dropped. Messages below the fold stay unread, so chatlist's unread counts them until the user scrolls to them. To read a chat that is not shown, call message mark_own_read and mark_displayed directly.
 
 `Draft`: A synced draft.
 
 `PinnedMessage`: One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:tacky:pins:0 as a XEP-0477 item sealed to our own devices (in clear from a device without an OMEMO identity). Reserved at 0.9.9-alpha6; nothing returns it yet. `at`: When it was pinned. `id`: The message's id as pinned: its server stanza-id, else its origin-id, else our send id. `message_id`: Since 1.2.0. The stored message's own id (Message.id) on this device, '' while the message is not stored here. `timestamp`: The stored message's timestamp on this device, 0 while the message is not stored here.
 
+`SharedPin`: Since 1.2.3. One message pinned for everyone in a chat (chats pin_shared / shared_pins), not the account's own pins (PinnedMessage): set by a message to the chat carrying urn:tacky:pin:0 (docs/protocol/pin-0.md), which everyone in it with a client that reads it sees. In a 1:1 chat either party pins while their subscription is mutual, in a room a moderator, admin or owner. `at`: When it was pinned (the marker's stamp). `by`: Who pinned it: the contact's (or our) bare JID in a 1:1 chat, the occupant's nick (ours for our own) in a room. `id`: The message's id as the chat references it: the room's stanza-id, else its origin-id, else the sender's id. `message_id`: The stored message's own id (Message.id) on this device, '' while the message is not stored here. `own`: Pinned by this account (on any of its devices). `timestamp`: The stored message's timestamp on this device, 0 while the message is not stored here.
+
 Events:
 
     chats <Draft> {acc: jid, jid?: jid, text?: string, ts?: string}
     chats <PinnedMessages> {acc: jid, jid?: jid, pins?: [PinnedMessage]}
+    chats <SharedPins> {acc: jid, jid?: jid, pins?: [SharedPin]}
     chats <Updated> {acc: jid, jid?: jid}
 
 - `<Draft>`: A chat's draft arrived from another of our devices, sealed to this one and signed by that one.
 - `<PinnedMessages>`: The chat's pinned messages changed, here or on another of our devices.
+- `<SharedPins>`: The chat's shared pins changed: our pin_shared or unpin_shared, or a marker from someone allowed to set it, live or from history (the newest marker per message decides; one from someone not allowed is dropped).
 - `<Updated>`: A chat's mute policy changed.
 
 ## tags
@@ -6244,6 +6256,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | Matrix key backup | **Server-side key backup (`m.megolm_backup.v1.curve25519-aes-sha2`).** Not implemented (the design's 3.6: not in v1): a device reads history from before it existed only when an older device of the account answers its key requests. Needs the gateway fork to store the backup and a recovery key or the sealed sync to carry its secret. | 🔴 TODO |
 | MatrixRTC | **Element Call / MatrixRTC (MSC4143, group calls over LiveKit).** Not in 1.2 (the user, 2026-11-02: "everything we will need for Matrix except MatrixRTC"). | 🔴 TODO |
 | urn:tacky:pins:0 | **Pinned messages, no XEP.** `chats pin_message`, `unpin_message`, `pinned_messages` and `<PinnedMessages>`: a chat's pins kept in the account's private PEP node urn:tacky:pins:0 (with +notify, so every device sees a pin at once), one item for every chat naming the pinned messages by their ids, sealed under `urn:tacky:sealed:1` (in clear from a device without an OMEMO identity), a sealed list applied only when newer than the one here and one in clear only while none was (since 1.1.0-beta1, as the mute list); implemented by the web client's backend line (bac2add). Missing: not verified against a second device by hand. Specification: `docs/protocol/pins-0.md`. | 🔵 MOSTLY |
+| urn:tacky:pin:0 | **Shared pins (pin for everyone), no XEP.** `chats pin_shared`, `unpin_shared`, `shared_pins` and `<SharedPins>` (since 1.2.3): a message to the chat carrying `<pin xmlns='urn:tacky:pin:0' id action='pin|unpin'/>` with a XEP-0428 fallback body, naming the message as replies and reactions do (the room's stanza-id, else the origin-id); inside the OMEMO 2 envelope, beside a 0.3 ciphertext; never a row. Accepted from our own devices, a 1:1 contact with a mutual subscription, a room's moderator, admin or owner live, and from history only an admin or owner now (by the occupant id the room vouches for, or the real JID it shows); the newest marker per message decides; anyone who may pin may unpin. Missing: not verified against another client or a second device by hand; no room-carried variant (a server module). Specification: `docs/protocol/pin-0.md`. | 🔵 MOSTLY |
 | urn:tacky:storage:0 | **Personal file storage, no XEP.** A disco feature the server's storage component advertises beside XEP-0363, marking it the account's personal storage (quota-bound, never expiring) apart from the transient upload service on the same domain: `file services` names both, `-personal 1` uploads there (the chat with oneself does), and `file keep` copies a transient file into it with the service's XEP-0050 `keep` command. Client side only; the service is the server's. Specification: `docs/protocol/storage-0.md`. | 🔵 MOSTLY |
 | urn:tacky:pie:0 | **Client data in a portable backup, no XEP.** What a XEP-0227 document cannot hold of a client -- per-row facets of the message store, read markers, notification settings, reactions, module state, sticker packs, installation settings -- in `urn:tacky:pie:0` where XEP-0227 allows extensions, so a reader that ignores it still gets a whole account; nothing of the device (OMEMO identity, sessions, tokens, push registrations) is exported. A file format, not on the wire; see the XEP-0227 row. Specification: `docs/protocol/pie-0.md`. | 🔵 MOSTLY |
 | urn:tacky:p2p:0 | **Direct-file announcement marker, legacy.** `<p2p/>` beside a XEP-0447 share with no sources named the Jingle session a direct file came from; written until 1.0.8, only read since 1.1.0-beta1 (XEP-0358's `<jinglepub/>` replaced it, see that row), so an older build's announcement still lands on its session's row. Specification: `docs/protocol/p2p-0.md`. | 🔵 MOSTLY |
