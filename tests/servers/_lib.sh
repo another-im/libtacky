@@ -139,6 +139,9 @@ USERS=(
   # test_bookmarks_autojoin.tcl: the bookmarker and the rooms' owner.
   "bmauto:bmautopass"
   "bmowner:bmownerpass"
+  # test_muc_rejoin.tcl: the account whose link fails, and the rooms' owner.
+  "mucjoina:mucjoinapass"
+  "mucjoinb:mucjoinbpass"
   # test_account_password.tcl: an account whose password that suite
   # changes (and changes back).
   "pwchange:pwchangepass"

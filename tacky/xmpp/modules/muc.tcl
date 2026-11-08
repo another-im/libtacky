@@ -156,11 +156,42 @@ snit::type tacky_muc {
     # token would hang on it, since nothing times a request out).
     variable JoinCallbacks -array {}
 
-    # roomJid -> the `after` that gives a pending join up
+    # roomJid -> the `after` that gives a pending join up ("" while the
+    # join's clock is held: the entry is what makes the room joining)
     variable JoinTimers -array {}
+    # roomJid -> {at ms}: when, on the running clock (MonoCmd), its timer
+    # was armed, and for how long.
+    variable JoinArmedAt -array {}
 
     # How long a room has to answer a join.
     typevariable JoinTimeoutMs 60000
+
+    # The clock a pending join's wait runs on, as iq.tcl's requests' do
+    # (`iq live`): live while a stream is up, when the room has
+    # JoinTimeoutMs to answer; offline while the link is down and being
+    # brought back (conn <State> waiting, offline, connecting and the
+    # rest), when the join waits for a session, not for the room, as long
+    # as a request does (iq -offline-timeout) -- a join asked then is only
+    # in the session's queue, and one asked before went down with the
+    # link, its answer (or its rewrite on a fresh stream, OnFreshStream)
+    # still to come; held while the host has suspended the session (conn
+    # suspend), when no clock runs. Every move re-arms each pending join
+    # from scratch: the room gets its full time once the stream is back.
+    # Through 1.2.1 the join's minute ran on whatever the link did, and a
+    # room joined while the link was down, or just before it went, was
+    # given up as "the room did not answer" when the link came back after
+    # that minute, though the room answered at once (2026-11-08).
+    variable JoinClock live
+    # The running clock, in milliseconds: the stream core's monotonic one,
+    # which stops while the machine sleeps. Tcl's `after` runs on the wall
+    # clock, so a phone that slept with a join pending had its timer due
+    # at the wake, before the stream had a turn to hand over the room's
+    # answer the kernel held for it; JoinTimedOut waits out what the
+    # running clock says is left (a test sets another command).
+    typevariable MonoCmd {tacky::core::stream now}
+    # Fired this much earlier on the running clock than armed for: the
+    # machine slept.
+    typevariable JoinSleptSlackMs 1000
 
     # XEP-0410 self-pings: a joined room silent for PingIdleMs is pinged;
     # a transient failure asks again after PingRetryMs; the rooms are
@@ -289,6 +320,7 @@ snit::type tacky_muc {
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+        $client bus subscribe $self conn:<State> [mymethod OnConnState]
         # XEP-0045 6.1 and XEP-0249 2: a client that joins rooms and takes
         # direct invitations says so.
         $client caps addFeature http://jabber.org/protocol/muc
@@ -324,6 +356,7 @@ snit::type tacky_muc {
         set ServiceJid ""
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
         array unset JoinTimers *
+        array unset JoinArmedAt *
         # A subscribed room's subject outlives the stream (the service tells
         # it again only on a change); who is in it and what it does are
         # asked again.
@@ -374,6 +407,7 @@ snit::type tacky_muc {
     # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
+        $self SetJoinClock live
         array unset ReservedNick *
         array unset ReservedAsked *
         after cancel $RejoinTimer
@@ -499,8 +533,7 @@ snit::type tacky_muc {
                             && ![dict get $Rooms($room) leaving]
                             && [dict get $Rooms($room) serial] == $joinSerial} {
                         jlog debug "$room: a join acked on the old stream written again"
-                        $self CancelJoinTimer $room
-                        set JoinTimers($room) [after $JoinTimeoutMs [mymethod JoinTimedOut $room]]
+                        $self ArmJoinTimer $room
                         $self SendJoinPresence $room
                     }
                 }
@@ -570,6 +603,7 @@ snit::type tacky_muc {
     # replays the 307 at once), and a room we are out of is not pinged
     # (interop issue 1, M10).
     method OnResumed {args} {
+        $self SetJoinClock live
         after cancel $ResumePings
         set ResumePings [after idle [mymethod PingAfterResume]]
     }
@@ -1432,8 +1466,7 @@ snit::type tacky_muc {
             lappend JoinCallbacks($opts(-jid)) \
                 [list $opts(-command) $opts(-onerror)]
         }
-        set JoinTimers($opts(-jid)) \
-            [after $JoinTimeoutMs [mymethod JoinTimedOut $opts(-jid)]]
+        $self ArmJoinTimer $opts(-jid)
 
         # XEP-0045 §7.12: our reserved nick in the room is asked before we
         # enter it (once a session), beside the disco#info, so it costs the
@@ -1655,6 +1688,53 @@ snit::type tacky_muc {
             after cancel $JoinTimers($roomJid)
             unset JoinTimers($roomJid)
         }
+        unset -nocomplain JoinArmedAt($roomJid)
+    }
+
+    # (Re)arm a pending join's timer from now, for $ms or else what the
+    # join's clock gives (JoinClock): JoinTimeoutMs live, iq's
+    # -offline-timeout offline, no timer held.
+    method ArmJoinTimer {roomJid {ms ""}} {
+        if {[info exists JoinTimers($roomJid)]} { after cancel $JoinTimers($roomJid) }
+        set JoinTimers($roomJid) ""
+        unset -nocomplain JoinArmedAt($roomJid)
+        if {$JoinClock eq "held"} return
+        if {$ms eq ""} {
+            set ms $JoinTimeoutMs
+            if {$JoinClock eq "offline"
+                    && [catch {$client iq cget -offline-timeout} ms]} {
+                set ms 120000
+            }
+        }
+        set JoinArmedAt($roomJid) [list [$self Mono] $ms]
+        set JoinTimers($roomJid) [after $ms [mymethod JoinTimedOut $roomJid]]
+    }
+
+    method Mono {} {
+        if {[catch {{*}$MonoCmd} now]} { return [clock milliseconds] }
+        return $now
+    }
+
+    # The join's clock moves (JoinClock), and every pending join is armed
+    # again on the new one.
+    method SetJoinClock {clock} {
+        if {$clock eq $JoinClock} return
+        set JoinClock $clock
+        foreach roomJid [array names JoinTimers] {
+            $self ArmJoinTimer $roomJid
+        }
+    }
+
+    # conn <State>: the link went (offline clock) or the host suspended
+    # the session (held). A stream up again is live at its <Ready> or
+    # <Resumed>, not at `connected`, which comes just before them.
+    method OnConnState {args} {
+        switch -- [dict getdef $args -state ""] {
+            suspended { $self SetJoinClock held }
+            waiting - offline - connecting - authenticating - binding {
+                $self SetJoinClock offline
+            }
+        }
     }
 
     # A XEP-0158 CAPTCHA from a room we are joining holds the join until
@@ -1663,29 +1743,41 @@ snit::type tacky_muc {
     # JoinTimeoutMs while the user is still reading the image.
     method HoldJoin {roomJid ms} {
         if {![info exists JoinTimers($roomJid)]} return
-        after cancel $JoinTimers($roomJid)
         jlog debug "$roomJid: the join waits on a CAPTCHA"
-        set JoinTimers($roomJid) [after $ms [mymethod JoinTimedOut $roomJid]]
+        $self ArmJoinTimer $roomJid $ms
     }
 
     # The challenge was answered or dropped: the join waits the usual
     # time for the room again.
     method ResumeJoin {roomJid} {
         if {![info exists JoinTimers($roomJid)]} return
-        after cancel $JoinTimers($roomJid)
-        set JoinTimers($roomJid) \
-            [after $JoinTimeoutMs [mymethod JoinTimedOut $roomJid]]
+        $self ArmJoinTimer $roomJid
     }
 
     # The room never answered the join: tell the caller and the listeners
     # (bookmarks shows "Room server unreachable"), and take the request
     # back, so a room that was only slow does not keep us as a ghost.
     method JoinTimedOut {roomJid} {
+        # Due on the wall clock, not on the running one: the machine slept
+        # (MonoCmd). What is left is waited out, the stream having had its
+        # turn to hand over what came meanwhile.
+        if {[info exists JoinArmedAt($roomJid)]} {
+            lassign $JoinArmedAt($roomJid) at ms
+            set ran [expr {[$self Mono] - $at}]
+            if {$ran >= 0 && $ran < $ms - $JoinSleptSlackMs} {
+                jlog debug "$roomJid: the join's wait is due on the wall clock\
+                    after [expr {$ran / 1000}] s of running time (the machine\
+                    slept); [expr {($ms - $ran) / 1000}] s left"
+                set JoinTimers($roomJid) [after [expr {$ms - $ran}] [mymethod JoinTimedOut $roomJid]]
+                return
+            }
+        }
         unset -nocomplain JoinTimers($roomJid)
+        unset -nocomplain JoinArmedAt($roomJid)
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) joined]} return
         set nick [dict get $Rooms($roomJid) nick]
-        jlog inform "$roomJid: no answer to the join after [expr {$JoinTimeoutMs / 1000}] s"
+        jlog inform "$roomJid: no answer to the join ($JoinClock clock)"
         $client write [j presence -to $roomJid/$nick -type unavailable]
         $self JoinResult $roomJid [dict create error remote-server-timeout]
         $self FailJoin $roomJid "The room did not answer"
