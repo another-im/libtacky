@@ -153,10 +153,10 @@ snit::type tacky_chats {
     }
 
     method SendSharedPin {action argv} {
+        $self MayPinHere [dict get $argv -jid]
         set argv [$client message RowArgs $argv 1 -id -timestamp -jid]
         set chat [dict get $argv -jid]
         set ts [dict get $argv -timestamp]
-        $self MayPinHere $chat
         set target [$client message ReferenceId $chat $ts]
         if {$target eq ""} {
             return -code error -errorcode {CHATS NO_ID} \
