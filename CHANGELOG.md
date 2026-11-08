@@ -1,5 +1,51 @@
 # Changes
 
+## 1.2.2 — 2026-11-08
+
+Built on 1.2.1 (8919dc12), with the same toolchain. A patch of the 1.2
+line: auto-download from contacts only, destroyed rooms that came back
+(interop issue 1, comments 1014 and 1015) and room joins across a bad
+link.
+
+Host-visible
+- `attachment_autofetch` and `attachment_autofetch_stickers` take
+  `contacts` (unset, the default of both), `never` or `anyone`. The older
+  `everyone` reads as `contacts` and is rewritten as `contacts` when the
+  store opens; stickers came from everyone by default before. `anyone` is
+  new and carries a warning (any sender learns the user's IP address and
+  that they are online): hosts should not offer it.
+- Under `contacts` a room's occupant is no contact, whoever the room says
+  is behind the nick; a service of the account's own server (no localpart,
+  no resource, the account's domain or below, such as the sticker
+  catalogue's pubsub service) counts as one.
+- New event `muc <Gone>`: a room the library would have joined by itself
+  answered item-not-found or gone, so it was not joined (and so not
+  created again); `<Error>` follows, the bookmark is left as it is.
+- A destroy (ours or another owner's) clears the room's bookmark autojoin
+  and keeps the bookmark; `destroy_room` tells `<Destroyed>` once on the
+  room's answer and leaves the room.
+- `muc join`'s 60 seconds run on a live stream: a join asked while the
+  link is down, or unanswered when it goes, waits for the link as a
+  request does (iq -offline-timeout), and not at all while suspended.
+
+Rooms
+- C34: bookmarks' autojoin (at sign-in, after a fresh stream or a removal,
+  turned on by another device) asks the room's disco#info before the join
+  presence; a destroyed room is no longer recreated empty on every
+  sign-in. The host's own joins still create a room.
+- A room joined while the link was down, or just before it went, is no
+  longer given up as silent (remote-server-timeout) when the link comes
+  back; a phone that slept with a join pending waits out what the
+  monotonic clock says is left.
+- Catch-up: a room walk waits for every room peek still out, so the room
+  with the newest message still walks first when the joins peek late
+  (after their disco#info check).
+
+Drafts
+- C3.1: a draft holding a character XML cannot carry (a pasted U+0001) is
+  published without it, as a sent body is; the draft is kept here as
+  typed, and a refused write is logged, not raised as a bgerror.
+
 ## 1.2.1 — 2026-11-08
 
 Built on 1.2.0 (1dae0a6c), with the same toolchain. A patch of the 1.2
