@@ -210,6 +210,11 @@ USERS=(
   # test_ephemeral.tcl: the account with two devices and its peer.
   "epha:ephapass"
   "ephb:ephbpass"
+  # test_shared_pins.tcl: two mutual contacts and a stranger to the first,
+  # all three in a room the first owns.
+  "spina:spinapass"
+  "spinb:spinbpass"
+  "spinc:spincpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────

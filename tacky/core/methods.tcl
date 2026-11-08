@@ -60,8 +60,9 @@ namespace eval ::tacky::core::wire {
             close get move pin reopen unpin
         }
         chats {
-            draft drafts hide latest looking mute pin_message pinned_messages
-            show unmute unpin_message view
+            draft drafts hide latest looking mute pin_message pin_shared
+            pinned_messages shared_pins show unmute unpin_message unpin_shared
+            view
         }
         clients {
             list revoke supported
@@ -365,10 +366,13 @@ namespace eval ::tacky::core::wire {
         chats/looking {acc jid}
         chats/mute {acc jid}
         chats/pin_message {acc jid}
+        chats/pin_shared {acc id jid}
         chats/pinned_messages {acc jid}
+        chats/shared_pins {acc jid}
         chats/show {acc jid}
         chats/unmute {acc jid}
         chats/unpin_message {acc jid}
+        chats/unpin_shared {acc id jid}
         chats/view {acc jid}
         clients/list {acc}
         clients/revoke {acc id}
@@ -1064,10 +1068,13 @@ namespace eval ::tacky::core::wire {
         chats/looking {acc jid jid jid}
         chats/mute {acc jid jid jid}
         chats/pin_message {acc jid jid jid}
+        chats/pin_shared {acc jid jid jid}
         chats/pinned_messages {acc jid jid jid}
+        chats/shared_pins {acc jid jid jid}
         chats/show {acc jid jid jid}
         chats/unmute {acc jid jid jid}
         chats/unpin_message {acc jid jid jid}
+        chats/unpin_shared {acc jid jid jid}
         chats/view {acc jid jid jid}
         clients/list {acc jid}
         clients/revoke {acc jid}

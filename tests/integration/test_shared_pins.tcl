@@ -1,0 +1,244 @@
+# Shared pins, "pin for everyone" (urn:tacky:pin:0, chats.tcl), against a
+# real server: spina and spinb are mutual contacts, spinc a stranger to
+# spina; all three are in a room spina owns, spinb and spinc participants.
+# A 1:1 pin reaches the peer in the clear and under OMEMO and the peer
+# unpins it; a stranger's marker is dropped and our own pin to the stranger
+# refused; in the room the owner's pin reaches both participants, a
+# participant's is refused here and dropped there when sent by hand, and an
+# occupant who was out reads the owner's pin from the room's history.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::sharedpins_int {
+
+    variable HOST example.local
+    variable TIMEOUT 20000
+    variable A spina@example.local
+    variable B spinb@example.local
+    variable C spinc@example.local
+    variable ROOM ""
+    variable Seq 0
+
+    proc settle {ms} {
+        set v [namespace current]::_settled[incr [namespace current]::Seq]
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 20000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[uplevel 1 [list expr $script]]} return
+            settle 100
+        }
+        error "never true within ${ms} ms: $script"
+    }
+
+    proc call {args} {
+        variable TIMEOUT
+        set var [namespace current]::_call[incr [namespace current]::Seq]
+        set $var ""
+        {*}$args \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var $TIMEOUT
+        return [set $var]
+    }
+
+    proc c {acc} { tacky client $acc }
+
+    proc join {acc nick} {
+        variable ROOM
+        variable TIMEOUT
+        set var [namespace current]::_j[incr [namespace current]::Seq]
+        set $var ""
+        set tag [tacky listen muc <Joined> -acc $acc -jid $ROOM [list apply {{v a} { set $v 1 }} $var]]
+        try {
+            [c $acc] muc join -jid $ROOM -nick $nick
+            wait_var $var $TIMEOUT
+        } finally {
+            tacky unlisten $tag
+        }
+    }
+
+    proc setup {} {
+        variable HOST
+        variable A
+        variable B
+        variable C
+        variable ROOM
+        server_tacky
+        foreach acc [list $A $B $C] {
+            set user [jid username $acc]
+            tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
+            tacky account enable -acc $acc
+        }
+        wait_events [lmap acc [list $A $B $C] { list message <CatchupDone> -acc $acc -jid "" }] 30000
+        server_befriend $A $B
+        foreach acc [list $A $B $C] {
+            foreach peer [list $A $B $C] {
+                if {$peer ne $acc} { [c $acc] omemo set_enabled -jid $peer -value 0 }
+            }
+        }
+        set ROOM "spin-[clock microseconds]@conference.$HOST"
+        join $A owner
+        lassign [call [c $A] muc create_instant -jid $ROOM] ok err
+        if {$ok ne "ok"} { error "the room was not unlocked: $err" }
+        foreach acc [list $A $B $C] { [c $acc] omemo set_enabled -jid $ROOM -value 0 }
+        join $B bee
+        join $C sea
+        waitUntil {[[c $B] roster subscription -jid $A] eq "both"
+            && [[c $A] roster subscription -jid $B] eq "both"}
+    }
+
+    proc cleanup {} {
+        server_tacky_destroy
+    }
+
+    # The row of $body in $chat at $acc, "" while none.
+    proc row {acc chat body} {
+        foreach m [dict get [[c $acc] message messagestore get latest $chat] messages] {
+            if {[::test::helpers::msgText $m] eq $body} { return $m }
+        }
+        return ""
+    }
+    proc pins {acc chat} {
+        lmap p [tacky chats shared_pins -acc $acc -jid $chat] { list [dict get $p by] [dict get $p own] }
+    }
+    proc rows {acc chat} {
+        llength [dict get [[c $acc] message messagestore get latest $chat] messages]
+    }
+    # A message of $from to $to, stored at both; its id at $from.
+    proc said {from to chat toChat body} {
+        variable TIMEOUT
+        tacky message send -acc $from -chat $chat -body $body
+        waitUntil {[row $to $toChat $body] ne ""} [expr {2 * $TIMEOUT}]
+        waitUntil {[set r [row $from $chat $body]] ne ""
+            && ([string match *?join $chat] ? [dict get $r server_id] ne "" : 1)}
+        dict get [row $from $chat $body] id
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::sharedpins_int::setup }
+        -cleanup { ::test::sharedpins_int::cleanup }
+    }
+
+    test sharedpins-int-1to1-pin-and-unpin-by-the-peer \
+        {spina's pin of spinb's message reaches spinb (by spina), no marker becomes a row, and spinb's unpin clears it at both} \
+        {*}$common -body {
+            variable A
+            variable B
+            set id [said $B $A $A $B "pin me [clock microseconds]"]
+            set atA [dict get [lindex [dict get [[c $A] message messagestore get latest $B] messages] end] id]
+            set n [rows $A $B]
+            set mine [tacky chats pin_shared -acc $A -jid $B -id $atA]
+            waitUntil {[llength [pins $B $A]] == 1}
+            set got [list [lmap p $mine { dict get $p own }] [pins $B $A]]
+            set bid [dict get [lindex [dict get [[c $B] message messagestore get latest $A] messages] end] id]
+            tacky chats unpin_shared -acc $B -jid $A -id $bid
+            waitUntil {[llength [pins $A $B]] == 0}
+            lappend got [pins $B $A] [expr {[rows $A $B] == $n}] [expr {[rows $B $A] == $n}]
+        } -result {1 {{spina@example.local 0}} {} 1 1}
+
+    test sharedpins-int-1to1-under-omemo \
+        {with OMEMO on both ways spina's pin reaches spinb, opened from the envelope} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            [c $A] omemo set_enabled -jid $B -value 1
+            [c $B] omemo set_enabled -jid $A -value 1
+            set body "sealed pin me [clock microseconds]"
+            tacky message send -acc $B -chat $A -body $body
+            waitUntil {[row $A $B $body] ne ""} [expr {3 * $TIMEOUT}]
+            set n [rows $B $A]
+            set r [row $A $B $body]
+            # The first OMEMO send may wait for keys: try again as the error says.
+            set deadline [expr {[clock milliseconds] + 3 * $TIMEOUT}]
+            while {[catch {tacky chats pin_shared -acc $A -jid $B -id [dict get $r id]} err]} {
+                if {![string match "*not ready*" $err] || [clock milliseconds] > $deadline} { error $err }
+                settle 500
+            }
+            waitUntil {[llength [pins $B $A]] == 1} [expr {2 * $TIMEOUT}]
+            list [dict get $r encryption] [pins $B $A] [expr {[rows $B $A] == $n}]
+        } -result {omemo {{spina@example.local 0}} 1}
+
+    test sharedpins-int-1to1-stranger-refused-and-dropped \
+        {spina's pin to spinc (no mutual subscription) is refused, and a marker spinc writes by hand is dropped at spina, no row} \
+        {*}$common -body {
+            variable A
+            variable C
+            set refused [catch {tacky chats pin_shared -acc $A -jid $C -id whatever} err]
+            [c $C] write [j message -to $A -type chat -id hand-1 {
+                j origin-id -ns urn:xmpp:sid:0 -id hand-1
+                j pin -ns urn:tacky:pin:0 -id some-message -action pin
+                j body -body "pinned a message"
+                j store -ns urn:xmpp:hints
+            }]
+            # A message after it, so the marker had its turn when this lands
+            # (a stranger's message may be held as a request: then a wait).
+            set after "after [clock microseconds]"
+            tacky message send -acc $C -chat $A -body $after
+            catch {waitUntil {[row $A $C $after] ne ""} 8000}
+            list $refused [string match "not allowed:*" $err] [pins $A $C] \
+                [expr {[row $A $C "pinned a message"] eq ""}] [expr {[rows $A $C] <= 1}]
+        } -result {1 1 {} 1 1}
+
+    test sharedpins-int-room-owner-pins-participants-may-not \
+        {in the room the owner's pin reaches both participants by nick; a participant's pin_shared is refused, and its marker written by hand is dropped at the others} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable ROOM
+            set chat $ROOM?join
+            set body "room pin me [clock microseconds]"
+            tacky message send -acc $B -chat $chat -body $body
+            waitUntil {[set r [row $A $chat $body]] ne "" && [dict get $r server_id] ne ""}
+            waitUntil {[row $C $chat $body] ne ""}
+            set r [row $A $chat $body]
+            set n [rows $B $chat]
+            tacky chats pin_shared -acc $A -jid $chat -id [dict get $r id]
+            waitUntil {[llength [pins $B $chat]] == 1 && [llength [pins $C $chat]] == 1}
+            set got [list [pins $A $chat] [pins $B $chat] [pins $C $chat]]
+            set rc [row $C $chat $body]
+            lappend got [catch {tacky chats unpin_shared -acc $C -jid $chat -id [dict get $rc id]} err] \
+                [string match "not allowed:*" $err]
+            [c $C] write [j message -to $ROOM -type groupchat -id hand-2 {
+                j origin-id -ns urn:xmpp:sid:0 -id hand-2
+                j pin -ns urn:tacky:pin:0 -id [dict get $r server_id] -action unpin
+                j body -body "unpinned a message"
+            }]
+            set after "after [clock microseconds]"
+            tacky message send -acc $C -chat $chat -body $after
+            waitUntil {[row $A $chat $after] ne "" && [row $B $chat $after] ne ""}
+            lappend got [llength [pins $A $chat]] [llength [pins $B $chat]] [expr {[rows $B $chat] == $n + 1}]
+        } -result {{{owner 1}} {{owner 0}} {{owner 0}} 1 1 1 1 1}
+
+    test sharedpins-int-room-history-from-the-owner \
+        {an occupant out of the room when the owner pinned reads the pin from the room's history on rejoining} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable ROOM
+            set chat $ROOM?join
+            set body "history pin me [clock microseconds]"
+            tacky message send -acc $B -chat $chat -body $body
+            waitUntil {[set r [row $A $chat $body]] ne "" && [dict get $r server_id] ne ""}
+            waitUntil {[row $C $chat $body] ne ""}
+            [c $C] muc leave -jid $ROOM
+            waitUntil {![[c $C] muc is_joined -jid $ROOM]}
+            tacky chats pin_shared -acc $A -jid $chat -id [dict get [row $A $chat $body] id]
+            waitUntil {[llength [pins $B $chat]] == 1}
+            join $C sea
+            waitUntil {[llength [pins $C $chat]] == 1} 15000
+            pins $C $chat
+        } -result {{owner 0}}
+}
+
+cleanupTests

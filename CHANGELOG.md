@@ -3,6 +3,13 @@
 ## Unreleased
 
 Host-visible
+- Shared pins, "pin for everyone" (urn:tacky:pin:0, docs/protocol/pin-0.md):
+  `chats pin_shared`, `unpin_shared`, `shared_pins` and `chats <SharedPins>`
+  (type `SharedPin`). In a 1:1 chat either party pins while the
+  subscription is mutual, in a room a moderator, admin or owner; anyone
+  allowed to pin may unpin. The account's own pins (`pin_message`) are
+  unchanged. Not allowed is an error, and so is an OMEMO chat whose keys
+  are still being fetched (try again).
 - New request `chatlist move {acc, jid, place}`: a pinned chat goes to
   another 1-based place of the pin list (as ChatEntry.pinned counts), the
   others shifting; a place out of range is clamped to the first or the
