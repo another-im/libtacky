@@ -2211,6 +2211,69 @@ test muc-join-timer-after-a-sleep-still-gives-a-silent-room-up \
         }
     } -result {1 {{error {The room did not answer}}} remote-server-timeout 0}
 
+# A join the library makes by itself (JoinIfExists, C34) asks the room's
+# disco#info before its presence; the join's clock (JoinClock, MUCJOIN)
+# covers the join from the presence written, not the disco#info's wait,
+# which iq's own clock times, and a move of the clock meanwhile arms no
+# timer (integ/1.2.2).
+proc muc_join_if_exists_watched {room} {
+    c.conn configure -bound-jid user@test.example.com/res
+    set ::got {}
+    set ::errev {}
+    tacky listen muc <Error> {apply {{ev} { lappend ::errev [dict get $ev -error] }}}
+    c muc JoinIfExists -jid $room -nick me \
+        -command [list apply {{r} { lappend ::got ok }}] \
+        -onerror [list apply {{e} { lappend ::got [list error $e] }}]
+}
+
+proc muc_join_presences {room} {
+    set n 0
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "presence" && [string match $room/* [xsearch $st -get @to]]} { incr n }
+    }
+    return $n
+}
+
+test muc-join-if-exists-clock-starts-at-the-presence \
+    {a join waiting for the room's disco#info is not given up by the join's clock; the clock starts once the presence is written} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_if_exists_watched room@muc.example.com
+            muc_wait 300
+            set before [list $::got $::errev [c muc IsJoining room@muc.example.com] \
+                [muc_join_presences room@muc.example.com]]
+            muc_room_there room@muc.example.com
+            set sent [muc_join_presences room@muc.example.com]
+            muc_wait 300
+            list $before $sent $::got $::errev [c muc IsJoining room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{} {} 1 0} 1 {{error {The room did not answer}}} remote-server-timeout 0}
+
+test muc-join-if-exists-clock-moves-arm-no-timer-before-the-presence \
+    {the link going and coming back while a join waits for the room's disco#info arms no join timer; the room's answer then joins} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_if_exists_watched room@muc.example.com
+            c muc OnConnState -state offline
+            c muc OnResumed
+            muc_wait 300
+            set before [list $::got $::errev [c muc IsJoining room@muc.example.com]]
+            muc_room_there room@muc.example.com
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            list $before $::got $::errev [c muc is_joined -jid room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{} {} 1} ok {} 1}
+
 test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answers -onerror} \
     {*}$muc_common \
     -body {

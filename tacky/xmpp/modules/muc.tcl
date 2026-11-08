@@ -769,6 +769,7 @@ snit::type tacky_muc {
                 $self JoinGone $roomJid $stanza
                 return
             }
+            $self ArmJoinTimer $roomJid
             $self SendJoinPresence $roomJid
         }
         set info [$self ParseRoomInfo $roomJid $stanza]
@@ -1466,8 +1467,6 @@ snit::type tacky_muc {
             lappend JoinCallbacks($opts(-jid)) \
                 [list $opts(-command) $opts(-onerror)]
         }
-        $self ArmJoinTimer $opts(-jid)
-
         # XEP-0045 §7.12: our reserved nick in the room is asked before we
         # enter it (once a session), beside the disco#info, so it costs the
         # join no round trip; a refusal of the join's nick is tried once
@@ -1485,7 +1484,9 @@ snit::type tacky_muc {
             # JoinIfExists: the presence goes out on the disco#info's
             # answer (OnRoomInfo), unless the room is not there.
             dict set Rooms($opts(-jid)) await 1
+            $self ArmJoinTimer $opts(-jid)
         } else {
+            $self ArmJoinTimer $opts(-jid)
             $self SendJoinPresence $opts(-jid)
         }
         $self emit muc <Joining> -jid $opts(-jid)
@@ -1693,12 +1694,17 @@ snit::type tacky_muc {
 
     # (Re)arm a pending join's timer from now, for $ms or else what the
     # join's clock gives (JoinClock): JoinTimeoutMs live, iq's
-    # -offline-timeout offline, no timer held.
+    # -offline-timeout offline, no timer held. A JoinIfExists join whose
+    # presence still waits for the room's disco#info (Rooms await) has no
+    # timer either: the clock covers the join once its presence is written
+    # or queued (OnRoomInfo arms it then), and the disco#info is timed by
+    # iq's own clock, whose timeout answer sends the presence.
     method ArmJoinTimer {roomJid {ms ""}} {
         if {[info exists JoinTimers($roomJid)]} { after cancel $JoinTimers($roomJid) }
         set JoinTimers($roomJid) ""
         unset -nocomplain JoinArmedAt($roomJid)
         if {$JoinClock eq "held"} return
+        if {[info exists Rooms($roomJid)] && [dict getdef $Rooms($roomJid) await 0]} return
         if {$ms eq ""} {
             set ms $JoinTimeoutMs
             if {$JoinClock eq "offline"
