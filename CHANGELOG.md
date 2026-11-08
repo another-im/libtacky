@@ -6,9 +6,15 @@ Host-visible
 - New request `chatlist move {acc, jid, place}`: a pinned chat goes to
   another 1-based place of the pin list (as ChatEntry.pinned counts), the
   others shifting; a place out of range is clamped to the first or the
-  foot. Every row whose place changed is re-emitted and the new order is
+  foot. Every pinned row is re-emitted with its place and the new order is
   synced on urn:tacky:chatpins:0 as a pin is; a move to the same place
   changes nothing. Fails on a chat with no row and on one not pinned.
+- A secret chat's pin keeps its place among the others through another
+  device's list (it went to the foot before), and a pin, unpin or move
+  that changes only where a secret chat's pin sits is kept on this device:
+  no new stamp, nothing published.
+- A pin change made here no longer tells `chatlist <Remove>` for a chat
+  pinned on another device that has no row here.
 
 ## 1.2.2 — 2026-11-08
 

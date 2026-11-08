@@ -4107,7 +4107,7 @@
         },
         "move": {
           "kind": "request",
-          "doc": "Move a pinned chat to another place in the pinned run, the chats between shifting by one: a place before the first is the first, one past the foot the foot. Places count as ChatEntry.pinned does, a chat pinned on another device that has no row here among them. Every row whose place changed is re-emitted, and the new order is synced as `pin`'s is; a secret chat's pin stays on this device wherever it moves. A move to the place the chat has changes nothing. Fails on a chat the list has no row for and on one that is not pinned (\"not pinned: J\"). Answers the pin list.",
+          "doc": "Move a pinned chat to another place in the pinned run, the chats between shifting by one: a place before the first is the first, any place after the foot the foot. Places count as ChatEntry.pinned does, a chat pinned on another device that has no row here among them. Every pinned row this device has is re-emitted with its place, and the new order is synced as `pin`'s is; a secret chat's pin stays on this device wherever it moves and keeps its place through another device's list, and a move that changes only where a secret chat's pin sits is kept here, not synced. A move to the place the chat has changes nothing. Fails on a chat the list has no row for and on one that is not pinned (\"not pinned: J\"). Answers the pin list.",
           "since": "1.2.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

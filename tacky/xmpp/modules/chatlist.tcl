@@ -292,7 +292,10 @@ snit::type tacky_chatlist {
     # touched: an unpin moves the places of everything behind it, and the
     # frontend sorts on the place, not on membership. A change is stamped
     # and published (pte_seal); a pin or unpin that changes nothing is
-    # neither.
+    # neither, and one that changes only where a secret chat's pin sits (the
+    # synced list the same) is kept here, unstamped and unpublished: a newer
+    # stamp on the same list would win over another device's change this
+    # one has not seen yet.
     tackymethod pin {args} {
         set chatJid [$self PinArg $args]
         if {[$self EntryFor $chatJid] eq ""} {
@@ -319,9 +322,11 @@ snit::type tacky_chatlist {
     # move -jid J -place N: the pinned chat J to place N of the pin list
     # (1-based, the numbering `pinned` reports, a chat pinned elsewhere that
     # has no row here counted), the others shifting; a place before the
-    # first is the first, one past the foot the foot. Stamped, re-emitted
-    # and published as a pin is; a move to the place it has is neither. A
-    # secret chat's pin stays on this device wherever it moves (PinsItem).
+    # first is the first, any place after the foot the foot. Stamped,
+    # re-emitted and published as a pin is; a move to the place it has is
+    # neither. A secret chat's pin stays on this device wherever it moves
+    # (PinsItem), and keeps its place there through another device's list
+    # (applyRemotePins).
     tackymethod move {args} {
         set chatJid [$self PinArg $args move]
         if {![dict exists $args -place]
@@ -347,8 +352,17 @@ snit::type tacky_chatlist {
     }
 
     method PinsChangedHere {pins} {
+        if {[$self Synced $pins] eq [$self Synced [$self Pins]]} {
+            $self SetPins $pins [$self pinsTs] EmitEntry
+            return
+        }
         $self SetPins $pins [$self FreshPinsTs] EmitEntry
         catch {$client pte_seal publish chatpins}
+    }
+
+    # The pins the node carries: every one but a secret chat's.
+    method Synced {pins} {
+        lmap jid $pins { expr {[$self Secret $jid] ? [continue] : $jid} }
     }
 
     method PinArg {opts {verb pin/unpin}} {
@@ -395,7 +409,7 @@ snit::type tacky_chatlist {
     method PinsItem {} {
         lassign [$self pinsSnapshot] ts jids
         # A secret chat's pin stays on this device (otr.tcl).
-        set jids [lmap jid $jids { expr {[$self Secret $jid] ? [continue] : $jid} }]
+        set jids [$self Synced $jids]
         list $ts [::tacky::core::xml::write [j chats -ns $NS_PINS {
             foreach jid $jids { j chat -jid $jid }
         }]]
@@ -443,19 +457,32 @@ snit::type tacky_chatlist {
     # here whole when it is newer, and nothing is published back. Every
     # chat it moves that has a row is re-emitted; a chat it names that has
     # none is kept for when it does. 1 when applied, 0 for one not newer.
+    # Another device's list never names a secret chat: ours keep their
+    # pins, each right after the pin before it here that the list still
+    # holds (a secret one already placed counted), at the head when none
+    # is, so a place the user moved it to survives.
     method applyRemotePins {ts jids} {
         if {![string is entier -strict $ts] || $ts <= [$self pinsTs]} { return 0 }
-        # Another device's list never names a secret chat: ours keep their pins.
-        foreach jid [$self Pins] {
-            if {[$self Secret $jid] && $jid ni $jids} { lappend jids $jid }
+        set old [$self Pins]
+        for {set i 0} {$i < [llength $old]} {incr i} {
+            set jid [lindex $old $i]
+            if {![$self Secret $jid] || $jid in $jids} continue
+            set at 0
+            for {set k [expr {$i - 1}]} {$k >= 0} {incr k -1} {
+                set before [lsearch -exact $jids [lindex $old $k]]
+                if {$before >= 0} { set at [expr {$before + 1}]; break }
+            }
+            set jids [linsert $jids $at $jid]
         }
         $self SetPins $jids $ts EmitIfChat
         return 1
     }
 
     # The pins and their stamp kept, then every chat in the old order or
-    # the new told through $emit.
-    method SetPins {pins ts emit} {
+    # the new told: one still pinned only when it has a row (a pin made on
+    # another device whose chat is not here has nothing to say), one that
+    # left the run through $left.
+    method SetPins {pins ts left} {
         set before [$self Pins]
         $client setting set -key chatlist_pinned -value $pins
         $client setting set -key chatlist_pinned_ts -value $ts
@@ -465,7 +492,11 @@ snit::type tacky_chatlist {
         foreach chatJid [concat $before $pins] {
             if {$chatJid in $touched} continue
             lappend touched $chatJid
-            $self $emit $chatJid
+            if {$chatJid in $pins} {
+                $self EmitIfChat $chatJid
+            } else {
+                $self $left $chatJid
+            }
         }
     }
 

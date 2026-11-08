@@ -142,9 +142,15 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   count it, so a row's `pinned` may skip a number until that chat appears.
 - Pinning needs a row for the chat (`chatlist.tcl:pin`); unpinning does not.
 - `move` (since 1.2.3) takes a pinned chat with a row to a 1-based place in
-  the list, the others shifting; a place before the first is the first, one
-  past the foot the foot (`chatlist.tcl:move`). A secret chat's pin moves
-  among the others here and still stays out of the published list.
+  the list, the others shifting; a place before the first is the first, any
+  place after the foot the foot (`chatlist.tcl:move`). A secret chat's pin
+  moves among the others here and still stays out of the published list.
+- A change here whose published list is the one already there (only a
+  secret chat's pin moved, pinned or unpinned) is kept on this device with
+  the stamp it had and is not published.
+- A newer list from another device keeps this device's secret pins, each
+  right after the pin before it here that the list still holds, at the head
+  when there is none (`chatlist.tcl:applyRemotePins`).
 - Closed chats are this device's alone (`chatlist_closed`); closing a chat
   does not touch the pin list.
 
