@@ -1,5 +1,52 @@
 # Changes
 
+## 1.2.6 — 2026-11-10
+
+Built on 1.2.5 (64746ee1). A patch of the 1.2 line: the room invite and
+moderation fixes of the second interop batch (issue 28), and two from an
+Android log. A room's password no longer reaches a row, a preview, a
+notification or the XML view; a store an earlier build left with a room
+filed as a contact is tidied once.
+
+Host-visible
+- An invite row's body (`invite` content) is always tacky's own words,
+  never the body it came with: ejabberd writes the room's password into
+  the body of an invite it relays. The password stays in the stored
+  invite for `muc accept_invite` and in `muc <Invite>`'s `-password`.
+- `message raw_xml` of a room invite hides the password (`<password/>`,
+  XEP-0249's password attribute and its words in the body read
+  `[hidden]`). Once, at the client's start, rows an earlier build kept
+  are redacted, and a plain chat with a room's own JID that holds only
+  that room's relayed invites, for a room on record, is cleared (archived
+  under `preserve_history`) and removed from the chat list.
+- New `Message.moderated_by` and `Message.retract_reason` (XEP-0425):
+  the moderator and reason of a room message a moderator retracted, kept
+  on the tombstone, so they survive a reload and come with a moderation
+  through the archive; in backups too. Absent on rows stored before.
+- A mediated invite a semi-anonymous room relays naming the inviter by
+  the room's own occupant JID (Prosody) comes as `muc <Invite>`
+  `-request 1`, shown for the user to accept or decline, never joined
+  unasked; before, it was told as `message <Blocked>` with the room's
+  JID. Such invites the account archive kept while we were away become
+  the same request once the room answers as a conference, and more
+  invites from a room whose request is pending merge into it.
+- With the store at `call`, a request for a module the call tier has not
+  is refused as such (`<module> <method>: the main tier is closed`), and a
+  notify for one is dropped, where both failed with a bare Tcl error.
+
+Fixes
+- A room invite is never filed as a 1:1 message in a chat keyed by the
+  room's JID (a 1:1 archive page drops it; catch-up and live files it
+  under the room's invites as before).
+- `muc affiliation -target` is sent bare (XEP-0045 9.1, 9.3): a ban of
+  an occupant's full real JID was refused by Prosody (jid-malformed) and
+  silently did not happen.
+- A group call answer (accept, decline, left) to an invite that came in
+  the clear goes in the clear, so a peer on OMEMO 0.3 alone stops
+  ringing; an invite that came sealed is answered sealed, as before.
+- A MUC service whose rooms refused the reserved-nick node
+  (`x-roomuser-item`, ejabberd) is not asked it again for its other rooms.
+
 ## 1.2.5 — 2026-11-09
 
 Built on 1.2.4 (b8f48832). A patch of the 1.2 line: the fixes of the
