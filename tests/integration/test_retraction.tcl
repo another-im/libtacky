@@ -187,6 +187,57 @@ namespace eval ::test::retraction_int {
                 [tomb [rowById $B $A $bid]] [tomb [rowById $A $B $aid]] $kinds
         } -result {1 {} {1 0} {1 0} {{original {take it back}} {retract {}}}}
 
+    # Whether $acc knows a device of $peer, asking for its lists again
+    # while it knows none.
+    proc knowsDevice {acc peer} {
+        set c [tacky client $acc]
+        if {[llength [$c omemo device_list -jid $peer]]} { return 1 }
+        $c omemo prepare_chat -jid $peer
+        return 0
+    }
+
+    # interop#9 S14: in a chat on OMEMO 2 the retraction's <retract/>,
+    # fallback body and <fallback/> ride inside the envelope; beside it
+    # only the server's elements and the bare <retract/> the server's
+    # archive goes by, and no body.
+    test retraction-int-under-omemo-2-rides-inside-the-envelope \
+        {on OMEMO 2 a retraction goes as a :2 envelope with no body in the clear and still leaves a tombstone on both sides} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            foreach {acc peer} [list $A $B $B $A] {
+                [tacky client $acc] omemo set_enabled -jid $peer -value 1
+                tacky omemo set_mode -acc $acc -jid $peer -mode modern
+            }
+            # Each knows a device of the other first: a fresh account's
+            # list may not be out when the setup ends, and a send to a
+            # peer with no known device fails at once.
+            waitUntil {[knowsDevice $A $B] && [knowsDevice $B $A]} [expr {3 * $TIMEOUT}]
+            set body "sealed and gone [clock microseconds]"
+            tacky message send -acc $A -chat $B -body $body
+            waitUntil {[llength [rowsOf $B $A $body]] && [llength [rowsOf $A $B $body]]} [expr {3 * $TIMEOUT}]
+            set aid [dict get [row $A $B $body] id]
+            set bid [dict get [row $B $A $body] id]
+            set c [tacky client $A]
+            $c conn console_backlog 400
+            set ev [awaitEvent message <Retracted> -acc $B -jid $A {
+                tacky message retract -acc $A -chat $B -id $aid
+            }]
+            set wire ""
+            foreach e [$c conn console 1] {
+                set xml [dict get $e xml]
+                if {[string match out* [dict get $e dir]] && [string match *<retract* $xml]} { set wire $xml }
+            }
+            list [expr {[dict get $ev -id] eq $bid}] \
+                [string match "*<encrypted xmlns='urn:xmpp:omemo:2'*" $wire] \
+                [string match *<body* $wire] [string match *<fallback* $wire] \
+                [dict get [rowById $B $A $bid] encryption] \
+                [tomb [rowById $B $A $bid]] [tomb [rowById $A $B $aid]] \
+                [llength [rowsOf $B $A "This message was retracted."]]
+        } -result {1 1 0 0 omemo {1 0} {1 0} 0}
+
     # XEP-0424 §6: only the author retracts. retrb sends a <retract/>
     # naming retra's message (by the id it went out under); retra's row is
     # untouched, and the stanza's fallback body shows nowhere.
