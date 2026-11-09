@@ -59,6 +59,13 @@ if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
   the caller checks a hash or a MAC of the ciphertext. Another key length is
   the `ARG` error "the key is 16 or 32 bytes", another IV length "the iv is
   16 bytes".
+- `aes_cbc_encrypt KEY IV PLAIN`, `aes_cbc_decrypt KEY IV CIPHER` -- AES-CBC
+  with PKCS #7 padding (XEP-0448's `aes-256-cbc-pkcs7`), AES-128 or AES-256
+  as KEY is 16 or 32 bytes, a 16-byte IV. Encrypt always adds a padding
+  block's worth (1 to 16 bytes); a ciphertext that is no whole number of
+  blocks, or whose padding does not check, is the `CRYPTO` error "aes-cbc:
+  bad padding". No integrity: the caller checks a hash of the plaintext.
+  Another key or IV length is the `ARG` error as for `aes_ctr`.
 - `random N` -- N (1 to 65536) bytes from the operating system's generator.
 - `hashcash_solve PREFIX SUFFIX ?START? ?MAX?` -- the first counter from START
   (0) within MAX tries (1000000) whose lowercase hex SHA-256 of

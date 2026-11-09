@@ -335,6 +335,43 @@ foreach {what key ct} {
 # (Python's cryptography, OpenSSL, gives the same 48 bytes).
 check "aes_ctr counts over all 128 bits and wraps" \
     {[binary encode hex [tacky::crypto::aes_ctr [string repeat \x00 16] [string repeat \xff 16] [string repeat \x00 48]]] eq "3f5b8cc9ea855a0afa7347d23e8d664e66e94bd4ef8a2c3b884cfa59ca342b2e58e2fccefa7e3061367f1d57a4e7455a"}
+set k32x [string repeat k 32]
+# -- aes_cbc_encrypt / aes_cbc_decrypt: NIST SP 800-38A F.2.1 (CBC-AES128) and
+#    F.2.5 (CBC-AES256); PKCS #7 pads the four whole blocks with a fifth, so
+#    the vector is the first 64 bytes of what comes out. ----------------------
+set bIv [binary decode hex 000102030405060708090a0b0c0d0e0f]
+foreach {what key ct} {
+    F.2.1 2b7e151628aed2a6abf7158809cf4f3c
+          7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7
+    F.2.5 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4
+          f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b
+} {
+    set key [binary decode hex $key]
+    set out [tacky::crypto::aes_cbc_encrypt $key $bIv $cPt]
+    check "aes_cbc_encrypt is SP 800-38A $what, a padding block after it" \
+        {[string length $out] == 80 && [binary encode hex [string range $out 0 63]] eq $ct}
+    check "aes_cbc_decrypt opens SP 800-38A $what padded" {[tacky::crypto::aes_cbc_decrypt $key $bIv $out] eq $cPt}
+    set rc [catch {tacky::crypto::aes_cbc_decrypt $key $bIv [binary decode hex $ct]} msg]
+    check "aes_cbc_decrypt refuses $what with no padding block" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+}
+foreach n {0 1 15 16 17 1000} {
+    set p [tacky::crypto::random [expr {$n ? $n : 1}]]
+    if {!$n} { set p "" }
+    set c [tacky::crypto::aes_cbc_encrypt $k32x [string repeat i 16] $p]
+    check "aes_cbc pads $n bytes to [expr {($n / 16 + 1) * 16}] and opens them" \
+        {[string length $c] == ($n / 16 + 1) * 16 && [tacky::crypto::aes_cbc_decrypt $k32x [string repeat i 16] $c] eq $p}
+}
+set rc [catch {tacky::crypto::aes_cbc_decrypt $k32x [string repeat i 16] [string repeat x 17]} msg]
+check "aes_cbc_decrypt refuses a part block" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tacky::crypto::aes_cbc_decrypt $k32x [string repeat i 16] ""} msg]
+check "aes_cbc_decrypt refuses nothing" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tacky::crypto::aes_cbc_decrypt [string repeat k 24] [string repeat i 16] [string repeat x 16]} msg]
+check "aes_cbc takes a 16- or 32-byte key" {$rc == 1 && $msg eq "the key is 16 or 32 bytes"}
+set rc [catch {tacky::crypto::aes_cbc_decrypt $k32x [string repeat i 32] [string repeat x 16]} msg]
+check "aes_cbc takes a 16-byte iv alone" {$rc == 1 && $msg eq "the iv is 16 bytes"}
+set rc [catch {tacky::crypto::aes_cbc_encrypt $k32x [string repeat i 16]} msg]
+check "aes_cbc_encrypt wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
 set k32 [tacky::crypto::random 32]
 set i16 [tacky::crypto::random 16]
 set big [tacky::crypto::random 65536]

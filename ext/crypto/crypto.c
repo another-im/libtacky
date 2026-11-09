@@ -56,6 +56,12 @@
  *       the same length out: the one call encrypts and decrypts. No
  *       integrity: the caller checks a hash or a MAC over the ciphertext,
  *       and never counts twice through one key and IV.
+ *   tacky::crypto::aes_cbc_encrypt KEY IV PLAIN  -> ciphertext
+ *   tacky::crypto::aes_cbc_decrypt KEY IV CIPHER -> plaintext
+ *       AES-CBC with PKCS #7 padding (XEP-0448's aes-256-cbc-pkcs7),
+ *       AES-128 or AES-256 by KEY's length, a 16-byte IV. A ciphertext that
+ *       is no whole number of blocks or whose padding fails is a CRYPTO
+ *       error. No integrity: the caller checks a hash of the plaintext.
  *   tacky::crypto::random N                     -> N random bytes (1 to 65536)
  *   tacky::crypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
  *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
@@ -465,6 +471,39 @@ AesCtrCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
     scratch_free(out, (size_t) inLen);
     return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "aes-ctr failed");
+}
+
+/* ---- aes_cbc_encrypt / aes_cbc_decrypt --------------------------------------- */
+
+/* AES-CBC with PKCS #7 padding, AES-128 or AES-256 by the key's length, a
+ * 16-byte IV. cd is 1 for encrypt. A decrypt whose input is no whole number
+ * of blocks, or whose padding does not check, is a CRYPTO error: CBC has no
+ * integrity of its own, so the caller checks a hash of what comes out. */
+static int
+AesCbcCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *key, *iv, *in;
+    Tcl_Size keyLen, ivLen, inLen;
+    size_t outLen = 0, cap;
+    unsigned char *out;
+    int encrypt = cd != NULL, ok;
+
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "key iv bytes");
+    if ((key = atcl_bytes(interp, objv[1], &keyLen)) == NULL) return TCL_ERROR;
+    if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
+    if ((in = atcl_bytes(interp, objv[3], &inLen)) == NULL) return TCL_ERROR;
+    if (keyLen != 16 && keyLen != 32) return fail(interp, TACKYCRYPTO_E_ARG, "the key is 16 or 32 bytes");
+    if (ivLen != 16) return fail(interp, TACKYCRYPTO_E_ARG, "the iv is 16 bytes");
+    /* Encrypt pads to the next whole block, one more when already whole. */
+    cap = encrypt ? (size_t) inLen + 16 : (size_t) inLen;
+    if (cap == 0) cap = 1;
+    out = scratch(cap);
+    ok = (encrypt ? tacky_crypto_aes_encrypt : tacky_crypto_aes_decrypt)(
+             TACKY_CRYPTO_AES_CBC_PKCS7, key, (size_t) keyLen, iv, in, (size_t) inLen,
+             out, cap, &outLen) == 0;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
+    scratch_free(out, cap);
+    return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, encrypt ? "aes-cbc failed" : "aes-cbc: bad padding");
 }
 
 /* ---- random --------------------------------------------------------------- */
@@ -1566,6 +1605,8 @@ Tackycrypto_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_seal", AeadCmd, (void *) 1, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_open", AeadCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_ctr", AesCtrCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_cbc_encrypt", AesCbcCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_cbc_decrypt", AesCbcCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::random", RandomCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::digest", DigestCmd, NULL, NULL);
