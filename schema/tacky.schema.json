@@ -3825,7 +3825,7 @@
           }
         },
         "Failed": {
-          "doc": "A call failed.",
+          "doc": "A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a <Warning> and the call rang on.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

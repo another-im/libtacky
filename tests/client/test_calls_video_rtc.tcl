@@ -104,6 +104,7 @@ proc vc_relay {src srcFull dst dstBare} {
         }
         if {[jid bare $to] ne $dstBare} continue
         dict set st attrs from $srcFull
+        if {$::vc_nomux} { set st [vc_strip_mux $st] }
         set child ""
         if {[llength [dict get $st children]]} {
             set child [dict get [lindex [dict get $st children] 0] tag]
@@ -111,6 +112,27 @@ proc vc_relay {src srcFull dst dstBare} {
         lappend ::vc_log [list $src [dict get $st tag] $child]
         $dst.conn feed $st
     }
+}
+
+# A peer that does not multiplex RTCP (interop #9 C36, Kaidan 0.16): with
+# ::vc_nomux set, the relay takes every <rtcp-mux/> and XEP-0338 <group/>
+# out of what crosses, so each side sees the other offer and answer with
+# neither, as such a peer would.
+set ::vc_nomux 0
+set ::vc_rtcp 0
+proc vc_strip_mux {node} {
+    if {[dict get $node tag] eq "candidate"
+            && [dict exists $node attrs component]
+            && [dict get $node attrs component] == 2} { incr ::vc_rtcp }
+    set kids {}
+    foreach k [dict get $node children] {
+        if {[dict get $k tag] eq "rtcp-mux"
+                || ([dict get $k tag] eq "group"
+                    && [dict get $k ns] eq "urn:xmpp:jingle:apps:grouping:0")} continue
+        lappend kids [vc_strip_mux $k]
+    }
+    dict set node children $kids
+    return $node
 }
 
 proc vc_answer_server {src srcFull st} {
@@ -334,6 +356,43 @@ test video-rtc-audio-call-has-no-video {the same rig without -video connects and
         set r
     } -result {{incoming-video 0} {video-events 0 0 0 0} {ended 0 0 0 0}}
 
+# Neither side multiplexes RTCP nor bundles (the relay strips both): a
+# webrtc build negotiates RTCP on its own component and the call connects
+# both ways, audio and then video, rather than refusing the offer or the
+# answer (interop #9 C36). The datachannel backend multiplexes whatever the
+# description says, so this is the webrtc backend's case.
+::tcltest::testConstraint webrtcMedia [expr {[tacky_native_backend] eq "webrtc"}]
+test video-rtc-call-without-rtcp-mux {a call whose peer neither muxes RTCP nor bundles connects, audio and video} \
+    -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set ::vc_nomux 1
+        try {
+            set r {}
+            set waits {}
+            foreach video {0 1} {
+                set ::_emitted {}
+                set ::vc_rtcp 0
+                set sid [c.calls start -to $R -video $video]
+                lappend waits [vc_wait {[vc_has $R <Incoming>]}]
+                c2.calls accept -sid $sid
+                lappend waits [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]
+                if {$video} {
+                    lappend waits [vc_wait {[vc_has $J <VideoTrack>] && [vc_has $R <VideoTrack>]}]
+                }
+                lappend r [list $video active [vc_has $J <Active>] [vc_has $R <Active>] \
+                    failed [vc_has $J <Failed>] [vc_has $R <Failed>] \
+                    video [vc_has $J <VideoTrack>] [vc_has $R <VideoTrack>] \
+                    rtcp-candidates [expr {$::vc_rtcp > 0}]]
+                c.calls hangup -sid $sid
+                lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+            }
+            if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+            set r
+        } finally {
+            set ::vc_nomux 0
+        }
+    } -result {{0 active 1 1 failed 0 0 video 0 0 rtcp-candidates 1} {1 active 1 1 failed 0 0 video 1 1 rtcp-candidates 1}}
 
 # -- Video added to a running audio call (since 1.2.0-beta4) ---------------
 #
@@ -374,7 +433,7 @@ proc vc_audio_call {} {
 }
 
 test video-rtc-camera-joins-audio-call {juliet turns her camera on in an audio call; romeo sees it, and his own camera follows when he turns it on} \
-    -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+    -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}
@@ -417,7 +476,7 @@ test video-rtc-camera-joins-audio-call {juliet turns her camera on in an audio c
     } -result {{before 0 0} {renegotiated 1 1 {} 1 1 {}} {juliet-video 1 1 1} {romeo-muted 1 0} {romeo-video 1 1 1 0} {list-video 1 1} {ended 1 1 0 0}}
 
 test video-rtc-camera-refused-keeps-audio {a peer that rejects the content-add: juliet's camera goes, the call stays up and can try again} \
-    -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+    -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}

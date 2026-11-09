@@ -143,6 +143,35 @@ test jinglesdp-to_sdp-bundle-and-extmap "BUNDLE group and extmap, the group nami
         [expr {"a=rtcp-mux" in $ls}]
 } -result {1 1 1 1}
 
+# Kaidan 0.16's session-accept (interop #9 C36): no <rtcp-mux/>, no BUNDLE
+# group, a candidate for each of RTP's and RTCP's components. The SDP must
+# say neither a=rtcp-mux nor a=group (a backend multiplexing on its own
+# would leave the peer's RTCP port unanswered) and keep component 2.
+test jinglesdp-to_sdp-no-rtcp-mux "an accept without rtcp-mux or BUNDLE maps to SDP without either, RTCP's candidates kept" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j content -ns $NS_JINGLE -creator initiator -name 0 -senders both {
+            j description -ns $NS_RTP -media audio -ssrc 2344770923 {
+                j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+            j transport -ns $NS_ICE_UDP -ufrag CKhP -pwd tRElue1ZhehLzIBZB9lVux {
+                j candidate -component 1 -foundation f57e -generation 0 -id a -ip 10.0.2.15 \
+                    -network 0 -port 49152 -priority 2130706431 -protocol udp -type host
+                j candidate -component 2 -foundation f57e -generation 0 -id b -ip 10.0.2.15 \
+                    -network 0 -port 49153 -priority 2130706430 -protocol udp -type host
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup active -body CF:CE
+            }
+        }
+    }]
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp $jingle -initiator 0]]
+    list \
+        [expr {"a=rtcp-mux" in $ls}] \
+        [llength [lsearch -all $ls a=group:*]] \
+        [expr {"a=candidate:f57e 1 udp 2130706431 10.0.2.15 49152 typ host generation 0" in $ls}] \
+        [expr {"a=candidate:f57e 2 udp 2130706430 10.0.2.15 49153 typ host generation 0" in $ls}]
+} -result {0 0 1 1}
+
 test jinglesdp-to_sdp-sources "ssrc and ssrc-group" -body {
     jinglesdp_test::reset
     set jingle [j jingle -ns $NS_JINGLE {
