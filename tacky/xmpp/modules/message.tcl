@@ -2401,11 +2401,19 @@ snit::type tacky_message {
                         # we know or the stranger rule admits (muc's
                         # RoomKnownOrAdmitted). One live would have asked the
                         # room about (VetInvite) is not asked now, and dropped.
+                        # Since 1.2.6 one live would have asked the room about
+                        # is asked now too (muc ArchivedInvite), filed once the
+                        # room answers as a conference (FileVettedInvites).
                         set inviteChat [$self InviteChat $msgNode]
                         if {$inviteChat ne ""} {
-                            if {![$client muc RoomKnownOrAdmitted \
-                                    [xsearch $msgNode -get @from] $msgNode]} {
-                                jlog debug "MAM: relayed invite from [xsearch $msgNode -get @from] dropped by the stranger rule"
+                            set iFrom [xsearch $msgNode -get @from]
+                            if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
+                                    && ![$client muc ArchiveVetted $iFrom]} {
+                                if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
+                                    jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
+                                } else {
+                                    jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
+                                }
                                 continue
                             }
                             set chatJid $inviteChat
@@ -2890,6 +2898,15 @@ snit::type tacky_message {
         set held [dict get $StrangerHeld held]
         dict lappend held $fromBare $resultNode
         dict set StrangerHeld held $held
+    }
+
+    # Archived relayed invitations from rooms that answered as conferences
+    # once asked (muc ArchivedInvite, OnInviteVetted): filed as their page
+    # would have filed them, bounding and sweeping nothing (CatchupPage's
+    # replay).
+    method FileVettedInvites {resultNodes} {
+        $self CatchupPage [dict create messages $resultNodes complete 0] "" "" 0 "" 1
+        return
     }
 
     # The held results of the senders $jids, in the order they came, and
@@ -4044,8 +4061,10 @@ snit::type tacky_message {
     }
 
     # A group call invite (XEP-0482, kind call) is {kind call room R id I
-    # inviter J video 0|1}, R the call's room and J the inviter's bare JID
-    # ("" when the room hides it). Its state is what became of it for us:
+    # inviter J video 0|1 ?clear 1?}, R the call's room and J the inviter's
+    # bare JID ("" when the room hides it), clear (since 1.2.6) when it came
+    # with no OMEMO around it, so our answers go in the clear too
+    # (groupcall InviteClear). Its state is what became of it for us:
     # '' (pending), joined (we went in: SettleCall, or our own invite),
     # declined (groupcall decline, or another device of ours rejected it),
     # missed (its inviter took it back), elsewhere (another device of ours
@@ -12251,6 +12270,15 @@ snit::type tacky_message {
                 set callOwn [expr {$ownId ne ""
                     || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
                 dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
+                # Since 1.2.6: one that came in the clear (no OMEMO around
+                # it) is marked so, and our accept, reject and left answer
+                # it in the clear (groupcall InviteClear): the invite told
+                # the room and the call already, and a peer with OMEMO 0.3
+                # alone cannot read a sealed one (interop vm/batch-2 G).
+                if {![dict exists $msgNode decrypted]
+                        && ![dict exists $msgNode matrix_decrypted]} {
+                    dict set invite clear 1
+                }
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
                 if {$callOwn} {
                     if {[$self InCall [dict getdef $invite room ""]]} {

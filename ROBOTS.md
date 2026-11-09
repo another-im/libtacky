@@ -545,6 +545,47 @@ known, subscribed, or rows in room?join): clearChat (archived under
 preserve_history, never deleted) and chatlist <Remove>. Any other row, an
 archived row, or no record of the room keeps the chat.
 
+**A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
+interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
+invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,
+Prosody), which matches no contact, so an invitation from a room we did not
+know was told as `message <Blocked>` with the room's JID: no card, and the
+room shown as a person to add. Now (muc.tcl NamesOccupant) such an inviter
+gets the contact-named path's treatment (VetInvite: the room's disco#info
+must say conference, one question per room at a time), and the invitation
+comes as `muc <Invite>` with `-request 1` and its row in `room?join`, like
+a stranger's contact request: shown for the user to accept or decline,
+never joined unasked. A room that answers as no conference, or not at all,
+drops it with no `<Blocked>` (a room's JID is never a stranger's notice).
+An inviter named by another room's occupant JID, or a stranger, is dropped
+as before; `messages_from_strangers` open still admits all of them at once
+(`-request 0`). Two more in the same release: an
+invitation of either kind the account archive kept while we were away is
+no longer dropped by the catch-up (CatchupPage hands it to muc
+ArchivedInvite): the room is asked the same way, and once it answers as a
+conference the archived result is filed as its page would have filed it
+(message FileVettedInvites, CatchupPage's replay), a row in `room?join`
+rung by nothing, as history is; from the archive nothing is ever told as
+`<Blocked>`. And a room's request merges what follows it: while the room's
+question is out, or while its invitation row is pending (neither accepted
+nor declined: messagestore pendingInvite, muc RequestPending), another
+invitation from it, live or archived, makes no new row and no new
+`<Invite>` (a burst in the archive keeps its newest). Once the user
+declines (the chat goes, holding declined invitations alone), the next
+invitation is a new request.
+
+**Call answers the way the invite came (2026-11-10, since 1.2.6, interop
+vm/batch-2 G).** Since 1.2.1 every XEP-0482 invite and answer in a chat
+whose OMEMO is on went sealed in an OMEMO 2 envelope or was withheld; a
+peer on OMEMO 0.3 alone (Dino) inviting in the clear never got our
+accept, reject or left, and kept ringing. Now a call invite stored with no
+OMEMO around it is marked `clear 1` in its row's invite dict (message.tcl,
+not host-visible), and `groupcall join` (from the row, or by `-chat`/`-id`:
+InviteClear), `decline` and the leave's `<left/>` answer it in the clear
+(SendToChat's `clear`). An answer to a sealed invite, and everything of a
+call we started (invite, retract, left), stay sealed or withheld as
+before. Rows stored before 1.2.6 carry no mark and answer as before.
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published

@@ -228,9 +228,15 @@ snit::type tacky_muc {
     # A `members` call's three lists as they come in, by tag.
     variable MembersPending -array {}
 
-    # Rooms we do not know whose mediated invitation, naming a contact, waits
-    # on their disco#info (VetInvite), so a burst asks each room once.
+    # Rooms we do not know whose mediated invitation, naming a contact or
+    # the room's own occupant, waits on their disco#info (VetInvite), so a
+    # burst asks each room once: {stanza S mucX X tell 0|1 archived R}, S
+    # the live invitation ("" for none yet), R the newest archived result
+    # (ArchivedInvite, "" for none).
     variable InviteVetting -array {}
+    # Rooms whose archived invitation is being filed now that they answered
+    # as a conference (OnInviteVetted, ArchiveVetted).
+    variable ArchiveVetted -array {}
 
     # Mediated invitations we sent, by their message's id: {room to sent-ms}.
     # The room's only word on one is a refusal, an error message with that
@@ -3447,8 +3453,27 @@ snit::type tacky_muc {
                 # a conference's invitation comes as a request for the host
                 # to accept or decline. Anything else meets the rule.
                 set inviter [xsearch [lindex $inviteNodes 0] -get @from]
+                # Since 1.2.6: one more from a room whose request is still
+                # pending (its row neither accepted nor declined) is that
+                # request again, no new row and no new <Invite>.
+                if {([$self IsContact $inviter] || [$self NamesOccupant $from $inviter])
+                        && [$self RequestPending [jid norm $from]]} {
+                    jlog debug "muc: invitation from $from merged into its pending request"
+                    return 1
+                }
                 if {[$self IsContact $inviter]} {
                     $self VetInvite [jid norm $from] $stanza $mucX
+                    return 1
+                }
+                # Since 1.2.6 (interop vm/batch-2 C): an inviter the room
+                # names by its own occupant JID (room/nick), as a
+                # semi-anonymous room relays a member's invitation (Prosody),
+                # is asked of the room the same way and comes as a request,
+                # as a stranger's contact request does: never joined unasked,
+                # and the room's JID is never told as a stranger's
+                # (<Blocked>), whatever it answers.
+                if {[$self NamesOccupant $from $inviter]} {
+                    $self VetInvite [jid norm $from] $stanza $mucX 0
                     return 1
                 }
                 $self Stranger $from $stanza
@@ -3673,22 +3698,49 @@ snit::type tacky_muc {
         expr {$sub in {to from both}}
     }
 
-    # Ask $room, which sent a mediated invitation naming a contact, for its
-    # disco#info: a conference identity makes it an <Invite> with -request
-    # 1, anything else (an error, no answer, a user's account) a <Blocked>.
-    method VetInvite {room stanza mucX} {
-        if {[info exists InviteVetting($room)]} {
-            jlog debug "muc: invitation from $room while it is being asked: dropped"
-            return
+    # Whether $inviter, as a mediated invitation from $from names it, is an
+    # occupant JID of that very room (room/nick).
+    method NamesOccupant {from inviter} {
+        if {$inviter eq "" || ![jid valid $inviter] || [jid resource $inviter] eq ""} {
+            return 0
         }
-        set InviteVetting($room) 1
-        $client iq request -type get -to $room \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnInviteVetted $room $stanza $mucX]
+        expr {[jid norm [jid bare $inviter]] eq [jid norm $from]}
     }
 
-    method OnInviteVetted {room stanza mucX answer} {
-        unset -nocomplain InviteVetting($room)
+    # Whether $room, one we do not know, has a request standing: an
+    # invitation of it in room?join neither accepted nor declined.
+    method RequestPending {room} {
+        if {[catch {$client message messagestore pendingInvite ${room}?join} p]} { return 0 }
+        return $p
+    }
+
+    # Ask $room, which sent a mediated invitation naming a contact, for its
+    # disco#info: a conference identity makes it an <Invite> with -request
+    # 1, anything else (an error, no answer, a user's account) a <Blocked>,
+    # or, with $tell 0 (an inviter named by occupant JID), nothing. More
+    # invitations while it is asked are the same one ($stanza "" is none
+    # live: ArchivedInvite's question).
+    method VetInvite {room stanza mucX {tell 1}} {
+        if {[info exists InviteVetting($room)]} {
+            if {$stanza ne "" && [dict get $InviteVetting($room) stanza] eq ""} {
+                dict set InviteVetting($room) stanza $stanza
+                dict set InviteVetting($room) mucX $mucX
+                dict set InviteVetting($room) tell $tell
+            } else {
+                jlog debug "muc: invitation from $room while it is being asked: merged"
+            }
+            return
+        }
+        set InviteVetting($room) [dict create stanza $stanza mucX $mucX tell $tell archived ""]
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnInviteVetted $room]
+    }
+
+    method OnInviteVetted {room answer} {
+        if {![info exists InviteVetting($room)]} return
+        set v $InviteVetting($room)
+        unset InviteVetting($room)
         set conference 0
         if {[xsearch $answer -get @type] eq "result"} {
             foreach i [xsearch $answer query -ns http://jabber.org/protocol/disco#info identity] {
@@ -3697,10 +3749,59 @@ snit::type tacky_muc {
         }
         if {!$conference} {
             jlog debug "muc: $room is no room; its invitation dropped"
-            $client emit message <Blocked> -from $room -reason stranger
+            if {[dict get $v stanza] ne "" && [dict get $v tell]} {
+                $client emit message <Blocked> -from $room -reason stranger
+            }
             return
         }
-        $self OnInvite $stanza $mucX 1
+        if {[$self RequestPending $room]} {
+            jlog debug "muc: invitation from $room merged into its pending request"
+            return
+        }
+        if {[dict get $v stanza] ne ""} {
+            $self OnInvite [dict get $v stanza] [dict get $v mucX] 1
+            return
+        }
+        # The archive's (ArchivedInvite): filed as the catch-up files a
+        # known room's, history, so it rings nothing; the row is the request.
+        set ArchiveVetted($room) 1
+        try {
+            $client message FileVettedInvites [list [dict get $v archived]]
+        } finally {
+            unset -nocomplain ArchiveVetted($room)
+        }
+    }
+
+    # Since 1.2.6: a relayed invitation the account archive kept while we
+    # were away, from a room we neither know nor admit (message.tcl
+    # CatchupPage), where live would have asked the room (one naming a
+    # contact, or the room's own occupant): 1 when it is taken here -- the
+    # room asked as live asks it (VetInvite, from the archive never told
+    # as <Blocked>), or merged into the request the room already has, the
+    # newest of a burst kept -- 0 when it meets the stranger rule. $resultNode
+    # is the archive's <result/>, filed once the room answers as a conference.
+    method ArchivedInvite {from msgNode resultNode} {
+        if {![jid valid $from] || [jid resource $from] ne ""
+                || [xsearch $msgNode -get @type] ni {"" normal}} { return 0 }
+        set mucX [lindex [xsearch $msgNode x -ns http://jabber.org/protocol/muc#user] 0]
+        set inviteNode [lindex [xsearch $mucX invite] 0]
+        if {$inviteNode eq ""} { return 0 }
+        set inviter [xsearch $inviteNode -get @from]
+        if {![$self IsContact $inviter] && ![$self NamesOccupant $from $inviter]} { return 0 }
+        set room [jid norm $from]
+        if {[$self RequestPending $room]} {
+            jlog debug "muc: archived invitation from $room merged into its pending request"
+            return 1
+        }
+        if {![info exists InviteVetting($room)]} { $self VetInvite $room "" "" 0 }
+        dict set InviteVetting($room) archived $resultNode
+        return 1
+    }
+
+    # Whether $from's archived invitation is being filed now that the room
+    # answered as a conference (OnInviteVetted).
+    method ArchiveVetted {from} {
+        expr {[jid valid $from] && [info exists ArchiveVetted([jid norm [jid bare $from]])]}
     }
 
     # Whether $from is one of our own resources (or our bare JID).
