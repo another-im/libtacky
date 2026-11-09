@@ -526,8 +526,8 @@ TCLEXT_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -fvisibility=hidden -DUSE_TCL_STUBS
 # table is that release's crypto.h -- and the amalgamation rule refuses another. The
 # variables are named up here for the same reason LibreSSL's are: the
 # Makefile's static rules list the amalgamation as a prerequisite.
-SQLCIPHER_VER    := 4.14.0
-SQLCIPHER_SHA256 := 67fb27e967a4a6968c0905691c89c908e7250dddc581b887c19ef981c737e473
+SQLCIPHER_VER    := 4.20.0
+SQLCIPHER_SHA256 := 38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc
 SQLCIPHER_URL    := https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v$(SQLCIPHER_VER).tar.gz
 SQLCIPHER_BUILD  ?= $(TACKY_DIR)/_build/sqlcipher
 override SQLCIPHER_BUILD := $(abspath $(SQLCIPHER_BUILD))
