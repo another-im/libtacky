@@ -2217,3 +2217,61 @@ test omemo-client-record-names-omemo-0.3 {a message that went out under OMEMO 0.
         set s [::test::omemoclient::sendRomeo "wherefore"]
         list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
     } -result {eu.siacs.conversations.axolotl eu.siacs.conversations.axolotl}
+
+# ---- a retraction in an OMEMO 2 chat (interop#9 S14) --------------------------
+
+# Send "mango" to romeo, then retract it; the retraction's stanza.
+proc ::test::omemoclient::retractRomeo {} {
+    variable ROMEO
+    ::test::omemoclient::sendRomeo "mango"
+    set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+    c conn clear
+    c message retract -chat $ROMEO -timestamp $ts
+    settleClient
+    set out ""
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $ROMEO} { set out $s }
+    }
+    return $out
+}
+# The tags of a node's children, in order.
+proc ::test::omemoclient::tags {node} {
+    if {$node eq ""} { return {} }
+    lmap c [dict get $node children] { dict get $c tag }
+}
+
+test omemo-client-retraction-rides-inside-the-v2-envelope {in a chat on OMEMO 2 a retraction goes as an OMEMO 2 envelope holding the <retract/>, its fallback body and <fallback/>; beside it only the server's elements and the bare <retract/> the server's archive deletes the original by, no body in the clear (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::retractRomeo]
+        set target [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [llength [dict get [lindex [xsearch $s retract] 0] children]] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [::test::omemoclient::tags $content] \
+            [expr {[xsearch $content retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [xsearch $content body -get body] [xsearch $content fallback -get @for]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted retract encryption store} 1 0 urn:xmpp:omemo:2 \
+        {retract body fallback} 1 {This message was retracted.} urn:xmpp:message-retract:1]
+
+test omemo-client-retraction-stays-clear-for-omemo-0.3 {to a peer on OMEMO 0.3, which has no envelope, a retraction goes in the clear as before: its readers look nowhere else (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::retractRomeo]
+        ::test::omemoclient::tags $s
+    } -result {origin-id retract body fallback store}
+
+test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo sends inside an OMEMO 2 envelope retracts his message and makes no row of its fallback body (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." v2 {} [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
+    } -result {{1 omemo}}

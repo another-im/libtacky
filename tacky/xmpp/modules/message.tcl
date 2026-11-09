@@ -8855,9 +8855,45 @@ snit::type tacky_message {
 
     # A XEP-0424 retraction of our message $targetId, with its XEP-0428
     # fallback body and the <store/> hint.
+    #
+    # In a chat on OMEMO 2 the retraction is content (XEP-0420 section 9):
+    # the <retract/>, its fallback body and <fallback/> ride inside a :2
+    # envelope with no body beside it, where our reader takes them as it
+    # takes a clear one (interop#9 S14: Kaidan showed the clear fallback as
+    # a new unencrypted message). Beside the ciphertext stand the server's
+    # elements and a bare <retract/>, the server's copy: ejabberd's archive
+    # deletes the original it names (mod_mam, by origin-id, in both
+    # archives), which an encrypted one would leave there; a reader of the
+    # envelope takes nothing from beside it (omemo.tcl outsideOk). The
+    # server learns which message went, as it does by the deletion anyway.
+    # The whole retraction stays in the clear, as before, where a device of
+    # the chat is on 0.3 alone (no envelope to read; encrypt_bodiless gives
+    # nothing) and where the keys are not there yet: a retraction is not
+    # held for them.
     method SendRetraction {chatJid targetId} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set rid [clock microseconds]
+        set content [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
+            [j body -ns jabber:client -body "This message was retracted."] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]
+        set enc ""
+        if {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"
+                && [catch {$client omemo encrypt_bodiless $chatJid $content} enc]} {
+            jlog debug "message: retraction in $chatJid in the clear: $enc"
+            set enc ""
+        }
+        if {$enc ne ""} {
+            $client write [j message -to $toJid -type $msgType -id $rid {
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
+                j #as-is $enc
+                j retract -ns urn:xmpp:message-retract:1 -id $targetId
+                j encryption -ns urn:xmpp:eme:0 \
+                    -namespace [::xmpp::client::omemo::ns v2]
+                j store -ns urn:xmpp:hints
+            }]
+            return
+        }
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             j retract -ns urn:xmpp:message-retract:1 -id $targetId
