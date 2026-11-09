@@ -662,14 +662,27 @@ proc media_accept_refused {} {
         [dict exists [calls_state] [xsearch $term -get @sid]]
 }
 
-test media-accept-rejected-fails-the-call {a session-accept the backend refuses at once is not-acceptable and ends the call failed-application} \
+test media-accept-rejected-fails-the-call {a session-accept the backend refuses at once is acked and ends the call failed-application, one refusal to the peer} \
     {*}$media_env -body {
         set sid [media_caller]
         media_reject set-remote-description answer setRemoteDescription "RTCP-MUX is not enabled when it is required." 1
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         set written [c.conn get_written]
-        list [media_error_condition [lindex $written end-1]] {*}[media_accept_refused]
-    } -result {not-acceptable session-terminate failed-application {RTCP-MUX is not enabled when it is required.} <Failed> {session-accept rejected: RTCP-MUX is not enabled when it is required.} 0}
+        list [xsearch [lindex $written end-1] -get @type] {*}[media_accept_refused]
+    } -result {result session-terminate failed-application {RTCP-MUX is not enabled when it is required.} <Failed> {session-accept rejected: RTCP-MUX is not enabled when it is required.} 0}
+
+test media-accept-backend-throws-fails-the-call {a backend that throws on the session-accept leaves no applying flag behind: the call fails with its words} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        rename ::tacky::media::rtc::set-remote-description ::media_srd_saved
+        proc ::tacky::media::rtc::set-remote-description {args} {
+            rename ::tacky::media::rtc::set-remote-description {}
+            rename ::media_srd_saved ::tacky::media::rtc::set-remote-description
+            error "backend gone"
+        }
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        list [dict exists [calls_state] $sid] {*}[lrange [media_accept_refused] 0 4]
+    } -result {0 session-terminate failed-application {backend gone} <Failed> {session-accept rejected: backend gone}}
 
 test media-accept-rejected-later-fails-the-call {a session-accept the backend refuses after it was acked ends the call failed-application too} \
     {*}$media_env -body {

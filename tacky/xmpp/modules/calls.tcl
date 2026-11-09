@@ -3537,15 +3537,26 @@ snit::type tacky_calls {
             return
         }
         if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
+        # applying_accept tells OnMediaError that a refusal reported
+        # while the call is on the stack is this handler's to act on; it
+        # goes on every path, a backend that throws (gone under us)
+        # included, or a later refusal would be ignored for good.
         dict set Calls $sid applying_accept 1
-        ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        set raised [catch {
+            ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        } thrown]
         if {![dict exists $Calls $sid]} return
         dict unset Calls $sid applying_accept
-        # The accept will not apply: the call cannot connect, so the peer
-        # is refused and the session ended, with the backend's words as
-        # the reason the host shows (interop #9 C36).
-        if {[set err [$self TakeSdpError $sid]] ne ""} {
-            $self IqError $stanza not-acceptable
+        set err [$self TakeSdpError $sid]
+        if {$raised && $err eq ""} { set err $thrown }
+        # The accept will not apply: the call cannot connect, so the
+        # session ends with the backend's words as the reason the host
+        # shows (interop #9 C36). The stanza itself was well formed, so it
+        # is acked and the session-terminate alone says no, as on a
+        # refusal the backend reports later (OnMediaError): the peer
+        # hears one refusal, not an IQ error and a terminate.
+        if {$err ne ""} {
+            $self AckIq $stanza
             $self FailCall $sid "session-accept rejected: $err" failed-application $err
             return
         }
