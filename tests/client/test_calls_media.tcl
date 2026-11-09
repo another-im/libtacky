@@ -286,6 +286,68 @@ test media-candidate-uses-responder-attr {the callee stamps responder, not initi
             [xsearch $jingle -get @initiator]
     } -result {user@test.example.com/res {}}
 
+# RTCP's own component (a backend under rtcp_mux_policy negotiate gathers
+# it until the answer says the peer multiplexes): the caller holds those
+# candidates until the session-accept and sends them only to a peer that
+# does not multiplex (interop #9 C36). The result: the ports that went out
+# in transport-infos before the accept, after it, and after one more RTCP
+# candidate came.
+proc media_rtcp_candidates {mux} {
+    set sid [media_caller]
+    set pc [media_pc $sid]
+    mockrtc::fire $pc iceCandidate \
+        candidate "candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host" mid audio
+    mockrtc::fire $pc iceCandidate \
+        candidate "candidate:1 2 udp 2122260222 192.0.2.1 5001 typ host" mid audio
+    set before [media_sent_ports]
+    c.conn clear
+    set accept [media_session_accept $sid $::MEDIA_PEER]
+    if {$mux} {
+        set accept [xmod_rtcp_mux $accept]
+    }
+    c.conn feed $accept
+    set after [media_sent_ports]
+    c.conn clear
+    mockrtc::fire $pc iceCandidate \
+        candidate "candidate:2 2 udp 1686052606 198.51.100.1 6001 typ srflx raddr 192.0.2.1 rport 5001" mid audio
+    list $before $after [media_sent_ports]
+}
+
+# The candidate ports of every transport-info written since the last clear.
+proc media_sent_ports {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle eq "" || [xsearch $jingle -get @action] ne "transport-info"} continue
+        lappend out {*}[xsearch $jingle content transport candidate -gather @port]
+    }
+    return $out
+}
+
+# The session-accept with <rtcp-mux/> in its description.
+proc xmod_rtcp_mux {iq} {
+    set jingle [lindex [dict get $iq children] 0]
+    set content [lindex [dict get $jingle children] 0]
+    set kids [dict get $content children]
+    set desc [lindex $kids 0]
+    dict lappend desc children [j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1]
+    lset kids 0 $desc
+    dict set content children $kids
+    dict set jingle children [list $content]
+    dict set iq children [list $jingle]
+    return $iq
+}
+
+test media-rtcp-candidates-go-to-a-peer-that-does-not-mux {the caller's RTCP candidates wait for the accept and go out when it has no rtcp-mux} \
+    {*}$media_env -body {
+        media_rtcp_candidates 0
+    } -result {5000 5001 6001}
+
+test media-rtcp-candidates-dropped-for-a-peer-that-muxes {the caller's RTCP candidates are never sent to a peer whose accept multiplexes} \
+    {*}$media_env -body {
+        media_rtcp_candidates 1
+    } -result {5000 {} {}}
+
 test media-candidate-unusable-is-not-sent {a candidate we cannot parse is dropped} \
     {*}$media_env -body {
         set sid [media_caller]

@@ -1923,6 +1923,24 @@ snit::type tacky_calls {
         set candNode [::jinglesdp::BuildCandidate $value]
         if {$candNode eq ""} return
 
+        # A candidate for RTCP's own component (a backend that multiplexes
+        # RTCP only where the peer does, rtcp_mux_policy negotiate): the
+        # caller holds them until the peer's answer says whether it
+        # multiplexes, and sends them only if it does not, so a peer that
+        # does is never handed a component it has no use for (interop #9
+        # C36). ReleaseRtcpCandidates lets them go.
+        if {$isInitiator && [xsearch $candNode -get @component] ne "1"} {
+            switch -- [dict getdef $call remote_rtcp_mux ""] {
+                "" {
+                    set held [dict getdef $call held_rtcp {}]
+                    lappend held [list $cand $mid]
+                    dict set Calls $sid held_rtcp $held
+                    return
+                }
+                1 { return }
+            }
+        }
+
         # The content's credentials, or the first content's under BUNDLE
         # (one transport for all); none before our description exists.
         set ice [dict get $call local_ice]
@@ -3537,6 +3555,24 @@ snit::type tacky_calls {
         $self NoteRemoteIce $sid $jingle
         $self AckIq $stanza
         $self DrainRemoteCandidates $sid
+        $self ReleaseRtcpCandidates $sid $sdp
+    }
+
+    # The peer's answer is applied: whether it multiplexes RTCP (its SDP
+    # has a=rtcp-mux, which jinglesdp writes for <rtcp-mux/> or a BUNDLE
+    # group) decides what becomes of the RTCP candidates OnLocalCandidate
+    # held, and of any still to come.
+    method ReleaseRtcpCandidates {sid sdp} {
+        if {![dict exists $Calls $sid]} return
+        set mux [regexp -line {^a=rtcp-mux\r?$} $sdp]
+        dict set Calls $sid remote_rtcp_mux $mux
+        set held [dict getdef [dict get $Calls $sid] held_rtcp {}]
+        dict unset Calls $sid held_rtcp
+        if {$mux} return
+        foreach c $held {
+            if {![dict exists $Calls $sid]} return
+            $self OnLocalCandidate $sid {*}$c
+        }
     }
 
     # Trickled candidates (XEP-0176), and what else a transport-info may
