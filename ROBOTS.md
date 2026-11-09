@@ -555,6 +555,26 @@ over OMEMO chats) is still in the chat list (anotherim-js #26): no
 (messagestore `lastUnreadable`), re-emitted on the `<Tail>` FlushRuns
 gives; a chat with a readable message keeps that one's stamp.
 
+**Bodyless signals under OMEMO 2 (2026-11-09, since 1.2.4, interop#9 S14,
+S15).** A retraction in a chat on OMEMO 2 goes inside a :2 envelope
+(message.tcl SendRetraction, `omemo encrypt_bodiless`); a chat with a
+device on 0.3 alone gets it in the clear, one whose keys are not there is
+held like a parked message (HeldRetractions, RetractionHoldMs) and then
+goes as the bare `<retract/>`. The user: "keep it, but add a privacy
+setting which is on by default": the account setting `retract_hint`
+(unset or not `0`: on) keeps the bare `<retract id/>` beside the
+ciphertext, which ejabberd's mod_mam deletes the archived original by; at
+`0` nothing stands outside and an unsealable retraction is not sent.
+Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
+(SealedSignal) only when both our server and the peer's name
+`urn:tacky:push:sealed-signals:0` in their disco#info (asked through
+`disco ask`, kept per stream): a push service that does not counts any
+OMEMO payload as a message, and anotherim-server's mod_apush names the
+feature once it no longer does. The user: "apushd already supports
+payload encryption, so use it while we can, otherwise stay as is."
+Otherwise, and in rooms and room PMs, they stay in the clear as before.
+No rig server names the feature: the sealed path is unit-tested only.
+
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
 replaced LibreSSL for the `tacky::crypto` package (`ext/crypto`),

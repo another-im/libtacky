@@ -84,6 +84,11 @@ snit::type tacky_message {
     variable HeldRetractions {}
     variable RetractionTimer ""
     typevariable RetractionHoldMs 30000
+    # domain -> 1 or 0: whether its disco#info names SEALED_SIGNALS_FEATURE,
+    # "" while asked; this stream's (OnReady starts it over). SealedSignal.
+    variable SealedSignalsSeen {}
+    typevariable SEALED_SIGNALS_FEATURE urn:tacky:push:sealed-signals:0
+    typevariable MaxSealedSignalsSeen 1024
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -550,6 +555,8 @@ snit::type tacky_message {
     }
 
     method OnReady {args} {
+        # A server's word on sealed signals is asked again on this stream.
+        set SealedSignalsSeen {}
         # A fresh stream. The session keeps every stanza it was handed until
         # the server acks it, across a refused resume and a fresh bind as
         # much as across a resume (sm.tcl's replay at the session's
@@ -3107,10 +3114,21 @@ snit::type tacky_message {
     # archive per message was two thirds of a catch-up's stanzas (the
     # user's report of 2026-10-12: 14.7 MB in 4,242 stanzas). A server that
     # archives receipts by its own policy (Prosody) still does.
-    method SendMarker {toJid element nss refId} {
-        $client write [j message -to $toJid -type chat -id [clock microseconds] {
-            foreach ns $nss {
-                j $element -ns $ns -id $refId
+    #
+    # Sealed in a :2 envelope where SealedSignal says so ($chatJid the
+    # chat), with the origin-id, the XEP-0380 marker and, for `displayed`,
+    # the <store/> hint beside it, as the clear form has.
+    method SendMarker {toJid element nss refId {chatJid ""}} {
+        set content [lmap ns $nss { j $element -ns $ns -id $refId }]
+        set enc [expr {$chatJid eq "" ? "" : [$self SealedSignal $chatJid $content]}]
+        set rid [clock microseconds]
+        $client write [j message -to $toJid -type chat -id $rid {
+            if {$enc ne ""} {
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
+                j #as-is $enc
+                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+            } else {
+                foreach n $content { j #as-is $n }
             }
             if {$element eq "displayed"} {
                 j store -ns urn:xmpp:hints
@@ -3155,7 +3173,7 @@ snit::type tacky_message {
             lappend nss urn:xmpp:chat-markers:0
         }
         if {[llength $nss]} {
-            $self SendMarker $to received $nss $refId
+            $self SendMarker $to received $nss $refId $chatJid
         }
     }
 
@@ -7819,7 +7837,7 @@ snit::type tacky_message {
         # And, as a receipt, only to a party that sees our presence anyway.
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
                 && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
-            $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId
+            $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId $opts(-chat)
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
@@ -8936,13 +8954,27 @@ snit::type tacky_message {
     # Write a retraction of $targetId: `clear` (all of it in the clear),
     # `sealed` ($enc, the :2 element, with the bare copy beside it) or
     # `bare` (the <retract/> alone, nothing of the fallback).
+    #
+    # The account setting `retract_hint` (since 1.2.4; unset or anything
+    # but "0" is on) says whether the bare <retract/> stands beside a
+    # sealed retraction for the server's archive. At "0" nothing of the
+    # retraction is outside the envelope, and the archive keeps the
+    # original's ciphertext; a retraction that cannot be sealed is then not
+    # sent at all (logged), rather than going as the bare copy.
     method WriteRetraction {chatJid targetId form {enc ""}} {
+        set hint [$self RetractHint]
+        if {$form eq "bare" && !$hint} {
+            jlog inform "message: retraction of $targetId in $chatJid not sent: it could not be sealed, and retract_hint is off"
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set rid [clock microseconds]
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
-            j retract -ns urn:xmpp:message-retract:1 -id $targetId
+            if {$form ne "sealed" || $hint} {
+                j retract -ns urn:xmpp:message-retract:1 -id $targetId
+            }
             if {$form eq "clear"} {
                 j body -body "This message was retracted."
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
@@ -8953,6 +8985,65 @@ snit::type tacky_message {
             }
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # The account setting retract_hint (WriteRetraction): 1 unless "0".
+    method RetractHint {} {
+        if {[catch {$client setting get -key retract_hint} v]} { return 1 }
+        return [expr {$v ne "0"}]
+    }
+
+    # B (interop#9 S15): the :2 element sealing a bodyless peer signal
+    # ($content: receipts, chat markers, reactions) to $chatJid, or "" to
+    # send it in the clear as before. Sealed only in a 1:1 chat on OMEMO 2
+    # (encrypt_bodiless: no device on 0.3 alone, keys ready) and only when
+    # our server and the peer's both name SEALED_SIGNALS_FEATURE in their
+    # disco#info: a push service that does not counts any OMEMO payload as
+    # a message (anotherim-server's mod_apush did: a push, an unread count
+    # and a "New Message" alert per receipt, and its count reset by our
+    # clear <displayed/>), and the feature is its word that it no longer
+    # does. A room, a room's private message, a domain not yet answered
+    # (asked now, for the next signal), keys not ready: the clear form.
+    method SealedSignal {chatJid content} {
+        if {[IsMucChatJid $chatJid]} { return "" }
+        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return "" }
+        set ours [$self SealedSignalsAt [jid domain [$client cget -jid]]]
+        set theirs [$self SealedSignalsAt [jid domain $chatJid]]
+        if {!$ours || !$theirs} { return "" }
+        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc]} {
+            jlog debug "message: a signal to $chatJid in the clear: $enc"
+            return ""
+        }
+        return $enc
+    }
+
+    # Whether $domain named SEALED_SIGNALS_FEATURE on this stream; asks it
+    # (disco ask, shared with the other modules) the first time.
+    method SealedSignalsAt {domain} {
+        set domain [jid norm $domain]
+        if {$domain eq ""} { return 0 }
+        if {![dict exists $SealedSignalsSeen $domain]} {
+            while {[dict size $SealedSignalsSeen] >= $MaxSealedSignalsSeen} {
+                dict unset SealedSignalsSeen [lindex [dict keys $SealedSignalsSeen] 0]
+            }
+            dict set SealedSignalsSeen $domain ""
+            if {[catch {$client disco ask $domain \
+                    -command [mymethod OnSealedSignalsInfo $domain]} err]} {
+                jlog debug "message: disco#info of $domain for sealed signals not asked: $err"
+                dict unset SealedSignalsSeen $domain
+                return 0
+            }
+        }
+        expr {[dict getdef $SealedSignalsSeen $domain ""] eq "1"}
+    }
+    method OnSealedSignalsInfo {domain stanza} {
+        set ok 0
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach f [xsearch $stanza query feature] {
+                if {[xsearch $f -get @var] eq $SEALED_SIGNALS_FEATURE} { set ok 1 }
+            }
+        }
+        dict set SealedSignalsSeen $domain $ok
     }
 
     # Try the held retractions again (omemo's <SessionReady>,
@@ -9309,12 +9400,21 @@ snit::type tacky_message {
     # Send our current reaction set for $targetId. An empty set sends an
     # empty <reactions/> (retract all). <store/> asks the server to archive
     # it so the set reconstructs from MAM.
+    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so,
+    # the origin-id, the XEP-0380 marker and <store/> beside it.
     method SendReactions {toJid msgType targetId emojis} {
         set rid [clock microseconds]
+        set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
+            foreach e $emojis { j reaction -body $e }
+        }]
+        set enc [expr {$msgType eq "chat" ? [$self SealedSignal $toJid [list $node]] : ""}]
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
-            j reactions -ns urn:xmpp:reactions:0 -id $targetId {
-                foreach e $emojis { j reaction -body $e }
+            if {$enc ne ""} {
+                j #as-is $enc
+                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+            } else {
+                j #as-is $node
             }
             j store -ns urn:xmpp:hints
         }]

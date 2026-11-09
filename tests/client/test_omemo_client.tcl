@@ -2449,3 +2449,147 @@ test omemo-client-outer-retract-on-an-unreadable-envelope-applies-nothing {a :2 
         list [dict get [lindex $rows 0] body] [dict get [lindex $rows 0] retracted] \
             [expr {"This message was retracted." in [lmap r $rows { dict get $r body }]}]
     } -result {mango 0 0}
+
+# ---- the account setting retract_hint (the user, 2026-11-09) ----------------
+
+test omemo-client-retract-hint-off-leaves-nothing-outside {with the account setting retract_hint "0" a sealed retraction has nothing of itself beside the ciphertext: no bare <retract/> for the server's archive} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 0
+        set s [::test::omemoclient::retractRomeo]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::tags $s] [::test::omemoclient::tags $content]
+    } -result {{origin-id encrypted encryption store} {retract body fallback}}
+
+test omemo-client-retract-hint-on-keeps-the-bare-copy {retract_hint "1", as unset, keeps the bare <retract/> beside a sealed retraction} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 1
+        ::test::omemoclient::tags [::test::omemoclient::retractRomeo]
+    } -result {origin-id encrypted retract encryption store}
+
+test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "0" a retraction that can never be sealed is not sent: the bare copy would be outside the envelope} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 0
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        list [::test::omemoclient::retractionsToRomeo] \
+            [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
+    } -result {{} 1}
+
+# ---- sealed receipts, markers and reactions, gated on the servers (S15) -------
+
+# Answer the disco#info the client asked of $domain since the last clear,
+# naming urn:tacky:push:sealed-signals:0 when $yes.
+proc ::test::omemoclient::answerDisco {domain yes} {
+    update
+    foreach w [c conn get_written] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @to] ne $domain} continue
+        if {![llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} continue
+        c conn feed [j iq -type result -from $domain -to $::test::omemoclient::JFULL \
+                -id [xsearch $w -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category server -type im
+                if {$yes} { j feature -var urn:tacky:push:sealed-signals:0 }
+            }
+        }]
+    }
+    update
+}
+# The signals written to romeo since the last clear: {tags sealed?} each.
+proc ::test::omemoclient::signalsToRomeo {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "message"
+            || [jid bare [xsearch $s -get @to]] ne $::test::omemoclient::ROMEO} continue
+        lappend out [::test::omemoclient::tags $s]
+    }
+    return $out
+}
+# Send a receipt, a displayed marker and a reaction to romeo.
+proc ::test::omemoclient::sendSignals {} {
+    variable ROMEO
+    c message SendMarker $ROMEO/garden received {urn:xmpp:receipts urn:xmpp:chat-markers:0} m1 $ROMEO
+    c message SendMarker $ROMEO displayed urn:xmpp:chat-markers:0 m1 $ROMEO
+    c message SendReactions $ROMEO chat m1 👍
+}
+proc ::test::omemoclient::signalsUp {ours theirs} {
+    ::test::omemoclient::up
+    # Our server's disco#info is asked as the stream comes up (caps), and
+    # its answer shared: answered here, before the first signal.
+    ::test::omemoclient::answerDisco capulet.lit $ours
+    ::test::omemoclient::romeoOffers v2
+    ::test::omemoclient::sendRomeo "warm"
+    c conn clear
+    # The first signals go clear and ask both servers.
+    ::test::omemoclient::sendSignals
+    set first [::test::omemoclient::signalsToRomeo]
+    ::test::omemoclient::answerDisco montague.lit $theirs
+    c conn clear
+    ::test::omemoclient::sendSignals
+    return $first
+}
+
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming urn:tacky:push:sealed-signals:0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before the answers went in the clear (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::signalsUp 1 1]
+        set sent [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            set s
+        }]
+        list $first [::test::omemoclient::signalsToRomeo] \
+            [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
+    } -result {{{received received} {displayed store} {origin-id reactions store}} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+
+test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 0
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-clear-when-our-server-does-not-say-so {our server not naming the feature: the signals stay in the clear as before (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 0 1
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feature, a chat with a device on 0.3 alone still gets them in the clear: it has no envelope to read (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::answerDisco capulet.lit 1
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::sendRomeo "warm"
+        c conn clear
+        ::test::omemoclient::sendSignals
+        ::test::omemoclient::answerDisco montague.lit 1
+        c conn clear
+        ::test::omemoclient::sendSignals
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the first signals go clear and the servers are asked again (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        # The stream ends and a new one is ready: disco forgets what the
+        # entities said, and so does the message module.
+        c disco ForgetAnswers
+        c message OnReady
+        c conn clear
+        ::test::omemoclient::sendSignals
+        update
+        list [::test::omemoclient::signalsToRomeo] \
+            [llength [lmap w [c conn get_written] {
+                if {[dict get $w tag] ne "iq" || ![llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} continue
+                set w }]]
+    } -result {{{received received} {displayed store} {origin-id reactions store}} 2}
