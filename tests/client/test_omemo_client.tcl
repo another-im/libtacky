@@ -2218,6 +2218,89 @@ test omemo-client-record-names-omemo-0.3 {a message that went out under OMEMO 0.
         list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
     } -result {eu.siacs.conversations.axolotl eu.siacs.conversations.axolotl}
 
+# ---- the stored record is what was sealed (interop#9 C41) --------------------
+#
+# The readable record of an own OMEMO send is the wire stanza with its
+# ciphertext opened: the body and what the OMEMO 2 envelope sealed in place of
+# the <encrypted/> elements, everything beside them as it went, and no
+# fallback body. Before, it was a build of its own in the clear, which showed a
+# file as SIMS with an aesgcm:// url-data where the envelope carried the
+# XEP-0448 share, and none of the hints the wire carried.
+
+# A node in a form two builds compare by: written inside a jabber:client
+# wrapper and parsed back, so a node built here and one parsed off the wire
+# or out of an envelope read the same.
+proc ::test::omemoclient::canon {node} {
+    set w [::tacky::core::xml::parse "<w xmlns='jabber:client'>[::tacky::core::xml::write $node]</w>"]
+    ::tacky::core::xml::write [lindex [dict get $w children] 0]
+}
+# The children of the last stored row to romeo's record, canonical and sorted.
+proc ::test::omemoclient::recordKids {} {
+    set row [lindex [::test::omemoclient::romeoRows] end]
+    set w [::tacky::core::xml::parse "<w xmlns='jabber:client'>[dict get $row raw_xml]</w>"]
+    lsort [lmap c [dict get [lindex [dict get $w children] 0] children] { canon $c }]
+}
+# What a reader of $s has of it, canonical and sorted: every node beside the
+# ciphertext but the <encrypted/> elements and the XEP-0384 fallback body,
+# and, when an OMEMO 2 element went out, its envelope's <content/> as romeo
+# opens it -- or, for 0.3, the body it sealed ($text).
+proc ::test::omemoclient::wireKids {s text} {
+    set out {}
+    foreach c [dict get $s children] {
+        if {[dict get $c tag] in {encrypted body}} continue
+        lappend out [canon $c]
+    }
+    set content [v2Content $s]
+    if {$content ne ""} {
+        foreach c [dict get $content children] { lappend out [canon $c] }
+    } else {
+        lappend out [canon [j body -ns jabber:client -body $text]]
+    }
+    lsort $out
+}
+# Send a file by its aesgcm:// url to romeo on profile $p; the stanza.
+proc ::test::omemoclient::sendFileRomeo {p url} {
+    variable ROMEO
+    up
+    romeoOffers $p
+    c omemo set_enabled -jid $ROMEO -value 1
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    c conn clear
+    c message send_file -chat $ROMEO -url $url -name pic.png -size 1234 -mime image/png
+    settleClient
+    lindex [toRomeo] end
+}
+set ::test::omemoclient::FILEURL [aesgcm_url https://up.example/GET/pic.png \
+    [string repeat \x0a 12] [string repeat \x1b 32]]
+
+foreach ::p {v2 legacy} {
+    test omemo-client-record-of-a-file-is-what-was-sealed-$::p \
+        "the stored record of a file sent under OMEMO ($::p) is the wire stanza opened: every node of it is on the wire beside the ciphertext or inside the envelope, and every node a reader has is in it (interop#9 C41)" \
+        {*}$::test::omemoclient::common -body {
+            set url $::test::omemoclient::FILEURL
+            set s [::test::omemoclient::sendFileRomeo $::p $url]
+            set rec [::test::omemoclient::recordKids]
+            set raw [dict get [lindex [::test::omemoclient::romeoRows] end] raw_xml]
+            list [expr {$rec eq [::test::omemoclient::wireKids $s $url]}] \
+                [expr {[string first "urn:xmpp:esfs:0" $raw] >= 0}] \
+                [regexp {url-data[^>]*target='aesgcm://} $raw] \
+                [expr {[string first "I sent you an OMEMO encrypted message" $raw] >= 0}]
+        } -result [expr {$::p eq "v2" ? {1 1 0 0} : {1 0 0 0}}]
+
+    test omemo-client-record-of-a-text-is-what-was-sealed-$::p \
+        "the stored record of a text sent under OMEMO ($::p) is the wire stanza opened (interop#9 C41)" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoOffers $::p
+            set s [::test::omemoclient::sendRomeo "wherefore art thou"]
+            expr {[::test::omemoclient::recordKids] eq [::test::omemoclient::wireKids $s "wherefore art thou"]}
+        } -result 1
+}
+unset ::p
+
 # ---- a retraction in an OMEMO 2 chat (interop#9 S14) --------------------------
 
 # Send "mango" to romeo, then retract it; the retraction's stanza.
