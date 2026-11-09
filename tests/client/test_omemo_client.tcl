@@ -2331,6 +2331,103 @@ test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 
         list [llength $rows] [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
     } -result {1 👍}
 
+# ---- a retraction whose keys are not there yet (AUDIT 2026-11-09 IA-1) --------
+
+# encrypt_bodiless raising $code while ::test::omemoclient::sealFails is set.
+proc ::test::omemoclient::stubSeal {code} {
+    set ::test::omemoclient::sealFails $code
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless ::tacky_omemo::Snit_methodencrypt_bodiless.real
+    proc ::tacky_omemo::Snit_methodencrypt_bodiless {type selfns win self args} {
+        if {$::test::omemoclient::sealFails ne ""} {
+            return -code error -errorcode $::test::omemoclient::sealFails "stubbed: $::test::omemoclient::sealFails"
+        }
+        ::tacky_omemo::Snit_methodencrypt_bodiless.real $type $selfns $win $self {*}$args
+    }
+}
+proc ::test::omemoclient::unstubSeal {} {
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless {}
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless.real ::tacky_omemo::Snit_methodencrypt_bodiless
+}
+# The retractions written to romeo since the last clear, by their shape:
+# sealed (a :2 element), bare (the <retract/> alone) or clear (with its body).
+proc ::test::omemoclient::retractionsToRomeo {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $::test::omemoclient::ROMEO} continue
+        if {![llength [xsearch $s retract]]} continue
+        if {[llength [xsearch $s encrypted]]} {
+            lappend out sealed
+        } elseif {[llength [xsearch $s body]] || [llength [xsearch $s fallback]]} {
+            lappend out clear
+        } else {
+            lappend out bare
+        }
+    }
+    return $out
+}
+
+test omemo-client-retraction-held-for-keys-then-sealed {a retraction in an OMEMO 2 chat whose keys are not ready is held, nothing in the clear, and goes sealed once omemo says the keys came (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            ::test::omemoclient::settleClient
+            set before [::test::omemoclient::retractionsToRomeo]
+            set ::test::omemoclient::sealFails ""
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            ::test::omemoclient::settleClient
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        list $before [::test::omemoclient::retractionsToRomeo] \
+            [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
+    } -result {{} sealed 1}
+
+test omemo-client-retraction-held-too-long-goes-bare {a retraction still not sealable when its hold runs out goes as the bare <retract/> alone, no fallback text in the clear (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        set hold $::tacky_message::RetractionHoldMs
+        set ::tacky_message::RetractionHoldMs 50
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            set before [::test::omemoclient::retractionsToRomeo]
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::RetractionHoldMs $hold
+        }
+        list $before [::test::omemoclient::retractionsToRomeo]
+    } -result {{} bare}
+
+test omemo-client-retraction-that-cannot-be-sealed-goes-bare {a retraction in an OMEMO 2 chat that can never be sealed (TERMINAL) goes at once as the bare <retract/> alone (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        set s [lindex [c conn get_written] end]
+        list [::test::omemoclient::retractionsToRomeo] [::test::omemoclient::tags $s]
+    } -result {bare {origin-id retract store}}
+
 # ---- the bare outer <retract/> beside an envelope that does not open (IA-4) ---
 
 test omemo-client-outer-retract-on-an-unreadable-envelope-applies-nothing {a :2 message whose envelope is not for us, with a bare <retract/> beside it, retracts nothing: the outer copy is the server's, never read (IA-4)} \

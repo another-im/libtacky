@@ -72,10 +72,18 @@ snit::type tacky_message {
     # out (omemo last_left_out), read by the caller right after it for the
     # row's omemo_left_out; {} for every other stanza.
     variable BuiltLeftOut {}
-    # {oid profiles} of the last OMEMO wire stanza BuildMessageStanza made:
-    # what its readable record, built after it, names as the encryption
-    # (XEP-0380), the profile the wire used (interop#9 M27).
+    # oid -> the profiles of the OMEMO wire stanza BuildMessageStanza made
+    # for it, this instance's, the newest MaxBuiltProfiles kept: what the
+    # message's readable record, built after it, names as the encryption
+    # (XEP-0380), the profile the wire used (interop#9 M27). Keyed by the
+    # message, so a second wire built before a record names nothing wrong.
     variable BuiltProfiles {}
+    typevariable MaxBuiltProfiles 64
+    # Retractions held for OMEMO 2 keys (SendRetraction): a list of
+    # {chatJid targetId deadline-ms}, and the timer that gives up on them.
+    variable HeldRetractions {}
+    variable RetractionTimer ""
+    typevariable RetractionHoldMs 30000
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -536,6 +544,7 @@ snit::type tacky_message {
         if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
         if {$SweepTimer ne ""} { after cancel $SweepTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
+        if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
     }
@@ -4679,7 +4688,11 @@ snit::type tacky_message {
             # Whom a room send leaves out, for the row (BuiltLeftOut).
             set BuiltLeftOut [$client omemo last_left_out]
             set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
-            set BuiltProfiles [list $oid $profiles]
+            dict unset BuiltProfiles $oid
+            dict set BuiltProfiles $oid $profiles
+            while {[dict size $BuiltProfiles] > $MaxBuiltProfiles} {
+                dict unset BuiltProfiles [lindex [dict keys $BuiltProfiles] 0]
+            }
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
         }
@@ -4770,10 +4783,9 @@ snit::type tacky_message {
                 # record written before any wire stanza (an upload's,
                 # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
-                    lassign $BuiltProfiles builtOid builtProfiles
                     j encryption -ns urn:xmpp:eme:0 -namespace \
-                        [::xmpp::client::omemo::ns [expr {$builtOid eq $oid
-                            && "v2" in $builtProfiles ? "v2" : "legacy"}]]
+                        [::xmpp::client::omemo::ns [expr {
+                            "v2" in [dict getdef $BuiltProfiles $oid {}] ? "v2" : "legacy"}]]
                 }
                 if {!$nobody} { j body -body $body }
             }
@@ -7067,6 +7079,7 @@ snit::type tacky_message {
             $self MarkOutgoingFailed $chatJid [dict get $msg own_id] encrypt 0 \
                 "encryption was turned off before it could be sent"
         }
+        if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
     }
 
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
@@ -7086,6 +7099,7 @@ snit::type tacky_message {
         foreach msg $pending {
             $self RetrySend $msg
         }
+        if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
     }
 
     # Called via bus when omemo's account-level state (store + own
@@ -7100,6 +7114,7 @@ snit::type tacky_message {
         foreach msg $pending {
             $self RetrySend $msg
         }
+        if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
     }
 
     # Called via bus when a MUC room is joined - sync its archive; the
@@ -8866,41 +8881,111 @@ snit::type tacky_message {
     # archives), which an encrypted one would leave there; a reader of the
     # envelope takes nothing from beside it (omemo.tcl outsideOk). The
     # server learns which message went, as it does by the deletion anyway.
-    # The whole retraction stays in the clear, as before, where a device of
-    # the chat is on 0.3 alone (no envelope to read; encrypt_bodiless gives
-    # nothing) and where the keys are not there yet: a retraction is not
-    # held for them.
+    # Where a device of the chat is on 0.3 alone (no envelope to read;
+    # encrypt_bodiless gives nothing) the whole retraction goes in the
+    # clear, as before, the one place such a reader looks. While the keys
+    # are not there yet it is held, as a message is, and sent once they
+    # come (FlushHeldRetractions, on the omemo events a parked send waits
+    # for); one that still cannot be sealed after RetractionHoldMs, or that
+    # can never be (TERMINAL), goes as the bare <retract/> alone: the
+    # server's archive still drops the original and a XEP-0424 reader
+    # still applies it, and no fallback text stands in the clear
+    # (AUDIT-REPORT 2026-11-09 IA-1). Held in memory: a restart forgets it,
+    # the row here already reads as retracted.
     method SendRetraction {chatJid targetId} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set rid [clock microseconds]
-        set content [list \
-            [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
-            [j body -ns jabber:client -body "This message was retracted."] \
-            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]
-        set enc ""
-        if {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"
-                && [catch {$client omemo encrypt_bodiless $chatJid $content} enc]} {
-            jlog debug "message: retraction in $chatJid in the clear: $enc"
-            set enc ""
-        }
-        if {$enc ne ""} {
-            $client write [j message -to $toJid -type $msgType -id $rid {
-                j origin-id -ns urn:xmpp:sid:0 -id $rid
-                j #as-is $enc
-                j retract -ns urn:xmpp:message-retract:1 -id $targetId
-                j encryption -ns urn:xmpp:eme:0 \
-                    -namespace [::xmpp::client::omemo::ns v2]
-                j store -ns urn:xmpp:hints
-            }]
+        if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+            $self WriteRetraction $chatJid $targetId clear
             return
         }
+        $self TrySealRetraction $chatJid $targetId \
+            [expr {[clock milliseconds] + $RetractionHoldMs}]
+    }
+
+    # One go at sealing a retraction: written sealed, in the clear for a
+    # 0.3 device, bare on TERMINAL or past $deadline, else held.
+    method TrySealRetraction {chatJid targetId deadline} {
+        if {[catch {$client omemo encrypt_bodiless $chatJid \
+                [RetractionContent $targetId]} enc opts]} {
+            set code [lindex [dict getdef $opts -errorcode {}] 0]
+            if {$code eq "TACKY_OMEMO_NOT_READY" && [clock milliseconds] < $deadline} {
+                jlog debug "message: retraction of $targetId in $chatJid held for keys: $enc"
+                lappend HeldRetractions [list $chatJid $targetId $deadline]
+                $self ArmRetractionTimer
+                return
+            }
+            jlog debug "message: retraction of $targetId in $chatJid not sealed ($enc): the bare <retract/> alone"
+            $self WriteRetraction $chatJid $targetId bare
+            return
+        }
+        if {$enc eq ""} {
+            $self WriteRetraction $chatJid $targetId clear
+        } else {
+            $self WriteRetraction $chatJid $targetId sealed $enc
+        }
+    }
+
+    # The content of a retraction: the <retract/>, its fallback body and
+    # the <fallback/> marking it.
+    proc RetractionContent {targetId} {
+        list [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
+            [j body -ns jabber:client -body "This message was retracted."] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]
+    }
+
+    # Write a retraction of $targetId: `clear` (all of it in the clear),
+    # `sealed` ($enc, the :2 element, with the bare copy beside it) or
+    # `bare` (the <retract/> alone, nothing of the fallback).
+    method WriteRetraction {chatJid targetId form {enc ""}} {
+        lassign [$self DeriveAddressing $chatJid] msgType toJid
+        set rid [clock microseconds]
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
+            if {$form eq "sealed"} { j #as-is $enc }
             j retract -ns urn:xmpp:message-retract:1 -id $targetId
-            j body -body "This message was retracted."
-            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            if {$form eq "clear"} {
+                j body -body "This message was retracted."
+                j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            }
+            if {$form eq "sealed"} {
+                j encryption -ns urn:xmpp:eme:0 \
+                    -namespace [::xmpp::client::omemo::ns v2]
+            }
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # Try the held retractions again (omemo's <SessionReady>,
+    # <DevicelistResolved>, <SelfReady>, and the hold's timer): each is
+    # sealed, still held, or given up on as TrySealRetraction says. One
+    # whose chat had OMEMO switched off since goes in the clear.
+    method FlushHeldRetractions {args} {
+        set held $HeldRetractions
+        set HeldRetractions {}
+        foreach h $held {
+            lassign $h chatJid targetId deadline
+            lassign [$self DeriveAddressing $chatJid] msgType
+            if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+                $self WriteRetraction $chatJid $targetId clear
+                continue
+            }
+            $self TrySealRetraction $chatJid $targetId $deadline
+        }
+        $self ArmRetractionTimer
+    }
+
+    # The hold's timer: due at the earliest deadline, while any is held.
+    method ArmRetractionTimer {} {
+        if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
+        set RetractionTimer ""
+        if {![llength $HeldRetractions]} return
+        set due [tcl::mathfunc::min {*}[lmap h $HeldRetractions { lindex $h 2 }]]
+        set wait [expr {max(0, $due - [clock milliseconds])}]
+        set RetractionTimer [after $wait [mymethod RetractionTimerFired]]
+    }
+    method RetractionTimerFired {} {
+        set RetractionTimer ""
+        $self FlushHeldRetractions
     }
 
     # Retract the row at $targetTs (messagestore applyRetractAt): it reads
