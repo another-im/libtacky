@@ -551,6 +551,21 @@ reads made before the mark keeps it. A secret chat's mark stays here.
 Whether the built-in `unread` tag should take marked chats is the hosts'
 call (they apply TagFilter themselves); not done.
 
+**Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
+user: "auto download from contacts should work if it's mutual contact".
+Under `attachment_autofetch` `contacts` a sender must be at subscription
+`both` (file.tcl SenderIsContact with `mutual`, read by AutofetchAllowed
+and http.tcl AutofetchRefusal); to or from alone is refused like a
+stranger. The account itself, a service of its own server and the room
+rules are unchanged. Everything behind AutofetchAllowed follows: `file
+download -auto` and `http download -auto`, a XEP-0234 offer's auto-accept
+and its thumbnail (jinglefile), and a cid thumbnail asked with XEP-0231
+(message.tcl MayFetchThumbnail). `attachment_autofetch_stickers` is its
+own setting and follows the same rule (StickerRefusal, the user: "yes,
+stickers too"); the sticker catalogue on our own server's pubsub service
+still counts as a contact. The stranger rule (`messages_from_strangers`),
+muc.tcl's and pubsub.tcl's IsContact are other procs and unchanged.
+
 **A room member no key reaches is left out (2026-11-02, issue 12).** A
 room message no longer fails closed when one member cannot be encrypted to
 (no device listed, every device untrusted or undecided past blind trust,

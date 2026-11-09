@@ -2186,6 +2186,23 @@ test jinglefile-offered-thumbnail-waits-for-the-accept-outside-the-autofetch-pol
     list $before $after [::ftt::bob_asked $cid2]
 } -result {0 1 1}
 
+# Since 1.2.5 the contacts policy means a mutual contact (subscription
+# both; the user, 2026-11-09): an offer from someone at to or from waits
+# for the user's accept, its thumbnail unasked, as a stranger's does.
+test jinglefile-half-subscribed-offer-waits-under-contacts \
+    {under the contacts policy an offer from a sender at subscription to or from is neither accepted nor its thumbnail asked by itself; at both it is} \
+    {*}$::ftt::common -body {
+    tacky setting set -key attachment_autofetch -value contacts
+    set out {}
+    foreach sub {to from both} {
+        d roster StoreItem [j item -jid $::ftt::JBARE -subscription $sub]
+        d conn clear
+        set cid [::ftt::thumb_offer ft-half-$sub "picture $sub"]
+        lappend out $sub=[::ftt::bob_asked $cid]/[dict get [::ftt::last_update d] -state]
+    }
+    set out
+} -match glob -result {to=0/offered from=0/offered both=1/*}
+
 test jinglefile-strangers-offer-is-refused-when-strangers-are-off \
     {with messages_from_strangers off a stranger's offer is refused as unhandled, with no row, no session and no thumbnail asked, and a contact's is not} \
     {*}$::ftt::common -body {

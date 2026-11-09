@@ -442,7 +442,34 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
         [the_backend] setting set -key attachment_autofetch_foreign -value 0
         srv_stop $srv
         set res
-    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} error}
+    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a mutual contact (attachment_autofetch is contacts)} error}
+
+# Since 1.2.5 `contacts` means a mutual contact (subscription both; the
+# user, 2026-11-09) for `attachment_autofetch`, as file.tcl's gate has it.
+# So does a sticker's own policy (http-download-sticker-contacts-are-mutual).
+test http-download-auto-contacts-are-mutual {under contacts an automatic fetch needs a sender at subscription both; to and from are refused, a sticker from them too} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        foreach sub {both to from} {
+            $c roster StoreItem [j item -jid $sub@example.org -subscription $sub]
+        }
+        set u https://upload.example.com/x.png
+        set res {}
+        foreach sub {both to from} {
+            lappend res $sub=[[the_backend] http AutofetchRefusal user@example.com $u $sub@example.org/phone]
+        }
+        foreach sub {both to from} {
+            lappend res sticker-$sub=[[the_backend] http StickerRefusal user@example.com $u $sub@example.org]
+        }
+        join $res \n
+    } -result {both=
+to=to@example.org/phone is not a mutual contact (attachment_autofetch is contacts)
+from=from@example.org/phone is not a mutual contact (attachment_autofetch is contacts)
+sticker-both=
+sticker-to=to@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
+sticker-from=from@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)}
 
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 
@@ -461,8 +488,32 @@ test http-download-sticker-own-server-service {a sticker from our own server's p
         }
         join $res \n
     } -result {
-pubsub.example.org is not a contact (attachment_autofetch_stickers is contacts)
-stranger@example.com is not a contact (attachment_autofetch_stickers is contacts)}
+pubsub.example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
+stranger@example.com is not a mutual contact (attachment_autofetch_stickers is contacts)}
+
+# Since 1.2.5 a sticker's `contacts` is a mutual contact too (subscription
+# both; the user, 2026-11-09: "yes, stickers too"); our own server's
+# sticker service and the account itself still pass.
+test http-download-sticker-contacts-are-mutual {under attachment_autofetch_stickers contacts a sticker needs a sender at subscription both; to and from are refused; our own server's service and ourselves pass} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        foreach sub {both to from} {
+            $c roster StoreItem [j item -jid $sub@example.org -subscription $sub]
+        }
+        set u https://stickers.example.org/s.webp
+        set res {}
+        foreach from {both@example.org to@example.org from@example.org/phone
+                      pubsub.example.com user@example.com/other} {
+            lappend res $from=[[the_backend] http StickerRefusal user@example.com $u $from]
+        }
+        join $res \n
+    } -result {both@example.org=
+to@example.org=to@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
+from@example.org/phone=from@example.org/phone is not a mutual contact (attachment_autofetch_stickers is contacts)
+pubsub.example.com=
+user@example.com/other=}
 
 test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (contacts by default since 1.2.2, anyone, never; the older everyone and an unknown value are contacts), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
     {*}$plainEnv -body {
@@ -498,16 +549,16 @@ test http-download-sticker-follows-its-own-policy {a sticker is judged by attach
         lappend res [[the_backend] http StickerRefusal user@example.com http://stickers.example.org/s.webp alice@example.org]
         join $res \n
     } -result {http download: -sticker needs -auto
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
 
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
 
 
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
 
-mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
 autofetch refused: attachment_autofetch_stickers is never
 a sticker is fetched over https only}
 

@@ -107,7 +107,8 @@ catch {package require tacky::crypto}
 # -auto 1 -from SENDER and is subject to the autofetch policy and size cap
 # (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
 # stranger's file never comes by itself under the default `contacts`, not
-# even from our own server, and a room's occupant is no contact --
+# even from our own server, a contact is a mutual one (subscription both,
+# since 1.2.5), and a room's occupant is no contact --
 # and a host that is our own server's or allowed by
 # attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
 #
@@ -695,15 +696,20 @@ snit::type tacky_file {
         switch -- [$self AutofetchPolicy] {
             never { return 0 }
             anyone { return 1 }
-            default { return [$self SenderIsContact $from] }
+            default { return [$self SenderIsContact $from 1] }
         }
     }
 
     # A sender with a subscription either way, or our own account (a file
-    # another device of ours sent, a carbon). A room's occupant is no
-    # contact, whoever is behind the nick (the user, 2026-11-08: auto-download
-    # is from contacts, and a room's pictures and stickers are not fetched by
-    # themselves): room/nick of a room we know -- joined, joining or
+    # another device of ours sent, a carbon); with $mutual a subscription
+    # both ways only (since 1.2.5, the user, 2026-11-09: "auto download from
+    # contacts should work if it's mutual contact"), as `attachment_autofetch`
+    # and `attachment_autofetch_stickers` judge (AutofetchAllowed, http.tcl
+    # AutofetchRefusal and StickerRefusal; the user on stickers: "yes,
+    # stickers too"). A room's occupant
+    # is no contact, whoever is behind the nick (the user, 2026-11-08:
+    # auto-download is from contacts, and a room's pictures and stickers are
+    # not fetched by themselves): room/nick of a room we know -- joined, joining or
     # bookmarked -- counts only when the room told us the nick is ourselves,
     # and a room's private message is the same room/nick. Until 1.2.2 an
     # occupant whose real JID the room showed counted as that contact.
@@ -712,10 +718,10 @@ snit::type tacky_file {
     # domain is the account's or a subdomain of it (pubsub.example.org, the
     # sticker catalogue's service, and a pack sheet served from there);
     # another server's service is not, nor a user of ours who is no contact.
-    method SenderIsContact {from} {
+    method SenderIsContact {from {mutual 0}} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         if {[$self OwnService $from]} { return 1 }
-        set subscribed {to from both}
+        set subscribed [expr {$mutual ? {both} : {to from both}}]
         set bare [jid norm [jid bare $from]]
         set self [jid norm [jid bare [$client cget -jid]]]
         if {$bare eq $self} { return 1 }
@@ -748,13 +754,13 @@ snit::type tacky_file {
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
     # is. "never" refuses all. Otherwise the sender must be one the policy
-    # admits -- under `contacts` a contact, or ourselves, never a room's
-    # occupant; under `anyone` any sender -- wherever the url
-    # is (the user, 2026-10-27: "strangers never auto-download"; until then
-    # a url on our own server came from anyone), and the url's host our own
-    # server's (the account's domain or a subdomain: the upload service, a
-    # gateway such as tg.example.org) unless `attachment_autofetch_foreign`
-    # allows any.
+    # admits -- under `contacts` a mutual contact (since 1.2.5), or
+    # ourselves, never a room's occupant; under `anyone` any sender --
+    # wherever the url is (the user, 2026-10-27: "strangers never
+    # auto-download"; until then a url on our own server came from anyone),
+    # and the url's host our own server's (the account's domain or a
+    # subdomain: the upload service, a gateway such as tg.example.org)
+    # unless `attachment_autofetch_foreign` allows any.
     method AutofetchRefusal {url from} {
         if {[$self AutofetchPolicy] eq "never"} {
             return autofetch-blocked
