@@ -107,34 +107,45 @@ namespace eval ::test::jet2_int {
 
     # romeo sends $path to juliet's device directly; juliet's session is
     # watched while it lasts and its security noted in Seen. Waits for the
-    # end and returns romeo's outcome.
+    # end and returns romeo's outcome. The watch is a write trace on
+    # juliet's sessions, not a poll: a small file used to cross between
+    # two polls, and Seen stayed empty.
     proc transfer {path encrypt} {
         variable ROMEO
         variable JULIET
         variable Done {}
         variable Seen {}
-        set ok [[tacky client $ROMEO] jinglefile send -id [clock microseconds] -chat $JULIET \
-            -to [full $JULIET] -path $path -encrypt $encrypt \
-            -command [list apply {{args} { lappend ::test::jet2_int::Done $args }}]]
-        if {!$ok} { return "not started" }
-        waitUntil {[llength $::test::jet2_int::Done] > 0
-            || [::test::jet2_int::Watch]}
-        waitUntil {[llength $::test::jet2_int::Done] > 0}
+        set var [lindex [[tacky client $JULIET] jinglefile info vars Sessions] 0]
+        set cb [list apply {{args} { ::test::jet2_int::Watch }}]
+        trace add variable $var write $cb
+        try {
+            set ok [[tacky client $ROMEO] jinglefile send -id [clock microseconds] -chat $JULIET \
+                -to [full $JULIET] -path $path -encrypt $encrypt \
+                -command [list apply {{args} { lappend ::test::jet2_int::Done $args }}]]
+            if {!$ok} { return "not started" }
+            waitUntil {[llength $::test::jet2_int::Done] > 0}
+        } finally {
+            trace remove variable $var write $cb
+        }
         return [lindex $Done 0 0]
     }
 
-    # Note juliet's session's security once its pc stands (0: keep waiting).
+    # Note juliet's session's security while its pc stands, on every write
+    # to its sessions (the latest kept: the fields of one handler land one
+    # by one); romeo's seal only while his session is there to ask.
     proc Watch {} {
         variable JULIET
         variable ROMEO
         variable Seen
         foreach {sid s} [[tacky client $JULIET] jinglefile sessions] {
-            if {[dict get $s pc] eq ""} continue
-            set rs [dict getdef [[tacky client $ROMEO] jinglefile sessions] $sid {}]
+            if {[dict getdef $s pc ""] eq ""} continue
+            set out [expr {$Seen eq "" ? "" : [lindex $Seen end]}]
+            set romeo [[tacky client $ROMEO] jinglefile sessions]
+            if {[dict exists $romeo $sid]} { set out [dict getdef [dict get $romeo $sid] seal ""] }
             set Seen [list jet [dict get $s jet_profile] [dict get $s cipher] \
                 sealed-in [dict get $s seal] \
                 by-romeo [expr {[dict get $s dtls_device] == [[tacky client $ROMEO] omemo device_id]}] \
-                sealed-out [dict getdef $rs seal ""]]
+                sealed-out $out]
             return 1
         }
         return 0
