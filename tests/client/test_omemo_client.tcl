@@ -2192,3 +2192,404 @@ foreach {::name ::p ::fetched} {
         } -result $::fetched
 }
 unset ::name ::p ::fetched
+
+# ---- the stored record names the profile the wire used (interop#9 M27) ------
+
+# The XEP-0380 namespace of the readable record of the last row to romeo.
+proc ::test::omemoclient::recordEme {} {
+    set row [lindex [::test::omemoclient::romeoRows] end]
+    regexp {<encryption xmlns='urn:xmpp:eme:0' namespace='([^']*)'} [dict get $row raw_xml] -> ns
+    return $ns
+}
+
+test omemo-client-record-names-omemo-2 {a message that went out as an OMEMO 2 envelope alone is stored with the XEP-0380 marker of OMEMO 2, the namespace the wire carried, not 0.3's (interop#9 M27)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
+    } -result {urn:xmpp:omemo:2 urn:xmpp:omemo:2}
+
+test omemo-client-record-names-omemo-0.3 {a message that went out under OMEMO 0.3 is stored with 0.3's marker, as on the wire (interop#9 M27)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
+    } -result {eu.siacs.conversations.axolotl eu.siacs.conversations.axolotl}
+
+# ---- a retraction in an OMEMO 2 chat (interop#9 S14) --------------------------
+
+# Send "mango" to romeo, then retract it; the retraction's stanza.
+proc ::test::omemoclient::retractRomeo {} {
+    variable ROMEO
+    ::test::omemoclient::sendRomeo "mango"
+    set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+    c conn clear
+    c message retract -chat $ROMEO -timestamp $ts
+    settleClient
+    set out ""
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $ROMEO} { set out $s }
+    }
+    return $out
+}
+# The tags of a node's children, in order.
+proc ::test::omemoclient::tags {node} {
+    if {$node eq ""} { return {} }
+    lmap c [dict get $node children] { dict get $c tag }
+}
+
+test omemo-client-retraction-rides-inside-the-v2-envelope {in a chat on OMEMO 2 a retraction goes as an OMEMO 2 envelope holding the <retract/>, its fallback body and <fallback/>; beside it only the server's elements and the bare <retract/> the server's archive deletes the original by, no body in the clear (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::retractRomeo]
+        set target [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [llength [dict get [lindex [xsearch $s retract] 0] children]] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [::test::omemoclient::tags $content] \
+            [expr {[xsearch $content retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [xsearch $content body -get body] [xsearch $content fallback -get @for]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted retract encryption store} 1 0 urn:xmpp:omemo:2 \
+        {retract body fallback} 1 {This message was retracted.} urn:xmpp:message-retract:1]
+
+test omemo-client-retraction-stays-clear-for-omemo-0.3 {to a peer on OMEMO 0.3, which has no envelope, a retraction goes in the clear as before: its readers look nowhere else (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::retractRomeo]
+        ::test::omemoclient::tags $s
+    } -result {origin-id retract body fallback store}
+
+test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo sends inside an OMEMO 2 envelope retracts his message and makes no row of its fallback body (interop#9 S14)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." v2 {} [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
+    } -result {{1 omemo}}
+
+# ---- peer signals inside a :2 envelope, as a sender that seals them sends them
+# (interop#9 S15: what our reader does with them, whatever we send) ----------
+
+# A live OMEMO 2 <message/> from romeo whose envelope holds $inner and no body.
+proc ::test::omemoclient::romeoSendsBodiless {inner} {
+    variable JFULL; variable JBARE; variable ROMEO
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { foreach n $inner { j #as-is $n } }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $JBARE
+        j from -jid $ROMEO
+    }]]
+    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    set enc [::xmpp::client::omemo::encToNode [dict get $r enc]]
+    return [j message -from $ROMEO/garden -to $JFULL -type chat \
+                -id m[incr ::test::omemoclient::seq] {
+        j #as-is $enc
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemoclient::seq -by $JBARE
+        j store -ns urn:xmpp:hints
+    }]
+}
+
+test omemo-client-reads-sealed-receipt-and-marker {a delivery receipt and a displayed marker romeo seals in an OMEMO 2 envelope with no body mark our message delivered, then read, and make no row (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "wherefore"
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set row [lindex [::test::omemoclient::romeoRows] end]
+        set oid [dict get $row origin_id]
+        set out {}
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j received -ns urn:xmpp:receipts -id $oid] [j received -ns urn:xmpp:chat-markers:0 -id $oid]]]
+        ::test::omemoclient::settleClient
+        lappend out [dict get [lindex [::test::omemoclient::romeoRows] end] remote_status]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j displayed -ns urn:xmpp:chat-markers:0 -id $oid]]]
+        ::test::omemoclient::settleClient
+        lappend out [dict get [lindex [::test::omemoclient::romeoRows] end] remote_status] \
+            [llength [::test::omemoclient::romeoRows]]
+    } -result {delivered read 1}
+
+test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j reactions -ns urn:xmpp:reactions:0 -id [xsearch $first -get @id] { j reaction -body 👍 }]]]
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [llength $rows] [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
+    } -result {1 👍}
+
+# ---- a retraction whose keys are not there yet (AUDIT 2026-11-09 IA-1) --------
+
+# encrypt_bodiless raising $code while ::test::omemoclient::sealFails is set.
+proc ::test::omemoclient::stubSeal {code} {
+    set ::test::omemoclient::sealFails $code
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless ::tacky_omemo::Snit_methodencrypt_bodiless.real
+    proc ::tacky_omemo::Snit_methodencrypt_bodiless {type selfns win self args} {
+        if {$::test::omemoclient::sealFails ne ""} {
+            return -code error -errorcode $::test::omemoclient::sealFails "stubbed: $::test::omemoclient::sealFails"
+        }
+        ::tacky_omemo::Snit_methodencrypt_bodiless.real $type $selfns $win $self {*}$args
+    }
+}
+proc ::test::omemoclient::unstubSeal {} {
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless {}
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless.real ::tacky_omemo::Snit_methodencrypt_bodiless
+}
+# The retractions written to romeo since the last clear, by their shape:
+# sealed (a :2 element), bare (the <retract/> alone) or clear (with its body).
+proc ::test::omemoclient::retractionsToRomeo {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $::test::omemoclient::ROMEO} continue
+        if {![llength [xsearch $s retract]]} continue
+        if {[llength [xsearch $s encrypted]]} {
+            lappend out sealed
+        } elseif {[llength [xsearch $s body]] || [llength [xsearch $s fallback]]} {
+            lappend out clear
+        } else {
+            lappend out bare
+        }
+    }
+    return $out
+}
+
+test omemo-client-retraction-held-for-keys-then-sealed {a retraction in an OMEMO 2 chat whose keys are not ready is held, nothing in the clear, and goes sealed once omemo says the keys came (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            ::test::omemoclient::settleClient
+            set before [::test::omemoclient::retractionsToRomeo]
+            set ::test::omemoclient::sealFails ""
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            ::test::omemoclient::settleClient
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        list $before [::test::omemoclient::retractionsToRomeo] \
+            [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
+    } -result {{} sealed 1}
+
+test omemo-client-retraction-held-too-long-goes-bare {a retraction still not sealable when its hold runs out goes as the bare <retract/> alone, no fallback text in the clear (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        set hold $::tacky_message::RetractionHoldMs
+        set ::tacky_message::RetractionHoldMs 50
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            set before [::test::omemoclient::retractionsToRomeo]
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::RetractionHoldMs $hold
+        }
+        list $before [::test::omemoclient::retractionsToRomeo]
+    } -result {{} bare}
+
+test omemo-client-retraction-that-cannot-be-sealed-goes-bare {a retraction in an OMEMO 2 chat that can never be sealed (TERMINAL) goes at once as the bare <retract/> alone (IA-1)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        set s [lindex [c conn get_written] end]
+        list [::test::omemoclient::retractionsToRomeo] [::test::omemoclient::tags $s]
+    } -result {bare {origin-id retract store}}
+
+# ---- the bare outer <retract/> beside an envelope that does not open (IA-4) ---
+
+test omemo-client-outer-retract-on-an-unreadable-envelope-applies-nothing {a :2 message whose envelope is not for us, with a bare <retract/> beside it, retracts nothing: the outer copy is the server's, never read (IA-4)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        set s [::test::omemoclient::romeoSends "This message was retracted." v2 \
+            [list [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]]]]
+        # The ciphertext is someone else's: no key for our device.
+        set enc [lindex [xsearch $s encrypted] 0]
+        set encD [::xmpp::client::omemo::encFromNode $enc]
+        dict set encD keys [lmap k [dict get $encD keys] { dict set k device 7; set k }]
+        set s [dict set s children [lmap ch [dict get $s children] {
+            if {[dict get $ch tag] eq "encrypted"} { set ch [::xmpp::client::omemo::encToNode $encD] }
+            set ch
+        }]]
+        c conn feed $s
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [dict get [lindex $rows 0] body] [dict get [lindex $rows 0] retracted] \
+            [expr {"This message was retracted." in [lmap r $rows { dict get $r body }]}]
+    } -result {mango 0 0}
+
+# ---- the account setting retract_hint (the user, 2026-11-09) ----------------
+
+test omemo-client-retract-hint-off-leaves-nothing-outside {with the account setting retract_hint "0" a sealed retraction has nothing of itself beside the ciphertext: no bare <retract/> for the server's archive} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 0
+        set s [::test::omemoclient::retractRomeo]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::tags $s] [::test::omemoclient::tags $content]
+    } -result {{origin-id encrypted encryption store} {retract body fallback}}
+
+test omemo-client-retract-hint-on-keeps-the-bare-copy {retract_hint "1", as unset, keeps the bare <retract/> beside a sealed retraction} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 1
+        ::test::omemoclient::tags [::test::omemoclient::retractRomeo]
+    } -result {origin-id encrypted retract encryption store}
+
+test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "0" a retraction that can never be sealed is not sent: the bare copy would be outside the envelope} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c setting set -key retract_hint -value 0
+        ::test::omemoclient::sendRomeo "mango"
+        set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
+        ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
+        try {
+            c conn clear
+            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        list [::test::omemoclient::retractionsToRomeo] \
+            [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
+    } -result {{} 1}
+
+# ---- sealed receipts, markers and reactions, gated on the servers (S15) -------
+
+# Answer the disco#info the client asked of $domain since the last clear,
+# naming urn:tacky:push:sealed-signals:0 when $yes.
+proc ::test::omemoclient::answerDisco {domain yes} {
+    update
+    foreach w [c conn get_written] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @to] ne $domain} continue
+        if {![llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} continue
+        c conn feed [j iq -type result -from $domain -to $::test::omemoclient::JFULL \
+                -id [xsearch $w -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category server -type im
+                if {$yes} { j feature -var urn:tacky:push:sealed-signals:0 }
+            }
+        }]
+    }
+    update
+}
+# The signals written to romeo since the last clear: {tags sealed?} each.
+proc ::test::omemoclient::signalsToRomeo {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "message"
+            || [jid bare [xsearch $s -get @to]] ne $::test::omemoclient::ROMEO} continue
+        lappend out [::test::omemoclient::tags $s]
+    }
+    return $out
+}
+# Send a receipt, a displayed marker and a reaction to romeo.
+proc ::test::omemoclient::sendSignals {} {
+    variable ROMEO
+    c message SendMarker $ROMEO/garden received {urn:xmpp:receipts urn:xmpp:chat-markers:0} m1 $ROMEO
+    c message SendMarker $ROMEO displayed urn:xmpp:chat-markers:0 m1 $ROMEO
+    c message SendReactions $ROMEO chat m1 👍
+}
+proc ::test::omemoclient::signalsUp {ours theirs} {
+    ::test::omemoclient::up
+    # Our server's disco#info is asked as the stream comes up (caps), and
+    # its answer shared: answered here, before the first signal.
+    ::test::omemoclient::answerDisco capulet.lit $ours
+    ::test::omemoclient::romeoOffers v2
+    ::test::omemoclient::sendRomeo "warm"
+    c conn clear
+    # The first signals go clear and ask both servers.
+    ::test::omemoclient::sendSignals
+    set first [::test::omemoclient::signalsToRomeo]
+    ::test::omemoclient::answerDisco montague.lit $theirs
+    c conn clear
+    ::test::omemoclient::sendSignals
+    return $first
+}
+
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming urn:tacky:push:sealed-signals:0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before the answers went in the clear (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::signalsUp 1 1]
+        set sent [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            set s
+        }]
+        list $first [::test::omemoclient::signalsToRomeo] \
+            [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
+    } -result {{{received received} {displayed store} {origin-id reactions store}} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+
+test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 0
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-clear-when-our-server-does-not-say-so {our server not naming the feature: the signals stay in the clear as before (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 0 1
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feature, a chat with a device on 0.3 alone still gets them in the clear: it has no envelope to read (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::answerDisco capulet.lit 1
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::sendRomeo "warm"
+        c conn clear
+        ::test::omemoclient::sendSignals
+        ::test::omemoclient::answerDisco montague.lit 1
+        c conn clear
+        ::test::omemoclient::sendSignals
+        ::test::omemoclient::signalsToRomeo
+    } -result {{received received} {displayed store} {origin-id reactions store}}
+
+test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the first signals go clear and the servers are asked again (S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        # The stream ends and a new one is ready: disco forgets what the
+        # entities said, and so does the message module.
+        c disco ForgetAnswers
+        c message OnReady
+        c conn clear
+        ::test::omemoclient::sendSignals
+        update
+        list [::test::omemoclient::signalsToRomeo] \
+            [llength [lmap w [c conn get_written] {
+                if {[dict get $w tag] ne "iq" || ![llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} continue
+                set w }]]
+    } -result {{{received received} {displayed store} {origin-id reactions store}} 2}

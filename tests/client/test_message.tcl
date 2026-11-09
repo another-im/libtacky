@@ -7612,6 +7612,8 @@ test message-retract-wipes-what-raw_xml-returns \
 
 test message-retract-own-1to1 {retract tombstones our message and sends <retract>} \
     {*}$msg_common -body {
+        # In the clear: under OMEMO with no keys it is held (SendRetraction).
+        $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "oops"
         set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
