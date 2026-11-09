@@ -151,7 +151,7 @@ request on every `<Ready>`.
 
 The nodes sealed this way: [mute-0.md](mute-0.md), [pins-0.md](pins-0.md),
 [drafts-0.md](drafts-0.md), [chatpins-0.md](chatpins-0.md),
-[tags-0.md](tags-0.md),
+[chatunread-0.md](chatunread-0.md), [tags-0.md](tags-0.md),
 [omemo-chats-0.md](omemo-chats-0.md), [omemo-trust-0.md](omemo-trust-0.md).
 `pubsub.tcl:encryptItem` and `openItem` offer the mechanism to any other
 module (no caller today).
@@ -182,7 +182,7 @@ An item is applied only when all of these hold, in this order:
    identity OMEMO holds for the signing device (`Verify`).
 5. The signer is this device, or one OMEMO would encrypt to
    (`OwnDeviceTrusted`). The synced lists (omemo-chats, omemo-trust,
-   tags, chatpins) ask for `-signer verified`: this device or
+   tags, chatpins, chatunread) ask for `-signer verified`: this device or
    one the user verified, not one blind trust alone takes (`openSealed`,
    `UNVERIFIED`); the mute list, pins and drafts take `usable`.
 6. A `<key/>` for this device opens with its seal key, and the payload
