@@ -2301,6 +2301,19 @@ foreach ::p {v2 legacy} {
 }
 unset ::p
 
+test omemo-client-record-of-a-sealed-sticker {the stored record of a sticker sent under OMEMO 2 is the wire stanza opened, in the shape hosts read: a plain <body> with the aesgcm:// url, the share's and the sticker's XEP-0428 fallbacks, the <sticker/>, no OOB and no fallback body (interop#9 C41)} \
+    {*}$::test::omemoclient::common -body {
+        set s [::test::omemoclient::sendSticker v2]
+        set raw [dict get [lindex [::test::omemoclient::romeoRows] end] raw_xml]
+        set rawBody ""
+        regexp {<body>([^<]*)</body>} $raw -> rawBody
+        list [expr {[::test::omemoclient::recordKids] eq [::test::omemoclient::wireKids $s ""]}] \
+            [expr {$rawBody eq $::test::omemoclient::AESGCM}] \
+            [regexp -all -inline {for='urn:xmpp:[a-z]+:0'} $raw] \
+            [regexp {<sticker } $raw] [string match *jabber:x:oob* $raw] \
+            [expr {[string first "I sent you an OMEMO encrypted message" $raw] >= 0}]
+    } -result {1 1 {for='urn:xmpp:sfs:0' for='urn:xmpp:stickers:0'} 1 0 0}
+
 # ---- a retraction in an OMEMO 2 chat (interop#9 S14) --------------------------
 
 # Send "mango" to romeo, then retract it; the retraction's stanza.
