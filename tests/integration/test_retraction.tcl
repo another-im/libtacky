@@ -359,10 +359,21 @@ namespace eval ::test::retraction_int {
                 tacky message moderate -acc $A -chat $chat -id $aid -reason "off topic"
             }]
             wait_expected $seen $TIMEOUT
+            # Since 1.2.6 the moderator and the reason are the rows' too.
+            # (A moderation made while an occupant is away does not reach
+            # it on ejabberd 26.09: its room archive drops the moderated
+            # message and files neither the broadcast nor a tombstone, so
+            # the archive path is the unit tests'.)
+            set by [dict get $ev -moderated_by]
             list [expr {[dict get $ev -id] eq $aid}] [dict get $ev -reason] \
-                [expr {[dict get $ev -moderated_by] ne ""}] \
-                [tomb [rowById $A $chat $aid]] [tomb [rowById $B $chat $bid]]
-        } -result {1 {off topic} 1 {1 0} {1 0}}
+                [expr {$by ne ""}] \
+                [tomb [rowById $A $chat $aid]] [tomb [rowById $B $chat $bid]] \
+                [lmap {acc id} [list $A $aid $B $bid] {
+                    set m [rowById $acc $chat $id]
+                    list [expr {[dict getdef $m moderated_by ""] eq $by}] \
+                        [dict getdef $m retract_reason ""]
+                }]
+        } -result {1 {off topic} 1 {1 0} {1 0} {{1 {off topic}} {1 {off topic}}}}
 
     # A participant is no moderator: the room refuses retrb's request,
     # `moderate` fails, and retra's line stands on both sides. (On the
