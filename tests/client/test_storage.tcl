@@ -57,10 +57,16 @@ test storage-store-has-codec {a store says whether its package carries the SQLCi
     } -result {1 1}
 
 # -- bursts: one commit for a run of writes ---------------------------------
+# Each case's database in a directory of its own (file tempdir, unique per
+# call): two runners of the suite on one checkout -- two gate lanes -- never
+# open the same file. (`file tempfile` answers a channel, not a path: the
+# old `[file tempfile _ tacky-burst].db` was "file5.db" in the working
+# directory, the same name in every runner, and 'database is locked'.)
 
 test storage-burst-one-commit {a hold gathers the writes of every transaction until settle commits them once; another connection sees none before, all after} \
     -setup {
-        set path [file tempfile _ tacky-burst].db
+        set dir [file tempdir tacky-burst]
+        set path [file join $dir burst.db]
         tacky_store ::_burst -path $path
         set db [::_burst db]
         $db eval {CREATE TABLE burst_t(x)}
@@ -68,7 +74,7 @@ test storage-burst-one-commit {a hold gathers the writes of every transaction un
     } -cleanup {
         ::_burst_other close
         ::_burst destroy
-        file delete -force $path $path-wal $path-shm
+        file delete -force $dir
     } -body {
         $db commit_hook {expr {[incr ::commits] * 0}}
         set ::commits 0
@@ -88,13 +94,14 @@ test storage-burst-one-commit {a hold gathers the writes of every transaction un
 
 test storage-burst-failed-transaction-alone {a module transaction that fails inside a hold rolls back its own writes alone; the burst's others commit} \
     -setup {
-        set path [file tempfile _ tacky-burst].db
+        set dir [file tempdir tacky-burst]
+        set path [file join $dir burst.db]
         tacky_store ::_burst -path $path
         set db [::_burst db]
         $db eval {CREATE TABLE burst_t(x)}
     } -cleanup {
         ::_burst destroy
-        file delete -force $path $path-wal $path-shm
+        file delete -force $dir
     } -body {
         ::_burst hold
         $db transaction { $db eval {INSERT INTO burst_t VALUES (1)} }
@@ -108,14 +115,14 @@ test storage-burst-failed-transaction-alone {a module transaction that fails ins
 
 test storage-burst-close-settles {closing a store with a hold open commits it, as does an export} \
     -setup {
-        set path [file tempfile _ tacky-burst].db
-        set copy [file tempfile _ tacky-burst-copy].db
-        file delete $copy
+        set dir [file tempdir tacky-burst]
+        set path [file join $dir burst.db]
+        set copy [file join $dir burst-copy.db]
         tacky_store ::_burst -path $path
         [::_burst db] eval {CREATE TABLE burst_t(x)}
     } -cleanup {
         catch {::_burst destroy}
-        file delete -force $path $path-wal $path-shm $copy
+        file delete -force $dir
     } -body {
         ::_burst hold
         [::_burst db] eval {INSERT INTO burst_t VALUES (1)}
