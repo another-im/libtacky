@@ -21,6 +21,11 @@ MAKE=${MAKE:-make}
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
     MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL
 
+# The pinned SQLCipher release, read from deps.mk, so a bump cannot leave a
+# case naming a tarball no rule makes (which fails for another reason and
+# passes a case that expects a failure).
+SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
+
 # make's database, for a rule's prerequisites, without building anything.
 database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
 
@@ -43,15 +48,16 @@ test_a_tcl_tarball_that_is_an_http_error_is_not_kept() {
 test_a_deps_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/dl; mkdir -p "$d"
     echo 'not sqlcipher' > "$tmp/sqlcipher.tar.gz"
-    if $MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" >/dev/null 2>&1; then
+    if out=$($MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-$SQLCIPHER_VER.tar.gz" 2>&1); then
         echo "the fetch of sqlcipher with the wrong checksum succeeded"; return 1; fi
-    [ ! -e "$d/sqlcipher-4.14.0.tar.gz" ] && [ ! -e "$d/sqlcipher-4.14.0.tar.gz.part" ] || {
+    case $out in *'did NOT match'*) ;; *) echo "the fetch failed, but not on the checksum: $out"; return 1 ;; esac
+    [ ! -e "$d/sqlcipher-$SQLCIPHER_VER.tar.gz" ] && [ ! -e "$d/sqlcipher-$SQLCIPHER_VER.tar.gz.part" ] || {
         echo "the unverified sqlcipher download was kept"; return 1; }
 }
 
 test_an_offline_build_names_a_tarball_the_staging_missed() {
     d=$tmp/dl-offline; mkdir -p "$d"
-    out=$($MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" TCL_OFFLINE=1 SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" 2>&1) && {
+    out=$($MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" TCL_OFFLINE=1 SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-$SQLCIPHER_VER.tar.gz" 2>&1) && {
         echo "an offline build fetched"; return 1; }
     case $out in *TCL_OFFLINE=1*) ;; *) echo "no named error: $out"; return 1 ;; esac
 }
@@ -164,7 +170,7 @@ test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
 
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {
     s=$tmp/sqlc
-    out=$($MAKE -n TCLSH9=/nonexistent/tclsh9.0 SQLCIPHER_BUILD="$s" "$s/sqlcipher-4.14.0/sqlite3.c" 2>&1)
+    out=$($MAKE -n TCLSH9=/nonexistent/tclsh9.0 SQLCIPHER_BUILD="$s" "$s/sqlcipher-$SQLCIPHER_VER/sqlite3.c" 2>&1)
     line=$(printf '%s\n' "$out" | grep -e '--with-tclsh=')
     case $line in
         *'command -v /nonexistent/'*) echo "configure is handed the missing tclsh: $line"; return 1 ;;

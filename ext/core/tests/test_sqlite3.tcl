@@ -39,7 +39,7 @@ check "the load exports the package's command" {[llength [info commands sqlite3]
 
 sqlite3 db :memory:
 set cv [db eval {PRAGMA cipher_version}]
-check "PRAGMA cipher_version names SQLCipher 4.14.0" {[string match {4.14.0 *} [lindex $cv 0]]}
+check "PRAGMA cipher_version names SQLCipher 4.20.0" {[string match {4.20.0 *} [lindex $cv 0]]}
 check "an in-memory database works" {[db eval {SELECT 1+1}] == 2}
 check "the compile carries FTS5" {[db eval {SELECT count(*) FROM pragma_compile_options WHERE compile_options = 'ENABLE_FTS5'}] == 1}
 check "the compile carries THREADSAFE=1" {[db eval {SELECT count(*) FROM pragma_compile_options WHERE compile_options = 'THREADSAFE=1'}] == 1}
