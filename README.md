@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.3. Licence GPL-3.0.
+Version 1.2.4. Licence GPL-3.0.
 
 ## What you get
 
@@ -106,14 +106,14 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,068 | 2,199 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,009 | 1,906 | 97.8 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,949 | 10,651 | -- |
-|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 4,978 | 342 | -- |
+|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 4,979 | 342 | -- |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,042 | 375 | 99.8 % lines |
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 979 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 89,297 | 156,740 | 99.0 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,204 | 5,892 | -- |
-| **total** (without *everything else*) | Tcl 94,259 · C/C++ 22,397 · Rust 18,632 | | **135,288** | **194,864** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 89,632 | 157,803 | 99.0 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,204 | 5,894 | -- |
+| **total** (without *everything else*) | Tcl 94,594 · C/C++ 22,398 · Rust 18,632 | | **135,624** | **195,927** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-07 at commit `f5483b52`.
 <!-- /stats:architecture -->
@@ -131,24 +131,25 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.3 (2026-11-08, Prosody and
+Integration results, measured on 1.2.4 (2026-11-09, Prosody and
 ejabberd three rigs each, MongooseIM and Openfire two rigs each, at
-commit `f1897f91`; MongooseIM's test_shared_pins at `e550f0e8`), the
-rigs' media library present:
+commit `20ef05c2`; test_omemo2_interop on every server at `d6718717`),
+the rigs' media library present:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 437 | 0 | 37 |
-| ejabberd 26.09 | 459 | 0 | 15 |
-| MongooseIM 6.10.0 | 382 | 2 | 90 |
-| Openfire 5.1.2 | 378 | 1 | 95 |
+| Prosody 13 | 439 | 0 | 37 |
+| ejabberd 26.09 | 461 | 0 | 15 |
+| MongooseIM 6.10.0 | 386 | 0 | 90 |
+| Openfire 5.1.2 | 381 | 0 | 95 |
 
-MongooseIM's two (a room chat state, a join answer lost on a resumed
-link) and Openfire's one (an OMEMO 2 round trip with the dual bot) pass
-alone: test_chatstates 5 of 5, test_muc_rejoin 13 of 13,
-test_omemo2_interop 19 of 19 twice. MongooseIM's test_shared_pins failed
-two cases in the suite itself (fresh accounts' device lists, a room
-without occupant ids), fixed by 1b4de5b2: 5 of 5 after it.
+test_omemo2_interop's two call invite cases failed on 20ef05c2 on every
+server (they expected no fallback body beside a sealed invite), fixed in
+the suite by 4755cb89: 19 of 19 on all four after it. MongooseIM's
+test_groupcall (three cases) and test_catchup_history (one), and
+Openfire's test_groupcall (one) and test_jinglefile_jet2 (two), failed
+under the full run's load and pass alone: 29 of 29 run, 19 of 19, 30 of
+30 run, 2 of 2.
 Openfire is built from the release tarball with the OF-3416 backport.
 What MongooseIM and Openfire lack is marked off them by name in the
 suites and said in their launchers' headers. Skips are features a
@@ -163,14 +164,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-135,288 lines of code, 194,864 lines of tests (22,224 of them integration suites), 10,855 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-07 at commit `f5483b52`).
+135,624 lines of code, 195,927 lines of tests (22,367 of them integration suites), 10,906 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-07 at commit `f5483b52`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 264 | 8162 |
-| Tacky integration suites (tests/integration, need a server) | 83 | 459 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 265 | 8211 |
+| Tacky integration suites (tests/integration, need a server) | 84 | 461 |
 | Rust: tacky-core | 53 | 462 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 21 | 134 |
@@ -179,7 +180,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1333 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **514** | **10855** |
+| **total** | **516** | **10906** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

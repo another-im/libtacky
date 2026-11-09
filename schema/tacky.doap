@@ -31,7 +31,7 @@
     </repository>
     <release>
       <Version>
-        <revision>1.2.3</revision>
+        <revision>1.2.4</revision>
       </Version>
     </release>
     <implements>
@@ -318,7 +318,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0167.html"/>
         <xmpp:status>partial</xmpp:status>
-        <xmpp:version>1.2.3</xmpp:version>
+        <xmpp:version>1.2.4</xmpp:version>
         <xmpp:note>Jingle RTP Sessions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

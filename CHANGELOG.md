@@ -1,5 +1,58 @@
 # Changes
 
+## 1.2.4 — 2026-11-09
+
+Built on 1.2.3 (c95b3d9d), with the same toolchain. A patch of the 1.2
+line: "mark as unread", calls with peers that do not multiplex RTCP, and
+retractions sealed under OMEMO 2 (interop issues 9 and 1).
+
+Host-visible
+- New request `chatlist mark_unread {acc, jid, on}`: "mark as unread"
+  sets `ChatEntry.marked_unread`, a flag beside `unread` (which stays the
+  real count), and re-emits the row. The mark goes when the chat is read
+  here, when our read point moves past the moment of the mark (another
+  device's included), or by `on` false. Synced between the account's
+  devices sealed on a private node, urn:tacky:chatunread:0
+  (docs/protocol/chatunread-0.md); a secret chat's mark stays on the
+  device.
+- New setting `retract_hint` (`0` or `1`, unset is `1`): in a chat on
+  OMEMO 2, on keeps a bare `<retract id/>` beside the sealed retraction,
+  by which the server's archive deletes the original; `0` leaves nothing
+  outside the envelope (the archive keeps the ciphertext), and a
+  retraction that cannot be sealed is not sent.
+- `calls <Failed>` also when the media backend refuses the peer's
+  session-accept (the call's first answer): `reason` is `session-accept
+  rejected: ` and the backend's words.
+- `bookmarks set_notification` with a category (a scoped write, value
+  not `unspecified`) also writes the attribute-free setting with the same
+  value where the bookmark has none (XEP-0492 §3's fallback, which every
+  other client reads; an alpha1 conference/text setting counts as it); an
+  unscoped write that replaces an alpha1 setting keeps its `<advanced/>`
+  (interop issue 1, C8).
+
+Calls
+- C36: a call with a peer that does not multiplex RTCP (Kaidan 0.16)
+  connects: RTCP on its own ICE component where the answer has no
+  `<rtcp-mux/>` (webrtc's rtcp_mux_policy negotiate), the caller holding
+  its RTCP candidates until the answer says which. A refused first answer
+  fails the call with a session-terminate `<failed-application/>` (the
+  IQ acked) instead of ringing on; so does a backend that throws on it.
+
+OMEMO
+- S14: a retraction in a chat on OMEMO 2 rides inside the envelope (a
+  chat with a 0.3 device alone keeps it in the clear); one whose keys are
+  not there yet is held up to 30 s, then goes as the bare `<retract/>`
+  only, never with a clear fallback body.
+- A group-call invite sealed in OMEMO carries the standard OMEMO fallback
+  body, so it still wakes a phone on a server that does not push a
+  body-less payload.
+- M27: the stored, readable XML of an OMEMO message names the OMEMO
+  version the wire used (it said 0.3's for OMEMO 2).
+- Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
+  only where both our server and the peer's name
+  `urn:tacky:push:sealed-signals:0` (no server does yet); otherwise they
+  stay in the clear as before.
+
 ## 1.2.3 — 2026-11-08
 
 Built on 1.2.2 (203bcc86), with the same toolchain. A patch of the 1.2
