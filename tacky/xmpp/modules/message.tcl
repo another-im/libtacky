@@ -10569,6 +10569,16 @@ snit::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
         }
+        # A room's relayed invite in a 1:1 page asked of the room's bare JID
+        # (a host that opened the room as a contact, interop vm/batch-2,
+        # issue 28): it belongs in room?join, where the account catch-up
+        # and the live path file it (InviteChat), never in a 1:1 chat with
+        # the room.
+        if {!$roomCopy && !$gateway && ![IsMucChatJid $chatJid]
+                && [$self InviteChat $msgNode] ne ""} {
+            jlog debug "MAM: $chatJid's page holds the room's relayed invite; not filed as a 1:1 message"
+            return [dict create verdict drop timestamp $ts]
+        }
         # A contact's own archive (gwhistory) speaks for this chat alone: a
         # message between the contact and us, either way, and nothing else
         # (the audit of 2026-10-23: a result "from" a third JID, or to
