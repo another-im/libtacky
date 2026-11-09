@@ -540,7 +540,30 @@ test jinglefile-send-and-receive {a file crosses the data channel, both rows hav
         c=[dict get $cu -state]/[dict get $cu -transport]/[dict get $cu -message] \
         d=[dict get $du -state]/[dict get $du -transport]/[dict get $du -peer]/[dict get $du -message] \
         checks=[llength [::ftt::wrote_jingle c checksum $::ftt::NS_FT]]/[llength [::ftt::wrote_jingle d received $::ftt::NS_FT]]/[llength [::ftt::jingles d session-terminate]]
-} -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=1/ft-*/juliet@capulet.lit/balcony/0/📎_pic.png_(file_offered_directly)/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=1/1/1"
+} -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=1/ft-*/juliet@capulet.lit/balcony/0/📎_pic.png_(file_offered_directly)/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=0/1/1"
+
+# Interop #9 (2026-11-09): the checksum session-info went out behind the
+# last byte, after a receiver that had verified on the offer's hash may
+# already have ended the session, and drew <unknown-session/>. The offer
+# carries the hash, so no checksum follows (XEP-0234 §6.5: optional), and
+# the receiver ends the session on what it has.
+test jinglefile-no-checksum-behind-the-offers-hash {a send whose offer named the hash writes no checksum session-info, and the receiver, done on the offer's hash, answers no IQ with an error} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file late.png 30000]
+    set sid [::ftt::start_send $path]
+    set offered [xsearch [lindex [::ftt::jingles c session-initiate] 0] content description file hash -get @algo]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set errors 0
+    foreach st $::ftt::Wire(d) {
+        if {[xsearch $st -get tag] eq "iq" && [xsearch $st -get @type] eq "error"} { incr errors }
+    }
+    list offered=$offered checksums=[llength [::ftt::wrote_jingle c checksum $::ftt::NS_FT]] \
+        received=[llength [::ftt::wrote_jingle d received $::ftt::NS_FT]] errors=$errors \
+        c=[dict get [::ftt::last_update c] -state] d=[dict get [::ftt::last_update d] -state]
+} -result {offered=sha-256 checksums=0 received=1 errors=0 c=done d=done}
 
 test jinglefile-sender-row-patched-with-its-url {once a direct send is done the sender's host hears its row again, the attachment under the p2p: url with the path it was sent from, as an upload's row is (#47)} \
     {*}$::ftt::common -body {
@@ -2713,7 +2736,7 @@ test jinglefile-remote-send {with the page's pc, the offer, the bytes and the re
         [llength $data] [expr {$bytes eq [::ftt::read_file $path]}] $checks \
         [dict get [::ftt::last_update c] -state] [string range [dict get [::ftt::last_update c] -url] 0 3] \
         [llength [::ftt::sids c]]
-} -result {offer 1 0 1 answer 3 1 1 done p2p: 1}
+} -result {offer 1 0 1 answer 3 1 0 done p2p: 1}
 
 test jinglefile-remote-receive {with the page's pc, an offer is accepted and the page's bytes land} \
     {*}$::ftt::remote -body {

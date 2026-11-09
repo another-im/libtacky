@@ -52,7 +52,8 @@
 #                     offerer of a nominated proxy <activated cid/> | <proxy-error/>
 #   <- session-accept the peer's transport (the answer SDP) with the description echoed
 #   dataChannel open  -> the file, DATA_CHUNK at a time, DATA_WINDOW in flight
-#   session-info      <checksum name=MID><file><hash algo=sha-256/></file></checksum>  (of the wire bytes)
+#   (no session-info <checksum/>: the offer's <hash/> is the one it would
+#   carry, and a receiver that verified on it may have ended the session)
 #   <- session-info   <received name=MID/>, then <- session-terminate <success/>  -> done
 #                     (the host hears `done` at the <received/>; the session
 #                     stays until the peer's terminate, acked as XEP-0166 §6.7
@@ -2503,24 +2504,18 @@ snit::type tacky_jinglefile {
             && [dict get $s sent] >= [dict get $s wiresize] && [dict get $s wiresize] > 0}]
     }
 
-    # The last byte went: the checksum follows, and the receiver's word
-    # (or a grace period) ends the session.
+    # The last byte went: the receiver's word (or a grace period) ends the
+    # session. No <checksum/> follows (XEP-0234 §6.5 makes it optional):
+    # the hash it would carry, of the wire bytes, is the one the offer
+    # already named (DescriptionNode) or the request asked for
+    # (HandleRequest), so the receiver has it in hand, verifies at its
+    # last byte and may end the session before a checksum got there --
+    # which then drew an unknown-session error (interop, 2026-11-09). A
+    # file we could not hash has none to send either.
     method SentEverything {sid} {
         catch {close $Fd($sid)}
         unset -nocomplain Fd($sid)
-        set s [dict get $Sessions $sid]
         dict set Sessions $sid state flushing
-        set hash [dict get $s wire_hash]
-        set cname [dict get $s content_name]
-        set creator [dict get $s content_creator]
-        set jingle [j jingle -ns $NS_JINGLE -action session-info -sid $sid {
-            j checksum -ns $NS_FT -creator $creator -name $cname {
-                j file -ns $NS_FT {
-                    j hash -ns $NS_HASHES -algo sha-256 -body $hash
-                }
-            }
-        }]
-        $client iq request -type set -to [dict get $s peer] -payload $jingle
         dict set Sessions $sid done_timer [after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
     }
 
@@ -2766,8 +2761,7 @@ snit::type tacky_jinglefile {
         if {[dict get $s state] ne "active"} return
         set chunk [read $Fd($sid) [dict get $s ibb_block]]
         if {$chunk eq "" && [eof $Fd($sid)]} {
-            # The checksum before the close, so a receiver that reads the
-            # close as the end has the hash in hand.
+            # Flushing (the grace armed) before the close goes.
             $self SentEverything $sid
             catch {$client ibb close -sid [dict get $s ibb_sid]}
             return
