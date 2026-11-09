@@ -2229,6 +2229,24 @@ snit::type tacky_calls {
                 dict set SdpErrors $sid $reason
                 if {[dict exists $ev sdpType]
                         && [dict get $ev sdpType] eq "answer"} {
+                    # The peer's session-accept, the first answer of the
+                    # call (no media yet, no renegotiation or ICE restart
+                    # of ours under way): with it refused the call can
+                    # never connect, so it fails now, and the peer hears
+                    # why (interop #9 C36: an answer with no rtcp-mux
+                    # for a backend that requires it rang on forever).
+                    # HandleSessionAccept does the same for a backend
+                    # that reports while the accept is still on the stack.
+                    set call [dict get $Calls $sid]
+                    if {[dict get $call initiator] && [dict get $call answered_ts] eq ""
+                            && [dict get $call reneg] eq ""
+                            && [dict get $call restarting] == 0} {
+                        if {[dict exists $call applying_accept]} return
+                        dict unset SdpErrors $sid
+                        $self FailCall $sid "session-accept rejected: $reason" \
+                            failed-application $reason
+                        return
+                    }
                     $client emit calls <Warning> -sid $sid \
                         -reason "session-accept rejected: $reason"
                     return
@@ -3500,16 +3518,17 @@ snit::type tacky_calls {
             $self FailCall $sid "malformed session-accept: $sdp" failed-application
             return
         }
-        # A duplicate/retransmitted accept applies fine once but is
-        # rejected the second time — not fatal to the call already
-        # running, so OnMediaError warns rather than failing it, and we
-        # answer with an IQ error instead of AckIq so a retrying peer
-        # stops.
         if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
+        dict set Calls $sid applying_accept 1
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
         if {![dict exists $Calls $sid]} return
-        if {[$self TakeSdpError $sid] ne ""} {
+        dict unset Calls $sid applying_accept
+        # The accept will not apply: the call cannot connect, so the peer
+        # is refused and the session ended, with the backend's words as
+        # the reason the host shows (interop #9 C36).
+        if {[set err [$self TakeSdpError $sid]] ne ""} {
             $self IqError $stanza not-acceptable
+            $self FailCall $sid "session-accept rejected: $err" failed-application $err
             return
         }
         dict set Calls $sid accepted 1

@@ -583,18 +583,56 @@ proc media_rejected {cmd type op reason fatal call code result how} {
     mockrtc::fire [lindex $call 2] error {*}$ev
 }
 
-test media-accept-rejected-warns {a rejected session-accept warns without touching the live call} \
+# The first answer of the call refused (interop #9 C36: libwebrtc took no
+# session-accept without <rtcp-mux/>): the call can never connect, so it
+# fails at once and the peer is told failed-application with the backend's
+# words, rather than ringing on. The result: the IQ's error condition, the
+# terminate's reason and text, the event that ended the call and its
+# reason, and whether the call is still held.
+proc media_accept_refused {} {
+    set written [c.conn get_written]
+    set term [xsearch [lindex $written end] jingle -ns urn:xmpp:jingle:1 -get node]
+    set ev [lindex [calls_events] end]
+    list [xsearch $term -get @action] \
+        [xsearch $term reason * -get tag] \
+        [xsearch $term reason text -get body] \
+        [lindex $ev 0] [dict get [lrange $ev 1 end] -reason] \
+        [dict exists [calls_state] [xsearch $term -get @sid]]
+}
+
+test media-accept-rejected-fails-the-call {a session-accept the backend refuses at once is not-acceptable and ends the call failed-application} \
     {*}$media_env -body {
         set sid [media_caller]
-        media_reject set-remote-description answer setRemoteDescription "invalid state" 1
+        media_reject set-remote-description answer setRemoteDescription "RTCP-MUX is not enabled when it is required." 1
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
-        set resp [calls_last_written]
+        set written [c.conn get_written]
+        list [media_error_condition [lindex $written end-1]] {*}[media_accept_refused]
+    } -result {not-acceptable session-terminate failed-application {RTCP-MUX is not enabled when it is required.} <Failed> {session-accept rejected: RTCP-MUX is not enabled when it is required.} 0}
+
+test media-accept-rejected-later-fails-the-call {a session-accept the backend refuses after it was acked ends the call failed-application too} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        set ack [xsearch [calls_last_written] -get @type]
+        c.conn clear
+        mockrtc::fire [media_pc $sid] error op setRemoteDescription \
+            reason "RTCP-MUX is not enabled when it is required." fatal 1 sdpType answer
+        list $ack {*}[media_accept_refused]
+    } -result {result session-terminate failed-application {RTCP-MUX is not enabled when it is required.} <Failed> {session-accept rejected: RTCP-MUX is not enabled when it is required.} 0}
+
+test media-answer-rejected-once-connected-warns {an answer refused once media connected warns and keeps the call} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        c.conn clear
+        mockrtc::fire [media_pc $sid] error op setRemoteDescription \
+            reason "invalid state" fatal 1 sdpType answer
         string map [list $sid SID] [list \
             [lindex [calls_events] end] \
-            [xsearch $resp -get @type] \
-            [media_error_condition $resp] \
+            [llength [c.conn get_written]] \
             [dict exists [calls_state] $sid]]
-    } -result {{<Warning> -sid SID -reason {session-accept rejected: invalid state}} error not-acceptable 1}
+    } -result {{<Warning> -sid SID -reason {session-accept rejected: invalid state}} 0 1}
 
 # -- Malformed signalling --
 
