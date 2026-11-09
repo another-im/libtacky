@@ -1,5 +1,74 @@
 # Changes
 
+## 1.2.5 — 2026-11-09
+
+Built on 1.2.4 (b8f48832). A patch of the 1.2 line: the fixes of the
+interop inspection of issue 9 (files from Kaidan, Dino and Conversations,
+the trust sync, the stored record of our own OMEMO sends), a data:
+thumbnail on file shares, and two dependencies moved, from Veronika
+Kossmann's pull requests 30 and 33. Every store written before opens as it
+did.
+
+Host-visible
+- New `Attachment.unreadable` (`cipher` or `source`): a XEP-0448 share
+  whose encrypted source cannot be opened is an attachment with no url
+  and this field, never the OOB or body url beside it, which is the
+  ciphertext's (interop issue 9, C40).
+- The stored readable record of an own OMEMO send (`raw_xml`, the XML
+  view) is the wire stanza with its ciphertext opened: the body and what
+  the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448
+  source), the fallback body left out. It was a second build in the clear
+  (C41).
+- Auto-download from contacts means mutual contacts (subscription both):
+  under `attachment_autofetch` and `attachment_autofetch_stickers`
+  `contacts`, a sender at `to` or `from` alone is refused as a stranger
+  is (`file download -auto`, `http download -auto`, a XEP-0234 offer's
+  auto-accept and thumbnail, a XEP-0231 thumbnail, stickers); the
+  refusal reads "is not a mutual contact". The account itself and its
+  own server's services pass as before.
+
+Files
+- XEP-0448 shares encrypted with AES-256-CBC and PKCS #7 (Kaidan, QXmpp)
+  open: kept as `aescbc://` urls, fetched and decrypted in memory, and
+  kept only when a hash the share announced matches the plaintext (CBC
+  has no tag); Kaidan 0.16's 32-byte iv is cut to its first 16 bytes (C40).
+- XEP-0396 offers name AES-128-GCM `urn:xmpp:ciphers:aes-128-gcm-nopadding`,
+  the spelling of the XEP's example and the only one Dino and Conversations
+  write or accept; either spelling is taken on receipt. JET-OMEMO 2 keeps
+  `:0` (P4).
+- No `<checksum/>` session-info after the last byte of a XEP-0234
+  transfer: the hash was always the offer's, and it raced the receiver's
+  terminate (an unknown-session error in every direct transfer).
+- File shares (XEP-0447, plain and sealed) carry a `data:` thumbnail of at
+  most 16 KiB beside the `cid:` one, as Dino and Kaidan show previews;
+  inside the envelope for a sealed share.
+
+OMEMO
+- Taking back the verification of a device (Verified, then trusted
+  blind) reaches the account's other devices: published on
+  urn:tacky:omemo-trust:0 as `undecided` with `blind='1'`; a reader keeps a
+  trusted device trusted blind and its verification dropped, and never
+  upgrades from it (an older reader takes it as a plain undecided). A
+  decision equal to the kept one is published again when the row's level
+  moved without a decision (C42).
+
+Toolchain
+- SQLCipher 4.20.0 (SQLite 3.54.1), was 4.14.0 (3.51.3). The provider
+  table and its constants are unchanged, so the tacky-crypto provider is
+  the same code; upstream's fixes to `sqlcipher_export` (a defensive-mode
+  bypass, alias escaping), `hexkey` URIs and rekey error paths come with
+  it. A store 1.2.4 wrote under a raw key opens, takes a write and
+  exports under 4.20.0 (tests/tcl/fixtures/store-1.2.4-rawkey.db).
+- LibreSSL 4.4.0, was 4.3.2, fetched from cdn.openbsd.org, in all five
+  pins (deps.mk, the Android, iOS and Windows builds, tacky-media): the
+  DTLS fixes of 4.3.3 and 4.4.0 (a size check in
+  dtls1_preprocess_fragment, buffered handshake messages capped, an
+  overread on an interrupted retransmission) reach libdatachannel's
+  DTLS-SRTP. Our DTLS MTU patch is still needed and applies; a build
+  test holds the four other pins to deps.mk's.
+- A LibreSSL rebuild removes its CMake tree with the source, so a
+  version move in a warm tree no longer fails at the configure.
+
 ## 1.2.4 — 2026-11-09
 
 Built on 1.2.3 (c95b3d9d), with the same toolchain. A patch of the 1.2

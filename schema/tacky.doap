@@ -31,7 +31,7 @@
     </repository>
     <release>
       <Version>
-        <revision>1.2.4</revision>
+        <revision>1.2.5</revision>
       </Version>
     </release>
     <implements>
@@ -318,7 +318,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0167.html"/>
         <xmpp:status>partial</xmpp:status>
-        <xmpp:version>1.2.4</xmpp:version>
+        <xmpp:version>1.2.3</xmpp:version>
         <xmpp:note>Jingle RTP Sessions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1053,7 +1053,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0448.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Encrypted File Sharing</xmpp:note>
       </xmpp:SupportedXep>
