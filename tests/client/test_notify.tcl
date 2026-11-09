@@ -214,6 +214,20 @@ test notify-room-invite-alerts {an invite relayed by a room alerts} \
         list [notify_jids] [lindex [lindex $::alerts 0] 1]
     } -result {room@conf.example.com?join 1}
 
+# ejabberd writes the room's password into a relayed invite's body
+# (interop vm/batch-2, issue 28): the alert reads our words, not that.
+test notify-room-invite-no-password {an invite's alert text carries no room password} \
+    {*}$notify_common -body {
+        $::_client conn feed [j message -from room@conf.example.com -to $::acc {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from bob@example.com/phone
+                j password -body s3cret
+            }
+            j body -body "bob@example.com/phone invites you to the room room@conf.example.com, the password is 's3cret'"
+        }]
+        lindex [lindex $::alerts 0] 4
+    } -result {bob@example.com invites you to the room room@conf.example.com}
+
 test notify-carries-room-nick {a room notification names the occupant who spoke} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me

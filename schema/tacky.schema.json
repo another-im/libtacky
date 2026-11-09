@@ -1089,7 +1089,7 @@
         "address": {"type": "string", "doc": "`location` only (since 1.1.5): the place's address, its XEP-0080 street, locality, postal code and country joined, else its text; '' for none."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
         "attrs": {"type": "dict", "doc": "`service` only (since 1.1.5): the kind's own attributes as sent: `period` (seconds, `ttl`), `emoji` (`theme`), `text` (`custom`, `gift`)."},
-        "body": {"type": "string", "doc": "`text`, which since 1.0.0-rc5 may be '' (a message sent with an empty <body/>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite). Since 1.1.5 also `contact` and `poll` (the fallback text a client without them shows) and `service` (an English line tacky words from kind and attrs, else the sender's body)."},
+        "body": {"type": "string", "doc": "`text`, which since 1.0.0-rc5 may be '' (a message sent with an empty <body/>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (for `call_invite` the sender's body, or one tacky wrote for a bodyless invite; for `invite` since 1.2.6 always tacky's own words, \"<inviter> invites you to the room <room>\" or \"Invitation to the room <room>\", never the body it came with: a server writes the room's password into the body of an invite it relays, and the password stays out of the body, previews and notifications). Since 1.1.5 also `contact` and `poll` (the fallback text a client without them shows) and `service` (an English line tacky words from kind and attrs, else the sender's body)."},
         "caption": {"type": "string", "doc": "`media` only."},
         "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`."},
         "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},
@@ -6923,7 +6923,7 @@
         },
         "raw_xml": {
           "kind": "request",
-          "doc": "The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept. Since 1.2.5 an own message sent under OMEMO is stored as its wire stanza opened: the body and what the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448 source included) in place of the <encrypted/> elements, everything beside the ciphertext as it went, without the fallback body; as an incoming OMEMO message is stored.",
+          "doc": "The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept. Since 1.2.5 an own message sent under OMEMO is stored as its wire stanza opened: the body and what the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448 source included) in place of the <encrypted/> elements, everything beside the ciphertext as it went, without the fallback body; as an incoming OMEMO message is stored. Since 1.2.6 a group chat invite's stored stanza hides the room's password: the mediated invite's <password/>, a XEP-0249 invite's password attribute and the password's words in the body read [hidden], the rest as it came; a store from before is redacted once at the client's start.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8232,7 +8232,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
             "nick": {"type": "string", "required": false, "doc": "The occupant's nick, for the reply text."},
             "reason": {"type": "string", "required": false, "doc": "A reason."},
-            "target": {"type": "jid", "required": true, "doc": "The bare JID."}
+            "target": {"type": "jid", "required": true, "doc": "The bare JID. Since 1.2.6 a full JID (an occupant's real JID from its presence) is sent bare, as XEP-0045 9.1 and 9.3 want: Prosody refuses a full one (jid-malformed)."}
           },
           "reply": "string"
         },

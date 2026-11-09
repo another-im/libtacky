@@ -1202,7 +1202,7 @@ test muc-invite-stored-in-room-chat {a relayed invite is kept in the room's own 
              [muc_rows room@muc.example.com] [muc_rows alice@example.com] \
              [$db onecolumn {SELECT mentions_me FROM chat_message
                              WHERE chat_jid='room@muc.example.com?join'}]
-    } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice invites you}} 0 0 1}
+    } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice@example.com invites you to the room room@muc.example.com}} 0 0 1}
 
 test muc-invite-event-stays {a relayed invite still fires <Invite> beside the stored row} \
     {*}$muc_common \
@@ -1219,7 +1219,7 @@ test muc-invite-without-inviter {a relayed invite naming nobody still goes to th
         c.conn feed [muc_invite inviter "" password ""]
         set content [dict get [muc_latest room@muc.example.com?join] content]
         list [dict get $content type] [dict get $content inviter] [dict get $content body]
-    } -result {invite {} {alice invites you}}
+    } -result {invite {} {Invitation to the room room@muc.example.com}}
 
 test muc-invite-bodyless {a relayed invite without a body still gets one} \
     {*}$muc_common \
@@ -1227,6 +1227,130 @@ test muc-invite-bodyless {a relayed invite without a body still gets one} \
         c.conn feed [muc_invite body ""]
         dict get [muc_latest room@muc.example.com?join] content body
     } -result {alice@example.com invites you to the room room@muc.example.com}
+
+# Interop vm/batch-2 (libtacky issue 28): ejabberd writes the room's
+# password into the body it puts on a relayed invite; a stored body is
+# what a host previews and notifies with. The row reads in our own words,
+# the password only in the store for accept_invite.
+test muc-invite-own-words-not-the-servers {a relayed invite's row carries our wording, never the server's body with the room password} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite body \
+            "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"]
+        set m [muc_latest room@muc.example.com?join]
+        set db [[c store] db]
+        set stored [$db onecolumn {SELECT body FROM chat_message
+                                   WHERE chat_jid='room@muc.example.com?join'}]
+        list [dict get $m content body] [string first roompass $stored] \
+             [string first roompass [dict get $m content]]
+    } -result {{alice@example.com invites you to the room room@muc.example.com} -1 -1}
+
+test muc-direct-invite-own-words {a direct invite's row carries our wording, not the inviter's body} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j message -from bob@example.com/laptop -to user@test.example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com -password 1234
+            j body -body "come in, the password is 1234"
+        }]
+        set m [muc_latest bob@example.com]
+        set db [[c store] db]
+        set stored [$db onecolumn {SELECT body FROM chat_message
+                                   WHERE chat_jid='bob@example.com'}]
+        list [dict get $m content body] [string first 1234 $stored]
+    } -result {{bob@example.com invites you to the room room@muc.example.com} -1}
+
+# The user, 2026-11-10: "View XML" of an invite shows no room password.
+# The stanza is kept as it came but for it: the <password/>, a direct
+# invite's password attribute, and ejabberd's words of it in the body.
+test muc-invite-raw-xml-hides-the-password {an invite's kept stanza shows "[hidden]" for the room password, which stays in the invite to join by} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-x body \
+            "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"]
+        c.conn feed [j message -from bob@example.com/laptop -to user@test.example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com -password 1234 -reason hi
+        }]
+        set db [[c store] db]
+        set relayed [$db onecolumn {SELECT raw_xml FROM chat_message
+                                    WHERE chat_jid='room@muc.example.com?join'}]
+        set direct [$db onecolumn {SELECT raw_xml FROM chat_message
+                                   WHERE chat_jid='bob@example.com'}]
+        set ts [muc_invite_ts room@muc.example.com?join]
+        list [string first roompass $relayed] [string first 1234 $direct] \
+             [regexp {<password>\[hidden\]</password>} $relayed] \
+             [regexp {the password is '\[hidden\]'} $relayed] \
+             [regexp {password='\[hidden\]'} $direct] \
+             [regexp {reason='hi'} $direct] \
+             [dict get [c message messagestore inviteAt room@muc.example.com?join $ts] invite password]
+    } -result {-1 -1 1 1 1 1 roompass}
+
+# An rc9 store (interop vm/batch-2, issue 28): the host opened the room's
+# bare JID as a contact, and its archive page filed the room's relayed
+# invite in a 1:1 chat with the room, password and all.
+proc muc_rc9_invite_row {chat ts {body ""}} {
+    if {$body eq ""} {
+        set body "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"
+    }
+    dict create timestamp $ts chat_jid $chat from_jid room@muc.example.com \
+        body $body server_id s-$ts own_id "" \
+        raw_xml "<message xmlns='jabber:client' from='room@muc.example.com' to='user@test.example.com'><x xmlns='http://jabber.org/protocol/muc#user'><invite from='alice@example.com/phone'><reason>come join</reason></invite><password>roompass</password></x><x xmlns='jabber:x:conference' jid='room@muc.example.com'/><body>$body</body></message>" \
+        invite {kind room room room@muc.example.com inviter alice@example.com reason {come join} password roompass decline_to alice@example.com}
+}
+
+proc muc_tidy_again {} {
+    [c store] commit [list [::tacky::core::storage::op_module_delete \
+        [c account_id] message invites_tidied]]
+    c message TidyInvites
+}
+
+test muc-tidy-drops-an-rc9-room-contact {once, a 1:1 chat with a known room holding only its relayed invites is removed, told as <Remove>, and every invite's kept stanza loses the password} \
+    {*}$muc_common \
+    -body {
+        # One chat per store call: a batch is the first row's chat's.
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com 1000000]]
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com?join 1000001]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password roompass extensions ""]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        muc_tidy_again
+        set db [[c store] db]
+        set row [$db eval {SELECT body, raw_xml FROM chat_message
+                           WHERE chat_jid='room@muc.example.com?join'}]
+        set first [list $::removed [muc_rows room@muc.example.com] \
+            [$db onecolumn {SELECT count(*) FROM message_archive
+                            WHERE chat_jid='room@muc.example.com'}] \
+            [string first roompass $row] [regexp {\[hidden\]} $row] \
+            [dict get [c message messagestore inviteAt room@muc.example.com?join 1000001] invite password]]
+        # Once: a row stored after the tidy is left as it is.
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com 1000002]]
+        c message TidyInvites
+        lappend first [muc_rows room@muc.example.com]
+    } -result {room@muc.example.com 0 1 -1 1 roompass 1}
+
+test muc-tidy-runs-at-start {the client's start runs the tidy and marks it done} \
+    {*}$muc_common \
+    -body {
+        [c store] module_get_text [c account_id] message invites_tidied
+    } -result 1
+
+test muc-tidy-keeps-what-is-in-doubt {the tidy keeps a room chat holding anything but its invites, and one whose room is on no record} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list \
+            [muc_rc9_invite_row room@muc.example.com 1000000] \
+            [dict create timestamp 1000005 chat_jid room@muc.example.com \
+                from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        set rcOther [muc_rc9_invite_row other@muc.example.com 1000010]
+        set rcOther [string map {room@muc.example.com other@muc.example.com} $rcOther]
+        c message messagestore store [list $rcOther]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        muc_tidy_again
+        list $::removed [muc_rows room@muc.example.com] [muc_rows other@muc.example.com]
+    } -result {{} 2 1}
 
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
@@ -1334,7 +1458,7 @@ test muc-decline-invite-to-an-occupant-inviter {a relayed invite whose inviter t
         set m [lindex [c.conn get_written] end]
         list [dict get $content inviter] [dict get $content body] [xsearch $m -get @to] \
              [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to]
-    } -result {{} {alice invites you} room@muc.example.com room@muc.example.com/Alice}
+    } -result {{} {Invitation to the room room@muc.example.com} room@muc.example.com room@muc.example.com/Alice}
 
 test muc-decline-invite-keeps-history {declining in a room with history keeps the invite as a record} \
     {*}$muc_common \
@@ -5187,6 +5311,18 @@ test muc-members-own-change-taken {our own affiliation change, answered by the r
         }]
         list $before [muc_members] $::got
     } -result {{complete {romeo@montague.lit member}} {complete {benvolio@montague.lit member}} done}
+
+# Interop vm/batch-2: a host passed the occupant's full real JID from its
+# presence; XEP-0045 9.1/9.3 want the bare JID, and Prosody refuses a full
+# one (jid-malformed), so the ban never happened.
+test muc-affiliation-target-goes-bare {an affiliation change names the target by its bare JID, even when given a full one} \
+    {*}$muc_common -body {
+        c.conn clear
+        c muc affiliation -jid room@muc.example.com -target Dino@Prosody.example.com/interop \
+            -affiliation outcast
+        set iq [lindex [c.conn get_written] end]
+        xsearch $iq query -ns http://jabber.org/protocol/muc#admin item -get @jid
+    } -result dino@prosody.example.com
 
 test muc-members-notice-from-occupant-ignored {an occupant cannot announce affiliations} \
     {*}$muc_common -body {

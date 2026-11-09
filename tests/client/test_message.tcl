@@ -1991,8 +1991,8 @@ test message-catchup-floor-spares-a-bracket-beside-a-row-it-skipped \
 
 # A room-relayed invite as the account archive holds it: from the room's bare
 # JID, with the person who asked inside <invite>.
-proc mam_invite_result {id {kind invite}} {
-    j result -ns urn:xmpp:mam:2 -id $id -queryid "" {
+proc mam_invite_result {id {kind invite} {qid ""}} {
+    j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
         j forwarded -ns urn:xmpp:forward:0 {
             j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
             j message -from room@muc.example.com -to $::acc {
@@ -2051,6 +2051,24 @@ test message-catchup-invite-meets-the-stranger-rule \
             list $stranger [llength [msg_store_latest room@muc.example.com?join]]
         } finally { tacky setting set -key messages_from_strangers -value 1 }
     } -result {0 1}
+
+# Interop vm/batch-2 (libtacky issue 28): a host that opened the room's bare
+# JID as a 1:1 chat paged our archive `with` the room, which holds the
+# relayed invite; filed under the chat asked for, it made a "contact" chat
+# with the room holding the server's invite text. The account catch-up
+# files it under room?join; a 1:1 page never does.
+test message-history-one-to-one-with-a-room-skips-its-invite \
+    {a 1:1 history page asked of the room's bare JID never stores the room's relayed invite} \
+    {*}$msg_common \
+    -body {
+        msg_history -chat room@muc.example.com -limit 5
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list [mam_invite_result arch-h invite $qid]] true
+        list [expr {[string first room@muc.example.com $iq] >= 0}] \
+             [llength [msg_store_latest room@muc.example.com]] \
+             [$::_client message messagestore count room@muc.example.com message]
+    } -result {1 0 0}
 
 # A room's archive speaks for that room alone (audit S1): a chat message it
 # claims is from a contact, or a groupchat from another room, is dropped
