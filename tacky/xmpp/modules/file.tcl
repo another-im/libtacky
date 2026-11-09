@@ -991,14 +991,19 @@ snit::type tacky_file {
         set DownloadByUrl($srcKey) $id
         set fetchUrl $url
         set parsed [aesgcm_parse $url]
+        set cbc [aescbc_parse $url]
         if {$parsed ne ""} {
             lassign $parsed fetchUrl iv key
             dict set Transfers($id) mediakey $key
             dict set Transfers($id) mediaiv  $iv
-        } elseif {[is_aesgcm_url $url]} {
+        } elseif {$cbc ne ""} {
+            lassign $cbc fetchUrl iv key
+            dict set Transfers($id) cbckey $key
+            dict set Transfers($id) cbciv  $iv
+        } elseif {[is_media_key_url $url]} {
             # The scheme with no key that could open what it names: nothing
             # to fetch, as for a scheme we do not fetch at all.
-            $self Terminal $id failed "malformed aesgcm url"
+            $self Terminal $id failed "malformed [lindex [split $url :] 0] url"
             return
         }
         file mkdir [file dirname $full]
@@ -1238,6 +1243,41 @@ snit::type tacky_file {
             $self Finish $id $full
             return
         }
+        # A XEP-0448 aes-256-cbc-pkcs7 file (aescbc://, since 1.2.5): opened
+        # in memory, and kept only when a hash its share advertised matches
+        # the plaintext -- CBC has no tag, so the hash is all that tells the
+        # file from bytes a server flipped. Any sender's record judges it:
+        # the url names the key, so only whoever had the share could have
+        # recorded hashes for it. Kept at rest as a Matrix file is.
+        if {[dict getdef $Transfers($id) cbckey ""] ne ""} {
+            set url [dict get $Transfers($id) url]
+            if {[catch {
+                ::tacky::crypto::aes_cbc_decrypt [dict get $Transfers($id) cbckey] \
+                    [dict get $Transfers($id) cbciv] [read_file $full.part]
+            } plain]} {
+                $self Terminal $id failed "decrypt: $plain"
+                return
+            }
+            set verdict [$self AnyHashVerdict $url $plain]
+            if {$verdict ne "ok"} {
+                unset plain
+                $self Terminal $id failed [expr {$verdict eq "mismatch" ? "hash mismatch"
+                    : "decrypt: no hash to check an aes-256-cbc file by"}]
+                return
+            }
+            if {[catch {
+                $self KeepMtproto $url $full $plain
+                file delete -- $full.part
+            } why]} {
+                unset plain
+                $self Terminal $id failed "at rest: $why"
+                return
+            }
+            unset plain
+            $self RecordVerified [$self UrlHash $url] 1
+            $self Finish $id $full
+            return
+        }
         set mediakey [dict get $Transfers($id) mediakey]
         set url [dict get $Transfers($id) url]
         set from [dict get $Transfers($id) from]
@@ -1456,7 +1496,7 @@ snit::type tacky_file {
             if {$row ne {}} { $self Unseal $hash $full $row $url }
             return
         }
-        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]
+        if {![is_media_key_url $url] && ![string match -nocase mtproto:* $url]
                 && ![is_mxc_keyed_url $url]} return
         set hash [$self UrlHash $url]
         set row [$self AttachKeyRow $hash]
@@ -1485,7 +1525,11 @@ snit::type tacky_file {
         # Matrix EncryptedFile's, not an at-rest key, and the bytes on disk
         # are the plaintext only when they encrypt (AES-256-CTR) to the
         # ciphertext whose SHA-256 the url names (mxc_plain).
-        if {[string match -nocase mtproto:* $url] || [is_mxc_keyed_url $url]} {
+        # An aes-256-cbc file (aescbc://) likewise: it was kept only once a
+        # hash its share advertised matched it, and is a plaintext when that
+        # hash still does.
+        if {[string match -nocase mtproto:* $url] || [is_mxc_keyed_url $url]
+                || [is_aescbc_url $url]} {
             set data [read_file $full]
             # Only a plaintext: one of the reference's plaintext size. A
             # sealed file whose key row is gone is ciphertext of another
@@ -1494,6 +1538,12 @@ snit::type tacky_file {
                 if {![mxc_plain $url $data]} {
                     unset data
                     jlog warn "attachment seal: a Matrix file is no plaintext and has no key: left"
+                    return
+                }
+            } elseif {[is_aescbc_url $url]} {
+                if {[$self AnyHashVerdict $url $data] ne "ok"} {
+                    unset data
+                    jlog warn "attachment seal: an aes-256-cbc file is no plaintext and has no key: left"
                     return
                 }
             } elseif {![catch {$client mtproto PlainSize $url} want] && $want ne ""
@@ -1790,7 +1840,7 @@ snit::type tacky_file {
             foreach att $atts {
                 if {![dict exists $att url]} continue
                 set url [dict get $att url]
-                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]
+                if {[is_media_key_url $url] || [string match -nocase mtproto:* $url]
                         || [is_mxc_keyed_url $url]} {
                     dict set out [$self UrlHash $url] $url
                 }
@@ -2348,10 +2398,10 @@ snit::type tacky_file {
             return
         }
         set wire $url
-        if {[is_aesgcm_url $url]} {
-            set parsed [aesgcm_parse $url]
+        if {[is_media_key_url $url]} {
+            set parsed [expr {[is_aesgcm_url $url] ? [aesgcm_parse $url] : [aescbc_parse $url]}]
             if {$parsed eq ""} {
-                $self SlotFailed $ecb "malformed aesgcm url"
+                $self SlotFailed $ecb "malformed [lindex [split $url :] 0] url"
                 return
             }
             set wire [lindex $parsed 0]
@@ -2378,15 +2428,21 @@ snit::type tacky_file {
             $self SlotFailed $ecb "keep answered without a url"
             return
         }
-        if {[is_aesgcm_url $url]} {
+        if {[is_media_key_url $url]} {
             # XEP-0454: no url but an https one becomes aesgcm:// (it is
-            # fetched as https://), as for an upload slot's (RequestSlot).
+            # fetched as https://), as for an upload slot's (RequestSlot);
+            # an aescbc:// one stays aescbc://.
             if {![string match -nocase https://* $newUrl]} {
                 $self SlotFailed $ecb "keep answered with a url that is not https"
                 return
             }
-            lassign [aesgcm_parse $url] _ iv key
-            set newUrl [aesgcm_url $newUrl $iv $key]
+            if {[is_aesgcm_url $url]} {
+                lassign [aesgcm_parse $url] _ iv key
+                set newUrl [aesgcm_url $newUrl $iv $key]
+            } else {
+                lassign [aescbc_parse $url] _ iv key
+                set newUrl [aescbc_url $newUrl $iv $key]
+            }
         }
         if {$cmd ne ""} { {*}$cmd $newUrl }
     }
@@ -2835,10 +2891,47 @@ proc is_aesgcm_url {url} {
     return [string match -nocase "aesgcm://*" $url]
 }
 
+# A XEP-0448 aes-256-cbc-pkcs7 source (Kaidan's, QXmpp's) as a url of our
+# own (since 1.2.5): `aescbc://` and the https source's host and path, the
+# fragment hex(iv) || hex(key), a 16-byte iv and a 32-byte key, 96 digits in
+# all. It is fetched as https://, opened whole (CBC with PKCS #7 padding)
+# and kept only when a hash its share advertised matches the plaintext, CBC
+# having no integrity of its own; at rest it is kept as a Matrix or MTProto
+# file is (KeepMtproto). The scheme is ours alone: no client sends it, and
+# it goes on no wire but inside an OMEMO envelope, where it becomes the
+# share's <encrypted/> source again (message.tcl EsfsSource).
+proc is_aescbc_url {url} {
+    return [string match -nocase "aescbc://*" $url]
+}
+
+proc aescbc_url {httpsUrl iv key} {
+    regsub {^[a-zA-Z][a-zA-Z0-9+.-]*://} $httpsUrl {aescbc://} out
+    return "$out#[binary encode hex $iv][binary encode hex $key]"
+}
+
+# {httpsUrl iv key} (raw bytes) of an aescbc:// url, "" for anything else
+# or a fragment that is not 96 hex digits.
+proc aescbc_parse {url} {
+    if {![is_aescbc_url $url]} { return "" }
+    set hash [string first "#" $url]
+    if {$hash < 0} { return "" }
+    set frag [string range $url [expr {$hash + 1}] end]
+    if {[string length $frag] != 96 || ![regexp {^[0-9a-fA-F]+$} $frag]} { return "" }
+    regsub -nocase {^aescbc://} [string range $url 0 [expr {$hash - 1}]] {https://} httpsUrl
+    return [list $httpsUrl [binary decode hex [string range $frag 0 31]] \
+        [binary decode hex [string range $frag 32 end]]]
+}
+
+# Whether a url's fragment is a file's key: an aesgcm:// (XEP-0454) or an
+# aescbc:// one. Such a url never goes out where the wire is not encrypted.
+proc is_media_key_url {url} {
+    return [expr {[is_aesgcm_url $url] || [is_aescbc_url $url]}]
+}
+
 # Whether an attachment url off the wire is one we will fetch. A bare path, a
 # UNC share, file:// and data: are not.
 proc is_remote_attachment_url {url} {
-    foreach scheme {http:// https:// aesgcm:// mxc://} {
+    foreach scheme {http:// https:// aesgcm:// aescbc:// mxc://} {
         if {[string match -nocase "$scheme*" $url]} { return 1 }
     }
     return 0
@@ -2915,17 +3008,26 @@ proc aesgcm_parse {url} {
 # key and iv are base64 children here and a hex fragment there, so the one
 # conversion is all that separates them. AES-128-GCM (a 16-byte key and a
 # 12-byte iv, since 1.2.0) is the same with a shorter key, which the
-# aesgcm:// form carries as its 56-digit fragment (aesgcm_parse). "" when the
-# cipher is another (aes-256-cbc-pkcs7 is not read), the key or iv has the
-# wrong size, or no https source is named.
+# aesgcm:// form carries as its 56-digit fragment (aesgcm_parse).
+# AES-256-CBC with PKCS #7 (aes-256-cbc-pkcs7, since 1.2.5) is the aescbc://
+# url of ours (aescbc_parse): a 32-byte key and a 16-byte iv, or the 32-byte
+# one Kaidan 0.16 (QXmpp 1.17) sends where XEP-0448 §4 says 128 bits, of
+# which the first 16 bytes are the iv its files decrypt under. "" when the
+# cipher is another, the key or iv has the wrong size, or no https source is
+# named.
 proc esfs_url {encNode} {
     set cipher [xsearch $encNode -get @cipher]
+    set form aesgcm
     if {$cipher eq "urn:xmpp:ciphers:aes-256-gcm-nopadding:0"} {
         set keyLen 32
         set ivLens {12 16}
     } elseif {$cipher eq "urn:xmpp:ciphers:aes-128-gcm-nopadding:0"} {
         set keyLen 16
         set ivLens {12}
+    } elseif {$cipher eq "urn:xmpp:ciphers:aes-256-cbc-pkcs7:0"} {
+        set keyLen 32
+        set ivLens {16 32}
+        set form aescbc
     } else {
         return ""
     }
@@ -2936,14 +3038,25 @@ proc esfs_url {encNode} {
         return ""
     }
     if {[string length $key] != $keyLen || [string length $iv] ni $ivLens} { return "" }
+    if {$form eq "aescbc" && [string length $iv] == 32} {
+        set iv [string range $iv 0 15]
+    }
     # https only: the aesgcm:// form is fetched as https://, so an http
     # source would become a TLS fetch against a plain port that never works.
     foreach target [xsearch $encNode sources url-data -gather @target] {
         if {[string match -nocase "https://*" $target]} {
-            return [aesgcm_url $target $iv $key]
+            return [${form}_url $target $iv $key]
         }
     }
     return ""
+}
+
+# Whether a XEP-0448 <encrypted/> source names a cipher esfs_url opens.
+proc esfs_cipher_known {encNode} {
+    return [expr {[xsearch $encNode -get @cipher] in {
+        urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+        urn:xmpp:ciphers:aes-128-gcm-nopadding:0
+        urn:xmpp:ciphers:aes-256-cbc-pkcs7:0}}]
 }
 
 # XEP-0300 sha-256 of a file, base64 as the <hash/> element carries it. The
@@ -3035,7 +3148,7 @@ proc HashCheckWith {hashes digest subject} {
 # The host of an http(s)/aesgcm URL, lower-cased, without userinfo or port;
 # "" for anything else.
 proc attachment_url_host {url} {
-    if {![regexp -nocase {^(?:https?|aesgcm)://([^/?#]*)} $url -> auth]} { return "" }
+    if {![regexp -nocase {^(?:https?|aesgcm|aescbc)://([^/?#]*)} $url -> auth]} { return "" }
     set host [lindex [split $auth @] end]
     if {[string match {\[*} $host]} {
         # A bracketed IPv6 literal, its port after the bracket.

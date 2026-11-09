@@ -1,5 +1,5 @@
 # tackycrypto with tacky-crypto failing where no input makes it fail: no
-# entropy, a key derivation, GCM either way, AES-CTR, a digest (in one call or
+# entropy, a key derivation, GCM either way, AES-CTR, AES-CBC, a digest (in one call or
 # streamed), an HMAC or a PBKDF2 that does not complete. Each command must fail closed -- the error
 # {TACKY tacky::crypto 2 CRYPTO} and its words, no bytes -- and work again once
 # tacky-crypto does. Runs against the tackycrypto.so deps.mk's
@@ -42,6 +42,8 @@ check "aead_seal fails closed" {[faulted tacky_crypto_aes_gcm_seal {tacky::crypt
 set sealed [tacky::crypto::aead_seal $key $iv "" hello]
 check "aead_open fails closed, never as a wrong tag's success" {[faulted tacky_crypto_aes_gcm_open {tacky::crypto::aead_open $key $iv "" $sealed}] eq [list $CRYPTO "authentication failed"]}
 check "aes_ctr fails closed" {[faulted tacky_crypto_aes_encrypt {tacky::crypto::aes_ctr $key [string repeat i 16] hello}] eq [list $CRYPTO "aes-ctr failed"]}
+check "aes_cbc_encrypt fails closed" {[faulted tacky_crypto_aes_encrypt {tacky::crypto::aes_cbc_encrypt $key [string repeat i 16] hello}] eq [list $CRYPTO "aes-cbc failed"]}
+check "aes_cbc_decrypt fails closed" {[faulted tacky_crypto_aes_decrypt {tacky::crypto::aes_cbc_decrypt $key [string repeat i 16] [string repeat x 16]}] eq [list $CRYPTO "aes-cbc: bad padding"]}
 check "box_seal fails closed after the key agreement" {[faulted tacky_crypto_aes_gcm_seal {tacky::crypto::box_seal lbl $pub hello}] eq [list $CRYPTO "sealing failed"]}
 check "box_open fails closed" {[faulted tacky_crypto_aes_gcm_open {tacky::crypto::box_open lbl $priv $box}] eq [list $CRYPTO "envelope authentication failed"]}
 

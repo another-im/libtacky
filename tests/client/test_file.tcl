@@ -1384,6 +1384,12 @@ proc land {url bytes {cmd ""} {from ""}} {
         $::_client file SetTransfer $id mediakey $key
         $::_client file SetTransfer $id mediaiv $iv
     }
+    set cbc [aescbc_parse $url]
+    if {$cbc ne ""} {
+        lassign $cbc - iv key
+        $::_client file SetTransfer $id cbckey $key
+        $::_client file SetTransfer $id cbciv $iv
+    }
     if {$cmd ne ""} { $::_client file AddWaiter $id $cmd "" }
     set full [$::_client file AttachPath $url]
     # As `download` sets it: the .part is the transfer's to delete.
@@ -3001,22 +3007,26 @@ test sfs-encrypted-aes-128-gcm-is-an-aesgcm-url {a XEP-0448 aes-128-gcm source b
         [::tacky::omemo::media_decrypt $key $iv $sealed]
 } -result {https://dl.example/GET/pic.png.enc 12 1 {aes-128 bytes}}
 
-test sfs-encrypted-aes-128-gcm-needs-its-own-sizes {an aes-128-gcm source with a 32-byte key or a 16-byte iv, or an aes-256-gcm one with a 16-byte key, is no attachment} -body {
+# A XEP-0448 source we cannot open is still the share (since 1.2.5, interop
+# #9 C40): an attachment with its name and no url, `unreadable` saying why --
+# `source` for a key, iv or source of the wrong shape, `cipher` for a cipher
+# this build does not read -- and never the OOB or body url beside it, which
+# is the ciphertext's.
+proc unreadable_of {atts} {
+    lmap a $atts { list [dict get $a url] [dict getdef $a unreadable -] [dict get $a name] }
+}
+
+test sfs-encrypted-aes-128-gcm-needs-its-own-sizes {an aes-128-gcm source with a 32-byte key or a 16-byte iv, or an aes-256-gcm one with a 16-byte key, cannot be read} -body {
     set key16 [binary encode base64 [string repeat \x01 16]]
-    list [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0]] ""] \
-        [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
-            -key $key16 -iv [binary encode base64 [string repeat \x02 16]]]] ""] \
-        [ExtractAttachments [sfs_message -encrypted [esfs_node -key $key16]] ""]
-} -result {{} {} {}}
+    list [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0]] ""]] \
+        [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+            -key $key16 -iv [binary encode base64 [string repeat \x02 16]]]] ""]] \
+        [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -key $key16]] ""]]
+} -result {{{{} source pic.png}} {{{} source pic.png}} {{{} source pic.png}}}
 
-test sfs-encrypted-cbc-is-not-read {an aes-256-cbc-pkcs7 source is not read, leaving nothing to fetch} -body {
-    ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 \
-        -iv [binary encode base64 [string repeat \x02 16]]]] ""
-} -result {}
-
-test sfs-encrypted-other-cipher-is-not-an-attachment {a cipher we do not have leaves nothing to fetch} -body {
-    ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:chacha20:0]] ""
-} -result {}
+test sfs-encrypted-other-cipher-cannot-be-read {a cipher we do not have is an attachment with no url that says so} -body {
+    unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:chacha20:0]] ""]
+} -result {{{} cipher pic.png}}
 
 test sfs-with-an-id-and-no-usable-source-leaves-the-oob-in-charge \
     {a share with an id whose <sources/> name only what we cannot fetch is not pending: the OOB url beside it is the attachment} -body {
@@ -3026,25 +3036,245 @@ test sfs-with-an-id-and-no-usable-source-leaves-the-oob-in-charge \
             j file -ns urn:xmpp:file:metadata:0 { j name -body a.png }
             j sources { j url-data -ns http://jabber.org/protocol/url-data -target ipfs://Qm1 }
         }
+        j x -ns jabber:x:oob { j url -body https://up.example/a.png }
+    }]
+    lmap a [ExtractAttachments $m https://up.example/a.png] { dict get $a url }
+} -result {https://up.example/a.png}
+
+test sfs-with-an-unreadable-esfs-source-is-not-the-oob \
+    {a share whose only source is a XEP-0448 one we cannot open is that share, unreadable, and the OOB beside it is not taken} -body {
+    set m [j message -from bob@example.com/phone -type chat {
+        j body -body https://up.example/a.png
         j file-sharing -ns urn:xmpp:sfs:0 -id share2 {
             j file -ns urn:xmpp:file:metadata:0 { j name -body a.png }
             j sources { j #as-is [esfs_node -cipher urn:xmpp:ciphers:chacha20:0] }
         }
         j x -ns jabber:x:oob { j url -body https://up.example/a.png }
     }]
-    lmap a [ExtractAttachments $m https://up.example/a.png] { dict get $a url }
-} -result {https://up.example/a.png}
+    unreadable_of [ExtractAttachments $m https://up.example/a.png]
+} -result {{{} cipher a.png}}
 
-test sfs-encrypted-bad-key-is-not-an-attachment {a short key or unparseable base64 is refused, not fetched} -body {
-    list [ExtractAttachments [sfs_message -encrypted [esfs_node -key [binary encode base64 short]]] ""] \
-         [ExtractAttachments [sfs_message -encrypted [esfs_node -key {not base64!!}]] ""]
-} -result {{} {}}
+test sfs-encrypted-bad-key-cannot-be-read {a short key or unparseable base64 is refused, not fetched, and says the source is unusable} -body {
+    list [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -key [binary encode base64 short]]] ""]] \
+         [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -key {not base64!!}]] ""]] \
+         [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node -target http://dl.example/x.enc]] ""]]
+} -result {{{{} source pic.png}} {{{} source pic.png}} {{{} source pic.png}}}
 
-test sfs-encrypted-falls-back-to-oob {a share we cannot open leaves the OOB url to be taken as before} -body {
-    set m [sfs_message -oob 1 -encrypted [esfs_node -cipher urn:xmpp:ciphers:chacha20:0]]
-    set a [lindex [ExtractAttachments $m ""] 0]
-    dict get $a url
-} -result {https://dl.example/GET/pic.png}
+test sfs-encrypted-never-falls-back-to-oob {a share we cannot open does not hand its OOB url, the ciphertext's, over as a plain file} -body {
+    set m [sfs_message -oob 1 -body https://dl.example/GET/pic.png -encrypted [esfs_node -cipher urn:xmpp:ciphers:chacha20:0]]
+    unreadable_of [ExtractAttachments $m https://dl.example/GET/pic.png]
+} -result {{{} cipher pic.png}}
+
+test sfs-unreadable-share-takes-a-later-source {a <sources/> attached later fills an unreadable share's url and clears unreadable} \
+    {*}$file_env -body {
+    set ms [list $::_client message messagestore]
+    {*}$ms store [list [dict create timestamp 2000000 chat_jid bob@example.com \
+        from_jid bob@example.com/phone body "" server_id s-unr own_id "" origin_id m-unr raw_xml "" \
+        attachments [ExtractAttachments [j message -from bob@example.com/phone -type chat {
+            j file-sharing -ns urn:xmpp:sfs:0 -id share9 {
+                j file -ns urn:xmpp:file:metadata:0 { j name -body late.png }
+                j sources { j #as-is [esfs_node -cipher urn:xmpp:ciphers:chacha20:0] }
+            }
+        }] ""]]]
+    set before [dict getdef [lindex [dict get [{*}$ms rowAt bob@example.com 2000000] attachments] 0] unreadable -]
+    $::_client message ApplySourcesVerdict bob@example.com [dict create target_ts 2000000 \
+        sources [list share9 https://dl.example/GET/late.png]]
+    set a [lindex [dict get [{*}$ms rowAt bob@example.com 2000000] attachments] 0]
+    list $before [dict get $a url] [dict getdef $a unreadable -]
+} -result {cipher https://dl.example/GET/late.png -}
+
+# --- XEP-0448 aes-256-cbc-pkcs7 (Kaidan, QXmpp), since 1.2.5 ------------------
+#
+# The source becomes an aescbc:// url of ours (file.tcl aescbc_parse): the
+# https source and hex(iv) || hex(key) in the fragment. Kaidan 0.16 sends a
+# 32-byte iv where XEP-0448 says 128 bits; its first 16 bytes are the iv.
+
+test sfs-encrypted-cbc-is-an-aescbc-url {an aes-256-cbc-pkcs7 source becomes an aescbc:// url with its key and 16-byte iv} -body {
+    set iv16 [binary decode hex [string repeat 02 16]]
+    set a [lindex [ExtractAttachments [sfs_message -encrypted [esfs_node \
+        -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 -iv [binary encode base64 $iv16]]] ""] 0]
+    lassign [aescbc_parse [dict get $a url]] http iv key
+    list [is_aescbc_url [dict get $a url]] [is_media_key_url [dict get $a url]] \
+        [is_remote_attachment_url [dict get $a url]] $http \
+        [expr {$iv eq $iv16}] [expr {$key eq $::sfs_key}] [dict get $a name] [dict getdef $a unreadable -]
+} -result {1 1 1 https://dl.example/GET/pic.png.enc 1 1 pic.png -}
+
+test sfs-encrypted-cbc-takes-the-first-16-bytes-of-a-32-byte-iv {Kaidan's 32-byte iv is cut to its first 16 bytes; 12 bytes, or a 16-byte key, cannot be read} -body {
+    set iv32 [binary decode hex [string cat [string repeat 03 16] [string repeat 04 16]]]
+    set a [lindex [ExtractAttachments [sfs_message -encrypted [esfs_node \
+        -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 -iv [binary encode base64 $iv32]]] ""] 0]
+    list [binary encode hex [lindex [aescbc_parse [dict get $a url]] 1]] \
+        [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node \
+            -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0]] ""]] \
+        [unreadable_of [ExtractAttachments [sfs_message -encrypted [esfs_node \
+            -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 -iv [binary encode base64 $iv32] \
+            -key [binary encode base64 [string repeat k 16]]]] ""]]
+} -result {03030303030303030303030303030303 {{{} source pic.png}} {{{} source pic.png}}}
+
+test aescbc-parse-wants-96-hex-digits {aescbc_parse reads a 16-byte iv and a 32-byte key, nothing else} -body {
+    set ok "aescbc://h/x.png#[string repeat 0a 16][string repeat 0b 32]"
+    list [llength [aescbc_parse $ok]] [lindex [aescbc_parse $ok] 0] \
+        [aescbc_parse "aescbc://h/x.png#[string repeat 0a 12][string repeat 0b 32]"] \
+        [aescbc_parse "aescbc://h/x.png#[string repeat zz 48]"] \
+        [aescbc_parse "aescbc://h/x.png"] \
+        [aescbc_parse "aesgcm://h/x.png#[string repeat 0a 16][string repeat 0b 32]"] \
+        [string equal [aescbc_url https://h/x.png [string repeat \x0a 16] [string repeat \x0b 32]] $ok]
+} -result {3 https://h/x.png {} {} {} {} 1}
+
+# Kaidan 0.16's message as interop run 20261109-153012 recorded it (OMEMO 2
+# envelope opened): the plain https url as body and OOB, a whole-body
+# fallback for the share, sha-256 and blake2b-256 of the plaintext, a cid:
+# thumbnail of zero size, and the cbc source with a 32-byte iv. The bytes
+# are encrypted here as QXmpp does: AES-256-CBC, PKCS #7, under the iv's
+# first 16 bytes.
+proc kaidan_cbc_share {plain key iv32 {sha ""}} {
+    set url https://upload.example.net:5281/file_share/01a1c0f3/5tguSQyso9
+    if {$sha eq ""} { set sha [binary encode base64 [hash_digest sha-256 $plain]] }
+    set ct [::tacky::crypto::aes_cbc_encrypt $key [string range $iv32 0 15] $plain]
+    set m [j message -from vm-kaidan@example.net/QXmpp~Eth -to user@test.example.com -type chat {
+        j body -body $url
+        j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace urn:xmpp:omemo:2
+        j x -ns jabber:x:oob { j url -body $url }
+        j data -ns urn:xmpp:bob -cid sha1+da39a3ee5e6b4b0d3255bfef95601890afd80709@bob.xmpp.org
+        j markable -ns urn:xmpp:chat-markers:0
+        j file-sharing -ns urn:xmpp:sfs:0 {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j date
+                j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
+                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                j height -body 240
+                j media-type -body image/png
+                j name -body pic-193013-kaidan.png
+                j size -body [string length $plain]
+                j thumbnail -ns urn:xmpp:thumbs:1 -height 0 -media-type application/x-zerosize \
+                    -uri cid:sha1+da39a3ee5e6b4b0d3255bfef95601890afd80709@bob.xmpp.org -width 0
+                j width -body 320
+            }
+            j sources {
+                j encrypted -ns urn:xmpp:esfs:0 -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 {
+                    j key -body [binary encode base64 $key]
+                    j iv -body [binary encode base64 $iv32]
+                    j sources -ns urn:xmpp:sfs:0 {
+                        j url-data -ns http://jabber.org/protocol/url-data -target $url
+                    }
+                }
+            }
+        }
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+        j origin-id -ns urn:xmpp:sid:0 -id 6919b825-7b27-4426-8dec-0988a6072dc2
+    }]
+    return [list $m $ct $url]
+}
+
+# Parse, record the share's hashes as a received message does, then land the
+# ciphertext as the download would: {parsed-message download-event}.
+proc kaidan_land {m ct} {
+    set parsed [$::_client message ParseMessage $m -chat_jid vm-kaidan@example.net \
+        -timestamp 3000000 -server_id ""]
+    $::_client message ExpectAttachmentHashes vm-kaidan@example.net vm-kaidan@example.net \
+        [dict get $parsed attachments]
+    set url [dict get [lindex [dict get $parsed attachments] 0] url]
+    list $parsed [land $url $ct "" vm-kaidan@example.net]
+}
+
+test file-kaidan-cbc-share-is-the-file-not-its-url \
+    {Kaidan's aes-256-cbc share is one attachment named and sized as announced, never the ciphertext url named after its last segment, and no caption} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [kaidan_cbc_share $::png8 [string repeat K 32] [string repeat I 32]] m ct url
+        set p [$::_client message ParseMessage $m -chat_jid vm-kaidan@example.net -timestamp 3000001 -server_id ""]
+        set atts [dict get $p attachments]
+        set a [lindex $atts 0]
+        list n=[llength $atts] [dict get $a name] [dict get $a size] [dict get $a mime] \
+            cbc=[is_aescbc_url [dict get $a url]] \
+            https=[lindex [aescbc_parse [dict get $a url]] 0] \
+            named-after-url=[expr {[lsearch -glob [lmap x $atts { dict get $x name }] 5tguSQyso9*] >= 0}] \
+            body=[dict get $p body]
+    } -result {n=1 pic-193013-kaidan.png 75 image/png cbc=1 https=https://upload.example.net:5281/file_share/01a1c0f3/5tguSQyso9 named-after-url=0 body=}
+
+test file-kaidan-cbc-download-decrypts-to-the-announced-hash \
+    {a Kaidan-shaped aes-256-cbc file is decrypted on landing; the plaintext's sha-256 is the announced one, verified, sealed at rest under a key row of its own, and read back} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32]] m ct url
+        lassign [kaidan_land $m $ct] p ev
+        set u [dict get [lindex [dict get $p attachments] 0] url]
+        set full [$::_client file AttachPath $u]
+        set announced [lindex [lsearch -inline -index 0 \
+            [hash_nodes [xsearch $m file-sharing file -get node]] sha-256] 1]
+        set got [$::_client file read -url $u]
+        list [dict get $ev -state] verified=[dict get $ev -verified] enc=[dict get $ev -encrypted] \
+            hash=[expr {[binary encode base64 [hash_digest sha-256 $got]] eq $announced}] \
+            plain=[expr {$got eq $::png8}] \
+            notct=[expr {[up_readb $full] ne $ct}] \
+            keyrow=[expr {[$::_client file AttachKeyRow [$::_client file UrlHash $u]] ne {}}] \
+            part=[file exists $full.part]
+    } -result {done verified=1 enc=1 hash=1 plain=1 notct=1 keyrow=1 part=0}
+
+test file-kaidan-cbc-download-keep-decrypted {keeping decrypted, an aes-256-cbc file is its plaintext on disk with no key row} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32]] m ct url
+        lassign [kaidan_land $m $ct] p ev
+        set u [dict get [lindex [dict get $p attachments] 0] url]
+        set full [$::_client file AttachPath $u]
+        list [dict get $ev -state] enc=[dict get $ev -encrypted] ondisk=[expr {[up_readb $full] eq $::png8}] \
+            keyrow=[expr {[$::_client file AttachKeyRow [$::_client file UrlHash $u]] eq {}}]
+    } -result {done enc=0 ondisk=1 keyrow=1}
+
+test file-cbc-download-wants-a-matching-hash \
+    {an aes-256-cbc file is refused when its plaintext does not match the announced hash, when nothing it announced can be checked, and when its padding fails; nothing kept} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        # A hash of other bytes.
+        lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32] \
+            [binary encode base64 [hash_digest sha-256 other]]] m ct url
+        lassign [kaidan_land $m $ct] p ev
+        set u [dict get [lindex [dict get $p attachments] 0] url]
+        lappend out [dict get $ev -state]/[dict get $ev -error] [file exists [$::_client file AttachPath $u]]
+        # Flipped ciphertext: garbled plaintext (or padding) never kept.
+        lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32]] m ct url
+        binary scan $ct c* vals
+        lset vals 5 [expr {([lindex $vals 5] ^ 0x01) & 0xff}]
+        lassign [kaidan_land $m [binary format c* $vals]] p ev
+        lappend out [dict get $ev -state]/[dict get $ev -error]
+        lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32]] m ct url
+        lassign [kaidan_land $m [string range $ct 0 end-1]] p ev
+        lappend out [dict get $ev -state]/[string match "decrypt:*" [dict get $ev -error]]
+        # No hash recorded at all.
+        set key [tacky::crypto::random 32]
+        set iv [tacky::crypto::random 16]
+        set u [aescbc_url https://up.test.example.com/n/x.png $iv $key]
+        set ev [land $u [::tacky::crypto::aes_cbc_encrypt $key $iv "no hash"]]
+        lappend out [dict get $ev -state]/[dict get $ev -error] \
+            [$::_client file AttachKeyRow [$::_client file UrlHash $u]]
+    } -result {{failed/hash mismatch} 0 {failed/hash mismatch} failed/1 {failed/decrypt: no hash to check an aes-256-cbc file by} {}}
+
+test file-download-of-an-aescbc-url-fetches-its-https-form \
+    {a download of an aescbc:// url asks for its https:// form, the key never in the request; a malformed one fails the transfer} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set ::cbc_reqs {}
+        set spy [list apply {{cmd op} {
+            if {[lindex $cmd 1] eq "request"} { lappend ::cbc_reqs [dict get [lrange $cmd 2 end] -url] }
+        }}]
+        set xfers [tacky_transfer info instances]
+        foreach x $xfers { trace add execution $x enter $spy }
+        set url [aescbc_url https://127.0.0.1:1/c/x.png [string repeat \x01 16] [string repeat \x02 32]]
+        try {
+            $::_client file download -url $url
+            update
+            catch {$::_client file cancel -url $url}
+        } finally {
+            foreach x $xfers { trace remove execution $x enter $spy }
+        }
+        set bad "aescbc://up.test.example.com/x/pic.png#[string repeat zz 48]"
+        set r [catch {$::_client file download -url $bad} err]
+        list $::cbc_reqs $r [af_last]
+    } -result {https://127.0.0.1:1/c/x.png 0 {failed {malformed aescbc url}}}
+
+test file-aescbc-url-is-redacted {an aescbc:// url's fragment is redacted in logs and traces as an aesgcm:// one's} -body {
+    set frag [string repeat 0a 16][string repeat 0b 32]
+    list [::tacky::redact::url "fetch aescbc://h/p/x.png#$frag now"] \
+        [string first $frag [::tacky::redact::trace "error in aescbc://h/x.png#$frag" "x $frag"]]
+} -result {{fetch aescbc://h/p/x.png#<redacted> now} -1}
 
 test sfs-fallback-whole-body {a XEP-0428 fallback for the share with an unranged <body/> is recognised} -body {
     list [sfs_fallback_is_whole_body [sfs_message -fallback 1 -body u]] \

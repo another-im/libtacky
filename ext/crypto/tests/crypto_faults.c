@@ -63,6 +63,11 @@ WRAP(tacky_crypto_aes_encrypt, TACKY_CRYPTO_E_INVALID,
       const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len),
      (mode, key, key_len, iv, in, in_len, out, out_cap, out_len))
 
+WRAP(tacky_crypto_aes_decrypt, TACKY_CRYPTO_E_INVALID,
+     (int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+      const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len),
+     (mode, key, key_len, iv, in, in_len, out, out_cap, out_len))
+
 WRAP(tacky_crypto_digest, TACKY_CRYPTO_E_INVALID,
      (int hash, const uint8_t *data, size_t len, uint8_t *out, size_t out_len),
      (hash, data, len, out, out_len))

@@ -1,0 +1,186 @@
+# XEP-0448 shares against a real server's XEP-0363 store (the https
+# upload listener both the Prosody and the ejabberd rig serve on the
+# loopback): a file encrypted with aes-256-cbc-pkcs7 as Kaidan (QXmpp)
+# encrypts it -- its 32-byte iv, the plain https url as body and OOB --
+# uploaded as the ciphertext and announced in Kaidan's stanza, which the
+# other side reads as the file named in the share, downloads over https,
+# opens and checks against the announced sha-256; and a share in a cipher
+# Tacky does not read, which stays an unreadable share and never becomes
+# its OOB url (interop #9 C40, since 1.2.5).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::file_int {
+
+    variable HOST "example.local"
+    variable TIMEOUT 20000
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+
+    ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
+
+    proc setup {} {
+        variable ROMEO
+        variable JULIET
+        variable HOST
+        server_tacky
+        tacky setting set -key tls_ca_file -value [server_tls_ca]
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
+        wait_events [list \
+            [list conn <State> -acc $ROMEO -state connected] \
+            [list conn <State> -acc $JULIET -state connected] \
+            [list message <CatchupDone> -acc $ROMEO] \
+            [list message <CatchupDone> -acc $JULIET]]
+        [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+        [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+    }
+
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    # Upload $bytes as they are (no encryption of ours) from romeo's
+    # account: the https GET url.
+    proc upload {name bytes} {
+        variable ROMEO
+        variable TIMEOUT
+        set dir [file join [::tcltest::temporaryDirectory] file-int-[pid]]
+        file mkdir $dir
+        set p [file join $dir $name]
+        set f [open $p wb]; puts -nonewline $f $bytes; close $f
+        set var [namespace current]::up
+        set $var ""
+        [tacky client $ROMEO] file upload -id up[clock microseconds] -path $p -encrypt 0 \
+            -command [list apply {{var url} { set $var [list ok $url] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var $TIMEOUT
+        lassign [set $var] ok url
+        if {$ok ne "ok"} { error "upload: $url" }
+        return $url
+    }
+
+    # Kaidan 0.16's message for a file at $url (interop run 20261109-153012):
+    # body and OOB the plain url, a whole-body fallback, the share's
+    # metadata with sha-256 and blake2b-256 of the plaintext, the source a
+    # XEP-0448 <encrypted/> with base64 key and iv.
+    proc kaidanShare {url name plain cipher key iv} {
+        variable JULIET
+        set sha [binary encode base64 [::tacky::crypto::digest sha-256 $plain]]
+        j message -to $JULIET -type chat -id kaidan[clock microseconds] {
+            j body -body $url
+            j x -ns jabber:x:oob { j url -body $url }
+            j markable -ns urn:xmpp:chat-markers:0
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j date
+                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
+                    j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                    j media-type -body image/png
+                    j name -body $name
+                    j size -body [string length $plain]
+                }
+                j sources {
+                    j encrypted -ns urn:xmpp:esfs:0 -cipher $cipher {
+                        j key -body [binary encode base64 $key]
+                        j iv -body [binary encode base64 $iv]
+                        j sources -ns urn:xmpp:sfs:0 {
+                            j url-data -ns http://jabber.org/protocol/url-data -target $url
+                        }
+                    }
+                }
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+        }
+    }
+
+    # Romeo writes $stanza; juliet's next row from him with an attachment.
+    proc sendAndReceive {stanza} {
+        variable ROMEO
+        variable JULIET
+        variable TIMEOUT
+        set var [namespace current]::arrived
+        set $var ""
+        set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+            set m [dict get $ev -message]
+            if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+        }} $var]]
+        [tacky client $ROMEO] write $stanza
+        wait_var $var $TIMEOUT
+        tacky unlisten $tag
+        return [set $var]
+    }
+
+    set common {
+        -constraints {withServer httpsUpload}
+        -setup { ::test::file_int::setup }
+        -cleanup { ::test::file_int::cleanup }
+    }
+
+    test file-int-kaidan-cbc-share-is-downloaded-and-matches-its-hash \
+        {romeo's Kaidan-shaped aes-256-cbc share reaches juliet as one attachment named as announced (never the url's last segment, no caption), and her download over https decrypts to bytes whose sha-256 is the announced one} \
+        {*}$common -body {
+            variable JULIET
+            set plain [string repeat "a picture Kaidan sent " 500]
+            set key [::tacky::crypto::random 32]
+            set iv32 [::tacky::crypto::random 32]
+            set ct [::tacky::crypto::aes_cbc_encrypt $key [string range $iv32 0 15] $plain]
+            set url [upload 5tguSQyso9 $ct]
+            set m [sendAndReceive [kaidanShare $url pic-kaidan.png $plain \
+                urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 $key $iv32]]
+            set atts [dict get $m content attachments]
+            set a [lindex $atts 0]
+            set aurl [dict get $a url]
+            set var [namespace current]::landed
+            set $var ""
+            set acc [tacky client $JULIET]
+            $acc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            set back [$acc file read -url $aurl]
+            list [llength $atts] [dict get $a name] [dict get $a size] [dict get $m content caption] \
+                [string match aescbc://127.0.0.1:*/* $aurl] [set $var] \
+                [expr {[::tacky::crypto::digest sha-256 $back] eq [::tacky::crypto::digest sha-256 $plain]}] \
+                [dict get [$acc file describe -url $aurl] verified]
+        } -result {1 pic-kaidan.png 11000 {} 1 ok 1 1}
+
+    test file-int-cbc-share-whose-bytes-were-changed-is-refused \
+        {a cbc share whose uploaded ciphertext does not decrypt to the announced hash is refused, nothing kept} \
+        {*}$common -body {
+            variable JULIET
+            set plain [string repeat "other bytes " 200]
+            set key [::tacky::crypto::random 32]
+            set iv [::tacky::crypto::random 16]
+            set ct [::tacky::crypto::aes_cbc_encrypt $key $iv [string repeat "not that " 200]]
+            set url [upload swapped.bin $ct]
+            set m [sendAndReceive [kaidanShare $url swapped.png $plain \
+                urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 $key $iv]]
+            set aurl [dict get [lindex [dict get $m content attachments] 0] url]
+            set var [namespace current]::landed
+            set $var ""
+            set acc [tacky client $JULIET]
+            $acc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            list [set $var] [dict get [$acc file describe -url $aurl] downloaded]
+        } -result {{hash mismatch} 0}
+
+    test file-int-share-in-an-unknown-cipher-is-not-its-oob-url \
+        {a XEP-0448 share in a cipher Tacky does not read reaches juliet as that share, unreadable, with no url: never the OOB url beside it} \
+        {*}$common -body {
+            set plain "chacha bytes"
+            set url [upload chacha.bin "ciphertext we cannot open"]
+            set m [sendAndReceive [kaidanShare $url secret.png $plain \
+                urn:xmpp:ciphers:chacha20-poly1305:0 [string repeat k 32] [string repeat i 12]]]
+            set atts [dict get $m content attachments]
+            set a [lindex $atts 0]
+            list [llength $atts] [dict get $a name] [dict get $a url] [dict getdef $a unreadable -] \
+                [dict get $m content caption]
+        } -result {1 secret.png {} cipher {}}
+}
