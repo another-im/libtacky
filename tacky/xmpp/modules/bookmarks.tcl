@@ -66,7 +66,9 @@
 #     one every client applies; -category client -type phone (say) scopes
 #     it to that kind of client. -type needs -category. Republishes the
 #     bookmark like `item`; <advanced/> and every other child of <notify/>
-#     are kept.
+#     are kept. Since 1.2.4 a scoped value on a bookmark with no
+#     attribute-free setting also writes that one, with the same value
+#     (XEP-0492 §3's fallback for every other client).
 # tacky bookmarks pin -acc $jid -jid $roomJid -pinned 0|1
 #     XEP-0469: adds or removes <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/>
 #     in the bookmark's extensions and republishes it; a room with no
@@ -1087,6 +1089,21 @@ snit::type tacky_bookmarks {
         return $level
     }
 
+    # Is one of $settings (children of <notify/>) a setting every client
+    # reads: one of the three with no selector, or an alpha1 one?
+    proc HasUnscoped {settings} {
+        set NS $NOTIFY_NS
+        foreach setting $settings {
+            if {[dict get $setting ns] ni [list $NS ""]
+                    || [dict get $setting tag] ni {always on-mention never}} continue
+            set attrs [dict get $setting attrs]
+            if {![dict exists $attrs identity-category]} { return 1 }
+            if {[IsLegacySelector [dict get $attrs identity-category] \
+                    [dict getdef $attrs identity-type ""]]} { return 1 }
+        }
+        return 0
+    }
+
     # Return a new `extensions` node with the (category, type) setting
     # replaced by $value, or removed if $value is "unspecified". Every
     # other setting, and every extension element from another client, is
@@ -1098,6 +1115,10 @@ snit::type tacky_bookmarks {
         # What the setting we replace held (its <advanced/>), carried over
         # to the new one: XEP-0492 §3 MUST NOT delete or alter it.
         set kept {}
+        # What an alpha1 conference/text setting held, which an unscoped
+        # write replaces too: its <advanced/> goes over to the new one
+        # when the setting it replaces had none of its own.
+        set legacyKept {}
         if {$extNode ne ""} {
             foreach child [dict get $extNode children] {
                 if {[dict get $child tag] eq "notify" && [dict get $child ns] eq $NS} {
@@ -1125,7 +1146,10 @@ snit::type tacky_bookmarks {
                             continue
                         }
                         if {$category eq "" && $type eq ""
-                                && [IsLegacySelector $setCat $setType]} continue
+                                && [IsLegacySelector $setCat $setType]} {
+                            lappend legacyKept {*}[dict get $setting children]
+                            continue
+                        }
                         lappend otherSettings $setting
                     }
                 } else {
@@ -1133,6 +1157,7 @@ snit::type tacky_bookmarks {
                 }
             }
         }
+        if {![llength $kept]} { set kept $legacyKept }
         set newSettings $otherSettings
         if {$value ne "unspecified"} {
             set attrs [dict create]
@@ -1140,6 +1165,14 @@ snit::type tacky_bookmarks {
             if {$type ne ""} { dict set attrs identity-type $type }
             lappend newSettings [dict create tag $value ns $NS attrs $attrs \
                 body "" tail "" children $kept]
+            # XEP-0492 §3 SHOULD: a scoped setting comes with a fallback
+            # for every other client, the attribute-free one. Where the
+            # bookmark has none (an alpha1 conference/text setting counts
+            # as one, being read as it), the same value is written there.
+            if {$category ne "" && ![HasUnscoped $otherSettings]} {
+                lappend newSettings [dict create tag $value ns $NS attrs {} \
+                    body "" tail "" children {}]
+            }
         }
         set children $otherExtChildren
         if {[llength $newSettings] > 0} {

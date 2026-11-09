@@ -464,6 +464,96 @@ test bookmarks-notification-rewrite-keeps-the-settings-own-advanced \
             [llength [xsearch $notify never advanced night]]
     } -result {{never on-mention} sunday 1}
 
+# The notify settings of the last bookmark publish: each as tag plus its
+# identity-category, and the tags inside its <advanced/>.
+proc bm_published_settings {} {
+    set iq [lindex [c.conn get_written] end]
+    set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
+        -ns urn:xmpp:notification-settings:1] 0]
+    lmap ch [dict get $notify children] {
+        list [dict get $ch tag] [dict getdef [dict get $ch attrs] identity-category ""] \
+            [lmap adv [dict getdef $ch children {}] {
+                if {[dict get $adv tag] ne "advanced"} continue
+                lindex [lmap a [dict getdef $adv children {}] { dict get $a tag }] 0
+            }]
+    }
+}
+
+test bookmarks-notification-scoped-adds-the-fallback \
+    {a scoped set_notification on a bookmark with no attribute-free setting writes one with the same value (XEP-0492 §3 SHOULD), and another client kind reads it} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com \
+            -category client -type pc -value never
+        list [bm_published_settings] \
+            [c bookmarks get_notification -jid room@muc.example.com -category client -type phone]
+    } -result {{{never client {}} {never {} {}}} never}
+
+test bookmarks-notification-scoped-keeps-the-existing-fallback \
+    {a scoped set_notification next to an attribute-free setting adds no second fallback} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_notify always {}
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com \
+            -category client -type pc -value never
+        bm_published_settings
+    } -result {{always {} {}} {never client {}}}
+
+test bookmarks-notification-scoped-alpha1-counts-as-the-fallback \
+    {an alpha1 conference/text setting, read as the attribute-free one, is the fallback: no second is added} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_notify always {-identity-category conference -identity-type text}
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com \
+            -category client -type pc -value never
+        bm_published_settings
+    } -result {{always conference {}} {never client {}}}
+
+test bookmarks-notification-scoped-unspecified-adds-nothing \
+    {clearing a scoped setting writes no fallback} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_notify never {-identity-category client -identity-type pc}
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com \
+            -category client -type pc -value unspecified
+        c.conn get_written
+        set iq [lindex [c.conn get_written] end]
+        llength [xsearch $iq pubsub publish item conference extensions notify \
+            -ns urn:xmpp:notification-settings:1]
+    } -result 0
+
+test bookmarks-notification-unscoped-keeps-the-alpha1-advanced \
+    {the unscoped write that replaces an alpha1 conference/text setting carries its <advanced/> over (XEP-0492 §3 MUST NOT delete it)} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false {
+                            j extensions {
+                                j notify -ns urn:xmpp:notification-settings:1 {
+                                    j never -identity-category conference -identity-type text {
+                                        j advanced { j night -ns urn:example:night }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
+        bm_published_settings
+    } -result {{on-mention {} night}}
+
 test bookmarks-notification-unspecified-clears {setting back to unspecified removes the entry, not just its value} \
     {*}$bookmarks_common \
     -body {
