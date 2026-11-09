@@ -1086,6 +1086,11 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     // A renegotiation's offers may cross (both sides add video at once):
     // the peer's offer then rolls ours back, as a browser's does.
     cfg.enable_implicit_rollback = true;
+    // RTCP on its own ICE component where the peer will not mux it (RFC
+    // 5761 is optional in XEP-0167: Kaidan's QXmpp answers with no
+    // <rtcp-mux/>), as well as muxed where it does; under libwebrtc's
+    // default, require, a peer that does not mux is refused outright.
+    cfg.rtcp_mux_policy = PeerConnectionInterface::kRtcpMuxPolicyNegotiate;
     for (size_t i = 0; i < c->ice_server_count; i++) {
         cfg.servers.push_back(ParseIceServer(c->ice_servers[i]));
     }

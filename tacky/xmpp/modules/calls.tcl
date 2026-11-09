@@ -1923,6 +1923,24 @@ snit::type tacky_calls {
         set candNode [::jinglesdp::BuildCandidate $value]
         if {$candNode eq ""} return
 
+        # A candidate for RTCP's own component (a backend that multiplexes
+        # RTCP only where the peer does, rtcp_mux_policy negotiate): the
+        # caller holds them until the peer's answer says whether it
+        # multiplexes, and sends them only if it does not, so a peer that
+        # does is never handed a component it has no use for (interop #9
+        # C36). ReleaseRtcpCandidates lets them go.
+        if {$isInitiator && [xsearch $candNode -get @component] ne "1"} {
+            switch -- [dict getdef $call remote_rtcp_mux ""] {
+                "" {
+                    set held [dict getdef $call held_rtcp {}]
+                    lappend held [list $cand $mid]
+                    dict set Calls $sid held_rtcp $held
+                    return
+                }
+                1 { return }
+            }
+        }
+
         # The content's credentials, or the first content's under BUNDLE
         # (one transport for all); none before our description exists.
         set ice [dict get $call local_ice]
@@ -2229,6 +2247,24 @@ snit::type tacky_calls {
                 dict set SdpErrors $sid $reason
                 if {[dict exists $ev sdpType]
                         && [dict get $ev sdpType] eq "answer"} {
+                    # The peer's session-accept, the first answer of the
+                    # call (no media yet, no renegotiation or ICE restart
+                    # of ours under way): with it refused the call can
+                    # never connect, so it fails now, and the peer hears
+                    # why (interop #9 C36: an answer with no rtcp-mux
+                    # for a backend that requires it rang on forever).
+                    # HandleSessionAccept does the same for a backend
+                    # that reports while the accept is still on the stack.
+                    set call [dict get $Calls $sid]
+                    if {[dict get $call initiator] && [dict get $call answered_ts] eq ""
+                            && [dict get $call reneg] eq ""
+                            && [dict get $call restarting] == 0} {
+                        if {[dict exists $call applying_accept]} return
+                        dict unset SdpErrors $sid
+                        $self FailCall $sid "session-accept rejected: $reason" \
+                            failed-application $reason
+                        return
+                    }
                     $client emit calls <Warning> -sid $sid \
                         -reason "session-accept rejected: $reason"
                     return
@@ -3500,16 +3536,28 @@ snit::type tacky_calls {
             $self FailCall $sid "malformed session-accept: $sdp" failed-application
             return
         }
-        # A duplicate/retransmitted accept applies fine once but is
-        # rejected the second time — not fatal to the call already
-        # running, so OnMediaError warns rather than failing it, and we
-        # answer with an IQ error instead of AckIq so a retrying peer
-        # stops.
         if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
-        ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        # applying_accept tells OnMediaError that a refusal reported
+        # while the call is on the stack is this handler's to act on; it
+        # goes on every path, a backend that throws (gone under us)
+        # included, or a later refusal would be ignored for good.
+        dict set Calls $sid applying_accept 1
+        set raised [catch {
+            ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        } thrown]
         if {![dict exists $Calls $sid]} return
-        if {[$self TakeSdpError $sid] ne ""} {
-            $self IqError $stanza not-acceptable
+        dict unset Calls $sid applying_accept
+        set err [$self TakeSdpError $sid]
+        if {$raised && $err eq ""} { set err $thrown }
+        # The accept will not apply: the call cannot connect, so the
+        # session ends with the backend's words as the reason the host
+        # shows (interop #9 C36). The stanza itself was well formed, so it
+        # is acked and the session-terminate alone says no, as on a
+        # refusal the backend reports later (OnMediaError): the peer
+        # hears one refusal, not an IQ error and a terminate.
+        if {$err ne ""} {
+            $self AckIq $stanza
+            $self FailCall $sid "session-accept rejected: $err" failed-application $err
             return
         }
         dict set Calls $sid accepted 1
@@ -3518,6 +3566,24 @@ snit::type tacky_calls {
         $self NoteRemoteIce $sid $jingle
         $self AckIq $stanza
         $self DrainRemoteCandidates $sid
+        $self ReleaseRtcpCandidates $sid $sdp
+    }
+
+    # The peer's answer is applied: whether it multiplexes RTCP (its SDP
+    # has a=rtcp-mux, which jinglesdp writes for <rtcp-mux/> or a BUNDLE
+    # group) decides what becomes of the RTCP candidates OnLocalCandidate
+    # held, and of any still to come.
+    method ReleaseRtcpCandidates {sid sdp} {
+        if {![dict exists $Calls $sid]} return
+        set mux [regexp -line {^a=rtcp-mux\r?$} $sdp]
+        dict set Calls $sid remote_rtcp_mux $mux
+        set held [dict getdef [dict get $Calls $sid] held_rtcp {}]
+        dict unset Calls $sid held_rtcp
+        if {$mux} return
+        foreach c $held {
+            if {![dict exists $Calls $sid]} return
+            $self OnLocalCandidate $sid {*}$c
+        }
     }
 
     # Trickled candidates (XEP-0176), and what else a transport-info may

@@ -118,7 +118,13 @@ build carries one native backend, webrtc or datachannel, never both
 (deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
-calls whom. A file goes by HTTP upload unless `file_transfer_p2p` is "1"
+calls whom. RTCP is multiplexed where the peer does it, on its own ICE
+component where it does not (webrtc's rtcp_mux_policy negotiate, since
+1.2.4: Kaidan 0.16 answers with no `<rtcp-mux/>`); the caller holds RTCP
+candidates until the answer says which. Since 1.2.4 a call's first answer
+the backend refuses fails the call (`<Failed>` with `session-accept
+rejected: …`, session-terminate `<failed-application/>` to the peer)
+instead of ringing on. A file goes by HTTP upload unless `file_transfer_p2p` is "1"
 (message.tcl DirectTarget, since 1.1.0-rc3), or the server takes no upload
 of it (no XEP-0363 service, or over its limit), in a one-to-one chat with
 a contact; "0" and unset alike leave only that fallback, "0" besides
