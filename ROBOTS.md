@@ -529,7 +529,8 @@ serves them as Message.moderated_by / retract_reason, each only on a
 tombstone that has it. A sender's own retraction names none (ParseRetraction
 clears both for anything but the bare room's broadcast); a row already a
 tombstone keeps the moderator it has and takes one only when it names
-none. Not in a backup document yet (backup.tcl RowColumns).
+none. A backup document carries them as the `<row/>` attributes
+`moderated-by` and `retract-reason` (backup.tcl, docs/protocol/pie-0.md).
 
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
