@@ -4690,6 +4690,68 @@ test muc-join-asks-the-reserved-nick-once-a-session \
         list [expr {$again ne ""}] [expr {[muc_reserved_query room@muc.example.com] ne ""}]
     } -result {0 1}
 
+# The room refuses the reserved-nick query as ejabberd does: it has no
+# x-roomuser-item node ("Invalid node name", item-not-found).
+proc muc_reserved_refuse {room {condition item-not-found}} {
+    set q [muc_reserved_query $room]
+    c.conn feed [j iq -type error -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info -node x-roomuser-item
+        j error -type cancel {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Invalid node name"
+        }
+    }]
+}
+
+test muc-reserved-nick-refused-by-a-service-is-not-asked-again \
+    {a room that exists (its disco#info answered) and refuses the x-roomuser-item node (ejabberd: "Invalid node name") stops the query for every room of that service, on this stream and the next; another service is still asked (an Android log of 2026-11-08: four refusals at every join)} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c muc join -jid a@conference.example.com -nick me
+        muc_reserved_refuse a@conference.example.com
+        muc_info_answer a@conference.example.com {http://jabber.org/protocol/muc}
+        c.conn clear
+        c muc join -jid b@conference.example.com -nick me
+        set b [muc_reserved_query b@conference.example.com]
+        c muc join -jid c@muc.example.com -nick me
+        set other [muc_reserved_query c@muc.example.com]
+        c bus publish <Disconnect>
+        c.conn clear
+        c muc join -jid a@conference.example.com -nick me
+        list [expr {$b ne ""}] [expr {$other ne ""}] \
+            [expr {[muc_reserved_query a@conference.example.com] ne ""}]
+    } -result {0 1 0}
+
+test muc-reserved-nick-refused-by-a-room-that-is-not-there-says-nothing-of-the-service \
+    {a room that refuses the node and then says it does not exist (item-not-found to its disco#info as well) leaves the service asked: the refusal was the room's absence} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c muc join -jid gone@conference.example.com -nick me
+        muc_reserved_refuse gone@conference.example.com
+        set q [muc_info_query gone@conference.example.com]
+        c.conn feed [j iq -type error -from gone@conference.example.com -id [xsearch $q -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn clear
+        c muc join -jid b@conference.example.com -nick me
+        expr {[muc_reserved_query b@conference.example.com] ne ""}
+    } -result 1
+
+test muc-reserved-nick-refused-after-the-room-info-counts-too \
+    {the refusal coming after the room's disco#info (the answers in either order) still marks the service} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c muc join -jid a@conference.example.com -nick me
+        muc_info_answer a@conference.example.com {http://jabber.org/protocol/muc}
+        muc_reserved_refuse a@conference.example.com feature-not-implemented
+        c.conn clear
+        c muc join -jid b@conference.example.com -nick me
+        expr {[muc_reserved_query b@conference.example.com] ne ""}
+    } -result 0
+
 test muc-join-refused-nick-enters-under-the-reserved-one \
     {a join refused not-acceptable (a room locking nicks down) goes once more under the reserved nick the room named, and is answered joined as it} \
     {*}$muc_common \

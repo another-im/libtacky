@@ -1418,7 +1418,25 @@ snit::type tacky_type {
                 && ![dict exists $args -acc]} {
             return [$transfer [string range $method [string length transfer_] end] {*}$args]
         }
-        [$self client [dict get $args -acc]] $module $method {*}$args
+        set client [$self client [dict get $args -acc]]
+        # A module the client was built without is refused as such, with
+        # errorcode TACKY TIER <tier> <module>: the page goes on asking while
+        # the tier switches under it (`storage close_main` builds the call
+        # tier as the phone locks; its `chats hide`, its `chats show` and
+        # `avatar visible` before the reopen, an Android log of 2026-11-08),
+        # and the wire drops a notify refused so (dispatch) where snit's
+        # "delegates method ... to undefined component" reached bgerror.
+        set mod [$client lacks $module]
+        if {$mod ne ""} {
+            set tier [$client tier]
+            if {$tier eq "call"} {
+                set why "the main tier is closed (storage `call`): this account's client has no $mod module until it opens"
+            } else {
+                set why "this account's client is built without the $mod module"
+            }
+            return -code error -errorcode [list TACKY TIER $tier $mod] "$module $method: $why"
+        }
+        $client $module $method {*}$args
     }
 }
 

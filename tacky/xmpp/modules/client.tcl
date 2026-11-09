@@ -14,6 +14,10 @@ snit::type tacky_client {
         linkmeta meetings
     }
     variable _modules $mods
+    # Every module a client may have, the full tier's list: what `lacks`
+    # tells a module this client was built without from a word that is no
+    # module at all.
+    typevariable ALL_MODULES $mods
     foreach mod $mods {
         component $mod -public $mod
     }
@@ -835,6 +839,19 @@ snit::type tacky_client {
     # What a module shared by both tiers asks before it reaches into another.
     method has {mod} {
         expr {$mod in $_modules}
+    }
+
+    # The module a host's request for WORD (a wire module: `chats`,
+    # `avatar`, `gateway` for search's verbs) would need and this client was
+    # built without -- a call-tier client has only CALL_MODULES, a browser
+    # worker's no mtproto -- or "" when it has it, or WORD is no module of
+    # the list (conn, iq, setting, a method of the client itself). Without
+    # this asking, snit's "delegates method ... to undefined component"
+    # was the answer (tacky_type _routeToClient).
+    method lacks {word} {
+        set mod [expr {$word eq "gateway" ? "search" : $word}]
+        if {$mod in $ALL_MODULES && $mod ni $_modules} { return $mod }
+        return ""
     }
 
     # full or call (-tier).
