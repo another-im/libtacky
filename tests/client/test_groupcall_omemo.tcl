@@ -620,7 +620,7 @@ proc ::test::gcomemo::warnings {} {
     return $out
 }
 
-test groupcall-omemo-invite-rides-inside-the-envelope {in a chat whose OMEMO is on, a call invite to a peer on OMEMO 2 goes inside the :2 envelope: beside the ciphertext only the marker and the <store/> hint, nothing of the invite} \
+test groupcall-omemo-invite-rides-inside-the-envelope {in a chat whose OMEMO is on, a call invite to a peer on OMEMO 2 goes inside the :2 envelope: beside the ciphertext only XEP-0384's fallback body (so a push service wakes the phone for it), the marker and the <store/> hint, nothing of the invite} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
         ::test::gcomemo::romeoOffersV2
@@ -629,7 +629,7 @@ test groupcall-omemo-invite-rides-inside-the-envelope {in a chat whose OMEMO is 
         set ms [::test::gcomemo::toRomeo]
         lassign [::test::gcomemo::sealedShape [lindex $ms 0]] outside clear rids read
         list [llength $ms] $outside $clear [expr {$::test::gcomemo::RDEV in $rids}] $read
-    } -result {1 {encrypted encryption store} 0 1 {invite call@muc.capulet.lit}}
+    } -result {1 {encrypted body encryption store} 0 1 {invite call@muc.capulet.lit}}
 
 test groupcall-omemo-mixed-peer-gets-the-v2-devices-alone {a peer with a :2 device and a device on the 0.3 list alone: the envelope goes to the :2 device, no 0.3 element and no key for the other} \
     {*}$::test::gcomemo::env -body {
@@ -738,3 +738,59 @@ test groupcall-omemo-enveloped-invite-is-read {a call invite inside a :2 envelop
         }
         list $rows $rang
     } -result {{{call@muc.capulet.lit inv5 1 pending}} {call@muc.capulet.lit romeo@montague.lit 1}}
+
+test groupcall-omemo-sealed-invite-body-is-the-omemo-fallback {the body beside a sealed invite is XEP-0384's fallback text, the one every OMEMO message carries, and says nothing of the call} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        expr {[xsearch [lindex [::test::gcomemo::toRomeo] 0] body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}
+    } -result 1
+
+test groupcall-omemo-sealed-answers-stay-bodiless {a sealed answer (here the <retract/> taking back an invite nobody came to) is a signal: no body beside its ciphertext, so no push wakes the peer for it} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        c.groupcall SendToChat $::test::gcomemo::ROMEO \
+            [j retract -ns $::test::gcomemo::NS_CI -id inv7] chat
+        ::test::gcomemo::settle
+        set m [lindex [::test::gcomemo::toRomeo] 0]
+        lassign [::test::gcomemo::sealedShape $m] outside clear rids read
+        list $outside [lindex $read 0]
+    } -result {{encrypted encryption store} retract}
+
+test groupcall-omemo-enveloped-invite-with-the-fallback-body-is-read {a sealed invite with XEP-0384's fallback body beside it is stored as a call invite and rings, and the fallback text makes no row} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        set dev [c omemo device_id]
+        $::R set_device_list $::test::gcomemo::JBARE v2 [list $dev]
+        set bundle [srv item $::test::gcomemo::JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]
+        $::R set_bundle $::test::gcomemo::JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle v2]
+        set inv [j invite -ns $::test::gcomemo::NS_CI -id inv6 -video false -multi true {
+            j muji -ns $::test::gcomemo::NS_MUJI -room $::test::gcomemo::CALL
+        }]
+        set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $inv] \
+            -to $::test::gcomemo::JBARE -from $::test::gcomemo::ROMEO]]
+        set r [$::R encrypt v2 [list $::test::gcomemo::JBARE] $envb]
+        c conn feed [j message -from $::test::gcomemo::RFULL -to $::test::gcomemo::JFULL \
+            -type chat -id m-sealed-b {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+        }]
+        ::test::gcomemo::settle
+        set kinds {}
+        foreach m [dict get [c message messagestore get latest $::test::gcomemo::ROMEO] messages] {
+            if {![dict exists $m content]} continue
+            set t [dict get $m content type]
+            if {$t eq "omemo_session"} continue
+            lappend kinds $t [expr {$t eq "call_invite" ? [dict get $m content id] : [dict getdef [dict get $m content] body ""]}]
+        }
+        set rang 0
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <Invited>}} { incr rang }
+        }
+        list $kinds $rang
+    } -result {{call_invite inv6} 1}
