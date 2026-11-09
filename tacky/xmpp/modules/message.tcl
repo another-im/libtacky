@@ -4911,7 +4911,7 @@ snit::type tacky_message {
                 # OOB: a reader of this one gets the metadata and the
                 # thumbnail, everyone else sees what they always saw. The
                 # <body> is the url, so XEP-0428 says so to this one's readers.
-                j #as-is [$self SfsNode $share]
+                j #as-is [$self SfsNode $share "" 1 1]
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
             # The peer signals (above): in the clear only without an
@@ -5043,7 +5043,9 @@ snit::type tacky_message {
     # beside SIMS already has them on the stanza, and the encrypted caller
     # adds its own inside the envelope. $withSources 0 leaves the
     # <sources/> out: the share beside a legacy ciphertext, whose source is
-    # the body (BuildMessageStanza's `legacyOutside`).
+    # the body (BuildMessageStanza's `legacyOutside`). $dataThumb 1 names
+    # the thumbnail a second time, inline as a data: URI when it is small
+    # (an album announcement's, an upload's in the clear or sealed).
     method SfsNode {share {encrypted ""} {withSources 1} {dataThumb 0}} {
         set share [dict merge {thumb_width 0 thumb_height 0 kind "" type file path "" \
             url "" name "" mime "" size "" duration 0 date 0 desc "" width 0 height 0 \
@@ -5054,14 +5056,23 @@ snit::type tacky_message {
         set mime [dict get $share mime]
         set size [dict get $share size]
         set hash [$self ShareHash $share]
-        # An album announcement's thumbnail inline as well (anotherim-desktop
-        # reads data: URIs only), when it is small: at most 16 KiB.
+        # The thumbnail inline as well, when it is small: at most 16 KiB
+        # (21848 base64 characters), the cap MergeThumbnail reads with. An
+        # album announcement's (anotherim-desktop reads data: URIs only) and,
+        # since 1.2.5, an upload's share in the clear and inside the OMEMO 2
+        # envelope: Dino and Kaidan draw a data: thumbnail and no cid: one.
         set dataUri ""
         if {$dataThumb} {
             lassign [thumb_data_parts [dict getdef $share thumb ""]] dMime dData
             if {$dData ne "" && [string length $dData] <= 21848} {
                 set dataUri "data:$dMime;base64,$dData"
             }
+        }
+        # XEP-0264's optional width and height, for either thumbnail.
+        set dims {}
+        foreach {opt key} {-width thumb_width -height thumb_height} {
+            set v [dict get $share $key]
+            if {[string is entier -strict $v] && $v > 0} { lappend dims $opt $v }
         }
         # `inline` is what a reader draws in place -- a picture, a voice or
         # video note -- and `attachment` a file it offers to save.
@@ -5096,13 +5107,6 @@ snit::type tacky_message {
                 }
                 if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
                 if {$cid ne ""} {
-                    set dims {}
-                    foreach {opt key} {-width thumb_width -height thumb_height} {
-                        set v [dict get $share $key]
-                        if {[string is entier -strict $v] && $v > 0} {
-                            lappend dims $opt $v
-                        }
-                    }
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" \
                         -media-type $tMime {*}$dims
                 }
@@ -5190,7 +5194,7 @@ snit::type tacky_message {
         }
         set enc [$self EsfsSource [dict get $share url]]
         if {$enc eq ""} { return {} }
-        set nodes [list [$self SfsNode $share $enc]]
+        set nodes [list [$self SfsNode $share $enc 1 1]]
         lassign [$self ThumbParts $share] cid tMime tData
         if {$cid ne ""} {
             lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]

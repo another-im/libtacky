@@ -3403,6 +3403,109 @@ test sfs-encrypted-share-nodes-need-a-key {a plain https url has no key to carry
             path "" type image name pic.png size 1 mime image/png thumb "" thumb_width 0 thumb_height 0 kind "" duration 0]
     } -result {}
 
+# ---- the share's thumbnail inline as well (XEP-0264 data: URI, since 1.2.5) ----
+#
+# Dino reads a `data:` thumbnail and nothing else ("Unsupported thumbnail:
+# unimplemented uri type" for our `cid:`, interop 184517), so a share of ours
+# drew there as a bare download button. Since 1.2.5 the XEP-0447 share of an
+# upload carries its thumbnail twice: by `cid:` (the XEP-0231 bytes beside
+# it, which our readers take first) and, when it is at most 16 KiB, as a
+# `data:` URI -- in the clear in a plain chat, inside the OMEMO 2 envelope in
+# an encrypted one. The SIMS <file/> keeps the `cid:` alone.
+
+# The thumbnails of a <file-sharing/>'s metadata, as {uri media-type width height} each.
+proc sfs_thumbs {fs} {
+    lmap t [xsearch $fs file thumbnail -ns urn:xmpp:thumbs:1] {
+        list [xsearch $t -get @uri] [xsearch $t -get @media-type] \
+            [xsearch $t -get @width] [xsearch $t -get @height]
+    }
+}
+
+test sfs-outgoing-share-carries-a-data-thumbnail {a plaintext share's XEP-0447 metadata names the thumbnail by cid and inline as a data: URI with its size; SIMS by cid only} \
+    {*}$file_env -body {
+        set url https://up.example/GET/pic.png
+        set share [dict create url $url path "" type image name pic.png size 1234 \
+            mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0]
+        set s [$::_client message BuildMessageStanza wire bob@example.com $url o5 \
+            chat bob@example.com "" "" "" 0 "" $url $share]
+        set fs [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0] 0]
+        list [sfs_thumbs $fs] \
+            [llength [xsearch $s reference -ns urn:xmpp:reference:0 media-sharing \
+                -ns urn:xmpp:sims:1 file thumbnail -ns urn:xmpp:thumbs:1]] \
+            [llength [xsearch $s data -ns urn:xmpp:bob]]
+    } -result [list [list [list cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]] image/webp 160 90] \
+        [list $thumb_uri image/webp 160 90]] 1 1]
+
+test sfs-encrypted-share-nodes-carry-a-data-thumbnail {the share inside the envelope names its thumbnail inline as well, and a reader with only that draws it} \
+    {*}$file_env -body {
+        set aes [aesgcm_url https://up.example/GET/pic.png $::sfs_iv $::sfs_key]
+        set share [dict create url $aes path "" type image name pic.png size 1234 \
+            mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0]
+        set nodes [$::_client message EncryptedShareNodes $share]
+        set fs [lindex $nodes 0]
+        # Without the XEP-0231 bytes (a reader that skips them, or loses
+        # them) the inline one is what is drawn.
+        set m [j message -from me@example.com { j body -body $aes; j #as-is $fs }]
+        set back [lindex [ExtractAttachments $m $aes] 0]
+        list [lindex [sfs_thumbs $fs] 1] [dict get $back thumb] \
+            [dict get $back thumb_width] [dict get $back thumb_height]
+    } -result [list [list $thumb_uri image/webp 160 90] $thumb_uri 160 90]
+
+# The cap is the reader's (MergeThumbnail): 21848 base64 characters, which
+# hold 16 KiB and, in the last group, up to two bytes more.
+test sfs-data-thumbnail-cap {a thumbnail of at most 21848 base64 characters (16 KiB) goes inline as well, one group more goes by cid alone} \
+    {*}$file_env -body {
+        set url https://up.example/GET/pic.png
+        lmap n {16384 16386 16387} {
+            set b64 [binary encode base64 [string repeat x $n]]
+            set share [dict create url $url path "" type image name pic.png size 99999 \
+                mime image/png thumb data:image/jpeg\;base64,$b64 thumb_width 0 thumb_height 0 \
+                kind "" duration 0]
+            set s [$::_client message BuildMessageStanza wire bob@example.com $url o6-$n \
+                chat bob@example.com "" "" "" 0 "" $url $share]
+            lmap t [sfs_thumbs [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0] 0]] {
+                lindex [split [lindex $t 0] :] 0
+            }
+        }
+    } -result {{cid data} {cid data} cid}
+
+test sfs-share-without-a-thumbnail-names-no-data-thumbnail {a share with no usable thumbnail carries no data: URI either} \
+    {*}$file_env -body {
+        set url https://up.example/GET/pic.png
+        set share [dict create url $url path "" type image name pic.png size 1 \
+            mime image/png thumb "data:text/html;base64,SGk=" thumb_width 1 thumb_height 1 kind "" duration 0]
+        set s [$::_client message BuildMessageStanza wire bob@example.com $url o7 \
+            chat bob@example.com "" "" "" 0 "" $url $share]
+        llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 file thumbnail -ns urn:xmpp:thumbs:1]
+    } -result 0
+
+# Dino's share (interop 184517, its one thumbnail a tiny PNG as a data: URI,
+# no <data/>), in the clear and with an XEP-0448 source: the picture is
+# drawn before anything is downloaded.
+set dino_thumb {data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAA3NCSVQICAjb4U/gAAAAIUlEQVQImWPU1m4IYWAI+c/AwhDCAAEsDKEMDAwMDP8ZAEhTBC+NgREaAAAAAElFTkSuQmCC}
+proc dino_share {source} {
+    j message -from bob@example.com/dino -type chat {
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body image/png
+                j name -body pic.png
+                j size -body 4321
+                j thumbnail -ns urn:xmpp:thumbs:1 -uri $::dino_thumb \
+                    -media-type image/png -width 3 -height 3
+            }
+            j sources { j #as-is $source }
+        }
+    }
+}
+test sfs-peer-data-thumbnail-read-before-download {a peer's data: thumbnail is on the attachment before its download, plain or with an XEP-0448 source} -body {
+    lmap src [list [j url-data -ns http://jabber.org/protocol/url-data \
+                        -target https://dl.example/GET/pic.png] [esfs_node]] {
+        set a [lindex [ExtractAttachments [dino_share $src] ""] 0]
+        list [string range [dict get $a url] 0 5] [expr {[dict get $a thumb] eq $::dino_thumb}] \
+            [dict get $a thumb_width] [dict get $a thumb_height]
+    }
+} -result {{https: 1 3 3} {aesgcm 1 3 3}}
+
 # ---- a note's length and kind on the wire (XEP-0446 <length/>, SFS inline) ---
 #
 # Before 2026-09-28 neither `kind` nor `duration` reached the stanza, so a
