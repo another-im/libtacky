@@ -297,4 +297,56 @@ test messagestore-upgrade-a-1.1.5-rc1-die-reads-as-its-body {a store of 1.1.5-rc
             [[up_store db] eval {SELECT dice FROM chat_message ORDER BY timestamp}]
     } -result {{{text {🎲 4} 0 0} {text hi 0 0}} text {{emoji 🎲 value 4} {}}}
 
+# XEP-0425 (since 1.2.6): who moderated a message and why are the row's,
+# so they outlast the live <Retracted> event: a store closed and opened
+# again still has them, and a store from before 1.2.6 gains the columns
+# in place.
+test messagestore-moderation-survives-a-reload {a moderated tombstone's moderated_by and retract_reason read back after the store is closed and opened again; a plain retraction has neither} \
+    -setup {
+        set path [file join $up_dir moderation.db]
+        file delete -force $path
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set room room@muc.example.com?join
+        foreach {ts sid} {10 s10 11 s11} {
+            up_ms store [list [dict create timestamp $ts chat_jid $room \
+                from_jid room@muc.example.com/other body spam server_id $sid own_id "" raw_xml ""]]
+        }
+        up_ms applyRetractAt $room 10 20 room@muc.example.com/mod "kiwi spam"
+        up_ms applyRetractAt $room 11 21
+        up_close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+        lmap m [dict get [up_ms get latest $room] messages] {
+            list [dict get $m retracted] [dict getdef $m moderated_by -] [dict getdef $m retract_reason -]
+        }
+    } -result {{1 room@muc.example.com/mod {kiwi spam}} {1 - -}}
+
+test messagestore-upgrade-a-1.2.5-store-gains-the-moderation-columns {a v5 store from before 1.2.6 gains chat_message's moderated_by and retract_reason in place, stays at v5, and keeps a moderation} \
+    -setup {
+        set path [file join $up_dir moderation-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {ALTER TABLE chat_message DROP COLUMN moderated_by;
+                     ALTER TABLE chat_message DROP COLUMN retract_reason}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set room room@muc.example.com?join
+        up_ms store [list [dict create timestamp 10 chat_jid $room \
+            from_jid room@muc.example.com/other body spam server_id s10 own_id "" raw_xml ""]]
+        up_ms applyRetractAt $room 10 20 room@muc.example.com/mod spam
+        set m [lindex [dict get [up_ms get latest $room] messages] 0]
+        list [[up_store db] onecolumn {PRAGMA user_version}] \
+            [dict get $m moderated_by] [dict get $m retract_reason]
+    } -result {5 room@muc.example.com/mod spam}
+
 file delete -force $up_dir

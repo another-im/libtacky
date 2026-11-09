@@ -375,6 +375,13 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- since 1.2.0): what XEP-0424 5.2, XEP-0308 and XEP-0444 name such
         -- a message by; '' on every other row.
         wire_id        TEXT   NOT NULL DEFAULT '',
+        -- A room's moderation of the message (XEP-0425; MODERATION_COLUMNS,
+        -- since 1.2.6): the moderator as the room named them (usually
+        -- room@service/nick) and the reason given, kept on the tombstone so
+        -- a reload or a moderation filed in the archive still tells them;
+        -- '' on every other row, a sender's own retraction included.
+        moderated_by   TEXT   NOT NULL DEFAULT '',
+        retract_reason TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @MESSAGE_ID_INDEX@
@@ -657,6 +664,14 @@ set ::tacky::core::storage::MESSAGE_ID_COLUMNS {
 # a patch named nothing stored (interop 2026-11-07).
 set ::tacky::core::storage::WIRE_ID_COLUMNS {
     wire_id {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's moderated_by and retract_reason (HISTORY_SQL), added in
+# place the same way (1.2.6): who moderated a room message (XEP-0425) and
+# why, written with its tombstone (messagestore applyRetractAt). Before,
+# they rode only on the live <Retracted> event.
+set ::tacky::core::storage::MODERATION_COLUMNS {
+    moderated_by   {TEXT NOT NULL DEFAULT ''}
+    retract_reason {TEXT NOT NULL DEFAULT ''}
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -1684,11 +1699,12 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
+        variable MODERATION_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                    $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
-                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS] {
+                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

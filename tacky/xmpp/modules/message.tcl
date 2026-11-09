@@ -9161,8 +9161,10 @@ snit::type tacky_message {
     # row, its thumbnail and hash records, so a retracted picture is not
     # still on disk and readable with its key. Only hash-derived paths under
     # our own roots go; a file of ours we sent from stays where it is.
+    # A room's moderation (XEP-0425) passes who moderated it and why, kept
+    # on the tombstone (since 1.2.6), never on an attached caption's row.
     # Answers the row's timestamp, or "" when nothing was stored under it.
-    method Retract {chatJid targetTs {ts ""}} {
+    method Retract {chatJid targetTs {ts ""} {moderatedBy ""} {reason ""}} {
         # A media row's attached caption goes with it (XEP-0367): retracted
         # here, its own row, whoever retracted the album.
         foreach cap [$messagestore captionsOf $chatJid $targetTs] {
@@ -9171,10 +9173,10 @@ snit::type tacky_message {
             }
         }
         if {[$messagestore preserving]} {
-            return [$messagestore applyRetractAt $chatJid $targetTs $ts]
+            return [$messagestore applyRetractAt $chatJid $targetTs $ts $moderatedBy $reason]
         }
         set row [$messagestore rowAt $chatJid $targetTs]
-        set targetTs [$messagestore applyRetractAt $chatJid $targetTs $ts]
+        set targetTs [$messagestore applyRetractAt $chatJid $targetTs $ts $moderatedBy $reason]
         if {$targetTs eq "" || $row eq ""} { return $targetTs }
         set urls {}
         foreach att [dict getdef $row attachments {}] {
@@ -11707,10 +11709,11 @@ snit::type tacky_message {
         set rowTs [dict getdef $verdict target_ts \
             [$messagestore resolveTargetTs $chatJid [dict get $verdict target_id]]]
         if {$rowTs eq ""} return
-        set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp]]
+        set by [dict getdef $verdict moderated_by ""]
+        set reason [dict getdef $verdict reason ""]
+        set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp] $by $reason]
         if {$targetTs eq ""} return
-        $self EmitRetracted $chatJid $targetTs \
-            [dict getdef $verdict moderated_by ""] [dict getdef $verdict reason ""]
+        $self EmitRetracted $chatJid $targetTs $by $reason
     }
 
     # What message_patch keeps of a pending correction or retraction: the

@@ -141,7 +141,8 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles omemo_left_out
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact spans link_metadata quick eph_ttl eph_expires id}
+                poll contact spans link_metadata quick eph_ttl eph_expires
+                moderated_by retract_reason id}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -2336,14 +2337,17 @@ snit::type tacky_messagestore {
 
     # Tombstone a message, named by a wire id (applyRetract) or by its
     # row's timestamp (applyRetractAt, as applyEditAt); answers its
-    # timestamp, or "" when it is not stored.
+    # timestamp, or "" when it is not stored. A room's moderation (XEP-0425)
+    # names its moderator and reason, kept on the tombstone (since 1.2.6);
+    # a row already a tombstone keeps the ones it has, and takes these only
+    # when it names no moderator yet.
     method applyRetract {chatJid targetId} {
         set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
         if {$targetTs eq ""} { return "" }
         $self applyRetractAt $chatJid $targetTs
     }
 
-    method applyRetractAt {chatJid targetTs {ts ""}} {
+    method applyRetractAt {chatJid targetTs {ts ""} {moderatedBy ""} {reason ""}} {
         set targetTs [Int $targetTs]
         set ts [expr {$ts eq "" ? [clock microseconds] : [Int $ts]}]
         set out ""
@@ -2364,7 +2368,11 @@ snit::type tacky_messagestore {
             # `retracted` is what the row shows,
             # with the header a view redraws it by.
             $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
-                    attachments='', media='', forward='', mentions='', link_metadata='', quick=''
+                    attachments='', media='', forward='', mentions='', link_metadata='', quick='',
+                    retract_reason = CASE WHEN retracted=0 OR moderated_by=''
+                        THEN $reason ELSE retract_reason END,
+                    moderated_by = CASE WHEN retracted=0 OR moderated_by=''
+                        THEN $moderatedBy ELSE moderated_by END
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND kind='message'}
             if {[$db changes]} { set out $targetTs }
@@ -2761,7 +2769,8 @@ snit::type tacky_messagestore {
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
-                   attach poll contact spans link_metadata quick eph_ttl eph_expires} { dict unset d $k }
+                   attach poll contact spans link_metadata quick eph_ttl eph_expires
+                   moderated_by retract_reason} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -3928,6 +3937,11 @@ snit::type tacky_messagestore {
         }
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
+        # A room's moderation (XEP-0425, since 1.2.6): who and why, named
+        # only on a tombstone that has them.
+        foreach k {moderated_by retract_reason} {
+            if {![dict get $d retracted] || [dict getdef $d $k ""] eq ""} { dict unset d $k }
+        }
         # An MTProto secret chat's self-destruct timer (mtproto.tcl
         # RowTimer): `ttl`, and `expires_at` once the countdown runs.
         if {[dict getdef $d encryption ""] eq "mtproto" && ![dict get $d retracted]

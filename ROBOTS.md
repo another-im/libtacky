@@ -517,6 +517,20 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**A room's moderation kept on the row (2026-11-10, since 1.2.6, interop
+vm/batch-2 item 9).** XEP-0425's moderator and reason rode only on the live
+`message <Retracted>` (-moderated_by, -reason), so a reload, or a moderation
+that came through MAM (catch-up, a room's walk, a pending patch applied when
+its message arrives), left a host only "Message retracted". Now
+ApplyRetractVerdict hands them to Retract → messagestore applyRetractAt,
+which writes them with the tombstone (chat_message `moderated_by`,
+`retract_reason`, added in place as MODERATION_COLUMNS), and RowToDict
+serves them as Message.moderated_by / retract_reason, each only on a
+tombstone that has it. A sender's own retraction names none (ParseRetraction
+clears both for anything but the bare room's broadcast); a row already a
+tombstone keeps the moderator it has and takes one only when it names
+none. Not in a backup document yet (backup.tcl RowColumns).
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published
