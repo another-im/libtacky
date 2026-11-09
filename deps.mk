@@ -521,9 +521,10 @@ TCLEXT_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -fvisibility=hidden -DUSE_TCL_STUBS
 # superproject's tools/flatpak-sources.py stages it for the offline builds).
 # It is the whole SQLite tree as SQLCipher forks it, so src/tclsqlite.c is in
 # it and `make sqlite3.c` (a tclsh generates it: TCLSH9) produces the
-# amalgamation with the codec. 4.14.0 is the release
-# tacky-crypto/sqlcipher/sqlcipher_tacky.c was read against -- its provider
-# table is that release's crypto.h -- and the amalgamation rule refuses another. The
+# amalgamation with the codec. 4.20.0 is the release
+# tacky-crypto/sqlcipher/sqlcipher_tacky.c was read against (re-read at the
+# bump from 4.14.0: the provider table and its constants are unchanged) -- its
+# provider table is that release's crypto.h -- and the amalgamation rule refuses another. The
 # variables are named up here for the same reason LibreSSL's are: the
 # Makefile's static rules list the amalgamation as a prerequisite.
 SQLCIPHER_VER    := 4.20.0
@@ -541,7 +542,7 @@ SQLITE3_PROVIDER := $(TACKY_CRYPTO_DIR)/sqlcipher/sqlcipher_tacky.c
 # the Makefile, native and cross); the wasm worker compiles the same two
 # files without the codec and the provider (platforms/wasm.mk).
 #   SQLITE_HAS_CODEC, TEMP_STORE=2, THREADSAFE=1, EXTRA_INIT/EXTRA_SHUTDOWN:
-#     what SQLCipher 4.14 #errors without.
+#     what SQLCipher 4.20 #errors without.
 #   SQLCIPHER_CRYPTO_CUSTOM: our provider fills the table (no OpenSSL 3 EVP_MAC).
 #   SQLITE_OMIT_CODEC_FROM_TCL: tclsqlite.c's `-key` option and `rekey`
 #     method go; they keyed every `sqlite3 db` (an error log on each

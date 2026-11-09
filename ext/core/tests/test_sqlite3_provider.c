@@ -97,7 +97,7 @@ int __wrap_tacky_crypto_aes_decrypt(int mode, const uint8_t *key, size_t key_len
         : __real_tacky_crypto_aes_decrypt(mode, key, key_len, iv, in, in_len, out, out_cap, out_len);
 }
 
-/* SQLCipher 4.14.0's provider table (crypto.h), as the provider copies it;
+/* SQLCipher 4.20.0's provider table (crypto.h), as the provider copies it;
  * deps.mk pins the release, and a layout that drifted would show here as
  * the first check failing. */
 typedef struct sqlcipher_provider sqlcipher_provider;

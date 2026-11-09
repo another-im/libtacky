@@ -38,7 +38,7 @@
 
 #include "tacky_crypto.h"
 
-/* ---- SQLCipher's provider contract (crypto.h, 4.14.0) --------------------- */
+/* ---- SQLCipher's provider contract (crypto.h, 4.20.0) --------------------- */
 
 #define SQLCIPHER_HMAC_SHA1   0
 #define SQLCIPHER_HMAC_SHA256 1

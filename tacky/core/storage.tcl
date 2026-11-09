@@ -1576,7 +1576,7 @@ proc ::tacky::core::storage::ProbeKey {db} {
 # a few hundred thousand messages a few seconds at the first open. Not
 # `rebuild`: that would read every chat_message row back into the index,
 # the OTR and MTProto rows the triggers keep out of it included. Needs
-# SQLite 3.43 (the build image's SQLCipher 4.14 is 3.51.3); an older one
+# SQLite 3.43 (the build image's SQLCipher 4.20 is 3.54.1); an older one
 # refuses the option, which is left as it was rather than failing the open.
 proc ::tacky::core::storage::FtsSecureDelete {db} {
     if {[$db exists {SELECT 1 FROM chat_fts_config WHERE k = 'secure-delete' AND v = 1}]} return
