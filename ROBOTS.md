@@ -517,6 +517,23 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**Mark as unread (2026-11-09, since 1.2.4).** The user: "add to libtacky
+1.2.4 the feature 'mark as unread'". `chatlist mark_unread {acc, jid, on}`
+sets ChatEntry.marked_unread, a flag beside `unread`, which stays the real
+count (no fake count: tags, badges and notifications keep reading the real
+one). No XEP carries it, and a read point moved back (XEP-0490, XEP-0333)
+would show other clients old messages arriving unread, so the marks are a
+sealed list of ours on urn:tacky:chatunread:0 (pte_seal, as the pins; a
+separate node rather than a field of urn:tacky:chatpins:0, whose whole-list
+replace by a 1.2.3 device would drop the marks), each with the moment it
+was made. The mark goes on a read here (`mark_own_read`, `chats view`,
+moved or not: bus message:<ReadHere>) and on our read point moving past
+that moment (message:<OwnRead>: a message of ours, another device's
+XEP-0490 point), never on a point short of it, so a device catching up on
+reads made before the mark keeps it. A secret chat's mark stays here.
+Whether the built-in `unread` tag should take marked chats is the hosts'
+call (they apply TagFilter themselves); not done.
+
 **A room member no key reaches is left out (2026-11-02, issue 12).** A
 room message no longer fails closed when one member cannot be encrypted to
 (no device listed, every device untrusted or undecided past blind trust,

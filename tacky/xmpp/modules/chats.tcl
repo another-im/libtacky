@@ -545,10 +545,16 @@ snit::type tacky_chats {
     }
 
     # Only a forward move, so the displayed marker goes out once. In a room
-    # mark_displayed sends no marker, only the XEP-0490 read point.
+    # mark_displayed sends no marker, only the XEP-0490 read point. A view
+    # that moves nothing is still the user reading the chat here
+    # (message:<ReadHere>, which mark_own_read tells for a move): a chat
+    # marked unread is so no more.
     method Read {chatJid ts} {
         set readTs [dict get [$client message own_read -chat $chatJid] timestamp]
-        if {$ts <= $readTs} return
+        if {$ts <= $readTs} {
+            $client bus publish message:<ReadHere> -jid $chatJid
+            return
+        }
         $client message mark_own_read -chat $chatJid -timestamp $ts
         $client message mark_displayed -chat $chatJid -timestamp $ts
     }

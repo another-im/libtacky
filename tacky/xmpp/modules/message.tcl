@@ -59,6 +59,8 @@
 #   <OwnRead>   our own read watermark moved (this device or another one)
 #   <Elsewhere> (bus only, never on the wire) -jid J: another device of
 #               ours wrote in J or displayed it, live
+#   <ReadHere>  (bus only) -jid J: the user read J on this device
+#               (mark_own_read, chats view), whether the read point moved
 #
 snit::type tacky_message {
     option -client -readonly yes
@@ -8246,11 +8248,14 @@ snit::type tacky_message {
     # mark_own_read -chat $chatJid -timestamp $ts
     # Record that we have read this chat up to $ts. Local state only (the
     # wire marker is mark_displayed's job), and applies to MUC as well.
-    # Forward-only, so it is safe to call on every focus and scroll.
+    # Forward-only, so it is safe to call on every focus and scroll. Each
+    # call is the user reading the chat here, moved or not: message:<ReadHere>
+    # (bus only) takes away a chatlist mark_unread.
     tackymethod mark_own_read {args} {
         set args [$self RowArgs $args]
         array set opts $args
         $self AdvanceOwnRead $opts(-chat) $opts(-timestamp)
+        $client bus publish message:<ReadHere> -jid $opts(-chat)
     }
 
     # own_read -chat $chatJid

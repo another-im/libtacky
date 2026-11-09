@@ -195,6 +195,10 @@ USERS=(
   "jetb:jetbpass"
   "mtpa:mtpapass"
   "mtpb:mtpbpass"
+  # test_chat_unread.tcl: an account with two devices of its own that
+  # mark a chat unread, and the contact the chat is with.
+  "unreada:unreadapass"
+  "unreadb:unreadbpass"
   # test_mucsub.tcl: the rooms' owner and the subscriber.
   "mucsa:mucsapass"
   "mucsb:mucsbpass"
