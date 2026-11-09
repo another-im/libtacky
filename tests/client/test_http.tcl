@@ -442,7 +442,34 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
         [the_backend] setting set -key attachment_autofetch_foreign -value 0
         srv_stop $srv
         set res
-    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} error}
+    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a mutual contact (attachment_autofetch is contacts)} error}
+
+# Since 1.2.5 `contacts` means a mutual contact (subscription both; the
+# user, 2026-11-09) for `attachment_autofetch`, as file.tcl's gate has it.
+# A sticker keeps its own policy's rule: any subscription.
+test http-download-auto-contacts-are-mutual {under contacts an automatic fetch needs a sender at subscription both; to and from are refused; a sticker from them is still fetched} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        foreach sub {both to from} {
+            $c roster StoreItem [j item -jid $sub@example.org -subscription $sub]
+        }
+        set u https://upload.example.com/x.png
+        set res {}
+        foreach sub {both to from} {
+            lappend res $sub=[[the_backend] http AutofetchRefusal user@example.com $u $sub@example.org/phone]
+        }
+        foreach sub {both to from} {
+            lappend res sticker-$sub=[[the_backend] http StickerRefusal user@example.com $u $sub@example.org]
+        }
+        join $res \n
+    } -result {both=
+to=to@example.org/phone is not a mutual contact (attachment_autofetch is contacts)
+from=from@example.org/phone is not a mutual contact (attachment_autofetch is contacts)
+sticker-both=
+sticker-to=
+sticker-from=}
 
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 

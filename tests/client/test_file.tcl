@@ -1107,6 +1107,30 @@ test file-autofetch-contacts {contacts policy admits only a subscribed contact} 
              nofrom=[$::_client file AutofetchAllowed ""]
     } -result {friend=1 pending=0 stranger=0 nofrom=0}
 
+# Since 1.2.5 a contact is a mutual one (the user, 2026-11-09: "auto
+# download from contacts should work if it's mutual contact"): subscription
+# both. Half a subscription -- we see their presence (to) or they see ours
+# (from) -- is not enough, nor an outgoing request still waiting.
+test file-autofetch-contacts-mutual-only {contacts policy admits subscription both alone; to, from and a pending ask are refused, by AutofetchRefusal too} \
+    {*}$file_env -body {
+        af_policy contacts
+        af_contact both@test.example.com both
+        af_contact to@test.example.com to
+        af_contact from@test.example.com from
+        $::_client roster StoreItem [j item -jid ask@test.example.com -subscription none -ask subscribe]
+        set out {}
+        foreach who {both to from ask} {
+            lappend out $who=[$::_client file AutofetchAllowed $who@test.example.com/phone]
+        }
+        foreach who {both to from} {
+            lappend out [$::_client file AutofetchRefusal \
+                https://upload.test.example.com/x.png $who@test.example.com]
+        }
+        af_policy anyone
+        lappend out anyone=[$::_client file AutofetchAllowed to@test.example.com]
+        set out
+    } -result {both=1 to=0 from=0 ask=0 {} autofetch-blocked autofetch-blocked anyone=1}
+
 # MUC images need "anyone" picked deliberately; there is no room exemption.
 test file-autofetch-muc-not-a-contact {contacts policy does not autofetch a room} \
     {*}$file_env -body {

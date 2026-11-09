@@ -428,10 +428,11 @@ snit::type tacky_http {
     # "" when it is: the gate file.tcl's AutofetchRefusal keeps for `file
     # download -auto`. `attachment_autofetch` never refuses all; otherwise
     # the sender must be one the policy admits -- under `contacts` (the
-    # default) a contact or ourselves, which only the account's client can
-    # tell, so without a client built or a sender named it is refused --
-    # wherever the url is, and the url on the account's own server (its
-    # domain or below) unless `attachment_autofetch_foreign` allows any.
+    # default) a mutual contact (subscription both, since 1.2.5) or
+    # ourselves, which only the account's client can tell, so without a
+    # client built or a sender named it is refused -- wherever the url is,
+    # and the url on the account's own server (its domain or below) unless
+    # `attachment_autofetch_foreign` allows any.
     method AutofetchRefusal {acc url from} {
         set v ""
         catch {set v [$options(-owner) setting get -key attachment_autofetch]}
@@ -441,8 +442,8 @@ snit::type tacky_http {
             set client ""
             catch {set client [$options(-owner) account live_client -acc $acc]}
             if {$from eq "" || $client eq ""
-                    || [catch {$client file SenderIsContact $from} is] || !$is} {
-                return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
+                    || [catch {$client file SenderIsContact $from 1} is] || !$is} {
+                return "[expr {$from eq "" ? "no sender named" : "$from is not a mutual contact"}]\
                     (attachment_autofetch is contacts)"
             }
         }
