@@ -2192,3 +2192,28 @@ foreach {::name ::p ::fetched} {
         } -result $::fetched
 }
 unset ::name ::p ::fetched
+
+# ---- the stored record names the profile the wire used (interop#9 M27) ------
+
+# The XEP-0380 namespace of the readable record of the last row to romeo.
+proc ::test::omemoclient::recordEme {} {
+    set row [lindex [::test::omemoclient::romeoRows] end]
+    regexp {<encryption xmlns='urn:xmpp:eme:0' namespace='([^']*)'} [dict get $row raw_xml] -> ns
+    return $ns
+}
+
+test omemo-client-record-names-omemo-2 {a message that went out as an OMEMO 2 envelope alone is stored with the XEP-0380 marker of OMEMO 2, the namespace the wire carried, not 0.3's (interop#9 M27)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
+    } -result {urn:xmpp:omemo:2 urn:xmpp:omemo:2}
+
+test omemo-client-record-names-omemo-0.3 {a message that went out under OMEMO 0.3 is stored with 0.3's marker, as on the wire (interop#9 M27)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] [::test::omemoclient::recordEme]
+    } -result {eu.siacs.conversations.axolotl eu.siacs.conversations.axolotl}

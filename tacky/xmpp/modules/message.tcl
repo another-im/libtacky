@@ -72,6 +72,10 @@ snit::type tacky_message {
     # out (omemo last_left_out), read by the caller right after it for the
     # row's omemo_left_out; {} for every other stanza.
     variable BuiltLeftOut {}
+    # {oid profiles} of the last OMEMO wire stanza BuildMessageStanza made:
+    # what its readable record, built after it, names as the encryption
+    # (XEP-0380), the profile the wire used (interop#9 M27).
+    variable BuiltProfiles {}
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -4675,6 +4679,7 @@ snit::type tacky_message {
             # Whom a room send leaves out, for the row (BuiltLeftOut).
             set BuiltLeftOut [$client omemo last_left_out]
             set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
+            set BuiltProfiles [list $oid $profiles]
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
         }
@@ -4757,11 +4762,18 @@ snit::type tacky_message {
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
             } else {
-                # The readable record keeps its marker (the profile is not
-                # known here, as nothing was encrypted) and the real text.
+                # The readable record keeps its marker and the real text.
+                # Nothing is encrypted here: the marker names the profile
+                # the wire stanza of this message went out in, built just
+                # before it (BuiltProfiles), OMEMO 2's whenever its element
+                # was there as on the wire (interop#9 M27); 0.3's for a
+                # record written before any wire stanza (an upload's,
+                # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
-                    j encryption -ns urn:xmpp:eme:0 \
-                        -namespace eu.siacs.conversations.axolotl
+                    lassign $BuiltProfiles builtOid builtProfiles
+                    j encryption -ns urn:xmpp:eme:0 -namespace \
+                        [::xmpp::client::omemo::ns [expr {$builtOid eq $oid
+                            && "v2" in $builtProfiles ? "v2" : "legacy"}]]
                 }
                 if {!$nobody} { j body -body $body }
             }
