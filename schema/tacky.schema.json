@@ -6923,7 +6923,7 @@
         },
         "raw_xml": {
           "kind": "request",
-          "doc": "The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept. Since 1.2.5 an own message sent under OMEMO is stored as its wire stanza opened: the body and what the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448 source included) in place of the <encrypted/> elements, everything beside the ciphertext as it went, without the fallback body; as an incoming OMEMO message is stored.",
+          "doc": "The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept. Since 1.2.5 an own message sent under OMEMO is stored as its wire stanza opened: the body and what the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448 source included) in place of the <encrypted/> elements, everything beside the ciphertext as it went, without the fallback body; as an incoming OMEMO message is stored. Since 1.2.6 a group chat invite's stored stanza hides the room's password: the mediated invite's <password/>, a XEP-0249 invite's password attribute and the password's words in the body read [hidden], the rest as it came; a store from before is redacted once at the client's start.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

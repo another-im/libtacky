@@ -766,6 +766,15 @@ snit::type tacky_client {
         # Create modules
         $self InitModules
 
+        # Once per store: what earlier builds left of rooms' invites
+        # (message.tcl TidyInvites, since 1.2.6). A failure leaves it for
+        # the next start.
+        if {"message" in $_modules && !$options(-store-throwaway)} {
+            if {[catch {$message TidyInvites} err]} {
+                jlog warn "invites not tidied: $err" -obj $self
+            }
+        }
+
         # The account's call inbox key (callinbox.tcl), made by a full
         # client over the account's own store: its private half there, its
         # public half in accounts.db for the call tier to seal to. A failure

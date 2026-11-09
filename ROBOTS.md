@@ -533,6 +533,17 @@ the account catch-up and the live path file it under room?join as before.
 `muc affiliation -target` is sent bare (XEP-0045 9.1, 9.3): a host passed
 an occupant's full real JID, which Prosody refuses (jid-malformed), so a
 ban silently did not happen.
+The user's rulings of 2026-11-10 on top: "View XML" (`message raw_xml`)
+of an invite must not show the password, so a room invite's raw_xml is the
+stanza with the <password/>, the XEP-0249 password attribute and the
+body's words of it as `[hidden]` (RedactInvitePassword); and a one-time
+tidy at the client's start (message TidyInvites, marked done as module
+state message invites_tidied) redacts the invite rows an older build kept
+and removes a plain chat with a room's own JID when it holds the room's
+relayed invites and nothing else and the room is on record (bookmark,
+known, subscribed, or rows in room?join): clearChat (archived under
+preserve_history, never deleted) and chatlist <Remove>. Any other row, an
+archived row, or no record of the room keeps the chat.
 
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind

@@ -3492,6 +3492,50 @@ snit::type tacky_messagestore {
                     AND (invite = '' OR invite_state != 'declined')}]}
     }
 
+    # Every invite row, as {chat_jid timestamp body raw_xml invite}: the
+    # one-time tidy of 1.2.6 (message.tcl TidyInvites) reads them.
+    method inviteRows {} {
+        set out {}
+        $db eval {SELECT chat_jid, timestamp, body, raw_xml, invite FROM chat_message
+            WHERE account_id=$account AND kind='message' AND invite != ''} r {
+            lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) \
+                body $r(body) raw_xml $r(raw_xml) invite $r(invite)]
+        }
+        return $out
+    }
+
+    # An invite row's body and stored stanza rewritten in place (the tidy's
+    # redaction of a room password), nothing else of it touched.
+    method redactInvite {chatJid ts body rawXml} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET body=$body, raw_xml=$rawXml
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND invite != ''}
+    }
+
+    # The plain chats (no `?join`, no resource) holding an invite to the
+    # chat's own JID: a room taken for a contact (interop vm/batch-2, issue
+    # 28).
+    method selfInviteChats {} {
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND kind='message' AND invite != ''
+              AND invite_room=chat_jid AND chat_jid NOT LIKE '%?join'
+              AND chat_jid NOT LIKE '%/%'}
+    }
+
+    # Whether $chatJid holds invites to itself and nothing else: no row of
+    # another kind but holes, no message that is no such invite, nothing
+    # cleared into the archive.
+    method onlySelfInvites {chatJid} {
+        expr {[Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}]
+              && ![Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind != 'hole'
+                    AND (kind != 'message' OR invite = '' OR invite_room != chat_jid)}]
+              && ![Exists $db {SELECT 1 FROM message_archive
+                  WHERE account_id=$account AND chat_jid=$chatJid}]}
+    }
+
     # Logged calls across every chat, newest first; $before "" for the newest
     # page, else the stamp to page back from.
     method callRows {limit {before ""}} {

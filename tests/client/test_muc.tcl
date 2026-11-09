@@ -1284,6 +1284,74 @@ test muc-invite-raw-xml-hides-the-password {an invite's kept stanza shows "[hidd
              [dict get [c message messagestore inviteAt room@muc.example.com?join $ts] invite password]
     } -result {-1 -1 1 1 1 1 roompass}
 
+# An rc9 store (interop vm/batch-2, issue 28): the host opened the room's
+# bare JID as a contact, and its archive page filed the room's relayed
+# invite in a 1:1 chat with the room, password and all.
+proc muc_rc9_invite_row {chat ts {body ""}} {
+    if {$body eq ""} {
+        set body "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"
+    }
+    dict create timestamp $ts chat_jid $chat from_jid room@muc.example.com \
+        body $body server_id s-$ts own_id "" \
+        raw_xml "<message xmlns='jabber:client' from='room@muc.example.com' to='user@test.example.com'><x xmlns='http://jabber.org/protocol/muc#user'><invite from='alice@example.com/phone'><reason>come join</reason></invite><password>roompass</password></x><x xmlns='jabber:x:conference' jid='room@muc.example.com'/><body>$body</body></message>" \
+        invite {kind room room room@muc.example.com inviter alice@example.com reason {come join} password roompass decline_to alice@example.com}
+}
+
+proc muc_tidy_again {} {
+    [c store] commit [list [::tacky::core::storage::op_module_delete \
+        [c account_id] message invites_tidied]]
+    c message TidyInvites
+}
+
+test muc-tidy-drops-an-rc9-room-contact {once, a 1:1 chat with a known room holding only its relayed invites is removed, told as <Remove>, and every invite's kept stanza loses the password} \
+    {*}$muc_common \
+    -body {
+        # One chat per store call: a batch is the first row's chat's.
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com 1000000]]
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com?join 1000001]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password roompass extensions ""]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        muc_tidy_again
+        set db [[c store] db]
+        set row [$db eval {SELECT body, raw_xml FROM chat_message
+                           WHERE chat_jid='room@muc.example.com?join'}]
+        set first [list $::removed [muc_rows room@muc.example.com] \
+            [$db onecolumn {SELECT count(*) FROM message_archive
+                            WHERE chat_jid='room@muc.example.com'}] \
+            [string first roompass $row] [regexp {\[hidden\]} $row] \
+            [dict get [c message messagestore inviteAt room@muc.example.com?join 1000001] invite password]]
+        # Once: a row stored after the tidy is left as it is.
+        c message messagestore store [list [muc_rc9_invite_row room@muc.example.com 1000002]]
+        c message TidyInvites
+        lappend first [muc_rows room@muc.example.com]
+    } -result {room@muc.example.com 0 1 -1 1 roompass 1}
+
+test muc-tidy-runs-at-start {the client's start runs the tidy and marks it done} \
+    {*}$muc_common \
+    -body {
+        [c store] module_get_text [c account_id] message invites_tidied
+    } -result 1
+
+test muc-tidy-keeps-what-is-in-doubt {the tidy keeps a room chat holding anything but its invites, and one whose room is on no record} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list \
+            [muc_rc9_invite_row room@muc.example.com 1000000] \
+            [dict create timestamp 1000005 chat_jid room@muc.example.com \
+                from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        set rcOther [muc_rc9_invite_row other@muc.example.com 1000010]
+        set rcOther [string map {room@muc.example.com other@muc.example.com} $rcOther]
+        c message messagestore store [list $rcOther]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        muc_tidy_again
+        list $::removed [muc_rows room@muc.example.com] [muc_rows other@muc.example.com]
+    } -result {{} 2 1}
+
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
 test muc-invite-redelivered-once {the same invite relayed twice is stored once} \

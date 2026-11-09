@@ -4230,6 +4230,69 @@ snit::type tacky_message {
         return "[dict get $invite room]?join"
     }
 
+    # Once per account store, at the client's start (since 1.2.6; the user's
+    # rulings of 2026-11-10 on interop vm/batch-2 and issue 28), what earlier
+    # builds left of a room's invite:
+    #  - every room invite row's kept stanza and body without the room's
+    #    password (RedactInvitePassword; the body's words of it "[hidden]"),
+    #    as a row stored now keeps them; the password to join by stays in
+    #    the row's invite;
+    #  - a plain 1:1 chat with a room's own JID, made when a host opened the
+    #    room as a contact and its archive page filed the room's relayed
+    #    invite there, removed (clearChat: archived under preserve_history,
+    #    as any cleared chat; chatlist <Remove>) when it holds the room's
+    #    relayed invites and nothing else and the room is on record (a
+    #    bookmark, a room we know or are subscribed to, or rows in its
+    #    room?join chat). Anything else in it, or any doubt, keeps it.
+    # Marked done in the store (message invites_tidied), so it runs once.
+    method TidyInvites {} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {![catch {$store module_get_text $acc message invites_tidied} done]
+                && $done ne ""} return
+        set redacted 0
+        foreach row [$messagestore inviteRows] {
+            set invite [dict get $row invite]
+            if {[dict getdef $invite kind ""] ne "room"} continue
+            set node [RawNode [dict get $row raw_xml]]
+            if {$node eq ""} continue
+            set pw [dict getdef $invite password ""]
+            if {$pw eq ""} {
+                set pw [dict getdef [ParseInvite $node] password ""]
+            }
+            set raw [::tacky::core::xml::write [RedactInvitePassword $node $pw]]
+            set body [dict get $row body]
+            if {$pw ne ""} { set body [string map [list $pw {[hidden]}] $body] }
+            if {$raw eq [dict get $row raw_xml] && $body eq [dict get $row body]} continue
+            $messagestore redactInvite [dict get $row chat_jid] [dict get $row timestamp] $body $raw
+            incr redacted
+        }
+        set dropped {}
+        foreach chat [$messagestore selfInviteChats] {
+            if {![$messagestore onlySelfInvites $chat]} continue
+            if {![$self KnownRoom $chat]
+                    && [$messagestore count ${chat}?join message] == 0} continue
+            set relayed 1
+            foreach r [InviteRowsOf [$messagestore inviteRows] $chat] {
+                set node [RawNode [dict get $r raw_xml]]
+                if {$node eq "" || [$self InviteChat $node] ne "${chat}?join"} {
+                    set relayed 0
+                    break
+                }
+            }
+            if {!$relayed} continue
+            $messagestore clearChat $chat
+            $client chats Forget $chat
+            $client chatlist EmitEntry $chat
+            lappend dropped $chat
+        }
+        if {$redacted || [llength $dropped]} {
+            jlog inform "invites tidied (since 1.2.6): $redacted kept stanza(s) without the room password, [llength $dropped] 1:1 chat(s) with a room removed[expr {[llength $dropped] ? ": [join $dropped {, }]" : ""}]"
+        }
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text \
+            $acc message invites_tidied 1]]}
+    }
+
     # A call that ended goes into the chat's history as a row of its own
     # kind, the way Dino shows "Outgoing call, 3 minutes" or "Missed call"
     # in the conversation. Local only: XEP-0353 leaves no body in the
@@ -13714,6 +13777,18 @@ proc LocationBody {loc} {
 proc CallBody {call own} {
     set what [expr {[dict get $call video] ? "video call" : "call"}]
     return [expr {$own ? "You started a group $what" : "Group $what"}]
+}
+
+# A stored stanza (raw_xml) as a node, or "" when it does not parse.
+proc RawNode {xml} {
+    if {$xml eq "" || [catch {::tacky::core::xml::parse \
+            "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return "" }
+    lindex [dict getdef $wrap children {}] 0
+}
+
+# Of rows ({chat_jid ...} dicts), those of $chat.
+proc InviteRowsOf {rows chat} {
+    lmap r $rows { if {[dict get $r chat_jid] ne $chat} continue; set r }
 }
 
 # A room invite's stanza as it is kept (raw_xml, the XML view), since 1.2.6:
