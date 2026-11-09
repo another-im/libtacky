@@ -213,6 +213,27 @@ namespace eval ::test::muc_moderation_int {
                 $lifted [[c $B] muc is_joined -jid $ROOM] [expr {[jid bare $B] in [listed $A outcasts]}]
         } -result {bob spam 1 forbidden ok 1 0}
 
+    # Interop vm/batch-2: a host handed the occupant's full real JID, as its
+    # presence shows it; Prosody refuses one (jid-malformed, "Bare JID
+    # expected"), so the ban silently did not happen. Sent bare since 1.2.6.
+    test muc-moderation-int-a-ban-by-a-full-jid \
+        {a ban asked by the occupant's full real JID goes through, as by the bare one} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            set ev [awaitEvent muc <Banned> -acc $B -jid $ROOM {
+                [c $A] muc affiliation -jid $ROOM -target [jid bare $B]/interop \
+                    -affiliation outcast -reason "spam"
+            }]
+            set outcasts [listed $A outcasts]
+            lassign [call [c $A] muc affiliation -jid $ROOM -target [jid bare $B]/interop \
+                -affiliation none] lifted
+            list [dict get $ev -nick] [expr {[jid bare $B] in $outcasts}] $lifted \
+                [expr {[jid bare $B] in [listed $A outcasts]}]
+        } -result {bob 1 ok 0}
+
     test muc-moderation-int-an-admin-is-listed \
         {the owner makes an occupant an admin: the admin list names them, and their own affiliation says so} \
         {*}$common \

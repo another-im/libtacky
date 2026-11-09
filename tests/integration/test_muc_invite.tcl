@@ -204,6 +204,51 @@ namespace eval ::test::muc_invite_int {
             list [dict get $ev -jid] [dict get $ev -reason] [expr {$ROMEO in $members}]
         } -match glob -result {inv-*@conference.example.local {members only} 1}
 
+    # Interop vm/batch-2, issue 28: ejabberd writes the room's password into
+    # the body of the invite it relays ("..., the password is 'P'"). The row
+    # reads our own words; the password reaches only <Invite>'s -password.
+    # What $acc's chat list previews for $chat: its last message as the
+    # host gets it (the stored stanza, raw_xml, is for the XML view alone
+    # and never in a chat entry on the wire).
+    proc preview {acc chat} {
+        set entry [lsearch -inline -index 1 [[tacky client $acc] chatlist get] $chat]
+        if {$entry eq ""} { error "no chat list entry for $chat" }
+        set last [dict getdef $entry last_message {}]
+        dict unset last raw_xml
+        return $last
+    }
+
+    test muc-invite-int-password-stays-out-of-the-row \
+        {a mediated invite to a password room is stored without the password in its body} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+
+            set room [freshRoom $JULIET juliet]
+            set c [tacky client $JULIET]
+            set secret "pw[clock microseconds]"
+            set form [wait_call $c muc get_config -jid $room]
+            wait_call $c muc set_config -jid $room \
+                -form [::tacky::forms::apply $form [list \
+                    muc#roomconfig_passwordprotectedroom 1 \
+                    muc#roomconfig_roomsecret $secret]]
+            set ev [awaitEvent muc <Invite> -acc $ROMEO -jid $room {
+                $c muc invite -jid $room -to $ROMEO -reason "with a key"
+            }]
+            update
+            set rows [dict get [[tacky client $ROMEO] message messagestore get \
+                latest ${room}?join] messages]
+            set bodies [lmap m $rows {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite"} continue
+                list [dict getdef $m body ""] [dict get $ct body]
+            }]
+            list [dict get $ev -password] [llength $bodies] \
+                [string first $secret $bodies] \
+                [string first $secret [preview $ROMEO ${room}?join]]
+        } -match glob -result {pw* 1 -1 -1}
+
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else
     # with an error message; Prosody lets anyone invite into an open room,
