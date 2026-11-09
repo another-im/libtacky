@@ -93,8 +93,8 @@ CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 
-LIBRESSL_VER    ?= 4.3.2
-LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
+LIBRESSL_VER    ?= 4.4.0
+LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
 LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER).tar.gz
 SHA256SUM    := shasum -a 256
 
@@ -179,7 +179,7 @@ ios-deps: check-xcode $(ALL_ARCHIVES) $(SQLCIPHER_AMALG)
 # Sources: the same tarballs the native build pins, fetched into its cache.
 $(LIBRESSL_TAR):
 	mkdir -p $(@D)
-	curl -fsSL -o $@.part https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
+	curl -fsSL -o $@.part https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
 	echo '$(LIBRESSL_SHA256)  $@.part' | $(SHA256SUM) -c --quiet
 	mv $@.part $@
 

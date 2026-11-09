@@ -168,6 +168,23 @@ test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
         echo "MEDIA_BACKENDS=datachannel is not datachannel"; return 1; }
 }
 
+# LibreSSL is pinned five times (deps.mk, the three cross builds and
+# tacky-media's own Makefile): a bump of deps.mk alone left the Windows and
+# Android archives on the old release (the review of PR #32).
+test_every_libressl_pin_names_deps_mk_s_release_checksum_and_host() {
+    pin() { sed -n "s/^$1 *[?:]= *//p" "$2"; }
+    ver=$(pin LIBRESSL_VER deps.mk); sum=$(pin LIBRESSL_SHA256 deps.mk)
+    host=$(grep -o 'https://[^/]*/pub/OpenBSD/LibreSSL/' deps.mk | sort -u)
+    [ -n "$ver" ] && [ -n "$sum" ] && [ "$(printf '%s\n' "$host" | wc -l)" = 1 ] || {
+        echo "deps.mk's pin is not read: '$ver' '$sum' '$host'"; return 1; }
+    for f in platforms/android.mk platforms/ios.mk platforms/windows.mk tacky-media/Makefile; do
+        [ "$(pin LIBRESSL_VER $f)" = "$ver" ] || { echo "$f pins LibreSSL $(pin LIBRESSL_VER $f), deps.mk $ver"; return 1; }
+        [ "$(pin LIBRESSL_SHA256 $f)" = "$sum" ] || { echo "$f's LibreSSL checksum is not deps.mk's"; return 1; }
+        other=$(grep -o 'https://[^/]*/pub/OpenBSD/LibreSSL/' $f | grep -v -x -F "$host")
+        [ -z "$other" ] || { echo "$f fetches LibreSSL from $other, deps.mk from $host"; return 1; }
+    done
+}
+
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {
     s=$tmp/sqlc
     out=$($MAKE -n TCLSH9=/nonexistent/tclsh9.0 SQLCIPHER_BUILD="$s" "$s/sqlcipher-$SQLCIPHER_VER/sqlite3.c" 2>&1)
