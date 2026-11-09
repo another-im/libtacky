@@ -544,9 +544,10 @@ rules are unchanged. Everything behind AutofetchAllowed follows: `file
 download -auto` and `http download -auto`, a XEP-0234 offer's auto-accept
 and its thumbnail (jinglefile), and a cid thumbnail asked with XEP-0231
 (message.tcl MayFetchThumbnail). `attachment_autofetch_stickers` is its
-own setting and keeps either way (StickerRefusal); the stranger rule
-(`messages_from_strangers`), muc.tcl's and pubsub.tcl's IsContact are
-other procs and unchanged.
+own setting and follows the same rule (StickerRefusal, the user: "yes,
+stickers too"); the sticker catalogue on our own server's pubsub service
+still counts as a contact. The stranger rule (`messages_from_strangers`),
+muc.tcl's and pubsub.tcl's IsContact are other procs and unchanged.
 
 **A room member no key reaches is left out (2026-11-02, issue 12).** A
 room message no longer fails closed when one member cannot be encrypted to

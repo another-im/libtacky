@@ -456,9 +456,9 @@ snit::type tacky_http {
     # Why an automatic sticker fetch of $url for $acc, sent by $from, is not
     # made, "" when it is: `attachment_autofetch_stickers` contacts (unset,
     # the default since 1.2.2; the older `everyone` and any unknown value
-    # too) a contact (or ourselves) wherever the URL is, anyone any sender,
-    # never none; https only (an aesgcm:// share is fetched by its
-    # https form). The dial to the public internet only is the transfer's.
+    # too) a mutual contact (subscription both, since 1.2.5) or ourselves
+    # wherever the URL is, anyone any sender, never none; https only (an
+    # aesgcm:// share is fetched by its https form). The dial to the public internet only is the transfer's.
     method StickerRefusal {acc url from} {
         set v ""
         catch {set v [$options(-owner) setting get -key attachment_autofetch_stickers]}
@@ -472,8 +472,8 @@ snit::type tacky_http {
         set client ""
         catch {set client [$options(-owner) account live_client -acc $acc]}
         if {$from eq "" || $client eq ""
-                || [catch {$client file SenderIsContact $from} is] || !$is} {
-            return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
+                || [catch {$client file SenderIsContact $from 1} is] || !$is} {
+            return "[expr {$from eq "" ? "no sender named" : "$from is not a mutual contact"}]\
                 (attachment_autofetch_stickers is contacts)"
         }
         return ""

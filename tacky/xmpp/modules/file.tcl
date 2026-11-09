@@ -704,8 +704,9 @@ snit::type tacky_file {
     # another device of ours sent, a carbon); with $mutual a subscription
     # both ways only (since 1.2.5, the user, 2026-11-09: "auto download from
     # contacts should work if it's mutual contact"), as `attachment_autofetch`
-    # judges (AutofetchAllowed, http.tcl AutofetchRefusal); a sticker's
-    # policy (http.tcl StickerRefusal) keeps either way. A room's occupant
+    # and `attachment_autofetch_stickers` judge (AutofetchAllowed, http.tcl
+    # AutofetchRefusal and StickerRefusal; the user on stickers: "yes,
+    # stickers too"). A room's occupant
     # is no contact, whoever is behind the nick (the user, 2026-11-08:
     # auto-download is from contacts, and a room's pictures and stickers are
     # not fetched by themselves): room/nick of a room we know -- joined, joining or
