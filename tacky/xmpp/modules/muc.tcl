@@ -278,6 +278,15 @@ snit::type tacky_muc {
     # rooms asked (ReservedAsked) so a session asks each room once.
     variable ReservedNick -array {}
     variable ReservedAsked -array {}
+    # A MUC service whose rooms have no x-roomuser-item node (ejabberd
+    # answers "Invalid node name", item-not-found, for a room that exists):
+    # service -> 1, and its rooms are not asked again for the client's life
+    # (an Android log of 2026-11-08: four refusals at every join). A room's
+    # refusal counts once the room is known to exist -- its disco#info
+    # answered -- since a room that is not there refuses the node too:
+    # ReservedRefused holds the refusals of this session until then.
+    variable ReservedNoNode -array {}
+    variable ReservedRefused -array {}
     # Our server's MUC service, found once per session (FindService): its
     # JID once ServiceFound, and the callers waiting on the probe.
     variable ServiceJid ""
@@ -352,6 +361,7 @@ snit::type tacky_muc {
         array unset Hidden *
         array unset ReservedNick *
         array unset ReservedAsked *
+        array unset ReservedRefused *
         set ServiceFound 0
         set ServiceJid ""
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
@@ -410,6 +420,7 @@ snit::type tacky_muc {
         $self SetJoinClock live
         array unset ReservedNick *
         array unset ReservedAsked *
+        array unset ReservedRefused *
         after cancel $RejoinTimer
         set RejoinTimer ""
         set actions {}
@@ -776,6 +787,7 @@ snit::type tacky_muc {
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
+        $self ReservedNodeGone $roomJid
         if {![info exists Hidden($roomJid)]} {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
@@ -1558,6 +1570,10 @@ snit::type tacky_muc {
     method AskReservedNick {roomJid} {
         if {[info exists ReservedAsked($roomJid)]} return
         set ReservedAsked($roomJid) 1
+        if {[info exists ReservedNoNode([jid domain $roomJid])]} {
+            set ReservedNick($roomJid) ""
+            return
+        }
         $client iq request -type get -to $roomJid \
             -command [mymethod OnReservedNickAnswer $roomJid $StreamSerial] \
             -payload [j query -ns http://jabber.org/protocol/disco#info \
@@ -1573,8 +1589,26 @@ snit::type tacky_muc {
             set nick [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
                 identity -get @name]
             if {$nick ne "" && ![jid valid $roomJid/$nick]} { set nick "" }
+        } elseif {[dict get [stanza_error $stanza] condition] in
+                {item-not-found feature-not-implemented service-unavailable}} {
+            set ReservedRefused($roomJid) 1
+            $self ReservedNodeGone $roomJid
         }
         set ReservedNick($roomJid) $nick
+    }
+
+    # The room refused the x-roomuser-item node this session and is known
+    # to exist (its disco#info answered): its service has no such node.
+    # Called by both answers, whichever comes last.
+    method ReservedNodeGone {roomJid} {
+        if {![info exists ReservedRefused($roomJid)]} return
+        if {![info exists Rooms($roomJid)]
+                || ![dict get $Rooms($roomJid) info fetched]} return
+        unset ReservedRefused($roomJid)
+        set service [jid domain $roomJid]
+        if {[info exists ReservedNoNode($service)]} return
+        set ReservedNoNode($service) 1
+        jlog debug "$service: its rooms have no reserved-nick node; not asked again"
     }
 
     # A join refused with its nick (conflict: someone else's, or not-acceptable:
