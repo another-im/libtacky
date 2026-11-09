@@ -1,4 +1,4 @@
-LibreSSL 4.3.2, ssl/d1_lib.c: dtls1_check_timeout_num cuts the MTU to the
+LibreSSL 4.3.2 to 4.4.0, ssl/d1_lib.c: dtls1_check_timeout_num cuts the MTU to the
 BIO's fallback MTU after two unanswered DTLS retransmissions even when the
 caller set SSL_OP_NO_QUERY_MTU and its own MTU. libdatachannel does exactly
 that, and its BIO answers BIO_CTRL_DGRAM_GET_FALLBACK_MTU with 0, so the
@@ -11,7 +11,7 @@ both builds.
 
 --- a/ssl/d1_lib.c
 +++ b/ssl/d1_lib.c
-@@ -357,7 +357,8 @@
+@@ -305,7 +305,8 @@
  	s->d1->timeout.num_alerts++;
  
  	/* Reduce MTU after 2 unsuccessful retransmissions */
