@@ -171,6 +171,68 @@ namespace eval ::test::album_int {
             list [llength $texts] [llength [dict get [latest $JULIET $ROMEO] content attachments]]
         } -result {0 1}
 
+    # The picture's thumbnail inline as a data: URI as well (since 1.2.5,
+    # what Dino and Kaidan draw): in the clear beside the cid: one, and
+    # inside the OMEMO 2 envelope with nothing of it beside the ciphertext;
+    # juliet's row has the thumbnail before anything is downloaded, and her
+    # readable record of each names it inline.
+    variable THUMB {data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAA3NCSVQICAjb4U/gAAAAIUlEQVQImWPU1m4IYWAI+c/AwhDCAAEsDKEMDAwMDP8ZAEhTBC+NgREaAAAAAElFTkSuQmCC}
+    proc thumbRow {acc chat mark} {
+        foreach m [dict get [[tacky client $acc] message messagestore get latest $chat] messages] {
+            if {[dict get $m timestamp] <= $mark} continue
+            if {[dict getdef $m content type ""] ne "media"} continue
+            set att [lindex [dict get $m content attachments] 0]
+            if {[dict get $att url] eq ""} continue
+            return $m
+        }
+        return ""
+    }
+    test album-int-file-thumbnail-inline \
+        {romeo's file with a thumbnail reaches juliet with it on the row before any download, its XEP-0447 share naming it inline as a data: URI in the clear and inside the OMEMO 2 envelope, never beside the ciphertext} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable THUMB
+            lassign [files 1] a
+            set out {}
+            set ::test::album_int::mark [expr {[clock microseconds] - 200000}]
+            foreach omemo {0 1} {
+                [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
+                [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
+                [tacky client $JULIET] conn console 1
+                tacky message send_file -acc $ROMEO -chat $JULIET -path $a \
+                    -mime image/jpeg -thumb $THUMB -thumb-width 3 -thumb-height 3
+                until {[thumbRow $::test::album_int::JULIET $::test::album_int::ROMEO \
+                    $::test::album_int::mark] ne ""} 90000
+                set r [thumbRow $JULIET $ROMEO $::test::album_int::mark]
+                set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -timestamp [dict get $r timestamp]]
+                # The next send's row comes after this one.
+                set ::test::album_int::mark [dict get $r timestamp]
+                # What juliet's stream carried: in the clear, a share with
+                # the data: thumbnail; sealed, OMEMO 2 messages, none of
+                # them with the picture beside the ciphertext.
+                set shares 0
+                set sealed 0
+                set sealedWith 0
+                foreach e [[tacky client $JULIET] conn console 1] {
+                    if {[dict get $e dir] ne "in"} continue
+                    set xml [dict get $e xml]
+                    set inline [string match *data:image/png* $xml]
+                    if {[string match *urn:xmpp:omemo:2* $xml] && [string match *<encrypted* $xml]} {
+                        incr sealed
+                        incr sealedWith $inline
+                    } elseif {[string match *urn:xmpp:sfs:0* $xml]} {
+                        incr shares $inline
+                    }
+                }
+                lappend out [list [dict get $r encryption] \
+                    [expr {[dict get [lindex [dict get $r content attachments] 0] thumb] eq $THUMB}] \
+                    [regexp -all {<thumbnail[^>]*uri=.data:image/png;base64,} $raw] \
+                    [expr {$omemo ? $sealed > 0 && $sealedWith == 0 : $shares > 0}]]
+            }
+            set out
+        } -result {{{} 1 1 1} {omemo 1 1 1}}
+
     # A poll in a 1:1 chat (urn:fluux:poll:0 as libtacky's extension of it,
     # poll-fluux-0.md §6): a vote is a reaction, the close a message.
     test album-int-poll-vote-and-close \
