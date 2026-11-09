@@ -648,6 +648,33 @@ if {$hasCodec} {
     tacky_store create W -path $pw -passphrase "right"
     check "right passphrase still opens it" {[W app_get setting k] eq "v"}
     W destroy
+    # A store 1.2.4's build wrote (SQLCipher 4.14.0, SQLite 3.51.3) under a
+    # raw key: an account, a module blob, a setting and 200 more rows. The
+    # package's SQLCipher moved to 4.20.0 in 1.2.5; every store written
+    # before has to open, read, take a write and export as it did.
+    set old [file join $dir store-1.2.4.db]
+    file copy -force [file join [file dirname [info script]] fixtures store-1.2.4-rawkey.db] $old
+    file attributes $old -permissions 0600
+    check "1.2.4's store is refused under another key" {[failname {tacky_store create O -path $old -rawkey $other}] eq "WRONG_KEY"}
+    tacky_store create O -path $old -rawkey $dek
+    set oa [O account_find alice@example.com]
+    check "1.2.4's store opens under its raw key, at schema v5, with its rows" \
+        {$oa ne "" && [[O db] onecolumn {PRAGMA user_version}] == 5
+         && [O module_get $oa m k] eq $blob && [O app_get s k] eq "v"
+         && [O app_get row 199] eq [string repeat "row 199 " 20]}
+    check "... every page's HMAC verifies and SQLite's own check passes" \
+        {[[O db] eval {PRAGMA cipher_integrity_check}] eq "" && [[O db] eval {PRAGMA integrity_check}] eq "ok"}
+    O commit [list [::tacky::core::storage::op_app_put s k2 v2]]
+    set o2 [file join $dir store-1.2.4-pw.db]
+    O export_to $o2 -passphrase "moved on"
+    O destroy
+    tacky_store create O -path $old -rawkey $dek
+    check "... takes a write that reads back" {[O app_get s k2] eq "v2" && [O app_get s k] eq "v"}
+    O destroy
+    tacky_store create O -path $o2 -passphrase "moved on"
+    check "... and exports (sqlcipher_export) to a copy under a passphrase that opens with every row" \
+        {[O module_get $oa m k] eq $blob && [O app_get s k2] eq "v2" && [O app_get row 0] eq [string repeat "row 0 " 20]}
+    O destroy
 } else {
     puts "-- sqlite3 has no codec: keyed stores are refused, not written in the clear"
     set enc [file join $dir enc.db]
