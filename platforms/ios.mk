@@ -199,7 +199,7 @@ define slice
 # LibreSSL. CHECK ON THE MAC: LibreSSL's cmake probes for getentropy and
 # arc4random; the iOS SDK has both, so nothing should need forcing.
 $(call prefix_of,$(1))/lib/libssl.a $(call prefix_of,$(1))/lib/libcrypto.a &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch) | check-xcode
-	rm -rf $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER)
+	rm -rf $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER) $(I_OUT)/$(1)/libressl-build
 	mkdir -p $(I_OUT)/$(1)
 	tar xzf $(LIBRESSL_TAR) -C $(I_OUT)/$(1)
 	for p in $$(sort $$(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch)); do patch -p1 -s -d $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER) < $$$$p || exit 1; done

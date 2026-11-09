@@ -225,7 +225,7 @@ $(LIBRESSL_TAR):
 libressl-win: $(W_SSL)
 
 $(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch) | check-mingw
-	rm -rf $(LIBRESSL_SRC)
+	rm -rf $(LIBRESSL_SRC) $(W_OUT)/libressl-build
 	mkdir -p $(W_OUT)
 	tar xzf $(LIBRESSL_TAR) -C $(W_OUT)
 	for p in $(sort $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done

@@ -178,7 +178,7 @@ $(LIBRESSL_TAR):
 	mv $@.part $@
 
 $(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch) | check-ndk
-	rm -rf $(LIBRESSL_SRC)
+	rm -rf $(LIBRESSL_SRC) $(A_OUT)/libressl-build
 	mkdir -p $(A_OUT)
 	tar xzf $(LIBRESSL_TAR) -C $(A_OUT)
 	for p in $(sort $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done

@@ -1193,8 +1193,10 @@ $(LIBRESSL_TAR):
 # same copy tacky-media's own Makefile applies: one patch set, since both
 # builds compile the same LibreSSL source.
 LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_MEDIA_DIR)/patches/libressl-*.patch))
+# The CMake tree goes with the source: one configured for another release
+# refuses the new one ("does not match the source ... used to generate cache").
 $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
-	rm -rf $(LIBRESSL_SRC)
+	rm -rf $(LIBRESSL_SRC) $(LIBRESSL_BUILD)/build
 	tar xzf $(LIBRESSL_TAR) -C $(LIBRESSL_BUILD)
 	for p in $(LIBRESSL_PATCHES); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
 	$(CMAKE) -S $(LIBRESSL_SRC) -B $(LIBRESSL_BUILD)/build -G Ninja \

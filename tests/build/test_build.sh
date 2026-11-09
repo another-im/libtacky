@@ -185,6 +185,15 @@ test_every_libressl_pin_names_deps_mk_s_release_checksum_and_host() {
     done
 }
 
+# A LibreSSL bump in a warm tree: the CMake tree configured for the old
+# release refused the new source, so the rule removes it with the source.
+test_a_libressl_rebuild_removes_the_cmake_tree_of_the_release_before() {
+    b=$tmp/ssl
+    out=$($MAKE -n LIBRESSL_BUILD="$b" "$b/prefix/lib/libssl.a" 2>&1)
+    printf '%s\n' "$out" | grep -q -e "^rm -rf .*$b/build\( \|\$\)" || {
+        echo "the rebuild keeps $b/build: $(printf '%s\n' "$out" | grep -e '^rm -rf' | head -2)"; return 1; }
+}
+
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {
     s=$tmp/sqlc
     out=$($MAKE -n TCLSH9=/nonexistent/tclsh9.0 SQLCIPHER_BUILD="$s" "$s/sqlcipher-$SQLCIPHER_VER/sqlite3.c" 2>&1)
