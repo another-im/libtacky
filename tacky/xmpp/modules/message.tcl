@@ -81,6 +81,13 @@ snit::type tacky_message {
     # message, so a second wire built before a record names nothing wrong.
     variable BuiltProfiles {}
     typevariable MaxBuiltProfiles 64
+    # oid -> the readable record of the OMEMO wire stanza BuildMessageStanza
+    # made for it (SealedRecord), the newest MaxBuiltProfiles kept: the wire
+    # with its ciphertext opened, what the record of the message stores
+    # rather than a second build in the clear (interop#9 C41: an own file's
+    # record showed the SIMS share of a cleartext build, not the XEP-0448
+    # one the envelope carried).
+    variable BuiltRecords {}
     # Retractions held for OMEMO 2 keys (SendRetraction): a list of
     # {chatJid targetId deadline-ms}, and the timer that gives up on them.
     variable HeldRetractions {}
@@ -4552,6 +4559,34 @@ snit::type tacky_message {
         lmap p {v2 legacy} { if {$p ni $ps} continue; set p }
     }
 
+    # The readable record of an OMEMO wire stanza: the stanza with its
+    # ciphertext opened, as a reader of it has it -- the body and, when an
+    # OMEMO 2 element went out, the nodes its envelope sealed ($sealed) in
+    # place of the <encrypted/> elements, and XEP-0384's fallback <body/>
+    # left out; everything that went beside the ciphertext as it went (the
+    # XEP-0380 marker, the hints, a 0.3 reader's pointers and share
+    # metadata). The decrypted-equivalent of the wire, as an incoming
+    # message's record is (omemo.tcl SynthesisePlain).
+    proc SealedRecord {stanza body sealed} {
+        set kids {}
+        set opened 0
+        foreach c [dict get $stanza children] {
+            switch -- [dict get $c tag] {
+                encrypted {
+                    if {!$opened} {
+                        lappend kids [j body -ns $::xmpp::client::omemo::NS_CLIENT -body $body] \
+                            {*}$sealed
+                        set opened 1
+                    }
+                }
+                body {}
+                default { lappend kids $c }
+            }
+        }
+        dict set stanza children $kids
+        return $stanza
+    }
+
     # Build a <message> for an outbound message, in one of two forms:
     #   wire      what goes on the network. OMEMO is the <encrypted/>
     #             payload, XEP-0384's fallback <body/> (FALLBACK_BODY, never
@@ -4561,7 +4596,10 @@ snit::type tacky_message {
     #             TACKY_OMEMO_TERMINAL (don't retry).
     #   readable  the cleartext record stored in raw_xml (debug). OMEMO keeps
     #             the real body + EME marker and the fallback; never encrypts,
-    #             never throws.
+    #             never throws. Once a wire stanza of the message was built
+    #             (BuiltRecords), the record is that stanza opened
+    #             (SealedRecord): what was sealed, the share as XEP-0448
+    #             inside an OMEMO 2 envelope included (since 1.2.5).
     # Plaintext is identical in both modes.
     #
     #   chatJid  destination chat (peer to OMEMO-encrypt for; wire only)
@@ -4715,6 +4753,16 @@ snit::type tacky_message {
             }
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
+            # What the envelope holds beside the body, for the record: the
+            # nodes handed to encrypt_message when an OMEMO 2 element went
+            # out (0.3 seals the body alone).
+            set sealed [expr {$pointersInside
+                ? [list {*}$inside {*}$extra {*}$pointers {*}$signals] : {}}]
+        } elseif {$omemo && [dict exists $BuiltRecords $oid]} {
+            # The readable record of a message whose wire stanza was built:
+            # that stanza with its ciphertext opened (SealedRecord), so
+            # View XML shows what was sealed, not a build of its own.
+            return [dict get $BuiltRecords $oid]
         }
         # The legacy profile has no envelope, so a share's metadata would
         # never reach the peer: a voice note arrived as a bare file
@@ -4755,7 +4803,7 @@ snit::type tacky_message {
         # size and the type in the upload slot request anyway.
         set legacyOutside [expr {$encWire && [dict size $share] > 0 && $pointersOutside
                                  && [$self LegacyFileMetadata]}]
-        return [j message -to $toJid -type $msgType -id $oid {
+        set stanza [j message -to $toJid -type $msgType -id $oid {
             # XEP-0359: the id a room or an archive keeps for us is its own
             # stanza-id; the origin-id is ours, the same on every copy (the
             # echo, the carbon, the archive's), and what dedup and a peer's
@@ -4872,6 +4920,14 @@ snit::type tacky_message {
                 foreach n $signals { j #as-is $n }
             }
         }]
+        if {$encWire} {
+            dict unset BuiltRecords $oid
+            dict set BuiltRecords $oid [SealedRecord $stanza $body $sealed]
+            while {[dict size $BuiltRecords] > $MaxBuiltProfiles} {
+                dict unset BuiltRecords [lindex [dict keys $BuiltRecords] 0]
+            }
+        }
+        return $stanza
     }
 
     # The SIMS <reference> and, when there is a thumbnail, the XEP-0231 <data/>

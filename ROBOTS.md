@@ -598,6 +598,20 @@ payload encryption, so use it while we can, otherwise stay as is."
 Otherwise, and in rooms and room PMs, they stay in the clear as before.
 No rig server names the feature: the sealed path is unit-tested only.
 
+**The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9
+C41).** The stored readable record (`raw_xml`, the XML view) of a message
+we sent under OMEMO is the wire stanza with its ciphertext opened
+(message.tcl SealedRecord, kept per message in BuiltRecords when the wire
+stanza is built): the body and, when an OMEMO 2 element went out, the
+nodes its envelope sealed in place of the `<encrypted/>` elements; the
+XEP-0384 fallback body left out; the marker, the hints and whatever a 0.3
+reader gets beside its ciphertext as they went. It was a second build in
+the clear, which showed a file as SIMS with an aesgcm:// url-data where
+the envelope carried the XEP-0448 share. A record written before any wire
+stanza (an upload's, a parked send's) is still that build until the wire
+is built (RetrySend rewrites it). Tested stored-record-vs-wire in
+test_omemo_client.tcl.
+
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
 replaced LibreSSL for the `tacky::crypto` package (`ext/crypto`),
