@@ -5003,7 +5003,7 @@ snit::type tacky_message {
         # The thumbnail inline as well, when it is small: at most 16 KiB
         # (21848 base64 characters), the cap MergeThumbnail reads with. An
         # album announcement's (anotherim-desktop reads data: URIs only) and,
-        # since 1.2.6, an upload's share in the clear and inside the OMEMO 2
+        # since 1.2.5, an upload's share in the clear and inside the OMEMO 2
         # envelope: Dino and Kaidan draw a data: thumbnail and no cid: one.
         set dataUri ""
         if {$dataThumb} {

@@ -3173,11 +3173,11 @@ test sfs-encrypted-share-nodes-need-a-key {a plain https url has no key to carry
             path "" type image name pic.png size 1 mime image/png thumb "" thumb_width 0 thumb_height 0 kind "" duration 0]
     } -result {}
 
-# ---- the share's thumbnail inline as well (XEP-0264 data: URI, since 1.2.6) ----
+# ---- the share's thumbnail inline as well (XEP-0264 data: URI, since 1.2.5) ----
 #
 # Dino reads a `data:` thumbnail and nothing else ("Unsupported thumbnail:
 # unimplemented uri type" for our `cid:`, interop 184517), so a share of ours
-# drew there as a bare download button. Since 1.2.6 the XEP-0447 share of an
+# drew there as a bare download button. Since 1.2.5 the XEP-0447 share of an
 # upload carries its thumbnail twice: by `cid:` (the XEP-0231 bytes beside
 # it, which our readers take first) and, when it is at most 16 KiB, as a
 # `data:` URI -- in the clear in a plain chat, inside the OMEMO 2 envelope in
