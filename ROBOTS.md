@@ -598,6 +598,27 @@ payload encryption, so use it while we can, otherwise stay as is."
 Otherwise, and in rooms and room PMs, they stay in the clear as before.
 No rig server names the feature: the sealed path is unit-tested only.
 
+**XEP-0448 aes-256-cbc-pkcs7 (2026-11-09, since 1.2.5, interop#9 C40).**
+Kaidan (QXmpp) encrypts its files with AES-256-CBC and PKCS #7, which a
+`aesgcm://` url cannot carry. esfs_url turns such a source into an
+`aescbc://` url of our own (file.tcl `aescbc_url`/`aescbc_parse`: the
+https source, hex(iv) || hex(key), 96 digits), Kaidan 0.16's 32-byte iv
+cut to its first 16 bytes (XEP-0448 §4 says 128 bits; the first 16 are
+what its files decrypt under). The download fetches the https form, opens
+it in memory (`tacky::crypto::aes_cbc_decrypt`) and keeps it only when a
+hash its share advertised matches the plaintext (`AnyHashVerdict`: the url
+names the key, so only a holder of the share could have recorded hashes
+for it): CBC has no tag, and a file with no hash we compute is refused.
+At rest it is kept as a Matrix file is (`KeepMtproto`; `is_aescbc_url` in
+Settle and Seal). `is_media_key_url` (aesgcm or aescbc) is what every
+"this url holds a key" check asks: forward into the clear (uploaded again),
+`keep`, RowCarriesAesgcm, ForwardPlainBody, the album's late sources; the
+log redaction and EsfsSource (a forward into OMEMO sends the cbc source
+back out as it came) know the scheme too. A XEP-0448 source we cannot open
+still makes the share an attachment: no url, `unreadable` `cipher` or
+`source`, never the OOB or body url beside it, which is the ciphertext's
+(Attachment.unreadable).
+
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
 replaced LibreSSL for the `tacky::crypto` package (`ext/crypto`),

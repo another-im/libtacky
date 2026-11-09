@@ -5086,14 +5086,20 @@ snit::type tacky_message {
     # XEP-0448: the <encrypted/> source for a share whose url is aesgcm://
     # -- the key and iv in its fragment become base64 children, the https
     # form of the url the inner source. "" for any other url.
+    # An aescbc:// url (a Kaidan share forwarded, file.tcl) goes back out as
+    # the aes-256-cbc-pkcs7 source it came as (since 1.2.5).
     method EsfsSource {aesgcmUrl} {
+        set cipher urn:xmpp:ciphers:aes-256-gcm-nopadding:0
         set parsed [aesgcm_parse $aesgcmUrl]
+        if {$parsed eq ""} {
+            set parsed [aescbc_parse $aesgcmUrl]
+            set cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0
+        }
         if {$parsed eq ""} { return "" }
         lassign $parsed httpsUrl iv key
         set keyB64 [binary encode base64 $key]
         set ivB64  [binary encode base64 $iv]
-        return [j encrypted -ns urn:xmpp:esfs:0 \
-                -cipher urn:xmpp:ciphers:aes-256-gcm-nopadding:0 {
+        return [j encrypted -ns urn:xmpp:esfs:0 -cipher $cipher {
             j key -body $keyB64
             j iv -body $ivB64
             j sources -ns urn:xmpp:sfs:0 {
@@ -6097,7 +6103,7 @@ snit::type tacky_message {
             foreach att [dict get $row attachments] {
                 set url [dict getdef $att url ""]
                 set sfsId [dict getdef $att sfs_id ""]
-                if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_aesgcm_url $url]} continue
+                if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_media_key_url $url]} continue
                 set id [sfs_new_id]
                 lappend srcs [dict create id $id sfs_id $sfsId url $url ref $ref]
                 # A reaction or a reply to it (a client that shows it as a
@@ -7285,7 +7291,8 @@ snit::type tacky_message {
     # its body, an attachment, or a forward's header and share.
     proc RowCarriesAesgcm {row} {
         foreach k {body attachments forward} {
-            if {[string match -nocase *aesgcm://* [dict getdef $row $k ""]]} { return 1 }
+            set v [dict getdef $row $k ""]
+            if {[string match -nocase *aesgcm://* $v] || [string match -nocase *aescbc://* $v]} { return 1 }
         }
         return 0
     }
@@ -8493,7 +8500,7 @@ snit::type tacky_message {
         }
 
         if {[dict size $share] > 0 && $encMode ne "omemo" \
-                && [is_aesgcm_url [dict get $share url]]} {
+                && [is_media_key_url [dict get $share url]]} {
             # The bytes go up again in the clear, from our own file where
             # the share is ours, else from the download -- which is
             # ciphertext at rest (MEDIA.md §0.2), so a plaintext scratch
@@ -8709,7 +8716,7 @@ snit::type tacky_message {
         }
         set nodes [$self ForwardNodes $header $origBody $share $fbEnd]
         if {$encMode eq "omemo" && [dict size $share] > 0 \
-                && ![is_aesgcm_url [dict get $share url]]} {
+                && ![is_media_key_url [dict get $share url]]} {
             set described [list [$self SfsNode $share]]
             lassign [$self ThumbParts $share] cid tMime tData
             if {$cid ne ""} {
@@ -12477,6 +12484,7 @@ snit::type tacky_message {
             if {[dict getdef $att url ""] eq "" && $sfsId ne "" && [dict exists $sources $sfsId]} {
                 set url [dict get $sources $sfsId]
                 dict set att url $url
+                dict unset att unreadable
                 # The hashes its share advertised now stand for the url.
                 set author [HashAuthorKey $chatJid [dict get $row from_jid] \
                     [dict get $row occupant_id]]
@@ -12510,7 +12518,7 @@ snit::type tacky_message {
         foreach att [dict get $row attachments] {
             set sfsId [dict getdef $att sfs_id ""]
             set url [dict getdef $att url ""]
-            if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_aesgcm_url $url]} continue
+            if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_media_key_url $url]} continue
             lappend nodes [j sources -ns urn:xmpp:sfs:0 -id $sfsId {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
             }]
@@ -13722,10 +13730,23 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                 break
             }
         }
+        # A XEP-0448 source we cannot open (a cipher this build does not
+        # read, a key or iv of the wrong size, no https source) still makes
+        # the share an attachment (since 1.2.5): its name, size and hashes,
+        # no url, `unreadable` saying why. The share's OOB or body url is the
+        # ciphertext's, which offered as a plain file would download as
+        # noise named after the url (interop #9 C40), so it is never taken
+        # in its place.
+        set unreadable ""
         if {$url eq ""} {
-            foreach enc [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0] {
+            set encs [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0]
+            foreach enc $encs {
                 set url [esfs_url $enc]
                 if {$url ne ""} break
+            }
+            if {$url eq "" && [llength $encs]} {
+                set unreadable [expr {[lsearch -exact [lmap e $encs { esfs_cipher_known $e }] 1] >= 0
+                    ? "source" : "cipher"}]
             }
         }
         if {$url eq "" && $oldP2pSid eq "" && [llength [xsearch $fs sources]] == 0
@@ -13738,10 +13759,14 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         # leaves the SIMS, OOB or body url beside it in charge.
         set pending [expr {$url eq "" && $p2pSid eq "" && [xsearch $fs -get @id] ne ""
                            && [llength [xsearch $fs sources]] == 0}]
-        if {$url eq "" && $p2pSid eq "" && !$pending} continue
+        if {$url eq "" && $p2pSid eq "" && !$pending && $unreadable eq ""} continue
         if {$pending} {
             set att [attachment_dict [xsearch $fs file name -get body]]
             dict set att url ""
+        } elseif {$url eq "" && $p2pSid eq ""} {
+            set att [attachment_dict [xsearch $fs file name -get body]]
+            dict set att url ""
+            dict set att unreadable $unreadable
         } elseif {$url eq ""} {
             set att [attachment_dict [xsearch $fs file name -get body]]
             dict set att url ""
@@ -14052,7 +14077,7 @@ proc attachment_caption {body attachments} {
     # into the clear carried the original's aesgcm:// body inside its
     # <forwarded/> while the share went up again under a fresh url, and
     # such a row is not to show its key as text.
-    if {[llength $attachments] > 0 && [is_aesgcm_url $trimmed]
+    if {[llength $attachments] > 0 && [is_media_key_url $trimmed]
             && ![regexp {\s} $trimmed]} {
         return ""
     }
@@ -14260,11 +14285,11 @@ proc ForwardShare {row} {
 # with no aesgcm:// url in it and no share url is returned as it is.
 proc ForwardPlainBody {body shareUrl} {
     set out $body
-    if {$shareUrl ne "" && [is_aesgcm_url $shareUrl]} {
+    if {$shareUrl ne "" && [is_media_key_url $shareUrl]} {
         set out [string map [list $shareUrl ""] $out]
     }
-    if {[regexp -nocase {aesgcm://} $out]} {
-        regsub -all -nocase {aesgcm://[^\s<>"']+} $out "" out
+    if {[regexp -nocase {aes(?:gcm|cbc)://} $out]} {
+        regsub -all -nocase {aes(?:gcm|cbc)://[^\s<>"']+} $out "" out
     }
     if {$out eq $body} { return $body }
     return [string trim $out]
