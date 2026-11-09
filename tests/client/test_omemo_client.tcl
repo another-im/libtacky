@@ -2275,3 +2275,58 @@ test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo 
         ::test::omemoclient::settleClient
         lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
     } -result {{1 omemo}}
+
+# ---- peer signals inside a :2 envelope, as a sender that seals them sends them
+# (interop#9 S15: what our reader does with them, whatever we send) ----------
+
+# A live OMEMO 2 <message/> from romeo whose envelope holds $inner and no body.
+proc ::test::omemoclient::romeoSendsBodiless {inner} {
+    variable JFULL; variable JBARE; variable ROMEO
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { foreach n $inner { j #as-is $n } }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $JBARE
+        j from -jid $ROMEO
+    }]]
+    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    set enc [::xmpp::client::omemo::encToNode [dict get $r enc]]
+    return [j message -from $ROMEO/garden -to $JFULL -type chat \
+                -id m[incr ::test::omemoclient::seq] {
+        j #as-is $enc
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemoclient::seq -by $JBARE
+        j store -ns urn:xmpp:hints
+    }]
+}
+
+test omemo-client-reads-sealed-receipt-and-marker {a delivery receipt and a displayed marker romeo seals in an OMEMO 2 envelope with no body mark our message delivered, then read, and make no row (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::sendRomeo "wherefore"
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set row [lindex [::test::omemoclient::romeoRows] end]
+        set oid [dict get $row origin_id]
+        set out {}
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j received -ns urn:xmpp:receipts -id $oid] [j received -ns urn:xmpp:chat-markers:0 -id $oid]]]
+        ::test::omemoclient::settleClient
+        lappend out [dict get [lindex [::test::omemoclient::romeoRows] end] remote_status]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j displayed -ns urn:xmpp:chat-markers:0 -id $oid]]]
+        ::test::omemoclient::settleClient
+        lappend out [dict get [lindex [::test::omemoclient::romeoRows] end] remote_status] \
+            [llength [::test::omemoclient::romeoRows]]
+    } -result {delivered read 1}
+
+test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list \
+            [j reactions -ns urn:xmpp:reactions:0 -id [xsearch $first -get @id] { j reaction -body 👍 }]]]
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [llength $rows] [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
+    } -result {1 👍}
