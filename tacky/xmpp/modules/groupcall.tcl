@@ -156,7 +156,10 @@
 # (omemo DefaultPlaintext), and a chat whose OMEMO is off get them in the
 # clear as before. An enveloped invite or answer is read as a clear one is
 # (omemo SynthesisePlain puts the envelope's <content/> on the message
-# message.tcl reads).
+# message.tcl reads). Since 1.2.4 a sealed <invite/> carries XEP-0384's
+# fallback body beside the ciphertext, as every OMEMO message does, so a
+# push service that tells a message from a sealed signal by its body wakes
+# the peer's phone for the call; the answers stay bodiless, signals.
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
@@ -2027,8 +2030,18 @@ snit::type tacky_groupcall {
             # XEP-0420 section 9: only the server's elements beside the
             # envelope; XEP-0380's marker names OMEMO 2, and the <store/>
             # hint keeps a bodiless message in the archive and offline.
+            # An invite is what rings: it carries XEP-0384's fallback body
+            # beside the ciphertext as any OMEMO message does, so a push
+            # service that tells a message from a sealed signal by a
+            # body (anotherim-server's mod_apush since sealed signals,
+            # Prosody's cloud_notify) wakes the peer's phone for it; our
+            # reader never shows it (omemo.tcl SynthesisePlain takes the
+            # envelope). The answers -- accept, reject, left, retract --
+            # are signals and stay bodiless.
+            set ring [expr {[dict get $node tag] eq "invite"}]
             $client write [j message -to $chat -type $msgType -id $id {
                 j #as-is $enc
+                if {$ring} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
                 j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
                 j store -ns urn:xmpp:hints
             }]
