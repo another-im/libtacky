@@ -12,6 +12,11 @@
 # be told, since the start's own read of the trust list decides it.
 #
 # A and B are trustpa and trustpb, accounts no other suite signs in to.
+#
+# The second case (interop C42): A1 verifies B's device, then moves it to
+# blind trust (the app's "Accepted"), then verifies it again; A2, started
+# after each step, must show each: verified, trusted but not verified,
+# verified. Its accounts are trustda and trustdb.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -184,4 +189,80 @@ namespace eval ::test::omemo_trust_start_int {
             }
             list $beforeA2 $onA1 $asked [row $A $B $devB] [row $A $B $devB2]
         } -result {{undecided 0} {trusted 1} B2 {trusted 1} {undecided 0}}
+
+    # Once $jid's device $dev at $acc is $want ({trust verified}).
+    proc untilIs {acc jid dev want} {
+        set deadline [expr {[clock milliseconds] + 30000}]
+        while {[clock milliseconds] < $deadline} {
+            set v [row $acc $jid $dev]
+            if {$v eq $want} { return $v }
+            pause 200
+        }
+        return [row $acc $jid $dev]
+    }
+
+    # $A's device in $D1 decides about $B's device ($args to omemo trust), then goes; A2
+    # comes up and reads it: what A2's row shows once it is $want, or
+    # after 30 s.
+    proc step {A B D1 D2 dev want args} {
+        device $D1
+        up $A trustda trustdapass
+        tacky omemo trust -acc $A -jid $B -device $dev {*}$args
+        set here [row $A $B $dev]
+        pause 3000
+        cleanup
+        device $D2
+        up $A trustda trustdapass
+        set there [untilIs $A $B $dev $want]
+        cleanup
+        list $here $there
+    }
+
+    test omemo-trust-start-int-verification-taken-back-and-again \
+        {a device verified on A1, then trusted blind there, then verified again: A2 shows each step, verified, trusted but not verified, verified (Verified, Accepted, Verified used to leave A2 verified throughout and send nothing at the third step)} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tback-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tback-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable D1
+            variable D2
+            set A trustda@example.local
+            set B trustdb@example.local
+            # A1 and B: B's device known to A1.
+            device $D1
+            set devA1 [up $A trustda trustdapass]
+            set devB [up $B trustdb trustdbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+            # A2: knows B's device and A1, verifies A1.
+            device $D2
+            set devA2 [up $A trustda trustdapass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $A $devA1
+            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            pause 2000
+            cleanup
+            # A1 verifies A2, so A2's lists are read there too.
+            device $D1
+            up $A trustda trustdapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            pause 2000
+            cleanup
+            set out {}
+            lappend out [step $A $B $D1 $D2 $devB {trusted 1} -state trusted]
+            lappend out [step $A $B $D1 $D2 $devB {trusted 0} -state trusted -blind 1]
+            lappend out [step $A $B $D1 $D2 $devB {trusted 1} -state trusted]
+            set out
+        } -result {{{trusted 1} {trusted 1}} {{trusted 0} {trusted 0}} {{trusted 1} {trusted 1}}}
 }

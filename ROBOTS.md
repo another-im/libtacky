@@ -517,6 +517,23 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
+The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
+trust was never recorded, so Verified → Accepted → Verified published
+nothing: the earlier `trusted` stayed kept and done, the second Verified
+deduped against it, and the other devices kept a verification the user had
+withdrawn. Now a blind trust of a device that was verified (or whose kept
+decision is a `trusted` for its key) records `undecided` with `blind 1`
+(`<device … state='undecided' blind='1'/>`); a reader holding the key
+trusted makes it trusted blind (no longer verified, TakeBackBlind), one not
+trusting it makes it undecided, never trusted, and a reader before 1.2.5
+takes it as a plain `undecided`: every reading a downgrade. RecordDecision
+also publishes a decision equal to the kept one when the row's level
+(verified, blind, untrusted, undecided: TrustLevel) moved, so a row changed
+without a decision cannot hide the next one. A blind trust of a device never
+verified still syncs nothing, and no XEP-0450 trust message goes for the
+take-back (AtmDecided is not called for blind).
+
 **Mark as unread (2026-11-09, since 1.2.4).** The user: "add to libtacky
 1.2.4 the feature 'mark as unread'". `chatlist mark_unread {acc, jid, on}`
 sets ChatEntry.marked_unread, a flag beside `unread`, which stays the real

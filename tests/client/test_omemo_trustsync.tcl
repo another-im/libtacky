@@ -83,12 +83,16 @@ proc ot_opened {o} {
 }
 
 # The <decisions/> another device $o publishes, stamped $ts, each of
-# $entries {jid id fp state ts}.
+# $entries {jid id fp state ts ?blind?}.
 proc ot_from_other {o ts entries {by ""}} {
     set xml [::tacky::core::xml::write [j decisions -ns $::NS_OT {
         foreach e $entries {
-            lassign $e jid id fp state ets
-            j device -jid $jid -id $id -fp $fp -state $state -ts $ets
+            lassign $e jid id fp state ets blind
+            if {$blind ne ""} {
+                j device -jid $jid -id $id -fp $fp -state $state -ts $ets -blind $blind
+            } else {
+                j device -jid $jid -id $id -fp $fp -state $state -ts $ets
+            }
         }
     }]]
     ::drafts_h::pteFromOther $::_client $o $::NS_OT current $ts $xml $by
@@ -556,3 +560,124 @@ test omemo-trustsync-compaction-bench {a synthetic 200-device history of one con
         puts "bench: omemo-trust compaction, 200-device history: $before entries before, $after after ($us us)"
         list $before $after
     } -result {200 124}
+
+# -- a verification taken back while the key stays accepted (interop C42) ----
+
+# Romeo's devices in the stored list as device $o opens it: {id state
+# blind} each, blind "" when the entry has none.
+proc ot_opened_blind {o} {
+    set node [::tacky::core::xml::parse [::drafts_h::open $::NS_OT [ot_stored] $o]]
+    set out {}
+    foreach c [dict get $node children] {
+        if {[xsearch $c -get @jid] ne $::ROMEO} continue
+        lappend out [list [xsearch $c -get @id] [xsearch $c -get @state] [xsearch $c -get @blind]]
+    }
+    return $out
+}
+
+test omemo-trustsync-verified-accepted-verified-publishes-each-step {a key verified, then trusted blind ("Accepted"), then verified again goes up at each step: the blind step as undecided with blind='1' (the verification taken back, the key still accepted), the last as trusted again; a blind trust of a key never verified still goes nowhere (interop C42)} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        set out {}
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ::drafts_h::settle $acc
+        lappend out [ot_opened_blind $other]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        lappend out [ot_opened_blind $other] [lrange [ot_row 4242] 0 1]
+        # The same again: nothing changed, nothing goes up.
+        set before [ot_stored]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        lappend out [expr {[ot_stored] eq $before}]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ::drafts_h::settle $acc
+        lappend out [ot_opened_blind $other] [lrange [ot_row 4242] 0 1]
+        # A device trusted blind at once, never verified: nothing to take back.
+        set before [ot_stored]
+        $::_client omemo trust -jid $ROMEO -device 5151 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        lappend out [expr {[ot_stored] eq $before}]
+    } -result {{{4242 trusted {}}} {{4242 undecided 1}} {trusted 0} 1 {{4242 trusted {}}} {trusted 1} 1}
+
+test omemo-trustsync-decision-dedup-follows-the-row {a decision the same as the one kept still goes up when the device's row moved since without one (a row trusted blind under a kept `trusted`, as 1.2.4 left a verification taken back): trusting it blind again takes the verification back on the node, verifying it again puts a fresh `trusted` up} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ::drafts_h::settle $acc
+        set ts1 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        # What 1.2.4 left: the row trusted blind, the decision still trusted.
+        set row [$::_client omemo Row $ROMEO 4242]
+        $::_client omemo PutRow $ROMEO 4242 [dict replace $row blind 1]
+        $::_client omemo NoteVerified $ROMEO 4242 blind
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        set a [ot_opened_blind $other]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ::drafts_h::settle $acc
+        set ts3 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        # The same row moved again behind the decision's back: untrusted.
+        $::_client omemo PutRow $ROMEO 4242 [dict replace [$::_client omemo Row $ROMEO 4242] trust untrusted]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ::drafts_h::settle $acc
+        set ts4 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        list $a [ot_opened_blind $other] [expr {$ts3 > $ts1}] [expr {$ts4 > $ts3}]
+    } -result {{{4242 undecided 1}} {{4242 trusted {}}} 1 1}
+
+test omemo-trustsync-verification-taken-back-elsewhere-keeps-the-key-accepted {another own device's undecided with blind='1' for the key held here: a device verified here stays trusted but no longer verified (blind trust for the contact back on), one undecided here stays undecided and one refused here becomes undecided, as a plain take-back would, never trusted; a later trusted verifies it again} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        set h3 [ot_romeo 6161]
+        set h4 [ot_romeo 7171]
+        ot_fetch 4242; ot_fetch 5151; ot_fetch 6161; ot_fetch 7171
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts] \
+            [list $ROMEO 6161 [$h3 fingerprint] untrusted $ts]]]
+        set verified [lrange [ot_row 4242] 0 1]
+        set usable [$::_client omemo Usable $ROMEO 7171 [$::_client omemo AnyVerified $ROMEO]]
+        set ::ot_events {}
+        set ts2 [expr {$ts + 1000000}]
+        ot_event [ot_from_other $other $ts2 [list \
+            [list $ROMEO 4242 [$h1 fingerprint] undecided $ts2 1] \
+            [list $ROMEO 5151 [$h2 fingerprint] undecided $ts2 1] \
+            [list $ROMEO 6161 [$h3 fingerprint] undecided $ts2 1]]]
+        set rows [list [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [lrange [ot_row 6161] 0 1]]
+        set usable2 [$::_client omemo Usable $ROMEO 7171 [$::_client omemo AnyVerified $ROMEO]]
+        set events $::ot_events
+        set ts3 [expr {$ts2 + 1000000}]
+        ot_event [ot_from_other $other $ts3 [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts3]]]
+        list $verified $usable $rows $usable2 $events [lrange [ot_row 4242] 0 1]
+    } -result [list {trusted 1} 0 {{trusted 0} {undecided 0} {undecided 0}} 1 \
+        [list [list $ROMEO 6161 undecided]] {trusted 1}]
+
+test omemo-trustsync-blind-attribute-only-on-undecided {blind='1' on any state but undecided is left out (the entry read as its state alone), and an undecided blind entry goes up again from here with its attribute} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        set h3 [ot_romeo 7171]
+        ot_fetch 4242; ot_fetch 5151; ot_fetch 7171
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts 1] \
+            [list $ROMEO 5151 [$h2 fingerprint] undecided $ts 1]]]
+        # A decision taken here makes the list go up with both.
+        $::_client omemo trust -jid $ROMEO -device 7171 -state untrusted
+        ::drafts_h::settle $acc
+        list [lrange [ot_row 4242] 0 1] [lsort [ot_opened_blind $other]]
+    } -result {{trusted 1} {{4242 trusted {}} {5151 undecided 1} {7171 untrusted {}}}}

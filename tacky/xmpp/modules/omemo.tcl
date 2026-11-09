@@ -7368,10 +7368,18 @@ snit::type tacky_omemo {
         }
         set new [dict replace $row trust $newState]
         if {$blind} { dict set new blind 1 } else { dict unset new blind }
+        set moved [expr {[TrustLevel $new] ne [TrustLevel $row]}]
+        set wasVerified [expr {[TrustLevel $row] eq "verified"}]
         $self PutRow $peerJid $peerDev $new
         $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $newState}]
-        # The user's word syncs to our other devices; a blind trust does not.
-        if {!$blind} { $self RecordDecision $peerJid $peerDev $newState }
+        # The user's word syncs to our other devices; a blind trust does not,
+        # unless it takes back a verification (here, or the one the list
+        # holds): that goes as `undecided` marked blind (TakeBackBlind).
+        if {!$blind} {
+            $self RecordDecision $peerJid $peerDev $newState $moved
+        } elseif {$wasVerified || [$self DecidedTrusted $peerJid $peerDev]} {
+            $self RecordDecision $peerJid $peerDev undecided $moved 1
+        }
         # XEP-0450: and goes out as trust messages when auto trust is on.
         if {!$blind} { $self AtmDecided $peerJid $peerDev $newState }
         if {$current eq $newState} {
@@ -7636,10 +7644,12 @@ snit::type tacky_omemo {
     # -- Synced with our other devices: trust decisions ----------------------
     #
     # What the user decided about a device (trusted after checking it, never
-    # blind; untrusted; back to undecided; or a new key accepted) goes to our
+    # blind; untrusted; back to undecided, or to trusted blind from verified,
+    # undecided marked blind; or a new key accepted) goes to our
     # other devices through our private node urn:tacky:omemo-trust:0
     # (pte_seal.tcl), bound to the key it was about:
-    # {jid device} -> {fp F state S ts T done D}, rows of omemo_decision. Per
+    # {jid device} -> {fp F state S ts T done D ?blind 1?}, rows of
+    # omemo_decision. Per
     # device the newest stamp wins. One from elsewhere is applied only to the
     # same key, and only once this device has itself pinned it (trusted,
     # untrusted, undecided) or seen it claimed (accepted), so a synced entry
@@ -7688,16 +7698,38 @@ snit::type tacky_omemo {
         }
     }
 
+    # What a row shows the user: verified (trusted, not blind), blind
+    # (trusted blind: "Accepted"), or its trust state.
+    proc TrustLevel {row} {
+        set t [dict get $row trust]
+        if {$t ne "trusted"} { return $t }
+        expr {[dict getdef $row blind 0] ? "blind" : "verified"}
+    }
+
+    # Whether the decision kept about $jid's device $dev is a verification
+    # of the key it holds now.
+    method DecidedTrusted {jid dev} {
+        set fp [dict getdef [$self Row $jid $dev] key ""]
+        if {$fp eq ""} { return 0 }
+        $self LoadDecisions
+        set kept [dict getdef $Decisions [list $jid $dev] {}]
+        expr {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq "trusted"}
+    }
+
     # The user decided $state about $jid's device $dev here: kept, in force,
-    # and published.
-    method RecordDecision {jid dev state} {
+    # and published. The same decision as the one kept goes up again when
+    # the device's row moved ($moved): something changed it since without a
+    # decision, and the other devices may hold what the row no longer says.
+    # $blind 1 with undecided: a verification taken back while the key
+    # stays trusted blind (TakeBackBlind).
+    method RecordDecision {jid dev state {moved 0} {blind 0}} {
         if {$Keys eq "" || ($jid eq $accountJid && $dev == $Device)} return
         set fp [dict getdef [$self Row $jid $dev] key ""]
         if {$fp eq ""} return
         $self LoadDecisions
         set kept [dict getdef $Decisions [list $jid $dev] {}]
-        if {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq $state
-                && [dict get $kept done]} return
+        if {!$moved && $kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq $state
+                && [dict getdef $kept blind 0] == $blind && [dict get $kept done]} return
         # Past the clock, the last decision about the device and the last list
         # (TrustSyncTs), so the sync tells a decision not yet up by its stamp.
         set ts [clock microseconds]
@@ -7706,12 +7738,14 @@ snit::type tacky_omemo {
         foreach floor [list [dict getdef $kept ts 0] $last] {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
         }
-        $self PutDecision $jid $dev [dict create fp $fp state $state ts $ts done 1]
+        set d [dict create fp $fp state $state ts $ts done 1]
+        if {$blind} { dict set d blind 1 }
+        $self PutDecision $jid $dev $d
         catch {$client pte_seal publish omemo-trust}
     }
 
     # Every decision kept, in force or waiting, {jid J device D fingerprint F
-    # state S ts T}: what goes to the node.
+    # state S ts T ?blind 1?}: what goes to the node.
     method decisionsSnapshot {} {
         if {$Keys eq ""} { return {} }
         $self LoadDecisions
@@ -7719,8 +7753,10 @@ snit::type tacky_omemo {
         foreach k [lsort [dict keys $Decisions]] {
             lassign $k jid dev
             set d [dict get $Decisions $k]
-            lappend out [dict create jid $jid device $dev fingerprint [dict get $d fp] \
+            set e [dict create jid $jid device $dev fingerprint [dict get $d fp] \
                 state [dict get $d state] ts [dict get $d ts]]
+            if {[dict getdef $d blind 0]} { dict set e blind 1 }
+            lappend out $e
         }
         return $out
     }
@@ -7746,6 +7782,7 @@ snit::type tacky_omemo {
             # the two would take turns; ours goes up after our own drop.
             set d [dict create fp [dict get $e fingerprint] state [dict get $e state] \
                 ts [dict get $e ts] done 0]
+            if {[dict getdef $e blind 0]} { dict set d blind 1 }
             if {(![dict exists $Decisions $k] && [dict exists $DecisionStones $k]
                     && [dict get $DecisionStones $k] >= [dict get $e ts])
                     || [$self DecisionDroppable $jid $dev $d]} {
@@ -7763,13 +7800,14 @@ snit::type tacky_omemo {
 
     # The list as it goes to the node, every decision each time:
     #   <decisions xmlns='urn:tacky:omemo-trust:0'>
-    #     <device jid='J' id='D' fp='F' state='S' ts='T'/>...
+    #     <device jid='J' id='D' fp='F' state='S' ts='T' ?blind='1'?/>...
     #   </decisions>
     # a <device/> per device decided about: its bare JID and device id, F
     # the fingerprint of the key the decision is about (as trust_list's), S
     # trusted (the user checked the key; never a blind trust), untrusted,
-    # undecided (a decision taken back) or accepted (F accepted as the
-    # device's new key), T when, in microseconds. Merged per device, the
+    # undecided (a decision taken back; blind='1' when the key stays trusted
+    # blind, the verification alone taken back: TakeBackBlind) or accepted
+    # (F accepted as the device's new key), T when, in microseconds. Merged per device, the
     # newest stamp winning, so a list no newer than the last applied or
     # published (omemo.trust_sync_ts) is not read. The list's stamp is when
     # it was published, past the clock, that stamp, the node's and every
@@ -7905,8 +7943,14 @@ snit::type tacky_omemo {
         }
         list $ts [::tacky::core::xml::write [j decisions -ns $::xmpp::client::omemo::NS_TRUST {
             foreach e $entries {
-                j device -jid [dict get $e jid] -id [dict get $e device] \
-                    -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts]
+                if {[dict getdef $e blind 0]} {
+                    j device -jid [dict get $e jid] -id [dict get $e device] \
+                        -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts] \
+                        -blind 1
+                } else {
+                    j device -jid [dict get $e jid] -id [dict get $e device] \
+                        -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts]
+                }
             }
         }]]
     }
@@ -7955,6 +7999,11 @@ snit::type tacky_omemo {
             set k [list $jid $dev]
             if {[dict exists $out $k] && [dict get $out $k ts] >= $t} continue
             dict set out $k [dict create jid $jid device $dev fingerprint $fp state $state ts $t]
+            # blind='1' marks a take-back of a verification alone; elsewhere
+            # it is left out and the entry read as its state.
+            if {$state eq "undecided" && [xsearch $d -get @blind] eq "1"} {
+                dict set out $k blind 1
+            }
         }
         $client setting set -key omemo.trust_sync_ts -value $ts
         $self applyRemoteDecisions [dict values $out]
@@ -7982,6 +8031,16 @@ snit::type tacky_omemo {
         dict for {k _} $due { $self TryDecision {*}$k }
     }
 
+    # Whether the decision $d from elsewhere, applied to $row, takes a
+    # verification back and leaves the key trusted blind: an `undecided`
+    # marked blind (the user moved a verified key to "Accepted" there) on a
+    # row trusted here. On a row not trusted here it is a plain take-back:
+    # never trusted from it, not even blind.
+    proc TakeBackBlind {d row} {
+        expr {[dict get $d state] eq "undecided" && [dict getdef $d blind 0]
+            && [dict get $row trust] eq "trusted"}
+    }
+
     # A decision from elsewhere, put in force when its key is the one this
     # device holds for the device; left waiting otherwise.
     method TryDecision {jid dev} {
@@ -8004,11 +8063,21 @@ snit::type tacky_omemo {
         } else {
             if {[dict get $row key] ne $fp} return
             set before [dict get $row trust]
-            set new [dict remove [dict replace $row trust $state] blind]
-            if {$new ne $row || ($state eq "trusted" && ![$self Verified $jid $dev $fp])} {
+            if {[TakeBackBlind $d $row]} {
+                set state trusted
+                set new [dict replace $row blind 1]
+                set changed [expr {$new ne $row || [$self Verified $jid $dev $fp]}]
+                set noted blind
+            } else {
+                set new [dict remove [dict replace $row trust $state] blind]
+                set changed [expr {$new ne $row || ($state eq "trusted" && ![$self Verified $jid $dev $fp])}]
+                set noted $state
+            }
+            if {$changed} {
                 $self PutRow $jid $dev $new
-                $self NoteVerified $jid $dev $state
-                jlog inform "OMEMO $jid/$dev: $state on another device of ours, here too"
+                $self NoteVerified $jid $dev $noted
+                jlog inform "OMEMO $jid/$dev: [expr {$noted eq "blind" ? "no longer verified" : $state}]\
+                    on another device of ours, here too"
                 if {$before ne $state} {
                     $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
                 }
