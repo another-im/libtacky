@@ -5219,6 +5219,18 @@ test muc-members-own-change-taken {our own affiliation change, answered by the r
         list $before [muc_members] $::got
     } -result {{complete {romeo@montague.lit member}} {complete {benvolio@montague.lit member}} done}
 
+# Interop vm/batch-2: a host passed the occupant's full real JID from its
+# presence; XEP-0045 9.1/9.3 want the bare JID, and Prosody refuses a full
+# one (jid-malformed), so the ban never happened.
+test muc-affiliation-target-goes-bare {an affiliation change names the target by its bare JID, even when given a full one} \
+    {*}$muc_common -body {
+        c.conn clear
+        c muc affiliation -jid room@muc.example.com -target Dino@Prosody.example.com/interop \
+            -affiliation outcast
+        set iq [lindex [c.conn get_written] end]
+        xsearch $iq query -ns http://jabber.org/protocol/muc#admin item -get @jid
+    } -result dino@prosody.example.com
+
 test muc-members-notice-from-occupant-ignored {an occupant cannot announce affiliations} \
     {*}$muc_common -body {
         muc_private_room {romeo@montague.lit member}

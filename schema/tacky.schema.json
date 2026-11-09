@@ -8232,7 +8232,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
             "nick": {"type": "string", "required": false, "doc": "The occupant's nick, for the reply text."},
             "reason": {"type": "string", "required": false, "doc": "A reason."},
-            "target": {"type": "jid", "required": true, "doc": "The bare JID."}
+            "target": {"type": "jid", "required": true, "doc": "The bare JID. Since 1.2.6 a full JID (an occupant's real JID from its presence) is sent bare, as XEP-0045 9.1 and 9.3 want: Prosody refuses a full one (jid-malformed)."}
           },
           "reply": "string"
         },

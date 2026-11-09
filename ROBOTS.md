@@ -517,6 +517,23 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**Invites keep the room password out of sight (2026-11-10, since 1.2.6,
+interop vm/batch-2, issue 28).** ejabberd writes the room's password into
+the body of an invite it relays ("..., the password is 'P'"), and an invite
+row kept that body, so the password reached the row, the chat list's
+preview and the alert. An invite row's body is now always InviteBody's
+words (message.tcl), whatever body came; the password stays in the stored
+invite for `muc accept_invite` and in `muc <Invite>`'s `-password`, as
+before (the row's raw_xml, for the XML view, is the stanza as it came). A
+host that opened the room's bare JID as a 1:1 chat paged our archive `with`
+the room and filed the relayed invite there, a "contact" chat with the
+room: a 1:1 page (history, jump, fetch, search; not a room's, not a
+gateway's) now drops a result whose InviteChat is not "" (ParseResultNode);
+the account catch-up and the live path file it under room?join as before.
+`muc affiliation -target` is sent bare (XEP-0045 9.1, 9.3): a host passed
+an occupant's full real JID, which Prosody refuses (jid-malformed), so a
+ban silently did not happen.
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published

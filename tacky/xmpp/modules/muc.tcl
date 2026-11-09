@@ -2413,6 +2413,10 @@ snit::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc affiliation $opts(-command) $opts(-onerror)]
 
+        # By the bare JID (XEP-0045 9.1, 9.3): a host may hand us the full
+        # real JID an occupant's presence shows, which Prosody refuses
+        # (jid-malformed) and so a ban would silently not happen.
+        set opts(-target) [jid norm [jid bare $opts(-target)]]
         set itemAttrs [list -jid $opts(-target) -affiliation $opts(-affiliation)]
         if {$opts(-nick) ne ""} {
             lappend itemAttrs -nick $opts(-nick)
