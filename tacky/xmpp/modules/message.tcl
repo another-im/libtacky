@@ -4574,8 +4574,9 @@ snit::type tacky_message {
             switch -- [dict get $c tag] {
                 encrypted {
                     if {!$opened} {
-                        lappend kids [j body -ns $::xmpp::client::omemo::NS_CLIENT -body $body] \
-                            {*}$sealed
+                        # The stanza's own <body/>, in its namespace as the
+                        # cleartext build wrote it: hosts read it as <body>.
+                        lappend kids [j body -body $body] {*}$sealed
                         set opened 1
                     }
                 }
