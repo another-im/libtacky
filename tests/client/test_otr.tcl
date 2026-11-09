@@ -640,6 +640,27 @@ test otr-a-secret-pin-keeps-its-place-through-a-remote-list \
             [expr {[c setting get -key chatlist_pinned] eq [list a@x.lit $F c@x.lit]}]
     } -result {1 1 1}
 
+test otr-a-secret-chat-mark-unread-stays-here \
+    {a secret chat marked unread (chatlist mark_unread) shows it on its row, publishes nothing and stays out of the synced marks, keeps its mark through another device's list, and loses it to a read here} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c conn clear
+        c chatlist mark_unread -jid $::otrt::RFULL -on 1
+        set ts [c setting get -key chatlist_unread_ts]
+        lassign [c chatlist MarksItem] _ xml
+        set pub 0
+        foreach st [c conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq "urn:tacky:chatunread:0"} { incr pub }
+        }
+        set marked [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
+        c chatlist applyRemoteMarks [expr {[clock microseconds] + 60000000}] [list a@x.lit 5]
+        set through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
+        c message mark_own_read -chat $::otrt::RFULL -timestamp 1
+        list $marked [string match "*$::otrt::RFULL*" $xml] $pub [expr {$ts eq "" || $ts == 0}] \
+            $through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread] \
+            [dict keys [c setting get -key chatlist_unread]]
+    } -result {1 0 0 1 1 0 a@x.lit}
+
 test otr-a-backup-leaves-every-trace-of-a-secret-chat-out \
     {the export's setting filter drops a secret chat's draft and takes it out of the pins, closed chats, mutes and pinned messages} \
     {*}$::otrt::common -body {

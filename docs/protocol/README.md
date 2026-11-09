@@ -33,6 +33,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:drafts:0` | A chat's unsent text, one sealed item per chat | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-0.md](drafts-0.md) |
 | `urn:tacky:drafts:1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
 | `urn:tacky:chatpins:0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
+| `urn:tacky:chatunread:0` | The chats marked unread, each with the moment it was marked; a newer list replaces the marks whole | Implemented (MOSTLY) | v1.2.4 | [chatunread-0.md](chatunread-0.md) |
 | `urn:tacky:tags:0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
 | `urn:tacky:omemo-chats:0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
 | `urn:tacky:omemo-trust:0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |

@@ -46,6 +46,22 @@
 # account's node urn:tacky:tags:0 the same way; this module declares that
 # list too, where there is a backend holding them.
 #
+# `marked_unread` (since 1.2.4) is 1 for a chat the user marked unread
+# (`mark_unread`): a host draws it as an unread badge or dot though
+# `unread` may be 0; `unread` stays the real count. The mark goes when the
+# chat is read here (`message mark_own_read`, or `chats view` of a chat on
+# screen, message:<ReadHere>), when our read point moves past the moment
+# it was made (message:<OwnRead>: a message of ours, a XEP-0490 read point
+# or a displayed marker from another of our devices, one that was read
+# there after the mark), and by `mark_unread -on 0`. No XEP carries such a
+# mark, so it lives in the account's settings (chatlist_unread, a dict of
+# chat JID -> the microsecond it was made; chatlist_unread_ts the list's
+# stamp) and goes to the account's other devices as the pins do, on a
+# private node of ours, urn:tacky:chatunread:0 (docs/protocol/chatunread-0.md):
+#   <chats xmlns='urn:tacky:chatunread:0'><chat jid='J' ts='T'/>...</chats>
+# sealed, stamped, and a newer list replacing the marks whole. A secret
+# chat's mark is this device's alone, as its pin is.
+#
 # `closed` is 1 for a chat the user closed (`close`): the row stays in the
 # collection -- a contact is still a contact, a bookmark still a bookmark,
 # and the history is kept -- but a front end leaves it out of its list of
@@ -148,6 +164,9 @@ snit::type tacky_chatlist {
         $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
         $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
+        # The user read the chat here, whether or not the read point moved:
+        # a chat marked unread is so no more.
+        $client bus subscribe $self message:<ReadHere> [mymethod OnReadHere]
         # chats:<Updated> covers a new tail; these cover changes to the
         # existing one.
         $client bus subscribe $self message:<Edited> [mymethod OnTailChanged]
@@ -190,6 +209,9 @@ snit::type tacky_chatlist {
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
             -ahead [mymethod PinsAhead]
+        $client pte_seal sync chatunread -node $NS_UNREAD -what "chats marked unread" \
+            -list "a list of chats marked unread" -signer verified -stamp [mymethod marksTs] \
+            -snapshot [mymethod MarksItem] -apply [mymethod ApplyMarksItem]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
@@ -201,6 +223,7 @@ snit::type tacky_chatlist {
     }
 
     typevariable NS_PINS urn:tacky:chatpins:0
+    typevariable NS_UNREAD urn:tacky:chatunread:0
     # The backend whose tags this account syncs, and the list doing it; ""
     # without one (a bare test client).
     variable Backend ""
@@ -236,6 +259,7 @@ snit::type tacky_chatlist {
         set tallies [$client message messagestore unreadTallies]
         set pins [$self Pins]
         set closed [$self Closed]
+        set marks [$self Marks]
 
         set entries {}
         set seen {}
@@ -244,34 +268,34 @@ snit::type tacky_chatlist {
             set bare [dict get $item jid]
             lappend entries [$self MakeEntry $bare roster $item \
                 [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed \
-                [$self Lookup $darks $bare]]
+                [$self Lookup $darks $bare] $marks]
             dict set seen $bare 1
         }
         foreach item [$client bookmarks get] {
             set chatJid [dict get $item jid]?join
             lappend entries [$self MakeEntry $chatJid bookmarks $item \
                 [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
-                [$self Lookup $darks $chatJid]]
+                [$self Lookup $darks $chatJid] $marks]
             dict set seen $chatJid 1
         }
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} $tail \
-                [$self Tally $tallies $chatJid] $pins $closed]
+                [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
         # A chat whose every message is one this device cannot read.
         dict for {chatJid dark} $darks {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} "" \
-                [$self Tally $tallies $chatJid] $pins $closed $dark]
+                [$self Tally $tallies $chatJid] $pins $closed $dark $marks]
             dict set seen $chatJid 1
         }
         foreach room [$client muc SubscribedRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} "" \
-                [$self Tally $tallies $chatJid] $pins $closed]
+                [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
         # A secret chat is a row with or without history (otr.tcl,
@@ -279,7 +303,7 @@ snit::type tacky_chatlist {
         foreach chatJid [$self SecretChats] {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid secret {} "" \
-                [$self Tally $tallies $chatJid] $pins $closed]
+                [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
         return $entries
@@ -500,6 +524,135 @@ snit::type tacky_chatlist {
         }
     }
 
+    # -- marked unread --------------------------------------------------
+
+    # mark_unread -jid J -on 1|0: the chat marked unread, or the mark taken
+    # away. A mark needs a row, as a pin does; one already there keeps its
+    # moment, and taking away one that is not there changes nothing. A
+    # change is stamped past the clock and the list's stamp and published
+    # (pte_seal), unless it is only a secret chat's (kept here, as its pin
+    # is); the row is re-emitted with its marked_unread.
+    tackymethod mark_unread {args} {
+        set chatJid [$self ChatArg mark_unread $args]
+        if {![dict exists $args -on] || ![string is boolean -strict [dict get $args -on]]} {
+            error "chatlist mark_unread needs -on, a boolean"
+        }
+        if {![dict get $args -on]} {
+            $self Unmark $chatJid
+            return ""
+        }
+        if {[$self EntryFor $chatJid] eq ""} {
+            error "no such chat: $chatJid"
+        }
+        set marks [$self Marks]
+        if {![dict exists $marks $chatJid]} {
+            dict set marks $chatJid [clock microseconds]
+            $self MarksChangedHere $marks
+        }
+        return ""
+    }
+
+    # The mark on chatJid taken away; 1 when there was one.
+    method Unmark {chatJid} {
+        set marks [$self Marks]
+        if {![dict exists $marks $chatJid]} { return 0 }
+        dict unset marks $chatJid
+        $self MarksChangedHere $marks
+        return 1
+    }
+
+    method MarksChangedHere {marks} {
+        set before [$self Marks]
+        if {[$self SyncedMarks $marks] eq [$self SyncedMarks $before]} {
+            $self SetMarks $marks [$self marksTs] $before
+            return
+        }
+        set now [clock microseconds]
+        set ts [$self marksTs]
+        $self SetMarks $marks [expr {$now > $ts ? $now : $ts + 1}] $before
+        catch {$client pte_seal publish chatunread}
+    }
+
+    # The marks the node carries: every one but a secret chat's.
+    method SyncedMarks {marks} {
+        dict filter $marks script {jid ts} { expr {![$self Secret $jid]} }
+    }
+
+    # The marks, chat JID -> the microsecond each was made, read from the
+    # store on every call as the pins are; {} for none or a store that
+    # cannot be read.
+    method Marks {} {
+        if {[catch {$client setting get -key chatlist_unread} marks]
+                || [catch {dict size $marks}]} {
+            return {}
+        }
+        return $marks
+    }
+
+    # The list's stamp, 0 for none.
+    method marksTs {} {
+        if {[catch {$client setting get -key chatlist_unread_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    # The marks and their stamp kept, then every chat whose mark came or
+    # went re-emitted (one with no row here says nothing).
+    method SetMarks {marks ts before} {
+        $client setting set -key chatlist_unread -value $marks
+        $client setting set -key chatlist_unread_ts -value $ts
+        foreach chatJid [lsort -unique [concat [dict keys $before] [dict keys $marks]]] {
+            if {[dict exists $before $chatJid] != [dict exists $marks $chatJid]} {
+                $self EmitIfChat $chatJid
+            }
+        }
+    }
+
+    # {ts xml}: what goes to the node, the marks in the order they were made.
+    method MarksItem {} {
+        set ts [$self marksTs]
+        set marks [$self SyncedMarks [$self Marks]]
+        list $ts [::tacky::core::xml::write [j chats -ns $NS_UNREAD {
+            dict for {jid at} $marks { j chat -jid $jid -ts $at }
+        }]]
+    }
+
+    # A newer list from the node: its chats and the moment each was marked
+    # (0 for a ts that is no count of microseconds), one that is no chat JID
+    # left out, a repeated one kept once; an error for XML that is no such
+    # list.
+    method ApplyMarksItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_UNREAD} {
+            error "not a list of $NS_UNREAD"
+        }
+        set marks {}
+        xsearch $node chat -script chatNode {
+            set jid [xsearch $chatNode -get @jid]
+            if {![::tacky_chatsync::IsChatJid $jid] || [dict exists $marks $jid]} continue
+            set at [xsearch $chatNode -get @ts]
+            if {![string is entier -strict $at] || $at < 0} { set at 0 }
+            dict set marks $jid $at
+        }
+        $self applyRemoteMarks $ts $marks
+    }
+
+    # Another device's list, stamped $ts: it replaces the marks here whole
+    # when it is newer; this device's secret chats keep theirs (another
+    # device's list names none of ours). Nothing is published back. 1 when
+    # applied, 0 for one not newer.
+    method applyRemoteMarks {ts marks} {
+        if {![string is entier -strict $ts] || $ts <= [$self marksTs]} { return 0 }
+        set before [$self Marks]
+        dict for {jid at} $before {
+            if {[$self Secret $jid]} { dict set marks $jid $at }
+        }
+        $self SetMarks $marks $ts $before
+        return 1
+    }
+
     # -- closing --------------------------------------------------------
 
     # close -jid J: the chat leaves the list of conversations, its history,
@@ -580,7 +733,8 @@ snit::type tacky_chatlist {
             }
             set tail [$client message messagestore lastMessage $chatJid]
             set tally [$client message messagestore unreadTally $chatJid]
-            return [$self MakeEntry $chatJid secret {} $tail $tally [$self Pins] [$self Closed]]
+            return [$self MakeEntry $chatJid secret {} $tail $tally [$self Pins] [$self Closed] \
+                "" [$self Marks]]
         }
         set bare [regsub {\?join$} $chatJid {}]
         set isRoom [expr {$bare ne $chatJid}]
@@ -602,7 +756,7 @@ snit::type tacky_chatlist {
         }
         set tally [$client message messagestore unreadTally $chatJid]
         return [$self MakeEntry $chatJid $source $base $tail $tally \
-            [$self Pins] [$self Closed] $dark]
+            [$self Pins] [$self Closed] $dark [$self Marks]]
     }
 
     # tail is the chat's newest message dict, or "" for a chat with no history;
@@ -612,9 +766,9 @@ snit::type tacky_chatlist {
     # which dates a chat with no readable tail: such a chat has history, and
     # a front end lists it by its last_activity (anotherim-js #26), though
     # it carries no last_message to preview.
-    method MakeEntry {chatJid source base tail tally pins closed {dark ""}} {
+    method MakeEntry {chatJid source base tail tally pins closed {dark ""} {marks {}}} {
         if {[$self Secret $chatJid]} {
-            return [$self MakeSecretEntry $chatJid $tail $tally $pins $closed]
+            return [$self MakeSecretEntry $chatJid $tail $tally $pins $closed $marks]
         }
         set unread [dict get $tally unread]
         set mentions [dict get $tally mentions]
@@ -660,6 +814,7 @@ snit::type tacky_chatlist {
         dict set entry unread_mentions $mentions
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
+        dict set entry marked_unread [dict exists $marks $chatJid]
         # A call goes to a bare JID and one of its devices answers: a room
         # has no device, and a MUC PM has a nick where the device would be.
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
@@ -809,7 +964,7 @@ snit::type tacky_chatlist {
     # user compared the key), and for a direct chat between two XMPP
     # devices (urn:tacky:mtproto-direct:0) `mtproto_direct` and
     # `mtproto_device`, the peer device's resource.
-    method MakeSecretEntry {chatJid tail tally pins closed} {
+    method MakeSecretEntry {chatJid tail tally pins closed {marks {}}} {
         set private [$client privateChat $chatJid]
         set peer [jid norm [jid bare $chatJid]]
         set entry [$self RosterEntry $peer]
@@ -846,6 +1001,7 @@ snit::type tacky_chatlist {
         dict set entry unread_mentions [dict get $tally mentions]
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
+        dict set entry marked_unread [dict exists $marks $chatJid]
         dict set entry callable 0
         dict set entry bot 0
         dict set entry channel 0
@@ -869,12 +1025,18 @@ snit::type tacky_chatlist {
         return $entry
     }
 
-    # The pins and the closed chats forget a secret chat `otr forget` wiped.
+    # The pins, the marks and the closed chats forget a secret chat `otr
+    # forget` wiped.
     method forgetChat {chatJid} {
         set pins [$self Pins]
         set at [lsearch -exact $pins $chatJid]
         if {$at >= 0} {
             $client setting set -key chatlist_pinned -value [lreplace $pins $at $at]
+        }
+        set marks [$self Marks]
+        if {[dict exists $marks $chatJid]} {
+            dict unset marks $chatJid
+            $client setting set -key chatlist_unread -value $marks
         }
         $self Unclose $chatJid
     }
@@ -976,11 +1138,26 @@ snit::type tacky_chatlist {
         $self EmitEntry $opts(-jid)
     }
 
+    # A read point past the moment the chat was marked unread takes the
+    # mark away (a message of ours, or a read on another device of ours
+    # after the mark); one short of it is a device catching up on what was
+    # read before, and leaves it. Unmark re-emits the row.
     method OnOwnRead {args} {
-        array set opts {-jid ""}
+        array set opts {-jid "" -timestamp ""}
         array set opts $args
         if {$opts(-jid) eq ""} return
+        set marks [$self Marks]
+        if {[dict exists $marks $opts(-jid)] && [string is entier -strict $opts(-timestamp)]
+                && $opts(-timestamp) > [dict get $marks $opts(-jid)]
+                && [$self Unmark $opts(-jid)]} {
+            return
+        }
         $self EmitEntry $opts(-jid)
+    }
+
+    method OnReadHere {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid ne ""} { $self Unmark $jid }
     }
 
     # -jid "" is the account run's close, after its per-chat ones.
