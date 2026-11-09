@@ -156,7 +156,13 @@
 # (omemo DefaultPlaintext), and a chat whose OMEMO is off get them in the
 # clear as before. An enveloped invite or answer is read as a clear one is
 # (omemo SynthesisePlain puts the envelope's <content/> on the message
-# message.tcl reads). Since 1.2.4 a sealed <invite/> carries XEP-0384's
+# message.tcl reads). Since 1.2.6 an answer goes the way its invite came:
+# accept, reject and left to an invite that arrived in the clear (its row
+# marked `clear`, message.tcl) go in the clear, as Dino sends its invites
+# and as its 0.3-only devices can read them -- the invite told the room
+# and the call already; an answer to a sealed invite, and anything of a
+# call we started, go sealed as above (interop vm/batch-2 G: a withheld
+# reject kept Dino ringing). Since 1.2.4 a sealed <invite/> carries XEP-0384's
 # fallback body beside the ciphertext, as every OMEMO message does, so a
 # push service that tells a message from a sealed signal by its body wakes
 # the peer's phone for the call; the answers stay bodiless, signals.
@@ -402,7 +408,8 @@ snit::type tacky_groupcall {
             return
         }
         set Calls($room) [dict create chat $chat id $opts(-id) ours 0 \
-            met 0 admitted {} video $video]
+            met 0 admitted {} video $video \
+            clear [$self InviteClear $opts(-chat) $opts(-id) $opts(-timestamp)]]
         # Joining from here on, though nothing is emitted until we are in.
         $self Touch $room
         $client muc JoinHidden -jid $room -nick [RandomHex 4] \
@@ -432,7 +439,7 @@ snit::type tacky_groupcall {
         if {$id eq ""} { set id [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
         if {$id ne ""} {
             $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id] \
-                "" [dict get $at invite room]
+                "" [dict get $at invite room] [dict getdef [dict get $at invite] clear 0]
         }
         return
     }
@@ -1956,7 +1963,8 @@ snit::type tacky_groupcall {
         set id [dict get $Calls($room) id]
         if {$id ne ""} {
             $self SendToChat [dict get $Calls($room) chat] \
-                [j accept -ns $NS_INVITES -id $id] "" $room
+                [j accept -ns $NS_INVITES -id $id] "" $room \
+                [dict getdef $Calls($room) clear 0]
         }
         $self BeginJoin $room $video
     }
@@ -1969,7 +1977,8 @@ snit::type tacky_groupcall {
         if {[dict get $call id] eq ""} return
         set tag [expr {[dict get $call ours] && ![dict get $call met] ? "retract" : "left"}]
         $self SendToChat [dict get $call chat] \
-            [j $tag -ns $NS_INVITES -id [dict get $call id]] "" $room
+            [j $tag -ns $NS_INVITES -id [dict get $call id]] "" $room \
+            [dict getdef $call clear 0]
     }
 
     method Met {room} {
@@ -1981,22 +1990,47 @@ snit::type tacky_groupcall {
     # to us; a 1:1 one does not, so an invite of ours there is stored here
     # (message StoreOwnInvite), where the next start looks for it. $room is
     # the call's, for a <Warning> when the message is withheld (see the
-    # header, "Sealed invites").
-    method SendToChat {chat node {msgType ""} {room ""}} {
+    # header, "Sealed invites"). $clear 1: an answer to an invite that came
+    # in the clear, sent in the clear (InviteClear).
+    method SendToChat {chat node {msgType ""} {room ""} {clear 0}} {
         if {$chat eq ""} return
         if {$msgType eq ""} {
             set msgType [expr {[$client muc is_joined -jid $chat]
                             && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
         }
-        $self Deliver $chat $node $msgType $room 0
+        $self Deliver $chat $node $msgType $room 0 $clear
+    }
+
+    # Whether the call invite a join answers (the row at $ts in $chat, else
+    # the rows of $chat or its room?join carrying invite $id) came in the
+    # clear (message.tcl marks it `clear`): its accept and left go the same
+    # way (see the header, "Sealed invites").
+    method InviteClear {chat id ts} {
+        if {$chat eq ""} { return 0 }
+        set ms [list $client message messagestore]
+        if {$ts ne ""} {
+            set at [{*}$ms inviteAt $chat $ts]
+            return [expr {$at ne "" && [dict getdef [dict get $at invite] clear 0]}]
+        }
+        if {$id eq ""} { return 0 }
+        set bare [ChatBare $chat]
+        foreach key [list $bare?join $bare] {
+            foreach row [{*}$ms invitesById $key $id] {
+                set at [{*}$ms inviteAt $key [lindex $row 0]]
+                if {$at ne "" && [dict getdef [dict get $at invite] clear 0]} { return 1 }
+            }
+        }
+        return 0
     }
 
     # SendToChat's message, sealed in an OMEMO chat (Seal), tried again
     # while its keys are fetched; withheld, never sent in the clear, when
     # it cannot be sealed.
-    method Deliver {chat node msgType room tries} {
+    method Deliver {chat node msgType room tries {clear 0}} {
         set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
-        if {[catch {$self Seal $key} how]} {
+        if {$clear} {
+            set how clear
+        } elseif {[catch {$self Seal $key} how]} {
             $self Withheld $room $node $how
             return
         }
@@ -2016,7 +2050,7 @@ snit::type tacky_groupcall {
                 $self Withheld $room $node [Unreadable $key "its OMEMO keys did not come"]
                 return
             }
-            after $SEAL_RETRY_MS [mymethod Deliver $chat $node $msgType $room [incr tries]]
+            after $SEAL_RETRY_MS [mymethod Deliver $chat $node $msgType $room [incr tries] $clear]
             return
         }
         set id [RandomHex 8]

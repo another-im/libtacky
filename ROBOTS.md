@@ -534,6 +534,18 @@ as before; `messages_from_strangers` open still admits all of them at once
 (`-request 0`). The catch-up keeps dropping invitations from unknown rooms
 (no disco question from the archive walk), as it did for contact-named ones.
 
+**Call answers the way the invite came (2026-11-10, since 1.2.6, interop
+vm/batch-2 G).** Since 1.2.1 every XEP-0482 invite and answer in a chat
+whose OMEMO is on went sealed in an OMEMO 2 envelope or was withheld; a
+peer on OMEMO 0.3 alone (Dino) inviting in the clear never got our
+accept, reject or left, and kept ringing. Now a call invite stored with no
+OMEMO around it is marked `clear 1` in its row's invite dict (message.tcl,
+not host-visible), and `groupcall join` (from the row, or by `-chat`/`-id`:
+InviteClear), `decline` and the leave's `<left/>` answer it in the clear
+(SendToChat's `clear`). An answer to a sealed invite, and everything of a
+call we started (invite, retract, left), stay sealed or withheld as
+before. Rows stored before 1.2.6 carry no mark and answer as before.
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published

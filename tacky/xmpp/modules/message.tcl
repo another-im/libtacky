@@ -4044,8 +4044,10 @@ snit::type tacky_message {
     }
 
     # A group call invite (XEP-0482, kind call) is {kind call room R id I
-    # inviter J video 0|1}, R the call's room and J the inviter's bare JID
-    # ("" when the room hides it). Its state is what became of it for us:
+    # inviter J video 0|1 ?clear 1?}, R the call's room and J the inviter's
+    # bare JID ("" when the room hides it), clear (since 1.2.6) when it came
+    # with no OMEMO around it, so our answers go in the clear too
+    # (groupcall InviteClear). Its state is what became of it for us:
     # '' (pending), joined (we went in: SettleCall, or our own invite),
     # declined (groupcall decline, or another device of ours rejected it),
     # missed (its inviter took it back), elsewhere (another device of ours
@@ -12169,6 +12171,15 @@ snit::type tacky_message {
                 set callOwn [expr {$ownId ne ""
                     || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
                 dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
+                # Since 1.2.6: one that came in the clear (no OMEMO around
+                # it) is marked so, and our accept, reject and left answer
+                # it in the clear (groupcall InviteClear): the invite told
+                # the room and the call already, and a peer with OMEMO 0.3
+                # alone cannot read a sealed one (interop vm/batch-2 G).
+                if {![dict exists $msgNode decrypted]
+                        && ![dict exists $msgNode matrix_decrypted]} {
+                    dict set invite clear 1
+                }
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
                 if {$callOwn} {
                     if {[$self InCall [dict getdef $invite room ""]]} {

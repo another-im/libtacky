@@ -666,29 +666,126 @@ test groupcall-omemo-legacy-only-peer-is-refused {to a peer whose devices are on
         list $codes [llength [::test::gcomemo::toRomeo]]
     } -result {{1 {TACKY GROUPCALL ENCRYPTED} 1 1 {TACKY GROUPCALL ENCRYPTED}} 0}
 
-test groupcall-omemo-legacy-only-answer-is-withheld {a decline in a chat whose peer has 0.3 devices alone: the row is declined, the <reject/> withheld, a <Warning> says so} \
+# The timestamp of the newest call invite row in romeo's chat.
+proc ::test::gcomemo::inviteTs {} {
+    variable ROMEO
+    set ts ""
+    foreach m [dict get [c message messagestore get latest $ROMEO] messages] {
+        if {[dict exists $m content] && [dict get $m content type] eq "call_invite"} {
+            set ts [dict get $m timestamp]
+        }
+    }
+    return $ts
+}
+
+# Romeo's call invite $id in the clear, as Dino sends it; its row's timestamp.
+proc ::test::gcomemo::clearInvite {id} {
+    variable RFULL; variable JFULL; variable NS_CI; variable NS_MUJI; variable CALL
+    c conn feed [j message -from $RFULL -to $JFULL -type chat -id m-$id {
+        j invite -ns $NS_CI -id $id -video false -multi true {
+            j muji -ns $NS_MUJI -room $CALL
+        }
+    }]
+    inviteTs
+}
+
+# Romeo's call invite $id inside a :2 envelope; its row's timestamp.
+proc ::test::gcomemo::sealedInvite {id} {
+    variable JBARE; variable RFULL; variable JFULL; variable NS_CI; variable NS_MUJI
+    variable CALL; variable ROMEO
+    set dev [c omemo device_id]
+    $::R set_device_list $JBARE v2 [list $dev]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle v2]
+    set inv [j invite -ns $NS_CI -id $id -video false -multi true {
+        j muji -ns $NS_MUJI -room $CALL
+    }]
+    set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $inv] \
+        -to $JBARE -from $ROMEO]]
+    set r [$::R encrypt v2 [list $JBARE] $envb]
+    c conn feed [j message -from $RFULL -to $JFULL -type chat -id m-$id {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j body -body $::xmpp::client::omemo::FALLBACK_BODY
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+    }]
+    settle
+    inviteTs
+}
+
+# A call message in the clear as {its children's tags, the call-invites
+# element's tag and id}.
+proc ::test::gcomemo::clearShape {m} {
+    variable NS_CI
+    set el [lindex [xsearch $m * -ns $NS_CI] 0]
+    list [lmap c [dict get $m children] { dict get $c tag }] \
+        [expr {$el eq "" ? "" : [dict get $el tag]}] [xsearch $m * -ns $NS_CI -get @id]
+}
+
+# Since 1.2.6 (interop vm/batch-2 G): an answer goes the way its invite came.
+test groupcall-omemo-legacy-only-answer-to-a-clear-invite-goes-in-the-clear {a decline of a call invite that came in the clear, in a chat whose OMEMO is on and whose peer has 0.3 devices alone: the row is declined and the <reject/> goes in the clear, no <Warning>} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
         ::test::gcomemo::romeoOffers
-        c conn feed [j message -from $::test::gcomemo::RFULL -to $::test::gcomemo::JFULL \
-            -type chat -id m-inv {
-            j invite -ns $::test::gcomemo::NS_CI -id inv9 -video false -multi true {
-                j muji -ns $::test::gcomemo::NS_MUJI -room $::test::gcomemo::CALL
-            }
-        }]
-        set ts ""
-        foreach m [dict get [c message messagestore get latest $::test::gcomemo::ROMEO] messages] {
-            if {[dict exists $m content] && [dict get $m content type] eq "call_invite"} {
-                set ts [dict get $m timestamp]
-            }
-        }
+        set ts [::test::gcomemo::clearInvite inv9]
         c.groupcall decline -chat $::test::gcomemo::ROMEO -timestamp $ts
         ::test::gcomemo::settle
         set state [dict get [c message messagestore inviteAt $::test::gcomemo::ROMEO $ts] state]
+        set ms [::test::gcomemo::toRomeo]
+        list $state [llength $ms] [::test::gcomemo::clearShape [lindex $ms 0]] \
+            [::test::gcomemo::warnings]
+    } -result {declined 1 {{reject store} reject inv9} {}}
+
+test groupcall-omemo-legacy-only-sealed-answer-is-withheld {an answer that must go sealed (to no clear invite) in a chat whose peer has 0.3 devices alone is withheld and a <Warning> says so} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        c omemo envelope_check $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        c.groupcall SendToChat $::test::gcomemo::ROMEO \
+            [j reject -ns $::test::gcomemo::NS_CI -id inv8] chat $::test::gcomemo::CALL
+        ::test::gcomemo::settle
         set w [lindex [::test::gcomemo::warnings] end]
-        list $state [llength [::test::gcomemo::toRomeo]] [dict get $w -jid] \
+        list [llength [::test::gcomemo::toRomeo]] [dict get $w -jid] \
             [string match "the contact's client cannot receive an encrypted call invite*" [dict get $w -reason]]
-    } -result {declined 0 call@muc.capulet.lit 1}
+    } -result {0 call@muc.capulet.lit 1}
+
+test groupcall-omemo-answer-to-a-sealed-invite-goes-sealed {a decline of a call invite that came sealed goes sealed, nothing of the <reject/> beside the ciphertext} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        set ts [::test::gcomemo::sealedInvite inv10]
+        c conn clear
+        c.groupcall decline -chat $::test::gcomemo::ROMEO -timestamp $ts
+        ::test::gcomemo::settle
+        set ms [::test::gcomemo::toRomeo]
+        lassign [::test::gcomemo::sealedShape [lindex $ms 0]] outside clear rids read
+        list [llength $ms] $outside $clear [lindex $read 0]
+    } -result {1 {encrypted encryption store} 0 reject}
+
+test groupcall-omemo-accept-and-left-to-a-clear-invite-go-in-the-clear {joining a call whose invite came in the clear, in a chat whose OMEMO is on and whose peer has 0.3 devices alone, says <accept/> in the clear, and leaving it <left/>} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        set ts [::test::gcomemo::clearInvite inv11]
+        c.groupcall join -chat $::test::gcomemo::ROMEO -timestamp $ts
+        set nick ""
+        foreach w [c conn get_written] {
+            if {[dict get $w tag] eq "presence"
+                    && [string match "$::test::gcomemo::CALL/*" [xsearch $w -get @to]]} {
+                set nick [jid resource [xsearch $w -get @to]]
+            }
+        }
+        c conn feed [::test::gcomemo::presence $nick -from $::test::gcomemo::CALL/$nick \
+            -self 1 -jid $::test::gcomemo::JFULL -contents 0]
+        ::test::gcomemo::settle
+        set accept [lmap m [::test::gcomemo::toRomeo] { ::test::gcomemo::clearShape $m }]
+        c conn clear
+        c.groupcall leave -jid $::test::gcomemo::CALL
+        ::test::gcomemo::settle
+        set left [lmap m [::test::gcomemo::toRomeo] { ::test::gcomemo::clearShape $m }]
+        list $accept $left [::test::gcomemo::warnings]
+    } -result {{{{accept store} accept inv11}} {{{left store} left inv11}} {}}
 
 test groupcall-omemo-off-goes-in-the-clear {with the chat's OMEMO switched off, the invite goes in the clear as before} \
     {*}$::test::gcomemo::env -body {
