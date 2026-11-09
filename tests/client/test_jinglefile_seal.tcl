@@ -342,7 +342,7 @@ test jinglefile-seal-jet2-needs-omemo2 {JET-OMEMO 2 is had only while the omemo 
         set ::xmpp::client::omemo::PROFILES $saved
     }
     list $with $without $prof
-} -result [list 1 0 [list legacy $::fs::AES128]]
+} -result [list 1 0 [list legacy urn:xmpp:ciphers:aes-128-gcm-nopadding]]
 
 # -- Sealed DTLS fingerprints ----------------------------------------------
 
@@ -547,7 +547,9 @@ test jinglefile-jet2-aes128-without-the-peers-aes256 {a device that does not adv
     list [xsearch $sec -get @type] [xsearch $sec -get @cipher] [lmap d $::fs_done { lindex $d 0 }]
 } -result [list $::fs::NS_JET2 $::fs::AES128 {ok}]
 
-test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the file under XEP-0396} \
+# Interop #9 P4: a XEP-0396 offer spells AES-128-GCM as the XEP's example,
+# Dino and Conversations do (no ":0"), and the receiver here takes it.
+test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the file under XEP-0396, its cipher spelt without ":0"} \
     {*}$fs_env -body {
     c omemo set_mode -jid $::fs::RBARE -mode legacy
     set path [fs_write_file secret.bin 3000]
@@ -556,7 +558,7 @@ test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the 
     set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
     list [xsearch $sec -get @type] [xsearch $sec -get @cipher] \
         [lmap e [xsearch $sec encrypted -gather node] { dict get $e ns }] [lmap d $::fs_done { lindex $d 0 }]
-} -result [list $::fs::NS_LEGACY $::fs::AES128 [list $::fs::NS_LEGACY] {ok}]
+} -result [list $::fs::NS_LEGACY urn:xmpp:ciphers:aes-128-gcm-nopadding [list $::fs::NS_LEGACY] {ok}]
 
 # Graft onto every message $who writes the children $kids (a server
 # adding them beside the OMEMO 0.3 ciphertext, where nothing covers them).

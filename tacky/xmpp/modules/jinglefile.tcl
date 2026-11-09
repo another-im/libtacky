@@ -52,7 +52,8 @@
 #                     offerer of a nominated proxy <activated cid/> | <proxy-error/>
 #   <- session-accept the peer's transport (the answer SDP) with the description echoed
 #   dataChannel open  -> the file, DATA_CHUNK at a time, DATA_WINDOW in flight
-#   session-info      <checksum name=MID><file><hash algo=sha-256/></file></checksum>  (of the wire bytes)
+#   (no session-info <checksum/>: the offer's <hash/> is the one it would
+#   carry, and a receiver that verified on it may have ended the session)
 #   <- session-info   <received name=MID/>, then <- session-terminate <success/>  -> done
 #                     (the host hears `done` at the <received/>; the session
 #                     stays until the peer's terminate, acked as XEP-0166 §6.7
@@ -168,6 +169,15 @@ snit::type tacky_jinglefile {
     typevariable NS_AXOLOTL eu.siacs.conversations.axolotl
     typevariable JET_CIPHER urn:xmpp:ciphers:aes-128-gcm-nopadding:0
     typevariable JET_CIPHER_256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+    # AES-128-GCM as XEP-0396's legacy offers spell it: its Example 1 has no
+    # ":0" (its text names XEP-0391's registered URN, with one), and the
+    # clients that speak it -- Dino (AES_128_GCM_URI in its jet_omemo
+    # plugin) and Conversations (Content.setSecurity, getSecurity) --
+    # write and accept only this spelling: Dino answers ":0"
+    # feature-not-implemented, Conversations does not see the key at all
+    # (interop #9 P4). So a XEP-0396 offer is sent with it; on receipt
+    # either spelling is taken (CipherKeyLen). JET-OMEMO 2 keeps ":0".
+    typevariable JET_CIPHER_LEGACY urn:xmpp:ciphers:aes-128-gcm-nopadding
     typevariable JET_KEY_LEN 16
     typevariable JET_IV_LEN 12
     # The largest file sent or taken under JET, in bytes: AES-GCM is sealed
@@ -404,16 +414,19 @@ snit::type tacky_jinglefile {
         }
         if {$NS_JET_OMEMO in $feats && $told && ("v2" ni [dict get $cp profiles]
                 || [jid bare $full] in [dict get $cp legacy_jids])} {
-            return [list legacy $JET_CIPHER]
+            return [list legacy $JET_CIPHER_LEGACY]
         }
         return ""
     }
 
-    # The key length of a JET cipher, "" for one we do not know.
+    # The key length of a JET cipher, "" for one we do not know; AES-GCM
+    # with and without the ":0" (JET_CIPHER_LEGACY).
     proc CipherKeyLen {cipher} {
         switch -- $cipher {
-            urn:xmpp:ciphers:aes-128-gcm-nopadding:0 { return 16 }
-            urn:xmpp:ciphers:aes-256-gcm-nopadding:0 { return 32 }
+            urn:xmpp:ciphers:aes-128-gcm-nopadding:0 -
+            urn:xmpp:ciphers:aes-128-gcm-nopadding { return 16 }
+            urn:xmpp:ciphers:aes-256-gcm-nopadding:0 -
+            urn:xmpp:ciphers:aes-256-gcm-nopadding { return 32 }
         }
         return ""
     }
@@ -950,7 +963,7 @@ snit::type tacky_jinglefile {
             } elseif {$v2 && (![$self HaveJet2] || [dict get $encNode ns] ne "urn:xmpp:omemo:2"
                     || [CipherKeyLen $cipher] eq "")} {
                 set why "no JET-OMEMO 2 here for $cipher"
-            } elseif {!$v2 && ($cipher ne $JET_CIPHER
+            } elseif {!$v2 && ([CipherKeyLen $cipher] != $JET_KEY_LEN
                     || [dict get $encNode ns] ne $NS_AXOLOTL)} {
                 set why "no XEP-0396 here for $cipher"
             } elseif {[xsearch $security -get @name] ne $cname} {
@@ -2503,24 +2516,18 @@ snit::type tacky_jinglefile {
             && [dict get $s sent] >= [dict get $s wiresize] && [dict get $s wiresize] > 0}]
     }
 
-    # The last byte went: the checksum follows, and the receiver's word
-    # (or a grace period) ends the session.
+    # The last byte went: the receiver's word (or a grace period) ends the
+    # session. No <checksum/> follows (XEP-0234 §6.5 makes it optional):
+    # the hash it would carry, of the wire bytes, is the one the offer
+    # already named (DescriptionNode) or the request asked for
+    # (HandleRequest), so the receiver has it in hand, verifies at its
+    # last byte and may end the session before a checksum got there --
+    # which then drew an unknown-session error (interop, 2026-11-09). A
+    # file we could not hash has none to send either.
     method SentEverything {sid} {
         catch {close $Fd($sid)}
         unset -nocomplain Fd($sid)
-        set s [dict get $Sessions $sid]
         dict set Sessions $sid state flushing
-        set hash [dict get $s wire_hash]
-        set cname [dict get $s content_name]
-        set creator [dict get $s content_creator]
-        set jingle [j jingle -ns $NS_JINGLE -action session-info -sid $sid {
-            j checksum -ns $NS_FT -creator $creator -name $cname {
-                j file -ns $NS_FT {
-                    j hash -ns $NS_HASHES -algo sha-256 -body $hash
-                }
-            }
-        }]
-        $client iq request -type set -to [dict get $s peer] -payload $jingle
         dict set Sessions $sid done_timer [after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
     }
 
@@ -2766,8 +2773,7 @@ snit::type tacky_jinglefile {
         if {[dict get $s state] ne "active"} return
         set chunk [read $Fd($sid) [dict get $s ibb_block]]
         if {$chunk eq "" && [eof $Fd($sid)]} {
-            # The checksum before the close, so a receiver that reads the
-            # close as the end has the hash in hand.
+            # Flushing (the grace armed) before the close goes.
             $self SentEverything $sid
             catch {$client ibb close -sid [dict get $s ibb_sid]}
             return

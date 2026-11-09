@@ -381,7 +381,7 @@ test jinglefile-sender-unconfirmed-without-a-receipt \
         [llength [::fjt::jingles c session-info]] \
         [dict get $crow server_status]/[dict get $crow fail_reason] \
         [llength [lsearch -all -index 1 $::_emitted <UploadNeeded>]]
-} -result {flushing 1 {failed unconfirmed} 1 failed/unconfirmed 0}
+} -result {flushing 1 {failed unconfirmed} 0 failed/unconfirmed 0}
 
 # Juliet sends a file over the data channel to romeo, every byte crosses,
 # and from then on romeo's word never reaches her: the test speaks for him.
