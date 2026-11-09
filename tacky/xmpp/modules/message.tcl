@@ -12155,6 +12155,7 @@ snit::type tacky_message {
         set ownId [expr {[dict exists $args -own_id] \
             ? [dict get $args -own_id] : ""}]
         set invite [ParseInvite $msgNode]
+        set rawNode $msgNode
         if {$invite ne ""} {
             set relayed [dict get $invite relayed]
             dict unset invite relayed
@@ -12168,6 +12169,8 @@ snit::type tacky_message {
             # (interop vm/batch-2, issue 28). The password stays in the
             # invite's fields alone, for accept_invite.
             set body [InviteBody $invite $ownId]
+            # And the stanza kept for the XML view without it either.
+            set rawNode [RedactInvitePassword $msgNode [dict get $invite password]]
         }
         # A group call invite is shown as the call, body or none. Our own
         # (echoed by the room, or a carbon) is a call we are in when this
@@ -12352,7 +12355,7 @@ snit::type tacky_message {
             reply_to   $replyTo \
             thread     $thread \
             thread_parent $threadParent \
-            raw_xml    [::tacky::core::xml::write $msgNode] \
+            raw_xml    [::tacky::core::xml::write $rawNode] \
             attachments $attachments \
             forward    $forward \
             server_status "" \
@@ -13711,6 +13714,41 @@ proc LocationBody {loc} {
 proc CallBody {call own} {
     set what [expr {[dict get $call video] ? "video call" : "call"}]
     return [expr {$own ? "You started a group $what" : "Group $what"}]
+}
+
+# A room invite's stanza as it is kept (raw_xml, the XML view), since 1.2.6:
+# as it came, but for the room's password -- a XEP-0249 <x/>'s password
+# attribute, a mediated invite's <password/> and, where a server wrote it
+# into the body (ejabberd: "..., the password is 'P'"), its words there --
+# each "[hidden]". The password to join by stays in the row's invite.
+proc RedactInvitePassword {node password} {
+    set hidden {[hidden]}
+    set kids {}
+    foreach c [dict getdef $node children {}] {
+        set tag [dict get $c tag]
+        set ns [dict get $c ns]
+        if {$tag eq "x" && $ns eq "jabber:x:conference"} {
+            set attrs [dict getdef $c attrs {}]
+            if {[dict getdef $attrs password ""] ne ""} {
+                dict set attrs password $hidden
+                dict set c attrs $attrs
+            }
+        } elseif {$tag eq "x" && $ns eq "http://jabber.org/protocol/muc#user"} {
+            set inner {}
+            foreach g [dict getdef $c children {}] {
+                if {[dict get $g tag] eq "password" && [dict getdef $g body ""] ne ""} {
+                    dict set g body $hidden
+                }
+                lappend inner $g
+            }
+            dict set c children $inner
+        } elseif {$tag eq "body" && $password ne ""} {
+            dict set c body [string map [list $password $hidden] [dict getdef $c body ""]]
+        }
+        lappend kids $c
+    }
+    dict set node children $kids
+    return $node
 }
 
 # The text of an invite's row, whatever body it came with (since 1.2.6),

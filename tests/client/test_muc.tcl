@@ -1259,6 +1259,31 @@ test muc-direct-invite-own-words {a direct invite's row carries our wording, not
         list [dict get $m content body] [string first 1234 $stored]
     } -result {{bob@example.com invites you to the room room@muc.example.com} -1}
 
+# The user, 2026-11-10: "View XML" of an invite shows no room password.
+# The stanza is kept as it came but for it: the <password/>, a direct
+# invite's password attribute, and ejabberd's words of it in the body.
+test muc-invite-raw-xml-hides-the-password {an invite's kept stanza shows "[hidden]" for the room password, which stays in the invite to join by} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-x body \
+            "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"]
+        c.conn feed [j message -from bob@example.com/laptop -to user@test.example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com -password 1234 -reason hi
+        }]
+        set db [[c store] db]
+        set relayed [$db onecolumn {SELECT raw_xml FROM chat_message
+                                    WHERE chat_jid='room@muc.example.com?join'}]
+        set direct [$db onecolumn {SELECT raw_xml FROM chat_message
+                                   WHERE chat_jid='bob@example.com'}]
+        set ts [muc_invite_ts room@muc.example.com?join]
+        list [string first roompass $relayed] [string first 1234 $direct] \
+             [regexp {<password>\[hidden\]</password>} $relayed] \
+             [regexp {the password is '\[hidden\]'} $relayed] \
+             [regexp {password='\[hidden\]'} $direct] \
+             [regexp {reason='hi'} $direct] \
+             [dict get [c message messagestore inviteAt room@muc.example.com?join $ts] invite password]
+    } -result {-1 -1 1 1 1 1 roompass}
+
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
 test muc-invite-redelivered-once {the same invite relayed twice is stored once} \

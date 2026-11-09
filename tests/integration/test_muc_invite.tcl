@@ -206,7 +206,8 @@ namespace eval ::test::muc_invite_int {
 
     # Interop vm/batch-2, issue 28: ejabberd writes the room's password into
     # the body of the invite it relays ("..., the password is 'P'"). The row
-    # reads our own words; the password reaches only <Invite>'s -password.
+    # reads our own words, its kept stanza (the XML view) shows "[hidden]"
+    # (since 1.2.6); the password reaches only <Invite>'s -password.
     # What $acc's chat list previews for $chat: its last message as the
     # host gets it (the stored stanza, raw_xml, is for the XML view alone
     # and never in a chat entry on the wire).
@@ -242,7 +243,7 @@ namespace eval ::test::muc_invite_int {
             set bodies [lmap m $rows {
                 set ct [dict getdef $m content {}]
                 if {[dict getdef $ct type ""] ne "invite"} continue
-                list [dict getdef $m body ""] [dict get $ct body]
+                list [dict getdef $m body ""] [dict get $ct body] [dict getdef $m raw_xml ""]
             }]
             list [dict get $ev -password] [llength $bodies] \
                 [string first $secret $bodies] \
