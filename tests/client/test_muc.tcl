@@ -1202,7 +1202,7 @@ test muc-invite-stored-in-room-chat {a relayed invite is kept in the room's own 
              [muc_rows room@muc.example.com] [muc_rows alice@example.com] \
              [$db onecolumn {SELECT mentions_me FROM chat_message
                              WHERE chat_jid='room@muc.example.com?join'}]
-    } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice invites you}} 0 0 1}
+    } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice@example.com invites you to the room room@muc.example.com}} 0 0 1}
 
 test muc-invite-event-stays {a relayed invite still fires <Invite> beside the stored row} \
     {*}$muc_common \
@@ -1219,7 +1219,7 @@ test muc-invite-without-inviter {a relayed invite naming nobody still goes to th
         c.conn feed [muc_invite inviter "" password ""]
         set content [dict get [muc_latest room@muc.example.com?join] content]
         list [dict get $content type] [dict get $content inviter] [dict get $content body]
-    } -result {invite {} {alice invites you}}
+    } -result {invite {} {Invitation to the room room@muc.example.com}}
 
 test muc-invite-bodyless {a relayed invite without a body still gets one} \
     {*}$muc_common \
@@ -1227,6 +1227,37 @@ test muc-invite-bodyless {a relayed invite without a body still gets one} \
         c.conn feed [muc_invite body ""]
         dict get [muc_latest room@muc.example.com?join] content body
     } -result {alice@example.com invites you to the room room@muc.example.com}
+
+# Interop vm/batch-2 (libtacky issue 28): ejabberd writes the room's
+# password into the body it puts on a relayed invite; a stored body is
+# what a host previews and notifies with. The row reads in our own words,
+# the password only in the store for accept_invite.
+test muc-invite-own-words-not-the-servers {a relayed invite's row carries our wording, never the server's body with the room password} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite body \
+            "alice@example.com/phone invites you to the room room@muc.example.com, the password is 'roompass'"]
+        set m [muc_latest room@muc.example.com?join]
+        set db [[c store] db]
+        set stored [$db onecolumn {SELECT body FROM chat_message
+                                   WHERE chat_jid='room@muc.example.com?join'}]
+        list [dict get $m content body] [string first roompass $stored] \
+             [string first roompass [dict get $m content]]
+    } -result {{alice@example.com invites you to the room room@muc.example.com} -1 -1}
+
+test muc-direct-invite-own-words {a direct invite's row carries our wording, not the inviter's body} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j message -from bob@example.com/laptop -to user@test.example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com -password 1234
+            j body -body "come in, the password is 1234"
+        }]
+        set m [muc_latest bob@example.com]
+        set db [[c store] db]
+        set stored [$db onecolumn {SELECT body FROM chat_message
+                                   WHERE chat_jid='bob@example.com'}]
+        list [dict get $m content body] [string first 1234 $stored]
+    } -result {{bob@example.com invites you to the room room@muc.example.com} -1}
 
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
@@ -1334,7 +1365,7 @@ test muc-decline-invite-to-an-occupant-inviter {a relayed invite whose inviter t
         set m [lindex [c.conn get_written] end]
         list [dict get $content inviter] [dict get $content body] [xsearch $m -get @to] \
              [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to]
-    } -result {{} {alice invites you} room@muc.example.com room@muc.example.com/Alice}
+    } -result {{} {Invitation to the room room@muc.example.com} room@muc.example.com room@muc.example.com/Alice}
 
 test muc-decline-invite-keeps-history {declining in a room with history keeps the invite as a record} \
     {*}$muc_common \

@@ -12151,7 +12151,13 @@ snit::type tacky_message {
             # A direct one from a room occupant (a private message) comes
             # from room/nick, whose bare JID is the room's, not the person's.
             if {!$relayed && [string match */* $chatJid]} { dict set invite inviter "" }
-            if {$body eq ""} { set body [InviteBody $invite $ownId] }
+            # Always our own words, never the body that came with it: a
+            # server writes the room's password into the one it puts on a
+            # relayed invite (ejabberd: "..., the password is 'P'"), and a
+            # stored body is what the host previews and notifies with
+            # (interop vm/batch-2, issue 28). The password stays in the
+            # invite's fields alone, for accept_invite.
+            set body [InviteBody $invite $ownId]
         }
         # A group call invite is shown as the call, body or none. Our own
         # (echoed by the room, or a carbon) is a call we are in when this
@@ -13697,8 +13703,9 @@ proc CallBody {call own} {
     return [expr {$own ? "You started a group $what" : "Group $what"}]
 }
 
-# Stand-in text for an invite that came without a body, worded like the
-# bodies servers put on the ones they relay. Ours (ownId set) names no inviter.
+# The text of an invite's row, whatever body it came with (since 1.2.6),
+# worded like the bodies servers put on the ones they relay, without what
+# they add (a room password). Ours (ownId set) names no inviter.
 proc InviteBody {invite ownId} {
     set room [dict get $invite room]
     set inviter [dict get $invite inviter]
