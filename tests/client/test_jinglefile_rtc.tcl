@@ -335,7 +335,7 @@ test jinglefile-rtc-jet-at-rest {an OMEMO 0.3 chat's file is sealed with JET (XE
         lappend r [list c2 [dict get [frt_last_update c2] -state] [dict get [frt_last_update c2] -encrypted]]
         if {!$ok} { lappend r [frt_diag] }
         set r
-    } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
+    } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
 
 test jinglefile-rtc-jet-announcement-merges {an OMEMO chat's direct file is announced encrypted, nothing of the share in the clear, and the announcement lands on the receiver's one row} \
     -constraints nativeMedia {*}$frt_env -body {

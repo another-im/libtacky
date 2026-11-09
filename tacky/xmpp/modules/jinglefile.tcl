@@ -169,6 +169,15 @@ snit::type tacky_jinglefile {
     typevariable NS_AXOLOTL eu.siacs.conversations.axolotl
     typevariable JET_CIPHER urn:xmpp:ciphers:aes-128-gcm-nopadding:0
     typevariable JET_CIPHER_256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+    # AES-128-GCM as XEP-0396's legacy offers spell it: its Example 1 has no
+    # ":0" (its text names XEP-0391's registered URN, with one), and the
+    # clients that speak it -- Dino (AES_128_GCM_URI in its jet_omemo
+    # plugin) and Conversations (Content.setSecurity, getSecurity) --
+    # write and accept only this spelling: Dino answers ":0"
+    # feature-not-implemented, Conversations does not see the key at all
+    # (interop #9 P4). So a XEP-0396 offer is sent with it; on receipt
+    # either spelling is taken (CipherKeyLen). JET-OMEMO 2 keeps ":0".
+    typevariable JET_CIPHER_LEGACY urn:xmpp:ciphers:aes-128-gcm-nopadding
     typevariable JET_KEY_LEN 16
     typevariable JET_IV_LEN 12
     # The largest file sent or taken under JET, in bytes: AES-GCM is sealed
@@ -405,16 +414,19 @@ snit::type tacky_jinglefile {
         }
         if {$NS_JET_OMEMO in $feats && $told && ("v2" ni [dict get $cp profiles]
                 || [jid bare $full] in [dict get $cp legacy_jids])} {
-            return [list legacy $JET_CIPHER]
+            return [list legacy $JET_CIPHER_LEGACY]
         }
         return ""
     }
 
-    # The key length of a JET cipher, "" for one we do not know.
+    # The key length of a JET cipher, "" for one we do not know; AES-GCM
+    # with and without the ":0" (JET_CIPHER_LEGACY).
     proc CipherKeyLen {cipher} {
         switch -- $cipher {
-            urn:xmpp:ciphers:aes-128-gcm-nopadding:0 { return 16 }
-            urn:xmpp:ciphers:aes-256-gcm-nopadding:0 { return 32 }
+            urn:xmpp:ciphers:aes-128-gcm-nopadding:0 -
+            urn:xmpp:ciphers:aes-128-gcm-nopadding { return 16 }
+            urn:xmpp:ciphers:aes-256-gcm-nopadding:0 -
+            urn:xmpp:ciphers:aes-256-gcm-nopadding { return 32 }
         }
         return ""
     }
@@ -951,7 +963,7 @@ snit::type tacky_jinglefile {
             } elseif {$v2 && (![$self HaveJet2] || [dict get $encNode ns] ne "urn:xmpp:omemo:2"
                     || [CipherKeyLen $cipher] eq "")} {
                 set why "no JET-OMEMO 2 here for $cipher"
-            } elseif {!$v2 && ($cipher ne $JET_CIPHER
+            } elseif {!$v2 && ([CipherKeyLen $cipher] != $JET_KEY_LEN
                     || [dict get $encNode ns] ne $NS_AXOLOTL)} {
                 set why "no XEP-0396 here for $cipher"
             } elseif {[xsearch $security -get @name] ne $cname} {

@@ -1852,6 +1852,23 @@ test jinglefile-jet-xep0396-is-aes128-only {an OMEMO 0.3 key transport under AES
     list {*}$out [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
 } -result {session-terminate/security-error session-terminate/security-error 0 {}}
 
+# Interop #9 P4: XEP-0396's example, Dino and Conversations spell the
+# cipher without ":0"; its text names XEP-0391's URN with it. Either is
+# taken (the sending side: test_jinglefile_seal.tcl).
+test jinglefile-jet-xep0396-cipher-without-the-0 {a XEP-0396 offer naming urn:xmpp:ciphers:aes-128-gcm-nopadding, as Dino and Conversations write it, lands as its plaintext} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set plain [::ftt::bytes 3000]
+    set wire [::tacky::omemo::media_encrypt_with $::ftt::JET_KEY $::ftt::JET_IV $plain]
+    ::ftt::with_kt $::ftt::KT_OK {
+        set ibb [::ftt::hand_jet_offer ft-dino 3000 [list [::ftt::sha sha-256 $wire]] file \
+            urn:xmpp:ciphers:aes-128-gcm-nopadding]
+        ::ftt::hand_stream $ibb $wire
+    }
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [::ftt::romeo_said] [expr {[d file read -url [dict get $att url]] eq $plain}]
+} -result {{session-accept received session-terminate/success} 1}
+
 test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its plaintext} \
     {*}$::ftt::common -body {
     ::ftt::contacts
