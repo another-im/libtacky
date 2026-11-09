@@ -5595,6 +5595,148 @@ test muc-moderation-through-the-room-archive \
             }]
     } -result {1 srv1 1 {{room@muc.example.com/mod spam}} {{original spam} {retract {}}}}
 
+# -- XEP-0425: the moderator and the reason kept on the row (since 1.2.6) -------
+
+# {moderated_by retract_reason} of a row, each "-" when absent.
+proc muc_moderation_of {m} {
+    list [dict getdef $m moderated_by -] [dict getdef $m retract_reason -]
+}
+
+test muc-moderation-is-kept-on-the-row \
+    {a room's moderation stores who moderated and why on the tombstone: Message.moderated_by and retract_reason, read back from the store (interop vm/batch-2 item 9)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                j reason -body "kiwi spam"
+            }
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m retracted] [muc_moderation_of $m]
+    } -result {1 {room@muc.example.com/mod {kiwi spam}}}
+
+test muc-moderation-legacy-is-kept-on-the-row \
+    {the legacy urn:xmpp:message-moderate:0 form keeps its moderator and reason on the row too} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j apply-to -ns urn:xmpp:fasten:0 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retract -ns urn:xmpp:message-retract:0
+                    j reason -body "spam"
+                }
+            }
+        }]
+        muc_moderation_of [lindex [muc_msgs] 0]
+    } -result {room@muc.example.com/mod spam}
+
+test muc-moderation-without-reason-keeps-the-moderator \
+    {a moderation with no reason keeps the moderator, and no retract_reason} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+            }
+        }]
+        muc_moderation_of [lindex [muc_msgs] 0]
+    } -result {room@muc.example.com/mod -}
+
+test muc-own-retraction-names-no-moderator-on-the-row \
+    {an occupant retracting its own message leaves no moderated_by or retract_reason on the row} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j retract -ns urn:xmpp:message-retract:1 -id srv1
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m retracted] [muc_moderation_of $m]
+    } -result {1 {- -}}
+
+# Feed the room's MAM page of this join: {rid stamp script} triples, the
+# script building the archived <message/>; then its <fin/>.
+proc muc_room_page {items} {
+    set iq [muc_room_mam_iq]
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach {rid stamp script} $items {
+        c mam onResultMessage [j message -from room@muc.example.com {
+            j result -ns urn:xmpp:mam:2 -id $rid -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    eval $script
+                }
+            }
+        }]
+    }
+    set rids [lmap {rid stamp script} $items { set rid }]
+    c iq feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {
+                j first -body [lindex $rids 0]
+                j last -body [lindex $rids end]
+            }
+        }
+    }]
+}
+
+set muc_archived_spam {
+    j message -type groupchat -from room@muc.example.com/other {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+        j body -body "spam"
+    }
+}
+set muc_archived_moderation {
+    j message -type groupchat -from room@muc.example.com {
+        j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+            j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+            j reason -body "kiwi spam"
+        }
+    }
+}
+
+test muc-moderation-from-the-archive-is-kept-on-the-row \
+    {a moderation filed in the room's archive keeps who and why on the tombstone, as one live does} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_room_page [list srv1 2026-09-30T10:00:00Z $::muc_archived_spam \
+                            srv2 2026-09-30T10:01:00Z $::muc_archived_moderation]
+        set msgs [muc_msgs]
+        list [llength $msgs] [dict get [lindex $msgs 0] retracted] \
+            [muc_moderation_of [lindex $msgs 0]]
+    } -result {1 1 {room@muc.example.com/mod {kiwi spam}}}
+
+test muc-moderation-before-its-message-is-kept-on-the-row \
+    {a moderation that comes before the message it names (held as a pending patch) still keeps who and why once the message is stored} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                j reason -body "kiwi spam"
+            }
+        }]
+        muc_room_page [list srv1 2026-09-30T10:00:00Z $::muc_archived_spam]
+        set msgs [muc_msgs]
+        list [llength $msgs] [dict get [lindex $msgs 0] retracted] \
+            [muc_moderation_of [lindex $msgs 0]]
+    } -result {1 1 {room@muc.example.com/mod {kiwi spam}}}
+
 # -- XEP-0486: the room's avatar ------------------------------------------------
 
 # The vCard requests written to $to since the last clear.

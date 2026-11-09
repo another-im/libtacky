@@ -202,7 +202,7 @@ namespace eval ::tacky_backup {
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
         attach_to attached_ts poll contact spans notice location silent
-        quick link_metadata eph_ttl eph_expires wire_id
+        quick link_metadata eph_ttl eph_expires wire_id moderated_by retract_reason
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -489,7 +489,13 @@ proc ::tacky_backup::RowExtension {row} {
     set remote [dict get $row remote_status]
     if {$remote ne "none" && $remote ne ""} { dict set attrs remote-status $remote }
     if {[dict get $row edited_ts] != 0} { dict set attrs edited-ts [dict get $row edited_ts] }
-    if {[dict get $row retracted] != 0} { dict set attrs retracted 1 }
+    if {[dict get $row retracted] != 0} {
+        dict set attrs retracted 1
+        # A room's moderation of it (XEP-0425, since 1.2.6): who and why.
+        foreach {col attr} {moderated_by moderated-by retract_reason retract-reason} {
+            if {[dict get $row $col] ne ""} { dict set attrs $attr [dict get $row $col] }
+        }
+    }
     if {[dict get $row mentions_me] != 0} { dict set attrs mentions-me 1 }
     # A XEP-0449 sticker (1.0.6): drawn inline, with the pack it named.
     if {[dict get $row sticker] != 0} {
@@ -2229,14 +2235,14 @@ proc ::tacky_backup::InsertRow {row} {
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
             attach_to, attached_ts, poll, contact, spans, notice, location, silent,
-            quick, link_metadata, eph_ttl, eph_expires, wire_id, id)
+            quick, link_metadata, eph_ttl, eph_expires, wire_id, moderated_by, retract_reason, id)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
             $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent,
-            $quick, $link_metadata, $eph_ttl, $eph_expires, $wire_id, $id)}
+            $quick, $link_metadata, $eph_ttl, $eph_expires, $wire_id, $moderated_by, $retract_reason, $id)}
     }
 }
 
@@ -2292,6 +2298,9 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row timestamp $ts
         dict set row edited_ts [IntAttr $ext edited-ts 0]
         dict set row retracted [expr {[Attr $ext retracted] eq "1" ? 1 : 0}]
+        foreach {col attr} {moderated_by moderated-by retract_reason retract-reason} {
+            dict set row $col [expr {[dict get $row retracted] ? [Attr $ext $attr] : ""}]
+        }
         dict set row mentions_me [expr {[Attr $ext mentions-me] eq "1" ? 1 : 0}]
         dict set row sticker [expr {[Attr $ext sticker] eq "1" ? 1 : 0}]
         dict set row sticker_pack [expr {[dict get $row sticker] ? [Attr $ext sticker-pack] : ""}]

@@ -1339,6 +1339,32 @@ test backup-format-ephemeral-quick-and-previews-travel \
         }
     } -result [list {1 1 0 1} {e-1 {actions {{id a label A}} responses {} ts 0 clock 0} {{about https://x.example/}} 3600 1 e-2 {} {} 60 0} {e-4 1}]
 
+test backup-format-a-moderation-travels \
+    {a room tombstone's moderator and reason (XEP-0425, since 1.2.6) are in the document and back after a restore; a plain tombstone gets neither} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw0]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
+                    retracted, moderated_by, retract_reason)
+                VALUES (1, 'room@muc.capulet.lit?join', 1000, 'room@muc.capulet.lit/romeo', '', 'm-1',
+                    1, 'room@muc.capulet.lit/nurse', 'kiwi spam'),
+                    (1, 'room@muc.capulet.lit?join', 2000, 'room@muc.capulet.lit/romeo', '', 'm-2', 1, '', '')}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            $db eval {SELECT server_id, retracted, moderated_by, retract_reason
+                    FROM chat_message WHERE server_id LIKE 'm-%' ORDER BY timestamp}
+        }
+    } -result {m-1 1 room@muc.capulet.lit/nurse {kiwi spam} m-2 1 {} {}}
+
 test backup-format-a-foreign-ephemeral-message-past-its-end-is-not-restored \
     {a message in another program's document carrying a XEP-0466 timer counts its end from its stamp: one long past is not restored, a live one keeps its timer and end (M2)} \
     -setup {

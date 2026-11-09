@@ -586,6 +586,21 @@ InviteClear), `decline` and the leave's `<left/>` answer it in the clear
 call we started (invite, retract, left), stay sealed or withheld as
 before. Rows stored before 1.2.6 carry no mark and answer as before.
 
+**A room's moderation kept on the row (2026-11-10, since 1.2.6, interop
+vm/batch-2 item 9).** XEP-0425's moderator and reason rode only on the live
+`message <Retracted>` (-moderated_by, -reason), so a reload, or a moderation
+that came through MAM (catch-up, a room's walk, a pending patch applied when
+its message arrives), left a host only "Message retracted". Now
+ApplyRetractVerdict hands them to Retract → messagestore applyRetractAt,
+which writes them with the tombstone (chat_message `moderated_by`,
+`retract_reason`, added in place as MODERATION_COLUMNS), and RowToDict
+serves them as Message.moderated_by / retract_reason, each only on a
+tombstone that has it. A sender's own retraction names none (ParseRetraction
+clears both for anything but the bare room's broadcast); a row already a
+tombstone keeps the moderator it has and takes one only when it names
+none. A backup document carries them as the `<row/>` attributes
+`moderated-by` and `retract-reason` (backup.tcl, docs/protocol/pie-0.md).
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published
