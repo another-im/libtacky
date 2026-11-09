@@ -133,6 +133,50 @@ test muc-strangers-stranger-named-invite-from-an-unknown-room-is-dropped-unasked
             [expr {[ms_info_query new@muc.example.org] ne ""}]
     } -result {0 new@muc.example.org 0}
 
+# Whether a presence went to $room or one of its occupant JIDs (a join).
+proc ms_joined_to {room} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "presence"
+                && [jid norm [jid bare [xsearch $st -get @to]]] eq $room} { return 1 }
+    }
+    return 0
+}
+
+# Since 1.2.6 (interop vm/batch-2 C): Prosody's relay from a semi-anonymous
+# room names the inviter by occupant JID, the room's own room/nick.
+test muc-strangers-occupant-named-invite-from-an-unknown-room-is-a-request \
+    {a mediated invitation from a room we do not know, naming its own occupant JID as the inviter, is asked of the room and comes as an <Invite> with request 1, stored in room?join, with no join and no <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite new@muc.example.org new@muc.example.org/alice
+        set asked [expr {[ms_info_query new@muc.example.org] ne ""}]
+        ms_info_answer new@muc.example.org conference
+        set ev [ms_event <Invite>]
+        list $asked [ms_events <Invite>] [dict get $ev -jid] [dict get $ev -from] \
+            [dict get $ev -request] [ms_blocked] [ms_rows new@muc.example.org?join] \
+            [ms_rows new@muc.example.org] [ms_joined_to new@muc.example.org]
+    } -result {1 1 new@muc.example.org new@muc.example.org/alice 1 {} 1 0 0}
+
+test muc-strangers-occupant-named-invite-from-no-room-is-dropped-untold \
+    {an occupant-named invitation whose sender answers its disco#info with an error, or as no conference, invites nobody and tells no <Blocked> for the room's JID} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite gone@muc.example.org gone@muc.example.org/alice
+        ms_info_answer gone@muc.example.org error
+        ms_invite acct@example.net acct@example.net/pc
+        ms_info_answer acct@example.net account registered
+        list [ms_events <Invite>] [ms_blocked] [ms_rows gone@muc.example.org?join]
+    } -result {0 {} 0}
+
+test muc-strangers-invite-naming-another-rooms-occupant-is-dropped \
+    {an invitation from an unknown room naming an occupant JID of some other room is a stranger's: told as <Blocked>, the room not asked} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite new@muc.example.org other@muc.example.org/alice
+        list [ms_events <Invite>] [ms_blocked] \
+            [expr {[ms_info_query new@muc.example.org] ne ""}]
+    } -result {0 new@muc.example.org 0}
+
 test muc-strangers-repeated-invites-ask-the-room-once \
     {invitations from one unknown room while its answer is pending ask it once and come as one request} \
     {*}$ms_common -body {

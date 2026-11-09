@@ -517,6 +517,23 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
+interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
+invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,
+Prosody), which matches no contact, so an invitation from a room we did not
+know was told as `message <Blocked>` with the room's JID: no card, and the
+room shown as a person to add. Now (muc.tcl NamesOccupant) such an inviter
+gets the contact-named path's treatment (VetInvite: the room's disco#info
+must say conference, one question per room at a time), and the invitation
+comes as `muc <Invite>` with `-request 1` and its row in `room?join`, like
+a stranger's contact request: shown for the user to accept or decline,
+never joined unasked. A room that answers as no conference, or not at all,
+drops it with no `<Blocked>` (a room's JID is never a stranger's notice).
+An inviter named by another room's occupant JID, or a stranger, is dropped
+as before; `messages_from_strangers` open still admits all of them at once
+(`-request 0`). The catch-up keeps dropping invitations from unknown rooms
+(no disco question from the archive walk), as it did for contact-named ones.
+
 **A verification taken back syncs (2026-11-09, since 1.2.5, interop C42).**
 The app's "Accepted" is `omemo trust -state trusted -blind 1`, and a blind
 trust was never recorded, so Verified → Accepted → Verified published

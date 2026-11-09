@@ -3447,6 +3447,17 @@ snit::type tacky_muc {
                     $self VetInvite [jid norm $from] $stanza $mucX
                     return 1
                 }
+                # Since 1.2.6 (interop vm/batch-2 C): an inviter the room
+                # names by its own occupant JID (room/nick), as a
+                # semi-anonymous room relays a member's invitation (Prosody),
+                # is asked of the room the same way and comes as a request,
+                # as a stranger's contact request does: never joined unasked,
+                # and the room's JID is never told as a stranger's
+                # (<Blocked>), whatever it answers.
+                if {[$self NamesOccupant $from $inviter]} {
+                    $self VetInvite [jid norm $from] $stanza $mucX 0
+                    return 1
+                }
                 $self Stranger $from $stanza
                 return 1
             }
@@ -3669,10 +3680,20 @@ snit::type tacky_muc {
         expr {$sub in {to from both}}
     }
 
+    # Whether $inviter, as a mediated invitation from $from names it, is an
+    # occupant JID of that very room (room/nick).
+    method NamesOccupant {from inviter} {
+        if {$inviter eq "" || ![jid valid $inviter] || [jid resource $inviter] eq ""} {
+            return 0
+        }
+        expr {[jid norm [jid bare $inviter]] eq [jid norm $from]}
+    }
+
     # Ask $room, which sent a mediated invitation naming a contact, for its
     # disco#info: a conference identity makes it an <Invite> with -request
-    # 1, anything else (an error, no answer, a user's account) a <Blocked>.
-    method VetInvite {room stanza mucX} {
+    # 1, anything else (an error, no answer, a user's account) a <Blocked>,
+    # or, with $tell 0 (an inviter named by occupant JID), nothing.
+    method VetInvite {room stanza mucX {tell 1}} {
         if {[info exists InviteVetting($room)]} {
             jlog debug "muc: invitation from $room while it is being asked: dropped"
             return
@@ -3680,10 +3701,10 @@ snit::type tacky_muc {
         set InviteVetting($room) 1
         $client iq request -type get -to $room \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnInviteVetted $room $stanza $mucX]
+            -command [mymethod OnInviteVetted $room $stanza $mucX $tell]
     }
 
-    method OnInviteVetted {room stanza mucX answer} {
+    method OnInviteVetted {room stanza mucX tell answer} {
         unset -nocomplain InviteVetting($room)
         set conference 0
         if {[xsearch $answer -get @type] eq "result"} {
@@ -3693,7 +3714,7 @@ snit::type tacky_muc {
         }
         if {!$conference} {
             jlog debug "muc: $room is no room; its invitation dropped"
-            $client emit message <Blocked> -from $room -reason stranger
+            if {$tell} { $client emit message <Blocked> -from $room -reason stranger }
             return
         }
         $self OnInvite $stanza $mucX 1
