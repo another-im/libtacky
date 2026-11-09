@@ -2214,7 +2214,7 @@
       }
     },
     "StorageStatus": {
-      "doc": "The store's state word, a bare string (`storage status`). Since 1.0.4 `call`: the call tier is open and the per-account stores are closed; only calls work.",
+      "doc": "The store's state word, a bare string (`storage status`). Since 1.0.4 `call`: the call tier is open and the per-account stores are closed; only calls work. Since 1.2.6 a request then for a module the call tier has not (chats, avatar, message and the rest but calls, presence, caps, disco, extdisco, push and mam) is answered with the error `<module> <method>: the main tier is closed (storage `call`): ...`, and a notify for one (`chats show`, `chats hide`, `avatar visible`) is dropped; before, both failed with a bare Tcl error, the notify's in the backend's log alone.",
       "kind": "enum",
       "open": true,
       "values": ["locked", "plaintext", "call", "unlocked", "pending-encrypt", "pending-decrypt"]

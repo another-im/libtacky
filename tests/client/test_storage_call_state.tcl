@@ -15,6 +15,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::mockconn
+package require tacky::core::wire
 
 # tacky_type's own `tacky emit` calls need a ::tacky.
 proc callstate_stub_tacky {} {
@@ -164,6 +165,60 @@ test callstate-unlocked-builds-full-clients {out of `call` a client is built ful
         set c [t client alice@example.com]
         list [$c tier] [$c has message] [file tail [[$c store] cget -path]]
     } -result {full 1 alice@example.com.aps}
+
+# The page goes on asking while the tier switches under it (an Android
+# log of 2026-11-08/09: the phone locked, `storage close_main` built the
+# call tier, and the page's `chats hide` as it went out of sight, its
+# `chats show` and `avatar visible` as it came back before the reopen, each
+# reached a client with no chats or avatar module: snit's "delegates method
+# ... to undefined component" in bgerror). The full client has both; what
+# the call tier lacks is answered as such, and a notify for it is dropped.
+test callstate-a-full-client-has-chats-and-avatar \
+    {the client every start builds out of `call` has the chats and avatar modules, and `chats show` and `avatar visible` reach them} \
+    {*}$callstate_env -body {
+        t account add -acc alice@example.com -password pw
+        set c [t client alice@example.com]
+        list [$c tier] [$c has chats] [$c has avatar] \
+            [catch {t chats show -acc alice@example.com -jid peer@example.com}] \
+            [catch {t avatar visible -acc alice@example.com -jid peer@example.com}]
+    } -result {full 1 1 0 0}
+
+test callstate-a-notify-the-call-tier-cannot-take-is-dropped \
+    {in `call` a tokenless frame for a module the call-tier client lacks (chats show, chats hide, avatar visible) is dropped with a log line, not raised into bgerror} \
+    {*}$callstate_env -body {
+        set ::callstate_fake call
+        t account add -acc alice@example.com -password pw
+        interp alias {} ::tacky::backend {} ::t
+        set out {}
+        try {
+            foreach f {
+                {["chats","hide",{"acc":"alice@example.com","jid":"peer@example.com"}]}
+                {["chats","show",{"acc":"alice@example.com","jid":"peer@example.com"}]}
+                {["avatar","visible",{"acc":"alice@example.com","jid":"alice@example.com"}]}
+            } {
+                lappend out [list [catch {::tacky::core::wire::dispatch $f} err] $err]
+            }
+        } finally {
+            interp alias {} ::tacky::backend {}
+        }
+        list [[t client alice@example.com] tier] $out
+    } -result {call {{0 {}} {0 {}} {0 {}}}}
+
+test callstate-a-request-the-call-tier-cannot-take-is-refused-plainly \
+    {in `call` a request for a module the call tier lacks is answered by its -onerror (the wire's token) with the reason, and a direct call raises it with errorcode TACKY TIER} \
+    {*}$callstate_env -body {
+        set ::callstate_fake call
+        t account add -acc alice@example.com -password pw
+        set ::callstate_err {}
+        tacky_call ::t chats list -acc alice@example.com \
+            -command {lappend ::callstate_err ok} \
+            -onerror {lappend ::callstate_err}
+        tacky_call ::t gateway resolve -acc alice@example.com -jid x@tg.example.com \
+            -command {lappend ::callstate_err ok} \
+            -onerror {lappend ::callstate_err}
+        catch {t avatar visible -acc alice@example.com -jid peer@example.com} msg opts
+        list $::callstate_err $msg [dict get $opts -errorcode]
+    } -result {{{chats list: the main tier is closed (storage `call`): this account's client has no chats module until it opens} {gateway resolve: the main tier is closed (storage `call`): this account's client has no search module until it opens}} {avatar visible: the main tier is closed (storage `call`): this account's client has no avatar module until it opens} {TACKY TIER call avatar}}
 
 test callstate-promote-rebuilds-idle-clients-at-once \
     {PromoteClients rebuilds every call-tier client with no call full and connects the enabled ones; a disabled account's client is rebuilt without a dial} \

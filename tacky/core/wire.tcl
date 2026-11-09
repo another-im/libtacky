@@ -1120,8 +1120,21 @@ proc dispatch {msg} {
             [list tacky emit callback <Error> -token $token -result]
     }
     # tacky_call, not backend: it routes a synchronous error to -onerror, and lets a
-    # tokenless one reach bgerror instead of dropping it.
-    tacky_call ::tacky::backend $module $method {*}$args
+    # tokenless one reach bgerror instead of dropping it -- all but a refusal
+    # for a module the account's client was built without (errorcode TACKY
+    # TIER: the call tier's client, while the main tier is closed), which a
+    # notify the page sends as the tier switches under it meets: what it
+    # asked of the module is the full client's, which starts afresh.
+    if {$token ne ""} {
+        return [tacky_call ::tacky::backend $module $method {*}$args]
+    }
+    set code [catch {tacky_call ::tacky::backend $module $method {*}$args} result opts]
+    if {$code == 1 && [lrange [dict getdef $opts -errorcode {}] 0 1] eq {TACKY TIER}} {
+        ::jlog debug "tacky::core::wire: $module $method dropped: $result"
+        return
+    }
+    if {$code == 0} { return $result }
+    return -options $opts $result
 }
 }
 

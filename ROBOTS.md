@@ -1375,6 +1375,15 @@ every client, DekMain is dropped, `<Locked> -reason main`, and `connect`
 builds the call tier; it waits while MainTierBusy says call or transfer
 (calls live_count, file and jinglefile live_count), polling every 2 s,
 dropped by `-cancel 1`, unlock, lock and destroy.
+A request for a module a call-tier client lacks (chats, avatar, message,
+`gateway` = search, ...: all but CALL_MODULES) is refused by tacky_type
+_routeToClient with "<module> <method>: the main tier is closed ..." and
+errorcode `TACKY TIER call <module>` (since 1.2.6; before, snit's
+"delegates method ... to undefined component"), and wire dispatch drops a
+tokenless frame refused so at debug instead of raising it into bgerror: a
+page's `chats hide` as the phone locks, its `chats show` and `avatar
+visible` before the reopen (`tacky_client lacks`, test_storage_call_state's
+callstate-a-*).
 `storage info`
 adds `split`, `tier`, `mainSlots`, `mainHardware`; its `autolock` is the
 shorter of the two files' and `autolockVerified` holds only when both are
