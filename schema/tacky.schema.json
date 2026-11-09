@@ -3477,7 +3477,7 @@
             "value": {"type": "string", "required": true, "doc": "`always`, `on-mention`, `never`, or `unspecified` to remove the setting for that scope."}
           },
           "reply": "string",
-          "notes": "Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and <advanced/> are kept."
+          "notes": "Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and <advanced/> are kept. Since 1.2.4 a scoped set (category given, value not `unspecified`) on a bookmark with no attribute-free setting (a conference/text one counts as it) also writes the attribute-free one with the same value, XEP-0492 §3's fallback for every other client; and an unscoped set that replaces a conference/text setting carries that setting's <advanced/> over when the replaced attribute-free one had none."
         },
         "storage": {
           "kind": "request",

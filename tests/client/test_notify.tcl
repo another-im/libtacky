@@ -390,6 +390,10 @@ test notify-room-xep0492-for-another-client-kind-does-not-apply \
     {a XEP-0492 setting scoped to client/phone is not this pc client's: the room keeps its default} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
+        # The account-wide setting first, the room's default: a scoped
+        # write with none would add it with its own value (XEP-0492 §3's
+        # fallback, since 1.2.4), which is every client's.
+        $::_client bookmarks set_notification -jid room@conf.example.com -value on-mention
         $::_client bookmarks set_notification -jid room@conf.example.com \
             -category client -type phone -value always
         notify_room_message room@conf.example.com bob "good morning all"
