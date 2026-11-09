@@ -2330,3 +2330,25 @@ test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 
         set rows [::test::omemoclient::romeoRows]
         list [llength $rows] [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
     } -result {1 👍}
+
+# ---- the bare outer <retract/> beside an envelope that does not open (IA-4) ---
+
+test omemo-client-outer-retract-on-an-unreadable-envelope-applies-nothing {a :2 message whose envelope is not for us, with a bare <retract/> beside it, retracts nothing: the outer copy is the server's, never read (IA-4)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        set s [::test::omemoclient::romeoSends "This message was retracted." v2 \
+            [list [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]]]]
+        # The ciphertext is someone else's: no key for our device.
+        set enc [lindex [xsearch $s encrypted] 0]
+        set encD [::xmpp::client::omemo::encFromNode $enc]
+        dict set encD keys [lmap k [dict get $encD keys] { dict set k device 7; set k }]
+        set s [dict set s children [lmap ch [dict get $s children] {
+            if {[dict get $ch tag] eq "encrypted"} { set ch [::xmpp::client::omemo::encToNode $encD] }
+            set ch
+        }]]
+        c conn feed $s
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [dict get [lindex $rows 0] body] [dict get [lindex $rows 0] retracted] \
+            [expr {"This message was retracted." in [lmap r $rows { dict get $r body }]}]
+    } -result {mango 0 0}
