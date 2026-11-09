@@ -599,22 +599,31 @@ namespace eval ::test::omemo2_int {
         }
         waitFor {[llength [stanzas $mark out $peer]] > 0}
         set sent [lindex [stanzas $mark out $peer] 0]
+        # Beside the ciphertext: since 1.2.4 XEP-0384's fallback body (an
+        # invite rings: a push service wakes for an OMEMO message with a
+        # body), the XEP-0380 marker and <store/>, nothing of the call.
+        regsub -all {<encrypted\s.*?</encrypted>} $sent "" outer
+        set tags [lmap {- t} [regexp -all -inline {<([A-Za-z][A-Za-z0-9_-]*)[\s/>]} $outer] { set t }]
+        set text ""
+        regexp {<body[^>]*>([^<]*)</body>} $outer -> text
+        set text [string map {&apos; ' &quot; \" &lt; < &gt; > &amp; &} $text]
         list sent [peerProfilesIn $sent $peer] \
             clear [expr {[string first urn:xmpp:call-invites:0 $sent] >= 0}] \
-            body [expr {[string first <body $sent] >= 0}]
+            outer [lrange $tags 1 end] \
+            fallback [expr {$text eq $::xmpp::client::omemo::FALLBACK_BODY}]
     }
 
     test omemo2-int-groupcall-invite-v2-peer \
-        {a call invite to a Kaidan-like peer goes inside the OMEMO 2 envelope, nothing of it in the clear} \
+        {a call invite to a Kaidan-like peer goes inside the OMEMO 2 envelope, nothing of it in the clear: beside it XEP-0384's fallback body, the marker and <store/>} \
         {*}[with botV2 omemo2] -body {
             ::test::omemo2_int::callInvite $::test::omemo2_int::V2
-        } -result {sent v2 clear 0 body 0}
+        } -result {sent v2 clear 0 outer {body encryption store} fallback 1}
 
     test omemo2-int-groupcall-invite-dual-peer \
-        {a call invite to a peer that speaks both goes to its OMEMO 2 device alone, inside the envelope} \
+        {a call invite to a peer that speaks both goes to its OMEMO 2 device alone, inside the envelope, the fallback body, the marker and <store/> beside it} \
         {*}[with botDual omemo2] -body {
             ::test::omemo2_int::callInvite $::test::omemo2_int::DUAL
-        } -result {sent v2 clear 0 body 0}
+        } -result {sent v2 clear 0 outer {body encryption store} fallback 1}
 
     test omemo2-int-groupcall-invite-legacy-peer-refused \
         {a call invite to a Gajim-like peer (OMEMO 0.3 alone) is refused, nothing sent} \
