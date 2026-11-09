@@ -23,7 +23,7 @@ the account's other devices, so a key checked once is checked everywhere.
 - Blind trust is never synced as trust; only the user's word is. A key
   the user had verified and then moved to blind trust ("Accepted") is a
   word too: the verification taken back, synced as `undecided` marked
-  `blind='1'` (since 1.2.6).
+  `blind='1'` (since 1.2.5).
 - The server must not be able to make a device trusted: only this device
   or a device of ours the user verified may write the list.
 - Decisions are merged per device, the newest stamp winning, not replaced
@@ -61,11 +61,11 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
   `untrusted`, `undecided` (a decision taken back) or `accepted` (`fp`
   accepted as the device's new key).
 - `ts`: when the decision was taken, microseconds since the epoch.
-- `blind` (since 1.2.6, optional): `1` on an `undecided` alone, a
+- `blind` (since 1.2.5, optional): `1` on an `undecided` alone, a
   verification taken back while the key stays trusted blind on the device
   that took it (the user moved a verified key to "Accepted"). Absent
   otherwise; on any other state, or with another value, it is ignored. A
-  reader older than 1.2.6 reads the entry as a plain `undecided`.
+  reader older than 1.2.5 reads the entry as a plain `undecided`.
 
 On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 `current`, published with the private options; see
@@ -96,7 +96,7 @@ Recording a decision (`omemo.tcl:RecordDecision`):
   and by `accept_identity` (accepted). `omemo trust -blind 1` records
   `undecided` with `blind` when the device was verified here (trusted, not
   blind) or the decision kept about it is a `trusted` for its current key
-  (since 1.2.6; before, nothing was recorded and the other devices kept the
+  (since 1.2.5; before, nothing was recorded and the other devices kept the
   verification). Nothing is recorded about this device itself, or for a
   device whose key is not known here.
 - Kept in the store module `omemo_decision` as `{jid device} -> {fp state
@@ -106,7 +106,7 @@ Recording a decision (`omemo.tcl:RecordDecision`):
   published.
 - A decision the same as the one kept (key, state, `blind`) is not
   recorded again unless the device's row moved from what the user saw
-  (verified, trusted blind, untrusted, undecided) since 1.2.6: the row may
+  (verified, trusted blind, untrusted, undecided) since 1.2.5: the row may
   have changed without a decision, and the other devices may hold what it
   no longer says.
 
@@ -146,7 +146,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
      an `accepted`. A synced `trusted` is recorded as a verification
      (`NoteVerified`), which ends blind trust for that contact as a
      verification here does.
-   - `undecided` with `blind='1'` (since 1.2.6, `omemo.tcl:TakeBackBlind`):
+   - `undecided` with `blind='1'` (since 1.2.5, `omemo.tcl:TakeBackBlind`):
      a device trusted here stays trusted, blind, its verification gone
      (blind trust for the contact may take over again); one not trusted
      here becomes `undecided`, as a plain take-back. It never makes a
@@ -166,7 +166,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   blind trust is recorded as the verification taken back (`undecided`,
   `blind='1'`), so a later verification goes up again and the other
   devices never keep a verification the user withdrew.
-- A device older than 1.2.6 that carries an entry with `blind='1'` on
+- A device older than 1.2.5 that carries an entry with `blind='1'` on
   republishes it without the attribute (same stamp); a device that reads
   that copy first takes the device back to `undecided` rather than trusted
   blind: a downgrade, never an upgrade.
