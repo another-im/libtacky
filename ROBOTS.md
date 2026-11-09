@@ -531,8 +531,20 @@ never joined unasked. A room that answers as no conference, or not at all,
 drops it with no `<Blocked>` (a room's JID is never a stranger's notice).
 An inviter named by another room's occupant JID, or a stranger, is dropped
 as before; `messages_from_strangers` open still admits all of them at once
-(`-request 0`). The catch-up keeps dropping invitations from unknown rooms
-(no disco question from the archive walk), as it did for contact-named ones.
+(`-request 0`). Two more in the same release: an
+invitation of either kind the account archive kept while we were away is
+no longer dropped by the catch-up (CatchupPage hands it to muc
+ArchivedInvite): the room is asked the same way, and once it answers as a
+conference the archived result is filed as its page would have filed it
+(message FileVettedInvites, CatchupPage's replay), a row in `room?join`
+rung by nothing, as history is; from the archive nothing is ever told as
+`<Blocked>`. And a room's request merges what follows it: while the room's
+question is out, or while its invitation row is pending (neither accepted
+nor declined: messagestore pendingInvite, muc RequestPending), another
+invitation from it, live or archived, makes no new row and no new
+`<Invite>` (a burst in the archive keeps its newest). Once the user
+declines (the chat goes, holding declined invitations alone), the next
+invitation is a new request.
 
 **Call answers the way the invite came (2026-11-10, since 1.2.6, interop
 vm/batch-2 G).** Since 1.2.1 every XEP-0482 invite and answer in a chat

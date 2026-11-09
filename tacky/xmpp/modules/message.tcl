@@ -2401,11 +2401,19 @@ snit::type tacky_message {
                         # we know or the stranger rule admits (muc's
                         # RoomKnownOrAdmitted). One live would have asked the
                         # room about (VetInvite) is not asked now, and dropped.
+                        # Since 1.2.6 one live would have asked the room about
+                        # is asked now too (muc ArchivedInvite), filed once the
+                        # room answers as a conference (FileVettedInvites).
                         set inviteChat [$self InviteChat $msgNode]
                         if {$inviteChat ne ""} {
-                            if {![$client muc RoomKnownOrAdmitted \
-                                    [xsearch $msgNode -get @from] $msgNode]} {
-                                jlog debug "MAM: relayed invite from [xsearch $msgNode -get @from] dropped by the stranger rule"
+                            set iFrom [xsearch $msgNode -get @from]
+                            if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
+                                    && ![$client muc ArchiveVetted $iFrom]} {
+                                if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
+                                    jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
+                                } else {
+                                    jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
+                                }
                                 continue
                             }
                             set chatJid $inviteChat
@@ -2890,6 +2898,15 @@ snit::type tacky_message {
         set held [dict get $StrangerHeld held]
         dict lappend held $fromBare $resultNode
         dict set StrangerHeld held $held
+    }
+
+    # Archived relayed invitations from rooms that answered as conferences
+    # once asked (muc ArchivedInvite, OnInviteVetted): filed as their page
+    # would have filed them, bounding and sweeping nothing (CatchupPage's
+    # replay).
+    method FileVettedInvites {resultNodes} {
+        $self CatchupPage [dict create messages $resultNodes complete 0] "" "" 0 "" 1
+        return
     }
 
     # The held results of the senders $jids, in the order they came, and

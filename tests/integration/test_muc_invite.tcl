@@ -211,7 +211,7 @@ namespace eval ::test::muc_invite_int {
     # says it is one, and the room is never told as a stranger. ejabberd,
     # MongooseIM and Openfire name the real JID there, a stranger's.
     test muc-invite-int-occupant-named-is-a-request \
-        {with messages_from_strangers off, a semi-anonymous room's relayed invite naming its occupant JID reaches the invitee as an <Invite> request, with no <Blocked> for the room and no join} \
+        {with messages_from_strangers off, a semi-anonymous room's relayed invite naming its occupant JID reaches the invitee as an <Invite> request, with no <Blocked> for the room and no join; a second one while it is pending merges into it} \
         -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { ::test::muc_invite_int::setup } \
         -cleanup { ::test::muc_invite_int::cleanup } \
@@ -230,11 +230,26 @@ namespace eval ::test::muc_invite_int {
                 [tacky client $JULIET] muc invite -jid $room -to $ROMEO -reason "occupant"
             }]
             after 300; update
+            # Since 1.2.6 a second invitation while the request is pending
+            # merges into it: no new <Invite>, no new row.
+            set again [namespace current]::_again
+            set $again 0
+            set tag2 [tacky listen muc <Invite> -acc $ROMEO [list apply {{v args} {
+                incr $v
+            }} $again]]
+            [tacky client $JULIET] muc invite -jid $room -to $ROMEO -reason "again"
+            set rows 0
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            foreach m [dict get [[tacky client $ROMEO] message messagestore get latest \
+                    ${room}?join] messages] {
+                if {[dict getdef [dict getdef $m content {}] type ""] eq "invite"} { incr rows }
+            }
             tacky unlisten $tag
+            tacky unlisten $tag2
             list [dict get $ev -from] [dict get $ev -request] [dict get $ev -reason] \
                 [expr {$room in [set $blocked]}] \
-                [[tacky client $ROMEO] muc is_joined -jid $room]
-        } -match glob -result {inv-*@conference.example.local/juliet 1 occupant 0 0}
+                [[tacky client $ROMEO] muc is_joined -jid $room] [set $again] $rows
+        } -match glob -result {inv-*@conference.example.local/juliet 1 occupant 0 0 0 1}
 
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else

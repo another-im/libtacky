@@ -177,6 +177,95 @@ test muc-strangers-invite-naming-another-rooms-occupant-is-dropped \
             [expr {[ms_info_query new@muc.example.org] ne ""}]
     } -result {0 new@muc.example.org 0}
 
+# A relayed invitation as the account archive keeps it, from $room naming
+# $inviter, under archive id $id.
+proc ms_archived {room inviter id {stamp 2024-01-01T00:00:00Z}} {
+    j result -ns urn:xmpp:mam:2 -id $id -queryid "" {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -from $room -to $::acc {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j invite -from $inviter { j reason -body "while away" }
+                }
+            }
+        }
+    }
+}
+
+# The account catch-up bringing the results $args.
+proc ms_catchup {args} {
+    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        [dict create messages $args complete 1]
+}
+
+# The disco#info queries sent to $to.
+proc ms_info_queries {to} {
+    llength [lmap st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $to
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        set st
+    }]
+}
+
+# Since 1.2.6: what the archive kept while we were away is asked of the
+# room as live would ask it, not dropped.
+test muc-strangers-archived-occupant-named-invite-becomes-the-request \
+    {an archived relayed invitation from a room we do not know, naming its occupant JID, asks the room once and, as it answers as a conference, is stored in room?join as the request: one row for a burst of three, no 1:1 row, no <Invite> rung from history, no <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_catchup [ms_archived new@muc.example.org new@muc.example.org/alice a1 2024-01-01T00:00:00Z] \
+            [ms_archived new@muc.example.org new@muc.example.org/alice a2 2024-01-01T00:01:00Z] \
+            [ms_archived new@muc.example.org new@muc.example.org/alice a3 2024-01-01T00:02:00Z]
+        set before [list [ms_rows new@muc.example.org?join] [ms_info_queries new@muc.example.org]]
+        ms_info_answer new@muc.example.org conference
+        set m [lindex [dict get [$::_client message messagestore get latest new@muc.example.org?join] messages] end]
+        list $before [ms_rows new@muc.example.org?join] [dict get $m content type] \
+            [dict get $m content room] [ms_rows new@muc.example.org] [ms_events <Invite>] [ms_blocked]
+    } -result {{0 1} 1 invite new@muc.example.org 0 0 {}}
+
+test muc-strangers-archived-contact-named-invite-becomes-the-request \
+    {an archived relayed invitation from a room we do not know, naming a contact, is stored as the request once the room answers as a conference} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_catchup [ms_archived new@muc.example.org friend@example.org/pc b1]
+        ms_info_answer new@muc.example.org conference
+        list [ms_rows new@muc.example.org?join] [ms_blocked]
+    } -result {1 {}}
+
+test muc-strangers-archived-invite-from-no-room-is-dropped-untold \
+    {an archived invitation whose sender answers as no conference, or with an error, stores nothing and tells no <Blocked>; one naming a stranger asks nobody} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_catchup [ms_archived gone@muc.example.org gone@muc.example.org/alice c1] \
+            [ms_archived acct@example.net friend@example.org/pc c2] \
+            [ms_archived other@muc.example.org nobody@example.net/pc c3]
+        ms_info_answer gone@muc.example.org error
+        ms_info_answer acct@example.net account registered
+        list [ms_rows gone@muc.example.org?join] [ms_rows acct@example.net?join] \
+            [ms_rows other@muc.example.org?join] [ms_info_queries other@muc.example.org] [ms_blocked]
+    } -result {0 0 0 0 {}}
+
+test muc-strangers-repeated-invite-merges-into-the-pending-request \
+    {once a room's request stands (its row pending), another invitation from it, live or archived, is that request: no new row, no new <Invite>, the room not asked again; once declined, a new one is a new request} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite new@muc.example.org new@muc.example.org/alice
+        ms_info_answer new@muc.example.org conference
+        set first [list [ms_events <Invite>] [ms_rows new@muc.example.org?join]]
+        ms_invite new@muc.example.org new@muc.example.org/alice
+        ms_invite new@muc.example.org new@muc.example.org/bob
+        ms_catchup [ms_archived new@muc.example.org new@muc.example.org/alice d1 2030-01-01T00:00:00Z]
+        set again [list [ms_events <Invite>] [ms_rows new@muc.example.org?join] \
+            [ms_info_queries new@muc.example.org]]
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest \
+            new@muc.example.org?join] messages] end] timestamp]
+        $::_client muc decline_invite -chat new@muc.example.org?join -timestamp $ts
+        ms_invite new@muc.example.org new@muc.example.org/alice
+        list $first $again [ms_info_queries new@muc.example.org]
+    } -result {{1 1} {1 1 1} 2}
+
 test muc-strangers-repeated-invites-ask-the-room-once \
     {invitations from one unknown room while its answer is pending ask it once and come as one request} \
     {*}$ms_common -body {

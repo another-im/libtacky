@@ -8879,7 +8879,7 @@
             "jid": {"type": "jid"},
             "password": {"type": "string", "doc": "The room's password the invitation carried, \"\" for none: the one place it reaches the host (the stored invite's content leaves it out; `accept_invite` joins with it)."},
             "reason": {"type": "string"},
-            "request": {"type": "bool", "doc": "1 for a mediated invitation from a room we neither know nor admit, passed only because it names a roster contact as `from`, or (since 1.2.6) an occupant JID of that very room (`room/nick`, as a semi-anonymous room relays a member's invitation: Prosody), and the room's disco#info says it is a conference: `from` is the room's unchecked word, so show it as a request for the user to accept or decline, never join on it unasked. 0 otherwise. Before 1.0.0-beta2 such an invitation was dropped as a stranger's."}
+            "request": {"type": "bool", "doc": "1 for a mediated invitation from a room we neither know nor admit, passed only because it names a roster contact as `from`, or (since 1.2.6) an occupant JID of that very room (`room/nick`, as a semi-anonymous room relays a member's invitation: Prosody), and the room's disco#info says it is a conference: `from` is the room's unchecked word, so show it as a request for the user to accept or decline, never join on it unasked; since 1.2.6 another invitation from that room while its row is pending (neither accepted nor declined) comes as no new event and no new row, and one the account archive kept while we were away becomes the same row once the room answers (no event: history). 0 otherwise. Before 1.0.0-beta2 such an invitation was dropped as a stranger's."}
           }
         },
         "InviteFailed": {
