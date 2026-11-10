@@ -1,0 +1,35 @@
+libdatachannel 0.24.6, src/capi.cpp: a process that exits with a peer
+connection of the C API still open crashes in exit(). The API's globals are
+namespace-scope statics of one file, destroyed in the reverse order of their
+definitions, and userPointerMap and mutex were defined last, so destroyed
+first; peerConnectionMap, destroyed after them, destroys each PeerConnection
+it still holds, whose remoteClose changes the state, and the state callback
+rtcSetStateChangeCallback installed looks the user pointer up
+(getUserPointer) in the destroyed map under the destroyed mutex. glibc 2.43
+with gcc 16 (Debian forky) segfaults there (test_contract's exit section,
+the child killed by SIGSEGV); older toolchains read the freed map unharmed.
+Here the two are defined before the maps, so they outlive every map's
+destructor. Applied by the Makefile's libdatachannel rule.
+
+--- a/src/capi.cpp
++++ b/src/capi.cpp
+@@ -25,6 +25,10 @@
+ 
+ namespace {
+ 
++// Defined first, so destroyed last: the maps' destructors close what they
++// hold, whose callbacks look the user pointer up under the mutex.
++std::unordered_map<int, void *> userPointerMap;
++std::mutex mutex;
+ std::unordered_map<int, shared_ptr<PeerConnection>> peerConnectionMap;
+ std::unordered_map<int, shared_ptr<DataChannel>> dataChannelMap;
+ std::unordered_map<int, shared_ptr<Track>> trackMap;
+@@ -36,8 +40,6 @@
+ std::unordered_map<int, shared_ptr<WebSocket>> webSocketMap;
+ std::unordered_map<int, shared_ptr<WebSocketServer>> webSocketServerMap;
+ #endif
+-std::unordered_map<int, void *> userPointerMap;
+-std::mutex mutex;
+ int lastId = 0;
+ 
+ optional<void *> getUserPointer(int id) {
