@@ -1293,6 +1293,8 @@ snit::type tacky_omemo {
         $client bus subscribe $self muc:<Joining>   [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>      [mymethod OnMucLeft]
+        # A destroyed room is left too, for good (since 1.2.7).
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Presence>  [mymethod OnMucPresence]
         $client bus subscribe $self muc:<RoomInfo>  [mymethod OnMucRoomInfo]
         $client bus subscribe $self muc:<PrivacyChanged> [mymethod OnMucPrivacy]

@@ -214,7 +214,7 @@ snit::type tacky_push {
         if {$stored ne "" && ![catch {dict size $stored}]} { set MutedAt $stored }
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self notify:<Settings> [mymethod OnMuteSettings]
-        foreach ev {bookmarks:<Changed> muc:<Joined> muc:<NickChanged> muc:<Left>} {
+        foreach ev {bookmarks:<Changed> muc:<Joined> muc:<NickChanged> muc:<Left> muc:<Destroyed>} {
             $client bus subscribe $self $ev [mymethod MuteChanged]
         }
         $client bus subscribe $self <Resumed> [mymethod OnResumed]

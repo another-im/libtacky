@@ -66,6 +66,8 @@ snit::type tacky_author {
         $client bus subscribe $self muc:<Unavailable> [mymethod OnMucUnavailable]
         $client bus subscribe $self muc:<NickChanged> [mymethod OnMucNickChanged]
         $client bus subscribe $self muc:<Left>        [mymethod OnMucLeft]
+        # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
+        $client bus subscribe $self muc:<Destroyed>   [mymethod OnMucLeft]
     }
 
     destructor {

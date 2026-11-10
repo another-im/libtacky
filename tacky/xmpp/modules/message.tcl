@@ -474,6 +474,9 @@ snit::type tacky_message {
         $client bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>   [mymethod OnMucLeft]
+        # A destroyed room is left too, told as <Destroyed> alone, and for
+        # good: no -involuntary, so its walk's frontier goes (since 1.2.7).
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]

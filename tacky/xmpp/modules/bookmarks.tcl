@@ -1494,16 +1494,23 @@ snit::type tacky_bookmarks {
     # owner's, or our destroy_room's answer) is not joined again: its
     # bookmark's autojoin is cleared, so no sign-in's autojoin turns the
     # destroy into a recreate. The bookmark itself is kept for the host to
-    # remove or keep (since 1.2.2).
+    # remove or keep (since 1.2.2). We are out of the room as after a
+    # <Left> (muc tells a destroy as <Destroyed> alone), so its state is
+    # left and told as <RoomState>, the chat list's row with it: a room
+    # destroyed in front of us no longer reads as joined (since 1.2.7).
     method OnMucDestroyed {args} {
         set jid [dict getdef $args -jid ""]
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         set row [$self Row $jid]
-        if {$row eq "" || ![dict get $row autojoin]} return
-        jlog inform "$jid: destroyed; its bookmark's autojoin cleared"
-        if {[catch {$self item -jid $jid -autojoin 0 -onerror [list jlog warn]} err]} {
-            jlog warn "bookmarks: autojoin of destroyed $jid not cleared: $err"
+        if {$row ne "" && [dict get $row autojoin]} {
+            jlog inform "$jid: destroyed; its bookmark's autojoin cleared"
+            if {[catch {$self item -jid $jid -autojoin 0 -onerror [list jlog warn]} err]} {
+                jlog warn "bookmarks: autojoin of destroyed $jid not cleared: $err"
+            }
         }
+        dict set mucStatus $jid left
+        dict unset mucReason $jid
+        $self EmitRoomState $jid
     }
 
 

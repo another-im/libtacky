@@ -135,6 +135,8 @@ snit::type tacky_avatar {
         $client bus subscribe $self muc:<Unavailable> [mymethod OnOccupantGone]
         $client bus subscribe $self muc:<NickChanged> [mymethod OnOccupantNick]
         $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
+        # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnRoomLeft]
     }
 
     # An occupant gone, or gone from its old nick: nothing parked for that
