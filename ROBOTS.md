@@ -590,6 +590,11 @@ A receiver files it as before: one row in the inviter's chat, in our
 words (InviteBody), never a chat with the room's JID. A sender's direct
 and mediated invitation are still two rows (the inviter's chat and
 room?join), live as from the archive; both read joined once the room is.
+The call tier (callinbox notice) tells a direct invitation, bodied or
+bodyless (Conversations, Gajim), as `notify <Sealed>` kind `invite`, chat
+the inviter's bare JID, where the full client files it; it used to be kind
+`chat` with a body and nothing without one, so a locked Android missed the
+app's grant-plus-direct invitation (r11).
 
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated

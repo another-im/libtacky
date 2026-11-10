@@ -317,7 +317,8 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`), an OTR body (`secret`, the sender's full
 # JID: the secret chat's, since 1.2.0), a room's relayed invitation
-# (`invite`, the room's chat room?join, since 1.2.8). Never a copy of our own send, a receipt, a
+# (`invite`, the room's chat room?join, since 1.2.8), a XEP-0249 direct
+# invitation, bodied or not (`invite`, the inviter's bare JID, since 1.2.8). Never a copy of our own send, a receipt, a
 # marker, a chat state, a pubsub event, an error or a headline; nor what
 # changes a message already there rather than bringing one -- a correction
 # (XEP-0308), a retraction or a moderation (XEP-0424, XEP-0425, also the
@@ -360,7 +361,13 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # room's bare JID with a muc#user <invite/>), which may come bodyless.
     set invite [expr {$type in {"" normal} && [jid resource $from] eq ""
         && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get node] ne ""}]
-    if {!$encrypted && !$invite && [string trim $body] eq ""} { return "" }
+    # A XEP-0249 direct invitation (a <x jabber:x:conference/> from the
+    # inviter, not a room's traffic), which Conversations and Gajim send
+    # bodyless: since 1.2.8 kind `invite` too, its chat the inviter's, where
+    # the full client files it (muc OnDirectInvite).
+    set direct [expr {!$invite && $type in {"" normal chat}
+        && [xsearch $stanza x -ns jabber:x:conference -get @jid] ne ""}]
+    if {!$encrypted && !$invite && !$direct && [string trim $body] eq ""} { return "" }
     set bare [jid norm [jid bare $from]]
     set res [jid resource $from]
     # Sent quietly (docs/protocol/silent-0.md): the marker beside everything,
@@ -389,6 +396,9 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # room as a 1:1 message, refused (an Android QA run of 2026-11-10).
     if {$invite} {
         return [dict create chat $bare?join nick "" kind invite encrypted 0 silent $silent {*}$ids]
+    }
+    if {$direct} {
+        return [dict create chat $bare nick "" kind invite encrypted 0 silent $silent {*}$ids]
     }
     if {$type eq "groupchat"} {
         return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent {*}$ids]
