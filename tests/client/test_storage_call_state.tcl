@@ -1699,3 +1699,35 @@ test keep-the-ack-hold-goes-with-the-stream \
         $f Durable
         list $held $call $full [$f ackHeld] [expr {[$f conn get_durables] - $durables}]
     } -result {1 {call 1 0} {full 1 0} 0 1}
+
+# An Android QA run of 2026-11-10 (0.8.0 on 1.2.7): a room's relayed
+# invitation that came while the main tier was closed was told as a 1:1
+# from the room's bare JID, so the notice opened a chat with the room itself
+# ("Not available"), where nothing could join and what was written went to
+# the room as a 1:1 message, refused. Since 1.2.8 it is kind `invite`, its
+# chat the room's own, where the full client files it.
+test closemain-a-relayed-invite-is-told-as-the-rooms-invite \
+    {a room's relayed invitation to the call tier is told as notify <Sealed> kind invite naming the room's chat (room?join), and filed there, never in a 1:1 chat with the room} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from team@conference.example.com -to alice@example.com -type normal -id inv1 {
+            j body -body "ann@example.com/js invites you to the room team@conference.example.com"
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from ann@example.com/js
+            }
+            j x -ns jabber:x:conference -jid team@conference.example.com
+        }]
+        set notices [closetest_events notify <Sealed>]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        update
+        set full [t client alice@example.com]
+        list $notices \
+            [llength [$full message messagestore rows team@conference.example.com]] \
+            [llength [$full message messagestore rows team@conference.example.com?join]]
+    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
