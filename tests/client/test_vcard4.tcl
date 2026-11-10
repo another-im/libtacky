@@ -387,15 +387,37 @@ test vcard4-set-keeps-the-last-access {a set with no -access keeps the access re
         list $before [dict get $opts pubsub#access_model]
     } -result {public open}
 
-test vcard4-set-on-a-converting-server-writes-no-vcard-temp {where the server converts vcard-temp (XEP-0398) the vCard4 item is all set writes} \
+test vcard4-set-on-a-converting-server-writes-no-vcard-temp {where the server converts the profile into vcard-temp (Prosody's mod_vcard_legacy, XEP-0398 advertised) set reads vcard-temp again and, finding the name there, writes none} \
     {*}$v4_common \
     -body {
         v4_own_up {} "" urn:xmpp:pep-vcard-conversion:0
         set ::got ""
         c vcard set -fn Ana -command {apply {{p} { set ::got $p }}}
         v4_answer [v4_iq v4-pub] result
+        v4_answer [v4_iq temp-get] result { j vCard -ns vcard-temp { j FN -body Ana } }
         list [v4_iq temp-set] [dict get $::got fn]
     } -result {{} Ana}
+
+# Interop #9 C47: ejabberd and anotherim-server advertise XEP-0398 but
+# convert the avatar alone; a vcard-temp-only reader (Kaidan) found no name.
+test vcard4-set-on-an-avatar-only-converting-server-writes-the-name-to-vcard-temp {where the server advertises XEP-0398 but its vcard-temp lacks the name (ejabberd), set writes FN, N and NICKNAME there, the PHOTO it holds kept} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} "" urn:xmpp:pep-vcard-conversion:0
+        set ::got ""
+        c vcard set -fn {Ana Lima} -given Ana -family Lima -nickname ana -email {a@x.org} \
+            -command {apply {{p} { set ::got $p }}}
+        v4_answer [v4_iq v4-pub] result
+        v4_answer [v4_iq temp-get] result {
+            j vCard -ns vcard-temp { j PHOTO { j TYPE -body image/png; j BINVAL -body iVBO } }
+        }
+        set tset [v4_iq temp-set]
+        v4_answer $tset result
+        list [xsearch $tset vCard FN -get body] [xsearch $tset vCard N GIVEN -get body] \
+            [xsearch $tset vCard N FAMILY -get body] [xsearch $tset vCard NICKNAME -get body] \
+            [xsearch $tset vCard PHOTO TYPE -get body] [llength [xsearch $tset vCard EMAIL]] \
+            [dict get $::got fn]
+    } -result {{Ana Lima} Ana Lima ana image/png 0 {Ana Lima}}
 
 test vcard4-set-refused-reaches-onerror {a refused vCard4 publish reaches -onerror and writes nothing more} \
     {*}$v4_common \

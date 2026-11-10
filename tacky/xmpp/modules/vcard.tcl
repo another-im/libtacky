@@ -1747,20 +1747,23 @@ snit::type tacky_vcard {
         $self SetTemp [::tacky::vcardmap::Changes $all] $access $command $onerror
     }
 
-    # A server with XEP-0398's urn:xmpp:pep-vcard-conversion:0 is taken to
-    # build the vcard-temp copy from the PEP nodes itself, so none is
-    # written here. Prosody's mod_vcard_legacy does, for the whole profile;
-    # XEP-0398 covers only the avatar, and ejabberd, which advertises it,
-    # converts the avatar alone, so there vcard-temp stays as it was (the
-    # interop runs of 2026-11-07; writing it there is a choice still open).
-    # Under "contacts only" the promise then rests on that server's bridge
-    # serving vcard-temp by the vCard4 node's presence access model, which
-    # XEP-0398 does not require and libtacky cannot check (the final audit
-    # of 2026-10-27, L11: documented, not verified; Prosody's
-    # mod_vcard_legacy is the case in point).
+    # A server with XEP-0398's urn:xmpp:pep-vcard-conversion:0 may build
+    # the vcard-temp copy from the PEP nodes itself: Prosody's
+    # mod_vcard_legacy does, for the whole profile. XEP-0398 covers only the
+    # avatar, though, and ejabberd (and anotherim-server), which advertise
+    # it, convert the avatar alone, so a vcard-temp-only reader (Kaidan
+    # 0.16) found no name there (interop #9 C47). Our vcard-temp is read
+    # again instead (SetTempConverted): when it already holds the name
+    # fields the item now has, the server converted and nothing is written;
+    # else FN, N and NICKNAME are written to it, as a server without the
+    # feature has the name written. Under "contacts only" the rest of the
+    # promise rests on the bridge serving vcard-temp by the vCard4 node's
+    # presence access model, which XEP-0398 does not require and libtacky
+    # cannot check (the final audit of 2026-10-27, L11: documented, not
+    # verified; Prosody's mod_vcard_legacy is the case in point).
     method SetTemp {changes access command onerror} {
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
-            $self AnswerOwn $command
+            $self Fetch [mymethod SetTempConverted $changes $access $command $onerror] $onerror
             return
         }
         set card [::tacky::vcardmap::applyTemp $CachedVCard $changes $access]
@@ -1768,6 +1771,30 @@ snit::type tacky_vcard {
             $self AnswerOwn $command
             return
         }
+        $client iq request -type set -payload $card \
+            -command [mymethod OnSetTemp $card $command $onerror]
+    }
+
+    # The name of $changes written to our vcard-temp, just read again, on a
+    # converting server that left it out (SetTemp).
+    method SetTempConverted {changes access command onerror} {
+        set names {}
+        foreach f {fn given family nickname} {
+            if {[dict exists $changes $f]} { dict set names $f [dict get $changes $f] }
+        }
+        # Converted is judged by FN (or, with no FN, NICKNAME) alone: a
+        # vcard-temp write on a server that converts it back into the vCard4
+        # item (mod_vcard_legacy) would put a narrower card over the item,
+        # so nothing is written where the server shows it has our name.
+        set held [::tacky::vcardmap::parseTemp $CachedVCard]
+        set fn [dict getdef $names fn ""]
+        set converted [expr {[dict get $held fn] eq $fn && ($fn ne ""
+            || [dict get $held nickname] eq [dict getdef $names nickname ""])}]
+        if {$converted} {
+            $self AnswerOwn $command
+            return
+        }
+        set card [::tacky::vcardmap::applyTemp $CachedVCard $names $access]
         $client iq request -type set -payload $card \
             -command [mymethod OnSetTemp $card $command $onerror]
     }
