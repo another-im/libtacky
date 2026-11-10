@@ -1134,10 +1134,22 @@ snit::type tacky_chatsync {
         }
         set ts [::xmpp::client::pte_seal::stampOf $draftNode]
         # Ours when not older: an equal stamp is our own publish coming back.
-        if {[dict exists $Drafts $jid] && [dict get $Drafts $jid ts] >= $ts} return
+        # Every drop is logged, as the list path's are (interop #24 M18: a
+        # replayed older draft went without a line).
+        if {[dict exists $Drafts $jid] && [dict get $Drafts $jid ts] >= $ts} {
+            if {$ts < [dict get $Drafts $jid ts]} {
+                jlog debug "chatsync: draft for $jid on the server is older than the one here (stamp $ts), not applied"
+            } else {
+                jlog debug "chatsync: draft for $jid on the server is the one here (stamp $ts), not applied again"
+            }
+            return
+        }
         # Not newer than our own clear: the echo of a draft we have since
         # sent or emptied, still on its way when the clear went out.
-        if {[dict exists $Cleared $jid] && [dict get $Cleared $jid] >= $ts} return
+        if {[dict exists $Cleared $jid] && [dict get $Cleared $jid] >= $ts} {
+            jlog debug "chatsync: draft for $jid on the server is not newer than its clear here (stamp $ts), not applied"
+            return
+        }
         if {[catch {$client pte_seal openSealed $context $ts $draftNode} text opts]} {
             # One of pte_seal's fixed reasons, never the text.
             if {[lindex [dict get $opts -errorcode] 1] eq "REFUSED"} {
