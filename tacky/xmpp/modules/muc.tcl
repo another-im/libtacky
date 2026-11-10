@@ -42,7 +42,10 @@
 #   ;# one person, as `people` has them: who sent a message, joined or not (see "People")
 #
 # tacky listen muc <Joined> $cmd             ;# -jid $room -nick $myNick
-# tacky listen muc <Left> $cmd               ;# -jid $room -nick $myNick -involuntary $bool -codes $codes
+# tacky listen muc <Left> $cmd               ;# -jid $room -nick $myNick -involuntary $bool -codes $codes ?-failed 1?
+#   (-failed 1, since 1.2.8: a join that never completed, after the room had
+#   told some of its occupants: they are gone with it; not a removal to
+#   rejoin on)
 # tacky listen muc <Error> $cmd              ;# -jid $room -error $errorType -stanza $stanza
 # tacky listen muc <Presence> $cmd           ;# -jid $room -nick $nick -occupant $dict
 # tacky listen muc <Unavailable> $cmd        ;# -jid $room -nick $nick -reason $r -codes $codes -occupant $dict
@@ -224,6 +227,9 @@ snit::type tacky_muc {
 
     # Tells one join of a room from the next, for answers still in flight.
     variable JoinSerial 0
+    # Numbers each join presence's id (Rooms joinId): a refusal carrying
+    # another id answers some other presence of ours, not the join.
+    variable JoinIdSeq 0
 
     # A `members` call's three lists as they come in, by tag.
     variable MembersPending -array {}
@@ -1451,6 +1457,33 @@ snit::type tacky_muc {
             error "muc JoinHidden: $opts(-jid) is a room we are in or joining"
         }
 
+        # A room we are in already (since 1.2.8). Under the same nick there
+        # is nothing to ask: a second join would make the room resend every
+        # occupant (XEP-0045 7.2: a resynchronisation) and the host hear
+        # <Joined> twice; the join is answered as done. Under another nick
+        # it is a nick change, answered once the room has us under the new
+        # one, or refused with the room's refusal of it. Only for a room we
+        # joined on this stream: one still marked joined from a stream gone
+        # (a fresh one's LeaveStale has not run yet) is not one we are in,
+        # and is joined as any other.
+        if {[info exists Rooms($opts(-jid))] && [dict get $Rooms($opts(-jid)) joined]
+                && ![dict get $Rooms($opts(-jid)) leaving]
+                && [dict getdef $Rooms($opts(-jid)) stream -1] == $StreamSerial
+                && ![info exists Hidden($opts(-jid))]} {
+            set cur [dict get $Rooms($opts(-jid)) nick]
+            if {$opts(-nick) eq $cur} {
+                if {$opts(-command) ne ""} {
+                    after 0 [list {*}$opts(-command) [dict create jid $opts(-jid) nick $cur]]
+                }
+                return
+            }
+            if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
+                lappend JoinCallbacks($opts(-jid)) [list $opts(-command) $opts(-onerror)]
+            }
+            $self nick -jid $opts(-jid) -nick $opts(-nick)
+            return
+        }
+
         # A join still pending under another nick is over: its -onerror is
         # answered before its callbacks are dropped. Under the same nick
         # the new callbacks are kept beside it, answered with it.
@@ -1459,6 +1492,14 @@ snit::type tacky_muc {
                 && [dict get $Rooms($opts(-jid)) nick] ne $opts(-nick)} {
             $self FailJoin $opts(-jid) \
                 "Superseded by a join as $opts(-nick)"
+        }
+
+        # A stay still counted (joined: a leave of ours unanswered, a stream
+        # gone) is over now: the host heard <Joined> for it and hears it
+        # end before this join's (since 1.2.8).
+        if {[info exists Rooms($opts(-jid))] && [dict get $Rooms($opts(-jid)) joined]} {
+            $self emit muc <Left> -jid $opts(-jid) -nick [dict get $Rooms($opts(-jid)) nick] \
+                -involuntary [expr {![dict get $Rooms($opts(-jid)) leaving]}] -codes {}
         }
 
         # Initialize room tracking state
@@ -1479,7 +1520,8 @@ snit::type tacky_muc {
             info [dict create fetched 0 features {} name "" form {}] \
             infoPending 0 created 0 show "" status "" ext {} \
             mav [$self MavStart $opts(-jid)] \
-            members {} memberList none memberSerial 0]
+            members {} memberList none memberSerial 0 \
+            joinId "" joinIds {} wantNick "" nickTo "" owed 0 retried 0 told 0]
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
             lappend JoinCallbacks($opts(-jid)) \
@@ -1554,7 +1596,10 @@ snit::type tacky_muc {
             lappend mucChildren password $password
         }
 
-        $client write [j presence -to $roomJid/$nick {
+        set id mj[incr JoinIdSeq]
+        dict set Rooms($roomJid) joinId $id
+        dict lappend Rooms($roomJid) joinIds $id
+        $client write [j presence -to $roomJid/$nick -id $id {
             j x -ns http://jabber.org/protocol/muc {
                 if {$mucChildren ne ""} {
                     foreach {ctag cval} $mucChildren {
@@ -1823,8 +1868,20 @@ snit::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) joined]} return
         set nick [dict get $Rooms($roomJid) nick]
+        # Asked once more before giving up (since 1.2.8): a room may drop a
+        # join outright -- ejabberd's temporary room, its last occupant just
+        # gone, loses one queued for it (the rigs, test_muc_server_joins) --
+        # and a join presence repeated is at worst a resynchronisation.
+        if {![dict get $Rooms($roomJid) retried] && [dict exists $Rooms($roomJid) enter]} {
+            jlog inform "$roomJid: no answer to the join ($JoinClock clock); asking again"
+            dict set Rooms($roomJid) retried 1
+            $self SendJoinPresence $roomJid
+            $self ArmJoinTimer $roomJid
+            return
+        }
         jlog inform "$roomJid: no answer to the join ($JoinClock clock)"
-        $client write [j presence -to $roomJid/$nick -type unavailable]
+        $client write [j presence -to $roomJid/$nick -type unavailable -id ml[incr JoinIdSeq]]
+        $self TellFailedJoin $roomJid
         $self JoinResult $roomJid [dict create error remote-server-timeout]
         $self FailJoin $roomJid "The room did not answer"
         $self CleanupRoom $roomJid
@@ -1871,25 +1928,43 @@ snit::type tacky_muc {
         # captcha.tcl solves for it) stops now, not at the room's echo.
         $client bus publish muc:<Leaving> -jid $opts(-jid)
 
+        # The room's echo carries this id (Prosody 13, ejabberd 26.09): one
+        # come late does not end a join asked since (OnUnavailable).
+        set lid ml[incr JoinIdSeq]
         if {$opts(-status) ne ""} {
-            $client write [j presence -to $opts(-jid)/$nick -type unavailable {
+            $client write [j presence -to $opts(-jid)/$nick -type unavailable -id $lid {
                 j status -body $opts(-status)
             }]
         } else {
-            $client write [j presence -to $opts(-jid)/$nick -type unavailable]
+            $client write [j presence -to $opts(-jid)/$nick -type unavailable -id $lid]
         }
     }
 
     # A new nick carries what our presence there carries (show, status,
     # the extensions modules set).
+    #
+    # Since 1.2.8 only a room we are in is written to. A presence without
+    # <x/> to a room that has not got us is no nick change: Prosody refuses
+    # it item-not-found, which reads as the pending join's refusal; ejabberd
+    # takes it for a join behind our back (groupchat 1.0, XEP-0045 7.2.20).
+    # A room we are joining takes the nick once the join is through; one we
+    # are not in is left alone (bookmarks joins it under its bookmark's).
     method nick {args} {
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
-        if {[info exists Rooms($opts(-jid))]} {
-            $client write [$self OwnStanza $opts(-jid) $opts(-nick)]
-        } else {
-            $client write [j presence -to $opts(-jid)/$opts(-nick)]
+        if {![info exists Rooms($opts(-jid))]} {
+            jlog debug "$opts(-jid): nick $opts(-nick) for a room we are not in; nothing sent"
+            return
         }
+        if {![dict get $Rooms($opts(-jid)) joined]} {
+            dict set Rooms($opts(-jid)) wantNick $opts(-nick)
+            dict set Rooms($opts(-jid)) owed 1
+            return
+        }
+        if {$opts(-nick) ne [dict get $Rooms($opts(-jid)) nick]} {
+            dict set Rooms($opts(-jid)) nickTo $opts(-nick)
+        }
+        $client write [$self OwnStanza $opts(-jid) $opts(-nick)]
     }
 
     # Kept, so a module's extension (SetPresenceExtension) sent later
@@ -1902,6 +1977,11 @@ snit::type tacky_muc {
         if {![info exists Rooms($opts(-jid))]} return
         dict set Rooms($opts(-jid)) show $opts(-show)
         dict set Rooms($opts(-jid)) status $opts(-status)
+        # A room still joining hears it once we are in (see `nick`).
+        if {![dict get $Rooms($opts(-jid)) joined]} {
+            dict set Rooms($opts(-jid)) owed 1
+            return
+        }
         $client write [$self OwnStanza $opts(-jid)]
     }
 
@@ -3180,6 +3260,43 @@ snit::type tacky_muc {
             return
         }
 
+        # A refusal of some other presence of ours, not the join's (since
+        # 1.2.8): the join presence has an id of its own, which the room's
+        # refusal of it carries.
+        set eid [xsearch $stanza -get @id]
+        if {$eid ne "" && [info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
+                && [llength [dict get $Rooms($roomJid) joinIds]]
+                && $eid ni [dict get $Rooms($roomJid) joinIds]} {
+            jlog debug "$roomJid: a refusal ($errorType) of a presence that is not the join's; the join stands"
+            return
+        }
+
+        # A room we think we are in answering a presence of ours
+        # item-not-found does not have us (since 1.2.8): Prosody 13 says so
+        # to a non-occupant ("You are not currently connected to this
+        # chat"), ejabberd for a room that is not running. Out, as a room
+        # that put us out (bookmarks rejoins an autojoin room); a `join`
+        # waiting on a nick change fails with it.
+        if {$errorType eq "item-not-found" && [info exists Rooms($roomJid)]
+                && [dict get $Rooms($roomJid) joined]} {
+            jlog inform "$roomJid: the room answered a presence of ours item-not-found; we are not in it"
+            $self AnswerJoin $roomJid 1 "The room does not have us"
+            $self SelfLeft $roomJid 1 {}
+            $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
+            return
+        }
+
+        # Our nick change refused: a `join` under that nick fails with it.
+        if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
+                && $nick ne "" && $nick eq [dict get $Rooms($roomJid) nickTo]} {
+            dict set Rooms($roomJid) nickTo ""
+            set text [dict get [stanza_error $stanza] text]
+            if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
+                set text "Could not change the nickname"
+            }
+            $self AnswerJoin $roomJid 1 $text
+        }
+
         # A join still pending is refused (a refusal of a nick change or
         # of a status in a room we are in leaves the join alone).
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
@@ -3200,6 +3317,7 @@ snit::type tacky_muc {
 
         # Clean up room tracking if we never joined
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
+            $self TellFailedJoin $roomJid
             unset Rooms($roomJid)
         }
 
@@ -3208,6 +3326,24 @@ snit::type tacky_muc {
     }
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
+        # While a join is pending, a self-presence under another nick than
+        # the join's is no answer to it (since 1.2.8): it belongs to an
+        # earlier join or stay of ours -- a join given up, one superseded --
+        # whose answers come late. A nick the room gave us says 210.
+        # Prosody 13 and ejabberd 26.09 put the join presence's id on the
+        # self-presence that answers it (XEP-0045 7.2's MAY; the rigs,
+        # test_muc_server_joins): where there is an id, it is the judge, so
+        # a late answer to an earlier join under the same nick is told apart.
+        if {![dict get $Rooms($roomJid) joined]} {
+            set sid [xsearch $stanza -get @id]
+            set ids [dict get $Rooms($roomJid) joinIds]
+            if {$sid ne "" && [llength $ids] ? $sid ni $ids
+                    : ($nick ne [dict get $Rooms($roomJid) nick] && 210 ni $codes)} {
+                jlog debug "$roomJid: a self-presence under $nick (id $sid) while joining as\
+                    [dict get $Rooms($roomJid) nick]: an earlier join's, dropped"
+                return
+            }
+        }
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self MavStanza $roomJid $stanza
 
@@ -3239,6 +3375,7 @@ snit::type tacky_muc {
         if {![dict get $Rooms($roomJid) joined]} {
             # First self-presence = join complete
             dict set Rooms($roomJid) joined 1
+            dict set Rooms($roomJid) stream $StreamSerial
             # Status 201: the service made the room for us, locked until
             # configured; recorded before the join's caller hears of it.
             dict set Rooms($roomJid) created [expr {201 in $codes}]
@@ -3254,6 +3391,18 @@ snit::type tacky_muc {
             unset -nocomplain AcceptedInvites($roomJid)
             $self emit muc <Joined> -jid $roomJid -nick $nick
             if {![info exists Rooms($roomJid)]} return
+            # What `status` or `nick` asked while we were joining.
+            if {[dict get $Rooms($roomJid) owed]} {
+                dict set Rooms($roomJid) owed 0
+                set want [dict get $Rooms($roomJid) wantNick]
+                dict set Rooms($roomJid) wantNick ""
+                if {$want ne "" && $want ne $nick} {
+                    dict set Rooms($roomJid) nickTo $want
+                    $client write [$self OwnStanza $roomJid $want]
+                } else {
+                    $client write [$self OwnStanza $roomJid]
+                }
+            }
             # A private room has its members asked now we are in.
             $self NoteRoomFeatures $roomJid
 
@@ -3271,6 +3420,13 @@ snit::type tacky_muc {
             if {201 in $codes} {
                 $self emit muc <RoomCreated> -jid $roomJid
             }
+        }
+
+        # A nick change of ours through, and a `join` under that nick
+        # answered with it.
+        if {[dict get $Rooms($roomJid) nickTo] eq $nick} {
+            dict set Rooms($roomJid) nickTo ""
+            $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
         }
 
         if {![info exists Hidden($roomJid)]} {
@@ -3311,6 +3467,7 @@ snit::type tacky_muc {
             dict set HereSince($roomJid) $nick [clock microseconds]
         }
         dict set Rooms($roomJid) occupants $nick $occupant
+        if {![dict get $Rooms($roomJid) joined]} { dict set Rooms($roomJid) told 1 }
         $self LearnOccupant $roomJid $occupant
         $self MavStanza $roomJid $stanza
         $self NoteOccupant $roomJid $occupant
@@ -3343,6 +3500,31 @@ snit::type tacky_muc {
             set destroyReason [xsearch $destroyNode reason -get body]
 
             $self RoomDestroyed $roomJid $altRoom $destroyReason
+            return
+        }
+
+        # About us under another nick than a pending join's, or the echo of
+        # a leave of ours (its id): an earlier join's or stay's end, come
+        # late (since 1.2.8). The join stands.
+        if {110 in $codes && ![dict get $Rooms($roomJid) joined]
+                && ($nick ne [dict get $Rooms($roomJid) nick]
+                    || [string match ml* [xsearch $stanza -get @id]])} {
+            jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
+                [dict get $Rooms($roomJid) nick] stands"
+            set occs [dict get $Rooms($roomJid) occupants]
+            dict unset occs $nick
+            dict set Rooms($roomJid) occupants $occs
+            return
+        }
+
+        # Our nick change into a nick another session of ours holds: Prosody
+        # first shows this session that nick's occupant leaving, role none,
+        # no 110 ("you are joining pre-existing session"), and then has us
+        # in it (muc.lib.lua, 13.0). The occupant does not leave (since
+        # 1.2.8).
+        if {!$isSelf && 303 ni $codes && [dict get $Rooms($roomJid) joined]
+                && $nick eq [dict get $Rooms($roomJid) nickTo]} {
+            jlog debug "$roomJid: $nick, which our nick change joins, is not leaving"
             return
         }
 
@@ -4613,6 +4795,17 @@ snit::type tacky_muc {
     # We are out of this room: drop its state and say so. `involuntary` is 1
     # when the server put us out rather than us asking, and `codes` carries
     # the status codes behind it; bookmarks decides on re-entry from both.
+    # A join that ends without <Joined>, after the room told some of its
+    # occupants (<Presence>): <Left> -failed 1 says they are gone with it,
+    # so a host that keeps a roster from the events drops them (since
+    # 1.2.8). Not a removal: bookmarks does not rejoin on it.
+    method TellFailedJoin {roomJid} {
+        if {![info exists Rooms($roomJid)] || [dict get $Rooms($roomJid) joined]
+                || ![dict get $Rooms($roomJid) told]} return
+        $self emit muc <Left> -jid $roomJid -nick [dict get $Rooms($roomJid) nick] \
+            -involuntary 1 -codes {} -failed 1
+    }
+
     method SelfLeft {roomJid involuntary codes} {
         set myNick ""
         if {[info exists Rooms($roomJid)]} {

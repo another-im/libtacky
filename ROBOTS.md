@@ -541,6 +541,49 @@ with -acc, in ejabberd's order too (the room's bare unavailable presence,
 our self presence with `<destroy/>`, then the destroy's answer;
 test_bookmarks_gone.tcl, rig test_bookmarks_autojoin.tcl).
 
+**Joins and nicks as Prosody and ejabberd answer them (2026-11-10, since
+1.2.8; the MUC fuzzer tests/client/muc_fuzz.tcl, the servers' sources read
+and checked on the rigs in integration/test_muc_server_joins.tcl).** A
+presence without the muc `<x/>` from a non-occupant is no nick change:
+Prosody 13 refuses it item-not-found ("You are not currently connected to
+this chat"), ejabberd 26.09 takes it for a join, password-less and with the
+whole history (groupchat 1.0); neither sends XEP-0045 7.2.20's 333 kick. So
+`nick` and `status` write to a room we are in only: a room still joining
+takes them once its self-presence is in (Rooms wantNick, owed), one we are
+not in is left alone. A join presence carries an id (Rooms joinId), and a
+refusal under the join's nick carrying none of the join's ids (Rooms
+joinIds: a retry's too) answers some other
+presence (a status the fresh stream's replay put ahead of the resent join)
+and leaves the join pending. While a join is pending, a self-presence or
+our unavailable under another nick, without 210, is an earlier join's or
+stay's answer come late (one timed out, one superseded) and neither
+completes nor ends it; both servers put the join's id on the self-presence
+that answers it and a leave's id (ml<N>) on its echo (the rigs), so where
+an id is on it, the id judges, under the same nick too. `join` on a room joined on this stream does nothing
+under its nick (answered as done: no resynchronisation, no second
+`<Joined>`) and is a nick change under another (answered by the room's
+self-presence under it or its refusal); a room still marked joined from a
+stream gone is joined for real. A join that ends without `<Joined>` after
+the room told an occupant (Rooms told) ends with `<Left> -failed 1` ahead
+of its `<Error>`; bookmarks does not rejoin on it. A join unanswered after
+JoinTimeoutMs is asked once more (Rooms retried) before it is given up:
+ejabberd's temporary room drops a join queued as its last occupant leaves
+(about one in ten on the rig). Prosody's "you are joining pre-existing
+session" unavailable (role none, no 110) for the nick our nick change goes
+into (Rooms nickTo), held by another device of ours, is no departure.
+A room we think we are in that answers a presence of ours item-not-found
+does not have us (Prosody's "You are not currently connected to this chat"
+to a non-occupant; ejabberd's for a room not running): SelfLeft,
+involuntary. `join` while a leave of ours is unanswered joins for real.
+bookmarks RejoinAfterRemoval reads 307 beside 333 as no kick (XEP-0045,
+"Service removes user because of error response"). Two devices of one
+account under one nick are let in by both servers unconditionally: what
+keeps a second device out is a room's password per device, ejabberd's
+max_users counting every session, or Prosody's lock on a room a join made
+until its owner configures it (muc_room_locking, on by default, 5 minutes,
+item-not-found to anyone else, our own other device under our nick too;
+the rig's conference service has it off, lockedconf.example.local on).
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite

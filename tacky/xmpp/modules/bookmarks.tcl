@@ -683,7 +683,8 @@ snit::type tacky_bookmarks {
         dict set mucStatus $opts(-jid) left
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
-        if {$opts(-involuntary)} {
+        # A join that failed (-failed, since 1.2.8) is no removal.
+        if {$opts(-involuntary) && ![dict getdef [array get opts] -failed 0]} {
             $self RejoinAfterRemoval $opts(-jid) $opts(-codes)
         }
     }
@@ -693,6 +694,11 @@ snit::type tacky_bookmarks {
     # members-only are decisions to respect. AutojoinOne carries the rest of
     # the policy - it re-enters only an autojoin room we are not already in.
     method RejoinAfterRemoval {jid codes} {
+        # 307 beside 333 is no kick: the room removed us over a technical
+        # error, and XEP-0045 ("Service removes user because of error
+        # response") recommends the client "ignore the 307 code if a 333
+        # status code is present" (since 1.2.8).
+        if {333 in $codes} { set codes [lsearch -all -inline -not -exact $codes 307] }
         foreach code {301 307 321 322} {
             if {$code in $codes} return
         }
