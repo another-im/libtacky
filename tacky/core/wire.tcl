@@ -652,7 +652,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         http/<Progress>         {dict {loaded int total int}}
         muc/<Presence>          {dict {occupant occupant}}
         muc/<Unavailable>       {dict {codes {list int} occupant occupant}}
-        muc/<Left>              {dict {involuntary bool codes {list int}}}
+        muc/<Left>              {dict {involuntary bool failed bool codes {list int}}}
         muc/<NickChanged>       {dict {self bool}}
         muc/<ConfigChanged>     {dict {codes {list int}}}
         muc/<VoiceRequest>      {dict {form form}}
