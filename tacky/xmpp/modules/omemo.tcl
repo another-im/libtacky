@@ -4243,14 +4243,30 @@ snit::type tacky_omemo {
     # which PlainOf reads; ephemeral.tcl still sends the clear one until
     # readers of the sealed form are out there), or "" when the plan reaches
     # a device under 0.3, which has no envelope to read it from. Planned as
-    # encrypt_message plans; raises as it does.
-    method encrypt_bodiless {chatJid content} {
+    # encrypt_message plans; raises as it does. With $ownLegacyOk a device
+    # of our own account under 0.3 does not count: it is left out of the
+    # element and the peer side alone decides (a retraction, whose bare
+    # clear <retract/> beside the element reaches such a device by carbon;
+    # interop#25 S14, the user's ruling of 2026-11-10).
+    method encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
         if {[string match {*\?join} $chatJid]} {
             set to [roomOf $chatJid]
             set r [$self PlanRoom $to [$self ModeProfiles $to]]
         } else {
             set to [jid bare $chatJid]
             set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
+        }
+        if {$ownLegacyOk} {
+            set own [jid norm $accountJid]
+            set kept [lmap t [dict get $r targets] {
+                if {[lindex $t 2] eq "legacy" && [jid norm [lindex $t 0]] eq $own} continue
+                set t
+            }]
+            if {[llength $kept] != [llength [dict get $r targets]]} {
+                jlog debug "OMEMO bodiless -> $to: [expr {[llength [dict get $r targets]] - [llength $kept]}]\
+                    own device(s) on 0.3 left out"
+                dict set r targets $kept
+            }
         }
         if {[lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]] ne "v2"} { return "" }
         $self Element $r v2 [tacky::omemo::ratchet payload seal [$self SceSeal $content $to] {*}[popt v2]]

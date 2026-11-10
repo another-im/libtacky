@@ -9144,9 +9144,14 @@ snit::type tacky_message {
     # archives), which an encrypted one would leave there; a reader of the
     # envelope takes nothing from beside it (omemo.tcl outsideOk). The
     # server learns which message went, as it does by the deletion anyway.
-    # Where a device of the chat is on 0.3 alone (no envelope to read;
+    # Where a device of the peer side is on 0.3 alone (no envelope to read;
     # encrypt_bodiless gives nothing) the whole retraction goes in the
-    # clear, as before, the one place such a reader looks. While the keys
+    # clear, as before, the one place such a reader looks. A device of our
+    # own account on 0.3 alone does not count (interop#25 S14, the user's
+    # ruling of 2026-11-10): it is left out of the envelope and applies the
+    # bare <retract/> beside it, which reaches it by carbon -- with
+    # retract_hint on only, since at "0" no such copy goes, and such a chat
+    # keeps the clear retraction then. While the keys
     # are not there yet it is held, as a message is, and sent once they
     # come (FlushHeldRetractions, on the omemo events a parked send waits
     # for); one that still cannot be sealed after RetractionHoldMs, or that
@@ -9169,7 +9174,7 @@ snit::type tacky_message {
     # 0.3 device, bare on TERMINAL or past $deadline, else held.
     method TrySealRetraction {chatJid targetId deadline} {
         if {[catch {$client omemo encrypt_bodiless $chatJid \
-                [RetractionContent $targetId]} enc opts]} {
+                [RetractionContent $targetId] [$self RetractHint]} enc opts]} {
             set code [lindex [dict getdef $opts -errorcode {}] 0]
             if {$code eq "TACKY_OMEMO_NOT_READY" && [clock milliseconds] < $deadline} {
                 jlog debug "message: retraction of $targetId in $chatJid held for keys: $enc"

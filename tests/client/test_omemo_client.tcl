@@ -2362,6 +2362,67 @@ test omemo-client-retraction-stays-clear-for-omemo-0.3 {to a peer on OMEMO 0.3, 
         ::test::omemoclient::tags $s
     } -result {origin-id retract body fallback store}
 
+# The user's ruling of 2026-11-10 (interop#25 S14): whether a retraction can
+# go sealed is the peer side's to decide. Our own other device on 0.3 alone
+# (aim's stale Gajim device in the VM runs) is left out of the envelope and
+# applies the bare <retract/> beside it, which a carbon brings it; before,
+# it sent the whole retraction in the clear, fallback body and all.
+test omemo-client-retraction-sealed-past-our-own-0.3-device {in a chat on OMEMO 2 a retraction goes sealed even when our own other device is on 0.3 alone: that device is left out of the envelope, and the bare <retract/> beside it, which reaches it by carbon, is its copy; no body in the clear (interop#25 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set me [c omemo device_id]
+        set J2 [omemo_peer $::test::omemoclient::JBARE 777]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $me 777]]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::bundlesNode legacy 777] current \
+            [::xmpp::client::omemo::bundleToNode [$J2 bundle legacy]]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $me]]
+        foreach q {legacy v2} {
+            c omemo FetchDevicelist $::test::omemoclient::JBARE $q [list apply {args {}}]
+        }
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::retractRomeo]
+        set target [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        $J2 destroy
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $s]]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted retract encryption store} 1 {retract body fallback}]
+
+test omemo-client-retraction-clear-past-our-own-0.3-device-without-the-hint {with retract_hint "0" no bare <retract/> would reach our own 0.3-only device, so the retraction stays in the clear for it as before (interop#25 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        c setting set -key retract_hint -value 0
+        set me [c omemo device_id]
+        set J2 [omemo_peer $::test::omemoclient::JBARE 777]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $me 777]]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::bundlesNode legacy 777] current \
+            [::xmpp::client::omemo::bundleToNode [$J2 bundle legacy]]
+        srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $me]]
+        foreach q {legacy v2} {
+            c omemo FetchDevicelist $::test::omemoclient::JBARE $q [list apply {args {}}]
+        }
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::retractRomeo]
+        $J2 destroy
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s]
+    } -result {{} {origin-id retract body fallback store}}
+
+test omemo-client-retraction-stays-clear-for-a-peer-0.3-device {a peer's device on 0.3 alone beside his :2 one still sends the whole retraction in the clear: only our own 0.3 devices are left out of that choice (interop#25 S14)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        set s [::test::omemoclient::retractRomeo]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s]
+    } -result {{} {origin-id retract body fallback store}}
+
 test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo sends inside an OMEMO 2 envelope retracts his message and makes no row of its fallback body (interop#9 S14)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
