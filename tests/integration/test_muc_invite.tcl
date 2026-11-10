@@ -297,6 +297,60 @@ namespace eval ::test::muc_invite_int {
                 [[tacky client $ROMEO] muc is_joined -jid $room] [set $again] $rows
         } -match glob -result {inv-*@conference.example.local/juliet 1 occupant 0 0 0 1}
 
+    # An Android QA run of 2026-11-10 (app 0.8.0 on 1.2.7): the desktop app
+    # invites into a members-only room as Conversations does -- the member
+    # affiliation, a XEP-0249 direct invitation and the XEP-0045 mediated
+    # one -- while the invitee is away. Back, the invitee holds the room's
+    # request in room?join (pending, Join a tap away) and no 1:1 chat with
+    # the room; accepting joins, and a message to the room's chat goes to
+    # the room as groupchat. (The direct one is not asked for: it carries no
+    # <body/>, which the archives of these rigs, with no offline store,
+    # keep nothing of.)
+    test muc-invite-int-members-only-while-away \
+        {an owner's member grant, direct and mediated invitations into a members-only room while the invitee is away: back, room?join holds the pending request and there is no 1:1 chat with the room; accepting joins and the room hears the invitee} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+
+            set room [freshRoom $JULIET juliet]
+            set c [tacky client $JULIET]
+            set form [wait_call $c muc get_config -jid $room]
+            wait_call $c muc set_config -jid $room \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]
+            wait_call $c muc affiliation -jid $room -target $ROMEO -affiliation member
+            tacky account disable -acc $ROMEO
+            $c muc direct_invite -jid $room -to $ROMEO -reason "the team"
+            $c muc invite -jid $room -to $ROMEO -reason "the team"
+            # Both are with the server before romeo comes back.
+            set ::test::muc_invite_int::pinged 0
+            $c iq request -type get -to example.local -payload [j ping -ns urn:xmpp:ping] \
+                -command {apply {{args} { incr ::test::muc_invite_int::pinged }}}
+            wait_value ::test::muc_invite_int::pinged 1 $TIMEOUT
+            after 300
+            tacky account enable -acc $ROMEO
+            wait_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]] $TIMEOUT
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            set r [tacky client $ROMEO]
+            set store [list $r message messagestore]
+            set requests [lmap m [dict get [{*}$store get latest ${room}?join] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite"} continue
+                list [dict get $m timestamp] [dict get $ct state]
+            }]
+            set oneToOne [{*}$store hasChat $room]
+            lassign [lindex $requests end] ts state
+            awaitEvent muc <Joined> -acc $ROMEO -jid $room {
+                $r muc accept_invite -chat ${room}?join -timestamp $ts
+            }
+            set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
+                $r message send -chat ${room}?join -body "hello team"
+            }]
+            list [llength $requests] $state $oneToOne \
+                [dict get $heard -message content body]
+        } -result {1 pending 0 {hello team}}
+
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else
     # with an error message; Prosody lets anyone invite into an open room,

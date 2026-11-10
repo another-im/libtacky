@@ -568,6 +568,19 @@ relayed invites and nothing else and the room is on record (bookmark,
 known, subscribed, or rows in room?join): clearChat (archived under
 preserve_history, never deleted) and chatlist <Remove>. Any other row, an
 archived row, or no record of the room keeps the chat.
+Since 1.2.8 (an Android QA run of 2026-11-10, app 0.8.0 on 1.2.7: a room
+seen as a 1:1 contact, "Not available", no Join, sends refused "Only
+occupants are allowed..."): the call tier tells a room's relayed
+invitation as `notify <Sealed>` kind `invite`, chat room?join (it was kind
+`chat` naming the room's bare JID, so the host's notice opened a 1:1 chat
+with the room); and once per client, after the account archive's first
+catch-up (SettleCatchup), message TidyRoomChats takes back a plain chat
+with a room's JID holding only that room's relayed invites to itself, our
+own sends and holes, when the JID is a room on record or, holding the
+room's invites, answers disco#info as a conference: its invites filed in
+room?join (our words, no password, their state), the 1:1 chat cleared
+(archived) and <Remove>d. Anyone else's row, a non-conference answer or
+none keeps it.
 
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated

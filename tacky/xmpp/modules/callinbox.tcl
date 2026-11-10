@@ -316,7 +316,8 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # body, an OMEMO payload or an OTR body from someone else: a 1:1 (`chat`),
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`), an OTR body (`secret`, the sender's full
-# JID: the secret chat's, since 1.2.0). Never a copy of our own send, a receipt, a
+# JID: the secret chat's, since 1.2.0), a room's relayed invitation
+# (`invite`, the room's chat room?join, since 1.2.8). Never a copy of our own send, a receipt, a
 # marker, a chat state, a pubsub event, an error or a headline; nor what
 # changes a message already there rather than bringing one -- a correction
 # (XEP-0308), a retraction or a moderation (XEP-0424, XEP-0425, also the
@@ -355,7 +356,11 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     }
     set otr [string match ?OTR* $body]
     if {$otr} { set encrypted 1 }
-    if {!$encrypted && [string trim $body] eq ""} { return "" }
+    # A room's relayed invitation (XEP-0045 7.8.2: a normal message from the
+    # room's bare JID with a muc#user <invite/>), which may come bodyless.
+    set invite [expr {$type in {"" normal} && [jid resource $from] eq ""
+        && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get node] ne ""}]
+    if {!$encrypted && !$invite && [string trim $body] eq ""} { return "" }
     set bare [jid norm [jid bare $from]]
     set res [jid resource $from]
     # Sent quietly (docs/protocol/silent-0.md): the marker beside everything,
@@ -377,6 +382,14 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         }
     }
     set ids [list id $id server_id $serverId]
+    # Since 1.2.8 a room's relayed invitation is kind `invite`, its chat the
+    # room's own (room?join), where the full client files it: told as a 1:1
+    # from the room's bare JID it opened a chat with the room itself, the
+    # invitation never answered, and what the person wrote there went to the
+    # room as a 1:1 message, refused (an Android QA run of 2026-11-10).
+    if {$invite} {
+        return [dict create chat $bare?join nick "" kind invite encrypted 0 silent $silent {*}$ids]
+    }
     if {$type eq "groupchat"} {
         return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent {*}$ids]
     }
