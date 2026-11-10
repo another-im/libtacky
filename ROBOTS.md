@@ -791,7 +791,9 @@ gives; a chat with a readable message keeps that one's stamp.
 **Bodyless signals under OMEMO 2 (2026-11-09, since 1.2.4, interop#9 S14,
 S15).** A retraction in a chat on OMEMO 2 goes inside a :2 envelope
 (message.tcl SendRetraction, `omemo encrypt_bodiless`); a chat with a
-device on 0.3 alone gets it in the clear, one whose keys are not there is
+device of the peer side on 0.3 alone gets it in the clear (our own 0.3-only
+devices do not count since 1.2.8, interop#25 S14: they are left out of the
+envelope and apply the bare `<retract/>` by carbon), one whose keys are not there is
 held like a parked message (HeldRetractions, RetractionHoldMs) and then
 goes as the bare `<retract/>`. The user: "keep it, but add a privacy
 setting which is on by default": the account setting `retract_hint`
