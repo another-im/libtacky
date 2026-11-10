@@ -152,6 +152,22 @@ test pte-draft-from-another-device-is-applied {a PTE draft opens to the <draft/>
         dict get [tacky chats drafts -acc $acc] bob@example.com
     } -match glob -result {ts * text {from the phone}}
 
+test pte-draft-older-or-equal-is-logged {interop #24 M18: a sealed draft not applied because its stamp is older than, or the same as, the one here leaves a debug line, as the lists' drops do, and the draft stays} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
+            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "newer"]
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
+            [::drafts_h::draftFromOther $::_client $other bob@example.com [expr {$ts - 1}] "older"]
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
+            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "newer"]
+        list [dict get [dict get [tacky chats drafts -acc $acc] bob@example.com] text] \
+            [llength [pte_logged "chatsync: draft for bob@example.com on the server is older than the one here (stamp [expr {$ts - 1}]), not applied"]] \
+            [llength [pte_logged "chatsync: draft for bob@example.com on the server is the one here (stamp $ts), not applied again"]]
+    } -result {newer 1 1}
+
 test pte-item-by-another-account-is-refused {an item sealed and signed by a device of ours but naming another account in by is refused, with one fixed reason, on every node} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]

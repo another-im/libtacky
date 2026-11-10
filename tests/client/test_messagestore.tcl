@@ -243,6 +243,22 @@ test messagestore-dedup-content-different-ids-not-deduped {same second, sender a
         list $two [ms_count]
     } -result {2 2}
 
+# Interop #24 C19.1: two copies of one id-less stanza 15 ms apart, across a
+# second's edge, are one row; the window is a second either side of the
+# stamp, not the calendar second. A copy more than a second away is another.
+test messagestore-dedup-content-across-a-second-edge {two id-less copies 15 ms apart across a second's edge are one row; one more than a second later is another} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 1999990 from_jid alice@example.com from_resource phone body "join us"]]
+        ms_batch [list \
+            [ms_msg timestamp 2000005 from_jid alice@example.com from_resource phone body "join us"]]
+        set one [ms_count]
+        ms_batch [list \
+            [ms_msg timestamp 3100000 from_jid alice@example.com from_resource phone body "join us"]]
+        list $one [ms_count]
+    } -result {1 2}
+
 test messagestore-dedup-content-same-id-other-field-is-deduped {a copy whose origin-id is the stored row's @id (wire_id) is the same message by content} \
     {*}$ms_common \
     -body {

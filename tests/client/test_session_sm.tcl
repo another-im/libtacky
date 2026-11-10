@@ -1171,6 +1171,27 @@ test sm-serr-the-stanza-the-stream-ended-over-is-not-replayed {a stream error ov
     lappend out [string match *<message* $w] [rig::st unacked]
 } -result {{{forged invalid-from 0 {stream error: invalid-from: Improper 'from' attribute}}} 1 1 0 1 {{m1 invalid-from 0 {stream error: invalid-from}} {m3 invalid-from 0 {stream error: invalid-from}}} 0 0 0}
 
+test sm-serr-invalid-from-drops-the-foreign-from-alone {interop #24 C21.1: an <invalid-from/> that comes after more was written drops the stanza whose 'from' is not ours, not the one written last; the others are replayed and not struck, so a second error takes none of them} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    set forged [rig::msg forged]
+    dict set forged attrs from nobody@elsewhere.test/x
+    set mine [rig::msg m0]
+    dict set mine attrs from [string toupper [tacky::xmpp::session::Get $S jid]]
+    tacky::xmpp::session::send $S $mine
+    tacky::xmpp::session::send $S $forged
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::wire
+    serr invalid-from
+    set out [list [refused_of [rig::events]] [rig::st unacked]]
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [string match *id='forged'* $w] [string match *id='m0'* $w] [string match *id='m1'* $w] [string match *id='m2'* $w]
+    rig::events
+    serr policy-violation
+    lappend out [refused_of [rig::events]]
+} -result {{{forged invalid-from 0 {stream error: invalid-from}}} 3 0 1 1 1 {{m2 policy-violation 0 {stream error: policy-violation}}}}
+
 test sm-serr-a-later-error-drops-only-the-last {after a replay the server acknowledged, a later stream error over a stanza drops only the one written last and replays the rest once} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [rig::msg m1]

@@ -827,11 +827,39 @@ proc ::tacky::xmpp::session::sm::RoomPresence {node} {
 # when the next such error comes. Without this the replay that follows a
 # refused resume writes the same stanza on every new stream and draws the
 # same error, a reconnect a second for ever.
-proc ::tacky::xmpp::session::sm::StreamError {S} {
+#
+# When the caller can tell the offender by what it says ($sure, a command
+# prefix answering 1 for a node that surely drew the error: a 'from' not
+# ours for <invalid-from/>), the unacknowledged stanzas it names go alone
+# and the rest are neither dropped nor struck: a server may end the stream
+# a second after the stanza, with others written behind it (anotherim-server,
+# interop #24 C21.1: the last one written, a MAM query, was dropped, the
+# forged message replayed, and the next error took four more with it).
+proc ::tacky::xmpp::session::sm::StreamError {S {sure {}}} {
     set unacked [G $S unacked]
     set n [llength $unacked]
     if {!$n} { return {} }
     set struck [G $S struck]
+    if {[llength $sure]} {
+        set keep {}
+        set dropped {}
+        set freed 0
+        foreach e $unacked {
+            if {[{*}$sure [lindex $e 1]]} {
+                lappend dropped [lrange $e 1 2]
+                incr freed [lindex $e 3]
+                dict unset struck [lindex $e 2]
+            } else {
+                lappend keep $e
+            }
+        }
+        if {[llength $dropped]} {
+            P $S unacked $keep
+            P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+            P $S struck $struck
+            return $dropped
+        }
+    }
     set last [G $S last_op]
     set keep {}
     set dropped {}

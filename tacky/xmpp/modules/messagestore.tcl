@@ -662,9 +662,12 @@ snit::type tacky_messagestore {
             # one.
             return ""
         }
-        # Content fallback for id-less stanzas (bridges), within the same
-        # second: BumpTs may have shifted the stored stamp by a few
-        # microseconds. Never against a call log, whose empty body would match
+        # Content fallback for id-less stanzas (bridges), within a second
+        # either side of this one's stamp: BumpTs may have shifted the stored
+        # stamp by a few microseconds, and two copies 15 ms apart that
+        # straddle a second's edge are one message -- until 1.2.8 the window
+        # was the calendar second, and they were two rows (interop #24
+        # C19.1). Never against a call log, whose empty body would match
         # any other, and only against a row with the same attachments: two
         # direct-file offers from one sender in one second (JINGLE-FT.md
         # §3.3) have no ids and no body, and are two files, told apart by
@@ -674,8 +677,8 @@ snit::type tacky_messagestore {
         # are two messages, however alike -- two direct MUC invitations
         # with one body in one second were one row (interop C19). Either
         # without an id is still matched by content.
-        set base [expr {[dict get $m timestamp] / 1000000 * 1000000}]
-        set end [expr {$base + 999999}]
+        set base [expr {[dict get $m timestamp] - 999999}]
+        set end [expr {[dict get $m timestamp] + 999999}]
         set body [dict get $m body]
         set attachments [dict get $m attachments]
         set wire_id [dict get $m wire_id]
