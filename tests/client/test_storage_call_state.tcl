@@ -1731,3 +1731,38 @@ test closemain-a-relayed-invite-is-told-as-the-rooms-invite \
             [llength [$full message messagestore rows team@conference.example.com]] \
             [llength [$full message messagestore rows team@conference.example.com?join]]
     } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
+
+# r11 (2026-11-10): the app invites by member grant and a XEP-0249 direct
+# invitation alone, and Conversations and Gajim send theirs bodyless, so a
+# locked Android heard nothing of it (no body, no notice). Since 1.2.8 a
+# direct invitation, bodied or not, is kind `invite`, its chat the
+# inviter's, where the full client files it.
+test closemain-a-direct-invite-is-told-as-an-invite \
+    {a XEP-0249 direct invitation to the call tier, bodyless (Conversations, Gajim) or with libtacky's fallback body, is told as notify <Sealed> kind invite naming the inviter's chat, and filed there, never in a chat with the room} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from ann@example.com/phone -to alice@example.com -id dinv1 {
+            j x -ns jabber:x:conference -jid team@conference.example.com -password s3cret
+        }]
+        $c conn feed [j message -from bob@example.com/pc -to alice@example.com -id dinv2 {
+            j x -ns jabber:x:conference -jid crew@conference.example.com
+            j body -body "bob@example.com invites you to the room crew@conference.example.com"
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:conference
+        }]
+        set notices [closetest_events notify <Sealed>]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        update
+        set full [t client alice@example.com]
+        set store [list $full message messagestore]
+        list $notices \
+            [llength [{*}$store rows ann@example.com]] \
+            [llength [{*}$store rows bob@example.com]] \
+            [{*}$store hasChat team@conference.example.com] \
+            [{*}$store hasChat crew@conference.example.com]
+    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {}} {-acc alice@example.com -chat bob@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {}}} 1 1 0 0}

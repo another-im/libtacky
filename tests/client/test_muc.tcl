@@ -1666,6 +1666,44 @@ test muc-direct-invite-sends-only-the-room {direct_invite with nothing else carr
         lsort [dict keys [dict get $x attrs]]
     } -result {jid}
 
+# The user, 2026-11-10 (r11 LB): a direct invitation carries a body, for a
+# client that knows no XEP-0249 and for the archive, worded as a server
+# words the one it relays, never with the password, and marked the <x/>'s
+# XEP-0428 fallback.
+test muc-direct-invite-sends-a-fallback-body {direct_invite carries a body naming us and the room, with the reason and never the password, marked the whole-body XEP-0428 fallback for jabber:x:conference} \
+    {*}$muc_common \
+    -body {
+        c muc direct_invite -jid room@muc.example.com -to bob@example.com \
+            -reason "join us" -password s3cret
+        set m [lindex [c.conn get_written] end]
+        c muc direct_invite -jid room@muc.example.com -to bob@example.com
+        set bare [lindex [c.conn get_written] end]
+        set fb [lindex [xsearch $m fallback -ns urn:xmpp:fallback:0] 0]
+        list [xsearch $m body -get body] [string first s3cret [xsearch $m body -get body]] \
+            [xsearch $fb -get @for] [llength [dict getdef $fb children {}]] \
+            [xsearch $bare body -get body]
+    } -result {{user@test.example.com invites you to the room room@muc.example.com (join us)} -1 jabber:x:conference 0 {user@test.example.com invites you to the room room@muc.example.com}}
+
+# What direct_invite sends, as the invitee's libtacky gets it: one row, in
+# the inviter's chat, in our words; none with the room's JID, and no
+# password in what is kept.
+test muc-direct-invite-with-its-body-is-one-row {a direct invitation as direct_invite sends it, body and fallback, is one invite row in the inviter's chat and no chat with the room} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j message -from bob@example.com/laptop -to user@test.example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com -password s3cret -reason "join us"
+            j body -body "bob@example.com invites you to the room room@muc.example.com (join us)"
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:conference
+        }]
+        set m [muc_latest bob@example.com]
+        set db [[c store] db]
+        list [muc_rows bob@example.com] [dict get $m content type] [dict get $m content body] \
+            [c message messagestore hasChat room@muc.example.com] \
+            [muc_rows room@muc.example.com?join] \
+            [$db onecolumn {SELECT count(*) FROM chat_message
+                            WHERE body LIKE '%s3cret%' OR raw_xml LIKE '%s3cret%'}]
+    } -result {1 invite {bob@example.com invites you to the room room@muc.example.com} 0 0 0}
+
 test muc-direct-invite-refuses-a-non-room {direct_invite to a JID with no localpart, a resource, or a bad invitee sends nothing} \
     {*}$muc_common \
     -body {

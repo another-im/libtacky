@@ -303,9 +303,10 @@ namespace eval ::test::muc_invite_int {
     # one -- while the invitee is away. Back, the invitee holds the room's
     # request in room?join (pending, Join a tap away) and no 1:1 chat with
     # the room; accepting joins, and a message to the room's chat goes to
-    # the room as groupchat. (The direct one is not asked for: it carries no
-    # <body/>, which the archives of these rigs, with no offline store,
-    # keep nothing of.)
+    # the room as groupchat. Since 1.2.8 the direct one carries a fallback
+    # <body/>, so the archive keeps it too: it is juliet's message in her
+    # chat, in our words and without the password, read joined once the
+    # room is.
     test muc-invite-int-members-only-while-away \
         {an owner's member grant, direct and mediated invitations into a members-only room while the invitee is away: back, room?join holds the pending request and there is no 1:1 chat with the room; accepting joins and the room hears the invitee} \
         {*}$common \
@@ -340,6 +341,11 @@ namespace eval ::test::muc_invite_int {
                 list [dict get $m timestamp] [dict get $ct state]
             }]
             set oneToOne [{*}$store hasChat $room]
+            set direct [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                list [dict get $ct room] [dict get $ct body]
+            }]
             lassign [lindex $requests end] ts state
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
                 $r muc accept_invite -chat ${room}?join -timestamp $ts
@@ -347,9 +353,71 @@ namespace eval ::test::muc_invite_int {
             set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
                 $r message send -chat ${room}?join -body "hello team"
             }]
+            set directState [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                dict get $ct state
+            }]
             list [llength $requests] $state $oneToOne \
-                [dict get $heard -message content body]
-        } -result {1 pending 0 {hello team}}
+                [dict get $heard -message content body] \
+                [expr {$direct eq [list [list $room "$JULIET invites you to the room $room"]]}] \
+                $directState
+        } -result {1 pending 0 {hello team} 1 joined}
+
+    # r11 (2026-11-10): the app now invites into a members-only room by the
+    # member grant and the XEP-0249 direct invitation alone. Sent while the
+    # invitee is away, the direct one (bodied since 1.2.8, so archived) is
+    # juliet's message in her chat after the catch-up, pending; accepting
+    # that row joins the members-only room, and what romeo writes there
+    # reaches juliet as the room's message. No chat with the room's JID
+    # comes of it.
+    test muc-invite-int-members-only-direct-only-while-away \
+        {an owner's member grant and a direct invitation alone into a members-only room while the invitee is away: back, the inviter's chat holds the pending invite, accepting it joins and the room hears the invitee} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+
+            set room [freshRoom $JULIET juliet]
+            set c [tacky client $JULIET]
+            set form [wait_call $c muc get_config -jid $room]
+            wait_call $c muc set_config -jid $room \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]
+            wait_call $c muc affiliation -jid $room -target $ROMEO -affiliation member
+            tacky account disable -acc $ROMEO
+            $c muc direct_invite -jid $room -to $ROMEO -reason "the team"
+            set ::test::muc_invite_int::pinged 0
+            $c iq request -type get -to example.local -payload [j ping -ns urn:xmpp:ping] \
+                -command {apply {{args} { incr ::test::muc_invite_int::pinged }}}
+            wait_value ::test::muc_invite_int::pinged 1 $TIMEOUT
+            after 300
+            tacky account enable -acc $ROMEO
+            wait_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]] $TIMEOUT
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            set r [tacky client $ROMEO]
+            set store [list $r message messagestore]
+            set invites [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                list [dict get $m timestamp] [dict get $ct state]
+            }]
+            set oneToOne [{*}$store hasChat $room]
+            lassign [lindex $invites end] ts state
+            awaitEvent muc <Joined> -acc $ROMEO -jid $room {
+                $r muc accept_invite -chat $JULIET -timestamp $ts
+            }
+            set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
+                $r message send -chat ${room}?join -body "hello from romeo"
+            }]
+            set after [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                dict get $ct state
+            }]
+            list [llength $invites] $state $oneToOne \
+                [dict get $heard -message content body] $after
+        } -result {1 pending 0 {hello from romeo} joined}
 
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else

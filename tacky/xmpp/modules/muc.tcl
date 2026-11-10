@@ -2332,8 +2332,18 @@ snit::type tacky_muc {
         if {$opts(-reason) ne ""} { lappend attrs -reason $opts(-reason) }
         if {$opts(-continue)} { lappend attrs -continue true }
         if {$opts(-thread) ne ""} { lappend attrs -thread $opts(-thread) }
+        # Since 1.2.8 with a body for a client that knows no XEP-0249 (and
+        # so an archive and an offline store keep it; Conversations and
+        # Gajim send none), worded as a server words the invitation it
+        # relays, never with the password, and marked an XEP-0428 fallback
+        # for the <x/> so a client that reads the invitation shows that
+        # instead (ours files its own words: message.tcl InviteBody).
+        set body "[jid norm [jid bare [$client cget -jid]]] invites you to the room $room"
+        if {$opts(-reason) ne ""} { append body " ($opts(-reason))" }
         $client write [j message -to $opts(-to) {
             j x -ns jabber:x:conference {*}$attrs
+            j body -body $body
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:conference
         }]
     }
 
