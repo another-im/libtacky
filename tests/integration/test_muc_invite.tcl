@@ -303,9 +303,10 @@ namespace eval ::test::muc_invite_int {
     # one -- while the invitee is away. Back, the invitee holds the room's
     # request in room?join (pending, Join a tap away) and no 1:1 chat with
     # the room; accepting joins, and a message to the room's chat goes to
-    # the room as groupchat. (The direct one is not asked for: it carries no
-    # <body/>, which the archives of these rigs, with no offline store,
-    # keep nothing of.)
+    # the room as groupchat. Since 1.2.8 the direct one carries a fallback
+    # <body/>, so the archive keeps it too: it is juliet's message in her
+    # chat, in our words and without the password, read joined once the
+    # room is.
     test muc-invite-int-members-only-while-away \
         {an owner's member grant, direct and mediated invitations into a members-only room while the invitee is away: back, room?join holds the pending request and there is no 1:1 chat with the room; accepting joins and the room hears the invitee} \
         {*}$common \
@@ -340,6 +341,11 @@ namespace eval ::test::muc_invite_int {
                 list [dict get $m timestamp] [dict get $ct state]
             }]
             set oneToOne [{*}$store hasChat $room]
+            set direct [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                list [dict get $ct room] [dict get $ct body]
+            }]
             lassign [lindex $requests end] ts state
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
                 $r muc accept_invite -chat ${room}?join -timestamp $ts
@@ -347,9 +353,16 @@ namespace eval ::test::muc_invite_int {
             set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
                 $r message send -chat ${room}?join -body "hello team"
             }]
+            set directState [lmap m [dict get [{*}$store get latest $JULIET] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite" || [dict get $ct room] ne $room} continue
+                dict get $ct state
+            }]
             list [llength $requests] $state $oneToOne \
-                [dict get $heard -message content body]
-        } -result {1 pending 0 {hello team}}
+                [dict get $heard -message content body] \
+                [expr {$direct eq [list [list $room "$JULIET invites you to the room $room"]]}] \
+                $directState
+        } -result {1 pending 0 {hello team} 1 joined}
 
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else

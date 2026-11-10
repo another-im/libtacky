@@ -8372,7 +8372,7 @@
         },
         "direct_invite": {
           "kind": "notify",
-          "doc": "Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`.",
+          "doc": "Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`. Since 1.2.8 it carries a body for a client that knows no XEP-0249 (\"<account> invites you to the room <room>\", the reason after it in brackets, never the password), marked the XEP-0428 fallback for the invitation, so the archive and an offline store keep it and the invitee's client files it in the inviter's chat.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

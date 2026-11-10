@@ -581,6 +581,15 @@ room's invites, answers disco#info as a conference: its invites filed in
 room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
+Also since 1.2.8 (user GO, round r11): `muc direct_invite` sends a body
+beside the XEP-0249 <x/> ("<account> invites you to the room <room>", the
+reason in brackets, never the password) marked the XEP-0428 whole-body
+fallback for jabber:x:conference, for clients without XEP-0249 and so
+archives and offline stores keep it (Conversations and Gajim send none).
+A receiver files it as before: one row in the inviter's chat, in our
+words (InviteBody), never a chat with the room's JID. A sender's direct
+and mediated invitation are still two rows (the inviter's chat and
+room?join), live as from the archive; both read joined once the room is.
 
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
