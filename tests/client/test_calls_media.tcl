@@ -451,6 +451,86 @@ test media-events-after-teardown-are-dropped {an event the backend queued before
         list [expr {[llength [calls_events]] == $before}] [dict exists [calls_state] $sid]
     } -result {1 0}
 
+# The session-terminate goes out before the pc is closed. Closing a pc is
+# a call into the engine on this thread (webrtc's PeerConnection::Close
+# waits for its signalling and worker threads, the audio device's stop
+# among them); one that stalls there held the terminate back with it, and
+# the peer heard nothing (interop batch 2, 2026-11-10: an answered
+# XEP-0353 call whose hang-up never reached Dino). Written first, the
+# terminate is the stream's I/O thread's to send whatever the close does.
+# Each case returns how many session-terminates for $sid were written
+# when the binding's close-peer ran (1: before it), and how many in all.
+proc media_terminates_at_close {sid script} {
+    set ::media_terminates_at_close ""
+    set cmd ::tacky::media::rtc::close-peer
+    rename $cmd ${cmd}__wrapped
+    proc $cmd args [format {
+        lappend ::media_terminates_at_close [media_terminates %s]
+        return [uplevel 1 [list %s {*}$args]]
+    } [list $sid] [list ${cmd}__wrapped]]
+    try {
+        uplevel 1 $script
+    } finally {
+        rename $cmd ""
+        rename ${cmd}__wrapped $cmd
+    }
+    list $::media_terminates_at_close [media_terminates $sid]
+}
+
+proc media_terminates {sid} {
+    set n 0
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq"} continue
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle ne "" && [xsearch $jingle -get @action] eq "session-terminate"
+                && [xsearch $jingle -get @sid] eq $sid} {
+            incr n
+        }
+    }
+    return $n
+}
+
+test media-caller-hangup-terminates-before-closing {the caller's hang-up writes the session-terminate before the pc closes} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        media_terminates_at_close $sid { c.calls hangup -sid $sid }
+    } -result {1 1}
+
+test media-callee-hangup-terminates-before-closing {the callee's hang-up after an answered XEP-0353 call writes the session-terminate before the pc closes} \
+    {*}$media_env -body {
+        media_callee tk-hs1
+        media_terminates_at_close tk-hs1 { c.calls hangup -sid tk-hs1 }
+    } -result {1 1}
+
+test media-failure-terminates-before-closing {a failed media path writes its session-terminate before the pc closes} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        media_terminates_at_close $sid {
+            mockrtc::fire [media_pc $sid] connectionState state failed
+        }
+    } -result {1 1}
+
+test media-closed-terminates-before-closing {a pc that closed under a live call: the session-terminate is written before the pc is let go} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        media_terminates_at_close $sid {
+            mockrtc::fire [media_pc $sid] connectionState state closed
+        }
+    } -result {1 1}
+
+test media-fatal-error-terminates-before-closing {a fatal media error writes its session-terminate before the pc closes} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        media_terminates_at_close $sid {
+            mockrtc::fire [media_pc $sid] error op attachAudio reason "device gone" fatal 1
+        }
+    } -result {1 1}
+
 # -- Track attachment --
 
 test media-track-attaches-once {a second audio track event does not attach a second time} \

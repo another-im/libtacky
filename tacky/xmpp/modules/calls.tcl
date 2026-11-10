@@ -749,8 +749,8 @@ snit::type tacky_calls {
         # (<expired/> is the driver's invite_timeout).
         set call [dict get $Calls $sid]
         if {[dict get $call matrix] && [dict get $call initiator] && ![dict get $call accepted]} {
-            $self TeardownMedia $sid
             $self SendTerminate $sid [dict get $call peer] expired
+            $self TeardownMedia $sid
             $self Finish $sid unanswered "rang out"
             return
         }
@@ -843,11 +843,17 @@ snit::type tacky_calls {
         $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
     }
 
-    # End a session that reached Jingle: drop the media, tell the peer, and
-    # report it gone.
+    # End a session that reached Jingle: tell the peer, drop the media, and
+    # report it gone. The peer first, here and wherever a call ends with a
+    # session-terminate: closing the pc is a call into the media engine on
+    # this thread (webrtc's Close waits on its own threads, the audio
+    # device's stop among them), and the terminate written before it is the
+    # stream's I/O thread's to send however long that takes (since 1.2.7;
+    # interop batch 2: an answered XEP-0353 call whose hang-up never reached
+    # the peer).
     method EndSession {sid peer reason} {
-        $self TeardownMedia $sid
         $self SendTerminate $sid $peer $reason
+        $self TeardownMedia $sid
         # Hung up before it connected: we gave up on a callee who had not
         # picked up, or turned away a caller we had already told to proceed.
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "unanswered" : "declined"}]
@@ -1899,8 +1905,8 @@ snit::type tacky_calls {
         if {$jingleReason eq "security-error" && $seal && [dict get $call group] ne ""} {
             dict set SealFailed $sid 1
         }
-        $self TeardownMedia $sid
         $self SendTerminate $sid [dict get $call peer] $jingleReason $text
+        $self TeardownMedia $sid
         $self Finish $sid failed $reason Failed
     }
 
@@ -2048,10 +2054,10 @@ snit::type tacky_calls {
                 # only on session-terminate (another.im's Android app) in the
                 # call, its video frozen.
                 set call [dict get $Calls $sid]
-                $self TeardownMedia $sid
                 if {[dict get $call jingle]} {
                     $self SendTerminate $sid [dict get $call peer] success
                 }
+                $self TeardownMedia $sid
                 # The media path closed under us before it ever connected:
                 # that is a failure, whatever the backend calls it.
                 $self Finish $sid [$self Outcome $sid failed] "media path closed"
@@ -2062,10 +2068,10 @@ snit::type tacky_calls {
 
     method MediaFailed {sid} {
         set call [dict get $Calls $sid]
-        $self TeardownMedia $sid
         if {[dict get $call jingle]} {
             $self SendTerminate $sid [dict get $call peer] connectivity-error
         }
+        $self TeardownMedia $sid
         $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
     }
 
@@ -2283,8 +2289,8 @@ snit::type tacky_calls {
                 # call is live, so terminate rather than leave it to
                 # time out.
                 set peer [dict get $Calls $sid peer]
-                $self TeardownMedia $sid
                 $self SendTerminate $sid $peer general-error
+                $self TeardownMedia $sid
                 $self Finish $sid failed "remote offer rejected: $reason" Failed
                 return
             }
@@ -2344,10 +2350,10 @@ snit::type tacky_calls {
             # Once Jingle has started the peer thinks the call is live, so
             # it is told; before that there is no session to terminate.
             set call [dict get $Calls $sid]
-            $self TeardownMedia $sid
             if {[dict get $call jingle]} {
                 $self SendTerminate $sid [dict get $call peer] general-error
             }
+            $self TeardownMedia $sid
             $self Finish $sid failed $reason Failed
             return
         }
