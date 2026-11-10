@@ -494,6 +494,22 @@ snit::type tacky_avatar {
 
     method OnMetadataNotification {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        # The metadata node deleted or purged, or its current item retracted,
+        # leaves no avatar, as an empty <metadata/> does (XEP-0084 §4.5):
+        # Dino 0.5.1 removes its avatar by deleting the node (interop #9
+        # M30), and until 1.2.8 its picture stayed here.
+        if {[llength [xsearch $stanza event delete]] || [llength [xsearch $stanza event purge]]} {
+            $self Forget $from
+            return
+        }
+        set gone [xsearch $stanza event items retract -gather @id]
+        if {[llength $gone]} {
+            lassign [$self CachedRow $from] hash source
+            if {$hash ne "" && $source eq "pubsub" && $hash in [lmap id $gone { string tolower $id }]} {
+                $self Forget $from
+            }
+            if {![llength [xsearch $stanza event items item]]} return
+        }
         $self ProcessMetadata $from $stanza
     }
 

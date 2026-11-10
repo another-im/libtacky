@@ -375,3 +375,62 @@ test avatar-refused-fetch-is-asked-again-at-the-next-notification \
         c.conn feed $ev
         llength [av_data_asks]
     } -result 2
+
+# -- a removal other than an empty <metadata/> (interop #9 M30) -----------------
+#
+# Dino 0.5.1 removes its avatar by deleting the metadata node; a purge or a
+# retraction of the current item says the same.
+
+proc av_seed_alice {} {
+    c avatar visible -jid alice@example.com
+    c.conn feed [av_metadata alice@example.com [list \
+        [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+    c.conn feed [j iq -type result -from alice@example.com -id [xsearch [av_last] -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:avatar:data {
+                j item -id $::av_hpng {
+                    j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                }
+            }
+        }
+    }]
+    set ::av_updates {}
+}
+
+proc av_event {from what node {retract ""}} {
+    j message -from $from {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            if {$what eq "items"} {
+                j items -node $node { j retract -id $retract }
+            } else {
+                j $what -node $node
+            }
+        }
+    }
+}
+
+test avatar-metadata-node-delete-forgets-the-avatar \
+    {a <delete/> of a contact's metadata node takes its avatar away, as an empty <metadata/> does} \
+    {*}$av_common -body {
+        av_seed_alice
+        c.conn feed [av_event alice@example.com delete urn:xmpp:avatar:metadata]
+        list [c avatar metadata -jid alice@example.com] $::av_updates
+    } -result {{} {{alice@example.com {}}}}
+
+test avatar-metadata-node-purge-forgets-the-avatar \
+    {a <purge/> of a contact's metadata node takes its avatar away} \
+    {*}$av_common -body {
+        av_seed_alice
+        c.conn feed [av_event alice@example.com purge urn:xmpp:avatar:metadata]
+        list [c avatar metadata -jid alice@example.com] $::av_updates
+    } -result {{} {{alice@example.com {}}}}
+
+test avatar-metadata-retract-of-the-current-item-forgets-only-it \
+    {a retraction of another item leaves the avatar; one of the current item takes it away} \
+    {*}$av_common -body {
+        av_seed_alice
+        c.conn feed [av_event alice@example.com items urn:xmpp:avatar:metadata [string repeat 0 40]]
+        set kept [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
+        c.conn feed [av_event alice@example.com items urn:xmpp:avatar:metadata [string toupper $::av_hpng]]
+        list $kept [c avatar metadata -jid alice@example.com] $::av_updates
+    } -result {1 {} {{alice@example.com {}}}}

@@ -9630,7 +9630,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
 # its metadata as a sourceless SIMS (never XEP-0447: see
 # message-legacy-omemo-picture-has-no-file-sharing).
 test message-forward-omemo-media-describes-the-share-inside \
-    {a plaintext share into an OMEMO chat rides inside the envelope; beside the legacy ciphertext stands its metadata alone as SIMS: no OOB, no <file-sharing/>, no source} \
+    {a plaintext share into an OMEMO chat rides inside the envelope; beside the legacy ciphertext nothing of it: no OOB, no SIMS (legacy_file_metadata unset, since 1.2.8), no <file-sharing/>, no source} \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         set url https://dl.example/GET/pic.png
@@ -9660,7 +9660,7 @@ test message-forward-omemo-media-describes-the-share-inside \
             rename ::tacky_omemo::Snit_methodencrypt_message {}
             rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
-    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback active request markable} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
+    } -result {https://dl.example/GET/pic.png 0 0 0 0 {file-sharing forwarded fallback active request markable} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
 
 # Encrypted media into a chat that is not encrypted: the aesgcm:// url holds
 # the media key, so it is never reused there. With a local copy the bytes go
@@ -10456,15 +10456,20 @@ proc msg_with_legacy_encrypt {profile script} {
 set legacy_note_url "aesgcm://dl.example/GET/note.ogg#[string repeat 0a 12][string repeat 1b 32]"
 set legacy_thumb "data:image/webp;base64,UklGRiQAAABXRUJQVlA4"
 
-test message-legacy-omemo-share-rides-outside {under the legacy profile a voice note's share rides beside the ciphertext as SIMS: name, size and length, no thumbnail, no hash, no source, no <file-sharing/>, no fallback; the reader takes the aesgcm body as its source and the length makes it a note} \
+test message-legacy-omemo-share-rides-outside {under the legacy profile with legacy_file_metadata 1 a voice note's share rides beside the ciphertext as SIMS: name, size and length, no thumbnail, no hash, no source, no <file-sharing/>, no fallback; the reader takes the aesgcm body as its source and the length makes it a note} \
     {*}$msg_common -body {
         set path [makeFile "not really ogg" note.ogg]
         set share [dict create url $legacy_note_url path $path type file name note.ogg \
             size 1234 mime audio/ogg kind voice duration 3200 thumb $legacy_thumb \
             thumb_width 16 thumb_height 16]
-        msg_with_legacy_encrypt legacy {
-            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
-                $legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
+        [$::_client cget -owner] setting set -key legacy_file_metadata -value 1
+        try {
+            msg_with_legacy_encrypt legacy {
+                set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                    $legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
+            }
+        } finally {
+            [$::_client cget -owner] setting set -key legacy_file_metadata -value ""
         }
         set xml [::tacky::core::xml::write $stanza]
         set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
@@ -10485,9 +10490,9 @@ test message-legacy-omemo-share-rides-outside {under the legacy profile a voice 
     } -result [list 1 0 1 audio/ogg note.ogg 3200 1234 0 0 0 0 0 0 -1 -1 -1 \
         1 $legacy_note_url voice 3200 note.ogg 1234]
 
-# interop#1 S3: the installation setting legacy_file_metadata. At "0" an
-# uploaded share under the legacy profile goes with its aesgcm:// body
-# alone, nothing of the file in the clear; at "1", as unset, its SIMS.
+# interop#1 S3: the installation setting legacy_file_metadata. At "0", as
+# unset (since 1.2.8), an uploaded share under the legacy profile goes with
+# its aesgcm:// body alone, nothing of the file in the clear; at "1" its SIMS.
 proc legacy_note_wire {value} {
     [$::_client cget -owner] setting set -key legacy_file_metadata -value $value
     try {
@@ -10519,7 +10524,17 @@ test message-legacy-omemo-share-metadata-off-leaves-nothing-of-the-file-outside 
              [llength $atts] [dict get [lindex $atts 0] url]
     } -result [list 1 0 0 -1 -1 -1 -1 1 $legacy_note_url]
 
-test message-legacy-omemo-share-metadata-on-rides-outside {with legacy_file_metadata 1, as unset, a voice note under the legacy profile carries its SIMS beside the ciphertext: name, size, type and length} \
+test message-legacy-omemo-share-metadata-unset-leaves-nothing-of-the-file-outside {with legacy_file_metadata unset (since 1.2.8) a voice note under the legacy profile has no SIMS, no reference and no file-sharing beside the ciphertext, as at 0} \
+    {*}$msg_common -body {
+        set stanza [legacy_note_wire ""]
+        set xml [::tacky::core::xml::write $stanza]
+        list [llength [xsearch $stanza encrypted]] \
+             [llength [xsearch $stanza reference -ns urn:xmpp:reference:0]] \
+             [string first note.ogg $xml] [string first 1234 $xml] [string first audio/ogg $xml] \
+             [string first 3200 $xml]
+    } -result {1 0 -1 -1 -1 -1}
+
+test message-legacy-omemo-share-metadata-on-rides-outside {with legacy_file_metadata 1 a voice note under the legacy profile carries its SIMS beside the ciphertext: name, size, type and length} \
     {*}$msg_common -body {
         set stanza [legacy_note_wire 1]
         set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
@@ -10529,14 +10544,19 @@ test message-legacy-omemo-share-metadata-on-rides-outside {with legacy_file_meta
 
 set legacy_pic_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
 
-test message-legacy-omemo-picture-has-no-file-sharing {under the legacy profile a picture's wire carries no <file-sharing/> at all (Dino takes any as the share and then finds no source): SIMS with name, size and type, no length, and the reader gets a picture, not a note} \
+test message-legacy-omemo-picture-has-no-file-sharing {under the legacy profile a picture's wire carries no <file-sharing/> at all (Dino takes any as the share and then finds no source): with legacy_file_metadata 1, SIMS with name, size and type, no length, and the reader gets a picture, not a note} \
     {*}$msg_common -body {
         set share [dict create url $legacy_pic_url path "" type image name pic.png \
             size 597667 mime image/png kind "" duration 0 thumb $legacy_thumb \
             thumb_width 16 thumb_height 16]
-        msg_with_legacy_encrypt legacy {
-            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
-                $legacy_pic_url o3 chat bob@example.com omemo "" "" 0 "" "" $share]
+        [$::_client cget -owner] setting set -key legacy_file_metadata -value 1
+        try {
+            msg_with_legacy_encrypt legacy {
+                set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                    $legacy_pic_url o3 chat bob@example.com omemo "" "" 0 "" "" $share]
+            }
+        } finally {
+            [$::_client cget -owner] setting set -key legacy_file_metadata -value ""
         }
         set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
         set seen [$::_client omemo SynthesisePlain $stanza $legacy_pic_url fp legacy]
