@@ -517,6 +517,21 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**A destroyed room no longer reads as joined (2026-11-10, since 1.2.7,
+anotherim-js#95, interop vm/batch-2 item 14).** muc tells a destroy as
+`<Destroyed>` alone (RoomDestroyed: CleanupRoom, no `<Left>`), and
+bookmarks' fold of the join state (mucStatus) heard only `<Left>`, so after
+the room's `<destroy/>` presence, ours or another owner's, `bookmarks get`,
+`<RoomState>` and the chat list's row kept `room_state` `joined` until the
+next session, and a host that marks a destroyed room only when it is not
+joined never marked it. Now bookmarks OnMucDestroyed, after clearing the
+bookmark's autojoin, sets the room left and tells `<RoomState>` (`idle`,
+`disconnected` if the autojoin could not be cleared), which re-emits the
+row as chatlist `<Item>`. `<Destroyed>` itself is unchanged: told once,
+with -acc, in ejabberd's order too (the room's bare unavailable presence,
+our self presence with `<destroy/>`, then the destroy's answer;
+test_bookmarks_gone.tcl, rig test_bookmarks_autojoin.tcl).
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite

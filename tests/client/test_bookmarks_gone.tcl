@@ -266,4 +266,81 @@ test bookmarks-gone-received-destroy-clears-autojoin \
     } -result [list [list [list -jid $ROOM -altRoom alt@muc.example.com -reason moved]] \
         0 [list $ROOM false] {}]
 
+# Every event of $module $event with its -acc, as the wire tells the host.
+proc g_events_acc {module event} {
+    set ::g_acc_events {}
+    tacky listen $module $event [list apply {{ev} {
+        lappend ::g_acc_events $ev
+    }}]
+}
+
+# ejabberd's order for our destroy of a room we are in: the room's bare
+# unavailable presence, our own unavailable presence carrying <destroy/>,
+# then the answer to the destroy.
+proc g_ejabberd_destroy {q} {
+    c.conn feed [j presence -from $::ROOM -type unavailable]
+    c.conn feed [j presence -from $::ROOM/me -type unavailable {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j destroy
+            j item -affiliation none -role none
+        }
+    }]
+    c.conn feed [j iq -type result -id [xsearch $q -get @id] -from $::ROOM]
+}
+
+proc g_room_state {} {
+    foreach r [c bookmarks get] {
+        if {[dict get $r jid] eq $::ROOM} { return [dict get $r room_state] }
+    }
+    return missing
+}
+
+test bookmarks-gone-own-destroy-ejabberd-order-told-once-with-acc \
+    {anotherim-js#95: our destroy of a room we are in, in ejabberd's order (bare unavailable, self <destroy/>, result): one <Destroyed> carrying -acc, and the room's state no longer joined, told as <RoomState> (since 1.2.7)} \
+    {*}$gone_common \
+    -body {
+        g_joined
+        set before [g_room_state]
+        g_events_acc muc <Destroyed>
+        set ::g_states {}
+        tacky listen bookmarks <RoomState> {apply {{ev} {
+            lappend ::g_states [dict get $ev -state]
+        }}}
+        c muc destroy_room -jid $ROOM
+        g_ejabberd_destroy [lindex [c.conn get_written] end]
+        list $before [llength $::g_acc_events] \
+            [dict get [lindex $::g_acc_events 0] -acc] \
+            [dict get [lindex $::g_acc_events 0] -jid] \
+            [expr {[llength $::g_states] > 0 && "joined" ni [lrange $::g_states end end]}] \
+            [g_room_state] [c muc is_joined -jid $ROOM]
+    } -result [list joined 1 user@test.example.com $ROOM 1 idle 0]
+
+test bookmarks-gone-received-destroy-leaves-room-state \
+    {anotherim-js#95: another owner destroys a room we are in: <Destroyed> with -acc, and the room's state is no longer joined (since 1.2.7)} \
+    {*}$gone_common \
+    -body {
+        g_joined
+        g_events_acc muc <Destroyed>
+        g_destroy_presence alt@muc.example.com
+        list [llength $::g_acc_events] [dict get [lindex $::g_acc_events 0] -acc] \
+            [g_room_state]
+    } -result [list 1 user@test.example.com idle]
+
+test bookmarks-gone-chatlist-row-not-joined-after-destroy \
+    {anotherim-js#95: the chat list's row of a destroyed room is told again, no longer joined (since 1.2.7)} \
+    {*}$gone_common \
+    -body {
+        g_joined
+        set ::g_items {}
+        tacky listen chatlist <Item> {apply {{ev} {
+            set it [dict get $ev -item]
+            if {[dict getdef $it jid ""] eq "$::ROOM?join"} {
+                lappend ::g_items [dict getdef $it room_state ""]
+            }
+        }}}
+        c muc destroy_room -jid $ROOM
+        g_ejabberd_destroy [lindex [c.conn get_written] end]
+        list [expr {[llength $::g_items] > 0}] [lindex $::g_items end]
+    } -result {1 idle}
+
 cleanupTests

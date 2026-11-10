@@ -360,6 +360,58 @@ namespace eval ::test::bookmarks_autojoin_int {
                 $before [roomInfo $room]
         } -result {ok 0 0 1 absent absent}
 
+    # The room_state the bookmarks list gives $room for bmauto ("missing"
+    # for no bookmark).
+    proc roomState {room} {
+        variable ME
+        foreach r [[c $ME] bookmarks get] {
+            if {[dict get $r jid] eq $room} { return [dict get $r room_state] }
+        }
+        return missing
+    }
+
+    test bookmarks-autojoin-int-our-destroy-is-told-with-acc-and-leaves-the-room \
+        {anotherim-js#95: our destroy of a room we are in, in the server's own order: one <Destroyed> with -acc, then the room's state told and read no longer joined, the chat list's row with it (since 1.2.7)} \
+        {*}$common \
+        -body {
+            variable ME
+            variable TIMEOUT
+            set room [ownRoom told]
+            set before [roomState $room]
+            set ::bm_told {}
+            tacky listen -tag bmtold muc <Destroyed> [list apply {{ev} {
+                lappend ::bm_told [dict get $ev -acc]
+            }}]
+            set seen [expect_events [list \
+                [list muc <Destroyed> -acc $ME -jid $room] \
+                [list bookmarks <RoomState> -acc $ME -jid $room -state idle] \
+                [list chatlist <Item> -acc $ME -jid $room?join]]]
+            lassign [call [c $ME] muc destroy_room -jid $room] ok
+            wait_expected $seen $TIMEOUT
+            settle 500
+            tacky unlisten bmtold
+            list $ok $before $::bm_told [roomState $room] \
+                [[c $ME] muc is_joined -jid $room]
+        } -result [list ok joined [list $ME] idle 0]
+
+    test bookmarks-autojoin-int-another-owners-destroy-is-told-with-acc \
+        {anotherim-js#95: another owner destroys a room we are in: <Destroyed> with -acc, and the room's state is no longer joined (since 1.2.7)} \
+        {*}$common \
+        -body {
+            variable ME
+            variable OWNER
+            variable TIMEOUT
+            set room [fresh othertold]
+            bookmarkJoined $room -nick roamer
+            set before [roomState $room]
+            set seen [expect_events [list \
+                [list muc <Destroyed> -acc $ME -jid $room] \
+                [list bookmarks <RoomState> -acc $ME -jid $room -state idle]]]
+            lassign [call [c $OWNER] muc destroy_room -jid $room] ok
+            wait_expected $seen $TIMEOUT
+            list $ok $before [roomState $room] [[c $ME] muc is_joined -jid $room]
+        } -result {ok joined idle 0}
+
     test bookmarks-autojoin-int-a-room-gone-while-away-is-not-made-again \
         {an autojoin room destroyed while we were away (its bookmark still autojoin): the sign-in asks the room, hears it is not there, tells <Gone> and does not create it; the bookmark is kept} \
         {*}$common \
