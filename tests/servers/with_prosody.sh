@@ -314,6 +314,13 @@ Component "conference.${DOMAIN}" "muc"
     -- (test_tier_keep.tcl's tierkeepmds@, joined again in every case).
     muc_room_locking = false
 
+-- A second MUC service with Prosody's defaults for locking (on, 5
+-- minutes): a room a join makes refuses everyone else, the owner's other
+-- devices too, until its owner configures it
+-- (integration/test_muc_server_joins.tcl's locked-room case).
+Component "lockedconf.${DOMAIN}" "muc"
+    restrict_room_creation = false
+
 -- XEP-0060 on pubsub.${DOMAIN} (test_pubsub_generic.tcl, test_microblog.tcl:
 -- a community's feed and the microblog comments nodes), where every user of
 -- the rig may make nodes, as on ejabberd's mod_pubsub (access_createnode:

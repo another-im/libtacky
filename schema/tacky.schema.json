@@ -8924,11 +8924,12 @@
           }
         },
         "Left": {
-          "doc": "We left a room.",
+          "doc": "We left a room. Since 1.2.8 also a join that ended without <Joined> after the room had told some of its occupants (<Presence>): `failed` true, so a host that keeps a roster from the events drops them; bookmarks does not rejoin on it.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "codes": {"type": "list<int>"},
+            "failed": {"type": "bool", "doc": "Since 1.2.8: the join never completed (refused, or not answered after its retry); absent otherwise."},
             "involuntary": {"type": "bool"},
             "jid": {"type": "jid"},
             "nick": {"type": "string"}
