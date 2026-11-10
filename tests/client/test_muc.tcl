@@ -1352,6 +1352,87 @@ test muc-tidy-keeps-what-is-in-doubt {the tidy keeps a room chat holding anythin
         list $::removed [muc_rows room@muc.example.com] [muc_rows other@muc.example.com]
     } -result {{} 2 1}
 
+# Since 1.2.8 (an Android QA run of 2026-11-10, app 0.8.0 on 1.2.7): the
+# host opened the room's bare JID as a contact (a call-tier notice named
+# it so), the room's invite sat in a 1:1 chat with the room, and what the
+# person wrote there went to the room as a 1:1 message, refused. The room
+# was on no record of this account: TidyInvites (1.2.6) kept the chat.
+
+# One of our own sends in $chat, refused ($status failed) or not.
+proc muc_own_row {chat ts body {status failed}} {
+    dict create timestamp $ts chat_jid $chat from_jid user@test.example.com \
+        body $body server_id "" own_id own-$ts raw_xml "" \
+        server_status [expr {$status eq "failed" ? "failed" : ""}] \
+        fail_reason [expr {$status eq "failed" ? "not-acceptable" : ""}]
+}
+
+# $to answers the last disco#info query with one identity of $category.
+proc muc_tidy_info_answer {to category} {
+    set q [muc_info_query $to]
+    c.conn feed [j iq -type result -from $to -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category $category -type text
+        }
+    }]
+}
+
+test muc-tidy-room-chat-comes-back-as-the-rooms {a 1:1 chat with a room's JID holding its relayed invite and our refused sends, the room on no record, asks the room's disco#info and, as it answers as a conference, files the invite in room?join as the pending request in our words, archives the 1:1 chat and tells it removed} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list \
+            [muc_rc9_invite_row room@muc.example.com 1000000 \
+                "alice@example.com/phone invites you to the room room@muc.example.com"] \
+            [muc_own_row room@muc.example.com 1000005 Test]]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        set before [list [muc_rows room@muc.example.com] [muc_rows room@muc.example.com?join]]
+        muc_tidy_info_answer room@muc.example.com conference
+        set db [[c store] db]
+        set m [muc_latest room@muc.example.com?join]
+        list $before $::removed [muc_rows room@muc.example.com] \
+            [$db onecolumn {SELECT count(*) FROM message_archive
+                            WHERE chat_jid='room@muc.example.com'}] \
+            [dict get $m content body] [dict get $m content state] \
+            [c message messagestore pendingInvite room@muc.example.com?join] \
+            [string first roompass [$db eval {SELECT body, raw_xml FROM chat_message
+                                              WHERE chat_jid='room@muc.example.com?join'}]]
+    } -result {{2 0} room@muc.example.com 0 2 {alice@example.com invites you to the room room@muc.example.com} pending 1 -1}
+
+test muc-tidy-room-chat-of-a-known-room {a 1:1 chat with a bookmarked room's JID holding only our sends is archived and removed at once, nobody asked} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [muc_own_row room@muc.example.com 1000005 hi sent]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 0 nick me password "" extensions ""]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        list $::removed [muc_rows room@muc.example.com] [muc_info_query room@muc.example.com]
+    } -result {room@muc.example.com 0 {}}
+
+test muc-tidy-room-chat-keeps-what-is-in-doubt {a 1:1 chat with a room's JID is kept when it holds anyone's other word, and when the JID answers as no conference} \
+    {*}$muc_common \
+    -body {
+        # Someone's message beside the invite: kept, nobody asked.
+        c message messagestore store [list \
+            [muc_rc9_invite_row room@muc.example.com 1000000] \
+            [dict create timestamp 1000005 chat_jid room@muc.example.com \
+                from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
+        # A JID that says it invites us to itself and is no room.
+        set rcOther [string map {room@muc.example.com other@example.com} \
+            [muc_rc9_invite_row other@example.com 1000010]]
+        c message messagestore store [list $rcOther]
+        c message messagestore store [list [muc_own_row other@example.com 1000020 hey]]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        muc_tidy_info_answer other@example.com account
+        list $::removed [muc_info_query room@muc.example.com] \
+            [muc_rows room@muc.example.com] [muc_rows other@example.com] \
+            [muc_rows other@example.com?join]
+    } -result {{} {} 2 2 0}
+
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
 test muc-invite-redelivered-once {the same invite relayed twice is stored once} \

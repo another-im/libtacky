@@ -3545,6 +3545,38 @@ snit::type tacky_messagestore {
                   WHERE account_id=$account AND chat_jid=$chatJid}]}
     }
 
+    # Whether $chatJid, a plain chat with a room's own JID, holds nothing
+    # but what a host that took the room for a contact leaves there (since
+    # 1.2.8, message.tcl TidyRoomChats): the room's own invites to itself,
+    # our own sends (each went to the room as a 1:1 message, which a room
+    # refuses), holes; and at least one message. An incoming row of any
+    # other kind is someone's word, and keeps it.
+    method onlyRoomChatRows {chatJid} {
+        expr {[Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}]
+              && ![Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind != 'hole'
+                    AND (kind != 'message'
+                         OR (own_id = '' AND (invite = '' OR invite_room != chat_jid)))}]}
+    }
+
+    # The invite rows of $chatJid to its own JID, each as the row dict
+    # `store` takes (TidyRoomChats files them in the room's chat).
+    method selfInviteRowsOf {chatJid} {
+        set out {}
+        $db eval {SELECT timestamp, from_jid, from_resource, body, server_id,
+                origin_id, raw_xml, invite, invite_state FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND invite != '' AND invite_room=chat_jid
+            ORDER BY timestamp} r {
+            lappend out [dict create timestamp $r(timestamp) from_jid $r(from_jid) \
+                from_resource $r(from_resource) body $r(body) server_id $r(server_id) \
+                own_id "" origin_id $r(origin_id) raw_xml $r(raw_xml) invite $r(invite) \
+                invite_state $r(invite_state)]
+        }
+        return $out
+    }
+
     # Logged calls across every chat, newest first; $before "" for the newest
     # page, else the stamp to page back from.
     method callRows {limit {before ""}} {

@@ -377,6 +377,8 @@ snit::type tacky_message {
     # lets the client write the call tier's archive cursor (client.tcl
     # CallInboxCursor, callinbox.tcl).
     variable WalkComplete 0
+    # 1 once TidyRoomChats ran for this client (SettleCatchup).
+    variable RoomChatsTidied 0
     # While an archive page is filed (CatchupPage): bare JID -> whether it
     # is a room we know (IsKnownRoom), asked once a page rather than once a
     # result (a bookmark read each); "" outside a page. Nothing a page files
@@ -1799,6 +1801,15 @@ snit::type tacky_message {
         # while none could follow (FlushAttachTails); a room's go once it is
         # joined (OnMucJoined's walk, FlushRoomRetry).
         $self FlushAttachTails
+        # Once per client: a 1:1 chat with a room's own JID back as the
+        # room's (TidyRoomChats, since 1.2.8), with the archive read and the
+        # session up for a room's disco#info.
+        if {!$RoomChatsTidied} {
+            set RoomChatsTidied 1
+            if {[catch {$self TidyRoomChats} err]} {
+                jlog warn "1:1 chats with rooms not tidied: $err"
+            }
+        }
     }
 
     # A walk back that stopped short reached no chat whose newest row is
@@ -4313,6 +4324,82 @@ snit::type tacky_message {
         }
         catch {$store commit [list [::tacky::core::storage::op_module_put_text \
             $acc message invites_tidied 1]]}
+    }
+
+    # Since 1.2.8, once per client after the account archive's first
+    # catch-up (an Android QA run of 2026-11-10, app 0.8.0 on 1.2.7): a
+    # plain 1:1 chat with a room's own JID, which a host made by opening the
+    # room's bare JID as a contact's (a call-tier notice that named the room
+    # so, an older build's archive page), comes back as the room's. It is
+    # one when it holds nothing but the room's relayed invites to itself
+    # and our own sends (each went to the room as a 1:1 message, which a
+    # room refuses), and the JID is a room: one on record (a bookmark, a
+    # room known or subscribed to, rows in its room?join chat), or else, for
+    # one holding the room's invites, one whose disco#info answers with a
+    # conference identity. Then its invites are filed in room?join as a
+    # room's relayed invite is (our words, no password; the state they had,
+    # so a pending one is the room's request there, a Join away) and the
+    # 1:1 chat is cleared (clearChat: archived under preserve_history) and
+    # gone from the chat list (<Remove>). An incoming row of any other kind,
+    # or any doubt, keeps it. TidyInvites (1.2.6) took only a chat of
+    # invites alone whose room was on record.
+    method TidyRoomChats {} {
+        set cands [dict create]
+        foreach chat [$messagestore selfInviteChats] { dict set cands $chat invites }
+        if {![catch {$client bookmarks Rows} bms]} {
+            foreach bm $bms {
+                set room [dict getdef $bm jid ""]
+                if {$room eq "" || ![jid valid $room]} continue
+                set room [jid norm $room]
+                if {![dict exists $cands $room] && [$messagestore hasChat $room]} {
+                    dict set cands $room known
+                }
+            }
+        }
+        dict for {chat why} $cands {
+            if {![$messagestore onlyRoomChatRows $chat]} continue
+            if {[$self KnownRoom $chat] || [$messagestore hasChat ${chat}?join]} {
+                $self RecoverRoomChat $chat
+            } elseif {$why eq "invites"} {
+                $client iq request -type get -to $chat \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod OnRoomChatInfo $chat]
+            }
+        }
+    }
+
+    method OnRoomChatInfo {chat answer} {
+        if {[xsearch $answer -get @type] ne "result"} return
+        foreach i [xsearch $answer query -ns http://jabber.org/protocol/disco#info identity] {
+            if {[xsearch $i -get @category] eq "conference"} {
+                # Asked while the chat could have changed: judged again.
+                if {[$messagestore onlyRoomChatRows $chat]} { $self RecoverRoomChat $chat }
+                return
+            }
+        }
+    }
+
+    # $chat's invites to itself filed in ${chat}?join, as a relayed one is
+    # filed there, then $chat cleared and gone from the list (TidyRoomChats).
+    method RecoverRoomChat {chat} {
+        set roomChat ${chat}?join
+        set moved 0
+        foreach row [$messagestore selfInviteRowsOf $chat] {
+            set invite [dict get $row invite]
+            set node [RawNode [dict get $row raw_xml]]
+            if {$node eq "" || [$self InviteChat $node] ne $roomChat} continue
+            dict set row chat_jid $roomChat
+            dict set row body [InviteBody $invite ""]
+            dict set row raw_xml [::tacky::core::xml::write \
+                [RedactInvitePassword $node [dict getdef $invite password ""]]]
+            $messagestore store [list $row]
+            incr moved
+        }
+        set n [$messagestore clearChat $chat]
+        $client chats Forget $chat
+        $client chatlist EmitEntry $chat
+        if {$moved} { $client chatlist EmitEntry $roomChat }
+        jlog inform "a 1:1 chat with the room $chat is the room's again (since 1.2.8): $moved invite(s) filed in $roomChat, $n row(s) of the 1:1 chat archived"
     }
 
     # A call that ended goes into the chat's history as a row of its own
