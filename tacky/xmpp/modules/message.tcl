@@ -4967,15 +4967,18 @@ snit::type tacky_message {
         # rather than showing the text beside it (MergeP2pAnnouncement).
         #
         # The installation setting `legacy_file_metadata` (since 1.2.1;
-        # unset or anything but "0" is on) chooses: at "0" nothing of an
-        # uploaded share stands beside a legacy ciphertext, its aesgcm://
-        # body alone, so a 0.3 reader shows a file with no name and a voice
-        # note as a plain file (interop#1 S3). On, the name, the size, the
+        # off unless "1" since 1.2.8, on unless "0" before) chooses: off,
+        # nothing of an uploaded share stands beside a legacy ciphertext, its
+        # aesgcm:// body alone, so a 0.3 reader shows a file with no name and
+        # a voice note as a plain file (interop#1 S3). At "1", the name, the size, the
         # media type and a note's length go in the clear, to the peer's
         # server and into both archives; our own server saw the name, the
         # size and the type in the upload slot request anyway.
-        set legacyOutside [expr {$encWire && [dict size $share] > 0 && $pointersOutside
-                                 && [$self LegacyFileMetadata]}]
+        # A direct file's bare <jinglepub/> names no file (the session id
+        # alone) and is sent whatever the setting says (since 1.2.8; before,
+        # at "0" it was left out with the SIMS).
+        set legacyShare [expr {$encWire && [dict size $share] > 0 && $pointersOutside}]
+        set legacyOutside [expr {$legacyShare && [$self LegacyFileMetadata]}]
         set stanza [j message -to $toJid -type $msgType -id $oid {
             # XEP-0359: the id a room or an archive keeps for us is its own
             # stanza-id; the origin-id is ours, the same on every copy (the
@@ -5058,12 +5061,10 @@ snit::type tacky_message {
                 foreach node [$self P2pShareNodes $share] { j #as-is $node }
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
-            if {$legacyOutside} {
-                if {[dict getdef $share p2p 0]} {
-                    j #as-is [jinglepub_node $share]
-                } else {
-                    j #as-is [$self LegacySimsNode $share]
-                }
+            if {$legacyShare && [dict getdef $share p2p 0]} {
+                j #as-is [jinglepub_node $share]
+            } elseif {$legacyOutside} {
+                j #as-is [$self LegacySimsNode $share]
             }
             # XEP-0385, beside the OOB rather than instead of it. A client
             # that reads SIMS gets the name, the size, the media type and the
@@ -5169,12 +5170,14 @@ snit::type tacky_message {
     # (the hosts measure every video's) would otherwise come back to our
     # own readers as a video note or a voice note.
     # The installation setting legacy_file_metadata (BuildMessageStanza's
-    # `legacyOutside`): "0" keeps an uploaded share's metadata from beside
-    # a legacy ciphertext; unset or anything else is on.
+    # `legacyOutside`): "1" puts an uploaded share's metadata beside a
+    # legacy ciphertext; unset or anything else keeps it back (since 1.2.8;
+    # before, unset was on: interop#1 S3, the maintainer's ruling of
+    # 2026-11-10).
     method LegacyFileMetadata {} {
         set v ""
-        catch {set v [tacky_setting_get $client legacy_file_metadata 1]}
-        expr {$v ne "0"}
+        catch {set v [tacky_setting_get $client legacy_file_metadata 0]}
+        expr {$v eq "1"}
     }
 
     method LegacySimsNode {share} {
