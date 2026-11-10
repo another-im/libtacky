@@ -1509,6 +1509,24 @@ snit::type tacky_vcard {
             set OwnV4Known 1
         }
         $self Announce $from $before
+        # A name field the new item leaves empty is filled from the
+        # vcard-temp copy we hold (merge), which the person may have
+        # changed with it: asked again, so a cleared name does not come
+        # back from the older copy (interop #9 M31: a nickname cleared with
+        # an empty item and an empty <NICKNAME/> stayed in Contact info).
+        if {!$own} {
+            set temp [$self Stored $from temp]
+            if {$temp ne ""} {
+                set p4 [::tacky::vcardmap::parse4 $card]
+                set pt [::tacky::vcardmap::parseTemp $temp]
+                foreach f {fn given family nickname} {
+                    if {[dict get $p4 $f] eq "" && [dict get $pt $f] ne ""} {
+                        $self Refresh $from temp "" ""
+                        break
+                    }
+                }
+            }
+        }
     }
 
     # XEP-0153: a contact's presence carried a photo hash (presencemod.tcl

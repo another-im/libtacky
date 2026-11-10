@@ -325,6 +325,29 @@ test vcard4-photo-hash-moved-asks-vcard-temp-again {a contact's XEP-0153 hash th
         list $first [xsearch $again -get @to] $::v4_changed [dict get [c vcard get -jid bob@example.com -cached 1] fn]
     } -result {{} bob@example.com bob@example.com {Bob B.}}
 
+# Interop #9 M31: aim cleared its nickname (an empty <NICKNAME/>, then an
+# empty vCard4 item); the copy of its vcard-temp held here still had the
+# nickname, the merge filled it back, and Contact info kept it.
+test vcard4-event-leaving-a-name-empty-asks-the-held-vcard-temp-again {a contact's vCard4 event without a name field the vcard-temp copy we hold has asks that vcard-temp again, so a cleared name does not come back from it; one that has the names asks nothing} \
+    {*}$v4_common \
+    -body {
+        c vcard get -jid alice@example.com -command {apply {{p} {}}}
+        v4_items [v4_iq v4-get] [::tacky::vcardmap::apply4 "" {fn Alice nickname Kiwi}]
+        v4_answer [v4_iq temp-get] result { j vCard -ns vcard-temp { j FN -body Alice; j NICKNAME -body Kiwi } }
+        c.conn clear
+        c.conn feed [v4_push alice@example.com [::tacky::vcardmap::apply4 "" {fn {Alice B.} nickname Kiwi}]]
+        update
+        set quiet [v4_iq temp-get]
+        c.conn feed [v4_push alice@example.com [::tacky::vcardmap::apply4 "" {}]]
+        update
+        set before [v4_pick [c vcard get -jid alice@example.com -cached 1] {fn nickname}]
+        set again [v4_iq temp-get]
+        set ::v4_changed {}
+        v4_answer $again result { j vCard -ns vcard-temp { j NICKNAME } }
+        list $quiet [xsearch $again -get @to] $before $::v4_changed \
+            [v4_pick [c vcard get -jid alice@example.com -cached 1] {fn nickname}]
+    } -result {{} alice@example.com {Alice Kiwi} alice@example.com {{} {}}}
+
 # -- set -------------------------------------------------------------------
 
 test vcard4-set-publishes-vcard4-then-a-name-only-vcard-temp {set reads both cards, publishes the vCard4 item at access_model presence and writes vcard-temp with the name alone, PHOTO kept} \
