@@ -301,4 +301,109 @@ namespace eval ::test::calls_int {
                 [llength [set ::test::calls_int::JulietWarnings]] \
                 [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
         } -result {1 1 1 1 0 0 {{ended out 1}} {{ended in 1}}}
+
+    # --- Hang-up after an answered XEP-0353 call, at each point ---
+    #
+    # Interop batch 2 (2026-11-10): after a call answered with <proceed/>
+    # the callee's hang-up reached the caller as no session-terminate in
+    # 60 s. Each case hangs up at one point of the setup -- the callee
+    # once active, the callee before ICE connects (the initiate taken),
+    # the caller right after the proceed, the caller once the initiate is
+    # out -- and asserts that `hangup` returns at once (a stalled media
+    # teardown would hold it) and that the other side hears of it well
+    # inside the setup timer, as ended and not failed.
+
+    # Where $acc's call $sid stands, "" once it is gone.
+    proc callState {acc sid} {
+        foreach c [tacky calls list -acc $acc] {
+            if {[dict get $c sid] eq $sid} { return [dict get $c state] }
+        }
+        return ""
+    }
+
+    # Hang $sid up on $acc; how long the call took, in ms.
+    proc timedHangup {acc sid} {
+        set t0 [clock milliseconds]
+        tacky calls hangup -acc $acc -sid $sid
+        return [expr {[clock milliseconds] - $t0}]
+    }
+
+    # Both sides ended within 10 s of the hang-up, neither failed: the
+    # peer was told (a terminate, or the retract) rather than left to time out.
+    proc bothEnded {} {
+        waitUntil {
+            "ended" in [set ::test::calls_int::RomeoStates] &&
+            "ended" in [set ::test::calls_int::JulietStates]
+        } 10000
+        list \
+            [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
+            [expr {"failed" in [set ::test::calls_int::JulietStates]}]
+    }
+
+    test calls-int-callee-hangup-active \
+        {Juliet answers, both reach active, Juliet hangs up: Romeo is told at once} \
+        {*}$common -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            waitUntil {
+                "active" in [set ::test::calls_int::RomeoStates] &&
+                "active" in [set ::test::calls_int::JulietStates]
+            } 30000
+            set ms [timedHangup $JULIET $sid]
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+                [callState $ROMEO $sid] [callState $JULIET $sid] \
+                [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
+        } -result {quick 0 0 {} {} {{ended out 1}} {{ended in 1}}}
+
+    test calls-int-callee-hangup-before-ice \
+        {Juliet answers and hangs up once the initiate is in, before ICE connects} \
+        {*}$common -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            # The initiate taken (state new, then connecting): the 50 ms
+            # tick of waitUntil sees it mostly before ICE connects on the
+            # loopback; when it does not, this is the active case again.
+            waitUntil {[::test::calls_int::callState $JULIET $sid] ni {"" ringing proceeded}} 10000
+            set ms [timedHangup $JULIET $sid]
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+                [callState $ROMEO $sid] [callState $JULIET $sid]
+        } -result {quick 0 0 {} {}}
+
+    test calls-int-callee-hangup-after-proceed \
+        {Juliet answers and hangs up in the same turn, before the initiate comes} \
+        {*}$common -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            set ms [timedHangup $JULIET $sid]
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+                [callState $ROMEO $sid] [callState $JULIET $sid]
+        } -result {quick 0 0 {} {}}
+
+    test calls-int-caller-hangup-after-proceed \
+        {Romeo hangs up as soon as Juliet's proceed is in} \
+        {*}$common -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            waitUntil {[::test::calls_int::callState $ROMEO $sid] ne "proposed"} 10000
+            set ms [timedHangup $ROMEO $sid]
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+                [callState $ROMEO $sid] [callState $JULIET $sid]
+        } -result {quick 0 0 {} {}}
+
+    test calls-int-caller-hangup-before-ice \
+        {Romeo hangs up once his initiate is out, before ICE connects} \
+        {*}$common -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            # Juliet has the initiate: Romeo's went out.
+            waitUntil {[::test::calls_int::callState $JULIET $sid] ni {"" ringing proceeded}} 10000
+            set ms [timedHangup $ROMEO $sid]
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+                [callState $ROMEO $sid] [callState $JULIET $sid]
+        } -result {quick 0 0 {} {}}
 }
