@@ -527,7 +527,16 @@ next session, and a host that marks a destroyed room only when it is not
 joined never marked it. Now bookmarks OnMucDestroyed, after clearing the
 bookmark's autojoin, sets the room left and tells `<RoomState>` (`idle`,
 `disconnected` if the autojoin could not be cleared), which re-emits the
-row as chatlist `<Item>`. `<Destroyed>` itself is unchanged: told once,
+row as chatlist `<Item>`. The modules that drop a room's state on muc `<Left>` drop it on
+`<Destroyed>` too, a destroy being a leave for good (no -involuntary):
+author (presence-only occupants), avatar (the room's occupants' rows and
+parked hashes), message (join history, room walk, frontier), omemo (the
+room and its occupant ids), push (muted rooms recomputed), groupcall
+(muc and mucHidden: a call room's end) and captcha (a join's proof of work
+stopped); test_muc_destroyed_cleanup.tcl. No `<Left>` is added after
+`<Destroyed>`: bookmarks would read an involuntary one as a removal to
+rejoin, and a host would hear the end twice. `<Destroyed>` itself is
+unchanged: told once,
 with -acc, in ejabberd's order too (the room's bare unavailable presence,
 our self presence with `<destroy/>`, then the destroy's answer;
 test_bookmarks_gone.tcl, rig test_bookmarks_autojoin.tcl).

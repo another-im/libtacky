@@ -104,7 +104,7 @@ snit::type tacky_captcha {
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         # A room's proof of work is solved for its join alone: the join's
         # end, whichever way, stops it.
-        foreach ev {<Joined> <Left> <Error> <Leaving>} {
+        foreach ev {<Joined> <Left> <Destroyed> <Error> <Leaving>} {
             $client bus subscribe $self muc:$ev [mymethod OnJoinEnded]
         }
     }

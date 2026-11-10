@@ -277,6 +277,8 @@ snit::type tacky_groupcall {
         foreach bus {muc mucHidden} {
             $client bus subscribe $self $bus:<Unavailable> [mymethod OnOccupantGone]
             $client bus subscribe $self $bus:<Left>        [mymethod OnRoomLeft]
+            # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
+            $client bus subscribe $self $bus:<Destroyed>   [mymethod OnRoomLeft]
             $client bus subscribe $self $bus:<NickChanged> [mymethod OnNickChanged]
             $client bus subscribe $self $bus:presence      [mymethod OnPresence]
         }
