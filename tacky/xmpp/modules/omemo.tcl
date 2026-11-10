@@ -363,6 +363,13 @@ namespace eval ::xmpp::client::omemo {
     # LIST_RETRIES times; each send asks again too.
     variable LIST_RETRY_MS 5000
     variable LIST_RETRIES 5
+    # A peer's list recorded empty from a refusal other than item-not-found
+    # (Prosody answers a JID the peer blocked service-unavailable) is asked
+    # for again by a send that reaches no one once the refusal is this old: a
+    # block lifted since (XEP-0191 §3.4) gives no event to the blocked side,
+    # and until 1.2.8 the empty list stood for the whole connection (interop
+    # #9 C48). A refusal newer than this fails the send, as before.
+    variable LIST_REFUSED_RECHECK_MS 30000
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
     # "host-unknown" for a gateway domain that is gone) vote the domain
@@ -1079,6 +1086,10 @@ snit::type tacky_omemo {
     # {jid profile} -> devices, as last applied. A key present is a list
     # known, an empty one included (no node, or a settled refusal).
     variable Lists
+    # {jid profile} -> the clock-ms a peer's list was recorded empty from a
+    # refusal other than item-not-found (RequirePeerDevices asks for it again
+    # after LIST_REFUSED_RECHECK_MS); any list applied since takes it off.
+    variable ListRefused {}
     # jid -> device -> {label L labelsig S} of its :2 list as last read or
     # published, unverified (DeviceLabel checks them).
     variable Labels {}
@@ -1838,7 +1849,7 @@ snit::type tacky_omemo {
         $self DropRetries ListRetries
         $self CancelOwnGone
         set BundlesUp {}
-        foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
+        foreach v {Lists ListRefused Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
                 Rooms Bundles LegacyTold DownDomains DownVotes} {
             set $v [dict create]
         }
@@ -2070,6 +2081,9 @@ snit::type tacky_omemo {
             if {$known} {
                 dict unset ListRetries $key
                 $self ApplyDevicelist $jid $p {}
+                if {!$noNode && $jid ne $accountJid} {
+                    dict set ListRefused $key [clock milliseconds]
+                }
             } elseif {[$self DomainDown $jid]} {
                 dict unset ListRetries $key
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
@@ -2195,6 +2209,7 @@ snit::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        dict unset ListRefused $key
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
         if {$changed} {
@@ -4667,7 +4682,9 @@ snit::type tacky_omemo {
 
     # Raises unless $chatJid's lists under $ps are all in and one names a
     # device: a list still unknown is fetched and holds the send
-    # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL.
+    # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL,
+    # unless a list is empty only by a refusal older than
+    # LIST_REFUSED_RECHECK_MS, which is asked for again and holds the send.
     method RequirePeerDevices {chatJid ps} {
         set unknown [list]
         set any 0
@@ -4684,6 +4701,23 @@ snit::type tacky_omemo {
                 "device list fetch in flight for $chatJid ($unknown)"
         }
         if {!$any} {
+            set again [list]
+            set now [clock milliseconds]
+            foreach p $ps {
+                set key [list $chatJid $p]
+                if {[dict exists $ListWaiters $key]} {
+                    lappend again $p
+                } elseif {[dict exists $ListRefused $key] && $now - [dict get $ListRefused $key]
+                        >= $::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS} {
+                    jlog debug "OMEMO $p device list of $chatJid: refused earlier; a send asks again"
+                    lappend again $p
+                    $self FetchDevicelist $chatJid $p
+                }
+            }
+            if {[llength $again]} {
+                return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                    "device list fetched again for $chatJid ($again)"
+            }
             return -code error -errorcode TACKY_OMEMO_TERMINAL \
                 "no devices on $chatJid's [join $ps { or }] device lists"
         }

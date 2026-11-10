@@ -591,6 +591,34 @@ test omemo-peer-list-settled-refusal-is-terminal {a peer's device list the serve
         list $first [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO two}]
     } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_TERMINAL}
 
+# Interop #9 C48: Prosody answers a JID the peer blocked service-unavailable
+# on its device lists; after the unblock (XEP-0191 §3.4, no event to this
+# side) a send asks again once the refusal is LIST_REFUSED_RECHECK_MS old.
+test omemo-peer-list-refusal-is-asked-again-by-a-later-send {a peer's list recorded empty from a refusal other than item-not-found is fetched again by a send once the refusal is old, and the send goes out when the list comes} \
+    {*}$common -body {
+        set keep $::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS
+        try {
+            ::test::omemo::up
+            set first [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO one}]
+            ::test::omemo::failRomeoList cancel service-unavailable
+            ::test::omemo::settle
+            # Fresh: the send fails, nothing is asked again.
+            set second [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO two}]
+            set node [::xmpp::client::omemo::devicesNode legacy]
+            set n [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+            # romeo unblocked us; the refusal is old by now.
+            set ::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS 0
+            ::test::omemo::romeoOffers legacy
+            set third [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO three}]
+            set m [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+            ::test::omemo::settle
+            list $first $second $third [expr {$m - $n}] \
+                [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO four}]
+        } finally {
+            set ::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS $keep
+        }
+    } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_TERMINAL TACKY_OMEMO_NOT_READY 1 OK}
+
 # A new account reads its own lists before it draws a device id. A server
 # that refuses them for good, or keeps failing them, must not leave it
 # without an identity for the whole connection (dropping every message):
