@@ -894,12 +894,31 @@ proc ::tacky::xmpp::session::session::Refused {S node op err} {
 # a `refused` event carrying the condition, as Refused tells one the
 # stream would not take.
 proc ::tacky::xmpp::session::session::Offending {S condition reason} {
-    foreach e [sm::StreamError $S] {
+    # <invalid-from/> names its offender by what it says: a client's stanza
+    # whose 'from' is not its own account (RFC 6120 4.9.3.9). A component
+    # writes for any JID of its domain and is left to the order heuristic.
+    set sure {}
+    set own [Get $S bound_jid]
+    if {$own eq ""} { set own [Get $S jid] }
+    set own [string tolower [lindex [split $own /] 0]]
+    if {$condition eq "invalid-from" && $own ne ""
+            && [dict get [Get $S config] -mode] eq "client"} {
+        set sure [list ::tacky::xmpp::session::session::ForeignFrom $own]
+    }
+    foreach e [sm::StreamError $S $sure] {
         lassign $e node op
         Log $S warning "a stanza the server ended the stream over is not sent again: $reason"
         Emit $S [dict create type refused node $node op $op too_large 0 text $reason \
             condition $condition]
     }
+}
+
+# 1 when the stanza names a 'from' outside the account $own (a bare JID,
+# lower case): one a server ends the stream over with <invalid-from/>.
+proc ::tacky::xmpp::session::session::ForeignFrom {own node} {
+    set from [dict getdef [dict get $node attrs] from ""]
+    if {$from eq ""} { return 0 }
+    return [expr {[string tolower [lindex [split $from /] 0]] ne $own}]
 }
 
 # Bytes the stream holds not yet on the wire; 0 when it cannot say.
