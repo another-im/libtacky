@@ -1482,7 +1482,7 @@ Events:
     muc <Joined> {acc: jid, jid?: jid, nick?: string}
     muc <Joining> {acc: jid, jid?: jid}
     muc <Kicked> {acc: jid, actor?: string, jid?: jid, nick?: string, reason?: string}
-    muc <Left> {acc: jid, codes?: [int], involuntary?: bool, jid?: jid, nick?: string}
+    muc <Left> {acc: jid, codes?: [int], failed?: bool, involuntary?: bool, jid?: jid, nick?: string}
     muc <NickChanged> {acc: jid, jid?: jid, newNick?: string, oldNick?: string, self?: bool}
     muc <PeopleChanged> {acc: jid, jid?: jid}
     muc <Presence> {acc: jid, jid?: jid, nick?: string, occupant?: Occupant}
@@ -1505,7 +1505,7 @@ Events:
 - `<Joined>`: We joined a room.
 - `<Joining>`: We are joining a room.
 - `<Kicked>`: Someone was kicked.
-- `<Left>`: We left a room.
+- `<Left>`: We left a room. Since 1.2.8 also a join that ended without \<Joined\> after the room had told some of its occupants (\<Presence\>): `failed` true, so a host that keeps a roster from the events drops them; bookmarks does not rejoin on it.
 - `<NickChanged>`: A nick changed.
 - `<PeopleChanged>`: What `people` answers for the room changed (someone came, left, changed nick, role or affiliation, a member's keys or the member list moved): read it again. Once per burst, so a join is one event.
 - `<Presence>`: An occupant's presence.

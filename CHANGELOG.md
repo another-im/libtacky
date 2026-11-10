@@ -1,5 +1,74 @@
 # Changes
 
+## 1.2.8 — 2026-11-10
+
+Built on 1.2.7 (49b4c635). A patch of the 1.2 line: a room's invitation
+that reached a device as a 1:1 chat with the room (an Android QA run of
+1.2.7) is filed as the room's again, the call tier tells it as the
+room's invite, a direct invitation carries a fallback body, no clear
+file metadata goes beside an OMEMO 0.3 file unless opted in, and the
+fixes of the interop VM runs (issues 9, 24 and 25): OMEMO device lists
+after a block, avatars removed by deleting the node, names in
+vcard-temp, id-less duplicates, `<invalid-from/>`, sealed retractions.
+
+Host-visible
+- The call tier (store at `call`) tells a room's relayed invitation as
+  notify `<Sealed>` kind `invite` with chat `room?join`, the chat the full
+  client files it in; before, kind `chat` named the room's bare JID, so a
+  notice opened a conversation with the room itself. A bodyless relayed
+  invitation is told too.
+  A XEP-0249 direct invitation is told as `<Sealed>` kind `invite` too,
+  its chat the inviter's bare JID, where the full client files it.
+- `muc direct_invite` (XEP-0249) sends a body beside the `<x/>`, "<account>
+  invites you to the room <room>" with the reason after it, marked as a
+  XEP-0428 fallback for `jabber:x:conference`, so clients without
+  XEP-0249 show it and a server archives and stores it offline like any
+  message. The password is never in it. A receiving libtacky files the
+  invite as before, one row in the inviter's chat in its own words.
+- The installation setting `legacy_file_metadata` is off while unset
+  (interop issue 1, S3): a file sent under OMEMO 0.3 goes as its
+  aesgcm:// body alone, with no XEP-0385 SIMS name, size or media type in
+  the clear beside the ciphertext, and a 0.3 reader shows it unnamed. Set
+  it to `1` to send the SIMS as since 1.2.1. A direct file's bare
+  `<jinglepub/>` is sent either way.
+
+Fixes
+- A 1:1 chat with a room's own JID comes back as the room's, once per
+  client after the first catch-up of the account archive: when it holds
+  only that room's relayed invites, our own sends (which the room
+  refused) and holes, and the JID is a room (on record, or answering
+  disco#info as a conference), its invites are filed in `room?join` with
+  the state they had, the 1:1 chat is cleared (archived, never deleted)
+  and told removed. Anyone else's message in it, or a JID that is not a
+  conference, keeps it.
+- A peer's OMEMO device list that came back refused (Prosody answers a
+  blocked JID so) is asked for again by a send once the refusal is 30 s
+  old; before, every send failed "no devices" until the next connection,
+  though the block was lifted.
+- A contact's avatar goes when its XEP-0084 metadata node is deleted or
+  purged or its current item retracted (Dino removes its avatar so).
+- On a server that advertises XEP-0398 but converts only the avatar
+  (ejabberd, anotherim-server), `vcard set` writes the name to
+  vcard-temp too, so clients that read only vcard-temp (Kaidan) show it.
+- A contact's vCard4 event that clears a name no longer gets it back from
+  the older vcard-temp copy we hold: that copy is asked for again.
+- Two copies of an id-less message (no id, origin-id or stanza-id) less
+  than a second apart are one row wherever the second's edge falls;
+  before, copies either side of it were two rows (interop issue 24,
+  C19.1).
+- A stream ended with `<invalid-from/>` drops the unacknowledged stanzas
+  whose 'from' is not the account's, and only those; before, the stanza
+  written last was dropped, the forged one replayed on the new session,
+  and the second error dropped more of ours (interop issue 24, C21.1).
+- A sealed draft not applied because it is not newer than the one here
+  leaves a debug line naming the chat and the stamp (interop issue 24,
+  M18).
+- In an OMEMO 2 chat a retraction is sealed even when a device of our
+  own account is on OMEMO 0.3 alone (it gets the bare `<retract/>` by
+  carbon); only the peer's devices decide whether it must go in the
+  clear (interop issue 25, S14). At `retract_hint` 0 it stays clear as
+  before.
+
 ## 1.2.7 — 2026-11-10
 
 Built on 1.2.6 (c0f69597). A patch of the 1.2 line: a destroyed room is
