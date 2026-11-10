@@ -1497,7 +1497,7 @@ Events:
 - `<Banned>`: Someone was banned.
 - `<ConfigChanged>`: The room's configuration changed.
 - `<Decline>`: An invitation was declined.
-- `<Destroyed>`: The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host. Since 1.2.2 the room's bookmark has its autojoin cleared (the bookmark itself is kept, for the host to remove or keep), so no later sign-in joins the room and so creates it again; and our own `destroy_room` tells it once on the room's answer as well, for a room we were not in or one that sent no \<destroy/\> presence.
+- `<Destroyed>`: The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host. Since 1.2.2 the room's bookmark has its autojoin cleared (the bookmark itself is kept, for the host to remove or keep), so no later sign-in joins the room and so creates it again; and our own `destroy_room` tells it once on the room's answer as well, for a room we were not in or one that sent no \<destroy/\> presence. Since 1.2.7 it is followed by bookmarks \<RoomState\> with the room no longer `joined`, and the chat list's row told again (ChatEntry.room_state); the library drops the room's state as it does on \<Left\>, which a destroy does not send.
 - `<Error>`: A room error.
 - `<Gone>`: A room the library would have joined by itself (a bookmark's autojoin: at sign-in, after a fresh stream or a removal, or turned on by another device) was not joined: its disco#info answered item-not-found or gone, and a join presence would have created it again, empty and with the server's defaults (a destroyed room whose bookmark was left behind). The join is answered as failed and \<Error\> follows with the same condition; the bookmark is left as it is, for the host to show the room as gone and offer to remove it. A join the host asks for (`muc join`, `bookmarks force_join`, `bookmarks item` turning autojoin on) still creates a room that is not there.
 - `<Invite>`: An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249, from a contact). Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).
@@ -2636,7 +2636,7 @@ Events:
     bookmarks <RoomState> {acc: jid, error?: string, jid?: jid, reason?: string, state?: string}
 
 - `<Changed>`: A bookmark was added, updated or removed.
-- `<RoomState>`: A bookmarked room's join state changed.
+- `<RoomState>`: A bookmarked room's join state changed. Since 1.2.7 a destroyed room (muc \<Destroyed\>) is told here too, no longer `joined` (`idle`, or `disconnected` while its bookmark's autojoin is still on), and the chat list's row (chatlist \<Item\>, ChatEntry.room_state) with it; before, the row kept reading `joined` until the next session.
 
 ## captcha
 

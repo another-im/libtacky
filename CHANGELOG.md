@@ -1,5 +1,35 @@
 # Changes
 
+## 1.2.7 — 2026-11-10
+
+Built on 1.2.6 (c0f69597). A patch of the 1.2 line: a destroyed room is
+left as a room we leave is, and a call's end is told to the peer before
+the media is closed.
+
+Host-visible
+- A destroyed room no longer reads as joined (anotherim-js#95): after the
+  room's `<destroy/>`, ours or another owner's, bookmarks `<RoomState>`
+  tells it `idle` (`disconnected` while its bookmark's autojoin could not
+  be cleared), and the chat list's row (`ChatEntry.room_state`) is told
+  again. Before, `bookmarks get`, `<RoomState>` and the row kept `joined`
+  until the next session. muc `<Destroyed>` itself is unchanged: told
+  once, with `-acc`, in ejabberd's order too; no `<Left>` follows it.
+
+Fixes
+- The library drops a destroyed room's state as it does a room we leave:
+  the presence-only occupants (author), the occupants' avatar rows and
+  parked hashes, the join history, room walk and frontier (message), the
+  room and its occupant ids (omemo), the muted rooms (push, recomputed), a
+  call room (groupcall) and a join's proof of work (captcha). Each kept it
+  until the session ended.
+- A call's end is told to the peer before the media is closed, so a slow
+  audio device cannot hold back the hang-up: on our hang-up or decline, a
+  failed or closed media path, a fatal media error, an offer we could not
+  apply and a Matrix invite that rang out, the session-terminate is queued
+  first and the media dropped after. Before, a close that stalled in the
+  media engine held the terminate back, and the peer (Dino after an
+  answered XEP-0353 call) kept ringing or talking.
+
 ## 1.2.6 — 2026-11-10
 
 Built on 1.2.5 (64746ee1). A patch of the 1.2 line: the room invite and
