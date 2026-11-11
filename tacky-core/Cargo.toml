@@ -79,14 +79,18 @@ tungstenite = { version = "0.30.0", optional = true, features = ["rustls-tls-nat
 # A certificate's fingerprint and tls-server-end-point (src/stream/certtrust.rs).
 sha2 = { version = "0.10", optional = true }
 # RFC 6120 §3.2.1 / XEP-0368 SRV lookups (src/stream/srv.rs), with the
-# system's resolver configuration: hickory's async resolver, driven by a
-# current-thread tokio runtime that lives for one lookup (tokio's `rt`,
-# `net` and `time`, all already hickory's). No DNS-over-anything: the stub
-# resolver is what the machine already trusts. hickory's own reading of the
-# configuration (`system-config`) only on Windows (the registry, through
-# ipconfig); elsewhere srv.rs reads /etc/resolv.conf with resolv-conf, as
-# hickory 0.24 did, rather than 0.26's JNI call on Android (ndk-context,
-# which an embedded library cannot count on) and SystemConfiguration on Apple.
+# system's resolver configuration. hickory's resolver is async since 0.25,
+# so srv.rs drives it on a current-thread tokio runtime of its own that
+# lives for one domain's two queries (what 0.24's synchronous `Resolver`
+# did inside). No DNS-over-anything: the stub resolver is what the machine
+# already trusts. hickory's `system-config` everywhere but Android:
+# resolv.conf on Linux and the BSDs, the registry on Windows, and on Apple
+# the SystemConfiguration framework's dynamic store (since 1.2.11, so iOS,
+# which has no /etc/resolv.conf, gets SRV; an Apple host links
+# `-framework SystemConfiguration`). On Android hickory reads it over JNI
+# through ndk-context, a context no embedder sets, so there srv.rs reads
+# /etc/resolv.conf itself with resolv-conf, as hickory 0.24 did, after
+# asking netd (see srv.rs).
 # A Unicode domain's A-label for TLS (src/stream/certtrust.rs): rustls takes
 # ASCII names only. Already in the tree through hickory's own IDN handling.
 idna = { version = "1.1", optional = true }
@@ -102,14 +106,22 @@ tokio = { version = "1.54", optional = true, default-features = false, features 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
 
-[target.'cfg(not(windows))'.dependencies]
-resolv-conf = { version = "0.7.6", optional = true, features = ["system"] }
-
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking_WinSock"] }
-hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["system-config", "tokio"] }
+
+# hickory's own reading of the resolver configuration where it is the one
+# libtacky has always used (see hickory-resolver above).
+[target.'cfg(any(windows, all(unix, not(target_os = "android"))))'.dependencies]
+hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio", "system-config"] }
+
+# /etc/resolv.conf read by srv.rs itself on Android.
+[target.'cfg(target_os = "android")'.dependencies]
+resolv-conf = { version = "0.7", optional = true }
 
 [dev-dependencies]
+# The resolv.conf reader of Android (src/stream/srv.rs), tested
+# on every host.
+resolv-conf = "0.7"
 # Certificates for the TLS tests, generated in the test rather than checked
 # in: a fixture on disk expires, and a private key in a repository is a
 # smell even when it only ever signs for 127.0.0.1. `aws_lc_rs` rather than

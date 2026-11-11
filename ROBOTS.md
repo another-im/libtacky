@@ -1502,13 +1502,17 @@ them. Line numbers drift.
   webpki-roots 1.0.10 and tokio 1.53.3 taken. Since 1.2.0 (the Rust bump:
   image Rust 1.99.1 from rustup, wasm included on emsdk 6.0.13, crates'
   rust-version 1.91, every lock file `cargo update`d within it, the
-  dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone.
-  hickory is 0.26.3 since 2026-11-11 (-0119, -0487, -0489, -0490, -0491):
-  its async resolver under a current-thread tokio runtime per lookup, and
-  `system-config` on Windows only; elsewhere srv.rs reads /etc/resolv.conf
-  itself, as 0.24 did, not 0.26's JNI (Android) or SystemConfiguration
-  (Apple). One advisory stays allowed in audit.toml because its fix is no
-  mechanical lift: crypto-bigint
+  dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone. Since 1.2.11
+  hickory-resolver is 0.26 (hickory-proto -0119, -0487, -0489, -0490 and
+  -0491 gone): its async resolver runs on a current-thread tokio runtime
+  per lookup (src/stream/srv.rs), and hickory's system-config is used
+  everywhere but Android: on Apple it reads the SystemConfiguration dynamic
+  store, so iOS (no /etc/resolv.conf) gets SRV, and Apple hosts link
+  `-framework SystemConfiguration` (tcl.mk TCL_SYSLIBS, ios.mk's
+  Package.swift, docs/building.md); Android reads /etc/resolv.conf in
+  srv.rs as 0.24 did after netd, not over JNI (ndk-context). One
+  advisory stays allowed in audit.toml because its fix is no mechanical
+  lift: crypto-bigint
   -0387 (0.7.10: a new API over rand_core 0.10, with the RustCrypto 0.11
   generation; the fixed leaks are 0.7-line code). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds

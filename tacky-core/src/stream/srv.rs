@@ -271,8 +271,9 @@ fn srv_answer(wire: &[u8]) -> Result<Vec<SrvRecord>, String> {
     Ok(srv_records(&message.answers))
 }
 
-/// The SRV records among a DNS answer's records, in the answer's order;
-/// other types (a CNAME on the way) passed over.
+/// The SRV records among `answers` (a CNAME on the way passed over), the
+/// target as the system resolver will look it up: an IDN target stays
+/// punycode. `direct_tls` is [`candidates`]' to set.
 fn srv_records(answers: &[hickory_resolver::proto::rr::Record]) -> Vec<SrvRecord> {
     use hickory_resolver::proto::rr::RData;
     answers
@@ -282,8 +283,6 @@ fn srv_records(answers: &[hickory_resolver::proto::rr::Record]) -> Vec<SrvRecord
                 priority: srv.priority,
                 weight: srv.weight,
                 port: srv.port,
-                // As the system resolver will look it up: an IDN target
-                // stays punycode.
                 target: srv.target.to_ascii(),
                 direct_tls: false,
             }),
@@ -396,64 +395,68 @@ mod android {
 /// The resolver's configuration and options, as the machine's is read.
 type ResolverConf = (hickory_resolver::config::ResolverConfig, hickory_resolver::config::ResolverOpts);
 
-/// The machine's resolver configuration: on Windows the registry's, as
-/// hickory reads it.
-#[cfg(windows)]
+/// The machine's resolver configuration: hickory's own reading of it on
+/// Linux, the BSDs, Windows and Apple (resolv.conf, the registry, the
+/// SystemConfiguration dynamic store), and /etc/resolv.conf read here on
+/// Android, where hickory would ask over JNI (see Cargo.toml). An error is
+/// a machine without a readable configuration, which [`resolve_from`]
+/// falls back from.
 fn system_conf() -> Result<ResolverConf, String> {
-    hickory_resolver::system_conf::read_system_conf().map_err(|e| e.to_string())
+    #[cfg(target_os = "android")]
+    {
+        let data = std::fs::read("/etc/resolv.conf").map_err(|e| e.to_string())?;
+        resolv_conf(&data)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        hickory_resolver::system_conf::read_system_conf().map_err(|e| e.to_string())
+    }
 }
 
-/// The machine's resolver configuration: `/etc/resolv.conf`, read the way
-/// hickory 0.24 read it on every Unix. Android and Apple included, where
-/// 0.26 would ask Java over JNI and SystemConfiguration instead: Android's
-/// lookups go to netd ([`android`]) and fall back here only on a system too
-/// old for that, where, as before, there is no file and the domain is
-/// dialled at once.
-#[cfg(not(windows))]
-fn system_conf() -> Result<ResolverConf, String> {
-    let data = std::fs::read("/etc/resolv.conf").map_err(|e| format!("/etc/resolv.conf: {e}"))?;
-    resolv_conf(&data)
-}
-
-/// A resolv.conf's name servers (each over UDP and TCP on port 53, an
-/// NXDOMAIN from one not trusted over the others), search list, system
-/// domain, `ndots`, `timeout` and `attempts`; lines it cannot parse passed
-/// over, as hickory 0.24 did.
-#[cfg(not(windows))]
+/// A resolv.conf as hickory 0.24 read it on every Unix: its name servers
+/// (UDP and TCP on port 53 each, a negative answer not trusted, so the
+/// next server is asked), its domain, its search list (`--` skipped) and
+/// its ndots, timeout, attempts and edns0; a file that does not parse, or
+/// names no server, is an error.
+#[cfg(any(target_os = "android", test))]
 fn resolv_conf(data: &[u8]) -> Result<ResolverConf, String> {
-    use hickory_resolver::config::{NameServerConfig, ResolverConfig, ResolverOpts};
+    use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig, ResolverOpts};
     use hickory_resolver::proto::rr::Name;
     use std::str::FromStr;
-    let (parsed, _errors) = resolv_conf::Config::parse_with_errors(data);
-    // A system domain that resolv-conf takes but DNS does not (a hostname
-    // with a space in it) is no domain rather than an error.
+    let parsed = resolv_conf::Config::parse(data).map_err(|e| format!("Error parsing resolv.conf: {e}"))?;
+    // A host name the resolv_conf crate takes for a domain may not be one
+    // ("matt.schulte's computer"): no domain then rather than an error.
     let domain = parsed.get_system_domain().and_then(|d| Name::from_str(&d).ok());
-    let name_servers = parsed
+    let servers: Vec<NameServerConfig> = parsed
         .nameservers
         .iter()
-        .map(|ip| {
-            let mut server = NameServerConfig::udp_and_tcp(ip.into());
-            server.trust_negative_responses = false;
-            server
-        })
+        .map(|ip| NameServerConfig::new(ip.into(), false, vec![ConnectionConfig::udp(), ConnectionConfig::tcp()]))
         .collect();
-    let mut search = Vec::new();
-    for d in parsed.get_last_search_or_domain() {
-        if d == "--" {
-            continue;
-        }
-        search.push(Name::from_str_relaxed(d).map_err(|e| format!("resolv.conf: {e}"))?);
+    if servers.is_empty() {
+        return Err("no nameservers found in resolv.conf".to_owned());
     }
+    let search = parsed
+        .get_last_search_or_domain()
+        .filter(|d| *d != "--")
+        .map(|d| Name::from_str_relaxed(d).map_err(|e| format!("Error parsing resolv.conf: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut opts = ResolverOpts::default();
     opts.ndots = parsed.ndots as usize;
     opts.timeout = Duration::from_secs(u64::from(parsed.timeout));
     opts.attempts = parsed.attempts as usize;
-    Ok((ResolverConfig::from_parts(domain, search, name_servers), opts))
+    opts.edns0 = parsed.edns0;
+    Ok((ResolverConfig::from_parts(domain, search, servers), opts))
 }
 
 /// [`resolve`] with the resolver configuration `conf` in place of the
 /// machine's: what a test points at a name server of its own, or hands the
 /// error a machine without a readable configuration gets.
+///
+/// hickory's resolver is async (since 0.25): it runs here on a
+/// current-thread runtime of its own, built for this domain's two queries
+/// and dropped with them, which is what 0.24's synchronous resolver did
+/// inside. The lookups and the resolver's background tasks are on that one
+/// runtime, so `block_on` drives both.
 fn resolve_from(domain: &str, conf: Result<ResolverConf, String>) -> Vec<(u16, Candidate)> {
     let mut rng = random_below;
     let (runtime, resolver) = match system_resolver(conf) {
@@ -471,22 +474,26 @@ fn resolve_from(domain: &str, conf: Result<ResolverConf, String>) -> Vec<(u16, C
 
 /// The machine's stub resolver (`conf`, its configuration as read), with
 /// this module's timeout and a single attempt in place of the
-/// configuration's own, and the current-thread runtime that drives it for
-/// this one lookup (what hickory 0.24's synchronous resolver brought up).
-fn system_resolver(
-    conf: Result<ResolverConf, String>,
-) -> Result<(tokio::runtime::Runtime, hickory_resolver::TokioResolver), String> {
+/// configuration's own, and the runtime it runs on.
+fn system_resolver(conf: Result<ResolverConf, String>) -> Result<(tokio::runtime::Runtime, TokioResolver), String> {
+    use hickory_resolver::net::runtime::TokioRuntimeProvider;
     let (config, mut opts) = conf?;
     opts.timeout = LOOKUP_TIMEOUT;
     opts.attempts = 1;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    let provider = hickory_resolver::net::runtime::TokioRuntimeProvider::default();
-    let resolver = hickory_resolver::Resolver::builder_with_config(config, provider)
+    // The provider and the resolver's pool are made inside the runtime, as
+    // they would be in an async caller.
+    let _inside = runtime.enter();
+    let resolver = hickory_resolver::Resolver::builder_with_config(config, TokioRuntimeProvider::default())
         .with_options(opts)
         .build()
         .map_err(|e| e.to_string())?;
+    drop(_inside);
     Ok((runtime, resolver))
 }
+
+/// hickory's resolver over tokio.
+type TokioResolver = hickory_resolver::TokioResolver;
 
 /// A number in `0..=bound` from the standard library's per-process random
 /// hasher seed. Load spreading needs no more than that.
@@ -700,11 +707,11 @@ mod tests {
     /// since [`candidates`] marks the records by the name asked.
     #[test]
     fn a_wire_answer_gives_its_srv_records_and_the_name_asked_decides_the_kind() {
-        use hickory_resolver::proto::op::{Message, OpCode, ResponseCode};
+        use hickory_resolver::proto::op::{Message, MessageType, OpCode, ResponseCode};
         use hickory_resolver::proto::rr::rdata::{CNAME, SRV};
         use hickory_resolver::proto::rr::{Name, RData, Record};
         let wire = |owner: &str, srv: &[(u16, u16, u16, &str)]| {
-            let mut m = Message::response(0, OpCode::Query);
+            let mut m = Message::new(0, MessageType::Response, OpCode::Query);
             let owner = Name::from_ascii(owner).unwrap();
             let alias = CNAME(Name::from_ascii("alias.example.test.").unwrap());
             m.add_answer(Record::from_rdata(owner.clone(), 60, RData::CNAME(alias)));
@@ -811,36 +818,37 @@ mod tests {
     #[test]
     fn an_unreadable_resolver_configuration_falls_back_at_once() {
         let started = std::time::Instant::now();
-        let none = Err("no /etc/resolv.conf".into());
+        let none = Err("no /etc/resolv.conf".to_owned());
         assert_eq!(rtargets(&resolve_from("example.test", none)), ["starttls example.test:5222"]);
         assert!(started.elapsed() < LOOKUP_TIMEOUT, "nothing was asked");
     }
 
-    /// /etc/resolv.conf as hickory 0.24 read it: every name server over
-    /// UDP and TCP on port 53, not trusted for NXDOMAIN, the last search
-    /// list (`--` passed over), the options it names; a file without a name
-    /// server is a configuration still, whose lookups fail and fall back.
-    #[cfg(not(windows))]
+    /// Android's resolv.conf, read as hickory 0.24 read it: the
+    /// servers over UDP and TCP on 53 with a negative answer not trusted,
+    /// the domain, the search list without `--`, and the options; one that
+    /// names no server, or does not parse, is an error, and so the fallback.
     #[test]
-    fn resolv_conf_gives_servers_search_and_options() {
-        use hickory_resolver::proto::rr::Name;
+    fn a_resolv_conf_is_read_as_hickory_read_it_on_every_unix() {
         let (config, opts) = resolv_conf(
-            b"nameserver 192.0.2.1\nnameserver 2001:db8::1\nsearch -- lan example.test\noptions ndots:2 timeout:3 attempts:4\nbogus line\n",
+            b"domain example.test\nnameserver 192.0.2.1\nnameserver 2001:db8::1\nsearch -- lan corp.test\noptions ndots:2 timeout:3 attempts:4 edns0\n",
         )
         .unwrap();
-        let servers = config.name_servers();
-        assert_eq!(servers.len(), 2);
-        assert_eq!(servers[0].ip, std::net::IpAddr::from([192, 0, 2, 1]));
-        assert!(!servers[1].trust_negative_responses);
-        assert_eq!(servers[1].connections.len(), 2);
-        assert!(servers[1].connections.iter().all(|c| c.port == 53));
-        assert_eq!(config.search(), [Name::from_ascii("lan").unwrap(), Name::from_ascii("example.test").unwrap()]);
-        assert_eq!((opts.ndots, opts.timeout, opts.attempts), (2, Duration::from_secs(3), 4));
-        let (empty, _) = resolv_conf(b"# nothing\n").unwrap();
-        assert!(empty.name_servers().is_empty());
+        let ips: Vec<String> = config.name_servers().iter().map(|s| s.ip.to_string()).collect();
+        assert_eq!(ips, ["192.0.2.1", "2001:db8::1"]);
+        for s in config.name_servers() {
+            assert!(!s.trust_negative_responses);
+            let ports: Vec<(String, u16)> = s.connections.iter().map(|c| (format!("{:?}", c.protocol.to_protocol()), c.port)).collect();
+            assert_eq!(ports, [("Udp".to_owned(), 53), ("Tcp".to_owned(), 53)]);
+        }
+        assert_eq!(config.domain().map(ToString::to_string).as_deref(), Some("example.test"));
+        let search: Vec<String> = config.search().iter().map(ToString::to_string).collect();
+        assert_eq!(search, ["lan", "corp.test"]);
+        assert_eq!((opts.ndots, opts.timeout, opts.attempts, opts.edns0), (2, Duration::from_secs(3), 4, true));
+        assert!(resolv_conf(b"search example.test\n").is_err(), "no server");
+        assert!(resolv_conf(b"nameserver not-an-address\n").is_err(), "does not parse");
         let started = std::time::Instant::now();
-        assert_eq!(rtargets(&resolve_from("example.test", Ok((empty, hickory_resolver::config::ResolverOpts::default())))), ["starttls example.test:5222"]);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(rtargets(&resolve_from("example.test", resolv_conf(b""))), ["starttls example.test:5222"]);
+        assert!(started.elapsed() < LOOKUP_TIMEOUT, "nothing was asked");
     }
 
     /// A name server on loopback that answers SRV queries from `records`
@@ -886,7 +894,9 @@ mod tests {
         use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig, ResolverOpts};
         let mut udp = ConnectionConfig::udp();
         udp.port = port;
-        let server = NameServerConfig::new(std::net::IpAddr::from([127, 0, 0, 1]), true, vec![udp]);
+        let mut tcp = ConnectionConfig::tcp();
+        tcp.port = port;
+        let server = NameServerConfig::new(std::net::IpAddr::from([127, 0, 0, 1]), true, vec![udp, tcp]);
         (ResolverConfig::from_parts(None, Vec::new(), vec![server]), ResolverOpts::default())
     }
 

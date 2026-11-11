@@ -6340,6 +6340,12 @@ Other platforms:
 | `make webrtc-macos` | the webrtc backend for macOS (needs a Mac) |
 | `make release` | the release archives and `SHA256SUMS` |
 
+An Apple host (macOS or iOS) links the archive with zlib and the
+CoreFoundation and SystemConfiguration frameworks (since 1.2.11: the SRV
+lookup reads the resolver configuration from SystemConfiguration). The iOS
+package's `Package.swift` names them; a macOS host adds
+`-lz -framework CoreFoundation -framework SystemConfiguration` itself.
+
 ## Testing
 
     make test                                  # everything that needs no server
