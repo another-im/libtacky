@@ -2,6 +2,7 @@
 # audit of 2026-11-02 (AUDIT-B, the device side), one test or more each, on
 # the fixture of matrix_fixture.tcl (juliet's devices c and e, the fake
 # gateway mx.example, the scripted Matrix user @bob:matrix.org).
+# protocols: olm
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
