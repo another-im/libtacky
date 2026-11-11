@@ -1343,7 +1343,8 @@ test relay-exception-gets-only-plus {over the relay with its certificate untrust
     set r [list [string match "*accepted only by an exception*" [dict get $e reason]] [lsearch -index 0 [$p events] auth]]
     arig::unrelay
     $p destroy
-    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1]
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1 \
+        -iterations 4096]
     arig::relayed $p direct {} $over
     lappend r [until {[st ready]} 10000] [lindex [lsearch -inline -index 0 [$p events] scram] 1]
 } -cleanup {
