@@ -99,7 +99,7 @@ pub use super::common::{
 use super::common::{header_event, header_text, nc, output_cap_reason};
 
 #[cfg(target_os = "emscripten")]
-mod sys;
+pub(crate) mod sys;
 #[cfg(not(target_os = "emscripten"))]
 #[path = "fake.rs"]
 mod sys;

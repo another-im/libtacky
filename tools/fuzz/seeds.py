@@ -191,6 +191,29 @@ def core():
         + rec(5, 20, 5223, 0, "c.example.") + rec(20, 65535, 5222, 1, "d.example."))
     put("tacky-core", "core_srv", "no-service", b"\x01" + rec(0, 0, 0, 1, "."))
 
+    # core_ws: [flags] [n] [n x u16 split points] and a server's frames
+    # (unmasked, as a server sends them); flags bit 1 sends first, bit 2
+    # closes first.
+    def frame(op, payload, fin=True):
+        n = len(payload)
+        head = bytes([(0x80 if fin else 0) | op])
+        if n < 126:
+            head += bytes([n])
+        elif n < 65536:
+            head += bytes([126]) + struct.pack(">H", n)
+        else:
+            head += bytes([127]) + struct.pack(">Q", n)
+        return head + payload
+    put("tacky-core", "core_ws", "text", bytes([0, 0]) + frame(1, b"hello"))
+    put("tacky-core", "core_ws", "binary-split", bytes([1, 2]) + struct.pack("<HH", 3, 9) + frame(2, bytes(range(8))))
+    put("tacky-core", "core_ws", "fragments", bytes([0, 0]) + frame(1, b"he", fin=False) + frame(0, b"llo"))
+    put("tacky-core", "core_ws", "ping-pong", bytes([2, 0]) + frame(9, b"p") + frame(10, b"q"))
+    put("tacky-core", "core_ws", "close", bytes([0, 0]) + frame(8, struct.pack(">H", 4000) + b"bye"))
+    put("tacky-core", "core_ws", "close-ours", bytes([4, 0]) + frame(8, struct.pack(">H", 1000)))
+    put("tacky-core", "core_ws", "too-big", bytes([0, 0, 0x82, 127]) + struct.pack(">Q", (1 << 20) + 1))
+    put("tacky-core", "core_ws", "bad-utf8", bytes([0, 0]) + frame(1, b"\xff\xfe"))
+    put("tacky-core", "core_ws", "masked", bytes([0, 0, 0x81, 0x82, 1, 2, 3, 4, 0x69, 0x6b]))
+
 
 # ---- tacky-keyring, tacky-crypto, tacky-otr, tacky-mtproto -------------------
 

@@ -148,7 +148,7 @@ check "package version" {[package present tacky::core] eq "0.1"}
 # The Rust session's frame commands went with it on 2026-10-07; tls moved
 # under net the same day.
 check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, keyring, net and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json keyring net stream xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
-check "net holds the socket and tls namespaces and no command of its own" {[lsort [lmap n [namespace children ::tacky::core::net] {namespace tail $n}]] eq {socket tls} && [info commands ::tacky::core::net::*] eq ""}
+check "net holds the socket, tls and ws namespaces and no command of its own" {[lsort [lmap n [namespace children ::tacky::core::net] {namespace tail $n}]] eq {socket tls ws} && [info commands ::tacky::core::net::*] eq ""}
 
 puts "-- now"
 set t0 [tacky::core::stream now]

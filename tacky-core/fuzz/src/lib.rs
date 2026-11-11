@@ -3,9 +3,11 @@
 //! target (fuzz.mk links it under tools/fuzz/shim.c). A panic, an overflow
 //! or a failed assertion is a finding; an `Err` is the parser doing its job.
 //!
-//! The WebSocket framing itself is tungstenite's (src/stream/transport.rs
-//! hands the reader whole messages), so it has no target of its own here:
-//! the reader under `Framing::Framed` is what a frame's bytes reach.
+//! The stream's WebSocket framing is tungstenite's (src/stream/transport.rs
+//! hands the reader whole messages): the reader under `Framing::Framed` is
+//! what a frame's bytes reach there. The generic WebSocket client's own
+//! handling of what tungstenite reads (src/net/ws/session.rs: its bounds,
+//! its endings) is `core_ws`.
 
 use minidom::Element;
 use tacky_core::stream::hostmeta;
@@ -256,5 +258,98 @@ pub extern "C" fn tacky_fuzz_core_srv(data: *const u8, len: usize) -> i32 {
     };
     let candidates = srv::candidates("example.test", &mut lookup, &mut random);
     assert!(candidates.len() <= srv::MAX_SRV_CANDIDATES);
+    0
+}
+
+/// The server's bytes as the WebSocket client reads them after its
+/// Upgrade (`tacky_core::net::ws::session`, tungstenite's framing under the
+/// client's own bounds and endings), cut where the split prefix says, each
+/// cut a read that would block; bit 1 of the flags has the client send a
+/// text, a binary and a ping first, bit 2 start a close. Whatever comes,
+/// every event is one the module documents, at most one error comes, and
+/// nothing follows the end. The rest of the input is also read as a URL.
+#[unsafe(no_mangle)]
+pub extern "C" fn tacky_fuzz_core_ws(data: *const u8, len: usize) -> i32 {
+    use std::io::{ErrorKind, Read, Write};
+    use tacky_core::net::ws::session::Session;
+    use tacky_core::net::ws::{self, Command, Event, Message};
+
+    struct Feed<'a> {
+        chunks: Vec<&'a [u8]>,
+        next: usize,
+        blocked: bool,
+    }
+    impl Read for Feed<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.blocked {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            {
+                let Some(&c) = self.chunks.get(self.next) else { return Ok(0) };
+                if c.is_empty() {
+                    self.next += 1;
+                    self.blocked = true;
+                    return Err(ErrorKind::WouldBlock.into());
+                }
+                let n = c.len().min(buf.len());
+                buf[..n].copy_from_slice(&c[..n]);
+                self.chunks[self.next] = &c[n..];
+                return Ok(n);
+            }
+        }
+    }
+    impl Write for Feed<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let bytes = input(data, len);
+    let Some((flags_byte, _)) = bytes.split_first().map(|(f, r)| (*f, r)) else { return 0 };
+    let Some((_, points, rest)) = splits(bytes) else { return 0 };
+    let _ = ws::Target::parse(&String::from_utf8_lossy(rest));
+    let mut chunks = Vec::new();
+    let mut at = 0;
+    for p in points.iter().copied().chain(std::iter::once(rest.len())) {
+        chunks.push(&rest[at..p]);
+        at = p;
+    }
+    let mut s = Session::raw(Feed { chunks, next: 0, blocked: false });
+    let mut out = Vec::new();
+    let mut first = Vec::new();
+    if flags_byte & 2 != 0 {
+        first.push(Command::Send(Message::Text("t".into())));
+        first.push(Command::Send(Message::Binary(vec![1, 2])));
+        first.push(Command::Ping(b"p".to_vec()));
+    }
+    if flags_byte & 4 != 0 {
+        first.push(Command::Close(1000, "bye".into()));
+    }
+    let mut commands = first;
+    for _ in 0..=points.len() + 1 {
+        let p = s.pump(std::mem::take(&mut commands), true, 64, &mut out);
+        if p.ended {
+            break;
+        }
+        s.get_mut().blocked = false;
+    }
+    if !s.ended() {
+        s.expire(&mut out);
+    }
+    let errors = out.iter().filter(|e| matches!(e, Event::Error(_))).count();
+    assert!(errors <= 1, "more than one error: {out:?}");
+    let ends: Vec<usize> = out.iter().enumerate().filter(|(_, e)| matches!(e, Event::Close { .. })).map(|(i, _)| i).collect();
+    assert_eq!(ends, vec![out.len() - 1], "one close, the last: {out:?}");
+    for e in &out {
+        match e {
+            Event::Text(t) => assert!(t.len() <= ws::MAX_MESSAGE),
+            Event::Binary(b) | Event::Pong(b) => assert!(b.len() <= ws::MAX_MESSAGE),
+            Event::Open { .. } | Event::Failed { .. } => panic!("no connect here: {e:?}"),
+            _ => {}
+        }
+    }
     0
 }

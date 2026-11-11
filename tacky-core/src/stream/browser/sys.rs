@@ -22,77 +22,77 @@ pub(super) fn now() -> Instant {
 }
 
 #[allow(non_camel_case_types)]
-type Handle = c_int;
+pub(crate) type Handle = c_int;
 #[allow(non_camel_case_types)]
-type Result_ = c_int;
+pub(crate) type Result_ = c_int;
 
 /// `EM_CALLBACK_THREAD_CONTEXT_CALLING_THREAD` from `emscripten/html5.h`.
 /// Deliver on the thread that registered, which is the only one there is.
-const CALLING_THREAD: *mut c_void = 0x2 as *mut c_void;
+pub(crate) const CALLING_THREAD: *mut c_void = 0x2 as *mut c_void;
 
 const SUCCESS: Result_ = 0;
 
 #[repr(C)]
-struct CreateAttributes {
-    url: *const c_char,
-    protocols: *const c_char,
-    create_on_main_thread: bool,
+pub(crate) struct CreateAttributes {
+    pub(crate) url: *const c_char,
+    pub(crate) protocols: *const c_char,
+    pub(crate) create_on_main_thread: bool,
 }
 
 #[repr(C)]
-struct OpenEvent {
-    socket: Handle,
+pub(crate) struct OpenEvent {
+    pub(crate) socket: Handle,
 }
 
 #[repr(C)]
-struct MessageEvent {
-    socket: Handle,
-    data: *mut u8,
-    num_bytes: u32,
-    is_text: bool,
+pub(crate) struct MessageEvent {
+    pub(crate) socket: Handle,
+    pub(crate) data: *mut u8,
+    pub(crate) num_bytes: u32,
+    pub(crate) is_text: bool,
 }
 
 #[repr(C)]
-struct ErrorEvent {
-    socket: Handle,
+pub(crate) struct ErrorEvent {
+    pub(crate) socket: Handle,
 }
 
 #[repr(C)]
-struct CloseEvent {
-    socket: Handle,
-    was_clean: bool,
-    code: u16,
+pub(crate) struct CloseEvent {
+    pub(crate) socket: Handle,
+    pub(crate) was_clean: bool,
+    pub(crate) code: u16,
     /// The spec caps a close reason at 123 characters, so 512 bytes of UTF-8
     /// is always enough. Fixed size because the C struct says so.
-    reason: [u8; 512],
+    pub(crate) reason: [u8; 512],
 }
 
 unsafe extern "C" {
     fn emscripten_websocket_is_supported() -> bool;
-    fn emscripten_websocket_new(attrs: *const CreateAttributes) -> Handle;
+    pub(crate) fn emscripten_websocket_new(attrs: *const CreateAttributes) -> Handle;
     fn emscripten_websocket_send_utf8_text(socket: Handle, text: *const c_char) -> Result_;
     fn emscripten_websocket_close(socket: Handle, code: u16, reason: *const c_char) -> Result_;
     fn emscripten_websocket_delete(socket: Handle) -> Result_;
     fn emscripten_websocket_get_buffered_amount(socket: Handle, amount: *mut usize) -> Result_;
-    fn emscripten_websocket_set_onopen_callback_on_thread(
+    pub(crate) fn emscripten_websocket_set_onopen_callback_on_thread(
         socket: Handle,
         ud: *mut c_void,
         cb: extern "C" fn(c_int, *const OpenEvent, *mut c_void) -> bool,
         thread: *mut c_void,
     ) -> Result_;
-    fn emscripten_websocket_set_onmessage_callback_on_thread(
+    pub(crate) fn emscripten_websocket_set_onmessage_callback_on_thread(
         socket: Handle,
         ud: *mut c_void,
         cb: extern "C" fn(c_int, *const MessageEvent, *mut c_void) -> bool,
         thread: *mut c_void,
     ) -> Result_;
-    fn emscripten_websocket_set_onerror_callback_on_thread(
+    pub(crate) fn emscripten_websocket_set_onerror_callback_on_thread(
         socket: Handle,
         ud: *mut c_void,
         cb: extern "C" fn(c_int, *const ErrorEvent, *mut c_void) -> bool,
         thread: *mut c_void,
     ) -> Result_;
-    fn emscripten_websocket_set_onclose_callback_on_thread(
+    pub(crate) fn emscripten_websocket_set_onclose_callback_on_thread(
         socket: Handle,
         ud: *mut c_void,
         cb: extern "C" fn(c_int, *const CloseEvent, *mut c_void) -> bool,

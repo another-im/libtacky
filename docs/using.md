@@ -61,6 +61,21 @@ server refuses it later. With a `-command` and no `-onerror` it is an
 `error <MethodError>` naming the module, the method and the account, so a
 caller waiting on `-command` always hears back.
 
+### WebSocket
+
+A Tcl program can open a WebSocket of its own beside the XMPP stream,
+with the same dial, proxy and certificate checks:
+
+    set ws [tacky::core::net::ws::connect wss://example.org/socket \
+                -protocols {chat} -command opened -event heard]
+    $ws send -text hello
+    $ws close
+
+`opened` gets `{ok 1 ...}` or `{ok 0 kind K error E}`; `heard` gets each
+text or binary message, pongs, and last a `close` with its code. Messages
+are limited to 1 MiB. In the browser build the page's own WebSocket is
+used, and extra headers and pings are not available.
+
 ## Storage layout
 
 Three directories, each overridable with `-config-dir`, `-data-dir` and

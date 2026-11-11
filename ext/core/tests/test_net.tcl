@@ -93,7 +93,7 @@ set p4 [echo_server 127.0.0.1]
 
 puts "-- package and command surface"
 check "two commands in ::tacky::core::net::socket" {[lsort [info commands ::tacky::core::net::socket::*]] eq {::tacky::core::net::socket::cancel ::tacky::core::net::socket::connect}}
-check "beside the tls namespace, and nothing directly in net" {[lsort [namespace children ::tacky::core::net]] eq {::tacky::core::net::socket ::tacky::core::net::tls} && [info commands ::tacky::core::net::*] eq ""}
+check "beside the tls and ws namespaces, and nothing directly in net" {[lsort [namespace children ::tacky::core::net]] eq {::tacky::core::net::socket ::tacky::core::net::tls ::tacky::core::net::ws} && [info commands ::tacky::core::net::*] eq ""}
 check "connect with no arguments is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::net::socket::connect}]]}
 check "connect with a host only is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::net::socket::connect localhost}]]}
 check "connect with a dangling option is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::net::socket::connect localhost 1 -command}]]}

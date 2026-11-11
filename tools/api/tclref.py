@@ -83,7 +83,7 @@ PACKAGES = [
     ('tacky::driver', 'tests/driver', ['tests/driver/driver.tcl'], None),
     ('tacky::core', 'ext/core',
      ['ext/core/core.c', 'ext/core/json.c', 'ext/core/net.c', 'ext/core/tls.c',
-      'ext/core/xml.c', 'ext/core/keyring.c'], None),
+      'ext/core/ws.c', 'ext/core/xml.c', 'ext/core/keyring.c'], None),
     ('tacky::crypto', 'ext/crypto', ['ext/crypto/crypto.c'], None),
     ('tacky::otr', 'ext/otr', ['ext/otr/otr.c'], None),
     ('tacky::mtproto', 'ext/mtproto', ['ext/mtproto/mtproto.c'], None),

@@ -71,7 +71,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	find $(COV_DIR)/ext -name '*.gcda' -delete
 
 # The extension suites and Tacky's, all against the instrumented tree.
-coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
+coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_keyring.tcl $(COV_DIR)/ext/core && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_keyring_faults.tcl $(COV_DIR)/ext/core && \

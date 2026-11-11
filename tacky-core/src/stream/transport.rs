@@ -2085,7 +2085,7 @@ fn restarting<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<
 /// polite close's timer); the TLS handshake, which counts down its step,
 /// goes to the socket through [`DeadlineIo`] instead.
 #[derive(Debug)]
-struct Restart<S>(S);
+pub(crate) struct Restart<S>(pub(crate) S);
 
 impl<S: Read> Read for Restart<S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -2107,12 +2107,12 @@ impl<S: Write> Write for Restart<S> {
 /// [`StepGuard::finish`] came first: the bound of a handshake that a
 /// library drives to its end inside one call (tungstenite's), where no
 /// read can be given the rest of the step.
-struct StepGuard {
+pub(crate) struct StepGuard {
     state: Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>,
 }
 
 impl StepGuard {
-    fn new(tcp: &TcpStream, deadline: std::time::Instant) -> StepGuard {
+    pub(crate) fn new(tcp: &TcpStream, deadline: std::time::Instant) -> StepGuard {
         // (finished, fired)
         let state = Arc::new((std::sync::Mutex::new((false, false)), std::sync::Condvar::new()));
         if let Ok(sock) = tcp.try_clone() {
@@ -2136,7 +2136,7 @@ impl StepGuard {
 
     /// The guarded call returned: stand down, and say whether the deadline
     /// had cut the socket first.
-    fn finish(&self) -> bool {
+    pub(crate) fn finish(&self) -> bool {
         let (lock, cv) = &*self.state;
         let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
         g.0 = true;

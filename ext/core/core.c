@@ -7,7 +7,8 @@
  * written by quoting), ::tacky::core::keyring::native (keyring.c, the
  * keyring's one call and the profile lock), ::tacky::core::net::socket
  * (net.c, a TCP connect handed over as a Tcl socket; not in the browser
- * build) and ::tacky::core::net::tls (tls.c, the TLS channel;
+ * build), ::tacky::core::net::ws (ws.c, a WebSocket client; in the browser
+ * build the page's) and ::tacky::core::net::tls (tls.c, the TLS channel;
  * ::tacky::core::tls until 2026-10-07). view.c converts the
  * element view and the reports for all of them. Until 2026-10-07 these were
  * the packages `tackycore`, `tackyxml` and `tackytls`, with the commands
@@ -857,6 +858,7 @@ Tackycore_Init(Tcl_Interp *interp)
     if (tackyxml_init(interp) != TCL_OK) return TCL_ERROR;
     if (tackyjson_init(interp) != TCL_OK) return TCL_ERROR;
     if (tackykeyring_init(interp) != TCL_OK) return TCL_ERROR;
+    if (tackyws_init(interp) != TCL_OK) return TCL_ERROR;
 #ifndef __EMSCRIPTEN__
     if (tackynet_init(interp) != TCL_OK) return TCL_ERROR;
 #endif

@@ -3,7 +3,8 @@
 The native half under every host: the stream core (`src/stream/`: resolve,
 connect, TLS, WebSocket, the bounded XML stream), the element view it hands
 elements through (`src/view.rs`), the net subsystem (`src/net/`: a connect
-for a host's own sockets and a sans-io TLS client) and the keyring's ABI;
+for a host's own sockets, a sans-io TLS client and a WebSocket client) and
+the keyring's ABI;
 and, in its `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until
 2026-09-29), the one C ABI every host links. The host runs the XMPP session
 over a stream: authentication, binding, stream management and every stanza
@@ -80,6 +81,17 @@ and none of rustls, tungstenite or hickory.
     (`tacky_net_tls_info_t`) the structs of tacky_core.h, no socket: the
     host moves the bytes (over the connect's socket or its own). It was
     `tacky_tls_*` until 2026-10-07.
+  - **WebSocket** (`ws.rs`; every build): `tacky_net_ws_new(config,
+    wake, ud, &h)` / `_send` / `_ping` / `_close` / `_poll` / `_release` /
+    `_destroy` and `tacky_net_ws_last_error`, one RFC 6455 client
+    connection per handle (`tacky_net_ws_config_t`: the URL, extra headers,
+    subprotocols, a timeout, a SOCKS5 proxy, a PEM anchor file, the trust
+    overrides). Natively a thread per connection dials as the socket
+    does, wraps TLS by the stream's `tls_config` and runs tungstenite (no
+    compression; 1 MiB messages); in the browser build the page's
+    WebSocket. Its events (`tacky_net_ws_event_t`: OPEN or FAILED, TEXT,
+    BINARY, PONG, ERROR, CLOSE with its code) are polled behind the
+    stream's wake.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
   when tacky-core took the ABI in (the user's ruling: no crypto module under
@@ -89,7 +101,8 @@ and none of rustls, tungstenite or hickory.
   `tacky_keyring_last_error()`) holds the
   message for the calling thread. A Rust panic below the ABI is caught at
   the boundary and comes back as `TACKY_STREAM_E_PANIC`,
-  `TACKY_KEYRING_E_PANIC`, `TACKY_NET_E_PANIC` or `TACKY_NET_TLS_E_PANIC` with
+  `TACKY_KEYRING_E_PANIC`, `TACKY_NET_E_PANIC`, `TACKY_NET_TLS_E_PANIC` or
+  `TACKY_NET_WS_E_PANIC` with
   its message in the
   slot; nothing unwinds into the host and the handle stays valid (the crate
   docs, "Panics").
@@ -128,8 +141,12 @@ of `examples/stream_relay.rs`, the view both ways, the transport's dial and
 the host-meta reads; the connect against loopback listeners (a closed port,
 a black hole, a slow lookup cancelled, literal IPv4 and IPv6, `localhost`)
 in `src/net/socket/tests.rs` and through its ABI in
-`src/ffi/net/socket/tests.rs`. `examples/tls_test_server.rs` is the HTTPS
-peer of the host's tests of the TLS client.
+`src/ffi/net/socket/tests.rs`; the WebSocket client against in-process
+servers (plain, TLS, through a SOCKS5 proxy) and the browser backend
+against a fake page in `src/net/ws/tests.rs`, and through its ABI in
+`src/ffi/net/ws/tests.rs`. `examples/tls_test_server.rs` is the HTTPS
+peer of the host's tests of the TLS client, `examples/ws_test_server.rs`
+the WebSocket peer of its tests of the WebSocket client.
 
 ## Documentation
 

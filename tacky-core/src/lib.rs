@@ -24,7 +24,6 @@ pub mod ffi;
 /// `ffi::net`, so the generated header leaves this module out. Not in the browser build, which has no sockets.
 ///
 /// cbindgen:ignore
-#[cfg(all(feature = "net", not(target_os = "emscripten")))]
 pub mod net;
 /// The stream core in Rust; its C ABI is `ffi::stream` and `ffi::xml`,
 /// declared by include/tacky_core.h, so the generated header leaves this
