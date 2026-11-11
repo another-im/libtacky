@@ -4789,9 +4789,16 @@ proc calls_features {caps} {
         lappend out urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio \
             urn:xmpp:jingle-message:0
         if {[{*}$has videoCalls]} { lappend out urn:xmpp:jingle:apps:rtp:video }
+        # What jinglesdp maps both ways on every RTP description, each a
+        # MUST to advertise when supported: rtcp-fb and trr-int (XEP-0293
+        # §4), rtp-hdrext (XEP-0294 §4), ssrc and ssrc-group (XEP-0339 §3).
+        lappend out urn:xmpp:jingle:apps:rtp:rtcp-fb:0 \
+            urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 urn:ietf:rfc:5576
     }
     if {[{*}$has audioCalls] || [{*}$has dataChannel]} {
-        lappend out urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1
+        # <group/> (XEP-0338 §3) rides on a data channel's session as well.
+        lappend out urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1 \
+            urn:ietf:rfc:5888
     }
     return $out
 }
