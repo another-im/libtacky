@@ -766,6 +766,28 @@ test matrixrtc-bobs-key-is-taken-only-over-olm-from-his-member-device \
         list $theirs [dict get [lindex [dict get $st -participants] 0] encrypted]
     } -result {{{3 D}} 1}
 
+test matrixrtc-a-full-rejoin-keeps-the-members-keys \
+    {the SFU's Leave RECONNECT (a full rejoin: a new token, a new session and frame E2EE) sets bob's key, taken before, in the new E2EE at the new JoinResponse: nobody sends it again for our reconnect} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set dev [::mxg::devOf c]
+        set k [::mxg::M jobj index [::mxg::M jint 2] key [::mxg::M jstr [::mxg::M b64 [string repeat K 32]]]]
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [::mxg::M jobj \
+            room_id [::mxg::M jstr [::mxg::roomOfJid $::mxg::BOBJID]] media_key $k keys [::mxg::M jarr $k] \
+            member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+        ::mxg::pump
+        set bob "$::mxg::BOB:BOBPHONEAA"
+        proc bobKeys {bob} { lmap c [::mxr::lk::calls cryptor set_key] { if {[lindex $c 1] ne $bob} continue; lindex $c 2 } }
+        set out [list [bobKeys $bob] [llength $::mxr::http::Asked]]
+        ::mxr::sfu [dict create type Leave action RECONNECT]
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me2 identity "$::mxg::ME:$dev" ice_servers {} \
+            participants [list [dict create sid PA_bob identity $bob]]]
+        ::mxg::pump
+        lappend out [llength $::mxr::http::Asked] [bobKeys $bob] \
+            [dict get [lindex [dict get [lindex [::mxr::ev <State>] end] -participants] 0] encrypted]
+    } -result {2 1 2 {2 2} 1}
+
 test matrixrtc-bob-leaving-drops-his-key-and-makes-ours-new \
     {bob's leave is <PeerLeft>, his keys dropped from the cryptor, and the policy's new key (index 1) is drawn} \
     {*}$::mxr::env -body {

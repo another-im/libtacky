@@ -1184,7 +1184,7 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid [dict create jid $jid chat [$self ChatOf $jid] room [$self RoomId $jid] \
             state joining gen A video $video ours $ours focus "" jwt "" sfu "" \
             member_id [NewId] delay_id "" event_id "" created [clock milliseconds] \
-            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} policy "" key_index -1 keys {} \
+            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
             camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {} \
@@ -2159,6 +2159,7 @@ snit::type tacky_matrixrtc {
             catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
         }
         dict unset Sess $jid got_keys $identity
+        dict unset Sess $jid peer_keys $identity
         foreach k {key_wait resent unsubscribed streams mutes} { dict unset Sess $jid $k $identity }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
@@ -2291,6 +2292,9 @@ snit::type tacky_matrixrtc {
             $self KeyCame $jid $identity
         }
         dict set Sess $jid got_keys $identity 1
+        # Kept for a full rejoin (Teardown REJOIN): the members do not send
+        # their keys again for a reconnect of ours to the SFU.
+        dict set Sess $jid peer_keys $identity $index $key
         jlog inform "matrixrtc: call key $index of $sender $dev taken for $jid"
         $self Touch $jid
     }
@@ -2386,12 +2390,23 @@ snit::type tacky_matrixrtc {
             if {$h ne ""} { catch {$self Lk $kind free $h} }
         }
         foreach k {ws lk cryptor policy e2ee} { dict set Sess $jid $k "" }
-        dict set Sess $jid pending_keys {}
+        # A full rejoin keeps the members' keys (in memory, as ever): they
+        # are set in the new frame E2EE at its JoinResponse, since nobody
+        # sends them again for our reconnect to the SFU.
+        set pending {}
+        if {$rejoin} {
+            dict for {identity ks} [dict getdef $s peer_keys {}] {
+                dict for {index key} $ks { lappend pending $identity $index $key }
+            }
+        } else {
+            dict set Sess $jid peer_keys {}
+            dict set Sess $jid got_keys {}
+        }
+        dict set Sess $jid pending_keys $pending
         dict set Sess $jid pcs {}
         dict set Sess $jid keys {}
         dict set Sess $jid jwt ""
         dict set Sess $jid identities {}
-        dict set Sess $jid got_keys {}
         foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes} { dict set Sess $jid $k {} }
         if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""
