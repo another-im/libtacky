@@ -1300,6 +1300,8 @@ snit::type tacky_type {
         if {$key eq "matrix_e2e_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client matrix OnSetting $key $value}
+                # And MatrixRTC's, which rides on it (matrixrtc.tcl).
+                catch {$client matrixrtc OnSetting $key $value}
             }
         }
         if {$key eq "xml_console_backlog"} {

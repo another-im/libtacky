@@ -59,6 +59,10 @@
 #   senderUntrusted FROM FP whether a row's sending device is not trusted
 #   entryOf CHAT            ChatEntry.matrix, "" on a chat that is none
 #   IsMatrix CHAT           1 for a chat through a Matrix gateway
+#   GatewayHas DOMAIN F     the gateway advertises feature F (matrixrtc.tcl
+#                           asks for urn:tacky:matrix-rtc:0); a MatrixRTC
+#                           call key out of Olm goes to matrixrtc OnKey, a
+#                           ring or decline out of Megolm to OnRoomEvent
 #   OnSetting KEY VALUE     matrix_e2e_enabled
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
@@ -190,6 +194,9 @@ snit::type tacky_matrix {
     variable Driver ""
     # domain -> 1 when the gateway carries calls (urn:tacky:matrix-e2e:0#calls).
     variable GwCalls
+    # domain -> the features of a gateway that speaks the protocol (its
+    # disco#info or the services walk), for GatewayHas.
+    variable GwFeat
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
     # token -> a value a callback needs that holds a secret (a room key,
@@ -211,6 +218,7 @@ snit::type tacky_matrix {
         set SendBusy [dict create]
         set Sas [dict create]
         set GwCalls [dict create]
+        set GwFeat [dict create]
         set Crypto [expr {![catch {package require tacky::olm}]}]
         $self Load
         if {[$client has calls]} {
@@ -436,6 +444,7 @@ snit::type tacky_matrix {
             }
             if {$feat && $ident} {
                 dict set Gw [jid norm [dict get $svc jid]] 1
+                dict set GwFeat [jid norm [dict get $svc jid]] [dict getdef $svc features {}]
                 set found 1
             }
         }
@@ -473,9 +482,11 @@ snit::type tacky_matrix {
     method OnDisco {domain stanza} {
         set has 0
         set calls 0
+        set feats {}
         if {[xsearch $stanza -get @type] eq "result"} {
             set feat 0
-            foreach f [xsearch $stanza query feature -gather @var] {
+            set feats [xsearch $stanza query feature -gather @var]
+            foreach f $feats {
                 if {$f eq $::tacky::xmpp::client::matrix::NS} { set feat 1 }
                 if {$f eq "$::tacky::xmpp::client::matrix::NS#calls"} { set calls 1 }
             }
@@ -489,6 +500,7 @@ snit::type tacky_matrix {
         }
         dict set Gw $domain $has
         dict set GwCalls $domain [expr {$has && $calls}]
+        dict set GwFeat $domain [expr {$has ? $feats : {}}]
         if {$has} {
             $self Start
             # The gateway's chats are callable now (or not): their rows
@@ -525,6 +537,13 @@ snit::type tacky_matrix {
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         if {![dict getdef $GwCalls [jid domain $b] 0]} { return 0 }
         expr {![catch {::tacky::media capability audioCalls} a] && $a}
+    }
+
+    # Whether the Matrix gateway at DOMAIN advertises FEATURE (since 1.3.0:
+    # urn:tacky:matrix-rtc:0, matrixrtc.tcl).
+    method GatewayHas {domain feature} {
+        if {[catch {jid norm $domain} d]} { return 0 }
+        expr {[dict getdef $Gw $d 0] eq "1" && $feature in [dict getdef $GwFeat $d {}]}
     }
 
     # The call driver's entry (calls.tcl's seam: `matrix Calls Jmi|Jingle|
@@ -1439,6 +1458,12 @@ snit::type tacky_matrix {
             m.room_key_request { $self OnKeyRequest $sender $dev $c }
             m.room_key.withheld { $self OnWithheld $sender $c }
             m.key.verification.* { $self SasToDevice $etype $sender $c }
+            io.element.call.encryption_keys - m.rtc.encryption_key {
+                # A MatrixRTC call's media key (matrixrtc.tcl): only ever
+                # taken here, out of Olm; one sent in the clear reaches
+                # OnToDevice's default and is dropped.
+                if {[$client has matrixrtc]} { $client matrixrtc OnKey $sender $dev $c }
+            }
             m.dummy {}
             default { jlog debug "matrix: an Olm $etype from $sender ignored" }
         }
@@ -3204,6 +3229,16 @@ snit::type tacky_matrix {
             }
             m.key.verification.* {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $c }
+                return ""
+            }
+            m.call.notify - m.rtc.notification - org.matrix.msc4075.rtc.notification -
+            org.matrix.msc4075.call.notify - org.matrix.msc4310.rtc.decline {
+                # A MatrixRTC ring or decline sealed in Megolm
+                # (matrixrtc.tcl), as Element may send one in an encrypted
+                # room.
+                if {$c ne "" && [$client has matrixrtc]} {
+                    $client matrixrtc OnRoomEvent $chat $room $f $etype $c $ctx
+                }
                 return ""
             }
             m.call.* {

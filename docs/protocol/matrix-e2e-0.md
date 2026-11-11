@@ -340,13 +340,13 @@ new ICE credentials is followed as an ICE restart where the backend can,
 one that only turns the peer's lines `sendonly`/`inactive` is read as a
 hold and not answered. The call id is our Jingle sid or the peer's
 `call_id`; the party id is drawn per call. Not here: Element Call /
-MatrixRTC, calls in rooms, DTMF, transfer, screen-sharing streams.
+calls in rooms, DTMF, transfer, screen-sharing streams; MatrixRTC calls (Element Call, Element X) are [matrix-rtc-0.md](matrix-rtc-0.md)'s.
 
 ## Not here
 
 Key backup (Matrix's `m.megolm_backup.v1`), forwards and read receipts
 inside encrypted rooms, Matrix's own media caption (a `body`
 beside `filename`: a caption goes as a text after its file), thumbnails
-the gateway would make (the original stands in), MatrixRTC. A new device reads history from before it
+the gateway would make (the original stands in), MatrixRTC ([matrix-rtc-0.md](matrix-rtc-0.md)). A new device reads history from before it
 existed only when an older device of the account answers its key
 requests.

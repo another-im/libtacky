@@ -1,0 +1,909 @@
+# MatrixRTC calls (tacky/xmpp/modules/matrixrtc.tcl, urn:tacky:matrix-rtc:0,
+# docs/protocol/matrix-rtc-0.md): the membership model of both
+# generations, the focus, the token, the ring, the keys and the groupcall
+# verbs on a Matrix chat. On matrix_fixture.tcl's fake gateway (here also
+# answering this extension's iqs: send, delayed, room-state, transports,
+# openid) and scripted bob, with tacky::mockmedia for the media.
+#
+# The native parts are stubs, the seam the native lanes meet:
+#   tacky::matrixrtc       session/cryptor/policy recording every call
+#                          (::mxr::lk), feed answering the events a test
+#                          queued, policy a minimal key policy
+#   tacky::core::net::ws   connect recording its URL, the socket a command
+#                          (::mxr::ws), its events driven by the test
+#   tacky::media           mockmedia plus the frameTransform capability and
+#                          setFrameTransform of media ABI 1.5
+#   the JWT service        matrixrtc's HttpPost variable (::mxr::http)
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::matrixfixture
+package require tacky::callshelpers
+package require tacky::mockmedia
+package require tacky::olm
+package require tacky::xmpp::matrix
+
+# ---- the native stubs -------------------------------------------------------------
+
+namespace eval ::mxr {
+    variable NS urn:tacky:matrix-rtc:0
+    variable A org.matrix.msc3401.call.member
+    variable FrameCap 1
+}
+namespace eval ::mxr::lk {
+    variable Log {}
+    variable Feed {}
+    variable Out {}
+    variable Seq 0
+    variable Sent {}
+    variable Started 0
+}
+proc ::mxr::lk::reset {} {
+    variable Log {}
+    variable Feed {}
+    variable Out {}
+    variable Sent {}
+    variable Started 0
+}
+proc ::mxr::lk::calls {kind sub} {
+    set out {}
+    foreach e $::mxr::lk::Log {
+        if {[lindex $e 0] eq $kind && [lindex $e 1] eq $sub} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+
+namespace eval ::tacky::matrixrtc {}
+proc ::tacky::matrixrtc::session {sub args} {
+    lappend ::mxr::lk::Log [list session $sub {*}$args]
+    switch -- $sub {
+        new { return lk[incr ::mxr::lk::Seq] }
+        connect_url {
+            lassign $args h base jwt
+            set u "$base/rtc?access_token=$jwt&protocol=17"
+            if {[dict getdef [lrange $args 3 end] -reconnect 0]} { append u "&reconnect=1&sid=[dict get [lrange $args 3 end] -sid]" }
+            return $u
+        }
+        feed { set e $::mxr::lk::Feed; set ::mxr::lk::Feed {}; return $e }
+        out { set o $::mxr::lk::Out; set ::mxr::lk::Out {}; return $o }
+        tick { return {} }
+        default { return "" }
+    }
+}
+proc ::tacky::matrixrtc::cryptor {sub args} {
+    lappend ::mxr::lk::Log [list cryptor $sub {*}$args]
+    switch -- $sub {
+        new { return cr[incr ::mxr::lk::Seq] }
+        transform { return {4096 8192} }
+        default { return "" }
+    }
+}
+# The key policy, minimal: key 0 at the first membership, sent to every
+# participant not sent it yet, used at once; a participant gone makes key 1.
+proc ::tacky::matrixrtc::policy {sub args} {
+    lappend ::mxr::lk::Log [list policy $sub {*}$args]
+    switch -- $sub {
+        new { return po[incr ::mxr::lk::Seq] }
+        membership {
+            lassign $args h now who
+            set out {}
+            set idx [expr {$::mxr::lk::Started ? $::mxr::lk::Started - 1 : 0}]
+            set gone [lmap p $::mxr::lk::Sent { if {$p in $who} continue; set p }]
+            if {!$::mxr::lk::Started || [llength $gone]} {
+                if {$::mxr::lk::Started} { incr idx }
+                set ::mxr::lk::Started [expr {$idx + 1}]
+                lappend out [dict create type new_key index $idx]
+                set ::mxr::lk::Sent {}
+                foreach p $who { lappend out [dict create type send to $p index $idx]; lappend ::mxr::lk::Sent $p }
+                lappend out [dict create type use index $idx]
+                return $out
+            }
+            foreach p $who {
+                if {$p ni $::mxr::lk::Sent} {
+                    lappend out [dict create type send to $p index $idx]
+                    lappend ::mxr::lk::Sent $p
+                }
+            }
+            return $out
+        }
+        tick { return {} }
+        default { return "" }
+    }
+}
+namespace eval ::tacky::matrixrtc {
+    namespace export session cryptor policy
+    namespace ensemble create
+}
+package provide tacky::matrixrtc 0.1
+
+namespace eval ::mxr::ws { variable Conns {}; variable Sent {}; variable Seq 0; variable Fail "" }
+namespace eval ::tacky::core::net::ws {}
+proc ::tacky::core::net::ws::connect {url args} {
+    set h ::mxr::ws::h[incr ::mxr::ws::Seq]
+    lappend ::mxr::ws::Conns [dict create url $url handle $h opts $args closed 0]
+    proc $h {sub args} [string map [list %H $h] {
+        switch -- $sub {
+            send { lappend ::mxr::ws::Sent [list %H {*}$args] }
+            close { ::mxr::ws::closed %H }
+        }
+    }]
+    if {$::mxr::ws::Fail ne ""} {
+        after idle [list {*}[dict get $args -command] [dict create ok 0 error $::mxr::ws::Fail]]
+    } else {
+        after idle [list {*}[dict get $args -command] [dict create ok 1 handle $h]]
+    }
+    return $h
+}
+proc ::mxr::ws::closed {h} {
+    variable Conns
+    set Conns [lmap c $Conns { if {[dict get $c handle] eq $h} { dict set c closed 1 }; set c }]
+}
+# An event of the newest connection.
+proc ::mxr::ws::event {ev} {
+    set c [lindex $::mxr::ws::Conns end]
+    {*}[dict get [dict get $c opts] -event] $ev
+    ::mxg::pump
+}
+proc ::mxr::ws::reset {} {
+    variable Conns {}
+    variable Sent {}
+    variable Fail ""
+}
+
+# The LiveKit session's events, fed in as the SFU's next frame.
+proc ::mxr::sfu {args} {
+    set ::mxr::lk::Feed $args
+    ::mxr::ws::event [dict create type binary data FRAME]
+}
+
+# media ABI 1.5's word and verb over mockmedia.
+rename ::tacky::media::capability ::mxr::capOrig
+proc ::tacky::media::capability {flag} {
+    if {$flag eq "frameTransform"} { return $::mxr::FrameCap }
+    ::mxr::capOrig $flag
+}
+proc ::tacky::media::setFrameTransform {pc args} {
+    Dispatch SetFrameTransform $pc {*}$args
+    return
+}
+namespace eval ::tacky::media { namespace export setFrameTransform }
+
+# The JWT service.
+namespace eval ::mxr::http { variable Asked {}; variable Answer {} }
+proc ::mxr::http::post {url body private cmd} {
+    lappend ::mxr::http::Asked [list $url $body $private]
+    set a $::mxr::http::Answer
+    if {$a eq ""} {
+        set a [dict create status 200 error "" \
+            body {{"url":"wss://sfu.example.org","jwt":"JWT-1"}}]
+    }
+    after 0 [list {*}$cmd $a]
+}
+
+# ---- the gateway's matrix-rtc:0 ----------------------------------------------------
+
+namespace eval ::mxr {
+    variable Room
+    variable Delayed
+    variable Sends
+    variable Seq 0
+}
+proc ::mxr::reset {} {
+    set ::mxr::Room [dict create]
+    set ::mxr::Delayed [dict create]
+    set ::mxr::Sends {}
+    set ::mxr::Refuse [dict create]
+    set ::mxr::Transports [list [dict create type livekit livekit_service_url https://rtc.example.org/livekit/jwt]]
+    set ::mxr::Format auto
+    set ::mxr::FrameCap 1
+    set ::mxr::http::Asked {}
+    set ::mxr::http::Answer {}
+    ::mxr::lk::reset
+    ::mxr::ws::reset
+    set ::tacky::xmpp::client::matrixrtc::HttpPost ::mxr::http::post
+    set ::tacky::xmpp::client::matrixrtc::RESTART_MS 5000
+}
+
+# A <state/> message from JID (the chat) to our devices.
+proc ::mxr::stateMsg {jid type evid room sender content args} {
+    j message -type chat -from $jid -to juliet@capulet.lit {
+        j state -ns $::mxr::NS -type $type -id $evid -room $room -sender $sender \
+            -ts [clock milliseconds] {*}$args -body [::mxg::M jtext $content]
+        j x -ns p1:matrix -room_id $room
+        j no-store -ns urn:xmpp:hints
+    }
+}
+
+proc ::mxr::deliverAll {stanza} {
+    foreach cl {c e} {
+        if {[info commands ::$cl] eq "" || $cl in $::mxg::Deaf} continue
+        $cl conn feed $stanza
+    }
+}
+
+# An event in the room of JID kept by the gateway (state, sticky) and sent
+# to our devices.
+proc ::mxr::roomEvent {jid type sender content args} {
+    set room [::mxg::roomOfJid $jid]
+    set evid "\$r[incr ::mxr::Seq]"
+    set ev [dict create type $type id $evid room $room sender $sender content $content attrs $args]
+    if {[dict exists $args -state_key]} {
+        dict set ::mxr::Room $jid $type|[dict get $args -state_key] $ev
+    } elseif {[dict exists $args -sticky_ms]} {
+        dict set ::mxr::Room $jid $type|$sender|[::mxg::M jval $content sticky_key] $ev
+    }
+    deliverAll [stateMsg $jid $type $evid $room $sender $content {*}$args]
+    ::mxg::pump
+    return $evid
+}
+
+# Bob's generation A membership in JID's room (created MS ago).
+proc ::mxr::bobJoins {jid {ago 1000} {foci ""} {selection oldest_membership} {dev BOBPHONEAA}} {
+    if {$foci eq ""} { set foci https://rtc.matrix.org/livekit/jwt }
+    set c [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] \
+        scope [::mxg::M jstr m.room] device_id [::mxg::M jstr $dev] \
+        membershipID [::mxg::M jstr "$::mxg::BOB:$dev"] \
+        created_ts [::mxg::M jint [expr {[clock milliseconds] - $ago}]] expires [::mxg::M jint 14400000] \
+        focus_active [::mxg::M jobj type [::mxg::M jstr livekit] focus_selection [::mxg::M jstr $selection]] \
+        foci_preferred [::mxg::M jarr [::mxg::M jobj type [::mxg::M jstr livekit] \
+            livekit_service_url [::mxg::M jstr $foci] livekit_alias [::mxg::M jstr [::mxg::roomOfJid $jid]]]] \
+        m.call.intent [::mxg::M jstr audio]]
+    roomEvent $jid $::mxr::A $::mxg::BOB $c -state_key "_$::mxg::BOB\_$dev"
+}
+
+proc ::mxr::bobLeaves {jid {dev BOBPHONEAA}} {
+    roomEvent $jid $::mxr::A $::mxg::BOB [::mxg::M jobj] -state_key "_$::mxg::BOB\_$dev"
+}
+
+# Bob's ring.
+proc ::mxr::bobRings {jid {lifetime 30000} {sent ""}} {
+    if {$sent eq ""} { set sent [clock milliseconds] }
+    roomEvent $jid org.matrix.msc4075.rtc.notification $::mxg::BOB \
+        [::mxg::M jobj notification_type [::mxg::M jstr ring] lifetime [::mxg::M jint $lifetime] \
+            sender_ts [::mxg::M jint $sent] call_intent [::mxg::M jstr video] \
+            m.mentions [::mxg::M jobj user_ids [::mxg::M jarr [::mxg::M jstr $::mxg::ME]]]]
+}
+
+proc ::mxr::rtcAnswer {cl s payload} { ::mxg::answer $cl $s result $payload }
+
+proc ::mxg::gw::send {cl s q to} {
+    set type [xsearch $q -get @type]
+    lappend ::mxr::Sends [list $cl $to $type [xsearch $q -get @state_key] [xsearch $q -get @sticky_ms] \
+        [xsearch $q -get @delay_ms] [::mxg::M jparse [xsearch $q -get body]]]
+    if {[dict exists $::mxr::Refuse $type]} {
+        ::mxg::answer $cl $s error [j error -type cancel {
+            j [lindex [dict get $::mxr::Refuse $type] 0] -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            set app [lindex [dict get $::mxr::Refuse $type] 1]
+            if {$app ne ""} { j $app -ns $::mxr::NS }
+        }]
+        return
+    }
+    set delay [xsearch $q -get @delay_ms]
+    if {$delay ne ""} {
+        set id d-[incr ::mxr::Seq]
+        dict set ::mxr::Delayed $id [list $cl $to $type [xsearch $q -get @state_key] [xsearch $q -get body]]
+        ::mxr::rtcAnswer $cl $s [j sent -ns $::mxr::NS -delay_id $id]
+        return
+    }
+    set room [::mxg::roomOfJid $to]
+    set evid "\$m[incr ::mxr::Seq]"
+    ::mxr::rtcAnswer $cl $s [j sent -ns $::mxr::NS -event $evid]
+    set content [::mxg::M jparse [xsearch $q -get body]]
+    set attrs {}
+    if {[xsearch $q -get @state_key] ne ""} {
+        lappend attrs -state_key [xsearch $q -get @state_key]
+        dict set ::mxr::Room $to $type|[xsearch $q -get @state_key] \
+            [dict create type $type id $evid room $room sender $::mxg::ME content $content attrs $attrs]
+    }
+    # Echoed to the account's devices, ours included.
+    after 0 [list ::mxr::deliverAll [::mxr::stateMsg $to $type $evid $room $::mxg::ME $content {*}$attrs]]
+}
+
+proc ::mxg::gw::delayed {cl s q to} {
+    set id [xsearch $q -get @id]
+    set action [xsearch $q -get @action]
+    lappend ::mxr::Sends [list $cl delayed $id $action]
+    if {![dict exists $::mxr::Delayed $id]} {
+        ::mxg::refuse $cl $s item-not-found
+        return
+    }
+    if {$action in {cancel send}} { dict unset ::mxr::Delayed $id }
+    ::mxg::answer $cl $s result
+}
+
+proc ::mxg::gw::room-state {cl s q to} {
+    if {[::mxg::roomOfJid $to] eq ""} { ::mxg::refuse $cl $s item-not-found; return }
+    ::mxr::rtcAnswer $cl $s [j room-state -ns $::mxr::NS {
+        dict for {k ev} [dict getdef $::mxr::Room $to {}] {
+            j state -type [dict get $ev type] -id [dict get $ev id] -room [dict get $ev room] \
+                -sender [dict get $ev sender] -ts [clock milliseconds] {*}[dict get $ev attrs] \
+                -body [::mxg::M jtext [dict get $ev content]]
+        }
+    }]
+}
+
+proc ::mxg::gw::transports {cl s q to} {
+    ::mxr::rtcAnswer $cl $s [j transports -ns $::mxr::NS -format $::mxr::Format {
+        foreach t $::mxr::Transports { j transport {*}[concat {*}[lmap {k v} $t {list -$k $v}]] }
+    }]
+}
+
+proc ::mxg::gw::openid {cl s q to} {
+    ::mxr::rtcAnswer $cl $s [j openid -ns $::mxr::NS -access_token OPENID-1 -token_type Bearer \
+        -matrix_server_name capulet.lit -expires_in 3600]
+}
+
+proc ::mxg::gw::livekit-token {cl s q to} {
+    lappend ::mxr::Sends [list $cl livekit-token [xsearch $q -get @room] [xsearch $q -get @member_id]]
+    ::mxr::rtcAnswer $cl $s [j livekit-token -ns $::mxr::NS -jwt JWT-B]
+}
+
+# Our sends to the gateway of TYPE: {to state_key sticky_ms delay_ms content}.
+proc ::mxr::sends {type} {
+    set out {}
+    foreach e $::mxr::Sends {
+        if {[lindex $e 2] eq $type} { lappend out [list [lindex $e 1] {*}[lrange $e 3 end]] }
+    }
+    return $out
+}
+proc ::mxr::delayedActions {} {
+    lmap e $::mxr::Sends { if {[lindex $e 1] ne "delayed"} continue; lrange $e 2 3 }
+}
+
+# The call's events, without stamps.
+proc ::mxr::ev {name} {
+    lmap d [::mxg::events groupcall $name] { dict remove $d -acc -since -timestamp -id }
+}
+
+# Up with the gateway's RTC feature; the DM with bob made (encrypted).
+proc ::mxr::up {} {
+    ::mxg::up c
+    ::mxg::dm
+}
+
+# Our join of bob's call in the DM, as far as the SFU's JoinResponse.
+proc ::mxr::joined {{video 0}} {
+    ::mxr::up
+    ::mxr::bobJoins $::mxg::BOBJID
+    c groupcall join -jid $::mxg::BOBJID -video $video
+    ::mxg::pump
+    ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+        ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+    ::mxg::pump
+}
+
+namespace eval ::mxr {
+    variable env [::mxg::makeEnv {} {
+        mockmedia::reset
+        ::tacky::media open mock
+        set ::mxg::ExtraFeatures [list $::mxr::NS]
+        ::mxr::reset
+        c matrixrtc OnSetting matrix_e2e_enabled 1
+    }]
+}
+
+proc ::mxr::P {cmd args} { tailcall ::tacky_matrixrtc::$cmd {*}$args }
+
+# ---- the model, pure -----------------------------------------------------------
+
+test matrixrtc-the-livekit-room-name-is-msc4195s-hash \
+    {generation B's LiveKit room is the unpadded base64 of the SHA-256 of canonical [room_id, slot_id] (MSC4195's vector), and a participant's identity is [sender, member.id] hashed the same way} \
+    -body {
+        list [::mxr::P LivekitRoom !roomid:example.com slot1234] \
+            [::mxr::P RtcIdentity @bob:matrix.org memberid1]
+    } -result {O8437W3+jmzMVjoIP3tNwbm+XxHQk2iKpOA7aqw3qSc vxtGEaB8oYLmFdKzIV5eKOokWL/5R5inrJ17tRYjeFM}
+
+proc ::mxr::evA {sender key content {ts 1000}} {
+    dict create type $::mxr::A id \$x room !r:x sender $sender ts $ts state_key $key \
+        sticky_ms "" recv $ts content $content
+}
+
+test matrixrtc-a-generation-a-membership-lives-until-created-plus-expires \
+    {created_ts + expires bounds a generation A membership, four hours when expires is absent; an empty content is a leave; another application's or call_id's membership is none of the room call's} \
+    -body {
+        set M ::tacky::xmpp::matrix
+        set c [${M}::jobj application [${M}::jstr m.call] call_id [${M}::jstr ""] device_id [${M}::jstr DEV] \
+            created_ts [${M}::jint 1000] expires [${M}::jint 5000]]
+        set ev [::mxr::evA @a:x _@a:x_DEV $c]
+        set live [dict get [::mxr::P MemberOfA $ev 5999] live]
+        set dead [dict get [::mxr::P MemberOfA $ev 6000] live]
+        set c2 [${M}::jdel $c expires]
+        set def [dict get [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV $c2] 1000] expires_at]
+        set leave [dict get [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV [${M}::jobj]] 1] left]
+        set other [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV [${M}::jput $c call_id [${M}::jstr x]]] 1]
+        list $live $dead $def $leave $other
+    } -result {1 0 14401000 1 {}}
+
+test matrixrtc-a-membership-not-its-senders-fails-the-owner-check \
+    {a generation A state key naming another user, and a generation B member whose user_id is not the sender or whose sticky_key is not member.id, fail the owner check; the sender's own pass} \
+    -body {
+        set M ::tacky::xmpp::matrix
+        set a1 [::mxr::P OwnerOk [::mxr::evA @a:x _@a:x_DEV [${M}::jobj]]]
+        set a2 [::mxr::P OwnerOk [::mxr::evA @mallory:x _@a:x_DEV [${M}::jobj]]]
+        set a3 [::mxr::P OwnerOk [::mxr::evA @a:x junk [${M}::jobj]]]
+        proc bc {user id key} {
+            set M ::tacky::xmpp::matrix
+            ${M}::jobj member [${M}::jobj user_id [${M}::jstr $user] device_id [${M}::jstr D] id [${M}::jstr $id]] \
+                sticky_key [${M}::jstr $key]
+        }
+        set b [lmap {u i k} {@a:x m1 m1 @b:x m1 m1 @a:x m1 m2} {
+            ::mxr::P OwnerOk [dict create type m.rtc.member sender @a:x content [bc $u $i $k]]
+        }]
+        list $a1 $a2 $a3 {*}$b
+    } -result {1 0 0 1 0 0}
+
+test matrixrtc-the-focus-is-the-oldest-members-unless-multi-sfu \
+    {oldest_membership takes the oldest live member's first foci_preferred; multi_sfu, or nobody in the call, takes the gateway's livekit transport; a generation B member's published m.livekit transport is taken as is; no member and no transport is no focus} \
+    -body {
+        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
+        set m1 [dict create gen A selection oldest_membership foci [list [dict create type livekit livekit_service_url https://theirs/jwt alias !r]]]
+        set m2 [dict replace $m1 selection multi_sfu]
+        set m3 [dict create gen B transports [list [dict create type m.livekit url wss://sfu.b server_name b]]]
+        list [dict get [::mxr::P ChooseFocus [list k $m1] $tr] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus [list k $m2] $tr] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus {} $tr] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus [list k $m3] $tr] url] \
+            [::mxr::P ChooseFocus {} {}] \
+            [::mxr::P WriteGen {} sticky] [::mxr::P WriteGen [list k $m3] legacy] [::mxr::P WriteGen {} auto]
+    } -result {https://theirs/jwt https://ours/jwt https://ours/jwt wss://sfu.b {} B B A}
+
+test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
+    {the JWT service must be https, carry no user info and name no loopback, private or link-local address, unless matrix_rtc_private_focus allows private ones} \
+    -body {
+        lmap {u p} {
+            https://rtc.example.org/jwt 0 http://rtc.example.org/jwt 0 https://u:p@rtc.example.org 0
+            https://127.0.0.1/jwt 0 https://10.1.2.3/ 0 https://192.168.1.1:8443/x 0 https://[::1]/x 0
+            https://localhost/x 0 https://169.254.1.1/ 0 https://8.8.8.8/x 0 https://10.1.2.3/ 1
+        } { ::mxr::P UrlOk $u {https} $p }
+    } -result {1 0 0 0 0 0 0 0 0 1 1}
+
+# ---- the wire ----------------------------------------------------------------------
+
+test matrixrtc-the-feature-is-advertised-while-matrix-is-on \
+    {urn:tacky:matrix-rtc:0 is in our caps while matrix_e2e_enabled is 1, and withdrawn at 0} \
+    {*}$::mxr::env -body {
+        set on [expr {$::mxr::NS in [dict get [c caps own] features]}]
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
+        c matrixrtc OnSetting matrix_e2e_enabled 0
+        set off [expr {$::mxr::NS in [dict get [c caps own] features]}]
+        list $on $off
+    } -result {1 0}
+
+test matrixrtc-a-state-not-from-the-gateway-is-dropped \
+    {a <state/> from a JID that is no Matrix gateway's, and a membership the gateway forwards whose state key names another user, never make a member} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        c conn feed [::mxr::stateMsg mallory@evil.example $::mxr::A \$f1 $room @mallory:evil.example \
+            [::mxg::M jobj application [::mxg::M jstr m.call] device_id [::mxg::M jstr X]] -state_key _@mallory:evil.example_X]
+        c conn feed [::mxr::stateMsg $::mxg::BOBJID $::mxr::A \$f2 $room $::mxg::BOB \
+            [::mxg::M jobj application [::mxg::M jstr m.call] device_id [::mxg::M jstr X]] -state_key _@juliet:capulet.lit_X]
+        ::mxg::pump
+        list [c groupcall status -jid $::mxg::BOBJID] [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {{active 0 joined 0 count 0 mode sfu kind matrixrtc} 0}
+
+# ---- ringing -------------------------------------------------------------------------
+
+test matrixrtc-bobs-ring-is-a-call-invite-row-and-rings \
+    {a ring from bob while his membership is live writes the chat's call-invite row (kind call, room the chat, id <room>#m.call, pending) and groupcall <Invited> with -kind matrixrtc; the same ring again writes nothing; groupcall in_call on the chat is 0 and status counts bob} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set evid [::mxr::bobRings $::mxg::BOBJID]
+        set rows [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }]
+        set inv [dict get [lindex $rows 0] invite]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        set out [list [llength $rows] [dict get $inv kind] [dict get $inv room] \
+            [expr {[dict get $inv id] eq "$room#m.call"}] [dict get [lindex $rows 0] invite_state] \
+            [dict get $inv video] [::mxr::ev <Invited>]]
+        # The gateway sends it again (a redelivery): nothing new.
+        ::mxr::deliverAll [::mxr::stateMsg $::mxg::BOBJID org.matrix.msc4075.rtc.notification $evid $room $::mxg::BOB \
+            [::mxg::M jobj notification_type [::mxg::M jstr ring]]]
+        ::mxg::pump
+        lappend out [llength [::mxr::ev <Invited>]] [c groupcall in_call -jid $::mxg::BOBJID] \
+            [dict get [c groupcall status -jid $::mxg::BOBJID] count]
+    } -result {1 call bob%matrix.org@mx.example 1 {} 1 {{-jid bob%matrix.org@mx.example -from bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -video 1 -kind matrixrtc}} 1 0 1}
+
+test matrixrtc-a-ring-from-nobody-in-the-call-or-too-late-does-not-ring \
+    {a ring from bob with no membership of his rings nobody and writes no row; one past its lifetime and the clock slack is a missed row with no <Invited>; a pending row is ended when the last member leaves} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobRings $::mxg::BOBJID
+        set none [llength [::mxg::rows c $::mxg::BOBJID]]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID 30000 [expr {[clock milliseconds] - 60000}]
+        set late [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxr::bobLeaves $::mxg::BOBJID
+        set after [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+        list $none $late [llength [::mxr::ev <Invited>]] $after
+    } -result {0 missed 1 {missed ended}}
+
+# ---- joining ---------------------------------------------------------------------------
+
+test matrixrtc-joining-bobs-call-in-generation-a \
+    {join reads the room's call state, takes bob's focus (oldest_membership), sends the delayed leave (empty content, 8000 ms) then our membership under _<mxid>_<device>, asks an OpenID token and POSTs /sfu/get with the LiveKit room (bob's alias), the token and our device, dials the SFU the service named, and is in the call at the JoinResponse: <Joined> -kind matrixrtc with the focus, a <PeerJoined> for bob, the row's state joined} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        set dev [::mxg::devOf c]
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set mem [::mxr::sends $::mxr::A]
+        lassign [lindex $mem 0] to key sticky delay content
+        set out [list [llength $mem] $to [expr {$key eq "_$::mxg::ME\_$dev"}] $delay [::mxg::M jtext $content]]
+        lassign [lindex $mem 1] to key sticky delay content
+        lappend out [expr {$key eq "_$::mxg::ME\_$dev"}] $delay [::mxg::M jval $content application] \
+            [expr {[::mxg::M jval $content device_id] eq $dev}] [::mxg::M jval $content expires] \
+            [::mxg::M jval $content focus_active focus_selection] \
+            [::mxg::M jval [lindex [::mxg::M jlist [::mxg::M jget $content foci_preferred]] 0] livekit_service_url]
+        lassign [lindex $::mxr::http::Asked 0] url body private
+        set b [::mxg::M jparse $body]
+        lappend out $url [expr {[::mxg::M jval $b room] eq [::mxg::roomOfJid $::mxg::BOBJID]}] \
+            [::mxg::M jval $b openid_token access_token] [::mxg::M jval $b openid_token matrix_server_name] \
+            [expr {[::mxg::M jval $b device_id] eq $dev}] $private \
+            [dict get [lindex $::mxr::ws::Conns 0] url]
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:$dev" ice_servers {} \
+            participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+        lappend out [::mxr::ev <Joined>] [lmap e [::mxr::ev <PeerJoined>] { dict get $e -nick }] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [dict get [c groupcall status -jid $::mxg::BOBJID] joined]
+    } -result {2 bob%matrix.org@mx.example 1 8000 {{}} 1 {} m.call 1 14400000 oldest_membership https://rtc.matrix.org/livekit/jwt https://rtc.matrix.org/livekit/jwt/sfu/get 1 OPENID-1 capulet.lit 1 0 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17 {{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url wss://sfu.example.org}}} @bob:matrix.org joined 1 1}
+
+test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signalling \
+    {at the JoinResponse two pcs are made, each given the cryptor's frame function; our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set pcs [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }]
+        set out [list [llength $pcs] [llength [mockmedia::calls SetFrameTransform]] \
+            [lindex [mockmedia::calls SetFrameTransform] 0 2] [lindex [mockmedia::calls SetFrameTransform] 0 4]]
+        lassign $pcs sub pub
+        lappend out [lrange [lindex [mockmedia::calls AddTrack] 0] 1 end] \
+            [lmap c [::mxr::lk::calls session add_track] { lrange $c 1 end }]
+        mockmedia::drive localDescription $pub "v=0 pub" offer
+        ::mxr::sfu [dict create type SubscriberOffer sdp "v=0 sub"]
+        mockmedia::drive localDescription $sub "v=0 answer" answer
+        ::mxg::pump
+        lappend out [lmap c [::mxr::lk::calls session offer] { lindex $c 1 }] \
+            [lmap c [::mxr::lk::calls session answer] { lindex $c 1 }] \
+            [lindex [lindex [mockmedia::calls SetRemoteDescription] end] 0]
+        ::mxr::sfu [dict create type Trickle target 1 candidate {{"candidate":"candidate:1 1 udp 1 192.0.2.1 5000 typ host","sdpMid":"0"}}]
+        lappend out [lindex [mockmedia::calls AddRemoteCandidate] end]
+        mockmedia::drive iceCandidate $pub "candidate:9 1 udp 1 192.0.2.9 9 typ host" audio
+        ::mxg::pump
+        lappend out [lrange [lindex [::mxr::lk::calls session trickle] end] 1 end]
+        string map [list $sub SUB $pub PUB] $out
+    } -result {2 2 4096 8192 {audio -kind audio -direction sendonly} {{-cid audio -kind audio -source microphone}} {{v=0 pub}} {{v=0 answer}} SUB {SUB -candidate {candidate:1 1 udp 1 192.0.2.1 5000 typ host} -mid 0} {0 {{"candidate":"candidate:9 1 udp 1 192.0.2.9 9 typ host","sdpMid":"audio"}}}}
+
+test matrixrtc-the-delayed-leave-is-pushed-back-and-made-again-when-gone \
+    {the delayed leave is restarted every RESTART_MS; when the gateway no longer has it (it fired), a new one is made and our membership sent again} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESTART_MS 40
+        ::mxr::joined
+        after 100
+        ::mxg::pump
+        set acts [lsort -unique [lmap a [::mxr::delayedActions] { lindex $a 1 }]]
+        set before [llength [::mxr::sends $::mxr::A]]
+        set ::mxr::Delayed [dict create]
+        after 60
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrixrtc::RESTART_MS 5000
+        set mem [::mxr::sends $::mxr::A]
+        list $acts $before [llength $mem] [lindex $mem end-1 3] [::mxg::M jval [lindex $mem end 4] application]
+    } -result {restart 2 4 8000 m.call}
+
+test matrixrtc-our-membership-ended-by-the-room-is-sent-again \
+    {while we are in the call, an empty membership of ours the room shows (the gateway's switch fired) makes us send our membership again} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set n [llength [::mxr::sends $::mxr::A]]
+        set dev [::mxg::devOf c]
+        ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $::mxg::ME [::mxg::M jobj] -state_key "_$::mxg::ME\_$dev"
+        set mem [::mxr::sends $::mxr::A]
+        list $n [llength $mem] [::mxg::M jval [lindex $mem end 4] application]
+    } -result {2 3 m.call}
+
+test matrixrtc-starting-a-call-rings-the-peer \
+    {start in a DM with nobody in the call takes the gateway's focus, says <Started>, and after our membership sends one ring: notification_type ring, lifetime 30000, the peer in m.mentions, related to our membership's event} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        c groupcall start -chat $::mxg::BOBJID -video 1
+        ::mxg::pump
+        set ring [lindex [::mxr::sends org.matrix.msc4075.rtc.notification] 0 4]
+        set memEv [dict get [dict get $::mxr::Room $::mxg::BOBJID] "$::mxr::A|_$::mxg::ME\_[::mxg::devOf c]" id]
+        list [::mxr::ev <Started>] [::mxg::M jval $ring notification_type] [::mxg::M jval $ring lifetime] \
+            [::mxg::M jplain [::mxg::M jget $ring m.mentions user_ids]] [::mxg::M jval $ring call_intent] \
+            [expr {[::mxg::M jval $ring m.relates_to event_id] eq $memEv}] \
+            [lindex $::mxr::http::Asked 0 0]
+    } -result {{{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url https://rtc.example.org/livekit/jwt}}} ring 30000 @bob:matrix.org video 1 https://rtc.example.org/livekit/jwt/sfu/get}
+
+test matrixrtc-no-focus-fails-the-start-with-a-warning \
+    {a start with nobody in the call and no transport at the gateway is <Warning> -code no-focus, <StartFailed>, <Left>; nothing is sent to the room} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set ::mxr::Transports {}
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        list [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength [::mxr::ev <StartFailed>]] \
+            [lmap e [::mxr::ev <Left>] { dict get $e -kind }] [llength $::mxr::Sends] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {no-focus 1 matrixrtc 0 0}
+
+test matrixrtc-a-focus-on-a-private-address-is-refused \
+    {a member's focus on a private address is refused (focus-untrusted) unless matrix_rtc_private_focus is 1, which also lets the JWT service's answer name a ws:// SFU} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID 1000 https://10.0.0.5/jwt
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set out [list [lmap e [::mxr::ev <Warning>] { dict get $e -code }]]
+        [c cget -owner] setting set -key matrix_rtc_private_focus -value 1
+        set ::mxr::http::Answer [dict create status 200 error "" body {{"url":"ws://10.0.0.6:7880","jwt":"J"}}]
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        [c cget -owner] setting set -key matrix_rtc_private_focus -value ""
+        lappend out [lindex $::mxr::http::Asked end 2] [dict get [lindex $::mxr::ws::Conns end] url]
+    } -result {focus-untrusted 1 ws://10.0.0.6:7880/rtc?access_token=J&protocol=17}
+
+test matrixrtc-a-media-backend-without-frame-access-cannot-join \
+    {without media ABI 1.5's frameTransform the join is refused with <Warning> -code no-e2ee and <Left>: Element encrypts every call's frames} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set ::mxr::FrameCap 0
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        list [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength [::mxr::ev <Left>]] [llength $::mxr::Sends]
+    } -result {no-e2ee 1 0}
+
+# ---- keys ------------------------------------------------------------------------------
+
+test matrixrtc-our-key-goes-to-bobs-device-over-olm \
+    {in the call the policy's key is drawn and set in the cryptor as ours, sent Olm-encrypted as io.element.call.encryption_keys to bob's device (room_id, media_key and keys, claimed_device_id our device), and used} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set got [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }]
+        lassign [lindex $got 0] dev type c
+        set set [lindex [::mxr::lk::calls cryptor set_key] 0]
+        list [llength $got] $dev [expr {[::mxg::M jval $c room_id] eq [::mxg::roomOfJid $::mxg::BOBJID]}] \
+            [::mxg::M jval $c media_key index] [string length [::mxg::M unb64 [::mxg::M jval $c media_key key]]] \
+            [llength [::mxg::M jlist [::mxg::M jget $c keys]]] [expr {[::mxg::M jval $c member claimed_device_id] eq [::mxg::devOf c]}] \
+            [expr {[::mxg::M unb64 [::mxg::M jval $c media_key key]] eq [lindex $set 3]}] \
+            [expr {[lindex $set 1] eq "$::mxg::ME:[::mxg::devOf c]"}] [lindex $set 2] \
+            [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
+    } -result {1 BOBPHONEAA 1 0 32 1 1 1 1 0 0}
+
+test matrixrtc-bobs-key-is-taken-only-over-olm-from-his-member-device \
+    {bob's key from BOBPHONEAA claiming BOBPHONEAA, in Olm, is set for his identity; one claiming another device, one for a room we are not in a call in, one from a device with no membership, and one sent in the clear are dropped} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set dev [::mxg::devOf c]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        proc key {room claimed idx} {
+            set k [::mxg::M jobj index [::mxg::M jint $idx] key [::mxg::M jstr [::mxg::M b64 [string repeat [format %c [expr {65 + $idx}]] 32]]]]
+            ::mxg::M jobj room_id [::mxg::M jstr $room] media_key $k keys [::mxg::M jarr $k] \
+                member [::mxg::M jobj claimed_device_id [::mxg::M jstr $claimed]]
+        }
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [key $room BOBPHONEAA 3]
+        ::mxg::pump
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [key $room BOBLAPTOPB 4]
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [key !other:matrix.org BOBPHONEAA 5]
+        ::mxg::peer::olm BOBLAPTOPB $dev io.element.call.encryption_keys [key $room BOBLAPTOPB 6]
+        ::mxg::toDevice $dev io.element.call.encryption_keys $::mxg::BOB [key $room BOBPHONEAA 7]
+        ::mxg::pump
+        set theirs [lmap c [::mxr::lk::calls cryptor set_key] {
+            if {[lindex $c 1] ne "$::mxg::BOB:BOBPHONEAA"} continue
+            list [lindex $c 2] [string index [lindex $c 3] 0]
+        }]
+        set st [lindex [::mxr::ev <State>] end]
+        list $theirs [dict get [lindex [dict get $st -participants] 0] encrypted]
+    } -result {{{3 D}} 1}
+
+test matrixrtc-bob-leaving-drops-his-key-and-makes-ours-new \
+    {bob's leave is <PeerLeft>, his keys dropped from the cryptor, and the policy's new key (index 1) is drawn} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::bobLeaves $::mxg::BOBJID
+        list [lmap e [::mxr::ev <PeerLeft>] { dict get $e -reason }] \
+            [lmap c [::mxr::lk::calls cryptor drop] { lindex $c 1 }] \
+            [lmap c [::mxr::lk::calls cryptor set_key] { lindex $c 2 }]
+    } -result [list {{left the call}} [list "$::mxg::BOB:BOBPHONEAA"] {0 1}]
+
+# ---- the SFU ----------------------------------------------------------------------------
+
+test matrixrtc-someone-in-the-sfu-without-membership-is-not-subscribed \
+    {a LiveKit participant whose identity matches no live Matrix membership is unsubscribed and its tracks never played} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_m identity "@mallory:evil:X" tracks [list [dict create sid TR_m1]]]]]
+        lmap c [::mxr::lk::calls session subscribe] { lrange $c 1 end }
+    } -result {{TR_m1 0}}
+
+test matrixrtc-a-dropped-socket-is-resumed-with-the-sid \
+    {the SFU's socket closing while in the call reconnects with reconnect=1 and the session's sid (resuming); after RESUME_TRIES failures the call is left} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        set out [list [dict get [lindex $::mxr::ws::Conns end] url]]
+        set ::mxr::ws::Fail refused
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        ::mxg::pump
+        lappend out [llength $::mxr::ws::Conns] [lmap e [::mxr::ev <Left>] { string match "*could not be reached again*" [dict get $e -reason] }]
+    } -result {wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1&sid=PA_me 4 1}
+
+# ---- leaving ------------------------------------------------------------------------------
+
+test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \
+    {leave sends our empty membership, cancels the delayed leave, tells the SFU, closes the socket and both pcs, frees the native objects, logs the call in the chat, says <Left> and an ended <State> (then idle: bob is still in the call), and keeps no row} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set row [llength [dict keys [[c store] module_prefix [c account_id] matrixrtc]]]
+        set n [llength [::mxr::ev <State>]]
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        set phases [lmap e [lrange [::mxr::ev <State>] $n end] { dict get $e -phase }]
+        set mem [lindex [::mxr::sends $::mxr::A] end]
+        list $row [::mxg::M jtext [lindex $mem 4]] [lindex $mem 3] [lsort -unique [lmap a [::mxr::delayedActions] { lindex $a 1 }]] \
+            [llength [::mxr::lk::calls session leave]] [dict get [lindex $::mxr::ws::Conns end] closed] \
+            [llength [mockmedia::calls ClosePeer]] [lsort [lmap c [lsearch -all -inline -index 1 $::mxr::lk::Log free] { lindex $c 0 }]] \
+            [lmap c [calls_logged $::mxg::BOBJID] { lindex $c 0 }] [lmap e [::mxr::ev <Left>] { dict get $e -reason }] \
+            [lindex $phases 0] [lindex $phases end] \
+            [llength [dict keys [[c store] module_prefix [c account_id] matrixrtc]]] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {1 {{}} {} cancel 1 1 2 {cryptor policy session} ended left ended idle 0 0}
+
+test matrixrtc-a-call-left-by-a-crash-fires-its-delayed-leave-at-the-next-start \
+    {a resume row from an earlier run (its delayed leave's id) makes the next <Ready> ask the gateway to send that delayed leave now, and the row goes} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set ::mxr::Delayed [dict create d-old [list c x y z w]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] matrixrtc \
+            rtc/!r:matrix.org/m.call [dict create jid $::mxg::BOBJID gw mx.example member_id m delay_id d-old key_index 0 joined_ts 1]]]
+        # A fresh module over the store, as the next start makes it.
+        tacky_matrixrtc ::mxr::m2 -client c
+        ::mxr::m2 OnReady
+        ::mxg::pump
+        ::mxr::m2 destroy
+        list [::mxr::delayedActions] [llength [dict keys [[c store] module_prefix [c account_id] matrixrtc]]]
+    } -result {{{d-old send}} 0}
+
+# ---- groupcall's verbs ----------------------------------------------------------------------
+
+test matrixrtc-groupcall-verbs-on-a-matrix-chat-are-matrixrtcs \
+    {groupcall status, participants, get, list and invite on a Matrix chat answer MatrixRTC's (mode sfu, kind matrixrtc), decline of a Matrix ring settles its row without a XEP-0482 reject, while a room of a XMPP service stays Muji's} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
+        c groupcall decline -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        list [dict get [c groupcall status -jid $::mxg::BOBJID] mode] \
+            [lmap p [c groupcall participants -jid $::mxg::BOBJID] { dict get $p nick }] \
+            [dict get $st kind] [dict get $st phase] [dict get $st count] \
+            [catch {c groupcall invite -jid $::mxg::BOBJID -to romeo@montague.lit}] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] \
+            [llength [lsearch -all -index 0 $::mxg::Events message]] \
+            [dict get [c groupcall status -jid room@conference.capulet.lit] mode]
+    } -result {sfu @bob:matrix.org matrixrtc idle 1 1 declined 0 mesh}
+
+# ---- generation B, the sealed ring, the token's request --------------------------------
+
+# Bob's generation B membership (sticky) in JID's room, and the slot.
+proc ::mxr::bobJoinsB {jid {sticky 3600000} {membership join}} {
+    set c [::mxg::M jobj slot_id [::mxg::M jstr m.call#ROOM] \
+        member [::mxg::M jobj user_id [::mxg::M jstr $::mxg::BOB] device_id [::mxg::M jstr BOBPHONEAA] \
+            id [::mxg::M jstr bobmember1] membership [::mxg::M jstr $membership]] \
+        application [::mxg::M jobj type [::mxg::M jstr m.call] intent [::mxg::M jstr audio]] \
+        transports [::mxg::M jobj published [::mxg::M jarr [::mxg::M jobj type [::mxg::M jstr m.livekit] \
+            url [::mxg::M jstr wss://sfu.matrix.org] server_name [::mxg::M jstr matrix.org]]]] \
+        sticky_key [::mxg::M jstr bobmember1]]
+    roomEvent $jid m.rtc.member $::mxg::BOB $c -sticky_ms $sticky
+}
+proc ::mxr::slot {jid open} {
+    set c [expr {$open ? [::mxg::M jobj application [::mxg::M jobj type [::mxg::M jstr m.call]] \
+        encryption [::mxg::M jobj type [::mxg::M jstr m.per_member]]] : [::mxg::M jobj]}]
+    roomEvent $jid m.rtc.slot $::mxg::BOB $c -state_key m.call#ROOM
+}
+
+test matrixrtc-a-generation-b-member-counts-while-sticky-and-its-slot-open \
+    {bob's sticky m.rtc.member counts only once the room's m.call#ROOM slot is open (with per-member encryption in an encrypted room), and stops counting when the slot closes or his stickiness runs out} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoinsB $::mxg::BOBJID
+        set out [list [dict get [c groupcall status -jid $::mxg::BOBJID] count]]
+        ::mxr::slot $::mxg::BOBJID 1
+        lappend out [dict get [c groupcall status -jid $::mxg::BOBJID] count]
+        ::mxr::slot $::mxg::BOBJID 0
+        lappend out [dict get [c groupcall status -jid $::mxg::BOBJID] count]
+        ::mxr::slot $::mxg::BOBJID 1
+        ::mxr::bobJoinsB $::mxg::BOBJID 50
+        after 80
+        lappend out [dict get [c groupcall status -jid $::mxg::BOBJID] count]
+    } -result {0 1 0 0}
+
+test matrixrtc-joining-a-generation-b-call-writes-b-with-the-gateways-token \
+    {bob in generation B: our membership is a sticky org.matrix.msc4143.rtc.member (member id, our device, bob's transport published), our delayed leave its leave form, the token is the gateway's <livekit-token/> for the room and our member id, and the SFU is bob's transport} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::slot $::mxg::BOBJID 1
+        ::mxr::bobJoinsB $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set mem [::mxr::sends org.matrix.msc4143.rtc.member]
+        lassign [lindex $mem 0] to key sticky delay leave
+        lassign [lindex $mem 1] to key sticky2 delay2 join
+        set tok [lsearch -inline -index 1 $::mxr::Sends livekit-token]
+        list [llength $mem] $sticky $delay [::mxg::M jval $leave member membership] \
+            $sticky2 $delay2 [::mxg::M jval $join member membership] \
+            [expr {[::mxg::M jval $join member device_id] eq [::mxg::devOf c]}] \
+            [expr {[::mxg::M jval $join sticky_key] eq [::mxg::M jval $join member id]}] \
+            [::mxg::M jval [lindex [::mxg::M jlist [::mxg::M jget $join transports published]] 0] url] \
+            [expr {[lindex $tok 2] eq [::mxg::roomOfJid $::mxg::BOBJID]}] \
+            [expr {[lindex $tok 3] eq [::mxg::M jval $join member id]}] \
+            [llength $::mxr::http::Asked] [dict get [lindex $::mxr::ws::Conns 0] url]
+    } -result {2 3600000 8000 leave 3600000 {} join 1 1 wss://sfu.matrix.org 1 1 0 wss://sfu.matrix.org/rtc?access_token=JWT-B&protocol=17}
+
+test matrixrtc-a-ring-sealed-in-megolm-rings-too \
+    {in the encrypted DM a ring that comes inside Megolm (matrix.tcl opens it) rings as one in the clear does} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        # The room key first (its Olm sender's keys asked), then the ring.
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        ::mxg::peer::sayContent BOBPHONEAA $room org.matrix.msc4075.rtc.notification \
+            [::mxg::M jobj notification_type [::mxg::M jstr ring] lifetime [::mxg::M jint 30000] \
+                sender_ts [::mxg::M jint [clock milliseconds]]] $g
+        ::mxg::pump
+        list [llength [::mxr::ev <Invited>]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict getdef [dict get $r invite] kind "" }]
+    } -result {1 call}
+
+test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
+    {a ring's row still pending past its lifetime and the clock slack reads missed} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RING_SLACK_MS 0
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID 60
+        set before [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+        after 120
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrixrtc::RING_SLACK_MS 20000
+        list $before [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+    } -result {{{}} missed}
+
+test matrixrtc-joining-from-the-ring-row-settles-it \
+    {groupcall join with the chat and the ring row's timestamp joins the Matrix call (no Muji room is entered) and the row reads joined once we are in} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
+        c groupcall join -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity x ice_servers {} participants {}]
+        list [llength [::mxr::sends $::mxr::A]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {2 joined 1}
+
+test matrixrtc-the-jwt-request-is-public-json-with-no-redirect \
+    {the JWT service's POST goes as application/json under a 10 s deadline and a 16 KiB bound, redirects refused, public addresses only unless private focus is allowed} \
+    -body {
+        set got {}
+        rename ::tacky::http::start ::mxr::httpStartOrig
+        proc ::tacky::http::start {h spec} { lappend ::mxr::spec $spec; error stop }
+        set ::mxr::spec {}
+        set ::mxr::done {}
+        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 0 {lappend ::mxr::done}
+        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 1 {lappend ::mxr::done}
+        update
+        rename ::tacky::http::start {}
+        rename ::mxr::httpStartOrig ::tacky::http::start
+        set a [lindex $::mxr::spec 0]
+        list [dict get $a method] [dict get $a type] [dict get $a timeout_ms] [dict get $a max_bytes] \
+            [{*}[dict get $a redirect_allowed] https://elsewhere] [dict getdef $a public 0] \
+            [dict getdef [lindex $::mxr::spec 1] public 0] [lmap d $::mxr::done { dict get $d error }]
+    } -result {POST application/json 10000 16384 false 1 0 {stop stop}}

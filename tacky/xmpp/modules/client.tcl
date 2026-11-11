@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix signal payment microblog schedule mix
+        stickers stories spaces otr mtproto matrix matrixrtc signal payment microblog schedule mix
         linkmeta meetings
     }
     variable _modules $mods
@@ -1645,6 +1645,8 @@ snit::type tacky_client {
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
         #   mtproto: an MTProto secret chat's nudge (mtproto.tcl) → <Nudge>
+        #   matrixrtc: a Matrix gateway's call <state/> (matrixrtc.tcl),
+        #            before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
@@ -1690,6 +1692,9 @@ snit::type tacky_client {
 
         # Before muc: a room's XEP-0158 challenge on a join is no groupchat.
         if {[$captcha OnMessage $stanza]} return
+        # A Matrix gateway's call state (matrixrtc.tcl): a room's comes as
+        # a groupchat message with no body, which muc would take.
+        if {$matrixrtc ne "" && [$matrixrtc OnMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).
