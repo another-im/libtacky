@@ -63,9 +63,9 @@
 /* The extension is built with a strict -std=c11, which leaves glibc hiding
  * everything the profile lock needs: ftruncate and O_CLOEXEC are POSIX.1-2008,
  * and flock is BSD. These must precede every header, so they lead the file.
- * Not on Apple or Windows, whose headers expose them by default and where
- * asking for strict POSIX takes flock away again. */
-#if !defined(_WIN32) && !defined(__APPLE__)
+ * Not on Apple, FreeBSD or Windows, whose headers expose them by default and
+ * where asking for strict POSIX takes flock away again. */
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__FreeBSD__)
 #  define _POSIX_C_SOURCE 200809L
 #  define _DEFAULT_SOURCE 1
 #endif
