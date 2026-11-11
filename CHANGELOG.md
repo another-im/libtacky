@@ -4,7 +4,9 @@
 
 Host-visible
 - A file sent to a user or a room behind a gateway the account is
-  registered with goes to the gateway's own XEP-0363 service when the
+  registered with (its domain in the roster at subscription to or both
+  and naming an identity of category gateway in its disco#info, as for
+  scheduled messages) goes to the gateway's own XEP-0363 service when the
   peer's bare JID (a room's JID for a room) lists
   `urn:xmpp:http:upload:0` in its disco#info, as tackygram from 0.5
   advertises it on its users' and rooms' JIDs and never on its domain;

@@ -2723,7 +2723,20 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
 # takes uploads (since 1.2.11): the gateway's slot, of the file's own size,
 # and no encryption, whatever file_never_plain says; an OMEMO chat there
 # keeps to the account's own service, encrypted.
+# The gateway's domain is asked first whether it is one: answered with
+# the gateway identity (tackygram's answer), when that is the last iq out.
+proc slot_gw_answer_domain {{category gateway}} {
+    set iq [lindex [$::_client conn get_written] end]
+    if {[xsearch $iq -get @to] ne "tg.example.org"} return
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org [format {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category %s -type telegram
+        }
+    } $category]]
+}
+
 proc slot_gw_answer_info {} {
+    slot_gw_answer_domain
     set iq [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
         j query -ns http://jabber.org/protocol/disco#info {
@@ -2782,6 +2795,7 @@ test message-uploadslot-gateway-without-uploads-is-ours \
     set ::_got NONE
     $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
         -command [list apply {{d} {set ::_got $d}}]
+    slot_gw_answer_domain
     set iq [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
         j query -ns http://jabber.org/protocol/disco#info {

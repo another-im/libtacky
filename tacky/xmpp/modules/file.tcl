@@ -147,8 +147,9 @@ catch {package require tacky::crypto}
 # the chat the file is for; when CHAT is a user or a room behind a gateway
 # the account is registered with (AtGateway: its domain a roster item
 # subscribed to) and CHAT's own bare JID lists XEP-0363 in its disco#info
-# (GatewayService: the gateway advertises uploads on its users' and rooms'
-# JIDs, never on its domain; its max-file-size the limit), the slot is
+# (GatewayService: the gateway's domain names an identity of category
+# gateway, and it advertises uploads on its users' and rooms' JIDs, never
+# on its domain; its max-file-size the limit), the slot is
 # asked of that JID and the file goes up in the clear, -encrypt notwithstanding:
 # the gateway is the recipient's side (tackygram hands the bytes straight
 # to Telegram) and nothing of the file is stored on our server. A gateway
@@ -2268,8 +2269,28 @@ snit::type tacky_file {
     # looking for the server's upload service among the domain's items
     # never takes the gateway for it (tackygram from 0.5). The disco#info
     # is the session's shared answer (disco ask), asked once.
+    #
+    # The gateway's own domain must say it is one first (an identity of
+    # category gateway in its disco#info, as schedule.tcl's Trusted asks
+    # since the audit of 2026-10-26): a subscribed bare-domain item alone
+    # is any service the user ever subscribed to, and its users' files are
+    # not to go up in the clear because of it (R1-24 of the tackygram 0.5
+    # review). Both answers are the session's shared ones (disco ask).
     method GatewayService {peer cmd} {
         if {![$self AtGateway $peer]} {
+            {*}$cmd "" 0
+            return
+        }
+        set dom [jid domain $peer]
+        if {[catch {::tacky::disco::ask $client $dom [mymethod OnGatewayDomainInfo $peer $cmd]} err]} {
+            jlog debug "upload: $dom not asked: $err"
+            {*}$cmd "" 0
+        }
+    }
+
+    method OnGatewayDomainInfo {peer cmd stanza} {
+        if {[xsearch $stanza -get @type] ne "result"
+                || "gateway" ni [xsearch $stanza query identity -gather @category]} {
             {*}$cmd "" 0
             return
         }

@@ -555,8 +555,13 @@ proc upf_gw_roster {{sub both}} {
 # The disco#info of the peer $who (by default the gateway's user) behind
 # the gateway: the upload feature when $upload, and $max as its
 # max-file-size.
+#
+# The gateway's domain is asked first whether it is one (an identity of
+# category gateway): answered here as tackygram answers, the identity and
+# no upload feature, when that question is the last one out.
 proc upf_gw_info {{upload 1} {max 0} {who ""}} {
     if {$who eq ""} { set who $::UPF_GWUSER }
+    upf_gw_domain
     set iq [upf_request http://jabber.org/protocol/disco#info]
     if {[xsearch $iq -get @to] ne $who} { error "disco#info went to [xsearch $iq -get @to]" }
     upf_answer $iq result [format {
@@ -571,6 +576,18 @@ proc upf_gw_info {{upload 1} {max 0} {who ""}} {
             }
         }
     } account $upload $max]
+}
+
+# The gateway domain's disco#info, when it is the last one asked: an
+# identity of category $category.
+proc upf_gw_domain {{category gateway}} {
+    set iq [upf_request http://jabber.org/protocol/disco#info]
+    if {[xsearch $iq -get @to] ne $::UPF_GW} return
+    upf_answer $iq result [format {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category %s -type telegram
+        }
+    } $category]
 }
 
 proc upf_gw_slot {} {
@@ -628,10 +645,12 @@ test file-upload-gateway-without-uploads-uses-our-service-encrypted \
     } -result {upload.test.example.com 2064}
 
 test file-upload-the-gateway-domain-itself-is-never-asked \
-    {the peer's JID is asked, never the gateway's domain: an error answer from it leaves the file to the account's own service} \
+    {the gateway's domain is asked only whether it is one, never for a slot; the peer's JID is asked for uploads, and an error answer from it leaves the file to the account's own service} \
     {*}$upf_env -body {
         upf_gw_roster
         upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+        set first [upf_request http://jabber.org/protocol/disco#info]
+        upf_gw_domain
         set iq [upf_request http://jabber.org/protocol/disco#info]
         upf_answer $iq error {
             j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
@@ -641,8 +660,36 @@ test file-upload-the-gateway-domain-itself-is-never-asked \
         foreach w [$::_client conn get_written] {
             if {[xsearch $w -get @to] eq $UPF_GW} { incr toDomain }
         }
-        list [xsearch $iq -get @to] $toDomain [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
-    } -result {12345@tg.example.org 0 upload.test.example.com}
+        list [xsearch $first -get @to] [xsearch $iq -get @to] $toDomain \
+            [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
+    } -result {tg.example.org 12345@tg.example.org 1 upload.test.example.com}
+
+# R1-24 of the tackygram 0.5 review: a subscribed bare domain that does
+# not say it is a gateway is no gateway, whatever its users' JIDs list.
+foreach {upf_how upf_what} {component {names no identity of category gateway} error {answers an error}} {
+    test file-upload-a-domain-without-the-gateway-identity-is-no-gateway-$upf_how \
+        "a registered domain whose disco#info $upf_what leaves the file to the account's own service, encrypted, its users never asked" \
+        {*}$upf_env -body {
+            upf_gw_roster
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            set iq [upf_request http://jabber.org/protocol/disco#info]
+            if {$upf_how eq "error"} {
+                upf_answer $iq error {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }
+            } else {
+                upf_gw_domain $upf_how
+            }
+            upf_serve_disco
+            set toUser 0
+            foreach w [$::_client conn get_written] {
+                if {[xsearch $w -get @to] eq $UPF_GWUSER} { incr toUser }
+            }
+            set req [upf_request urn:xmpp:http:upload:0]
+            list [xsearch $iq -get @to] $toUser [xsearch $req -get @to] \
+                [xsearch $req request -get @size]
+        } -result {tg.example.org 0 upload.test.example.com 2064}
+}
 
 test file-upload-gateway-refusing-the-slot-falls-back-to-our-service \
     {a gateway that refuses the slot leaves the file to the account's own service} \
