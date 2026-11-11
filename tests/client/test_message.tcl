@@ -10092,10 +10092,11 @@ proc fwd_plain_scratch {} {
 # our own view showed the key as text over the picture. A received XEP-0454
 # share's row has that url as its body, as here.
 test message-forward-omemo-file-into-plain-room-carries-no-key \
-    {an OMEMO file forwarded into a plain room goes up again and nothing of its aesgcm:// url is on the wire or the row} \
+    {with file_never_plain 0, an OMEMO file forwarded into a plain room goes up again in the clear and nothing of its aesgcm:// url is on the wire or the row} \
     {*}$msg_common -body {
         msg_muc_join room@muc.example.com me
         $::_client omemo set_enabled -jid room@muc.example.com -value 0
+        tacky setting set -key file_never_plain -value 0
         set plain [fwd_plain_scratch]
         msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
             attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
@@ -10124,6 +10125,7 @@ test message-forward-omemo-file-into-plain-room-carries-no-key \
             [file exists [file join [file dirname $plain] forward-[dict get $row own_id]]] \
             [dict get $row forward_from]]
         file delete -force [file dirname $plain]
+        tacky setting set -key file_never_plain -value ""
         set res
     } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 alice@example.com}
 

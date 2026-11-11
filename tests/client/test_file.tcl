@@ -2614,7 +2614,29 @@ test file-slot-empty-is-refused {a slot for 0 bytes is refused before any <reque
 
 # --- message upload_slot ----------------------------------------------------
 
-test message-uploadslot-plaintext {a plaintext chat asks for the file's own size and type} \
+test message-uploadslot-plaintext {with file_never_plain 0 a plaintext chat asks for the file's own size and type} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    tacky setting set -key file_never_plain -value 0
+    try {
+        $::_client conn clear
+        set ::_got NONE
+        $::_client message upload_slot -chat bob@example.com -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+        set req [xsearch [lindex [$::_client conn get_written] end] \
+            request -ns urn:xmpp:http:upload:0 -get node]
+        slot_answer
+    } finally {
+        tacky setting set -key file_never_plain -value ""
+    }
+    list [xsearch $req -get @size] [xsearch $req -get @content-type] \
+         [dict get $::_got encrypt]
+} -result {2048 image/png 0}
+
+# file_never_plain (since 1.2.9), unset: a plaintext chat's host encrypts
+# into the slot too, asked for the ciphertext's size.
+test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) a plaintext chat's slot is the ciphertext's and says encrypt} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 0
@@ -2627,7 +2649,7 @@ test message-uploadslot-plaintext {a plaintext chat asks for the file's own size
     slot_answer
     list [xsearch $req -get @size] [xsearch $req -get @content-type] \
          [dict get $::_got encrypt]
-} -result {2048 image/png 0}
+} -result {2064 image/png 1}
 
 # XEP-0454 is AES-256-GCM and the tag rides with the ciphertext, so what goes
 # up is 16 bytes longer than the file. The server enforces the size it was

@@ -134,8 +134,9 @@ namespace eval ::tacky::core::wire {
             forward goto goto_reply history mark_displayed mark_own_read media
             media_counts moderate own_read p2p_target pending_uploads pull
             raw_xml react readers resend retract retry retry_upload revisions
-            search select_action send send_album send_contact send_file
-            send_location set_caption thread_id threads upload_slot uploaded
+            search select_action send send_album send_contact send_direct
+            send_file send_location set_caption thread_id threads upload_slot
+            uploaded
         }
         microblog {
             attachments comment comments create_feed feed feeds posts publish
@@ -506,6 +507,7 @@ namespace eval ::tacky::core::wire {
         message/send {acc body chat}
         message/send_album {acc chat files}
         message/send_contact {acc jid}
+        message/send_direct {acc chat}
         message/send_file {acc chat}
         message/send_location {acc jid lat lon}
         message/set_caption {acc caption chat}
@@ -891,6 +893,7 @@ namespace eval ::tacky::core::wire {
         message/send {at int link_preview bool mentions list_dict reply_to_ts int silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
+        message/send_direct {timestamp int}
         message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict timestamp int}
@@ -1204,6 +1207,7 @@ namespace eval ::tacky::core::wire {
         message/send {acc jid chat jid}
         message/send_album {acc jid chat jid}
         message/send_contact {acc jid contact_jid jid jid jid}
+        message/send_direct {acc jid chat jid}
         message/send_file {acc jid chat jid}
         message/send_location {acc jid jid jid}
         message/set_caption {acc jid chat jid}

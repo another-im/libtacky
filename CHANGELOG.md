@@ -1,5 +1,31 @@
 # Changes
 
+## Unreleased (1.2.9)
+
+Host-visible
+- The installation setting `file_never_plain` (`0` or `1`, unset is
+  on): every file sent through an upload goes up encrypted (XEP-0454
+  aesgcm://) in chats without OMEMO too -- one-to-one, rooms, channels,
+  gateway users -- so the server holds no file in the clear. Without
+  OMEMO the url and its key travel in the clear in the message: the file
+  is protected at rest on the server, not from whoever reads the message
+  (the server's operator included). Such a share carries no thumbnail,
+  no hash and no XEP-0447/SIMS source; its name, size and type only with
+  `legacy_file_metadata` "1". An album of encrypted files goes one file
+  per message. `message upload_slot` answers `encrypt` 1 under it. A
+  gateway that cannot open aesgcm:// (tackygram before 0.4.2) refuses
+  the message and the row fails with its words. At `0` a plain chat
+  uploads in the clear as before.
+- The installation setting `file_direct_fallback` (`0` or `1`, unset is
+  on): an upload that fails for any reason but the user's cancel goes
+  straight to the contact's device (Jingle file transfer) where a
+  one-to-one chat with a contact allows it; before only an upload the
+  server takes no part of did. At `0` the row fails and its `<Status>`
+  carries `direct` (`1`: `message send_direct` can send it now; `0`: no
+  device of the contact can take it now; absent in a room, to a gateway's
+  user, a stranger or oneself). A file over the server's known limit is
+  not uploaded at all. New `message send_direct -chat -id`.
+
 ## 1.2.8 — 2026-11-10
 
 Built on 1.2.7 (49b4c635). A patch of the 1.2 line: a room's invitation

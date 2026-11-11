@@ -81,7 +81,8 @@ namespace eval ::test::p2p_int {
     proc cleanup {} {
         catch {tacky unlisten p2p_int}
         server_tacky_destroy
-        foreach f {p2p-plain.bin p2p-jet.bin} { file delete -force [file join [temporaryDirectory] $f] }
+        catch {tacky setting set -key file_direct_fallback -value ""}
+        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
     proc file_of {name n} {
@@ -194,6 +195,76 @@ namespace eval ::test::p2p_int {
                 transport=[expr {[dict get $u -transport] in {p2p ibb}}] \
                 body=[expr {[dict get $jrow body] eq "" || [string match p2p:* [dict get $jrow body]]}]
         } -result {target=1 rows=1 state=received same=1 sender=p2p: transport=1 body=1}
+
+    # Since 1.2.9 (file_direct_fallback): a file over the server's limit
+    # (10 MiB on both rigs: ejabberd's max_size, Prosody's
+    # http_file_share_size_limit) is no upload, with "Send files
+    # directly" off: unset (on) it goes direct by itself, the same row;
+    # at "0" the row fails saying send_direct can send it, and that does.
+    proc big_send {path} {
+        variable ROMEO
+        variable JULIET
+        set rc [tacky client $ROMEO]
+        tacky setting set -key file_transfer_p2p -value 0
+        waitUntil {[$rc message p2p_target -chat $JULIET -size 1000] eq ""}
+        set ::test::p2p_int::_status {}
+        tacky listen -tag p2p_int message <Status> {apply {{ev} {
+            if {[dict getdef $ev -server_status ""] eq "failed"} { lappend ::test::p2p_int::_status $ev }
+        }}}
+        return [$rc message send_file -chat $JULIET -path $path]
+    }
+
+    # The file is over the receiver's automatic cap, so its offer waits
+    # for a tap: juliet takes it as the user would (file accept).
+    proc accept_offer {} {
+        variable JULIET
+        waitUntil {[set ::test::p2p_int::_offer [offered $JULIET]] ne ""} 60000
+        [tacky client $JULIET] file accept -id $::test::p2p_int::_offer
+    }
+
+    proc offered {acc} {
+        foreach e $::_emitted {
+            set a [lrange $e 2 end]
+            if {[dict get $a -acc] eq $acc && [dict getdef $a -state ""] eq "offered"} { return [dict get $a -id] }
+        }
+        return ""
+    }
+
+    proc received {name} {
+        variable ROMEO
+        variable JULIET
+        set rows [file_rows $JULIET $ROMEO $name]
+        expr {[llength $rows] > 0
+            && [dict getdef [lindex [dict get [lindex $rows 0] attachments] 0] p2p_state ""] eq "received"}
+    }
+
+    test p2p-int-over-the-limit-goes-direct \
+        {with Send files directly off, a file over the server's limit is not uploaded: it goes to the contact's device by itself and arrives whole} \
+        {*}$common -body {
+            set path [file_of p2p-big.bin [expr {11 * 1048576}]]
+            set ts [big_send $path]
+            accept_offer
+            waitUntil {[received p2p-big.bin]} 240000
+            set jrow [lindex [file_rows $JULIET $ROMEO p2p-big.bin] 0]
+            set stored [[tacky client $JULIET] file describe -url [dict get [lindex [dict get $jrow attachments] 0] url]]
+            list failed=[llength $::test::p2p_int::_status] \
+                same=[expr {[read_file [dict get $stored localpath]] eq [read_file $path]}]
+        } -result {failed=0 same=1}
+
+    test p2p-int-over-the-limit-asks-with-the-fallback-off \
+        {with file_direct_fallback 0 the over-limit file's row fails at once, -direct 1, in the upload's words; send_direct then sends it and it arrives} \
+        {*}$common -body {
+            tacky setting set -key file_direct_fallback -value 0
+            set path [file_of p2p-big2.bin [expr {11 * 1048576}]]
+            set ts [big_send $path]
+            waitUntil {[llength $::test::p2p_int::_status] > 0} 30000
+            set st [lindex $::test::p2p_int::_status 0]
+            [tacky client $ROMEO] message send_direct -chat $JULIET -timestamp $ts
+            accept_offer
+            waitUntil {[received p2p-big2.bin]} 240000
+            list direct=[dict get $st -direct] fail=[dict get $st -fail_reason] \
+                why=[regexp {exceeds server limit|file-too-large} [dict get $st -error]]
+        } -result {direct=1 fail=upload why=1}
 
     test p2p-int-omemo-goes-under-jet \
         {an OMEMO chat's file goes directly only under JET: the receiver's row is encrypted, the bytes at rest are ciphertext, and the encrypted announcement merges} \
