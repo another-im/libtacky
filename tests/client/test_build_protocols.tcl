@@ -172,7 +172,7 @@ test build-an-omemo-message-without-omemo-is-the-notice \
         }]
         update
         set row [lindex [c message messagestore rows $::bp::RBARE] 0]
-        list [dict get $row encryption] [string match {*encrypted with OMEMO*} [dict get $row body]]
+        list [dict get $row encryption] [string match {\[OMEMO\] *cannot read*} [dict get $row body]]
     } -result {unreadable:eu.siacs.conversations.axolotl 1}
 
 test build-an-otr-message-without-otr-is-the-notice \
