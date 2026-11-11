@@ -848,3 +848,16 @@ test bookmarks-autojoin-on-while-a-leave-is-out-joins-again \
         }
         set joins
     } -result {room@muc.example.com/me}
+
+test bookmarks-purge-keeps-a-room-being-written \
+    {another device purges the list while our publish of one room is out: that room's row stays (our write puts it back on the server), the others go} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bm_insert a@muc.example.com nick me
+        c bookmarks item -jid b@muc.example.com -autojoin 0 -nick me
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event { j purge -node urn:xmpp:bookmarks:1 }
+        }]
+        lmap r [c bookmarks Rows] { dict get $r jid }
+    } -result {b@muc.example.com}

@@ -1031,11 +1031,22 @@ snit::type tacky_bookmarks {
     }
 
     # Every bookmark gone at once: the rows, then the rooms they kept us in.
+    # A room with a write of ours on the wire or waiting keeps its row, as
+    # an item event leaves it (since 1.2.10): that write reaches the server
+    # after the purge and puts the bookmark back there.
     method DropAll {} {
-        set rows [$self Rows]
-        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set gone {}
+        set kept {}
+        foreach row [$self Rows] {
+            if {[$self Writing [dict get $row jid]]} {
+                lappend kept [$self PutOp $row]
+            } else {
+                lappend gone [dict get $row jid]
+            }
+        }
+        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE] {*}$kept]
         $client emit bookmarks <Changed> -action clear
-        foreach row $rows { $self LeaveIfJoined [dict get $row jid] }
+        foreach jid $gone { $self LeaveIfJoined $jid }
     }
 
     # Build a standalone <item><conference>...</conference></item> node.
