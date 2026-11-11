@@ -70,7 +70,11 @@ Our key at an index is set with `set_key CRYPTOR "" INDEX KEY` and used
 once `use` names it. `transform` gives the frame function and a context of
 its own as two integers, for tacky::media's frame transform hook; the
 context outlives `free` and is released by `release` once the hook is
-cleared. `sif_trailer` takes `Joined`'s `sif_trailer`. `events` has
+cleared. In the browser build the page reaches the same function through
+`tacky_wasm_frame_transform(fn, ctx, direction, track, kind, codec,
+keyframe, ssrc, rtp_ts, in, in_len, out, out_cap)`, which fills the frame
+struct itself and answers the frame's new length, -2 (pass) or -1 (drop).
+`sif_trailer` takes `Joined`'s `sif_trailer`. `events` has
 `{type undecryptable participant P index N}` when an index of P's failed
 more often than the tolerance. Empty frames come back empty.
 

@@ -21,6 +21,10 @@
 #                                   its own),
 #                                   omemo, crypto (ext/crypto), otr
 #                                   (ext/otr), mtproto (ext/mtproto),
+#                                   olm (ext/olm), matrixrtc
+#                                   (ext/matrixrtc, with the frame
+#                                   transform's wasm entry
+#                                   tacky_wasm_frame_transform),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: see "The sqlite3
@@ -39,14 +43,20 @@
 #                                   that registers Tackycrypto_Init registers
 #                                   Tackyotr_Init and Tackymtproto_Init too
 #                                   and links these two archives)
+#   WASM_OUT/lib/libtacky_olm.a     tacky-olm (vodozemac), what olm calls,
+#                                   -C panic=abort, WASM_PROFILE
+#   WASM_OUT/lib/libtacky_matrixrtc.a tacky-matrixrtc (with tacky-crypto's
+#                                   primitives), what matrixrtc calls,
+#                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
 #                                   the page's WebSocket (src/stream/browser)
 #                                   and the keyring, -C panic=abort,
 #                                   WASM_PROFILE (release unless told debug)
 #   WASM_OUT/include/               tcl.h and the headers it includes,
 #                                   tclemnotify.h, tacky_build.h (the
-#                                   protocols built: OMEMO, OTR and MTProto
-#                                   are build options, protocols.mk, and
+#                                   protocols built: OMEMO, Olm, OTR,
+#                                   MTProto and MatrixRTC are build
+#                                   options, protocols.mk, and
 #                                   their objects and archives above are
 #                                   only there when built; VERSION's
 #                                   `protocols` line says the same)
@@ -80,10 +90,12 @@
 # how the build images name theirs (a distribution rustc has no such std).
 
 TACKY_DIR ?= .
-# The protocols the browser build carries (WITH_OMEMO and the rest), less
-# what it never has: Olm (its module is inert in the worker) and MatrixRTC.
+# The protocols the browser build carries: all those the knobs build
+# (WITH_OMEMO and the rest, protocols.mk). Olm and MatrixRTC since 1.3.0;
+# MatrixRTC's media there is the page's (the `remote` backend), its frames
+# encrypted by the page's cryptor or through tacky_wasm_frame_transform.
 include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
-WASM_PROTOCOLS := $(filter omemo otr mtproto,$(PROTOCOLS))
+WASM_PROTOCOLS := $(filter omemo olm otr mtproto matrixrtc,$(PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
 
 WASM_OUT   ?= $(TACKY_DIR)/dist/wasm
@@ -132,6 +144,8 @@ TACKY_OMEMO_A       := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_o
 CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypto.a
 TACKY_OTR_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_otr.a
 TACKY_MTPROTO_A := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_mtproto.a
+TACKY_OLM_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_olm.a
+TACKY_MATRIXRTC_A := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_matrixrtc.a
 
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON_H := $(EXT)/common.h
@@ -142,6 +156,8 @@ TACKYCRYPTO := $(TACKY_DIR)/ext/crypto
 CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
 TACKY_OTR := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO := $(TACKY_DIR)/tacky-mtproto
+TACKY_OLM := $(TACKY_DIR)/tacky-olm
+TACKY_MATRIXRTC := $(TACKY_DIR)/tacky-matrixrtc
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(KEYRING)/Cargo.toml \
@@ -152,6 +168,9 @@ TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
                 $(TACKY_OTR)/Cargo.toml $(TACKY_OTR)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
 TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
                 $(TACKY_MTPROTO)/Cargo.toml $(TACKY_MTPROTO)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
+TACKY_OLM_SRCS := $(wildcard $(TACKY_OLM)/src/*.rs) $(TACKY_OLM)/Cargo.toml $(TACKY_OLM)/Cargo.lock
+TACKY_MATRIXRTC_SRCS := $(wildcard $(TACKY_MATRIXRTC)/src/*.rs $(TACKY_MATRIXRTC)/src/*/*.rs $(CRYPTO_RS)/src/*.rs) \
+                $(TACKY_MATRIXRTC)/Cargo.toml $(TACKY_MATRIXRTC)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
 
 # Tcl, from the tarball tcl.mk downloads, extracted and configured here:
 # that tree carries the native build's objects, and a second architecture's
@@ -236,7 +255,7 @@ help:
 	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
 	@echo
 	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, the Rust core, tacky-crypto,"
-	@echo "                  tacky-otr, tacky-mtproto),"
+	@echo "                  tacky-olm, tacky-otr, tacky-mtproto, tacky-matrixrtc),"
 	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
 	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
 	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"
@@ -338,6 +357,14 @@ $(OBJ)/tackymtproto.o: $(EXT)/mtproto/mtproto.c $(TACKY_MTPROTO)/include/tacky_m
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_MTPROTO)/include -c $< -o $@
 
+$(OBJ)/tackyolm.o: $(EXT)/olm/olm.c $(TACKY_OLM)/include/tacky_olm.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OLM)/include -c $< -o $@
+
+$(OBJ)/tackymatrixrtc.o: $(EXT)/matrixrtc/matrixrtc.c $(TACKY_MATRIXRTC)/include/tacky_matrixrtc.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_MATRIXRTC)/include -c $< -o $@
+
 $(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) -w -c $< -o $@
@@ -414,6 +441,21 @@ $(TACKY_MTPROTO_A): $(TACKY_MTPROTO_SRCS) | $(EM_READY)
 	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MTPROTO)/Cargo.toml --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release)
 
+# Olm (vodozemac; its randomness is getrandom's, on this target Emscripten's
+# getentropy, the page's crypto.getRandomValues, as tacky-crypto's is) and
+# MatrixRTC (tacky-crypto's primitives beside it by path), the same way.
+$(TACKY_OLM_A): $(TACKY_OLM_SRCS) | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OLM)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release)
+
+$(TACKY_MATRIXRTC_A): $(TACKY_MATRIXRTC_SRCS) | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MATRIXRTC)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release)
+
 # ---------------------------------------------------------------------------
 # What a host takes.
 $(WASM_OUT)/lib/libtacky-wasm.a: $(PKG_OBJS)
@@ -437,6 +479,12 @@ $(WASM_OUT)/lib/libtacky_otr.a: $(TACKY_OTR_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_mtproto.a: $(TACKY_MTPROTO_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_olm.a: $(TACKY_OLM_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_matrixrtc.a: $(TACKY_MATRIXRTC_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 

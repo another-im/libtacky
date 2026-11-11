@@ -61,10 +61,11 @@
 #
 # Frame E2EE (since 1.3.0), for a page opened with -frame-e2ee naming what it
 # has: `cryptor` (LiveKit's frame E2EE in its own worker, livekit-client's
-# e2ee worker or another in that format) and, once the library's wasm build
-# carries the frame cryptor, `transform`. A key ring is a call's; it is
-# opened with `-emit` (as a preview is) and every event about it carries
-# `-ring`:
+# e2ee worker or another in that format) and `transform` (the library's
+# own cryptor in its wasm module, since 1.3.0: the page's transform calls
+# tacky_wasm_frame_transform with the fn and ctx below for every frame).
+# A key ring is a call's; it is opened with `-emit` (as a preview is) and
+# every event about it carries `-ring`:
 #
 #   calls <MediaKeyRingOpen>  -ring R -key_derivation HKDF
 #                             -ratchet_salt LKFrameEncryptionKey

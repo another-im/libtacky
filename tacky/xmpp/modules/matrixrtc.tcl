@@ -1450,8 +1450,15 @@ snit::type tacky_matrixrtc {
         set body [J jtext [J jobj room [J jstr $lkRoom] openid_token $tok device_id [J jstr $dev]]]
         set url [string trimright [dict get $focus livekit_service_url] /]/sfu/get
         jlog inform "matrixrtc: a token for $jid's call asked of $url"
-        {*}$::tacky::xmpp::client::matrixrtc::HttpPost $url $body [$self PrivateFocus] [$self Net] \
-            [mymethod OnSfuGet $jid $n]
+        set post $::tacky::xmpp::client::matrixrtc::HttpPost
+        # A host without sockets of its own (the browser worker, -transfer
+        # memory) has the page's fetch make the POST (HttpPostHost).
+        if {$post eq "::tacky::xmpp::client::matrixrtc::HttpPostReal"
+                && ![catch {[$client cget -owner] transfer backend} backend] && $backend ne "builtin"} {
+            set post [list ::tacky::xmpp::client::matrixrtc::HttpPostHost \
+                [$client cget -owner] [jid bare [$client cget -jid]]]
+        }
+        {*}$post $url $body [$self PrivateFocus] [$self Net] [mymethod OnSfuGet $jid $n]
     }
 
     # lk-jwt-service's answer {url, jwt}.
@@ -2585,6 +2592,40 @@ proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private net cmd} {
 }
 
 proc ::tacky::xmpp::client::matrixrtc::NoRedirect {args} { return false }
+
+# The same POST through the host's transfer backend (transfer.tcl: `memory`,
+# the browser worker's, where the page's fetch moves it), for a host with
+# no sockets of its own: OWNER's transfer, as account ACC. The page can
+# neither be told to refuse a redirect nor to keep to public addresses, so
+# an answer from any URL but the one asked is refused here, and the public
+# rule is UrlOk's on the URL alone (PRIVATE and NET are not the page's to
+# keep: the page's fetch has no proxy and the browser's own trust). CMD
+# hears the same {status N body TEXT ?error E?} as from HttpPostReal.
+proc ::tacky::xmpp::client::matrixrtc::HttpPostHost {owner acc url body private net cmd} {
+    if {[catch {
+        $owner transfer request -method POST -url $url -body $body -type application/json \
+            -timeout $::tacky::xmpp::client::matrixrtc::HTTP_TIMEOUT_MS \
+            -max-bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX -acc $acc \
+            -command [list ::tacky::xmpp::client::matrixrtc::HttpHostDone $url $cmd]
+    } err]} {
+        after idle [list {*}$cmd [dict create status 0 error $err body ""]]
+    }
+}
+
+proc ::tacky::xmpp::client::matrixrtc::HttpHostDone {url cmd tok result} {
+    if {[dict getdef $result status error] ne "ok"} {
+        set done [dict create status 0 error [dict getdef $result error "no answer"] body ""]
+    } elseif {[dict getdef $result url $url] ne $url} {
+        set done [dict create status 0 error "redirect refused: [dict get $result url]" body ""]
+    } elseif {[string length [dict getdef $result body ""]] > $::tacky::xmpp::client::matrixrtc::HTTP_MAX} {
+        set done [dict create status 0 error "too large" body ""]
+    } else {
+        set done [dict create status [dict getdef $result code 0] body [dict getdef $result body ""]]
+    }
+    if {[catch {{*}$cmd $done} msg opts]} {
+        catch {{*}[interp bgerror {}] $msg $opts}
+    }
+}
 
 proc ::tacky::xmpp::client::matrixrtc::HttpEvents {handle events} {
     variable HttpCmds

@@ -1004,6 +1004,31 @@ test matrixrtc-the-jwt-request-is-public-json-with-no-redirect \
             [dict getdef [lindex $::mxr::spec 1] public 0] [lmap d $::mxr::done { dict get $d error }]
     } -result {POST application/json 10000 16384 false 1 0 {stop stop}}
 
+test matrixrtc-without-sockets-the-jwt-request-is-the-pages \
+    {a host whose transfer backend is not builtin (the browser worker's memory) has the POST made by its transfer as the account, the same JSON, deadline and bound; an answer from another URL (a redirect the page followed), a body over the bound and a failure come back as errors, the status and body as they are otherwise} \
+    -body {
+        namespace eval ::mxr::owner {}
+        proc ::mxr::owner::cmd {sub args} {
+            lappend ::mxr::owner::asked $args
+            return t1
+        }
+        set ::mxr::owner::asked {}
+        set ::mxr::done {}
+        set net {proxy "" cafile "" overrides {}}
+        set url https://rtc.example.org/sfu/get
+        ::tacky::xmpp::client::matrixrtc::HttpPostHost ::mxr::owner::cmd juliet@capulet.lit $url {{}} 0 $net {lappend ::mxr::done}
+        set a [lindex $::mxr::owner::asked 0]
+        set cb [dict get [lrange $a 1 end] -command]
+        {*}$cb t1 [dict create status ok code 200 body {{"jwt":"J"}} url $url]
+        {*}$cb t1 [dict create status ok code 200 body {} url https://elsewhere.example/x]
+        {*}$cb t1 [dict create status ok code 200 body [string repeat x 16385]]
+        {*}$cb t1 [dict create status error code 0 error timeout]
+        list [lindex $a 0] [dict get [lrange $a 1 end] -method] [dict get [lrange $a 1 end] -type] \
+            [dict get [lrange $a 1 end] -timeout] [dict get [lrange $a 1 end] -max-bytes] \
+            [dict get [lrange $a 1 end] -acc] [dict exists [lrange $a 1 end] -public] \
+            [lmap d $::mxr::done { list [dict get $d status] [dict getdef $d error ""] [dict get $d body] }]
+    } -result {request POST application/json 10000 16384 juliet@capulet.lit 0 {{200 {} {{"jwt":"J"}}} {0 {redirect refused: https://elsewhere.example/x} {}} {0 {too large} {}} {0 timeout {}}}}
+
 # ---- the integration gaps (lane K) ----------------------------------------------------
 
 # Wait for the call's next tick (TICK_MS) to have run.
