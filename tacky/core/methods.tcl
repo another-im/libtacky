@@ -45,10 +45,10 @@ namespace eval ::tacky::core::wire {
             storage
         }
         calls {
-            accept conference_info data_low data_message data_state hangup
-            hide history list local_candidate local_description media_failed
-            media_state reject set_devices set_hold set_mute set_screen_share
-            set_video start status
+            accept conference_info data_low data_message data_state
+            frame_state hangup hide history list local_candidate
+            local_description media_failed media_state reject set_devices
+            set_hold set_mute set_screen_share set_video start status
         }
         caps {
             server_features server_identities software_version time
@@ -331,6 +331,7 @@ namespace eval ::tacky::core::wire {
         calls/data_low {acc sid}
         calls/data_message {acc b64 sid}
         calls/data_state {acc sid state}
+        calls/frame_state {acc participant sid state track}
         calls/hangup {acc sid}
         calls/hide {acc chat}
         calls/history {acc}
@@ -1035,6 +1036,7 @@ namespace eval ::tacky::core::wire {
         calls/data_low {acc jid}
         calls/data_message {acc jid}
         calls/data_state {acc jid}
+        calls/frame_state {acc jid}
         calls/hangup {acc jid}
         calls/hide {acc jid chat jid}
         calls/history {acc jid}

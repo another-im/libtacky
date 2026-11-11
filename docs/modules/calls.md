@@ -51,3 +51,21 @@ picker or stops sharing from the system, our video is muted and the host
 gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
+
+### Frame encryption on the app's or the page's WebRTC
+
+Since 1.3.0 a call through an SFU encrypts every media frame with keys
+Tacky manages, in LiveKit's frame format. With the `host` or `remote`
+backend the frames are in the host's own WebRTC, so the host says what it
+can do with `-media-frame-e2ee` when it creates Tacky:
+
+- `cryptor`: its stack has a LiveKit-compatible frame cryptor
+  (LiveKit's `LiveKitWebRTC` on iOS, livekit-client's e2ee worker in a
+  browser). Tacky sends it the keys and tells it which track belongs to
+  whom; the host reports each cryptor's state back.
+- `transform`: its stack hands each encoded frame to a function Tacky
+  gives it, and the keys stay inside Tacky.
+
+A host that names neither cannot join an encrypted SFU call; Tacky warns
+instead of sending clear frames. The verbs and events are in the handbook
+(`media <HostCommand>`, `calls <MediaFrameKey>` and the rest).

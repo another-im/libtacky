@@ -3609,6 +3609,19 @@
           },
           "reply": "string"
         },
+        "frame_state": {
+          "kind": "request",
+          "doc": "A frame cryptor's state changed on the page (the remote media backend's frame E2EE): reaches the pc's owner as frameCryptorState. A report for no pc is dropped.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "participant": {"type": "string", "required": true, "doc": "The participant it is keyed by."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session, as <MediaFrameCryptor> gave it."},
+            "state": {"type": "string", "required": true, "doc": "new, ok, encryptionFailed, decryptionFailed, missingKey, keyRatcheted or internalError."},
+            "track": {"type": "string", "required": true, "doc": "The track the cryptor is on."}
+          },
+          "reply": "string"
+        },
         "hangup": {
           "kind": "request",
           "doc": "End a call, ours or in progress.",
@@ -3857,6 +3870,90 @@
             "b64": {"type": "string"}
           }
         },
+        "MediaFrameCryptor": {
+          "doc": "Run a pc's sender (send) or a receiver (recv) through the key ring as a participant's frames, or stop (enabled false: frames pass unchanged). Said of a pc before its <MediaOpen> it follows that event. The page reports each state change with frame_state.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "direction": {"type": "string", "required": true, "doc": "send or recv."},
+            "enabled": {"type": "bool", "required": true, "doc": "Encrypt or decrypt (true) or pass frames unchanged."},
+            "mid": {"type": "string", "required": true, "doc": "The m-line's mid: the track's own for a send, the receiver's for a recv."},
+            "participant": {"type": "string", "required": true, "doc": "The participant the keys are filed under (the SFU's identity for it)."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."},
+            "room": {"type": "jid", "doc": "As on <MediaOpen>."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session, as its <MediaOpen> gave it."},
+            "track": {"type": "string", "required": true, "doc": "Our track (send) or the peer's (recv)."}
+          }
+        },
+        "MediaFrameKey": {
+          "doc": "Key material for a participant at an index (the remote media backend's frame E2EE): 32 bytes, base64. The current index for that participant does not change (<MediaFrameKeyIndex> does).",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "index": {"type": "int", "required": true, "doc": "The key index, 0..255 (the frame trailer's last byte)."},
+            "key": {"type": "string", "required": true, "doc": "The 32 bytes, base64."},
+            "participant": {"type": "string", "required": true, "doc": "The participant the keys are filed under (the SFU's identity for it)."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."}
+          }
+        },
+        "MediaFrameKeyIndex": {
+          "doc": "The index a participant's frames are encrypted under from now on (ours: what we send with once every peer has the key).",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "index": {"type": "int", "required": true, "doc": "The key index, 0..255 (the frame trailer's last byte)."},
+            "participant": {"type": "string", "required": true, "doc": "The participant the keys are filed under (the SFU's identity for it)."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."}
+          }
+        },
+        "MediaFrameRatchet": {
+          "doc": "Ratchet a participant's key at an index once (HKDF over the material with the same salt).",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "index": {"type": "int", "required": true, "doc": "The key index, 0..255 (the frame trailer's last byte)."},
+            "participant": {"type": "string", "required": true, "doc": "The participant the keys are filed under (the SFU's identity for it)."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."}
+          }
+        },
+        "MediaFrameTransform": {
+          "doc": "Pass every frame of a pc through the library's own frame transform (the remote media backend with -frame-e2ee transform): a function and its context in the library's wasm module, tacky-media's frame transform ABI 1.5; fn 0 takes it off.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "ctx": {"type": "string", "required": true, "doc": "Its context's address, decimal."},
+            "fn": {"type": "string", "required": true, "doc": "The function's address (wasm table index), decimal."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session."}
+          }
+        },
+        "MediaKeyRingClose": {
+          "doc": "Forget a key ring's keys; its cryptors stop.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."}
+          }
+        },
+        "MediaKeyRingOpen": {
+          "doc": "The page should open a key ring for LiveKit's frame E2EE (the remote media backend with -frame-e2ee cryptor): a per-participant key provider, not shared-key, each key imported raw as HKDF material, with these parameters and no magic bytes. Every key and cryptor event names the ring; <MediaKeyRingClose> ends it.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "failure_tolerance": {"type": "int", "doc": "Decryption failures before a key is marked invalid; -1 never."},
+            "key_derivation": {"type": "string", "doc": "HKDF: the key material is HKDF input, never PBKDF2's."},
+            "key_ring_size": {"type": "int", "doc": "Key slots per participant (256: every index)."},
+            "ratchet_salt": {"type": "string", "doc": "LKFrameEncryptionKey, as UTF-8 bytes: the HKDF salt."},
+            "ratchet_window": {"type": "int", "doc": "How many ratchets a receiver tries on a frame that will not decrypt."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."}
+          }
+        },
         "MediaOpen": {
           "doc": "The page should open its peer connection (the remote media backend).",
           "since": "0.18.0-alpha1",
@@ -3890,6 +3987,16 @@
             "participant": {"type": "string", "doc": "Our own full JID in that room's call, beside `room`."},
             "preview": {"type": "string", "required": true, "doc": "The preview's name, unique across previews and calls; <MediaPreviewClose> names it again."},
             "room": {"type": "jid", "doc": "The room whose call the preview is for, when the caller named one (a group call), so the page files it under that room's call view."}
+          }
+        },
+        "MediaSifTrailer": {
+          "doc": "The SFU's trailer for frames it injects in the clear: such a frame is passed, never decrypted.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "ring": {"type": "string", "required": true, "doc": "The key ring: one call's keys, named by the library."},
+            "trailer": {"type": "string", "required": true, "doc": "The trailer bytes, base64."}
           }
         },
         "Outgoing": {
@@ -6467,7 +6574,7 @@
         },
         "host_event": {
           "kind": "request",
-          "doc": "An event from the host's own media stack (the host backend).",
+          "doc": "An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor.",
           "since": "0.18.0-alpha1",
           "args": {
             "pc": {"type": "string", "required": true, "doc": "The peer connection the event is about."},
@@ -6492,13 +6599,19 @@
       },
       "events": {
         "HostCommand": {
-          "doc": "A command for the host's media stack (the host backend).",
+          "doc": "A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.",
           "since": "0.18.0-alpha1",
           "args": {
+            "enabled": {"type": "bool", "doc": "setFrameCryptor: encrypt or decrypt, or pass frames unchanged. Since 1.3.0."},
+            "failureTolerance": {"type": "int", "doc": "openKeyRing: failures before a key is invalid, -1 never. Since 1.3.0."},
             "iceServers": {"type": "list<string>"},
+            "index": {"type": "int", "doc": "A frame key's index, 0..255 (setFrameKey, setFrameKeyIndex, ratchetFrameKey). Since 1.3.0."},
             "inputVolume": {"type": "double"},
+            "keyRingSize": {"type": "int", "doc": "openKeyRing: key slots per participant. Since 1.3.0."},
             "on": {"type": "bool"},
             "outputVolume": {"type": "double"},
+            "ratchetWindowSize": {"type": "int", "doc": "openKeyRing: ratchets a receiver tries. Since 1.3.0."},
+            "sharedKey": {"type": "bool", "doc": "openKeyRing: always false, keys are per participant. Since 1.3.0."},
             "volume": {"type": "double"}
           }
         }

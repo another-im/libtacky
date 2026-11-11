@@ -391,6 +391,11 @@ snit::type tacky_type {
     # On the host backend: the app can restart ICE (its `restartIce` verb,
     # tacky/media/media_host.tcl), so a call restarts and follows restarts.
     option -media-ice-restart -readonly yes -default 0
+    # On the host and remote backends (since 1.3.0): the frame E2EE modes the
+    # app's or page's stack has, `transform` and/or `cryptor`
+    # (tacky/media/media.tcl: frameTransform, frameCryptor); none says an
+    # encrypted SFU call cannot run there.
+    option -media-frame-e2ee -readonly yes -default {}
     # The browser client's older spelling of the same thing: `-media remote`
     # is `-media-backend remote` (the page holds the peer connection and
     # exchanges SDP over the JSON pipe); `native` says nothing and leaves
@@ -610,7 +615,8 @@ snit::type tacky_type {
             : [file join $options(-cache-dir) frames]}]
         install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
-            -ice-restart $options(-media-ice-restart) -frame-dir $frameDir
+            -ice-restart $options(-media-ice-restart) -frame-dir $frameDir \
+            -frame-e2ee $options(-media-frame-e2ee)
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
         install register using tacky_register ${selfns}::register -owner $self

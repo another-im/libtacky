@@ -54,6 +54,38 @@
 # so tacky gets no videoChannel for it) and shows a camera that will not
 # open itself, as it does for a call's. `close` closes every preview.
 #
+# Frame E2EE (since 1.3.0), for a page opened with -frame-e2ee naming what it
+# has: `cryptor` (LiveKit's frame E2EE in its own worker, livekit-client's
+# e2ee worker or another in that format) and, once the library's wasm build
+# carries the frame cryptor, `transform`. A key ring is a call's; it is
+# opened with `-emit` (as a preview is) and every event about it carries
+# `-ring`:
+#
+#   calls <MediaKeyRingOpen>  -ring R -key_derivation HKDF
+#                             -ratchet_salt LKFrameEncryptionKey
+#                             -ratchet_window N -failure_tolerance N -key_ring_size N
+#     -> a per-participant key provider (not shared-key) with those
+#        parameters, each key imported raw as HKDF material
+#   calls <MediaFrameKey>      -ring R -participant ID -index N -key B64
+#   calls <MediaFrameKeyIndex> -ring R -participant ID -index N
+#     -> ID's frames are encrypted under N (the worker's setKey with that
+#        index for ID: the current index follows)
+#   calls <MediaFrameRatchet>  -ring R -participant ID -index N
+#   calls <MediaSifTrailer>    -ring R -trailer B64
+#   calls <MediaKeyRingClose>  -ring R
+#   calls <MediaFrameCryptor>  -sid S -track T -mid M -direction send|recv
+#                              -ring R -participant ID -enabled 0|1
+#     -> the pc's sender (send: our audio or video, T our track) or the
+#        receiver of the m-line M (recv) runs through the worker as ID's
+#   calls <MediaFrameTransform> -sid S -fn ADDR -ctx ADDR
+#     -> (transform) every frame of the pc through the library's own
+#        frame transform, fn and ctx addresses in its wasm module
+#
+#   calls frame_state -sid S -track T -participant ID -state STATE
+#     <- a cryptor's state changed (LiveKit's FrameCryptionState, camelCase:
+#        new ok encryptionFailed decryptionFailed missingKey keyRatcheted
+#        internalError); the pc is found by its sid here (frame_report)
+#
 # The `host` backend (media_host.tcl) is the general form of the same idea,
 # with a richer verb set; this one exists because the browser client already
 # works on these eight messages. The difference in shape is that a page
@@ -76,6 +108,9 @@
 #       T, iceCandidate candidate C mid M, connectionState state S, track
 #       track T kind K mid M, or error reason R (fatal); a pc not held is
 #       dropped
+#   ::tacky::media::remote::frame_report SID TRACK PARTICIPANT STATE
+#       a cryptor's state from the page, for the pc created with -sid SID;
+#       one for no such pc is dropped, an unknown state throws
 #   ::tacky::media::remote::ice_server_dict URL
 #       -> {urls URL username U credential C}, an RTCIceServer from a
 #          stun:/turn: URL with its userinfo moved out; {} for another scheme
@@ -90,6 +125,11 @@ namespace eval ::tacky::media::remote {
     array set Peer {}
     variable Preview ;# preview name -> dict: emit room participant
     array set Preview {}
+    variable Ring    ;# key ring -> its emit
+    array set Ring {}
+    # The frame E2EE modes the page has, from `open -frame-e2ee`.
+    variable FrameE2ee {}
+    variable FRAME_MODES {transform cryptor}
 }
 
 ::tacky::media register remote ::tacky::media::remote::Op
@@ -104,7 +144,9 @@ namespace eval ::tacky::media::remote {
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData OpenPreview ClosePreview
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview \
+        SetFrameTransform OpenKeyRing SetFrameKey SetFrameKeyIndex RatchetFrameKey \
+        SetSifTrailer CloseKeyRing SetFrameCryptor
 }
 
 # ==========================================================================
@@ -112,14 +154,27 @@ namespace eval ::tacky::media::remote {
 # ==========================================================================
 
 proc ::tacky::media::remote::Open {args} {
+    variable FrameE2ee
+    variable FRAME_MODES
+    if {[dict exists $args -frame-e2ee]} {
+        set modes [dict get $args -frame-e2ee]
+        foreach mode $modes {
+            if {$mode ni $FRAME_MODES} {
+                error "remote media backend: -frame-e2ee takes [join $FRAME_MODES { and }], not $mode"
+            }
+        }
+        set FrameE2ee [lsort -unique $modes]
+    }
     return
 }
 
 proc ::tacky::media::remote::Close {} {
     variable Peer
     variable Preview
+    variable Ring
     foreach h [array names Peer] { ClosePeer $h }
     foreach name [array names Preview] { ClosePreview $name }
+    foreach ring [array names Ring] { CloseKeyRing $ring }
     return
 }
 
@@ -131,11 +186,13 @@ proc ::tacky::media::remote::Close {} {
 # renegotiate because the page adds or stops a call's video by a new offer
 # of its own and answers the peer's (calls.tcl, "Renegotiation").
 proc ::tacky::media::remote::Capabilities {} {
-    return {
-        audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0
-        autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1
-        audioCalls 1 videoCalls 1 preview 1 renegotiate 1
-    }
+    variable FrameE2ee
+    return [dict create \
+        audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0 \
+        autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1 \
+        audioCalls 1 videoCalls 1 preview 1 renegotiate 1 \
+        frameTransform [expr {"transform" in $FrameE2ee}] \
+        frameCryptor [expr {"cryptor" in $FrameE2ee}]]
 }
 
 # No opinion: a browser honours what it negotiates, and gets every codec.
@@ -170,7 +227,8 @@ proc ::tacky::media::remote::CreatePeer {h args} {
         data        [expr {[dict get $opts -data] ? 1 : 0}] \
         room        [dict get $opts -room] \
         participant [dict get $opts -participant] \
-        opened      0]
+        opened      0 \
+        pending     {}]
     return
 }
 
@@ -295,6 +353,111 @@ proc ::tacky::media::remote::PreviewEvent {name event} {
 }
 
 # ==========================================================================
+# Frame E2EE (since 1.3.0); tacky::media has checked the arguments
+# ==========================================================================
+
+proc ::tacky::media::remote::SetFrameTransform {h args} {
+    variable Peer
+    if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    FrameEvent $h <MediaFrameTransform> -fn [dict get $args -fn] -ctx [dict get $args -ctx]
+    return
+}
+
+# The page has no pc before <MediaOpen>: what is said of one earlier waits
+# and follows that event, in order.
+proc ::tacky::media::remote::FrameEvent {h event args} {
+    variable Peer
+    if {[dict get $Peer($h) opened]} {
+        Event $h $event {*}$args
+    } else {
+        dict lappend Peer($h) pending [list $event {*}$args]
+    }
+    return
+}
+
+# A ring is the call's, not a pc's, so it brings its own -emit.
+proc ::tacky::media::remote::OpenKeyRing {ring args} {
+    variable Ring
+    if {![dict exists $args -emit] || [dict get $args -emit] eq ""} {
+        error "remote media backend: openKeyRing needs -emit"
+    }
+    set Ring($ring) [dict get $args -emit]
+    RingEvent $ring <MediaKeyRingOpen> -key_derivation HKDF \
+        -ratchet_salt LKFrameEncryptionKey \
+        -ratchet_window [dict get $args -ratchet-window] \
+        -failure_tolerance [dict get $args -failure-tolerance] \
+        -key_ring_size [dict get $args -key-ring-size]
+    return
+}
+
+proc ::tacky::media::remote::SetFrameKey {ring args} {
+    RingEvent $ring <MediaFrameKey> -participant [dict get $args -participant] \
+        -index [dict get $args -index] -key [binary encode base64 [dict get $args -key]]
+    return
+}
+
+proc ::tacky::media::remote::SetFrameKeyIndex {ring args} {
+    RingEvent $ring <MediaFrameKeyIndex> -participant [dict get $args -participant] \
+        -index [dict get $args -index]
+    return
+}
+
+proc ::tacky::media::remote::RatchetFrameKey {ring args} {
+    RingEvent $ring <MediaFrameRatchet> -participant [dict get $args -participant] \
+        -index [dict get $args -index]
+    return
+}
+
+proc ::tacky::media::remote::SetSifTrailer {ring args} {
+    RingEvent $ring <MediaSifTrailer> -trailer [binary encode base64 [dict get $args -trailer]]
+    return
+}
+
+proc ::tacky::media::remote::CloseKeyRing {ring} {
+    variable Ring
+    if {![info exists Ring($ring)]} return
+    RingEvent $ring <MediaKeyRingClose>
+    unset Ring($ring)
+    return
+}
+
+proc ::tacky::media::remote::SetFrameCryptor {h track args} {
+    variable Peer
+    if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    set mid [dict get $args -mid]
+    if {$mid eq ""} { set mid $track }
+    FrameEvent $h <MediaFrameCryptor> -track $track -mid $mid \
+        -direction [dict get $args -direction] -ring [dict get $args -ring] \
+        -participant [dict get $args -participant] -enabled [dict get $args -enabled]
+    return
+}
+
+proc ::tacky::media::remote::RingEvent {ring event args} {
+    variable Ring
+    if {![info exists Ring($ring)]} { error "no such key ring: $ring" }
+    uplevel #0 [list {*}$Ring($ring) $event -ring $ring {*}$args]
+    return
+}
+
+# The page names a pc by its sid, and every pc here was created with one, so
+# the backend finds it itself: a cryptor runs on any pc on the page, a call's
+# or another module's.
+proc ::tacky::media::remote::frame_report {sid track participant state} {
+    variable Peer
+    if {$state ni $::tacky::media::FRAME_STATES} {
+        error "frame_state: -state $state is not one of [join $::tacky::media::FRAME_STATES {, }]"
+    }
+    foreach h [array names Peer] {
+        if {[dict get $Peer($h) sid] eq $sid} {
+            ::tacky::media::emit $h frameCryptorState track $track \
+                participant $participant state $state
+            return
+        }
+    }
+    return
+}
+
+# ==========================================================================
 # Media attachment and devices: the page's own business, so no-ops
 # ==========================================================================
 
@@ -400,6 +563,9 @@ proc ::tacky::media::remote::OpenAs {h role} {
         Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
             -ice_servers $servers
     }
+    set pending [dict get $Peer($h) pending]
+    dict set Peer($h) pending {}
+    foreach ev $pending { Event $h {*}$ev }
     return
 }
 

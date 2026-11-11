@@ -39,6 +39,43 @@
 #
 # `close` ends every preview along with every pc.
 #
+# Frame E2EE (since 1.3.0), for an app opened with -frame-e2ee naming the
+# modes its stack has, `transform`, `cryptor` or both (tacky::media's
+# frameTransform and frameCryptor):
+#
+#   {op setFrameTransform pc PC fn ADDR ctx ADDR}
+#     -> pass every encoded frame of PC's senders (before packetisation)
+#        and receivers (after reassembly, before the decoder) through the C
+#        function at fn, tacky-media's frame transform ABI 1.5
+#        (tacky_media.h: int fn(void *ctx, int direction, const char
+#        *track, tacky_media_frame *f)), on the media thread. ADDR is a
+#        decimal string; fn "0" takes it off. The function returns 0 (use
+#        out), 1 (pass in unchanged) or <0 (drop the frame)
+#   {op openKeyRing ring R keyDerivation HKDF ratchetSalt LKFrameEncryptionKey
+#        ratchetWindowSize N failureTolerance N keyRingSize N sharedKey 0}
+#     -> a LiveKit key provider under R with those parameters (the salt as
+#        UTF-8 bytes, 128-bit AES keys, no magic bytes); R is a call's, not
+#        a pc's. HKDF and keyRingSize matter: LiveKit's native defaults
+#        (PBKDF2, 16) do not decrypt a peer's frames
+#   {op setFrameKey ring R participant ID index N key B64}
+#     -> the 32 bytes of key material for ID at N (setKey:withIndex:
+#        forParticipant:)
+#   {op setFrameKeyIndex ring R participant ID index N}
+#     -> ID's frames are encrypted under N: every sender cryptor of ID
+#        takes N as its keyIndex
+#   {op ratchetFrameKey ring R participant ID index N}
+#   {op setSifTrailer ring R trailer B64}
+#   {op closeKeyRing ring R}
+#     -> forget R's keys; its cryptors stop
+#   {op setFrameCryptor pc PC track T mid M direction send|recv ring R
+#        participant ID enabled 0|1}
+#     -> a frame cryptor on PC's sender of our track T (send) or receiver
+#        of the peer's track T (recv), keyed by ID in R; enabled 0 passes
+#        frames through. A second one for the same track replaces it
+#     <- {pc PC type frameCryptorState track T participant ID state S}
+#        on each state change, S one of new ok encryptionFailed
+#        decryptionFailed missingKey keyRatcheted internalError
+#
 #   ::tacky::media::host::event EV
 #       one answer from the app, a dict with `pc`, `type` and that type's
 #       keys, delivered to the pc's caller as it stands; no pc or type throws,
@@ -64,6 +101,7 @@ namespace eval ::tacky::media::host {
         dataChannel      {state}
         dataMessage      {b64}
         dataLow          {}
+        frameCryptorState {track participant state}
     }
 
     # Whether the app has data channels: `open
@@ -76,6 +114,12 @@ namespace eval ::tacky::media::host {
     # and setting an offer under new ones of its own (restartIce: the
     # setLocalDescription command carries `iceRestart 1`).
     variable IceRestart 0
+
+    # The frame E2EE modes the app's stack has (since 1.3.0): `open
+    # -frame-e2ee {transform cryptor}` names them; an app that never said has
+    # neither, and an encrypted call cannot run on it.
+    variable FrameE2ee {}
+    variable FRAME_MODES {transform cryptor}
 
     # A candidate with no mid means the audio m-line: the one a caller cannot
     # name for itself, and the only m-line a call is guaranteed to have.
@@ -94,7 +138,9 @@ namespace eval ::tacky::media::host {
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData OpenPreview ClosePreview
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview \
+        SetFrameTransform OpenKeyRing SetFrameKey SetFrameKeyIndex RatchetFrameKey \
+        SetSifTrailer CloseKeyRing SetFrameCryptor
 }
 
 # Lifecycle
@@ -104,6 +150,9 @@ namespace eval ::tacky::media::host {
 proc ::tacky::media::host::Open {args} {
     variable Emit
     variable DataChannel
+    variable IceRestart
+    variable FrameE2ee
+    variable FRAME_MODES
     if {[dict exists $args -emit]} {
         set Emit [dict get $args -emit]
     }
@@ -112,6 +161,15 @@ proc ::tacky::media::host::Open {args} {
     }
     if {[dict exists $args -ice-restart]} {
         set IceRestart [expr {[dict get $args -ice-restart] ? 1 : 0}]
+    }
+    if {[dict exists $args -frame-e2ee]} {
+        set modes [dict get $args -frame-e2ee]
+        foreach mode $modes {
+            if {$mode ni $FRAME_MODES} {
+                error "host media backend: -frame-e2ee takes [join $FRAME_MODES { and }], not $mode"
+            }
+        }
+        set FrameE2ee [lsort -unique $modes]
     }
     return
 }
@@ -133,7 +191,10 @@ proc ::tacky::media::host::Close {} {
 proc ::tacky::media::host::Capabilities {} {
     variable DataChannel
     variable IceRestart
+    variable FrameE2ee
     return [dict create \
+        frameTransform [expr {"transform" in $FrameE2ee}] \
+        frameCryptor [expr {"cryptor" in $FrameE2ee}] \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 1 \
         autoAnswer 0 sdpSanitize 0 trickleIce 1 sharedCapture 1 \
         audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel \
@@ -299,6 +360,65 @@ proc ::tacky::media::host::SetVideoDevice {h args} {
     return
 }
 
+# Frame E2EE (since 1.3.0). tacky::media has checked the arguments.
+
+proc ::tacky::media::host::SetFrameTransform {h args} {
+    Command setFrameTransform -pc $h -fn [dict get $args -fn] -ctx [dict get $args -ctx]
+    return
+}
+
+proc ::tacky::media::host::OpenKeyRing {ring args} {
+    Command openKeyRing -ring $ring -keyDerivation HKDF \
+        -ratchetSalt LKFrameEncryptionKey \
+        -ratchetWindowSize [dict get $args -ratchet-window] \
+        -failureTolerance [dict get $args -failure-tolerance] \
+        -keyRingSize [dict get $args -key-ring-size] -sharedKey 0
+    return
+}
+
+proc ::tacky::media::host::SetFrameKey {ring args} {
+    Command setFrameKey -ring $ring -participant [dict get $args -participant] \
+        -index [dict get $args -index] -key [binary encode base64 [dict get $args -key]]
+    return
+}
+
+proc ::tacky::media::host::SetFrameKeyIndex {ring args} {
+    Command setFrameKeyIndex -ring $ring -participant [dict get $args -participant] \
+        -index [dict get $args -index]
+    return
+}
+
+proc ::tacky::media::host::RatchetFrameKey {ring args} {
+    Command ratchetFrameKey -ring $ring -participant [dict get $args -participant] \
+        -index [dict get $args -index]
+    return
+}
+
+proc ::tacky::media::host::SetSifTrailer {ring args} {
+    Command setSifTrailer -ring $ring -trailer [binary encode base64 [dict get $args -trailer]]
+    return
+}
+
+proc ::tacky::media::host::CloseKeyRing {ring} {
+    Command closeKeyRing -ring $ring
+    return
+}
+
+# The mid, when the caller has none, is the one the app reported with the
+# peer's track, or our own track's handle (which doubles as its mid).
+proc ::tacky::media::host::SetFrameCryptor {h track args} {
+    variable Mid
+    set mid [dict get $args -mid]
+    if {$mid eq ""} {
+        set mid $track
+        if {[dict exists $Mid $h $track]} { set mid [dict get $Mid $h $track] }
+    }
+    Command setFrameCryptor -pc $h -track $track -mid $mid \
+        -direction [dict get $args -direction] -ring [dict get $args -ring] \
+        -participant [dict get $args -participant] -enabled [dict get $args -enabled]
+    return
+}
+
 # Device enumeration
 
 # No device capability is declared, so a caller that gets here has already
@@ -355,6 +475,12 @@ proc ::tacky::media::host::event {ev} {
     }
     if {$type eq "track"} {
         dict set Mid $pc [dict get $args track] [dict get $args mid]
+    }
+    if {$type eq "frameCryptorState"
+            && [dict get $args state] ni $::tacky::media::FRAME_STATES} {
+        Reject $pc "frameCryptorState state [dict get $args state] is not one of\
+            [join $::tacky::media::FRAME_STATES {, }]"
+        return
     }
     if {$type eq "dataMessage"} {
         if {[catch {binary decode base64 -strict [dict get $args b64]} bytes]} {
