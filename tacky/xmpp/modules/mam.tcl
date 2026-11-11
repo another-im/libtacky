@@ -762,9 +762,8 @@ proc ParseTimestamp {stamp} {
     if {$frac ne ""} {
         set fracUs [scan [string range "${frac}000000" 0 5] %d]
     }
-    if {[catch {clock scan $base -format "%Y-%m-%dT%H:%M:%S" -gmt 1} result]} {
-        return ""
-    }
+    set result [CivilSeconds $base]
+    if {$result eq ""} { return "" }
     if {$sign ne ""} {
         scan $oh %d oh
         scan $om %d om
@@ -773,6 +772,33 @@ proc ParseTimestamp {stamp} {
         set result [expr {$result - $offset}]
     }
     return [expr {$result * 1000000 + $fracUs}]
+}
+
+# "CCYY-MM-DDThh:mm:ss" (digits where the letters are, as ParseTimestamp
+# has checked) -> unix seconds, in the proleptic Gregorian calendar that
+# XML Schema's dateTime and so XEP-0082 use, or "" when it names no
+# instant: year 0000 (XML Schema 1.0 has none), a month or day the
+# calendar lacks (02-30, 04-31), an hour past 23, a minute or second past
+# 59. clock scan read a date before 1582 in the Julian calendar (0000-03-01
+# came out two days early) and rolled 02-31 into March; this is the
+# days-from-civil count instead, with nothing to look up.
+proc CivilSeconds {base} {
+    scan $base "%4d-%2d-%2dT%2d:%2d:%2d" y mo d h mi sec
+    if {$y < 1 || $mo < 1 || $mo > 12 || $d < 1 || $h > 23 || $mi > 59 || $sec > 59} {
+        return ""
+    }
+    set leap [expr {$y % 4 == 0 && ($y % 100 != 0 || $y % 400 == 0)}]
+    set dim [lindex {31 28 31 30 31 30 31 31 30 31 30 31} [expr {$mo - 1}]]
+    if {$mo == 2 && $leap} { set dim 29 }
+    if {$d > $dim} { return "" }
+    # Days since 1970-01-01 (H. Hinnant's days_from_civil, years from March).
+    if {$mo <= 2} { incr y -1 }
+    set era [expr {$y / 400}]
+    set yoe [expr {$y - $era * 400}]
+    set doy [expr {(153 * ($mo + ($mo > 2 ? -3 : 9)) + 2) / 5 + $d - 1}]
+    set doe [expr {$yoe * 365 + $yoe / 4 - $yoe / 100 + $doy}]
+    set days [expr {$era * 146097 + $doe - 719468}]
+    return [expr {$days * 86400 + $h * 3600 + $mi * 60 + $sec}]
 }
 
 # Inverse of ParseTimestamp: epoch microseconds → ISO 8601 string

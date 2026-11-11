@@ -3693,7 +3693,9 @@ snit::type tacky_message {
             if {$by eq "" || ![jid valid $by]} continue
             set by [jid norm [jid bare $by]]
             set ts [ParseTimestamp [xsearch $d -get @stamp]]
-            if {$ts eq ""} continue
+            # One before 1970 is none the store can keep (it would file the
+            # row at the epoch), so it is no stamp, as an unreadable one.
+            if {$ts eq "" || $ts < 0} continue
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
                 if {$sessionStart ne "" && $ts < $sessionStart - $skew} continue
