@@ -620,6 +620,25 @@ ejabberd's legacy join (a status to a room we left, groupchat 1.0) is still
 followed by nothing: whether to leave a room that shows us 110 untracked and
 without an id of ours is open.
 
+**Bookmarks against the rooms (2026-11-11, since 1.2.10; muc_fuzz.tcl
+-bookmarks 1, which models the account's PEP bookmarks beside the rooms).**
+A join left before the room answered anything ends at its timer, never asked
+again (a room that never had us does not echo the leave). No bookmarks event
+of a room is acted on while a write of ours of it is on the wire or queued
+(Writing: Busy or Next): the echo of our own earlier publish is older than
+that write, and read as another device's change it joined a room the user
+had just left. Rejoins after a removal are spaced (RejoinSpacingMs, 60 s per
+room; one sooner waits for the spacing, RejoinLater) instead of one per
+stream, which a fresh stream's own rejoin used up. Left alone as not worth
+the code (narrow windows, mild and recoverable effects; the fuzzer reports
+them): a library join (JoinIfExists) left in the one round trip it waits for
+the room's disco#info still sends its presence; autojoin turned on before a
+leave's echo joins nothing; another device's purge drops the row of a room
+our publish is re-creating; an abandoned join's stay the room renames is not
+followed. Open: a fresh session replays the old session's directed presence
+(sm.tcl FreshReplay) -- a room status or nick change -- to rooms it is not
+in, which ejabberd takes for a join (most of the fuzzer's ejabberd ghosts).
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite
