@@ -274,7 +274,8 @@ $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 # ---------------------------------------------------------------------------
 # The xcframework: one slice per SDK plus the header, then a Swift package
 # around it that also names what the archive needs from the system (zlib,
-# CoreFoundation), which a binaryTarget alone cannot say.
+# CoreFoundation, and SystemConfiguration for the resolver configuration of
+# tacky-core's SRV lookup since 1.2.11), which a binaryTarget alone cannot say.
 # XC_DIR: where the package lands (anotherim-swift names its build/backend).
 XC_DIR   ?= $(TACKY_DIR)/dist/ios
 XC_OUT   := $(XC_DIR)/AnotherTacky.xcframework
@@ -300,7 +301,7 @@ $(XC_OUT): $(foreach s,$(IOS_SDKS),$(IOS_LIB_OUT)/libtacky-$(s).a) $(XC_HDRS)/mo
 
 # The package: `CTacky` is the binary target with the C header; `AnotherTacky`
 # wraps it so the linker settings ride along -- a Swift target depending on
-# `AnotherTacky` gets the archive, zlib and CoreFoundation. The one source
+# `AnotherTacky` gets the archive, zlib, CoreFoundation and SystemConfiguration. The one source
 # file exists because SwiftPM wants a target to have one.
 $(XC_PKG): $(lastword $(MAKEFILE_LIST))
 	mkdir -p $(XC_DIR)/Sources/AnotherTacky
@@ -328,6 +329,7 @@ $(XC_PKG): $(lastword $(MAKEFILE_LIST))
 	  '            linkerSettings: [' \
 	  '                .linkedLibrary("z"),' \
 	  '                .linkedFramework("CoreFoundation"),' \
+	  '                .linkedFramework("SystemConfiguration"),' \
 	  '            ]' \
 	  '        ),' \
 	  '    ]' \

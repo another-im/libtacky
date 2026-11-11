@@ -83,12 +83,14 @@ sha2 = { version = "0.10", optional = true }
 # so srv.rs drives it on a current-thread tokio runtime of its own that
 # lives for one domain's two queries (what 0.24's synchronous `Resolver`
 # did inside). No DNS-over-anything: the stub resolver is what the machine
-# already trusts. hickory's `system-config` only where it reads the
-# configuration as libtacky always has (resolv.conf on Linux and the BSDs,
-# the registry on Windows); on Android and Apple it reads it over JNI
-# (ndk-context) and SystemConfiguration, a context and a framework no
-# embedder gives us, so there srv.rs reads /etc/resolv.conf itself with
-# resolv-conf, as hickory 0.24 did (Android asks netd first, see srv.rs).
+# already trusts. hickory's `system-config` everywhere but Android:
+# resolv.conf on Linux and the BSDs, the registry on Windows, and on Apple
+# the SystemConfiguration framework's dynamic store (since 1.2.11, so iOS,
+# which has no /etc/resolv.conf, gets SRV; an Apple host links
+# `-framework SystemConfiguration`). On Android hickory reads it over JNI
+# through ndk-context, a context no embedder sets, so there srv.rs reads
+# /etc/resolv.conf itself with resolv-conf, as hickory 0.24 did, after
+# asking netd (see srv.rs).
 # A Unicode domain's A-label for TLS (src/stream/certtrust.rs): rustls takes
 # ASCII names only. Already in the tree through hickory's own IDN handling.
 idna = { version = "1.1", optional = true }
@@ -109,15 +111,15 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking
 
 # hickory's own reading of the resolver configuration where it is the one
 # libtacky has always used (see hickory-resolver above).
-[target.'cfg(any(windows, all(unix, not(target_os = "android"), not(target_vendor = "apple"))))'.dependencies]
+[target.'cfg(any(windows, all(unix, not(target_os = "android"))))'.dependencies]
 hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio", "system-config"] }
 
-# /etc/resolv.conf read by srv.rs itself on Android and Apple.
-[target.'cfg(any(target_os = "android", target_vendor = "apple"))'.dependencies]
+# /etc/resolv.conf read by srv.rs itself on Android.
+[target.'cfg(target_os = "android")'.dependencies]
 resolv-conf = { version = "0.7", optional = true }
 
 [dev-dependencies]
-# The resolv.conf reader of Android and Apple (src/stream/srv.rs), tested
+# The resolv.conf reader of Android (src/stream/srv.rs), tested
 # on every host.
 resolv-conf = "0.7"
 # Certificates for the TLS tests, generated in the test rather than checked

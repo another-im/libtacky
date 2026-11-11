@@ -396,17 +396,18 @@ mod android {
 type ResolverConf = (hickory_resolver::config::ResolverConfig, hickory_resolver::config::ResolverOpts);
 
 /// The machine's resolver configuration: hickory's own reading of it on
-/// Linux, the BSDs and Windows (resolv.conf, the registry), and
-/// /etc/resolv.conf read here on Android and Apple, where hickory would ask
-/// over JNI and SystemConfiguration (see Cargo.toml). An error is a machine
-/// without a readable configuration, which [`resolve_from`] falls back from.
+/// Linux, the BSDs, Windows and Apple (resolv.conf, the registry, the
+/// SystemConfiguration dynamic store), and /etc/resolv.conf read here on
+/// Android, where hickory would ask over JNI (see Cargo.toml). An error is
+/// a machine without a readable configuration, which [`resolve_from`]
+/// falls back from.
 fn system_conf() -> Result<ResolverConf, String> {
-    #[cfg(any(target_os = "android", target_vendor = "apple"))]
+    #[cfg(target_os = "android")]
     {
         let data = std::fs::read("/etc/resolv.conf").map_err(|e| e.to_string())?;
         resolv_conf(&data)
     }
-    #[cfg(not(any(target_os = "android", target_vendor = "apple")))]
+    #[cfg(not(target_os = "android"))]
     {
         hickory_resolver::system_conf::read_system_conf().map_err(|e| e.to_string())
     }
@@ -417,7 +418,7 @@ fn system_conf() -> Result<ResolverConf, String> {
 /// next server is asked), its domain, its search list (`--` skipped) and
 /// its ndots, timeout, attempts and edns0; a file that does not parse, or
 /// names no server, is an error.
-#[cfg(any(target_os = "android", target_vendor = "apple", test))]
+#[cfg(any(target_os = "android", test))]
 fn resolv_conf(data: &[u8]) -> Result<ResolverConf, String> {
     use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig, ResolverOpts};
     use hickory_resolver::proto::rr::Name;
@@ -822,7 +823,7 @@ mod tests {
         assert!(started.elapsed() < LOOKUP_TIMEOUT, "nothing was asked");
     }
 
-    /// Android's and Apple's resolv.conf, read as hickory 0.24 read it: the
+    /// Android's resolv.conf, read as hickory 0.24 read it: the
     /// servers over UDP and TCP on 53 with a negative answer not trusted,
     /// the domain, the search list without `--`, and the options; one that
     /// names no server, or does not parse, is an error, and so the fallback.

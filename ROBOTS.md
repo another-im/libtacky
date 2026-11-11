@@ -1505,9 +1505,12 @@ them. Line numbers drift.
   dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone. Since 1.2.11
   hickory-resolver is 0.26 (hickory-proto -0119, -0487, -0489, -0490 and
   -0491 gone): its async resolver runs on a current-thread tokio runtime
-  per lookup (src/stream/srv.rs), and hickory's system-config is used on
-  Linux, the BSDs and Windows only; Android and Apple read /etc/resolv.conf
-  in srv.rs as 0.24 did, not over JNI and SystemConfiguration. One
+  per lookup (src/stream/srv.rs), and hickory's system-config is used
+  everywhere but Android: on Apple it reads the SystemConfiguration dynamic
+  store, so iOS (no /etc/resolv.conf) gets SRV, and Apple hosts link
+  `-framework SystemConfiguration` (tcl.mk TCL_SYSLIBS, ios.mk's
+  Package.swift, docs/building.md); Android reads /etc/resolv.conf in
+  srv.rs as 0.24 did after netd, not over JNI (ndk-context). One
   advisory stays allowed in audit.toml because its fix is no mechanical
   lift: crypto-bigint
   -0387 (0.7.10: a new API over rand_core 0.10, with the RustCrypto 0.11
