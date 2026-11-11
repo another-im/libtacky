@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 647 methods, 208 events, 199 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 648 methods, 216 events, 200 types.
 
 ## Contents
 
@@ -102,6 +102,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::media::native (tacky/media)](#tackymedianative-tackymedia)
   - [tacky::media::host (tacky/media)](#tackymediahost-tackymedia)
   - [tacky::media::remote (tacky/media)](#tackymediaremote-tackymedia)
+  - [tacky::media::e2ee (tacky/media)](#tackymediae2ee-tackymedia)
   - [tacky::core::wire (tacky/core)](#tackycorewire-tackycore)
   - [tacky::driver (tests/driver)](#tackydriver-testsdriver)
   - [tacky::core (ext/core)](#tackycore-extcore)
@@ -194,6 +195,21 @@ A method's error reaches `-onerror`, whether the call fails at once or a
 server refuses it later. With a `-command` and no `-onerror` it is an
 `error <MethodError>` naming the module, the method and the account, so a
 caller waiting on `-command` always hears back.
+
+### WebSocket
+
+A Tcl program can open a WebSocket of its own beside the XMPP stream,
+with the same dial, proxy and certificate checks:
+
+    set ws [tacky::core::net::ws::connect wss://example.org/socket \
+                -protocols {chat} -command opened -event heard]
+    $ws send -text hello
+    $ws close
+
+`opened` gets `{ok 1 ...}` or `{ok 0 kind K error E}`; `heard` gets each
+text or binary message, pongs, and last a `close` with its code. Messages
+are limited to 1 MiB. In the browser build the page's own WebSocket is
+used, and extra headers and pings are not available.
 
 ## Storage layout
 
@@ -677,7 +693,7 @@ Events:
 
 ## setting
 
-Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant is no contact whoever the room says is behind the nick, so a room's pictures and stickers, and those of a room's private messages, are not downloaded by themselves (until 1.2.2 an occupant whose real JID the room showed counted as that contact). A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`1` on, unset or anything else off, since 1.2.0): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, read at each connect. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream of the session (no server known to the rigs does yet). `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `matrix_e2e_enabled` (`0` or `1`, since 1.2.0; unset is `0` since 1.2.0: the Matrix gateway ships in 1.3, a host turns it on as an experimental setting): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. An account's own setting (`setting set -acc A`, the account's scope, not the installation's): `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the name, the size and the type in the upload slot request whatever this says. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone, so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.
+Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant is no contact whoever the room says is behind the nick, so a room's pictures and stickers, and those of a room's private messages, are not downloaded by themselves (until 1.2.2 an occupant whose real JID the room showed counted as that contact). A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`1` on, unset or anything else off, since 1.2.0): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, read at each connect. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream of the session (no server known to the rigs does yet). `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `matrix_e2e_enabled` (`0` or `1`, since 1.2.0; unset is `0` since 1.2.0: the Matrix gateway ships in 1.3, a host turns it on as an experimental setting): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `matrix_rtc_private_focus` (`0` or `1`, unset is `0`, since 1.3.0): at `1` a MatrixRTC call's server and its JWT service may be on a private or loopback address and dialled over plain http or ws (a test rig); at `0` they must be https and wss on public addresses. An account's own setting (`setting set -acc A`, the account's scope, not the installation's): `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the name, the size and the type in the upload slot request whatever this says. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone, so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.
 
     setting certificates {}                                     -> [CertificateTrust]
     setting get {key: string, acc?: jid}                        -> string
@@ -2108,6 +2124,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls data_low {acc: jid, sid: string}                      -> string
     calls data_message {acc: jid, b64: base64, sid: string}     -> string
     calls data_state {acc: jid, sid: string, state: string}     -> string
+    calls frame_state {acc: jid, participant: string, sid: string, state: string, track: string} -> string
     calls hangup {acc: jid, sid: string, reason?: string}       -> string
     calls hide {acc: jid, chat: jid, id?: string, timestamp?: timestamp_us} -> string
     calls history {acc: jid, before?: timestamp_us, limit?: int} -> [Message]
@@ -2146,6 +2163,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `data_low`: The page's data channel drained below its low-water mark (the remote media backend).
 - `data_message`: A data channel message the page received, base64.
 - `data_state`: The page's data channel opened, closed or failed.
+- `frame_state`: A frame cryptor's state changed on the page (the remote media backend's frame E2EE): reaches the pc's owner as frameCryptorState. A report for no pc is dropped.
 - `hangup`: End a call, ours or in progress.
 - `hide`: Hide a call row from the chat's history.
 - `history`: The account's logged calls, newest first, as message rows.
@@ -2193,10 +2211,22 @@ Events:
     calls <Failed> {acc: jid, duration_ms?: int, reason?: string, video?: bool}
     calls <Incoming> {acc: jid, from?: jid, sid?: string, video?: bool}
     calls <MediaData> {acc: jid, b64?: string}                  dynamic
+    calls <MediaFrameCryptor> {acc: jid, direction: string, enabled: bool, mid: string,
+                               participant: string, ring: string, sid: string, track: string,
+                               room?: jid}   dynamic
+    calls <MediaFrameKey> {acc: jid, index: int, key: string, participant: string, ring: string} dynamic
+    calls <MediaFrameKeyIndex> {acc: jid, index: int, participant: string, ring: string} dynamic
+    calls <MediaFrameRatchet> {acc: jid, index: int, participant: string, ring: string} dynamic
+    calls <MediaFrameTransform> {acc: jid, ctx: string, fn: string, sid: string} dynamic
+    calls <MediaKeyRingClose> {acc: jid, ring: string}          dynamic
+    calls <MediaKeyRingOpen> {acc: jid, ring: string, failure_tolerance?: int,
+                              key_derivation?: string, key_ring_size?: int, ratchet_salt?: string,
+                              ratchet_window?: int}   dynamic
     calls <MediaOpen> {acc: jid, data?: bool, ice_servers?: [IceServer], participant?: jid,
                        room?: jid, video?: bool}   dynamic
     calls <MediaPreviewClose> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaPreviewOpen> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
+    calls <MediaSifTrailer> {acc: jid, ring: string, trailer: string} dynamic
     calls <Outgoing> {acc: jid, sid?: string, to?: jid, video?: bool}
     calls <PeerState> {acc: jid, audio_muted: bool, held: bool, sid: string, video_muted: bool}
     calls <Renegotiated> {acc: jid, sid: string, video_local: bool, video_remote: bool,
@@ -2218,9 +2248,17 @@ Events:
 - `<Failed>`: A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a \<Warning\> and the call rang on.
 - `<Incoming>`: A call is ringing here. One call at a time: a propose while any call is up (a group call's legs included) never rings; it is rejected with `busy` and reaches the host as `<Ended>` with outcome `missed`.
 - `<MediaData>`: Data channel bytes for the page (the remote media backend).
+- `<MediaFrameCryptor>`: Run a pc's sender (send) or a receiver (recv) through the key ring as a participant's frames, or stop (enabled false: frames pass unchanged). Said of a pc before its \<MediaOpen\> it follows that event. The page reports each state change with frame_state.
+- `<MediaFrameKey>`: Key material for a participant at an index (the remote media backend's frame E2EE): 32 bytes, base64. The current index for that participant does not change (\<MediaFrameKeyIndex\> does).
+- `<MediaFrameKeyIndex>`: The index a participant's frames are encrypted under from now on (ours: what we send with once every peer has the key).
+- `<MediaFrameRatchet>`: Ratchet a participant's key at an index once (HKDF over the material with the same salt).
+- `<MediaFrameTransform>`: Pass every frame of a pc through the library's own frame transform (the remote media backend with -frame-e2ee transform): a function and its context in the library's wasm module, tacky-media's frame transform ABI 1.5; fn 0 takes it off.
+- `<MediaKeyRingClose>`: Forget a key ring's keys; its cryptors stop.
+- `<MediaKeyRingOpen>`: The page should open a key ring for LiveKit's frame E2EE (the remote media backend with -frame-e2ee cryptor): a per-participant key provider, not shared-key, each key imported raw as HKDF material, with these parameters and no magic bytes. Every key and cryptor event names the ring; \<MediaKeyRingClose\> ends it.
 - `<MediaOpen>`: The page should open its peer connection (the remote media backend).
 - `<MediaPreviewClose>`: The page should stop showing the self-view it opened under `preview` and let go of the camera once no preview or call holds it (the remote media backend, tacky::media closePreview). Nothing is answered.
 - `<MediaPreviewOpen>`: The page should show the camera as a self-view under `preview`, with no peer connection (a group call's own tile, which outlives every leg), until \<MediaPreviewClose\> with that name (the remote media backend, tacky::media openPreview). It is the one camera every call's sender also uses (a clone of its track each), so a call ending does not stop it; the page picks the camera. Nothing is answered: the page renders the self-view and shows a camera that will not open itself. An open for a name already open is not sent again.
+- `<MediaSifTrailer>`: The SFU's trailer for frames it injects in the clear: such a frame is passed, never decrypted.
 - `<Outgoing>`: Our call is out.
 - `<PeerState>`: The peer put the call on hold or took it off, or muted or unmuted its audio or video (XEP-0167 session-info; \<active/\> clears all three). Carries the whole state after the change.
 - `<Renegotiated>`: A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Says whether the call now has a video content we send on and one the peer sends on.
@@ -2286,9 +2324,27 @@ gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
 
+### Frame encryption on the app's or the page's WebRTC
+
+Since 1.3.0 a call through an SFU encrypts every media frame with keys
+Tacky manages, in LiveKit's frame format. With the `host` or `remote`
+backend the frames are in the host's own WebRTC, so the host says what it
+can do with `-media-frame-e2ee` when it creates Tacky:
+
+- `cryptor`: its stack has a LiveKit-compatible frame cryptor
+  (LiveKit's `LiveKitWebRTC` on iOS, livekit-client's e2ee worker in a
+  browser). Tacky sends it the keys and tells it which track belongs to
+  whom; the host reports each cryptor's state back.
+- `transform`: its stack hands each encoded frame to a function Tacky
+  gives it, and the keys stay inside Tacky.
+
+A host that names neither cannot join an encrypted SFU call; Tacky warns
+instead of sending clear frames. The verbs and events are in the handbook
+(`media <HostCommand>`, `calls <MediaFrameKey>` and the rest).
+
 ## groupcall
 
-Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's \<invite/\>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a \<Warning\>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read.
+Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's \<invite/\>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a \<Warning\>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries urn:tacky:matrix-rtc:0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.5); without them `start` and `join` refuse.
 
     groupcall decline {acc: jid, chat: jid, id?: string, timestamp?: timestamp_us} -> string
     groupcall get {acc: jid, chat?: jid, jid?: jid}             -> [GroupcallState]
@@ -2306,17 +2362,19 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     GroupcallState = {camera: bool, chat: jid, count: int, hosted: bool, jid: jid,
                       participants: [GroupcallStateParticipant], phase: string,
                       preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
-                      warning: string, ...}
+                      warning: string, focus?: GroupcallFocus, kind?: string, ...}
+    GroupcallFocus = {type: string, url: string, server_name?: string, ...}
     GroupcallStateParticipant = {jid: jid, joined: bool, leg: string, nick: string, reason: string,
                                  stream: string, video: bool, warning: string, device?: int,
-                                 encryption?: string, fingerprint?: string, sas?: [int],
-                                 sas_emoji?: [string], sas_names?: [string], trust?: string, ...}
+                                 encrypted?: bool, encryption?: string, fingerprint?: string,
+                                 sas?: [int], sas_emoji?: [string], sas_names?: [string],
+                                 trust?: string, ...}
     GroupcallPreview = {id?: string, name?: string, ...}
     GroupcallCall = {count: int, hosted: bool, jid: jid, mode: string, video: bool, chat?: jid,
-                     preview?: GroupcallPreview, ...}
+                     focus?: GroupcallFocus, kind?: string, preview?: GroupcallPreview, ...}
     GroupcallParticipant = {audio: bool, nick: string, preparing: bool, state: string, video: bool,
                             jid?: jid, sid?: string, ...}
-    GroupcallStatus = {active: bool, count: int, joined: bool, mode: string, ...}
+    GroupcallStatus = {active: bool, count: int, joined: bool, mode: string, kind?: string, ...}
 
 - `decline`: Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall \<Warning\> saying so.
 - `get`: The \<State\> of every call with something to show, as it stands: what a host re-seeds from after a restart or a reattach. A room with nothing to show (no call, or one we never saw) is left out.
@@ -2332,35 +2390,40 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
 
 Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`.
 
-`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `since`: When we announced ourselves, 0 before. `video`: We joined with video. `warning`: The call's last \<Warning\>, `""` when none.
+`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `since`: When we announced ourselves, 0 before. `video`: We joined with video. `warning`: The call's last \<Warning\>, `""` when none.
 
-`GroupcallStateParticipant`: One occupant in a GroupcallState. `device`: Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls \<Security\> device); null with `none`. `encryption`: Since 1.0.7. The leg's verdict, as its calls \<Encryption\> and \<Security\> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again; since 1.2.0 not for a seal only our own broken OMEMO session could not read, which heals: that leg is dialled again), else `none`. Absent until the leg's \<Security\> (or \<Encryption\>) came, and with no leg. `fingerprint`: Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls \<Security\> fingerprint); `""` with `none`. `jid`: Their real bare JID; `""` in a room that hides it. `joined`: They have announced the call (past \<preparing/\>). `leg`: Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address). `nick`: Their nick in the call's room. `reason`: With `ended` or `failed`, why; `""` otherwise. `sas`: Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls \<Security\> gives them, sealed or not. Absent before. `sas_emoji`: Since 1.0.7. The SAS as emoji (calls \<Security\> sas_emoji). `sas_names`: Since 1.0.7. The SAS emoji's names (calls \<Security\> sas_names). `stream`: Their incoming video: a frame stream's name, or on the host backend the track's id; `""` without. `trust`: Since 1.0.7. With `omemo`, that device's trust (calls \<Security\> trust); `""` with `none`. `video`: They announced a video content. `warning`: The leg's last calls \<Warning\>, cleared when its media comes up again.
+`GroupcallFocus`: Since 1.3.0. The server a MatrixRTC call runs on, as the call's members name it: a LiveKit SFU behind an lk-jwt-service (generation A) or a MatrixRTC transport (generation B). `server_name`: Generation B: the Matrix server that owns the transport. `type`: `livekit` (generation A: `url` the SFU the JWT service named, its own URL before that) or `m.livekit` (generation B). `url`: The SFU's (or the JWT service's) URL.
+
+`GroupcallStateParticipant`: One occupant in a GroupcallState. `device`: Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls \<Security\> device); null with `none`. `encrypted`: Since 1.3.0, a MatrixRTC call's: a frame key of theirs came over Olm, so their media can be decrypted. `encryption`: Since 1.0.7. The leg's verdict, as its calls \<Encryption\> and \<Security\> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again; since 1.2.0 not for a seal only our own broken OMEMO session could not read, which heals: that leg is dialled again), else `none`. Absent until the leg's \<Security\> (or \<Encryption\>) came, and with no leg. `fingerprint`: Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls \<Security\> fingerprint); `""` with `none`. `jid`: Their real bare JID; `""` in a room that hides it. `joined`: They have announced the call (past \<preparing/\>). `leg`: Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address). `nick`: Their nick in the call's room. `reason`: With `ended` or `failed`, why; `""` otherwise. `sas`: Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls \<Security\> gives them, sealed or not. Absent before. `sas_emoji`: Since 1.0.7. The SAS as emoji (calls \<Security\> sas_emoji). `sas_names`: Since 1.0.7. The SAS emoji's names (calls \<Security\> sas_names). `stream`: Their incoming video: a frame stream's name, or on the host backend the track's id; `""` without. `trust`: Since 1.0.7. With `omemo`, that device's trust (calls \<Security\> trust); `""` with `none`. `video`: They announced a video content. `warning`: The leg's last calls \<Warning\>, cleared when its media comes up again.
 
 `GroupcallPreview`: The whole call's self-view: a video channel, as `calls <VideoPreview>` names one; empty when there is none. `id`: A host-rendered channel's id (the host backend: the preview's name, as `media <HostCommand> openPreview` gave it). `name`: A frame stream's name (a backend writing rtc-mv streams).
 
-`GroupcallCall`: A group call we are in. `chat`: The chat the call belongs to: the chat a hosted call was started from or invited in (bare, no `?join`), or the room itself for a call held in a group chat; `""` when unknown. `count`: Participants announcing the call, us included. `hosted`: The call has a room of its own (made for it, hidden from the chat list), rather than being held in a group chat. `jid`: The call's room: the id every groupcall method and event uses. `mode`: `mesh`. `preview`: Our self-view for the whole call, empty until it is up or without the backend's `preview` capability (then each leg's `calls <VideoPreview>` is the self-view). `video`: We joined with video.
+`GroupcallCall`: A group call we are in. `chat`: The chat the call belongs to: the chat a hosted call was started from or invited in (bare, no `?join`), or the room itself for a call held in a group chat; `""` when unknown. `count`: Participants announcing the call, us included. `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (made for it, hidden from the chat list), rather than being held in a group chat. `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `mode`: `mesh`. Since 1.3.0 `sfu` for a MatrixRTC call. `preview`: Our self-view for the whole call, empty until it is up or without the backend's `preview` capability (then each leg's `calls <VideoPreview>` is the self-view). `video`: We joined with video.
 
 `GroupcallParticipant`: One occupant announcing the call in its room presence (XEP-0272 \<muji/\>). `audio`: They announced an audio content. `jid`: Their real full JID as the room shows it; `""` in a room that hides it, and then no session can be made with them. `nick`: Their nick in the call's room. `preparing`: They are still preparing (\<preparing/\>), not yet announced. `sid`: The calls sid of our leg with them; `""` when there is none (yet). `state`: `none` (we are not in the call), `expected` (no leg yet, or it ended), the leg's `calls` state (`proceeded`, `new`, `connecting`, `active`), or `ended`. `video`: They announced a video content.
 
-`GroupcallStatus`: A room's group call as we see it, in it or not. `active`: Someone is in the call (count \> 0). `count`: Occupants announcing the call (not merely preparing), us included. `joined`: We are in it and have announced ourselves (past preparing). `mode`: How the media flows: `mesh` (one session per pair of participants), the only mode.
+`GroupcallStatus`: A room's group call as we see it, in it or not. `active`: Someone is in the call (count \> 0). `count`: Occupants announcing the call (not merely preparing), us included. `joined`: We are in it and have announced ourselves (past preparing). `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `mode`: How the media flows: `mesh` (one session per pair of participants) for a Muji call; since 1.3.0 `sfu` (every participant to the call's server) for a MatrixRTC call.
 
 Events:
 
-    groupcall <Changed> {acc: jid, active: bool, count: int, jid: jid, joined: bool, chat?: jid}
+    groupcall <Changed> {acc: jid, active: bool, count: int, jid: jid, joined: bool, chat?: jid,
+                         kind?: string}
     groupcall <Invited> {acc: jid, chat: jid, from: jid, jid: jid, timestamp: timestamp_us,
-                         video: bool, id?: string}
-    groupcall <Joined> {acc: jid, jid: jid, chat?: jid}
-    groupcall <Left> {acc: jid, jid: jid, reason: string, chat?: jid}
-    groupcall <PeerJoined> {acc: jid, jid: jid, nick: string, peer: jid, sid: string, video: bool}
-    groupcall <PeerLeft> {acc: jid, jid: jid, nick: string, peer: jid, reason: string, sid: string}
-    groupcall <StartFailed> {acc: jid, chat: jid, reason: string}
-    groupcall <Started> {acc: jid, chat: jid, jid: jid}
+                         video: bool, id?: string, kind?: string}
+    groupcall <Joined> {acc: jid, jid: jid, chat?: jid, focus?: GroupcallFocus, kind?: string}
+    groupcall <Left> {acc: jid, jid: jid, reason: string, chat?: jid, kind?: string}
+    groupcall <PeerJoined> {acc: jid, jid: jid, nick: string, peer: jid, sid: string, video: bool,
+                            kind?: string}
+    groupcall <PeerLeft> {acc: jid, jid: jid, nick: string, peer: jid, reason: string, sid: string,
+                          kind?: string}
+    groupcall <StartFailed> {acc: jid, chat: jid, reason: string, kind?: string}
+    groupcall <Started> {acc: jid, chat: jid, jid: jid, focus?: GroupcallFocus, kind?: string}
     groupcall <State> {acc: jid, camera: bool, chat: jid, count: int, hosted: bool, jid: jid,
                        participants: [GroupcallStateParticipant], phase: string,
                        preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
-                       warning: string}
+                       warning: string, focus?: GroupcallFocus, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
-    groupcall <Warning> {acc: jid, jid: jid, reason: string}
+    groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string}
 
 - `<Changed>`: A room's call changed: someone came, went or finished preparing. Room-level, for every room we are in, in the call or not: what a "call in progress, join" banner watches.
 - `<Invited>`: Someone else's call invite just arrived, live (never for our own, for room history or for the archive): the moment to ring. The `call_invite` message stored at `chat`/`timestamp` is the lasting record; answer it with `join` or `decline`.
@@ -2388,16 +2451,17 @@ The media backend calls run on (webrtc, datachannel, host or remote, one per pro
 - `backend`: The media backend's name.
 - `backends`: Every media backend compiled into this build and how far along it is: open, available (registered) or loadable (in the build, registered once its library is loaded).
 - `capabilities`: What the media backend can do, flag to bool.
-- `host_event`: An event from the host's own media stack (the host backend).
+- `host_event`: An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor.
 - `list`: The media backends this build offers.
 - `status`: The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0. A backend that would not open at startup does not stop the client: backend is "", reason says why, and calls are unavailable.
 
 Events:
 
-    media <HostCommand> {iceServers?: [string], inputVolume?: double, on?: bool,
-                         outputVolume?: double, volume?: double}
+    media <HostCommand> {enabled?: bool, failureTolerance?: int, iceServers?: [string], index?: int,
+                         inputVolume?: double, keyRingSize?: int, on?: bool, outputVolume?: double,
+                         ratchetWindowSize?: int, sharedKey?: bool, volume?: double}
 
-- `<HostCommand>`: A command for the host's media stack (the host backend).
+- `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.
 
 ## audio
 
@@ -5246,8 +5310,20 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 track of ours and is answered recvonly, without an error;
                 audio lines renegotiate as video ones do (webrtc)
   sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
-  frameTransform setFrameTransform works: every encoded frame of a pc
-                through a native function, both ways (webrtc)
+  frameTransform  every encoded frame of a pc passes through a transform
+                the caller sets (setFrameTransform, since 1.3.0): a C
+                function and its context, tacky-media's frame transform
+                ABI 1.5, called before packetisation and after reassembly.
+                The host app and the page declare it when their stack
+                lets them call it per frame (opened with -frame-e2ee
+                naming transform)
+  frameCryptor  the backend's own stack encrypts and decrypts frames in
+                LiveKit's frame E2EE format (since 1.3.0: the host app's
+                RTCFrameCryptor, the page's e2ee worker), keyed by the
+                caller: openKeyRing, setFrameKey, setFrameCryptor below.
+                Host and page only (-frame-e2ee naming cryptor). A caller
+                with both uses frameTransform, which keeps the keys in
+                the library
 ```
 
 Commands:
@@ -5305,11 +5381,6 @@ Commands:
   tacky::media setVideoEnabled <pc> -on 0|1
   tacky::media setVideoDevice  <pc> -id <id>
 
-  tacky::media setFrameTransform  <pc> -fn <F> -ctx <C>
-    ;# every encoded frame of the pc through the native function F (an
-    ;# address, as the native library that owns it hands it to Tcl) with
-    ;# its context C; -fn 0 clears it, and once that returns F is not
-    ;# called again. Only a backend declaring frameTransform takes it.
   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
     ;# those codecs first in the pc's next offer or answer; an empty list
     ;# is the backend's order again. A backend that cannot choose
@@ -5362,9 +5433,51 @@ events:
 
 Pacing is the caller's: at most DATA_WINDOW bytes handed to sendData and not yet followed by a dataLow; the chunk is DATA_CHUNK.
 
+Frame E2EE (since 1.3.0). Only a backend declaring the capability takes these; the others throw. With frameTransform:
+
+```
+  tacky::media setFrameTransform <pc> -fn <addr> -ctx <addr>
+    ;# every frame of the pc through fn(ctx, ...), as decimal addresses
+    ;# in this process (as the native library that owns it hands them to
+    ;# Tcl); -fn 0 takes it off, and once that returns fn is not called
+    ;# again
+```
+
+With frameCryptor, a key ring (one per call; \<ring\> shares no namespace with pcs) holds each participant's keys, and each track's cryptor names its ring and participant:
+
+```
+  tacky::media openKeyRing <ring> ?-ratchet-window 8? ?-failure-tolerance 10?
+                                  ?-key-ring-size 256? ?-opt v ...?
+    ;# LiveKit's KeyProvider, salt "LKFrameEncryptionKey", per-participant
+    ;# keys; further options reach the backend (the page's needs -emit)
+  tacky::media setFrameKey      <ring> -participant <id> -index <n> -key <bytes>
+    ;# the 32 bytes of key material for that index (HKDF input)
+  tacky::media setFrameKeyIndex <ring> -participant <id> -index <n>
+    ;# the index that participant's frames are encrypted with: ours once
+    ;# every peer has the key, a peer's as its key arrives
+  tacky::media ratchetFrameKey  <ring> -participant <id> -index <n>
+  tacky::media setSifTrailer    <ring> -trailer <bytes>
+    ;# the SFU's marker for frames it injects in the clear (passed, never
+    ;# decrypted)
+  tacky::media closeKeyRing     <ring>   ;# the keys go; twice is harmless
+  tacky::media setFrameCryptor  <pc> <track> -ring <ring> -participant <id>
+                                -direction send|recv ?-mid <m>? ?-enabled 0|1?
+    ;# our track's sender (send) or the peer's track's receiver (recv)
+    ;# encrypts or decrypts with that participant's keys; -enabled 0
+    ;# passes its frames unchanged
+```
+
+event, to the pc's -command:
+
+```
+  frameCryptorState track <t> participant <id> state <s>
+    ;# s: new ok encryptionFailed decryptionFailed missingKey keyRatcheted
+    ;# internalError (LiveKit's FrameCryptionState), on each change
+```
+
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -5427,7 +5540,42 @@ The self-view with no pc (tacky::media openPreview / closePreview, the `preview`
 
 `close` ends every preview along with every pc.
 
+Frame E2EE (since 1.3.0), for an app opened with -frame-e2ee naming the modes its stack has, `transform`, `cryptor` or both (tacky::media's frameTransform and frameCryptor):
+
 ```
+  {op setFrameTransform pc PC fn ADDR ctx ADDR}
+    -> pass every encoded frame of PC's senders (before packetisation)
+       and receivers (after reassembly, before the decoder) through the C
+       function at fn, tacky-media's frame transform ABI 1.5
+       (tacky_media.h: int fn(void *ctx, int direction, const char
+       *track, tacky_media_frame *f)), on the media thread. ADDR is a
+       decimal string; fn "0" takes it off. The function returns 0 (use
+       out), 1 (pass in unchanged) or <0 (drop the frame)
+  {op openKeyRing ring R keyDerivation HKDF ratchetSalt LKFrameEncryptionKey
+       ratchetWindowSize N failureTolerance N keyRingSize N sharedKey 0}
+    -> a LiveKit key provider under R with those parameters (the salt as
+       UTF-8 bytes, 128-bit AES keys, no magic bytes); R is a call's, not
+       a pc's. HKDF and keyRingSize matter: LiveKit's native defaults
+       (PBKDF2, 16) do not decrypt a peer's frames
+  {op setFrameKey ring R participant ID index N key B64}
+    -> the 32 bytes of key material for ID at N (setKey:withIndex:
+       forParticipant:)
+  {op setFrameKeyIndex ring R participant ID index N}
+    -> ID's frames are encrypted under N: every sender cryptor of ID
+       takes N as its keyIndex
+  {op ratchetFrameKey ring R participant ID index N}
+  {op setSifTrailer ring R trailer B64}
+  {op closeKeyRing ring R}
+    -> forget R's keys; its cryptors stop
+  {op setFrameCryptor pc PC track T mid M direction send|recv ring R
+       participant ID enabled 0|1}
+    -> a frame cryptor on PC's sender of our track T (send) or receiver
+       of the peer's track T (recv), keyed by ID in R; enabled 0 passes
+       frames through. A second one for the same track replaces it
+    <- {pc PC type frameCryptorState track T participant ID state S}
+       on each state change, S one of new ok encryptionFailed
+       decryptionFailed missingKey keyRatcheted internalError
+
   ::tacky::media::host::event EV
       one answer from the app, a dict with `pc`, `type` and that type's
       keys, delivered to the pc's caller as it stands; no pc or type throws,
@@ -5485,6 +5633,35 @@ The self-view with no pc (tacky::media openPreview / closePreview, the `preview`
 
 Nothing comes back: the page renders the self-view itself (videoChannel 0, so tacky gets no videoChannel for it) and shows a camera that will not open itself, as it does for a call's. `close` closes every preview.
 
+Frame E2EE (since 1.3.0), for a page opened with -frame-e2ee naming what it has: `cryptor` (LiveKit's frame E2EE in its own worker, livekit-client's e2ee worker or another in that format) and, once the library's wasm build carries the frame cryptor, `transform`. A key ring is a call's; it is opened with `-emit` (as a preview is) and every event about it carries `-ring`:
+
+```
+  calls <MediaKeyRingOpen>  -ring R -key_derivation HKDF
+                            -ratchet_salt LKFrameEncryptionKey
+                            -ratchet_window N -failure_tolerance N -key_ring_size N
+    -> a per-participant key provider (not shared-key) with those
+       parameters, each key imported raw as HKDF material
+  calls <MediaFrameKey>      -ring R -participant ID -index N -key B64
+  calls <MediaFrameKeyIndex> -ring R -participant ID -index N
+    -> ID's frames are encrypted under N (the worker's setKey with that
+       index for ID: the current index follows)
+  calls <MediaFrameRatchet>  -ring R -participant ID -index N
+  calls <MediaSifTrailer>    -ring R -trailer B64
+  calls <MediaKeyRingClose>  -ring R
+  calls <MediaFrameCryptor>  -sid S -track T -mid M -direction send|recv
+                             -ring R -participant ID -enabled 0|1
+    -> the pc's sender (send: our audio or video, T our track) or the
+       receiver of the m-line M (recv) runs through the worker as ID's
+  calls <MediaFrameTransform> -sid S -fn ADDR -ctx ADDR
+    -> (transform) every frame of the pc through the library's own
+       frame transform, fn and ctx addresses in its wasm module
+
+  calls frame_state -sid S -track T -participant ID -state STATE
+    <- a cryptor's state changed (LiveKit's FrameCryptionState, camelCase:
+       new ok encryptionFailed decryptionFailed missingKey keyRatcheted
+       internalError); the pc is found by its sid here (frame_report)
+```
+
 The `host` backend (media_host.tcl) is the general form of the same idea, with a richer verb set; this one exists because the browser client already works on these eight messages. The difference in shape is that a page answers an offer by itself -- `autoAnswer` -- and owns its devices, mute and camera outright, so this backend declares none of that and never asks.
 
 A pc here is one call. createPeer carries, beyond the ICE servers, what these events need and the API does not: `-sid` (the call the page knows the pc by), `-emit` (the client's `emit calls`, so the event carries the account) and `-video` (whether local video was asked for; a track added with -kind video says the same). For a pc created with `-room` and `-participant`, every one of the four events for that pc then carries `-room ROOM -participant FULLJID` after the `-sid`, so the page files the pc under the room's call view and knows whose tile it is; a 1:1 call's events carry neither. The reports come back by sid alone, which is unique across calls and pairs.
@@ -5495,13 +5672,70 @@ A pc here is one call. createPeer carries, beyond the ICE servers, what these ev
       T, iceCandidate candidate C mid M, connectionState state S, track
       track T kind K mid M, or error reason R (fatal); a pc not held is
       dropped
+  ::tacky::media::remote::frame_report SID TRACK PARTICIPANT STATE
+      a cryptor's state from the page, for the pc created with -sid SID;
+      one for no such pc is dropped, an unknown state throws
   ::tacky::media::remote::ice_server_dict URL
       -> {urls URL username U credential C}, an RTCIceServer from a
          stun:/turn: URL with its userinfo moved out; {} for another scheme
   ::tacky::media::remote::url_decode TEXT   -> TEXT with each %XX as a UTF-8 byte
 ```
 
-Commands: `tacky::media::remote::event`, `tacky::media::remote::ice_server_dict`, `tacky::media::remote::url_decode`
+Commands: `tacky::media::remote::event`, `tacky::media::remote::frame_report`, `tacky::media::remote::ice_server_dict`, `tacky::media::remote::url_decode`
+
+## tacky::media::e2ee (tacky/media)
+
+Frame E2EE for one call over whatever the media backend offers, in LiveKit's frame format (HKDF salt "LKFrameEncryptionKey", per-participant key rings, the IV and key-index trailer), since 1.3.0. The caller owns the key policy -- which key, when, to whom -- and tells this layer what it decided; this layer puts the keys where the frames are:
+
+```
+  transform  the backend passes every frame through a C function
+             (tacky::media's frameTransform: the native backends, a host
+             app or page that can call it). The library's own cryptor
+             does the work, keys never leave the process. The caller
+             hands that cryptor in as -cryptor, a command prefix taking
+               set_key P I KEY | use_key P I | ratchet P I | sif TRAILER |
+               bind PC TRACK P send|recv | unbind PC TRACK | transform
+               (-> {fn ctx}, decimal addresses) | close
+  cryptor    the backend's own stack has a cryptor in that format
+             (tacky::media's frameCryptor: a host app's RTCFrameCryptor,
+             the page's e2ee worker) and takes the keys over the media
+             API's key ring verbs
+```
+
+A backend with both runs transform (when a -cryptor was given); one with neither cannot carry an encrypted call: open answers "" and opens nothing, and the caller warns and refuses (or runs the call in the clear where its protocol allows).
+
+```
+  ::tacky::media::e2ee::mode ?-cryptor PREFIX?
+      -> transform, cryptor or "": what open would run on the open backend
+  ::tacky::media::e2ee::open S -self ID ?-cryptor PREFIX? ?-on-state CMD?
+                              ?-ratchet-window N? ?-failure-tolerance N?
+                              ?-key-ring-size N? ?-opt v ...?
+      -> the mode, "" for none. S names the call. -self is our own
+         participant id (our senders' frames are keyed under it).
+         -on-state is called as CMD S PARTICIPANT STATE when a
+         participant's frames go bad (decryptionFailed, missingKey) or
+         come back (ok): the caller's policy asks for the key again. The
+         other options reach openKeyRing (the page's needs -emit)
+  ::tacky::media::e2ee::bind S PC TRACK -direction send|recv ?-participant ID? ?-mid M?
+      -> PC's sender of our TRACK (send, ID ours: -self by default) or the receiver of
+         the peer's TRACK (recv) runs through S's keys as ID's frames
+  ::tacky::media::e2ee::unbind S PC TRACK
+      -> that track's frames pass unchanged (a track going away)
+  ::tacky::media::e2ee::set_key S PARTICIPANT INDEX KEY   ;# 32 bytes
+  ::tacky::media::e2ee::use_key S PARTICIPANT INDEX
+      -> PARTICIPANT's frames are encrypted under INDEX from now on
+  ::tacky::media::e2ee::ratchet S PARTICIPANT INDEX
+  ::tacky::media::e2ee::sif S TRAILER
+  ::tacky::media::e2ee::frame_state S EV
+      -> a pc event the caller got (type frameCryptorState); filed per
+         participant, and -on-state told of a change for the worse or back
+  ::tacky::media::e2ee::status S
+      -> participant -> its last state (ok once a frame decrypted)
+  ::tacky::media::e2ee::close S        ;# keys gone, cryptors off; twice is harmless
+  ::tacky::media::e2ee::sessions       -> the calls open
+```
+
+Commands: `tacky::media::e2ee::bind`, `tacky::media::e2ee::close`, `tacky::media::e2ee::frame_state`, `tacky::media::e2ee::mode`, `tacky::media::e2ee::open`, `tacky::media::e2ee::ratchet`, `tacky::media::e2ee::sessions`, `tacky::media::e2ee::set_key`, `tacky::media::e2ee::sif`, `tacky::media::e2ee::status`, `tacky::media::e2ee::unbind`, `tacky::media::e2ee::use_key`
 
 ## tacky::core::wire (tacky/core)
 
@@ -5606,7 +5840,7 @@ Commands: `tacky_init`
 
 ### core.c
 
-core.c - the `tackycore` Tcl 9 extension, the binding of tacky-core, which provides the one package `tacky::core`: the stream core through the commands here (::tacky::core::stream), and more of the crate's C ABIs from the same Init -- ::tacky::core::xml (xml.c, the XML fragments), ::tacky::core::json (json.c, JSON read through the crate's parser and written by quoting), ::tacky::core::keyring::native (keyring.c, the keyring's one call and the profile lock), ::tacky::core::net::socket (net.c, a TCP connect handed over as a Tcl socket; not in the browser build) and ::tacky::core::net::tls (tls.c, the TLS channel; ::tacky::core::tls until 2026-10-07). view.c converts the element view and the reports for all of them. Until 2026-10-07 these were the packages `tackycore`, `tackyxml` and `tackytls`, with the commands ::tacky::stream, ::tacky::xml and ::tacky::tls and the errorcode word ATCL; the keyring was the extension `tacky::keyring::native` (tackykeyring.so) until the core/net regrouping that day.
+core.c - the `tackycore` Tcl 9 extension, the binding of tacky-core, which provides the one package `tacky::core`: the stream core through the commands here (::tacky::core::stream), and more of the crate's C ABIs from the same Init -- ::tacky::core::xml (xml.c, the XML fragments), ::tacky::core::json (json.c, JSON read through the crate's parser and written by quoting), ::tacky::core::keyring::native (keyring.c, the keyring's one call and the profile lock), ::tacky::core::net::socket (net.c, a TCP connect handed over as a Tcl socket; not in the browser build), ::tacky::core::net::ws (ws.c, a WebSocket client; in the browser build the page's) and ::tacky::core::net::tls (tls.c, the TLS channel; ::tacky::core::tls until 2026-10-07). view.c converts the element view and the reports for all of them. Until 2026-10-07 these were the packages `tackycore`, `tackyxml` and `tackytls`, with the commands ::tacky::stream, ::tacky::xml and ::tacky::tls and the errorcode word ATCL; the keyring was the extension `tacky::keyring::native` (tackykeyring.so) until the core/net regrouping that day.
 
 ```
   tacky::core::stream new -command PREFIX                 -> handle
@@ -5716,6 +5950,45 @@ Close. A full close queues close_notify and writes it below behind any ciphertex
 
 Its own extension until 2026-10-07, then the package `tackytls` beside `tackycore` from the same Init, with the commands ::tacky::tls::\* and the errorcode {ATCL tackytls ...}, until the rename later that day; now part of the one package `tacky::core` Tackycore_Init provides (core.c). The commands were `tacky::core::tls::*`, with the errorcode {TACKY tacky::core ...}, until 2026-10-07, when TLS moved under net.
 
+### ws.c
+
+ws.c - the WebSocket commands of the `tacky::core` package (the tackycore extension), over tacky-core's client (tacky_net_ws\_\*, src/ffi/net/ws.rs): a generic RFC 6455 client for a host's own protocol, event-driven like net::socket. ::tacky::core::net's third child, beside socket (net.c) and tls (tls.c).
+
+```
+  tacky::core::net::ws::connect URL ?-headers DICT? ?-protocols LIST?
+       ?-timeout MS? ?-proxy P? ?-cafile PATH? ?-overrides LIST?
+       -command CB ?-event CB?                                   -> H
+  $H send -text STRING | -binary BYTES
+  $H ping ?BYTES?
+  $H close ?CODE? ?REASON?
+  $H destroy
+```
+
+`connect` answers at once with H, a command in ::tacky::core::net::ws, and dials URL (ws:// or wss://, no user or password in it) in the background: natively by the stream core's resolve and dial (through the SOCKS5 proxy P, the -proxy dict of net::socket::connect, when one is named: it is asked for the URL's host and resolves it), TLS by the stream core's rustls and trust -- the platform's roots, -cafile's PEM anchors beside them, and -overrides, the user's pins and exceptions as the stream's config takes them (a list of {host H ?sha256 HEX? ?ignore_until SECONDS? ?ignore_sha256 HEX?}) -- then the HTTP Upgrade with -headers (a dict of extra request headers; not the ones the client writes itself) and -protocols (the subprotocols offered, in order). -timeout bounds all of it, in milliseconds (30000 when not given; 0 is the same). No compression is offered. In the browser build the page's own WebSocket does it, and -headers, -proxy, -cafile, -overrides and `ping` are refused (UNAVAILABLE): a page sets no header and sends no ping, and the browser proxies and checks certificates itself.
+
+CB is called once, from the event loop and never inside `connect`:
+
+```
+  {*}CB H {ok 1 protocol P peer IP port N tls 0|1 exception 0|1 pinned 0|1}
+  {*}CB H {ok 0 kind resolve|refused|timeout|tls|handshake|io|cancelled error TEXT}
+```
+
+P is the subprotocol the server chose ("" none); IP and N the address reached (the proxy's through one; "" in the browser); `exception` and `pinned` say the certificate passed only by the user's exception (so possibly anyone's) or by a pin, as the stream's link does. After ok 0, H is gone. After ok 1 the connection's events go to the -event prefix (CB when there is none):
+
+```
+  {*}EV H {type text data STRING}
+  {*}EV H {type binary data BYTES}
+  {*}EV H {type pong data BYTES}
+  {*}EV H {type error error TEXT}            what ended it, when a failure
+  {*}EV H {type close code C reason R clean 0|1}
+```
+
+`close` is always the last, and H is gone once it is delivered: the server's code and reason, 1005 for a close frame without a code, 1006 for a connection that ended without one (the server dropped it, the socket failed), 1009 for a message past 1 MiB, 1002 for a server that broke the protocol; `clean` 1 when both close frames were exchanged. `send` takes a message of at most 1 MiB once ok 1 came (STATE before, and after a close or the end; FULL while 8 MiB wait to be written); `ping` a payload of at most 125 bytes, its pong an event; `close` starts the close handshake with CODE (1000 when not given; 1000 or 3000 to 4999) and REASON (at most 123 bytes), its `close` event within 5 s. `destroy` (or `rename H {}`) ends the connection at once, with no close frame and no further callback. Deleting the interpreter destroys every connection it made. An error in a callback is a background error.
+
+Errors raise {TACKY tacky::core::net::ws \<code\> \<NAME\>} with the codes of tacky_ffi.h: ARG, STATE, IO, PANIC, UNAVAILABLE, FULL, OTHER.
+
+Delivery is net.c's and the stream's: the library's wake (on the connection's thread, or the page's callback) marks the connection and alerts the interpreter's thread through a mutex-guarded id table; each connection is an event source whose check proc queues one Tcl_Event, which delivers at most 16 events and leaves the rest to the next check, so timers and file events are served between batches. A callback that destroys H ends the batch.
+
 ### xml.c
 
 xml.c - the XML commands of the `tacky::core` package (the tackycore extension): the fragments of tacky-core (tacky_xml\_\*, tacky_core.h).
@@ -5776,7 +6049,7 @@ The other two are not over the FFI at all: they are the profile lock ext/tackyst
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
 
-Commands: `tacky::core::json::array`, `tacky::core::json::object`, `tacky::core::json::parse`, `tacky::core::json::string`, `tacky::core::net::socket::cancel`, `tacky::core::net::socket::connect`, `tacky::core::net::tls::handshake`, `tacky::core::net::tls::import`, `tacky::core::net::tls::socket`, `tacky::core::net::tls::status`, `tacky::core::stream::binding`, `tacky::core::stream::close`, `tacky::core::stream::connect`, `tacky::core::stream::destroy`, `tacky::core::stream::finish`, `tacky::core::stream::info`, `tacky::core::stream::limit`, `tacky::core::stream::new`, `tacky::core::stream::now`, `tacky::core::stream::open`, `tacky::core::stream::send`, `tacky::core::stream::stats`, `tacky::core::xml::parse`, `tacky::core::xml::write`
+Commands: `tacky::core::json::array`, `tacky::core::json::object`, `tacky::core::json::parse`, `tacky::core::json::string`, `tacky::core::net::socket::cancel`, `tacky::core::net::socket::connect`, `tacky::core::net::tls::handshake`, `tacky::core::net::tls::import`, `tacky::core::net::tls::socket`, `tacky::core::net::tls::status`, `tacky::core::net::ws::connect`, `tacky::core::stream::binding`, `tacky::core::stream::close`, `tacky::core::stream::connect`, `tacky::core::stream::destroy`, `tacky::core::stream::finish`, `tacky::core::stream::info`, `tacky::core::stream::limit`, `tacky::core::stream::new`, `tacky::core::stream::now`, `tacky::core::stream::open`, `tacky::core::stream::send`, `tacky::core::stream::stats`, `tacky::core::xml::parse`, `tacky::core::xml::write`
 
 ## tacky::crypto (ext/crypto)
 
@@ -6309,6 +6582,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | urn:tacky:animation:0 | **Animations, no XEP.** `<animation xmlns='urn:tacky:animation:0'/>` in a share's XEP-0446 `<file/>` (since 1.1.15, docs/protocol/animation-0.md): a video or GIF share carrying it is read as an attachment of kind `animation` (as a Telegram secret chat's GIF since 1.1.3), which the hosts draw playing, muted and looping; it wins over an `inline` disposition, and on any other media type it is ignored. Written by tackygram for Telegram's GIFs (silent MP4s); libtacky writes none. | 🔵 MOSTLY |
 | urn:tacky:schedule:0 | **Scheduled messages, no XEP.** A message sent later by a scheduler (since 1.1.4, docs/protocol/schedule-0.md): the chat's domain when it is a gateway the account is registered with (roster to/both, disco identity gateway) that advertises the feature, else the account's server; no other domain is ever asked, and a listed OMEMO payload is read with no side effect. `message send`, `send_file`, `send_album` and `stickers send` take `-at`: built and encrypted as a send, files uploaded first, then submitted instead of written; `schedule supported`, `list`, `edit`, `cancel`, `send_now`, `<Changed>`. Every device lists on `<Ready>` and on the scheduler's `<changed/>` headlines; the released copy (a carbon, the archive) is matched by origin-id before decryption and the held row, plaintext and all, moves into the history. Rooms only while MUC/Sub subscribed. | 🔵 MOSTLY |
 | urn:tacky:matrix-e2e:0 | **Matrix end-to-end encryption through a gateway, no XEP.** Olm and Megolm for chats with Matrix users and rooms through a gateway that speaks it (since 1.2.0, `urn:tacky:matrix-e2e:0`, docs/protocol/matrix-e2e-0.md), behind the installation setting `matrix_e2e_enabled` "1" (off by default, an experimental setting until the Matrix gateway ships in 1.3): one Matrix device per installation registered with the gateway at the first connect (device keys, one-time keys topped up to 50 and a fallback key), every private key on the device, the gateway storing public keys and relaying ciphertext and to-device envelopes. The protocol in Tcl (`tacky::xmpp::matrix`: typed JSON and canonical JSON, signing, the Olm and Megolm payload checks), the crypto in tacky-olm (`tacky::olm`, vodozemac 0.11). A Matrix chat is an ordinary chat (archived, carbon-copied, synced, searched): `message send`, `edit` and `retract` go through Megolm in an encrypted room (a new DM is created encrypted, `matrix_encrypt_dms`), replies by `m.in_reply_to`, edits as `m.replace`, a redaction retracts with the history kept, sessions rotated by the room's period and on a member leaving, keys shared with every device of the room's members (unverified ones too, as Element does), a message whose key has not come is a placeholder (`unreadable` `matrix_key`) decrypted in place when it comes, keys asked of our own verified devices (`request_keys`) and answered for them. `matrix state`, `set_encrypted`, `members`, `devices`, `trust`, `pull`; events `<State>`, `<Members>`, `<KeyChanged>`, `<DecryptFailed>`, `<NewDevice>`; `ChatEntry.matrix`; settings `matrix_e2e_enabled`, `matrix_encrypt_dms`. Inert without `tacky::olm` (the browser build). Reactions (since 1.2.0) are one `m.reaction` (`m.annotation`) per emoji inside Megolm both ways, taken back by redacting that event, and stored as XEP-0444 sets. Missing: forwards, locations and stickers in an encrypted room (refused `{MATRIX REFUSED ...}`); a reaction taken back on one of our devices stays on the others (they never learn the reaction's event id), and one to our own message is not matched on a device that only saw the carbon; key backup (below). Tried against a fake gateway only (unit suites and test_matrix_gateway.tcl on ejabberd 26.09 and Prosody 13), never against anotherim-server's mod_matrix_gw fork with a real homeserver or Element. | 🔵 MOSTLY |
+| urn:tacky:matrix-rtc:0 | **MatrixRTC calls through a gateway, no XEP.** Since 1.3.0 (work in progress), `urn:tacky:matrix-rtc:0` (docs/protocol/matrix-rtc-0.md): a call in a Matrix chat (a DM or a room) is Element Call's and Element X's MatrixRTC, held as a group call to the host (`groupcall` verbs on the chat's JID, events with `kind` `matrixrtc` and the call's `focus`). `tacky/xmpp/modules/matrixrtc.tcl` reads both membership generations (state `call.member`, sticky `rtc.member` with its slot), checks each event's owner, picks the focus (the oldest member's, else the gateway's `<transports/>`, https and public unless `matrix_rtc_private_focus`), writes our membership with a delayed leave restarted every 5 s (the gateway's dead man's switch), gets the LiveKit token (OpenID and lk-jwt-service's `/sfu/get`, or the gateway's MSC4195 `<livekit-token/>`), rings with an MSC4075 notification and rings on one (the chat's call-invite row), and sends and takes the frame keys over Olm only (`io.element.call.encryption_keys`, never stored). The LiveKit signalling, the frame cryptor and the key policy are the native `tacky::matrixrtc`, the SFU's socket `tacky::core::net::ws`, the frames tacky-media's transform hook (ABI 1.5) on the webrtc backend or, on the host app and the page (`-media-frame-e2ee`), their own LiveKit-format cryptor fed our keys (`tacky::media::e2ee`). The cryptor was run end to end through the webrtc backend's hook (tests/client/test_matrixrtc_frames.tcl); the module only against stand-ins of the native parts and a fake gateway (tests/client/test_matrixrtc.tcl), never against a gateway, a LiveKit SFU or Element. Missing: the MSC4310 decline sent, screen sharing, the datachannel backend's frame hook, the apps' and the page's cryptor (their briefs), a legacy and a MatrixRTC call crossing in one DM. | 🟡 WIP |
 | urn:tacky:matrix-e2e:0 verification | **Matrix device verification and cross-signing, no XEP.** Since 1.2.0, with `matrix_e2e_enabled` (off by default): our devices cross-signed under one master key (master, self-signing and user-signing keys from three Ed25519 seeds) whose seeds reach the account's other devices sealed (`urn:tacky:matrix-secrets:0`) with the users we verified (`urn:tacky:matrix-verified:0`, `-signer verified`), so a device linked by the OMEMO device link trusts what the others trust; SAS emoji and decimal verification (`m.sas.v1`, both roles, in a room or by to-device, the libolm vectors checked) with `verify_user`, `sas_accept`, `sas_match`, `sas_mismatch`, `sas_cancel` and `<Sas>`; `own_keys`, `reset_cross_signing`, `<OwnKeysReady>`; a verified user's devices signed by their self-signing key are trusted; a device whose Ed25519 key changed under its id is blocked (`<KeyChanged>`). Missing: QR verification, verification of our own new device by SAS (it is the sealed seeds instead). Tried against a fake peer only. | 🔵 MOSTLY |
 | urn:tacky:matrix-e2e:0 files | **Files in encrypted Matrix chats, no XEP.** Since 1.2.0, with `matrix_e2e_enabled` (off by default): `message send_file` and `send_album` in an encrypted Matrix chat send Matrix's EncryptedFile (AES-256-CTR on the device through `tacky::crypto::aes_ctr`, the ciphertext uploaded to the account's own XEP-0363 service, an mxc minted for it by the gateway with `<media-id/>`) as `m.image`, `m.file`, `m.audio` or `m.video` inside Megolm, with the host's thumbnail as `thumbnail_file`; an album is each file its own event and the caption a text after them (a caption likewise after one file); a received media event is an XEP-0447 share whose url is the mxc with its key, iv and hash in the fragment (redacted from logs), fetched through the gateway's re-hosted copy (`<media-fetch/>`, so the autofetch gates of the account's own upload service apply), the SHA-256 checked before decrypting, and kept at rest as the attachment mode says (sealed under a key row by default, plaintext with `keep_attachments_decrypted`, switched both ways by the sweep); media in the clear in a plain room is the gateway's own mapping. Missing: Matrix's own caption (body beside filename) is neither written nor read. Tried against a fake gateway only, on both rigs. | 🔵 MOSTLY |
 | urn:tacky:matrix-e2e:0#calls | **1:1 calls with a Matrix user, no XEP.** Since 1.2.0, with `matrix_e2e_enabled` (off by default) (`tacky/xmpp/modules/matrixcall.tcl`): the call module's call (the same `calls` methods, states and events) with the Matrix VoIP events (`m.call.invite`, `candidates`, `answer`, `select_answer`, `negotiate`, `reject`, `hangup`, `sdp_stream_metadata_changed`, version 1) as its signalling in place of XEP-0353 and the Jingle iqs, inside Megolm or plain as the DM is, through a gateway advertising `urn:tacky:matrix-e2e:0#calls` (ChatEntry `callable`); the media WebRTC between the two clients over each side's relays; glare settled by the lesser call id, answered elsewhere ends the ring, hold and mute by stream metadata, ICE restarts by negotiate. Missing: a call with real media (the suites and the rig use the mock media backend), renegotiation beyond an ICE restart, DTMF, transfer, screen-sharing streams; calls in rooms are MatrixRTC's (below). | 🟡 WIP |

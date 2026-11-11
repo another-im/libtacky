@@ -1187,13 +1187,27 @@ Membership is held in memory per chat (events from `<state/>` and
 `io.element.call.encryption_keys` to `matrixrtc OnKey` (so a key in the
 clear never arrives), a Megolm ring or decline goes to `OnRoomEvent`. The
 native seam is three methods: `Lk` (`tacky::matrixrtc session|cryptor|
-policy ...`, lane X), `WsConnect` (`tacky::core::net::ws::connect URL
--timeout -command -event`, lane WS) and `Media` (`tacky::media`, with
-media ABI 1.5's `capability frameTransform` and `setFrameTransform PC -fn
-F -ctx C`, lane M1); the JWT POST is the namespace variable `HttpPost`.
-tests/client/test_matrixrtc.tcl stubs all four (its header lists the
-shapes) over the matrix fixture, whose gateway it extends with this
-extension's iqs.
+policy ...`), `WsConnect` (`tacky::core::net::ws::connect URL
+-timeout -command -event`, callbacks `CB H DICT`; only the socket the
+session holds is listened to, `close` ends it) and `Media` (`tacky::media`);
+the JWT POST is the namespace variable `HttpPost` (tacky::http, public
+addresses unless `matrix_rtc_private_focus`, no redirect, 10 s, 16 KiB).
+The frames go through `tacky::media::e2ee` on every backend: `open` at the
+JoinResponse (`-self` our SFU identity, `-cryptor` the adapter
+`matrixrtc::Cryptor` over our `tacky::matrixrtc cryptor`, `-emit` for the
+page), `bind` of our tracks (send) and of each subscribed track whose
+participant has a live membership (recv; any other track is not played),
+`set_key`/`use_key` from the policy and OnKey (keys before the
+JoinResponse wait in `pending_keys`), `close` in Teardown before the pcs
+close. `open` answering "" is the `no-e2ee` Warning. The adapter maps our
+identity to the crate's own ring (participant ""), ignores `-sid` on
+`connect_url` (the session resumes with its own), and releases every
+`transform` context at `close`, after the driver cleared the hooks. The
+pcs' sids are `<chat>#sub` and `<chat>#pub`; calls.tcl's RemotePc asks
+`matrixrtc RemotePc` for the page's reports. tests/client/test_matrixrtc.tcl
+stubs the native parts in the real shapes over the matrix fixture, whose
+gateway it extends with this extension's iqs; test_matrixrtc_frames.tcl
+runs the real cryptor through the webrtc backend's hook end to end.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

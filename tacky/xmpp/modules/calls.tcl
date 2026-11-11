@@ -1341,9 +1341,12 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} {
             # A file transfer's pc reports through these same four methods
             # (the page knows a pc by its sid alone); jinglefile.tcl holds
-            # those sids. The call tier has none.
-            if {![$client has jinglefile]} { return "" }
-            return [$client jinglefile RemotePc $sid]
+            # those sids, matrixrtc.tcl a MatrixRTC call's two. The call
+            # tier has neither.
+            set pc ""
+            if {[$client has jinglefile]} { set pc [$client jinglefile RemotePc $sid] }
+            if {$pc eq "" && [$client has matrixrtc]} { set pc [$client matrixrtc RemotePc $sid] }
+            return $pc
         }
         set pc [dict get $Calls $sid pc]
         if {$pc eq -1} { return "" }

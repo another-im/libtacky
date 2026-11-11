@@ -61,7 +61,7 @@ proc ::tacky::matrixrtc::session {sub args} {
         connect_url {
             lassign $args h base jwt
             set u "$base/rtc?access_token=$jwt&protocol=17"
-            if {[dict getdef [lrange $args 3 end] -reconnect 0]} { append u "&reconnect=1&sid=[dict get [lrange $args 3 end] -sid]" }
+            if {[dict getdef [lrange $args 3 end] -reconnect 0]} { append u "&reconnect=1" }
             return $u
         }
         feed { set e $::mxr::lk::Feed; set ::mxr::lk::Feed {}; return $e }
@@ -127,10 +127,12 @@ proc ::tacky::core::net::ws::connect {url args} {
             close { ::mxr::ws::closed %H }
         }
     }]
+    # tacky::core::net::ws's shapes: CB H {ok 1 protocol P ...} or
+    # {ok 0 kind K error E}; events EV H {type ...}.
     if {$::mxr::ws::Fail ne ""} {
-        after idle [list {*}[dict get $args -command] [dict create ok 0 error $::mxr::ws::Fail]]
+        after idle [list {*}[dict get $args -command] $h [dict create ok 0 kind refused error $::mxr::ws::Fail]]
     } else {
-        after idle [list {*}[dict get $args -command] [dict create ok 1 handle $h]]
+        after idle [list {*}[dict get $args -command] $h [dict create ok 1 protocol "" peer 192.0.2.1 port 443 tls 1 exception 0 pinned 0]]
     }
     return $h
 }
@@ -141,7 +143,7 @@ proc ::mxr::ws::closed {h} {
 # An event of the newest connection.
 proc ::mxr::ws::event {ev} {
     set c [lindex $::mxr::ws::Conns end]
-    {*}[dict get [dict get $c opts] -event] $ev
+    {*}[dict get [dict get $c opts] -event] [dict get $c handle] $ev
     ::mxg::pump
 }
 proc ::mxr::ws::reset {} {
@@ -156,11 +158,12 @@ proc ::mxr::sfu {args} {
     ::mxr::ws::event [dict create type binary data FRAME]
 }
 
-# media ABI 1.5's word and verb over mockmedia.
-rename ::tacky::media::capability ::mxr::capOrig
+# media ABI 1.5's word and verb over mockmedia (the original kept in its
+# namespace, where its variables are).
+rename ::tacky::media::capability ::tacky::media::MxrCapOrig
 proc ::tacky::media::capability {flag} {
     if {$flag eq "frameTransform"} { return $::mxr::FrameCap }
-    ::mxr::capOrig $flag
+    tailcall ::tacky::media::MxrCapOrig $flag
 }
 proc ::tacky::media::setFrameTransform {pc args} {
     Dispatch SetFrameTransform $pc {*}$args
@@ -552,7 +555,7 @@ test matrixrtc-joining-bobs-call-in-generation-a \
     } -result {2 bob%matrix.org@mx.example 1 8000 {{}} 1 {} m.call 1 14400000 oldest_membership https://rtc.matrix.org/livekit/jwt https://rtc.matrix.org/livekit/jwt/sfu/get 1 OPENID-1 capulet.lit 1 0 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17 {{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url wss://sfu.example.org}}} @bob:matrix.org joined 1 1}
 
 test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signalling \
-    {at the JoinResponse two pcs are made, each given the cryptor's frame function; our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \
+    {at the JoinResponse two pcs are made and the publisher given the cryptor's frame function with our first track (the subscriber gets it with the first track it plays); our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \
     {*}$::mxr::env -body {
         ::mxr::joined
         set pcs [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }]
@@ -574,7 +577,7 @@ test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signall
         ::mxg::pump
         lappend out [lrange [lindex [::mxr::lk::calls session trickle] end] 1 end]
         string map [list $sub SUB $pub PUB] $out
-    } -result {2 2 4096 8192 {audio -kind audio -direction sendonly} {{-cid audio -kind audio -source microphone}} {{v=0 pub}} {{v=0 answer}} SUB {SUB -candidate {candidate:1 1 udp 1 192.0.2.1 5000 typ host} -mid 0} {0 {{"candidate":"candidate:9 1 udp 1 192.0.2.9 9 typ host","sdpMid":"audio"}}}}
+    } -result {2 1 4096 8192 {audio -kind audio -direction sendonly} {{-cid audio -kind audio -source microphone}} {{v=0 pub}} {{v=0 answer}} SUB {SUB -candidate {candidate:1 1 udp 1 192.0.2.1 5000 typ host} -mid 0} {0 {{"candidate":"candidate:9 1 udp 1 192.0.2.9 9 typ host","sdpMid":"audio"}}}}
 
 test matrixrtc-the-delayed-leave-is-pushed-back-and-made-again-when-gone \
     {the delayed leave is restarted every RESTART_MS; when the gateway no longer has it (it fired), a new one is made and our membership sent again} \
@@ -669,7 +672,7 @@ test matrixrtc-our-key-goes-to-bobs-device-over-olm \
             [::mxg::M jval $c media_key index] [string length [::mxg::M unb64 [::mxg::M jval $c media_key key]]] \
             [llength [::mxg::M jlist [::mxg::M jget $c keys]]] [expr {[::mxg::M jval $c member claimed_device_id] eq [::mxg::devOf c]}] \
             [expr {[::mxg::M unb64 [::mxg::M jval $c media_key key]] eq [lindex $set 3]}] \
-            [expr {[lindex $set 1] eq "$::mxg::ME:[::mxg::devOf c]"}] [lindex $set 2] \
+            [expr {[lindex $set 1] eq ""}] [lindex $set 2] \
             [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
     } -result {1 BOBPHONEAA 1 0 32 1 1 1 1 0 0}
 
@@ -720,7 +723,7 @@ test matrixrtc-someone-in-the-sfu-without-membership-is-not-subscribed \
     } -result {{TR_m1 0}}
 
 test matrixrtc-a-dropped-socket-is-resumed-with-the-sid \
-    {the SFU's socket closing while in the call reconnects with reconnect=1 and the session's sid (resuming); after RESUME_TRIES failures the call is left} \
+    {the SFU's socket closing while in the call reconnects with reconnect=1 (the session adds its own sid; resuming); after RESUME_TRIES failures the call is left} \
     {*}$::mxr::env -body {
         ::mxr::joined
         ::mxr::ws::event [dict create type close code 1006 reason gone]
@@ -729,7 +732,7 @@ test matrixrtc-a-dropped-socket-is-resumed-with-the-sid \
         ::mxr::ws::event [dict create type close code 1006 reason gone]
         ::mxg::pump
         lappend out [llength $::mxr::ws::Conns] [lmap e [::mxr::ev <Left>] { string match "*could not be reached again*" [dict get $e -reason] }]
-    } -result {wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1&sid=PA_me 4 1}
+    } -result {wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1 4 1}
 
 # ---- leaving ------------------------------------------------------------------------------
 
@@ -751,6 +754,84 @@ test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \
             [llength [dict keys [[c store] module_prefix [c account_id] matrixrtc]]] \
             [c groupcall in_call -jid $::mxg::BOBJID]
     } -result {1 {{}} {} cancel 1 1 2 {cryptor policy session} ended left ended idle 0 0}
+
+test matrixrtc-leaving-releases-the-frame-contexts-after-the-hooks \
+    {leaving clears the frame hook of every pc that got one before the pcs close, then releases each context the cryptor gave and frees it} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set ::mxr::lk::Log {}
+        mockmedia::reset
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        set order [lmap c [mockmedia::log] {
+            set op [lindex $c 0]
+            if {$op ni {SetFrameTransform ClosePeer}} continue
+            set op
+        }]
+        list $order [lindex [mockmedia::calls SetFrameTransform] 0 2] \
+            [lmap c [::mxr::lk::calls cryptor release] { lindex $c 0 }] \
+            [llength [::mxr::lk::calls cryptor free]]
+    } -result {{SetFrameTransform ClosePeer ClosePeer} 0 8192 1}
+
+test matrixrtc-a-key-before-the-joinresponse-waits-for-it \
+    {bob's call key arriving over Olm while we connect (no JoinResponse yet) is set in the cryptor for his identity once the call's frame encryption opens} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 0
+        ::mxg::pump
+        set dev [::mxg::devOf c]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        set k [::mxg::M jobj index [::mxg::M jint 2] key [::mxg::M jstr [::mxg::M b64 [string repeat B 32]]]]
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [::mxg::M jobj room_id [::mxg::M jstr $room] \
+            media_key $k keys [::mxg::M jarr $k] member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+        ::mxg::pump
+        set before [llength [::mxr::lk::calls cryptor set_key]]
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:$dev" \
+            ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ::mxg::pump
+        set theirs [lmap c [::mxr::lk::calls cryptor set_key] {
+            if {[lindex $c 1] ne "$::mxg::BOB:BOBPHONEAA"} continue
+            list [lindex $c 2] [string index [lindex $c 3] 0]
+        }]
+        list $before $theirs
+    } -result {0 {{2 B}}}
+
+test matrixrtc-the-sockets-error-and-close-are-one-loss \
+    {an error then the close of the SFU's socket resume once, with the error's words; a late event of the socket given up is nothing} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set old [lindex $::mxr::ws::Conns end]
+        ::mxr::ws::event [dict create type error error "connection reset"]
+        ::mxr::ws::event [dict create type close code 1006 reason "" clean 0]
+        ::mxg::pump
+        set n [llength $::mxr::ws::Conns]
+        {*}[dict get [dict get $old opts] -event] [dict get $old handle] [dict create type close code 1006 reason "" clean 0]
+        ::mxg::pump
+        list $n [llength $::mxr::ws::Conns] [lindex [::mxr::lk::calls session connect_url] end end]
+    } -result {2 2 1}
+
+test matrixrtc-a-track-of-nobody-is-not-played \
+    {a subscribed track whose participant the SFU never named is neither bound nor played} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\na=mid:0\r\na=msid:PA_x|TR_x TR_x\r\n"]
+        ::mxg::pump
+        mockmedia::drive remoteTrack $sub audio
+        ::mxg::pump
+        list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]
+    } -result {0 0}
+
+test matrixrtc-a-pages-report-finds-the-pc-by-its-sid \
+    {calls.tcl's RemotePc asks matrixrtc for a sid of its pcs (<chat>#sub, <chat>#pub); an unknown one is none} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        list [expr {[c matrixrtc RemotePc "$::mxg::BOBJID#sub"] eq $sub}] \
+            [expr {[c matrixrtc RemotePc "$::mxg::BOBJID#pub"] eq $pub}] \
+            [c matrixrtc RemotePc "nobody#sub"] [c matrixrtc RemotePc nosharp]
+    } -result {1 1 {} {}}
 
 test matrixrtc-a-call-left-by-a-crash-fires-its-delayed-leave-at-the-next-start \
     {a resume row from an earlier run (its delayed leave's id) makes the next <Ready> ask the gateway to send that delayed leave now, and the row goes} \

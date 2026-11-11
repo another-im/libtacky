@@ -217,10 +217,11 @@ floor-distclean: floor-clean
 	rm -rf $(TACKY_DIR)/_build
 
 # ---------------------------------------------------------------------------
-# The seven Rust crates: the keyring (tacky-keyring), the stream core
+# The eight Rust crates: the keyring (tacky-keyring), the stream core
 # (tacky-core, whose `ffi` module is the C ABI every host links),
 # tacky-crypto (the primitives), the OMEMO ratchet (tacky-omemo), Olm and
-# Megolm (tacky-olm), OTR (tacky-otr) and MTProto (tacky-mtproto), each
+# Megolm (tacky-olm), OTR (tacky-otr), MTProto (tacky-mtproto) and
+# MatrixRTC's media side (tacky-matrixrtc), each
 # built by its own manifest into the one shared CARGO_TARGET_DIR.
 
 # No crate here is a Cargo workspace member: since the restructure of
@@ -404,7 +405,7 @@ WS_TEST_SERVER := $(RUST_TARGET)/examples/ws-test-server
 ws-test-server:
 	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES) --example ws-test-server
 
-## test-rust: the short suite -- all seven crates, each by its own manifest
+## test-rust: the short suite -- all eight crates, each by its own manifest
 ##   (none is a Cargo workspace member), with the keyring crate's key
 ##   derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
 ##   64 MiB x 3, which in a debug build is a second per derivation and dozens of
@@ -1494,16 +1495,17 @@ test-tacky: another-tacky stream-relay
 # into COV_DIR only, so the ordinary trees and _build/ext/ are untouched.
 #
 ## coverage: coverage-rust, coverage-c and coverage-tcl, then the table
-## coverage-rust: all seven crates' tests, each by its own manifest (none is a
+## coverage-rust: all eight crates' tests, each by its own manifest (none is a
 ##   Cargo workspace member), with -C instrument-coverage (cargo's own target
 ##   tree under COV_DIR), merged with llvm-profdata and summarised by
 ##   llvm-cov export over every crate's test binaries; the image has
 ##   the toolchain's own llvm-tools (ANOTHER_IM_RUST_LLVM_BIN, rustc's LLVM;
 ##   llvm-19 where it is not set) and no cargo-llvm-cov. Measures
-##   tacky-crypto, tacky-omemo, tacky-olm, tacky-otr and tacky-mtproto too
+##   tacky-crypto, tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto and
+##   tacky-matrixrtc too
 ##   now, not only the keyring and the core.
-## coverage-c: core, crypto, omemo, olm, otr
-##   and mtproto rebuilt -O0 --coverage into COV_DIR/ext, their own
+## coverage-c: core, crypto, omemo, olm, otr,
+##   mtproto and matrixrtc rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACKY_COVER set: each suite records which
 ##   procedures of tacky/ it called (tests/cov.tcl), and a procedure counts once
@@ -1517,7 +1519,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-profdata) $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata))
 LLVM_COV      ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-cov) $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov))
 GCOV          ?= gcov
-COV_EXTS      := core crypto omemo olm otr mtproto
+COV_EXTS      := core crypto omemo olm otr mtproto matrixrtc
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1549,6 +1551,7 @@ coverage-rust:
 	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
 	$(call cov-rust-crate,$(TACKY_OTR_DIR),)
 	$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),)
+	$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),)
 	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/rust/prof/*.profraw -o $(COV_DIR)/rust/merged.profdata
 	$(LLVM_COV) export -summary-only -instr-profile=$(COV_DIR)/rust/merged.profdata \
 	    '--ignore-filename-regex=(/\.cargo/|/rustc/|/tests/|/target/)' \
@@ -1567,6 +1570,7 @@ coverage-c: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(call tackyolm-suite,$(COV_DIR)/ext/olm)
 	$(call tackyotr-suite,$(COV_DIR)/ext/otr)
 	$(call tackymtproto-suite,$(COV_DIR)/ext/mtproto)
+	$(call tackymatrixrtc-suite,$(COV_DIR)/ext/matrixrtc)
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done

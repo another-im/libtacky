@@ -19,10 +19,14 @@
 # crate tacky-matrixrtc): the LiveKit signalling codec and state machine
 # (`session`), the frame cryptor and key ring (`cryptor`) and the key
 # policy (`policy`), driven from here; the SFU's WebSocket is
-# tacky::core::net::ws, the PeerConnections tacky::media's, with the
-# cryptor's frame function set on them (`setFrameTransform`, media ABI 1.5).
-# Every call into those three goes through one method each (Lk, WsConnect,
-# Media), the seam the native lanes meet.
+# tacky::core::net::ws, the PeerConnections tacky::media's. The frames are
+# encrypted through tacky::media::e2ee (media_e2ee.tcl) on every backend:
+# the cryptor's frame function on the pcs where the backend takes one
+# (`transform`, media ABI 1.5; the cryptor handed in through Cryptor
+# below), the backend's own LiveKit-format cryptor fed our keys where it
+# has one instead (`cryptor`: a host app, the page), and no call where it
+# has neither. Every call into the native parts goes through one method
+# each (Lk, WsConnect, Media), the seam the native lanes meet.
 #
 # Session states, one session per chat (the room's `m.call` slot):
 #   joining    the room's call state read, the focus chosen, our delayed
@@ -269,11 +273,26 @@ snit::type tacky_matrixrtc {
 
     method Media {args} { ::tacky::media {*}$args }
 
-    # Whether the media backend hands us its frames (media ABI 1.5's
-    # frameTransform capability; a backend before it has no such word).
+    # Whether the media backend can carry an encrypted call: it hands us
+    # its frames (frameTransform) or encrypts them itself (frameCryptor);
+    # tacky::media::e2ee picks.
     method FrameCapable {} {
-        expr {![catch {::tacky::media capability frameTransform} c] && $c eq "1"}
+        if {[catch {package require tacky::media::e2ee}]} { return 0 }
+        expr {[::tacky::media::e2ee::mode -cryptor [expr {$Native ? "lk" : ""}]] ne ""}
     }
+
+    # tacky::media::e2ee's verb on JID's call; a call whose frame E2EE is
+    # not open (keys before the JoinResponse are kept by OnKey) is logged.
+    method E2ee {verb jid args} {
+        if {[catch {::tacky::media::e2ee::$verb $jid {*}$args} err]} {
+            jlog warn "matrixrtc: $jid: frame e2ee $verb: $err"
+            return 0
+        }
+        return 1
+    }
+
+    # Our own participant id in the SFU's room (the JoinResponse's).
+    method SelfId {jid} { dict getdef [dict get $Sess $jid] self_identity "" }
 
     # =====================================================================
     # Pure: membership, hashes, focus, contents
@@ -1064,7 +1083,7 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid [dict create jid $jid chat [$self ChatOf $jid] room [$self RoomId $jid] \
             state joining gen A video $video ours $ours focus "" jwt "" sfu "" \
             member_id [NewId] delay_id "" event_id "" created [clock milliseconds] \
-            since 0 lk "" ws "" pcs {} cryptor "" policy "" key_index -1 keys {} \
+            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} tracks {} sub_sdp "" tries 0 restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
             camera $video got_keys {}]
@@ -1399,7 +1418,8 @@ snit::type tacky_matrixrtc {
         }
         set lk [dict get $Sess $jid lk]
         set opts {}
-        if {$reconnect} { lappend opts -reconnect 1 -sid [dict get $s sid] }
+        # The session resumes with the sid of its own Joined.
+        if {$reconnect} { lappend opts -reconnect 1 }
         set wsUrl [$self Lk session connect_url $lk $url $jwt {*}$opts]
         if {[dict get $s state] eq "joining"} { dict set Sess $jid state connecting }
         $self Touch $jid
@@ -1414,27 +1434,39 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid ws $h
     }
 
-    method OnWsOpen {jid n r} {
-        if {![$self Current $jid $n]} return
+    # tacky::core::net::ws's answer to the dial: {ok 1 ...} or {ok 0 kind K
+    # error E} (H gone). An answer for a socket no longer the session's
+    # (a resume dialled since) is nothing.
+    method OnWsOpen {jid n h r} {
+        if {![$self Current $jid $n] || [dict get $Sess $jid ws] ne $h} return
         if {![dict getdef $r ok 0]} {
+            dict set Sess $jid ws ""
             $self WsLost $jid [dict getdef $r error "no connection"]
             return
         }
-        if {[dict exists $r handle]} { dict set Sess $jid ws [dict get $r handle] }
         $self Flush $jid
         $self ArmTick $jid
     }
 
-    method OnWsEvent {jid n ev} {
-        if {![$self Current $jid $n]} return
+    # The socket's events: binary frames for the session; `error` says what
+    # ended it and `close` (always last, H gone after it) ends it.
+    method OnWsEvent {jid n h ev} {
+        if {![$self Current $jid $n] || [dict get $Sess $jid ws] ne $h} return
         switch -- [dict get $ev type] {
             binary {
                 set events [$self Lk session feed [dict get $Sess $jid lk] [dict get $ev data]]
                 foreach e $events { $self OnLk $jid $e }
                 if {[dict exists $Sess $jid]} { $self Flush $jid }
             }
-            close - error {
-                $self WsLost $jid [dict getdef $ev reason [dict getdef $ev error closed]]
+            error {
+                dict set Sess $jid ws_error [dict get $ev error]
+            }
+            close {
+                set why [dict getdef $Sess $jid ws_error ""]
+                if {$why eq ""} { set why [dict getdef $ev reason ""] }
+                if {$why eq ""} { set why "closed ([dict getdef $ev code 1006])" }
+                dict set Sess $jid ws_error ""
+                $self WsLost $jid $why
             }
         }
     }
@@ -1530,6 +1562,24 @@ snit::type tacky_matrixrtc {
 
     method Pc {jid which} { dict getdef [dict get $Sess $jid pcs] $which "" }
 
+    # The pc a page's report names by its sid ("<jid>#sub" or "#pub"),
+    # for calls.tcl RemotePc; "" when none.
+    method RemotePc {sid} {
+        set i [string last # $sid]
+        if {$i < 0} { return "" }
+        set jid [string range $sid 0 [expr {$i - 1}]]
+        if {![dict exists $Sess $jid]} { return "" }
+        return [$self Pc $jid [string range $sid [expr {$i + 1}] end]]
+    }
+
+    # tacky::media::e2ee: a participant's frames went bad (decryptionFailed,
+    # missingKey) or came back (ok), on a backend whose cryptor reports.
+    # Their key comes again with the policy's next rotation or their next
+    # send; logged.
+    method OnFrameState {jid participant state} {
+        jlog inform "matrixrtc: $jid: the frames of $participant are $state"
+    }
+
     method MediaCatch {jid args} {
         if {[catch {$self Media {*}$args} err]} {
             jlog warn "matrixrtc: $jid: tacky::media [lindex $args 0]: $err"
@@ -1543,28 +1593,62 @@ snit::type tacky_matrixrtc {
     method OnJoined {jid e} {
         set s [dict get $Sess $jid]
         dict set Sess $jid sid [dict getdef $e sid ""]
-        dict set Sess $jid self_identity [dict getdef $e identity ""]
+        set me [dict getdef $e identity ""]
+        if {$me eq ""} { set me [join [$self Me] :] }
+        dict set Sess $jid self_identity $me
         set ice [dict getdef $e ice_servers {}]
-        dict set Sess $jid cryptor [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
+        # The frame E2EE: our cryptor through the backend's frame hook, or
+        # the backend's own cryptor; neither is no call (Element encrypts
+        # every call's frames).
+        set c [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
+        dict set Sess $jid cryptor $c
+        set mode ""
+        catch {
+            package require tacky::media::e2ee
+            set mode [::tacky::media::e2ee::open $jid -self $me \
+                -cryptor [list ::tacky::xmpp::client::matrixrtc::Cryptor $c $me] \
+                -on-state [mymethod OnFrameState] -emit [list $client emit calls] \
+                -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]
+        } err
+        if {$mode eq ""} {
+            $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
+            return
+        }
+        dict set Sess $jid e2ee $mode
+        if {$mode ne "transform"} {
+            # The backend's cryptor does the work; ours is not needed.
+            catch {$self Lk cryptor free $c}
+            dict set Sess $jid cryptor ""
+        }
+        if {[dict getdef $e sif_trailer ""] ne ""} {
+            $self E2ee sif $jid [dict get $e sif_trailer]
+        }
+        foreach {identity index key} [dict getdef [dict get $Sess $jid] pending_keys {}] {
+            $self E2ee set_key $jid $identity $index $key
+        }
+        dict set Sess $jid pending_keys {}
         dict set Sess $jid policy [$self Lk policy new [clock milliseconds]]
         set pcs {}
         foreach which {sub pub} {
             set pc $self/[string map {/ _ @ _} $jid]/$which
+            # -sid and -emit are for the remote backend (the page reports
+            # under the sid, calls.tcl RemotePc finds the pc by it).
             if {![$self MediaCatch $jid createPeer $pc -command [mymethod OnMedia $jid $which] \
-                    -ice-servers $ice -sid "$jid#$which" -video [dict get $s video]]} {
+                    -ice-servers $ice -sid "$jid#$which" -emit [list $client emit calls] \
+                    -video [dict get $s video]]} {
                 $self Fail $jid "" "the call's media could not start"
                 return
             }
             dict set pcs $which $pc
-            lassign [$self Lk cryptor transform [dict get $Sess $jid cryptor]] fn ctx
-            $self MediaCatch $jid setFrameTransform $pc -fn $fn -ctx $ctx
         }
         dict set Sess $jid pcs $pcs
         set pub [dict get $pcs pub]
         $self MediaCatch $jid addTrack $pub audio -kind audio -direction sendonly
+        $self E2ee bind $jid $pub audio -direction send
         $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone
         if {[dict get $s video]} {
             $self MediaCatch $jid addTrack $pub video -kind video -direction sendonly
+            $self E2ee bind $jid $pub video -direction send
             $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera
         }
         $self MediaCatch $jid setLocalDescription $pub -type offer
@@ -1627,6 +1711,9 @@ snit::type tacky_matrixrtc {
             connectionState {
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
             }
+            frameCryptorState {
+                catch {::tacky::media::e2ee::frame_state $jid $ev}
+            }
         }
         $self Flush $jid
     }
@@ -1640,15 +1727,13 @@ snit::type tacky_matrixrtc {
         set mid [dict getdef $ev mid ""]
         set psid [MsidParticipant [dict get $Sess $jid sub_sdp] $mid]
         set identity [dict getdef [dict get $Sess $jid identities] $psid ""]
-        if {$identity ne "" && ![$self IdentityLive $jid $identity]} {
+        if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
             # Someone in the SFU's room with no membership in the Matrix
-            # room: never played, never keyed (§8).
-            jlog inform "matrixrtc: a track of $identity, who is not in $jid's call, not played"
+            # room, or a track nobody's: never played, never keyed (§8).
+            jlog inform "matrixrtc: a track of '$identity', who is not in $jid's call, not played"
             return
         }
-        if {$identity ne ""} {
-            $self Lk cryptor bind_track [dict get $Sess $jid cryptor] $track $identity
-        }
+        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity -mid $mid]} return
         if {[dict get $ev kind] eq "audio"} {
             $self MediaCatch $jid attachAudio $pc $track
         } else {
@@ -1748,14 +1833,14 @@ snit::type tacky_matrixrtc {
                     set i [dict get $a index]
                     set key [::tacky::crypto::random 32]
                     dict set Sess $jid keys $i $key
-                    $self Lk cryptor set_key [dict get $s cryptor] [dict getdef $s self_identity ""] $i $key
+                    $self E2ee set_key $jid [$self SelfId $jid] $i $key
                 }
                 send {
                     $self SendKey $jid [dict get $a to] [dict get $a index]
                 }
                 use {
                     dict set Sess $jid key_index [dict get $a index]
-                    $self Lk cryptor use [dict get $s cryptor] [dict get $a index]
+                    $self E2ee use_key $jid [$self SelfId $jid] [dict get $a index]
                     $self SaveRow $jid
                 }
             }
@@ -1835,7 +1920,12 @@ snit::type tacky_matrixrtc {
             return
         }
         set identity [IdentityOf $m]
-        $self Lk cryptor set_key [dict get $Sess $jid cryptor] $identity $index $key
+        if {[dict getdef [dict get $Sess $jid] e2ee ""] eq ""} {
+            # Before the JoinResponse: set once the frame E2EE is open.
+            dict set Sess $jid pending_keys [list {*}[dict get $Sess $jid pending_keys] $identity $index $key]
+        } else {
+            $self E2ee set_key $jid $identity $index $key
+        }
         dict set Sess $jid got_keys $identity 1
         jlog inform "matrixrtc: call key $index of $sender $dev taken for $jid"
         $self Touch $jid
@@ -1920,11 +2010,19 @@ snit::type tacky_matrixrtc {
             dict set Sess $jid $t ""
         }
         if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
+        # The frame hooks off before the pcs close; the adapter's close
+        # releases the hooks' contexts and frees our cryptor.
+        if {[dict getdef $s e2ee ""] ne ""} {
+            catch {::tacky::media::e2ee::close $jid}
+        } elseif {[dict get $s cryptor] ne ""} {
+            catch {$self Lk cryptor free [dict get $s cryptor]}
+        }
         dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
-        foreach {kind h} [list session [dict get $s lk] cryptor [dict get $s cryptor] policy [dict get $s policy]] {
+        foreach {kind h} [list session [dict get $s lk] policy [dict get $s policy]] {
             if {$h ne ""} { catch {$self Lk $kind free $h} }
         }
-        foreach k {ws lk cryptor policy} { dict set Sess $jid $k "" }
+        foreach k {ws lk cryptor policy e2ee} { dict set Sess $jid $k "" }
+        dict set Sess $jid pending_keys {}
         dict set Sess $jid pcs {}
         dict set Sess $jid keys {}
         dict set Sess $jid jwt ""
@@ -2116,6 +2214,42 @@ snit::type tacky_matrixrtc {
     }
 }
 
+# tacky::media::e2ee's cryptor (its -cryptor prefix) over tacky::matrixrtc's
+# cryptor C, SELF our participant id: our own keys are the cryptor's
+# participant "", every frame we send is under them (bind send is nothing),
+# a received track is filed under its participant (the pc does not matter:
+# track ids are the backend's, unique), and a remote participant's index
+# rides in each frame (use_key of theirs is nothing). Each `transform` is
+# a reference of its own to the cryptor; `close` comes after the driver
+# cleared every pc's hook, releases them and frees the cryptor.
+proc ::tacky::xmpp::client::matrixrtc::Cryptor {c self verb args} {
+    variable Ctx
+    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    switch -- $verb {
+        set_key   { ::tacky::matrixrtc cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
+        use_key   { if {$who eq ""} { ::tacky::matrixrtc cryptor use $c [lindex $args 1] } }
+        ratchet   { ::tacky::matrixrtc cryptor ratchet $c $who [lindex $args 1] }
+        sif       { ::tacky::matrixrtc cryptor sif_trailer $c [lindex $args 0] }
+        bind {
+            lassign $args pc track participant dir
+            if {$dir eq "recv"} { ::tacky::matrixrtc cryptor bind_track $c $track $participant }
+        }
+        unbind    { catch {::tacky::matrixrtc cryptor unbind_track $c [lindex $args 1]} }
+        transform {
+            set r [::tacky::matrixrtc cryptor transform $c]
+            dict lappend Ctx $c [lindex $r 1]
+            return $r
+        }
+        close {
+            foreach ctx [dict getdef $Ctx $c {}] { catch {::tacky::matrixrtc cryptor release $ctx} }
+            dict unset Ctx $c
+            catch {::tacky::matrixrtc cryptor free $c}
+        }
+        default   { error "matrixrtc cryptor: unknown verb $verb" }
+    }
+    return
+}
+
 # The JWT service's POST (tacky::http, its own handle): JSON, a deadline,
 # a size bound, no redirect, and only public addresses unless PRIVATE.
 # CMD hears tacky::http's done dict. A test replaces the variable HttpPost.
@@ -2160,4 +2294,6 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable HttpCmds
     array set HttpCmds {}
     variable HttpPost ::tacky::xmpp::client::matrixrtc::HttpPostReal
+    # Cryptor: tacky::matrixrtc cryptor -> the transform contexts it gave.
+    variable Ctx {}
 }

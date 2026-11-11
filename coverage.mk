@@ -60,6 +60,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
 	$(call cov-rust-crate,$(TACKY_OTR_DIR),)
 	$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),)
+	$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),)
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
@@ -85,6 +86,7 @@ coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_net_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_stream.tcl $(COV_DIR)/ext/core $(abspath $(STREAM_RELAY)) && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_stream_faults.tcl $(COV_DIR)/ext/core && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_ws.tcl $(COV_DIR)/ext/core $(abspath $(WS_TEST_SERVER)) && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto && \
@@ -95,7 +97,9 @@ coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(TCLSH9) $(abspath $(EXT_SRC))/otr/tests/test_otr.tcl $(COV_DIR)/ext/otr && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/otr/tests/test_otr_faults.tcl $(COV_DIR)/ext/otr && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto.tcl $(COV_DIR)/ext/mtproto && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto_faults.tcl $(COV_DIR)/ext/mtproto
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto_faults.tcl $(COV_DIR)/ext/mtproto && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/matrixrtc/tests/test_matrixrtc.tcl $(COV_DIR)/ext/matrixrtc $(abspath $(TACKY_MATRIXRTC_DIR))/tests/vectors && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/matrixrtc/tests/test_matrixrtc_faults.tcl $(COV_DIR)/ext/matrixrtc
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).
