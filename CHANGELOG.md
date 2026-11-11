@@ -31,6 +31,13 @@ Host-visible
   that fails ends the list with what came before.
 
 Fixes
+- XEP-0084 avatars published by url only: at most four url fetches
+  run at once per account, the rest queued, and a url that gives no
+  image (an error, a status that is not 2xx such as a limiter's 429,
+  other bytes) is followed by one try of the data node's item under the
+  announced id. Before, a first roster of contacts behind a gateway
+  that publishes its avatars by url fetched them all at once and those
+  refused stayed without a picture until the next metadata.
 - The account's own upload service is never a gateway: a component the
   server lists that names an identity of category gateway is passed
   over by the upload probe even when it advertises XEP-0363, as a

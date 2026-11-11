@@ -196,6 +196,7 @@ snit::type tacky_avatar {
         set VCardAsked [dict create]
         set VCardInFlight {}
         set DataAsked {}
+        set UrlQueue {}
         $self CancelVCardRetries
         set ServerConvertsVCard 0
         array unset ActiveTags
@@ -997,41 +998,86 @@ snit::type tacky_avatar {
     # attachment_autofetch_foreign says any host, and then to the public
     # internet only: no address of this device or the LAN, audit M5), at
     # most MaxBytes, and kept only when its SHA-1 is the announced id.
+    #
+    # At most MaxUrlFetches at once per account, the rest queued in order
+    # (H5 of the tackygram 0.5 review: a first roster of 200 contacts behind
+    # a gateway that publishes its avatars by url asked for all of them at
+    # once, and a limiter in front of the gateway refused the most). A url
+    # that gives no image (an error, a status that is not 2xx, other bytes)
+    # is followed by one try of the data node by the info's id
+    # (UrlFallback): a publisher may hold the bytes there as well.
     variable UrlSeq 0
+    typevariable MaxUrlFetches 4
+    # The url fetches on their way (download id -> 1), and those waiting
+    # for a place, as {jid hash url} in order. The queue is the session's
+    # (a reconnect's metadata asks again); what is on its way runs out.
+    variable UrlRunning {}
+    variable UrlQueue {}
     method FetchUrl {jid hash url} {
         # A peer's url: never in the clear, not even to "this machine".
         if {![string match -nocase https://* $url]} {
             $self OnUrlError $jid $url "not an https URL" $hash
             return
         }
+        if {[dict size $UrlRunning] >= $MaxUrlFetches} {
+            lappend UrlQueue [list $jid $hash $url]
+            return
+        }
+        set id avatar-[incr UrlSeq]-$hash
+        dict set UrlRunning $id 1
         set acc [jid norm [jid bare [$client cget -jid]]]
         if {[catch {
-            [$client cget -owner] http download -id avatar-[incr UrlSeq]-$hash \
+            [$client cget -owner] http download -id $id \
                 -url $url -acc $acc -auto 1 -from [jid bare $jid] -max_bytes $MaxBytes \
-                -command [mymethod OnUrlResult $jid $hash $url] \
-                -onerror [mymethod OnUrlErrorFor $jid $hash $url]
+                -command [mymethod OnUrlResult $id $jid $hash $url] \
+                -onerror [mymethod OnUrlErrorFor $id $jid $hash $url]
         } err]} {
+            $self UrlDone $id
             $self OnUrlError $jid $url $err $hash
+        }
+    }
+
+    # Url fetch $id ended: its place goes to the next one waiting.
+    method UrlDone {id} {
+        dict unset UrlRunning $id
+        while {[llength $UrlQueue] && [dict size $UrlRunning] < $MaxUrlFetches} {
+            set next [lindex $UrlQueue 0]
+            set UrlQueue [lrange $UrlQueue 1 end]
+            $self FetchUrl {*}$next
         }
     }
 
     method OnUrlError {jid url why {hash ""}} {
         dict unset DataAsked [list $jid $hash]
         jlog inform "avatar: not fetching $jid's avatar from $url: $why"
+        if {$hash ne ""} { $self UrlFallback $jid $hash }
     }
 
-    method OnUrlErrorFor {jid hash url why} { $self OnUrlError $jid $url $why $hash }
+    # The url gave no image: the data node is asked once for the item
+    # under the announced id, as XEP-0084 publishes it beside any url.
+    # Its answer is OnDataResult's (a different image is dropped).
+    method UrlFallback {jid hash} {
+        if {[dict exists $DataAsked [list $jid $hash]]} return
+        $self FetchDataById $jid $hash
+    }
 
-    method OnUrlResult {jid hash url result} {
+    method OnUrlErrorFor {id jid hash url why} {
+        $self UrlDone $id
+        $self OnUrlError $jid $url $why $hash
+    }
+
+    method OnUrlResult {id jid hash url result} {
+        $self UrlDone $id
         dict unset DataAsked [list $jid $hash]
         set status [dict get $result status]
         if {$status < 200 || $status >= 300} {
-            $self OnUrlError $jid $url "HTTP $status"
+            $self OnUrlError $jid $url "HTTP $status" $hash
             return
         }
         set rawData [dict get $result data]
         if {[::sha1::sha1 -hex $rawData] ne $hash} {
             jlog error "Dropping avatar from '$jid' at $url: not the image $hash"
+            $self UrlFallback $jid $hash
             return
         }
         $self PutData $hash $rawData

@@ -295,7 +295,7 @@ test avatar-reader-drops-url-bytes-that-are-not-the-image \
     } -result {{} {}}
 
 test avatar-reader-never-fetches-a-plain-http-url \
-    {an info whose url is not https is recorded but fetched from nowhere} \
+    {an info whose url is not https is recorded and never fetched over HTTP; the data node is asked once by its id instead} \
     {*}$av_common -body {
         set ::av_download ""
         set saved [c cget -owner]
@@ -309,8 +309,108 @@ test avatar-reader-never-fetches-a-plain-http-url \
             c configure -owner $saved
         }
         list $::av_download [llength [c.conn get_written]] \
+            [expr {[xsearch [av_last] pubsub items item -get @id] eq $::av_hpng}] \
             [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
-    } -result {{} 0 1}
+    } -result {{} 1 1 1}
+
+# H5 of the tackygram 0.5 review: a url that gives no image (a limiter's
+# 429, a gateway reconnecting's 503) is followed by one try of the data
+# node by the info's id, and its bytes are taken from there.
+test avatar-reader-falls-back-to-the-data-node-when-the-url-fails \
+    {a url answering 429 is followed by the data node's item under the announced id, whose image is stored and told} \
+    {*}$av_common -body {
+        set ::av_http [dict create status 429 size 0 url "" path "" data ""]
+        set saved [c cget -owner]
+        c configure -owner av_fake_backend
+        try {
+            c avatar visible -jid alice@example.com
+            c.conn clear
+            c.conn feed [av_metadata alice@example.com [list \
+                [list -id $::av_hpng -type image/png -bytes 10 -url https://example.com/a.png]]]
+        } finally {
+            c configure -owner $saved
+        }
+        set req [av_last]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hpng {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                    }
+                }
+            }
+        }]
+        list [llength [c.conn get_written]] [xsearch $req pubsub items -get @node] \
+            [expr {[xsearch $req pubsub items item -get @id] eq $::av_hpng}] \
+            [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
+            [expr {$::av_updates eq [list [list alice@example.com $::av_hpng]]}]
+    } -result {1 urn:xmpp:avatar:data 1 1 1}
+
+# The backend's http module, faked: every download fails on its error leg.
+proc av_failing_backend {args} {
+    if {[lrange $args 0 1] ne {http download}} { return -code error "fake backend: $args" }
+    set o [dict create {*}[lrange $args 2 end]]
+    {*}[dict get $o -onerror] "connection refused"
+}
+
+# The backend's http module, faked: every download held in ::av_held,
+# answered by the test.
+proc av_holding_backend {args} {
+    if {[lrange $args 0 1] ne {http download}} { return -code error "fake backend: $args" }
+    lappend ::av_held [dict create {*}[lrange $args 2 end]]
+}
+
+test avatar-reader-falls-back-once-when-the-download-errs \
+    {a url download that fails outright, or brings other bytes, asks the data node once by id; its error answer ends it} \
+    {*}$av_common -body {
+        set saved [c cget -owner]
+        c configure -owner av_failing_backend
+        try {
+            c avatar visible -jid alice@example.com
+            c.conn clear
+            c.conn feed [av_metadata alice@example.com [list \
+                [list -id $::av_hpng -type image/png -bytes 10 -url https://example.com/a.png]]]
+        } finally {
+            c configure -owner $saved
+        }
+        set req [av_last]
+        c.conn feed [j iq -type error -from alice@example.com -id [xsearch $req -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [llength [c.conn get_written]] [expr {[xsearch $req pubsub items item -get @id] eq $::av_hpng}] \
+            [c avatar data -hash $::av_hpng] $::av_updates
+    } -result {1 1 {} {}}
+
+# H5: at most four url fetches at once per account, the rest queued in
+# order and started as places free.
+test avatar-reader-runs-four-url-fetches-at-once \
+    {six contacts' url avatars start four downloads; each one ending starts the next waiting} \
+    {*}$av_common -body {
+        set ::av_held {}
+        set saved [c cget -owner]
+        c configure -owner av_holding_backend
+        try {
+            set imgs {}
+            foreach n {1 2 3 4 5 6} {
+                set who u$n@example.com
+                c roster StoreItem [j item -jid $who -subscription both]
+                c avatar visible -jid $who
+                set img "\x89PNG$n[string repeat \x02 30]"
+                lappend imgs $img
+                c.conn feed [av_metadata $who [list \
+                    [list -id [::sha1::sha1 -hex $img] -type image/png -bytes 10 -url https://example.com/$n.png]]]
+            }
+            set first [llength $::av_held]
+            {*}[dict get [lindex $::av_held 0] -command] [dict create status 200 size 1 url "" path "" data [lindex $imgs 0]]
+            set second [llength $::av_held]
+            {*}[dict get [lindex $::av_held 1] -onerror] "timeout"
+            set third [llength $::av_held]
+        } finally {
+            c configure -owner $saved
+        }
+        list $first $second $third [lmap o $::av_held { file tail [dict get $o -url] }] \
+            [expr {[c avatar data -hash [::sha1::sha1 -hex [lindex $imgs 0]]] eq [lindex $imgs 0]}]
+    } -result {4 5 6 {1.png 2.png 3.png 4.png 5.png 6.png} 1}
 
 test avatar-metadata-without-from-is-our-own \
     {a metadata event with no from is filed under our own bare JID} \
