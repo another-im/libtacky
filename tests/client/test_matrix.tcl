@@ -269,6 +269,35 @@ test matrix-the-outbound-session-rotates-at-its-count-and-when-a-member-leaves \
             [lmap g [lrange [::mxg::peer::read BOBLAPTOPB] end-1 end] { ::mxg::M jval [lindex $g 1] body }]
     } -result {101 1 1 1 {m101 after}}
 
+test matrix-a-second-dm-with-the-same-user-keeps-its-chat \
+    {a second DM bob makes with us comes to the same chat: its room gets a row naming the chat, so a member change in it is <Members> for the chat and no background error, and a message in it lands in the chat; the chat keeps its first room for sending} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "first"
+        ::mxg::pump
+        set ::mxg::traces {}
+        set bg [interp bgerror {}]
+        interp bgerror {} {apply {{m o} { lappend ::mxg::traces [dict get $o -errorinfo] }}}
+        try {
+            set n [llength [::mxg::events matrix <Members>]]
+            set plain "!plain[incr ::mxg::EvSeq]:matrix.org"
+            ::mxg::fromBob $plain m.room.member [::mxg::M jobj membership [::mxg::M jstr join] \
+                state_key [::mxg::M jstr $::mxg::BOB]]
+            ::mxg::fromBob $plain m.room.member [::mxg::M jobj membership [::mxg::M jstr invite] \
+                state_key [::mxg::M jstr $::mxg::ME]]
+            ::mxg::fromBob $plain m.room.message [::mxg::M jobj msgtype [::mxg::M jstr m.text] \
+                body [::mxg::M jstr second]] "" [dict create body second]
+            if {[catch {::mxg::pump} e o]} { lappend ::mxg::traces [dict get $o -errorinfo] }
+            update
+        } finally {
+            interp bgerror {} $bg
+        }
+        set members [lrange [::mxg::events matrix <Members>] $n end]
+        list $::mxg::traces [llength $members] [lsort -unique [lmap e $members { dict get $e -jid }]] \
+            [::mxg::bodies c $::mxg::BOBJID] [c matrix Routes $::mxg::BOBJID]
+    } -result [list {} 2 $::mxg::BOBJID {first second} 1]
+
 # ---- redactions, retractions, edits ------------------------------------------------------
 
 test matrix-a-redaction-retracts-the-row-and-keeps-its-history \

@@ -1046,7 +1046,8 @@ snit::type tacky_matrix {
         }
         $store commit $ops
         foreach room [$self RoomsOf $mxid] {
-            $client emit matrix <Members> -jid [dict get [$self Get room/$room] jid]
+            set jid [dict getdef [$self Get room/$room] jid ""]
+            if {$jid ne ""} { $client emit matrix <Members> -jid $jid }
         }
     }
 
@@ -1740,7 +1741,8 @@ snit::type tacky_matrix {
                 $self Put megolm_out/$room $o
             }
         }
-        $client emit matrix <Members> -jid [dict get [$self Get room/$room] jid]
+        set jid [dict getdef [$self Get room/$room] jid ""]
+        if {$jid ne ""} { $client emit matrix <Members> -jid $jid }
     }
 
     # The room of CHAT, asked of the gateway; CMD hears {ok ROOM} | {missing}
@@ -2944,9 +2946,19 @@ snit::type tacky_matrix {
         set room [dict get $f room]
         if {$room ne "" && ![dict exists $JidRoom [Bare $chat]]} {
             dict set JidRoom [Bare $chat] $room
-            if {![$self Has room/$room]} {
+        }
+        # Every room gets its row with its chat, a second room of a chat
+        # too (a Matrix user's second DM with us comes to the same JID): the
+        # chat keeps its first room for sending.
+        # A row an older build wrote without its chat gets it.
+        if {$room ne ""} {
+            set r [$self Get room/$room]
+            if {$r eq ""} {
                 $self Put room/$room [dict create jid [Bare $chat] \
                     direct [expr {![string match {*\?join} $chat]}] encrypted 0 algorithm "" members {}]
+            } elseif {[dict getdef $r jid ""] eq ""} {
+                dict set r jid [Bare $chat]
+                $self Put room/$room $r
             }
         }
         if {$room eq ""} { set room [dict getdef $JidRoom [Bare $chat] ""] }
@@ -3628,8 +3640,10 @@ snit::type tacky_matrix {
         $store commit $ops
         if {$masterOk} { catch {$client pte_seal publish matrix-verified} }
         foreach room [$self RoomsOf $mxid] {
-            $client emit matrix <Members> -jid [dict get [$self Get room/$room] jid]
-            $self EmitState [dict get [$self Get room/$room] jid]
+            set jid [dict getdef [$self Get room/$room] jid ""]
+            if {$jid eq ""} continue
+            $client emit matrix <Members> -jid $jid
+            $self EmitState $jid
         }
     }
 
