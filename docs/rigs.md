@@ -50,6 +50,7 @@ resolve).
 | test_file.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
 | test_flaky_send.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_gateway_register.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_gateway_upload.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_groupcall.tcl | 29 | 0 / 0 / 29 | 0 / 1 / 28 | 0 / 2 / 27 | 0 / 1 / 28 |
 | test_groupcall_video.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_jinglefile_jet2.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
@@ -109,7 +110,7 @@ resolve).
 | test_tier_keep.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 5 / 0 | 5 / 2 / 0 |
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
-| **total** | **499** | **348 / 26 / 125** | **361 / 12 / 126** | **301 / 80 / 118** | **298 / 85 / 116** |
+| **total** | **502** | **348 / 26 / 128** | **361 / 12 / 129** | **301 / 80 / 121** | **298 / 85 / 119** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -121,14 +122,14 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-11-11 at commit `6e136b52` (the 1.2.10 release tree before its test_microblog rig marking) by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs, MongooseIM 2 rigs, Openfire 2 rigs.
+Measured on 2026-11-11 at commit `8c0cd28f` by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs, MongooseIM 2 rigs, Openfire 2 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 473 | 0 | 41 |
-| ejabberd | 489 | 3 | 22 |
-| MongooseIM | 403 | 5 | 106 |
-| Openfire | 401 | 1 | 112 |
+| Prosody | 473 | 3 | 41 |
+| ejabberd | 494 | 1 | 22 |
+| MongooseIM | 405 | 4 | 108 |
+| Openfire | 402 | 3 | 112 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -137,7 +138,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_account_password.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_album.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 0 / 1 (notMongoose 1) | 6 / 0 / 1 (notOpenfire 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 10 / 1 / 0 | 10 / 0 / 1 (notOpenfire 1) |
+| test_avatar.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 10 / 0 / 1 (notOpenfire 1) |
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
@@ -148,7 +149,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_catchup_history.tcl | 19 / 0 / 0 | 19 / 0 / 0 | 19 / 0 / 0 | 18 / 0 / 1 (notOpenfire 1) |
 | test_catchup_rooms.tcl | 5 / 0 / 1 (notProsody 1) | 6 / 0 / 0 | 5 / 0 / 1 (notMongoose 1) | 1 / 0 / 5 (notOpenfire 5) |
 | test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_chatstates.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_chatstates.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 1 / 0 | 5 / 0 / 0 |
 | test_clients.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 0 / 4 (notMongoose 4) | 0 / 0 / 4 (notOpenfire 4) |
 | test_component.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
 | test_connection.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -159,8 +160,9 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 0 / 0 / 6 (notOpenfire 6) |
 | test_file.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_flaky_send.tcl | 18 / 0 / 0 | 16 / 2 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
+| test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_gateway_upload.tcl | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 1 / 2 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_video.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -170,7 +172,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_mds.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 1 / 0 / 4 (notMongoose 4) | 1 / 0 / 4 (notOpenfire 4) |
 | test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 11 / 0 / 3 (notOpenfire 3) |
 | test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notOpenfire 1) |
-| test_microblog.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 2 / 1 (notMongoose 1) | 1 / 0 / 2 (notOpenfire 2) |
+| test_microblog.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (notMongoose 3) | 1 / 0 / 2 (notOpenfire 2) |
 | test_mood_geoloc.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 3 / 0 / 4 (notMongoose 4) | 2 / 0 / 5 (notOpenfire 5) |
 | test_mtproto_direct.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notMongoose 1) | 5 / 0 / 0 |
 | test_mtproto_gateway.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -178,7 +180,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_config.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notMongoose 1) | 4 / 0 / 1 (notOpenfire 1) |
 | test_muc_edit.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 2 / 0 / 2 (withServer 2) | 4 / 0 / 0 |
 | test_muc_hats.tcl | 0 / 0 / 2 (notProsody 2) | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 0 / 0 / 2 (notOpenfire 2) |
-| test_muc_invite.tcl | 8 / 0 / 1 (notProsody 1) | 8 / 0 / 1 (notEjabberd 1) | 7 / 1 / 1 (notMongoose 1) | 7 / 0 / 2 (notOpenfire 2) |
+| test_muc_invite.tcl | 8 / 0 / 1 (notProsody 1) | 8 / 0 / 1 (notEjabberd 1) | 7 / 1 / 1 (notMongoose 1) | 6 / 1 / 2 (notOpenfire 2) |
 | test_muc_mention.tcl | 1 / 0 / 0 | 0 / 0 / 1 (notEjabberd 1) | 0 / 0 / 1 (notMongoose 1) | 0 / 0 / 1 (notOpenfire 1) |
 | test_muc_moderation.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_muc_own_nick.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 1 / 0 / 2 (notMongoose 2) | 2 / 0 / 1 (notOpenfire 1) |
@@ -192,10 +194,10 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notMongoose 1) | 0 / 0 / 1 (notOpenfire 1) |
 | test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_omemo_trust_start.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_otr.tcl | 7 / 0 / 0 | 6 / 1 / 0 | 7 / 0 / 0 | 4 / 1 / 2 (notOpenfire 2) |
+| test_otr.tcl | 6 / 1 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 5 / 0 / 2 (notOpenfire 2) |
 | test_people_directory.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
-| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_pep_statuses.tcl | 7 / 1 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_polls.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (withServer 3) | 3 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -212,7 +214,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_shared_pins.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
 | test_spaces.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 2 / 0 / 0 |
-| test_stickers.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 1 / 0 | 3 / 0 / 0 |
+| test_stickers.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_stories.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_strangers.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 | 0 / 0 / 2 (ejabberdOnly 2) | 0 / 0 / 2 (ejabberdOnly 2) |
@@ -228,13 +230,15 @@ Skipped on every rig measured (2):
 
 Failed in this run:
 
-- ejabberd `test_flaky_send.tcl` flaky-ack-lost-resumed
-- ejabberd `test_flaky_send.tcl` flaky-burst-fresh
-- ejabberd `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- MongooseIM `test_avatar.tcl` avatar-int-kept-after-nick-set
-- MongooseIM `test_microblog.tcl` microblog-int-a-contacts-post-commented-reacted-and-retracted
-- MongooseIM `test_microblog.tcl` microblog-int-the-attachments-node-keeps-every-reactor
+- Prosody `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
+- Prosody `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
+- Prosody `test_pep_statuses.tcl` pep-int-activity-clear-is-heard
+- ejabberd `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
+- MongooseIM `test_chatstates.tcl` chatstates-int-a-room-state-reaches-the-occupant-under-a-nick
+- MongooseIM `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
 - MongooseIM `test_muc_invite.tcl` muc-invite-int-members-only-while-away
-- MongooseIM `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
-- Openfire `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
+- MongooseIM `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
+- Openfire `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
+- Openfire `test_gateway_upload.tcl` gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service-encrypted
+- Openfire `test_muc_invite.tcl` muc-invite-int-members-only-while-away
 <!-- /stats:rigs-measured -->

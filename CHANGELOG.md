@@ -1,53 +1,72 @@
 # Changes
 
-## Unreleased
+## 1.2.11 — 2026-11-11
+
+Built on 1.2.10 (2afde863). A patch of the 1.2 line: uploads through a
+gateway's own service, hickory 0.26 with SRV on iOS, the interop runs'
+batch 7 findings (issue 29) and the MUC fuzzer's next ones.
 
 Host-visible
+- Apple hosts link `-framework SystemConfiguration` beside CoreFoundation
+  (tcl.mk's macOS and iOS libraries, the generated Package.swift,
+  docs/building.md): tacky-core reads the resolver configuration from
+  the system's dynamic store, so iOS, which has no /etc/resolv.conf and
+  fell back to the domain on 5222, looks up SRV records as every other
+  platform does. hickory-resolver is 0.26.3; the five hickory-proto
+  advisories are gone from audit.toml, which allows RUSTSEC-2026-0387
+  alone.
 - A file sent to a user or a room behind a gateway the account is
-  registered with (its domain in the roster at subscription to or both
-  and naming an identity of category gateway in its disco#info, as for
-  scheduled messages) goes to the gateway's own XEP-0363 service when the
-  peer's bare JID (a room's JID for a room) lists
-  `urn:xmpp:http:upload:0` in its disco#info, as a gateway serving its
-  users' uploads advertises it on their JIDs and never on its domain;
-  the slot is asked of that JID, in the clear over TLS whatever
-  `file_never_plain` says: the gateway is the recipient's side, and
-  nothing of the file is stored on the account's server.
-  `message send_file`, `send_album` (whose files then keep the album's
-  one-row form under `file_never_plain` too), a forward's re-upload and
-  `message upload_slot` (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
-  scheduled file keep to the account's own service (`message
-  upload_slot` takes `at` for a host's scheduled file). A peer that lists
-  no uploads, or gives no slot, leaves the file to the account's own
-  service as before, and so does a PUT to the gateway's slot that
-  fails (once, encrypted as the chat's rules say); the gateway's own
-  `<file-too-large/>` fails it (`file exceeds gateway limit`), since
-  the file would bounce there. `file upload` takes `peer` (the chat) for it. No
-  setting.
+  registered with (its domain in the roster at to or both, with a disco
+  identity of category gateway) goes to the gateway's own XEP-0363
+  service when the peer's bare JID lists `urn:xmpp:http:upload:0`, in
+  the clear over TLS whatever `file_never_plain` says (the gateway is
+  the recipient's side); a PUT there that fails goes once to the
+  account's own service, the gateway's `<file-too-large/>` fails the
+  upload (`file exceeds gateway limit`), and an OMEMO chat or a
+  scheduled file keeps to the account's own service. `file upload`
+  takes `peer`, `message upload_slot` takes `at`; an album's files to
+  such a peer keep the one-album form. The account's own upload probe
+  passes over any gateway identity. No setting.
 - `stickers catalogue` reads a service that pages its items (XEP-0059
-  inside `<pubsub/>`) page by page, 20 a page after the first and 25
-  pages at most, so a gateway listing its user's sticker sets
-  (`-jid` the gateway) is listed whole; a later page
-  that fails ends the list with what came before.
+  inside `<pubsub/>`) page by page, so a gateway listing its user's
+  sticker sets (`-jid` the gateway) is listed whole.
+- SCRAM: on a stream whose certificate only the user's time-limited
+  exception accepts (R3), a server asking for fewer than 4096
+  iterations ends the sign-in with an auth error naming the count,
+  before any proof is sent. A verified or pinned certificate takes any
+  count as before.
+- XEP-0264 thumbnails named by a cid (XEP-0231) are fetched only for a
+  message that came in clear, never for one read inside encryption; the
+  host derives the thumbnail from the downloaded file then.
+- A JID with a Unicode noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF)
+  in any part is invalid: refused on the way in, and `jid why` names
+  the part.
+- iOS build: an optional Mac Catalyst slice (`IOS_SDKS=... maccatalyst`,
+  experimental; the default slices unchanged).
+- A download answered 429 or 503 is asked again after its
+  `Retry-After` (60 s at most; 3 s then 6 s without one), twice at
+  most; the http done event, the transfer result and `file
+  transfer_done` carry `retry_after`.
 
 Fixes
-- A download answered 429 or 503 is asked again after the answer's
-  `Retry-After` (60 s at most), or after 3 s and then 6 s when it names
-  none, twice at most, before it fails; before, the first such answer
-  failed it (a gateway's per-account stream cap, a limiter before it).
-  The http library's done event, the transfer result and the host's
-  `file transfer_done` carry `retry_after`.
-- XEP-0084 avatars published by url only: at most four url fetches
-  run at once per account, the rest queued, and a url that gives no
-  image (an error, a status that is not 2xx such as a limiter's 429,
-  other bytes) is followed by one try of the data node's item under the
-  announced id. Before, a first roster of contacts behind a gateway
-  that publishes its avatars by url fetched them all at once and those
-  refused stayed without a picture until the next metadata.
-- The account's own upload service is never a gateway: a component the
-  server lists that names an identity of category gateway is passed
-  over by the upload probe even when it advertises XEP-0363, as a
-  gateway serving uploads for its own users' chats does.
+- XEP-0084 avatars published by url: four url fetches at once per
+  account, the rest queued; a url that gives no image is followed by
+  one try of the data node's item.
+- A backup holding a row stored at time zero (written by 1.2.8 or
+  earlier) restores again.
+- An IQ answer held while the stream was down that the next stream's
+  smaller XEP-0478 limit refuses goes out as policy-violation instead
+  of no answer.
+- A store's connection waits up to 5 s for a lock held elsewhere (an
+  export beside the live account) from its first read, rather than
+  failing "database is locked".
+- MUC and bookmarks (fuzzer): an abandoned join's stay is followed
+  through its renames, a left join the room never answers ends with
+  `<Left>`, a library join left before the room's disco#info sends
+  nothing, autojoin turned on while a leave is out joins again, and a
+  purge keeps the rooms being written.
+- A reply quoting a message the store lacks, with no `to`, reads with
+  no author.
 
 ## 1.2.10 — 2026-11-11
 
