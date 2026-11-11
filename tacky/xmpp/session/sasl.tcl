@@ -48,7 +48,10 @@
 # time-limited exception (`exception` in the link, a pin not counting) may be
 # anyone's on the path: such a stream gets SCRAM-*-PLUS or a bound HT token
 # and nothing else -- no PLAIN, no unbound SCRAM proof over a salt the peer
-# chose, no bearer token, no HT-SHA-256-NONE, no OAuth discovery.
+# chose, no bearer token, no HT-SHA-256-NONE, no OAuth discovery; and a
+# server-first asking for fewer than 4096 SCRAM iterations (RFC 7677's floor)
+# ends the authentication before any proof is sent (since 1.2.11). A verified
+# or pinned certificate still answers any count from 1 to MAX_ITERATIONS.
 #
 # XEP-0474: the first SCRAM challenge's h= must be the hash of what this
 # client saw offered (the mechanisms sorted and joined by U+001E, then U+001F
@@ -107,6 +110,12 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable NS_STREAM http://etherx.jabber.org/streams
     variable UPGRADES {UPGR-SCRAM-SHA-256 UPGR-SCRAM-SHA-1}
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it"
+    # R3's floor on SCRAM's iteration count (RFC 7677's 4096, a server
+    # SHOULD there): under an exception whoever ends the TLS may be the one
+    # asking, and a proof over few iterations is cheap to guess the password
+    # from offline, binding or not (since 1.2.11; interop #29 batch 7c,
+    # repro-fuzz-2).
+    variable EXCEPTION_MIN_ITERATIONS 4096
 }
 
 # -- small things ------------------------------------------------------------
@@ -849,6 +858,11 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
     set i [scram::Iterations $text]
     if {$i ne "" && ![scram::IterationsOk $i]} {
         Fail $S "authentication failed: the server asks for $i SCRAM iterations; this client spends between 1 and $::tacky::xmpp::session::scram::MAX_ITERATIONS"
+        return 0
+    }
+    variable EXCEPTION_MIN_ITERATIONS
+    if {$i ne "" && $i < $EXCEPTION_MIN_ITERATIONS && [Exception $S]} {
+        Fail $S "authentication failed: the server asks for $i SCRAM iterations, fewer than $EXCEPTION_MIN_ITERATIONS; the server's certificate is accepted only by an exception, so no proof that cheap to guess from is sent"
         return 0
     }
     foreach part [split $text ,] {

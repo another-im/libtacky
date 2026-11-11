@@ -521,10 +521,29 @@ test exception-select-bound-cases {the exception's other refusals and passes: no
         [pick [mechs OAUTHBEARER SCRAM-SHA-256-PLUS] {} $both -oauth-token tok]
 } -result {1 1 1 1 SCRAM-SHA-256-PLUS SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN OAUTHBEARER}
 
+test exception-scram-few-iterations-gets-no-proof {under an exception, a server-first asking for fewer than 4096 SCRAM iterations ends the authentication with the reason and no proof goes out, so whoever holds the stream cannot have a proof that is cheap to guess the password from; 4096 is answered, and a verified or pinned certificate still answers any count from 1 (since 1.2.11)} -body {
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    set out {}
+    foreach {link offer i} [list \
+            {exception 1} [mechs SCRAM-SHA-256-PLUS] 1 \
+            {exception 1} [mechs SCRAM-SHA-256-PLUS] 4095 \
+            {exception 1} [mechs SCRAM-SHA-256-PLUS] 4096 \
+            {} [mechs SCRAM-SHA-256] 1 \
+            {exception 1 pinned 1} [mechs SCRAM-SHA-256] 1] {
+        arig::new
+        arig::open $link $b
+        feats $offer
+        el [challenge [lindex [out] 0] $NS_SASL $i]
+        set reason [auth_reason [notable]]
+        lappend out [shape [out]] [string match "*asks for $i SCRAM iterations*fewer than 4096*exception*" $reason]
+    }
+    set out
+} -result {{} 1 {} 1 response 0 response 0 response 0}
+
 test exception-peer-scram-plus-signs-in-bound {under an exception, a peer offering -PLUS gets the login bound to the exporter, checked by the peer (tls.rs a_peer_trusted_by_an_exception_that_offers_scram_plus_is_signed_in_to_bound)} -body {
     set b [dict create exporter $::arig::EX end-point $::arig::EP]
     arig::new
-    set p [peer -tls 1 -bindings $b]
+    set p [peer -tls 1 -bindings $b -iterations 4096]
     linked $p {exception 1 direct_tls 1} $b
     list [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] scram] 1] [dict get [st link] sasl_mechanism]
 } -cleanup {
