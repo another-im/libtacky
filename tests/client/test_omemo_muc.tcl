@@ -7,6 +7,7 @@
 # lists (answerAdmin) and its archive, each fed at the connection so the
 # client's own dispatch decides where they go (test_omemo_client.tcl's
 # approach, with test_muc.tcl's stanzas).
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

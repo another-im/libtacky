@@ -347,7 +347,7 @@ test storm-the-peek-goes-ahead-of-the-account-nodes \
     } -result {1 1}
 
 test storm-no-matrix-lists-without-a-matrix-gateway \
-    {an account whose server and roster have no Matrix gateway asks for none of the Matrix lists at a fresh bind, nor at the next} \
+    {an account whose server and roster have no Matrix gateway asks for none of the Matrix lists at a fresh bind, nor at the next} -constraints {omemoBuilt olmBuilt} \
     {*}$storm_env -body {
         set first [::storm::own_nodes [::storm::connect]]
         ::storm::conn fire_disconnect "gone"
@@ -358,7 +358,7 @@ test storm-no-matrix-lists-without-a-matrix-gateway \
     } -result {{} {} 1}
 
 test storm-matrix-lists-once-a-matrix-gateway-is-seen \
-    {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} \
+    {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} -constraints {omemoBuilt olmBuilt} \
     {*}$storm_env -body {
         set ::storm::GwType matrix
         # Off by default since 1.2.0: on, as a host's experimental setting.

@@ -9,6 +9,7 @@
 # private messages are not a stranger's. test_omemo_client.tcl's stand-ins
 # (romeo as an omemo_test_peer, omemo_fake_server) play the other
 # side. Beside test_message_strangers.tcl, which holds the plaintext side.
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

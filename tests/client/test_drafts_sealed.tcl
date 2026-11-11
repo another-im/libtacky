@@ -10,6 +10,7 @@
 # test_pte.tcl); the drafts played in from other devices here are mostly the
 # urn:tacky:drafts:1 form v0.9.9-alpha3 and alpha4 published, which is
 # still read for one release under the same rules.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

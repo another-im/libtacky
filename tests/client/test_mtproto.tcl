@@ -6,6 +6,7 @@
 # for Telegram: what one device's chat sends (opaque data) is what the other
 # device's chat receives, so every key, seal and sequence number is the two
 # real engines' (tacky::xmpp::mtproto) and the gateway only relays.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

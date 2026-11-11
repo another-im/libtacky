@@ -4,6 +4,7 @@
 # full JID and fed to the other. Every message is built by one real engine
 # (tacky::xmpp::otr over tacky-crypto) and read by the other, and every row,
 # event, chat-list entry and wire stanza asserted on is the one a user meets.
+# protocols: otr
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

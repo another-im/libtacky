@@ -5,6 +5,7 @@
 # (test_drafts_sealed.tcl has the sealing itself); the items fed in from
 # "another device" are sealed to this one and signed by a second device of
 # the account, the phone (777), whose identity the client holds.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

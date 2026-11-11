@@ -7,6 +7,7 @@
 # own keys alone, a key no device holds yet applied when it comes, nothing
 # with auto trust off. Over omemo_harness.tcl, juliet the account, romeo
 # the contact (omemo_test_peer devices, OMEMO 2 bundles).
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::omemoharness

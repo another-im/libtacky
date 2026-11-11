@@ -10,6 +10,7 @@
 # romeo's device through the gateway's to-device queue and answers every
 # text with "echo: " and the text. Everything crosses the server: iqs
 # between the device's full JID and the gateway, room events as messages.
+# protocols: olm
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

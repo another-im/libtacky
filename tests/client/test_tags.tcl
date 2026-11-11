@@ -6,6 +6,7 @@
 # every change, never in clear, a newer list from another own device
 # applied, an older or unsigned one not, and nothing published without an
 # OMEMO identity.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

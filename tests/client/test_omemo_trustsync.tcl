@@ -6,6 +6,7 @@
 # (a verification ending blind trust, an accepted key accepted), waiting
 # while it does not hold that key yet, ignored for another key; and
 # unsigned, unsealed, foreign or older lists, or older entries, refused.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -9,6 +9,7 @@
 #
 # The harness (omemo_harness.tcl) plays the client and the server; its
 # `mongoose 1` gives the server MongooseIM's ways.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::omemoharness

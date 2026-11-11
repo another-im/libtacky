@@ -9,6 +9,7 @@
 # mutation. tacky::olm is the binding when it is built, else
 # matrix_olm_standin.tcl; the libolm vectors (fixtures/matrix) run on the
 # binding only.
+# protocols: olm
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto

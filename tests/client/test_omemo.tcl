@@ -9,6 +9,7 @@
 # Every test brings its own client and server up; nothing is shared. The
 # harness stands in for tacky_client until Phase 3 makes that constructible
 # under Tcl 9 (see omemo_harness.tcl).
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

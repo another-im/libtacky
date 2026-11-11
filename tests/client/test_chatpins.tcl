@@ -7,6 +7,7 @@
 # published over either; a pinned chat this device has no row for kept in
 # its place; pins made before the sync stamped and published, or replaced
 # by the node's list; and the closed chats never published.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

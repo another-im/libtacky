@@ -7,6 +7,7 @@
 # against the secret it kept and verifies B. The rig's account `test`
 # carries the OMEMO devices other suites left on its lists; they are left
 # alone.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

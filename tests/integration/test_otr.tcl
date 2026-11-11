@@ -4,6 +4,7 @@
 # the end reaches the other side. What the server keeps is checked too: the
 # archive it holds for juliet with romeo has the ordinary messages and
 # nothing of the secret chat (the no-store hints at work).
+# protocols: otr
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

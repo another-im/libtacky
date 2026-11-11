@@ -154,7 +154,7 @@ test webxdc-an-update-past-the-payload-bound-is-dropped \
     } -result {0 1 0 {}}
 
 test webxdc-an-encrypted-chat-gets-no-update-in-the-clear \
-    {with OMEMO on for the chat, send_update and send_realtime refuse ({WEBXDC ENCRYPTED}) and write nothing, file nothing; OMEMO off again, the update goes (audit 2026-11-02 W3-1)} \
+    {with OMEMO on for the chat, send_update and send_realtime refuse ({WEBXDC ENCRYPTED}) and write nothing, file nothing; OMEMO off again, the update goes (audit 2026-11-02 W3-1)} -constraints omemoBuilt \
     {*}$wx_common -body {
         $::_client omemo set_enabled -jid juliet@capulet.lit -value 1
         set before [llength [wx_written]]
@@ -171,7 +171,7 @@ test webxdc-an-encrypted-chat-gets-no-update-in-the-clear \
     } -result {1 {WEBXDC ENCRYPTED} 1 {WEBXDC ENCRYPTED} 0 0 0 1}
 
 test webxdc-a-secret-chat-gets-no-update-in-the-clear \
-    {an OTR secret chat (the peer's full JID), an MTProto one and an encrypted Matrix chat refuse send_update and send_realtime with their module's error, and nothing is written (audit 2026-11-02 W3-1)} \
+    {an OTR secret chat (the peer's full JID), an MTProto one and an encrypted Matrix chat refuse send_update and send_realtime with their module's error, and nothing is written (audit 2026-11-02 W3-1)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \
     {*}$wx_common -body {
         set otrChat juliet@capulet.lit/phone
         set mtChat juliet@capulet.lit/e2e-42

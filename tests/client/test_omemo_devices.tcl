@@ -6,6 +6,7 @@
 #
 # JIDs follow test_omemo.tcl: juliet@capulet.lit is the account under test,
 # romeo@montague.lit the peer.
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

@@ -10,6 +10,7 @@
 # says. Alice answers every text with "echo: " and the text, and can offer a
 # chat of her own. Romeo's device is a libtacky client on the rig, subscribed
 # to the gateway as a transport's user would be.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

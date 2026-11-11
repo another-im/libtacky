@@ -7,6 +7,7 @@
 # client's device on the same ratchet -- so what juliet seals, romeo opens with
 # his own keys and nothing of hers. The media is tacky::mockrtc, so the SDP
 # that reaches the backend can be read back.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -5,6 +5,7 @@
 # verdict, ending, the policy (version 3 only, instance tags, held offers),
 # the heartbeat, and what a peer can send that must be refused. Interop with
 # libotr and python-potr is tests/otr-interop/ (make test-otr-interop).
+# protocols: otr
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::otr

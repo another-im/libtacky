@@ -7,6 +7,7 @@
 # offline (as a server does for an iq to an unavailable full JID), and
 # carries each device's presence (with its caps) to the other user. Every
 # key, seal and sequence number is the two real engines'.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

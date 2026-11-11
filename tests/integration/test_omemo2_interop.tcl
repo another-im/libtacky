@@ -23,6 +23,7 @@
 # 2: the binding seals under `-profile v2` and the omemo module lists v2
 # among its profiles). Every case that needs OMEMO 2 to pass carries
 # omemo2; the others pass on a legacy-only build too.
+# protocols: omemo
 
 package require tcltest
 package require tacky::testhelpers

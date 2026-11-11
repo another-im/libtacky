@@ -5,6 +5,7 @@
 # the real omemo module over a fake PEP server, romeo an omemo_test_peer on
 # the same ratchet, so what juliet seals romeo opens with his own keys. bob
 # announces nothing, as Dino and Movim do. The media is tacky::mockmedia.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -281,7 +281,7 @@ test album-needs-two-files {one file is send_file's} \
     } -result {send_album: an album is two files or more}
 
 test album-into-omemo-goes-file-by-file \
-    {an encrypted chat gets a message per file, the caption attached to the last} \
+    {an encrypted chat gets a message per file, the caption attached to the last} -constraints omemoBuilt \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi

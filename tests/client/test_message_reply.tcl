@@ -207,7 +207,7 @@ proc reply_under_omemo {p} {
 }
 
 test reply-under-omemo-2-quotes-inside-the-envelope \
-    {a reply in an OMEMO 2 chat encrypts the quote with the body and carries its fallback inside the envelope} \
+    {a reply in an OMEMO 2 chat encrypts the quote with the body and carries its fallback inside the envelope} -constraints omemoBuilt \
     {*}$common -body {
         lassign [reply_under_omemo v2] plain extra stanza
         set fb ""
@@ -219,7 +219,7 @@ test reply-under-omemo-2-quotes-inside-the-envelope \
     } -result {1 {active fallback markable reply request} 11 0}
 
 test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
-    {under the legacy profile the quote is in the encrypted body and its fallback beside the ciphertext, where legacy readers look} \
+    {under the legacy profile the quote is in the encrypted body and its fallback beside the ciphertext, where legacy readers look} -constraints omemoBuilt \
     {*}$common -body {
         lassign [reply_under_omemo legacy] plain extra stanza
         list [string equal $plain "> hi there\nhello"] \

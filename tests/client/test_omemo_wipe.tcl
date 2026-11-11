@@ -8,6 +8,7 @@
 # juliet@capulet.lit is the account under test. Her other devices: 111 on
 # both lists with a bundle under each (an alpha1 install), 222 on the :2 list
 # alone with a label, and 333 a legacy bundle no list names any more.
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

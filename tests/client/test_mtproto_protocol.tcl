@@ -6,6 +6,7 @@
 # layers, the TL codec's every constructor, and a thousand messages with
 # holes and re-keys, and tacky-crypto's vectors (fixtures/mtproto, gen.py)
 # through the whole path. The interop with a real Telegram client is manual.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto

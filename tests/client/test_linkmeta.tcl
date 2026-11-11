@@ -372,14 +372,14 @@ proc lm_under_omemo {p} {
 }
 
 test linkmeta-under-omemo-2-the-preview-is-inside-the-envelope \
-    {an encrypted send hands the description to the envelope and writes none beside the ciphertext} \
+    {an encrypted send hands the description to the envelope and writes none beside the ciphertext} -constraints omemoBuilt \
     {*}$common -body {
         lassign [lm_under_omemo v2] tags st fetched
         list [expr {"Description" in $tags}] [llength [lm_desc $st]] $fetched
     } -result {1 0 https://ex.example/s}
 
 test linkmeta-under-legacy-omemo-nothing-is-fetched \
-    {a send that cannot carry a preview, the legacy profile carrying no extras, fetches no page, and the description is nowhere on the wire} \
+    {a send that cannot carry a preview, the legacy profile carrying no extras, fetches no page, and the description is nowhere on the wire} -constraints omemoBuilt \
     {*}$common -body {
         lassign [lm_under_omemo legacy] tags st fetched
         list [expr {"Description" in $tags}] [llength [lm_desc $st]] $fetched

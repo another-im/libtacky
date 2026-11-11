@@ -5,6 +5,7 @@
 # or raise {MTPROTO PARSE}, never anything else, and quickly; then mutated
 # envelopes sealed under a chat's key go through `receive`, which never
 # raises. The Rust side's libFuzzer target (mtproto, tacky-mtproto) covers open.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto

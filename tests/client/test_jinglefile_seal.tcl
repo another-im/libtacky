@@ -9,6 +9,7 @@
 # flight where a case says a server would). The media is tacky::mockrtc:
 # the SDP a data-only pc would produce is fed as the local description,
 # and the SDP the backend is given can be read back.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
