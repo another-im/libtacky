@@ -212,6 +212,8 @@ proc ::mxr::reset {} {
     set ::tacky::xmpp::client::matrixrtc::RESTART_MS 5000
     set ::tacky::xmpp::client::matrixrtc::EXPIRES_MS 14400000
     set ::tacky::xmpp::client::matrixrtc::REFRESH_HEADROOM_MS 5000
+    set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {500 1000 2000 4000 7000}
+    set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 30000
     set ::tacky::xmpp::client::matrixrtc::HOLD_MS 10000
     set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 10000
     set ::tacky::xmpp::client::matrixrtc::RESEND_MS 10000
@@ -771,17 +773,48 @@ test matrixrtc-someone-in-the-sfu-without-membership-is-not-subscribed \
         lmap c [::mxr::lk::calls session subscribe] { lrange $c 1 end }
     } -result {{TR_m1 0}}
 
+proc ::mxr::wait {ms} { after $ms {set ::mxr::waited 1}; vwait ::mxr::waited; ::mxg::pump }
+
 test matrixrtc-a-dropped-socket-is-resumed-with-the-sid \
-    {the SFU's socket closing while in the call reconnects with reconnect=1 (the session adds its own sid; resuming); after RESUME_TRIES failures the call is left} \
+    {the SFU's socket closing while in the call reconnects with reconnect=1 (the session adds its own sid; resuming) after the first back-off delay, not at once; the call is left once the next try would pass the budget since the drop} \
     {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {40 80 160}
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 400
         ::mxr::joined
         ::mxr::ws::event [dict create type close code 1006 reason gone]
-        set out [list [dict get [lindex $::mxr::ws::Conns end] url]]
-        set ::mxr::ws::Fail refused
-        ::mxr::ws::event [dict create type close code 1006 reason gone]
         ::mxg::pump
+        set out [list [llength $::mxr::ws::Conns]]
+        ::mxr::wait 60
+        lappend out [llength $::mxr::ws::Conns] [dict get [lindex $::mxr::ws::Conns end] url]
+        set ::mxr::ws::Fail refused
+        set t0 [clock milliseconds]
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        while {![llength [::mxr::ev <Left>]] && [clock milliseconds] - $t0 < 2000} { ::mxr::wait 20 }
         lappend out [llength $::mxr::ws::Conns] [lmap e [::mxr::ev <Left>] { string match "*could not be reached again*" [dict get $e -reason] }]
-    } -result {wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1 4 1}
+    } -result {1 2 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1 4 1}
+
+test matrixrtc-a-resume-backs-off-until-the-sfu-is-back \
+    {an SFU down for longer than the first tries (a restart) is tried again after growing delays, and the session's Reconnected puts the call back in joined with the back-off started over} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 1000
+        ::mxr::joined
+        set ::mxr::ws::Fail refused
+        set t0 [clock milliseconds]
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        while {[llength $::mxr::ws::Conns] < 4 && [clock milliseconds] - $t0 < 2000} { ::mxr::wait 10 }
+        set took [expr {[clock milliseconds] - $t0}]
+        set ::mxr::ws::Fail ""
+        ::mxr::wait 150
+        ::mxr::sfu [dict create type Reconnected]
+        set st [c groupcall status -jid $::mxg::BOBJID]
+        set out [list [expr {$took >= 30 + 60 + 120}] [llength $::mxr::ws::Conns] [llength [::mxr::ev <Left>]] \
+            [dict get $st joined]]
+        # Dropped again: the first delay again.
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        ::mxr::wait 50
+        lappend out [llength $::mxr::ws::Conns]
+    } -result {1 5 0 1 6}
 
 # ---- leaving ------------------------------------------------------------------------------
 
@@ -853,7 +886,7 @@ test matrixrtc-the-sockets-error-and-close-are-one-loss \
         set old [lindex $::mxr::ws::Conns end]
         ::mxr::ws::event [dict create type error error "connection reset"]
         ::mxr::ws::event [dict create type close code 1006 reason "" clean 0]
-        ::mxg::pump
+        ::mxr::wait 700
         set n [llength $::mxr::ws::Conns]
         {*}[dict get [dict get $old opts] -event] [dict get $old handle] [dict create type close code 1006 reason "" clean 0]
         ::mxg::pump

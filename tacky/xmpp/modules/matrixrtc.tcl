@@ -34,7 +34,8 @@
 #   connecting the SFU's WebSocket open, waiting for its JoinResponse
 #   joined     in the call
 #   resuming   the WebSocket dropped; reconnecting with the session's sid
-#              (RESUME_TRIES times, then leaving)
+#              after a growing back-off (RESUME_DELAYS_MS), leaving once
+#              RESUME_BUDGET_MS since the drop would be spent
 #   leaving    our leave sent, everything closed
 #
 # Membership (MembersOf). Generation A (org.matrix.msc3401.call.member,
@@ -123,9 +124,12 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The JWT service: deadline and answer size.
     variable HTTP_TIMEOUT_MS 10000
     variable HTTP_MAX 16384
-    # The SFU: how long a WebSocket may take, how often a drop is resumed.
+    # The SFU: how long a WebSocket may take; a drop resumed after each of
+    # these delays in turn (the last repeated; LiveKit's own client backs
+    # off alike), until the next try would pass the budget since the drop.
     variable WS_TIMEOUT_MS 10000
-    variable RESUME_TRIES 3
+    variable RESUME_DELAYS_MS {500 1000 2000 4000 7000}
+    variable RESUME_BUDGET_MS 30000
     # Our own echo, when the room id of a new DM is only learnt from it.
     variable ECHO_WAIT_MS 10000
     # The tick: the session's pings and the policy's use-delay.
@@ -1163,7 +1167,7 @@ snit::type tacky_matrixrtc {
             state joining gen A video $video ours $ours focus "" jwt "" sfu "" \
             member_id [NewId] delay_id "" event_id "" created [clock milliseconds] \
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} policy "" key_index -1 keys {} \
-            participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 restart "" refresh "" \
+            participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
             camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent ""]
@@ -1596,7 +1600,9 @@ snit::type tacky_matrixrtc {
         $self ArmTick $jid
     }
 
-    # A WebSocket gone: resumed with the session's sid, RESUME_TRIES times.
+    # A WebSocket gone: resumed with the session's sid after the next
+    # back-off delay, while RESUME_BUDGET_MS since the drop allows it (an
+    # SFU restarting takes seconds; tries at once would all miss it).
     method WsLost {jid why} {
         set s [dict get $Sess $jid]
         dict set Sess $jid ws ""
@@ -1605,15 +1611,32 @@ snit::type tacky_matrixrtc {
             $self Fail $jid "" "the call's server dropped us ($why)"
             return
         }
-        if {[dict get $s tries] >= [V RESUME_TRIES]} {
+        if {[dict get $s resume] ne ""} return
+        set now [clock milliseconds]
+        set lost [dict get $s lost_at]
+        if {$lost eq ""} {
+            set lost $now
+            dict set Sess $jid lost_at $now
+        }
+        set tries [dict get $s tries]
+        set delays [V RESUME_DELAYS_MS]
+        set delay [lindex $delays [expr {min($tries, [llength $delays] - 1)}]]
+        if {$now - $lost + $delay > [V RESUME_BUDGET_MS]} {
             $self Fail $jid "" "the call's server could not be reached again ($why)"
             return
         }
-        dict set Sess $jid tries [expr {[dict get $Sess $jid tries] + 1}]
+        dict set Sess $jid tries [expr {$tries + 1}]
         dict set Sess $jid state resuming
         $self Touch $jid
-        jlog inform "matrixrtc: $jid's SFU connection lost ($why); resuming"
-        $self Connect $jid [dict get $s sfu] [dict get $s jwt] 1
+        jlog inform "matrixrtc: $jid's SFU connection lost ($why); resuming in $delay ms"
+        dict set Sess $jid resume [after $delay [mymethod Resume $jid [dict get $s gen_n]]]
+    }
+
+    method Resume {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid resume ""
+        if {[dict get $Sess $jid state] ne "resuming"} return
+        $self Connect $jid [dict get $Sess $jid sfu] [dict get $Sess $jid jwt] 1
     }
 
     # One event of the LiveKit session.
@@ -1624,6 +1647,7 @@ snit::type tacky_matrixrtc {
             Reconnected      {
                 dict set Sess $jid state joined
                 dict set Sess $jid tries 0
+                dict set Sess $jid lost_at ""
                 $self Touch $jid
             }
             SubscriberOffer  { $self OnSubscriberOffer $jid [dict get $e sdp] }
@@ -1831,6 +1855,7 @@ snit::type tacky_matrixrtc {
         $self MediaCatch $jid setLocalDescription $pub -type offer
         dict set Sess $jid state joined
         dict set Sess $jid tries 0
+        dict set Sess $jid lost_at ""
         dict set Sess $jid since [clock microseconds]
         $self SaveRow $jid
         $self SettleRows $jid joined
@@ -2327,7 +2352,7 @@ snit::type tacky_matrixrtc {
     # leave's restart and the membership's refresh running.
     method Teardown {jid {rejoin 0}} {
         set s [dict get $Sess $jid]
-        set timers [expr {$rejoin ? {tick} : {restart refresh tick}}]
+        set timers [expr {$rejoin ? {resume tick} : {restart refresh resume tick}}]
         foreach t $timers {
             if {[dict get $s $t] ne ""} { after cancel [dict get $s $t] }
             dict set Sess $jid $t ""
