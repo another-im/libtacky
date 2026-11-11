@@ -227,7 +227,7 @@ test ht-exception-presents-a-bound-token-never-a-none-one {under an exception: a
     set out {}
     foreach m {HT-SHA-256-EXPR HT-SHA-256-NONE} {
         arig::new -fast-token the-token -fast-token-mechanism $m
-        set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b -fast-tokens the-token]
+        set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b -fast-tokens the-token -iterations 4096]
         linked $p {exception 1 direct_tls 1} $b
         set ok [until {[st ready]}]
         set d [lindex [peer_sasl2 $p] 0]
