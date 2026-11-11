@@ -534,3 +534,405 @@ test file-upload-unanswered-discovery-is-not-kept \
         upf_serve_slot
         list $first [llength [upf_events <Transfer>]]
     } -result {{failed {upload service discovery failed: remote-server-timeout}} 1}
+
+# -- a gateway's own upload service (since 1.2.11) ---------------------------------
+#
+# A file for a user or room behind a gateway the account is registered
+# with (its domain a roster item subscribed to) goes to the gateway's own
+# XEP-0363 service when the peer's bare JID lists it in its disco#info (the
+# gateway advertises uploads on its users' and rooms' JIDs, never on its
+# domain), in the clear: the gateway is the recipient's side.
+
+set UPF_GW tg.example.org
+set UPF_GWUSER 12345@tg.example.org
+set UPF_GWPUT https://up.test.example.com/tg/u/tok/pic.png
+set UPF_GWGET https://up.test.example.com/tg/u/tok/pic.png
+
+proc upf_gw_roster {{sub both}} {
+    $::_client roster StoreItem [j item -jid $::UPF_GW -subscription $sub]
+}
+
+# The disco#info of the peer $who (by default the gateway's user) behind
+# the gateway: the upload feature when $upload, and $max as its
+# max-file-size.
+#
+# The gateway's domain is asked first whether it is one (an identity of
+# category gateway): answered here as tackygram answers, the identity and
+# no upload feature, when that question is the last one out.
+proc upf_gw_info {{upload 1} {max 0} {who ""}} {
+    if {$who eq ""} { set who $::UPF_GWUSER }
+    upf_gw_domain
+    set iq [upf_request http://jabber.org/protocol/disco#info]
+    if {[xsearch $iq -get @to] ne $who} { error "disco#info went to [xsearch $iq -get @to]" }
+    upf_answer $iq result [format {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category %1$s -type registered
+            if {%2$d} { j feature -var urn:xmpp:http:upload:0 }
+            if {%3$d > 0} {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:http:upload:0 }
+                    j field -var max-file-size { j value -body %3$d }
+                }
+            }
+        }
+    } account $upload $max]
+}
+
+# The gateway domain's disco#info, when it is the last one asked: an
+# identity of category $category.
+proc upf_gw_domain {{category gateway}} {
+    set iq [upf_request http://jabber.org/protocol/disco#info]
+    if {[xsearch $iq -get @to] ne $::UPF_GW} return
+    upf_answer $iq result [format {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category %s -type telegram
+        }
+    } $category]
+}
+
+proc upf_gw_slot {} {
+    upf_answer [upf_request urn:xmpp:http:upload:0] result {
+        j slot -ns urn:xmpp:http:upload:0 {
+            j put -url $::UPF_GWPUT
+            j get -url $::UPF_GWGET
+        }
+    }
+}
+
+test file-upload-to-a-gateway-user-uses-the-gateways-service-in-the-clear \
+    {a file for a registered gateway's user asks the user's JID at the gateway for the slot, of the file's own size, and PUTs the file itself even with -encrypt 1} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set path [upf_file pic.png 2048]
+        upf_upload $path -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_gw_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        list [xsearch $req -get @to] [xsearch $req request -get @size] \
+            [expr {[dict get $t -path] eq $path}] [dict get $t -url] [upf_last] $::upf_res \
+            [catch {upf_request http://jabber.org/protocol/disco#items}]
+    } -result [list 12345@tg.example.org 2048 1 $UPF_GWPUT {done {}} $UPF_GWGET 1]
+
+test file-upload-to-a-gateway-room-uses-the-gateways-service \
+    {a room at the gateway's domain is asked by its JID, as a user is; an occupant's chat by the room's} \
+    {*}$upf_env -body {
+        upf_gw_roster to
+        upf_upload [upf_file pic.png 64] -peer -1001234@tg.example.org/Ann
+        upf_gw_info 1 0 -1001234@tg.example.org
+        xsearch [upf_request urn:xmpp:http:upload:0] -get @to
+    } -result -1001234@tg.example.org
+
+test file-upload-over-the-gateways-limit-fails \
+    {a file larger than the gateway's max-file-size fails before any slot is asked} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file big.png 4096] -peer $UPF_GWUSER
+        upf_gw_info 1 100
+        list [upf_last] [catch {upf_request urn:xmpp:http:upload:0}]
+    } -result {{failed {file exceeds gateway limit (4096 > 100)}} 1}
+
+test file-upload-gateway-without-uploads-uses-our-service-encrypted \
+    {a peer whose JID lists no uploads leaves the file to the account's own service, encrypted as -encrypt says} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info 0
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        list [xsearch $req -get @to] [xsearch $req request -get @size]
+    } -result {upload.test.example.com 2064}
+
+test file-upload-the-gateway-domain-itself-is-never-asked \
+    {the gateway's domain is asked only whether it is one, never for a slot; the peer's JID is asked for uploads, and an error answer from it leaves the file to the account's own service} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+        set first [upf_request http://jabber.org/protocol/disco#info]
+        upf_gw_domain
+        set iq [upf_request http://jabber.org/protocol/disco#info]
+        upf_answer $iq error {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        upf_serve_disco
+        set toDomain 0
+        foreach w [$::_client conn get_written] {
+            if {[xsearch $w -get @to] eq $UPF_GW} { incr toDomain }
+        }
+        list [xsearch $first -get @to] [xsearch $iq -get @to] $toDomain \
+            [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
+    } -result {tg.example.org 12345@tg.example.org 1 upload.test.example.com}
+
+# R1-24 of the tackygram 0.5 review: a subscribed bare domain that does
+# not say it is a gateway is no gateway, whatever its users' JIDs list.
+foreach {upf_how upf_what} {component {names no identity of category gateway} error {answers an error}} {
+    test file-upload-a-domain-without-the-gateway-identity-is-no-gateway-$upf_how \
+        "a registered domain whose disco#info $upf_what leaves the file to the account's own service, encrypted, its users never asked" \
+        {*}$upf_env -body {
+            upf_gw_roster
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            set iq [upf_request http://jabber.org/protocol/disco#info]
+            if {$upf_how eq "error"} {
+                upf_answer $iq error {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }
+            } else {
+                upf_gw_domain $upf_how
+            }
+            upf_serve_disco
+            set toUser 0
+            foreach w [$::_client conn get_written] {
+                if {[xsearch $w -get @to] eq $UPF_GWUSER} { incr toUser }
+            }
+            set req [upf_request urn:xmpp:http:upload:0]
+            list [xsearch $iq -get @to] $toUser [xsearch $req -get @to] \
+                [xsearch $req request -get @size]
+        } -result {tg.example.org 0 upload.test.example.com 2064}
+}
+
+test file-upload-gateway-refusing-the-slot-falls-back-to-our-service \
+    {a gateway that refuses the slot leaves the file to the account's own service} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        upf_answer [upf_request urn:xmpp:http:upload:0] error {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        list [xsearch $req -get @to] [xsearch $req request -get @size] \
+            [string match aesgcm://* $::upf_res] [upf_last]
+    } -result {upload.test.example.com 2064 1 {done {}}}
+
+# R1-24 of the tackygram 0.5 review: the gateway's own <file-too-large/>
+# ends the upload, with or without the limit it names; the account's own
+# service is never asked (the file would bounce at the gateway).
+foreach {upf_max upf_words} {100 {file exceeds gateway limit (2048 > 100)} "" {file exceeds gateway limit}} {
+    test file-upload-gateway-file-too-large-is-terminal-[expr {$upf_max eq "" ? "nolimit" : "limit"}] \
+        "a gateway refusing the slot as file-too-large fails the upload \"$upf_words\", the own service never asked" \
+        {*}$upf_env -body {
+            upf_gw_roster
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info
+            upf_answer [upf_request urn:xmpp:http:upload:0] error [format {
+                j error -type modify {
+                    j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j file-too-large -ns urn:xmpp:http:upload:0 {
+                        if {"%s" ne ""} { j max-file-size -body %s }
+                    }
+                }
+            } $upf_max $upf_max]
+            list [upf_last] [catch {upf_request http://jabber.org/protocol/disco#items}]
+        } -result [list [list failed $upf_words] 1]
+}
+
+# M18 of the tackygram 0.5 review: a PUT to the gateway's slot that fails
+# (a front refusing the body, 413) is tried once more through the
+# account's own service, encrypted as -encrypt says; a second failure there
+# is the end.
+test file-upload-gateway-put-failure-falls-back-once-encrypted \
+    {a failed PUT to the gateway's slot uploads the file again through the account's own service, encrypted under -encrypt 1, once} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        set t1 [lindex [upf_events <Transfer>] 0]
+        tacky file transfer_done -id [dict get $t1 -id] -status 413 -error ""
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set ts [upf_events <Transfer>]
+        set t2 [lindex $ts end]
+        tacky file transfer_done -id [dict get $t2 -id] -status 201 -error ""
+        list [dict get $t1 -url] [xsearch $req -get @to] [xsearch $req request -get @size] \
+            [llength $ts] [dict get $t2 -url] [string match aesgcm://* $::upf_res] [upf_last]
+    } -result [list $UPF_GWPUT upload.test.example.com 2064 2 $UPF_PUT 1 {done {}}]
+
+test file-upload-gateway-put-failure-then-own-failure-fails \
+    {a PUT failing at the gateway and again at the account's own service fails the upload with the second's words, plain when -encrypt 0} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 502 -error ""
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] end] -id] -status 500 -error ""
+        list [xsearch $req request -get @size] [llength [upf_events <Transfer>]] [upf_last] $::upf_res
+    } -result {2048 2 {failed {PUT status=ok code=500}} {}}
+
+test file-upload-gateway-not-registered-is-not-asked \
+    {a gateway domain at subscription from or none, or not in the roster, is not asked: the account's own service at once} \
+    {*}$upf_env -body {
+        set out {}
+        foreach sub {"" none from} {
+            $::_client conn clear
+            if {$sub ne ""} { upf_gw_roster $sub }
+            upf_upload [upf_file pic$sub.png 64] -peer $UPF_GWUSER
+            if {$sub eq ""} { upf_serve_disco }
+            set toGw 0
+            foreach w [$::_client conn get_written] {
+                if {[string match *tg.example.org [xsearch $w -get @to]]} { incr toGw }
+            }
+            lappend out $toGw [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
+            $::_client file cancel -id 7700
+        }
+        set out
+    } -result [lrepeat 3 0 upload.test.example.com]
+
+test file-upload-peer-of-our-own-domain-or-a-bare-domain-is-no-gateway \
+    {a contact of the account's own domain, or a bare domain, never routes to a gateway} \
+    {*}$upf_env -body {
+        $::_client roster StoreItem [j item -jid test.example.com -subscription both]
+        upf_gw_roster
+        list [$::_client file AtGateway bob@test.example.com] \
+            [$::_client file AtGateway $UPF_GW] [$::_client file AtGateway ""] \
+            [$::_client file AtGateway $UPF_GWUSER] [$::_client file AtGateway $UPF_GWUSER/res]
+    } -result {0 0 0 1 1}
+
+# send_file end to end: a server known to take no upload does not stop a
+# file for a gateway's user (the gateway may), and the message carries the
+# gateway's https GET URL in the clear, file_never_plain notwithstanding.
+test file-upload-send-file-to-a-gateway-user-sends-the-gateways-url \
+    {send_file to a gateway's user uploads to the gateway in the clear and sends its GET URL as body and OOB} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        $::_client omemo set_enabled -jid $UPF_GWUSER -value 0
+        set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+        try {
+            set ts [$::_client message send_file -chat $UPF_GWUSER -path [upf_file pic.png 2048]]
+            upf_gw_info
+            upf_gw_slot
+            set t [lindex [upf_events <Transfer>] 0]
+            tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        } finally {
+            set ::tacky_message::UploadServicesForTest ""
+        }
+        set msg ""
+        foreach w [$::_client conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $UPF_GWUSER} { set msg $w }
+        }
+        list [xsearch $msg body -get body] [xsearch $msg x -ns jabber:x:oob url -get body] \
+            [expr {[dict get $t -path] ne "" && [file size [dict get $t -path]] == 2048}]
+    } -result [list $UPF_GWGET $UPF_GWGET 1]
+
+test file-upload-own-service-is-never-a-gateway \
+    {a gateway among the server's items that serves uploads is passed over for the account's own service} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 64]
+        upf_answer [upf_request http://jabber.org/protocol/disco#items] result {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid $::UPF_GW
+                j item -jid $::UPF_SVC
+            }
+        }
+        set first [upf_request http://jabber.org/protocol/disco#info]
+        upf_answer $first result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+                j feature -var urn:xmpp:http:upload:0
+            }
+        }
+        upf_answer [upf_request http://jabber.org/protocol/disco#info] result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category store -type file
+                j feature -var urn:xmpp:http:upload:0
+            }
+        }
+        list [xsearch $first -get @to] [xsearch [upf_request urn:xmpp:http:upload:0] -get @to] \
+            [dict get [$::_client file services] upload]
+    } -result {tg.example.org upload.test.example.com upload.test.example.com}
+
+# -- a download answered 429 or 503 (M5 of the tackygram 0.5 review) ---------------
+#
+# Asked again after the answer's Retry-After (60 s at most), or a few
+# seconds doubling when it names none, twice at most; the rest as before.
+
+proc upf_wait {script {ms 5000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 $script]} {
+        if {[clock milliseconds] > $end} { return 0 }
+        after 10 {set ::upf_tick 1}
+        vwait ::upf_tick
+    }
+    return 1
+}
+
+# The host's answer to the newest <Transfer>: $status, its body written
+# first to the transfer's path for a 200, and $more (e.g. -retry_after N).
+proc upf_get_done {status {more {}}} {
+    set t [lindex [upf_events <Transfer>] end]
+    if {$status == 200} {
+        set f [open [dict get $t -path] wb]; puts -nonewline $f "picture"; close $f
+    }
+    tacky file transfer_done -id [dict get $t -id] -status $status -error "" {*}$more
+}
+
+test file-download-503-is-asked-again \
+    {a download answered 503 with no Retry-After is asked again after the short wait, and its 200 lands the file} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 20
+        try {
+            $::_client file download -url https://h.example/pic.png \
+                -command [list apply {{p} {set ::upf_res $p}}]
+            upf_get_done 503
+            set mid [list [llength [upf_events <Transfer>]] [lindex [upf_last] 0]]
+            set again [upf_wait { expr {[llength [upf_events <Transfer>]] == 2} }]
+            upf_get_done 200
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $mid $again [upf_last] [file isfile $::upf_res]
+    } -result {{1 active} 1 {done {}} 1}
+
+test file-download-429-gives-up-after-two-retries \
+    {a download answered 429 three times fails with the last answer's words; a 404 is never asked again} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 10
+        try {
+            $::_client file download -url https://h.example/busy.png
+            upf_get_done 429
+            upf_wait { expr {[llength [upf_events <Transfer>]] == 2} }
+            upf_get_done 429
+            upf_wait { expr {[llength [upf_events <Transfer>]] == 3} }
+            upf_get_done 429
+            set three [list [llength [upf_events <Transfer>]] [upf_last]]
+            $::_client file download -url https://h.example/gone.png
+            upf_get_done 404
+            after 100 {set ::upf_tick 1}; vwait ::upf_tick
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $three [llength [upf_events <Transfer>]] [upf_last]
+    } -result {{3 {failed {download: http status=ok code=429}}} 4 {failed {download: http status=ok code=404}}}
+
+test file-download-honours-retry-after \
+    {a 503's Retry-After (1 s) is the wait, not the default (a minute here); a cancel during the wait ends it with nothing asked again} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 60000
+        try {
+            $::_client file download -url https://h.example/ra.png
+            set t0 [clock milliseconds]
+            upf_get_done 503 {-retry_after 1}
+            set again [upf_wait { expr {[llength [upf_events <Transfer>]] == 2} } 4000]
+            set waited [expr {[clock milliseconds] - $t0}]
+            upf_get_done 503
+            set id [dict get [lindex [upf_events <Update>] end] -id]
+            $::_client file cancel -id $id
+            set n [llength [upf_events <Transfer>]]
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $again [expr {$waited >= 900 && $waited < 4000}] $n [lindex [upf_last] 0]
+    } -result {1 1 2 idle}

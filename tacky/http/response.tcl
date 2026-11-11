@@ -67,6 +67,22 @@ proc ::tacky::http::Header {headers name} {
     return ""
 }
 
+# A Retry-After header's VALUE (RFC 9110 §10.2.3) as whole seconds from
+# NOW (clock seconds): delta-seconds as given, an HTTP-date as the seconds
+# until it (0 once past), at most a day; "" when VALUE is neither.
+proc ::tacky::http::RetryAfter {value {now ""}} {
+    set value [string trim $value]
+    if {$value eq ""} { return "" }
+    if {$now eq ""} { set now [clock seconds] }
+    if {[regexp {^[0-9]{1,10}$} $value]} {
+        return [expr {min([scan $value %d], 86400)}]
+    }
+    if {[catch {clock scan $value -format {%a, %d %b %Y %H:%M:%S GMT} -gmt 1} at]} {
+        return ""
+    }
+    return [expr {min(max($at - $now, 0), 86400)}]
+}
+
 # How a body is framed, from the answer's headers: {chunked} when
 # Transfer-Encoding names chunked (whatever else it names), else {length N}
 # for a Content-Length that is a number, else {close}: a length that is no

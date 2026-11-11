@@ -44,8 +44,9 @@
 # -progress is called as `{*}$CMD $token $received $total` (total 0 while
 # unknown), a few times a second at most. -command is called once as
 # `{*}$CMD $token $result`, $result a dict {status ok|error code N message
-# TEXT error TEXT}: `ok` with the HTTP status of a completed exchange, any
-# status (the caller judges 2xx), `error` with code 0 for anything that did
+# TEXT error TEXT ?retry_after S?}: `ok` with the HTTP status of a completed exchange, any
+# status (the caller judges 2xx; a 429 or 503's Retry-After in seconds as
+# `retry_after`, when the backend says), `error` with code 0 for anything that did
 # not complete (no route, TLS, timeout, cancel, the limit, a host that
 # refused). A GET with -file writes its body there and never to memory; a
 # GET without -file, and any POST, keeps the answer in memory (a mebibyte at
@@ -97,8 +98,10 @@
 #                         max_bytes ca_file
 #   file <TransferCancel> id
 #   file transfer_progress id received total        (a notify from the host)
-#   file transfer_done    id status error ?url?    (status 0 when none; url the
-#                                                  one that answered, if known)
+#   file transfer_done    id status error ?url? ?retry_after?
+#                         (status 0 when none; url the one that answered,
+#                         if known; retry_after a 429 or 503's Retry-After
+#                         in seconds, since 1.2.11)
 
 # The builtin backend's client is tacky::http::* (tacky/http, Tcl; the
 # engine tacky::core::net::http in tacky/core/net until 2026-10-08),
@@ -286,8 +289,11 @@ snit::type tacky_transfer {
     # followed (the builtin client reports it; a host may) -- and rides in
     # the result as `url` when known, so a caller with a rule about hosts
     # judges the host that answered (file.tcl OnDownloaded).
+    # -retry_after is a 429 or 503's Retry-After in seconds (the builtin
+    # client's, or the host's), and rides as `retry_after` (file.tcl
+    # OnDownloaded waits it).
     method done {args} {
-        array set o {-id "" -status 0 -error "" -body "" -url ""}
+        array set o {-id "" -status 0 -error "" -body "" -url "" -retry_after ""}
         array set o $args
         set tok $o(-id)
         if {![info exists Transfers($tok)]} return
@@ -295,6 +301,7 @@ snit::type tacky_transfer {
             set result [dict create status ok code $o(-status)]
             if {[dict get $Transfers($tok) memory]} { dict set result body $o(-body) }
             if {$o(-url) ne ""} { dict set result url $o(-url) }
+            if {[string is entier -strict $o(-retry_after)]} { dict set result retry_after $o(-retry_after) }
         } else {
             set result [dict create status error code 0 message $o(-error) error $o(-error)]
         }
@@ -314,7 +321,7 @@ snit::type tacky_transfer {
                     }
                     $self done -id [dict get $ev id] -status [dict get $ev status] \
                         -error [dict get $ev error] -body [dict get $ev body] \
-                        -url [dict getdef $ev url ""]
+                        -url [dict getdef $ev url ""] -retry_after [dict getdef $ev retry_after ""]
                 }
             }
         }

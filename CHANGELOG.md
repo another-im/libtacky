@@ -1,5 +1,54 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- A file sent to a user or a room behind a gateway the account is
+  registered with (its domain in the roster at subscription to or both
+  and naming an identity of category gateway in its disco#info, as for
+  scheduled messages) goes to the gateway's own XEP-0363 service when the
+  peer's bare JID (a room's JID for a room) lists
+  `urn:xmpp:http:upload:0` in its disco#info, as tackygram from 0.5
+  advertises it on its users' and rooms' JIDs and never on its domain;
+  the slot is asked of that JID, in the clear over TLS whatever
+  `file_never_plain` says: the gateway is the recipient's side, and
+  nothing of the file is stored on the account's server.
+  `message send_file`, `send_album` (whose files then keep the album's
+  one-row form under `file_never_plain` too), a forward's re-upload and
+  `message upload_slot` (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
+  scheduled file keep to the account's own service (`message
+  upload_slot` takes `at` for a host's scheduled file). A peer that lists
+  no uploads, or gives no slot, leaves the file to the account's own
+  service as before, and so does a PUT to the gateway's slot that
+  fails (once, encrypted as the chat's rules say); the gateway's own
+  `<file-too-large/>` fails it (`file exceeds gateway limit`), since
+  the file would bounce there. `file upload` takes `peer` (the chat) for it. No
+  setting.
+- `stickers catalogue` reads a service that pages its items (XEP-0059
+  inside `<pubsub/>`) page by page, 20 a page after the first and 25
+  pages at most, so a gateway listing its user's Telegram sticker sets
+  (`-jid` the gateway, tackygram from 0.5) is listed whole; a later page
+  that fails ends the list with what came before.
+
+Fixes
+- A download answered 429 or 503 is asked again after the answer's
+  `Retry-After` (60 s at most), or after 3 s and then 6 s when it names
+  none, twice at most, before it fails; before, the first such answer
+  failed it (a gateway's per-account stream cap, a limiter before it).
+  The http library's done event, the transfer result and the host's
+  `file transfer_done` carry `retry_after`.
+- XEP-0084 avatars published by url only: at most four url fetches
+  run at once per account, the rest queued, and a url that gives no
+  image (an error, a status that is not 2xx such as a limiter's 429,
+  other bytes) is followed by one try of the data node's item under the
+  announced id. Before, a first roster of contacts behind a gateway
+  that publishes its avatars by url fetched them all at once and those
+  refused stayed without a picture until the next metadata.
+- The account's own upload service is never a gateway: a component the
+  server lists that names an identity of category gateway is passed
+  over by the upload probe even when it advertises XEP-0363, as a
+  gateway serving uploads for its own users' chats does.
+
 ## 1.2.10 — 2026-11-11
 
 Built on 1.2.9 (862ed8ad). A patch of the 1.2 line: the interop VM

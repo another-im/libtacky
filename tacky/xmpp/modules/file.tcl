@@ -120,7 +120,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] \
+#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -142,6 +142,21 @@ catch {package require tacky::crypto}
 # is the storage service's XEP-0050 `keep` command: one of our transient URLs
 # copied into the personal storage, the new URL handed back -- with the
 # aesgcm fragment of the original carried over, since the bytes are the same.
+#
+# A gateway's own upload service (since 1.2.11). `upload -peer CHAT` names
+# the chat the file is for; when CHAT is a user or a room behind a gateway
+# the account is registered with (AtGateway: its domain a roster item
+# subscribed to) and CHAT's own bare JID lists XEP-0363 in its disco#info
+# (GatewayService: the gateway's domain names an identity of category
+# gateway, and it advertises uploads on its users' and rooms' JIDs, never
+# on its domain; its max-file-size the limit), the slot is
+# asked of that JID and the file goes up in the clear, -encrypt notwithstanding:
+# the gateway is the recipient's side (tackygram hands the bytes straight
+# to Telegram) and nothing of the file is stored on our server. A gateway
+# that gives no slot sends the file to the account's own service, as
+# -encrypt says. `message` passes -peer only for a chat with no encryption
+# of its own (message UploadPeer), and never for a scheduled file, which
+# the gateway would have to keep until it goes.
 
 snit::type tacky_file {
     option -client -readonly yes
@@ -1062,6 +1077,41 @@ snit::type tacky_file {
         }
     }
 
+    # A download answered 429 or 503 (M5 of the tackygram 0.5 review: a
+    # gateway's per-account stream cap, a limiter before it, a service
+    # restarting) is asked again after the answer's Retry-After, at most
+    # RETRY_AFTER_MAX_S, or RETRY_BASE_MS doubling when it names none (the
+    # host backend never does), RETRY_TRIES times; 1 when it will be. The
+    # wait is the transfer's timer, so a cancel or the end stops it, and
+    # the host sees the transfer go on, never failed in between.
+    typevariable RETRY_TRIES 2
+    typevariable RETRY_BASE_MS 3000
+    typevariable RETRY_AFTER_MAX_S 60
+    method RetryLater {id full result} {
+        set tries [dict getdef $Transfers($id) retries 0]
+        if {$tries >= $RETRY_TRIES} { return 0 }
+        dict set Transfers($id) retries [incr tries]
+        set ms [expr {$RETRY_BASE_MS << ($tries - 1)}]
+        set ra [dict getdef $result retry_after ""]
+        if {[string is entier -strict $ra]} {
+            set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
+        }
+        jlog inform "download of [log_url [dict get $Transfers($id) url]]: HTTP [dict get $result code], again in $ms ms ($tries of $RETRY_TRIES)"
+        catch {file delete -- $full.part}
+        dict set Transfers($id) httptoken ""
+        catch {after cancel [dict get $Transfers($id) timer]}
+        dict set Transfers($id) timer [after $ms [mymethod Refetch $id [dict get $Transfers($id) serial] $full]]
+        return 1
+    }
+
+    method Refetch {id serial full} {
+        if {![$self Current $id $serial]} return
+        dict set Transfers($id) timer ""
+        dict set Transfers($id) loaded 0
+        dict set Transfers($id) lastfrac -1
+        $self StartFetch $id $full
+    }
+
     # The gateway's answer for an MTProto secret chat's file: the https url
     # of its ciphertext (fetched as any download, under the user's gates),
     # with the key and iv OnDownloaded decrypts it with (AES-256-IGE,
@@ -1154,6 +1204,7 @@ snit::type tacky_file {
             $self Terminal $id idle autofetch-foreign
             return
         }
+        if {$st eq "ok" && $nc in {429 503} && [$self RetryLater $id $full $result]} return
         if {$st ne "ok" || $nc < 200 || $nc >= 300} {
             set why [expr {[dict exists $result error]
                 ? [dict get $result error] : "http status=$st code=$nc"}]
@@ -2111,7 +2162,7 @@ snit::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0}
+        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
@@ -2145,9 +2196,33 @@ snit::type tacky_file {
         # was offered as a download and never drawn; Gajim and Conversations
         # upload their own encrypted files with the file's type.
         set name [file tail $path]
-        set putPath $path
         set mime [attachment_mime $name]
-        if {$opts(-encrypt)} {
+        # A file for a user or a room behind a gateway the account is
+        # registered with goes to that gateway's own upload service when
+        # it has one (GatewayService), in the clear: it is the recipient's
+        # side already, and nothing of it is stored on our server. The
+        # account's own service otherwise, and when the gateway gives no
+        # slot. Asked first, the file encrypted only once the answer is
+        # known.
+        if {[$self AtGateway $opts(-peer)]} {
+            dict set Transfers($id) total [file size $path]
+            dict set Transfers($id) encrypt 0
+            dict set Transfers($id) phase xmpp
+            $self Watch $id
+            $self EmitUpdate $id
+            set serial [dict get $Transfers($id) serial]
+            $self GatewayService $opts(-peer) [mymethod OnGatewayForUpload $id $serial \
+                $path $name $mime $opts(-encrypt) $opts(-personal)]
+            return
+        }
+        $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
+    }
+
+    # Upload $id to the account's own service: encrypted first when
+    # $encrypt says, then discovery, the slot and the PUT.
+    method UploadOwn {id path name mime encrypt personal} {
+        set putPath $path
+        if {$encrypt} {
             if {[catch {$self EncryptToTemp $path} enc]} {
                 $self Terminal $id failed "encrypt: $enc"
                 return
@@ -2159,14 +2234,140 @@ snit::type tacky_file {
         }
         set size [file size $putPath]
         dict set Transfers($id) total $size
-        dict set Transfers($id) encrypt $opts(-encrypt)
+        dict set Transfers($id) encrypt $encrypt
         # Discovery and the slot IQ under the same watch (paused while the
         # stream is down: OnInterrupted); the PUT re-arms it.
         dict set Transfers($id) phase xmpp
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $putPath $size $name $mime $opts(-personal)]
+            [dict get $Transfers($id) serial] $putPath $size $name $mime $personal]
+    }
+
+    # The gateway's answer for upload $id: its service and limit, or ""
+    # for none, then the account's own service.
+    method OnGatewayForUpload {id serial path name mime encrypt personal service max} {
+        if {![$self Current $id $serial]} return
+        if {$service eq ""} {
+            $self UploadOwn $id $path $name $mime $encrypt $personal
+            return
+        }
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
+        }
+        set size [file size $path]
+        if {$max > 0 && $size > $max} {
+            $self Terminal $id failed "file exceeds gateway limit ($size > $max)"
+            return
+        }
+        dict set Transfers($id) gateway $service
+        # What the account's own service takes if the PUT to the gateway
+        # fails (GatewayPutFailed): the file as the caller asked for it.
+        dict set Transfers($id) gwfallback [list $path $name $mime $encrypt $personal]
+        $self RequestSlot $service $name $size $mime \
+            [mymethod OnGatewaySlot $id $serial $path $name $mime $encrypt $personal $service]
+    }
+
+    # A gateway that gives no slot (it refused, or its answer was no
+    # https slot) sends the file to the account's own service instead, as
+    # if the gateway had none. Its <file-too-large/> is the end (R1-24 of
+    # the tackygram 0.5 review): the recipient's network takes no file that
+    # big, and one sent through our own service would only bounce when the
+    # gateway fetched it.
+    method OnGatewaySlot {id serial path name mime encrypt personal service slot} {
+        if {![$self Current $id $serial]} return
+        lassign $slot putUrl getUrl headers why
+        set tooLarge [$self GatewayTooLarge $why [dict get $Transfers($id) total]]
+        if {$tooLarge ne ""} {
+            $self Terminal $id failed $tooLarge
+            return
+        }
+        if {$putUrl eq "" || $getUrl eq ""} {
+            jlog inform "upload $id: $service at its gateway gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
+            dict unset Transfers($id) gateway
+            $self UploadOwn $id $path $name $mime $encrypt $personal
+            return
+        }
+        $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # A gateway's slot refusal $why (OnSlotResult's words) for a file of
+    # $size bytes, when it is XEP-0363's <file-too-large/>: the words the
+    # upload fails with, as the gateway's advertised limit says them
+    # (`file exceeds gateway limit (SIZE > MAX)`, or with no limit given
+    # `file exceeds gateway limit`); "" for any other refusal.
+    method GatewayTooLarge {why size} {
+        if {![string match "slot refused: file-too-large*" $why]} { return "" }
+        if {[regexp {max-file-size=(\d+)} $why -> max]} {
+            return "file exceeds gateway limit ($size > $max)"
+        }
+        return "file exceeds gateway limit"
+    }
+
+    # Whether $peer, a chat's JID, is a user or a room behind a gateway
+    # the account is registered with: a localpart at a domain not the
+    # account's own, that domain a roster item subscribed to (to or both),
+    # as XEP-0100 registration leaves it. The roster alone, no network:
+    # GatewayService asks the gateway what it serves.
+    method AtGateway {peer} {
+        if {$peer eq "" || [$client kind] ne "client"} { return 0 }
+        if {[catch {list [jid username $peer] [jid domain $peer]} parts]} { return 0 }
+        lassign $parts user dom
+        if {$user eq "" || $dom eq ""} { return 0 }
+        if {[string equal -nocase $dom [jid domain [$client cget -jid]]]} { return 0 }
+        if {[catch {$client roster subscription -jid $dom} sub]} { return 0 }
+        expr {$sub in {to both}}
+    }
+
+    # The upload service of $peer behind its gateway, as {*}$cmd JID MAX:
+    # the peer's own bare JID (a room's JID for a room or its occupant)
+    # when its disco#info lists XEP-0363, and its max-file-size (0 for
+    # none said); "" 0 when it does not, or $peer is at no gateway we are
+    # registered with (AtGateway). The gateway advertises uploads on its
+    # users' and rooms' JIDs only, never on its own domain, so a client
+    # looking for the server's upload service among the domain's items
+    # never takes the gateway for it (tackygram from 0.5). The disco#info
+    # is the session's shared answer (disco ask), asked once.
+    #
+    # The gateway's own domain must say it is one first (an identity of
+    # category gateway in its disco#info, as schedule.tcl's Trusted asks
+    # since the audit of 2026-10-26): a subscribed bare-domain item alone
+    # is any service the user ever subscribed to, and its users' files are
+    # not to go up in the clear because of it (R1-24 of the tackygram 0.5
+    # review). Both answers are the session's shared ones (disco ask).
+    method GatewayService {peer cmd} {
+        if {![$self AtGateway $peer]} {
+            {*}$cmd "" 0
+            return
+        }
+        set dom [jid domain $peer]
+        if {[catch {::tacky::disco::ask $client $dom [mymethod OnGatewayDomainInfo $peer $cmd]} err]} {
+            jlog debug "upload: $dom not asked: $err"
+            {*}$cmd "" 0
+        }
+    }
+
+    method OnGatewayDomainInfo {peer cmd stanza} {
+        if {[xsearch $stanza -get @type] ne "result"
+                || "gateway" ni [xsearch $stanza query identity -gather @category]} {
+            {*}$cmd "" 0
+            return
+        }
+        set bare [jid bare $peer]
+        if {[catch {::tacky::disco::ask $client $bare [mymethod OnGatewayInfo $bare $cmd]} err]} {
+            jlog debug "upload: $bare not asked: $err"
+            {*}$cmd "" 0
+        }
+    }
+
+    method OnGatewayInfo {bare cmd stanza} {
+        if {[xsearch $stanza -get @type] ne "result"
+                || [llength [xsearch $stanza query feature @var $NS]] == 0} {
+            {*}$cmd "" 0
+            return
+        }
+        {*}$cmd $bare [$self ReadMaxFileSize $stanza]
     }
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
@@ -2257,8 +2458,34 @@ snit::type tacky_file {
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
+            if {[$self GatewayPutFailed $id "PUT: $err"]} return
             $self Terminal $id failed "PUT: $err"
         }
+    }
+
+    # A PUT to a gateway's slot that failed (M18 of the tackygram 0.5
+    # review: a front before the gateway that takes no body that big, or
+    # the gateway down) is tried once more through the account's own
+    # service, under the rule that service has for the chat: encrypted
+    # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
+    # never the gateway's plain exception. 1 when that upload started.
+    method GatewayPutFailed {id why} {
+        if {![dict exists $Transfers($id) gwfallback]} { return 0 }
+        lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
+        jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
+        dict unset Transfers($id) gwfallback
+        dict unset Transfers($id) gateway
+        dict unset Transfers($id) puturl
+        set tok [dict get $Transfers($id) httptoken]
+        dict set Transfers($id) httptoken ""
+        if {$tok ne ""} { catch {$self Transfer forget $tok} }
+        dict set Transfers($id) lastfrac -1
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return 1
+        }
+        $self UploadOwn $id $path $name $mime $encrypt $personal
+        return 1
     }
 
     # The staged ciphertext of upload $id made again from its file, its new
@@ -2311,6 +2538,7 @@ snit::type tacky_file {
         } else {
             set why "PUT status=$st code=$nc"
             if {[dict exists $result error]} { append why " ([dict get $result error])" }
+            if {[$self GatewayPutFailed $id $why]} return
             $self Terminal $id failed $why
         }
     }
@@ -2358,12 +2586,24 @@ snit::type tacky_file {
             $self SlotFailed $ecb "no upload service advertised by server"
             return
         }
+        $self SlotAt $serviceJid $max $name $size $mime $cmd $ecb
+    }
+
+    # A slot of $serviceJid (limit $max, 0 for none) for a caller that
+    # PUTs itself: `slot`'s, and `message upload_slot`'s at a chat's
+    # gateway (GatewayService), whose words say "gateway limit".
+    method SlotAt {serviceJid max name size mime cmd ecb {what server}} {
+        if {$size == 0} {
+            $self SlotFailed $ecb "file is empty"
+            return
+        }
         # Refused here rather than on the PUT: the server would reject it, but
         # only after the caller had sent every byte.
         if {$max > 0 && $size > $max} {
-            $self SlotFailed $ecb "file exceeds server limit ($size > $max)"
+            $self SlotFailed $ecb "file exceeds $what limit ($size > $max)"
             return
         }
+        if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
             [mymethod OnSlotForCaller $cmd $ecb $max]
     }
@@ -2614,8 +2854,14 @@ snit::type tacky_file {
             -command [mymethod IfProbe $ProbeGen OnDiscoInfo $first $items]
     }
 
+    # A gateway (identity category gateway) is never the account's own
+    # service, whatever it advertises: one that serves XEP-0363 takes
+    # uploads for its own users' chats only, and the server lists it among
+    # its items like any component (since 1.2.11; tackygram 0.5 advertises
+    # uploads on its users' JIDs, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
-        if {[llength [xsearch $stanza query feature @var $NS]] > 0} {
+        if {[llength [xsearch $stanza query feature @var $NS]] > 0
+                && "gateway" ni [xsearch $stanza query identity -gather @category]} {
             set max [$self ReadMaxFileSize $stanza]
             if {[llength [xsearch $stanza query feature @var $NS_STORAGE]] > 0} {
                 if {$StorageJid eq ""} {
