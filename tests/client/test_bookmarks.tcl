@@ -823,3 +823,28 @@ test bookmarks-echo-of-an-earlier-write-while-the-next-is-out-changes-nothing \
         }
         list $joins [c bookmarks autojoin -jid room@muc.example.com]
     } -result {0 0}
+
+test bookmarks-autojoin-on-while-a-leave-is-out-joins-again \
+    {in the room, left (the room has not answered the leave), then autojoin turned on: the room is joined again, not left behind as one we are in} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        c muc leave -jid room@muc.example.com
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        set joins {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st -get @type] eq ""
+                    && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+                lappend joins [xsearch $st -get @to]
+            }
+        }
+        set joins
+    } -result {room@muc.example.com/me}

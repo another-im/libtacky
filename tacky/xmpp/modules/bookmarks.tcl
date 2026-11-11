@@ -1510,8 +1510,12 @@ snit::type tacky_bookmarks {
 
     # Whether we are in $jid or a join of it is in flight: a room joining
     # already (a fresh stream's rejoin after <Left>, a join of the host's)
-    # is neither joined a second time nor left behind by a removal.
+    # is neither joined a second time nor left behind by a removal. A room
+    # we are leaving is neither (since 1.2.10): autojoin turned on before
+    # the room answered the leave joins it again (muc `join` after a leave
+    # joins for real), where it used to wait for nothing and stay out.
     method InOrJoining {jid} {
+        if {![catch {$client muc IsLeaving $jid} leaving] && $leaving} { return 0 }
         if {[$client muc is_joined -jid $jid]} { return 1 }
         expr {![catch {$client muc IsJoining $jid} joining] && $joining}
     }

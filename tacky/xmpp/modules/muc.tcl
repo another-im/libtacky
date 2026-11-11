@@ -3088,6 +3088,13 @@ snit::type tacky_muc {
         info exists Rooms([jid norm $jid])
     }
 
+    # A leave of ours is out for the room: in it or joining it, we are on
+    # our way out (since 1.2.10).
+    method IsLeaving {jid} {
+        set jid [jid norm $jid]
+        expr {[info exists Rooms($jid)] && [dict get $Rooms($jid) leaving]}
+    }
+
     tackymethod rooms {args} {
         set result {}
         foreach jid [array names Rooms] {
