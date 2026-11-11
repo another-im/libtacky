@@ -296,13 +296,17 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   write format is `<transports/>`'s, or the live members' under `auto`.
 - **Leave** (`Leave`): our membership event empty (generation A) or with
   `membership leave` (generation B), the delayed leave cancelled, the SFU
-  left. A membership of ours that expires while we are in the call is sent
-  again.
+  left. A generation A membership of ours is sent again shortly before its
+  `expires` runs out while we are in the call, whether or not the delayed
+  leave is in place. A dropped SFU socket is resumed after 0.5, 1, 2, 4 and
+  then 7 s, the call left once 30 s since the drop would be passed.
 - **Ring** (`OnNotification`): a `ring` notification from a live member,
   within `min(sender_ts, ts) + lifetime` (20 s of clock slack), while we
   are not in the call, writes the chat's XEP-0482-shaped invite row
   (`kind call`, `room` the chat JID, `id` `<room_id>#<slot>`) and rings
-  (`groupcall <Invited>`). Our own start sends one notification
+  (`groupcall <Invited>`); a legacy `m.call.invite` still ringing in the
+  same DM is ended then (rejected busy: `m.call.hangup` `user_busy`), the
+  newer call winning. Our own start sends one notification
   (`org.matrix.msc4075.rtc.notification`, `notification_type ring`,
   `lifetime 30000`, `m.mentions` `{user_ids: [peer]}` in a DM and `{room:
   true}` in a room, `m.relates_to` our member event, `call_intent`).

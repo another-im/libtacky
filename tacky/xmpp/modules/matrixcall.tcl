@@ -134,6 +134,19 @@ snit::type tacky_matrixcall {
         return $out
     }
 
+    # The peers' calls in CHAT still ringing here (not answered), for a
+    # MatrixRTC ring in the same DM, which supersedes them (design §6:
+    # the newer wins).
+    method RingingIn {chat} {
+        set out {}
+        dict for {sid rec} $Calls {
+            if {[dict get $rec chat] ne $chat || [dict get $rec dir] ne "in" || [dict get $rec answered]} continue
+            set st [$self State $sid]
+            if {$st ne "" && [dict get $st state] eq "ringing"} { lappend out $sid }
+        }
+        return $out
+    }
+
     # Deferred: a stanza fed to the call module runs after the method that
     # asked for it returned (calls.tcl's accept writes its <proceed/> and
     # then sets its state; an initiate fed inside the write would be undone).

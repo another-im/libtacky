@@ -59,7 +59,9 @@
 # call is the chat's call-invite row (XEP-0482's shape: kind call, room
 # the chat's bare JID, id <room_id>#m.call) and groupcall <Invited>; its
 # lifetime running out makes it missed, the call ending (no live member
-# left) ended, our joining joined, our decline declined.
+# left) ended, our joining joined, our decline declined. A legacy
+# m.call.invite still ringing in the same DM is ended by the ring
+# (SupersedeLegacy: rejected busy; the newer call wins, design §6).
 #
 # Storage: module_state rows (module `matrixrtc`) `rtc/<room>/<slot>` =
 # {member_id delay_id key_index joined_ts} while in a call, so the next
@@ -1050,8 +1052,23 @@ snit::type tacky_matrixrtc {
         if {$ts eq "" || $late} return
         $client emit groupcall <Invited> -jid $jid -from [MxidJid [dict get $ev sender] [$self Gateway $jid]] \
             -chat [$self ChatOf $jid] -timestamp $ts -video [dict get $r video] -kind matrixrtc
+        $self SupersedeLegacy $jid
         set wait [expr {max(0, [dict get $r deadline] + [V RING_SLACK_MS] - $now)}]
         after $wait [mymethod RingOver $jid $ts]
+    }
+
+    # A legacy m.call.invite still ringing in the same DM is ended by a
+    # MatrixRTC ring, the newer call (design §6): rejected busy through
+    # the call module (m.call.hangup user_busy to the caller, the call
+    # ended here at once rather than missed at its lifetime).
+    method SupersedeLegacy {jid} {
+        set m [$self Matrix]
+        if {$m eq "" || ![$client has calls]} return
+        if {[catch {$m Calls RingingIn [$self ChatOf $jid]} sids]} return
+        foreach sid $sids {
+            jlog inform "matrixrtc: the legacy call $sid in $jid ended by a MatrixRTC ring"
+            catch {$client calls reject -sid $sid -reason busy}
+        }
     }
 
     # The ring's lifetime is over: a row still pending was missed.

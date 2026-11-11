@@ -1037,6 +1037,28 @@ test matrixrtc-a-ring-sealed-in-megolm-rings-too \
         list [llength [::mxr::ev <Invited>]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict getdef [dict get $r invite] kind "" }]
     } -result {1 call}
 
+test matrixrtc-a-ring-ends-a-legacy-call-ringing-in-the-same-dm \
+    {design §6, the newer wins: bob's legacy m.call.invite rings the call module in the plain DM; his MatrixRTC ring in the same DM then rings groupcall and ends the legacy call at once (rejected busy: m.call.hangup user_busy to bob, the call <Ended> declined), not missed at its lifetime} \
+    {*}$::mxr::env -body {
+        ::mxg::up c
+        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set sdp "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
+        ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr legacy1] party_id [::mxg::M jstr BOBPARTY] \
+            version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
+            offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr $sdp]]]
+        ::mxg::pump
+        set out [list [lmap e [calls_events] { lrange $e 0 2 }]]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxg::pump
+        set hang [lmap e $::mxg::Events {
+            if {[lindex $e 0] ne "message" || [lindex $e 3] ne "m.call.hangup"} continue
+            list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
+        }]
+        lappend out [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
+            [lmap e [calls_events] { if {[lindex $e 0] ne "<Ended>"} continue; dict get [lrange $e 1 end] -outcome }] $hang
+    } -result {{{<Incoming> -sid legacy1}} 1 {{<Incoming> -sid legacy1} {<Ended> -sid legacy1}} declined {{legacy1 user_busy}}}
+
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
     {*}$::mxr::env -body {
