@@ -1175,7 +1175,7 @@
         "noticed": {"type": "bool", "required": true, "doc": "Whether they noticed the post (XEP-0470 §6, a \"like\")."},
         "noticed_at": {"type": "timestamp_s", "required": true, "doc": "When, 0 when not given."},
         "reactions": {"type": "list<string>", "required": true, "doc": "Their reactions, each once."},
-        "verified": {"type": "bool", "required": true, "doc": "Whether the service stamped the item with that JID as its publisher; otherwise the id is the publisher's word (a service that does not check it, XEP-0470 §5.3)."}
+        "verified": {"type": "bool", "required": true, "doc": "Whether the item is known to be that JID's: the service stamped it with that JID as its publisher, or says it checks ids itself (urn:xmpp:pubsub-attachments:1 in its disco#info, XEP-0470 §4.4-4.5). Since 1.2.10 always true: an item that is neither is left out (before, it was listed as the publisher's word), and our attachments nodes ask the service to stamp items (pubsub#itemreply publisher)."}
       }
     },
     "MicroblogFeed": {
@@ -7454,7 +7454,7 @@
       "methods": {
         "attachments": {
           "kind": "request",
-          "doc": "Every JID's XEP-0470 attachments on a post, read from its attachments node; an item whose id is no bare JID, or that the service stamps with another publisher, is left out. A post with no attachments node has none.",
+          "doc": "Every JID's XEP-0470 attachments on a post, read from its attachments node; an item whose id is no bare JID, or that the service stamps with another publisher, is left out, and since 1.2.10 so is an unstamped one from a service that does not check ids itself (its disco#info is asked once a session). A post with no attachments node has none.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
