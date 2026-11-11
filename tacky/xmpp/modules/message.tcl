@@ -6628,15 +6628,15 @@ snit::type tacky_message {
     }
 
     # The words of an upload UploadImpossible said cannot go, as the row's
-    # error: the file module's own for a slot the server refused so.
+    # error: the file module's own for a file over the limit it knows.
     method UploadImpossibleText {size} {
         if {$UploadServicesForTest ne ""} {
             set s $UploadServicesForTest
         } elseif {[catch {$client file services} s]} {
             set s {}
         }
-        if {[dict getdef $s upload ""] eq ""} { return "no upload service" }
-        return "slot refused: file-too-large max-file-size=[dict getdef $s upload_max 0]"
+        if {[dict getdef $s upload ""] eq ""} { return "no upload service advertised by server" }
+        return "file exceeds server limit ($size > [dict getdef $s upload_max 0])"
     }
 
     # The installation setting file_direct_fallback (since 1.2.9; "0" off,

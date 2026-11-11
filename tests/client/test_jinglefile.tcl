@@ -537,7 +537,7 @@ test jinglefile-upload-failure-no-offer-in-a-room-or-to-a-gateway {a room's fail
     }
 } -result {failed 0 1 {} {} {}}
 
-test jinglefile-known-over-the-limit-is-not-tried {a file over the server's known limit is not uploaded: with the fallback off it fails at once, -direct 1, in the slot refusal's words; on, it goes direct} \
+test jinglefile-known-over-the-limit-is-not-tried {a file over the server's known limit is not uploaded: with the fallback off it fails at once, -direct 1, in the file module's words; on, it goes direct} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
@@ -562,7 +562,7 @@ test jinglefile-known-over-the-limit-is-not-tried {a file over the server's know
         tacky setting set -key file_direct_fallback -value ""
         set ::tacky_message::UploadServicesForTest ""
     }
-} -result {{0 failed 1 {slot refused: file-too-large max-file-size=500} 0} {0 uploading 1}}
+} -result {{0 failed 1 {file exceeds server limit (1016 > 500)} 0} {0 uploading 1}}
 
 test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} \
     {*}$::ftt::common -body {
