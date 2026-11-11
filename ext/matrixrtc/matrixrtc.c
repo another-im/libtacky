@@ -61,6 +61,10 @@
  * {TACKY tacky::matrixrtc 1 ARG} for an argument the glue refuses before
  * the ABI sees it.
  *
+ * In the browser build (platforms/wasm.mk) it also carries
+ * tacky_wasm_frame_transform, the page's way into the frame transform
+ * (below; no Tcl command).
+ *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
 #include <stdint.h>
@@ -945,6 +949,49 @@ CryptorTransformCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     Tcl_SetObjResult(interp, r);
     return TCL_OK;
 }
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+/* The browser's frame transform (`transform` mode on the remote backend):
+ * the page's RTCRtpScriptTransform runs in the worker that holds this
+ * module, and its glue hands each encoded frame here with the FN and CTX
+ * of `calls <MediaFrameTransform> -fn F -ctx C` (the integers `cryptor
+ * transform` gave, a function-table index and an address in this module's
+ * memory). The frame struct is filled here so the page needs to know none
+ * of its layout: IN holds IN_LEN bytes and OUT has OUT_CAP (at least
+ * IN_LEN + 64), both in this module's memory (the page's _malloc). Returns
+ * the length of the frame now in OUT, -2 to pass the frame on unchanged,
+ * -1 to drop it (no key, a frame that does not decrypt, an unbound TRACK,
+ * a codec it cannot encrypt, no room). TRACK is the received track's id as
+ * bound (`cryptor bind_track`), NULL for a frame we send (DIRECTION 0).
+ * Synchronous: it never yields to the event loop, so the page may call it
+ * between two of the interpreter's turns, Asyncify's sleep included. Kept
+ * by EMSCRIPTEN_KEEPALIVE once linked; the worker names it in
+ * EXPORTED_FUNCTIONS so the archive member is linked at all. */
+EMSCRIPTEN_KEEPALIVE int
+tacky_wasm_frame_transform(uintptr_t fn, uintptr_t ctx, int direction, const char *track,
+                           int kind, int codec, int keyframe, uint32_t ssrc, uint32_t rtp_timestamp,
+                           const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap)
+{
+    tacky_media_frame f;
+    int rc;
+    if (fn == 0 || ctx == 0 || (in == NULL && in_len > 0)) return -1;
+    memset(&f, 0, sizeof f);
+    f.abi = TACKY_MEDIA_FRAME_TRANSFORM_ABI;
+    f.kind = kind;
+    f.codec = codec;
+    f.keyframe = keyframe;
+    f.ssrc = ssrc;
+    f.rtp_timestamp = rtp_timestamp;
+    f.in = in;
+    f.in_len = in_len;
+    f.out = out;
+    f.out_cap = out_cap;
+    rc = ((tacky_media_frame_transform_fn) fn)((void *) ctx, direction, track, &f);
+    if (rc == 0) return f.out_len <= out_cap && f.out_len <= (size_t) INT32_MAX ? (int) f.out_len : -1;
+    return rc == 1 ? -2 : -1;
+}
+#endif
 
 static int
 CryptorReleaseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])

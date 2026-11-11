@@ -268,10 +268,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `crypto/` | `tacky::crypto` | `make crypto` | `tacky-crypto`, its static library linked in |
   | `media/` | `tacky::media::rtc` (and `::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI: on `datachannel`, linked against libtackymedia; on `webrtc`, opened by path at `dist/libtackymedia_webrtc.so` (built with `-DTACKYMEDIA_NO_LINKED`; the Android and Windows archives carry it so too, Windows opening the DLL through `media.c`'s LoadLibraryW shim and polling from a timer, since 2026-10-24); `media.c` is the binding, `view.c` the Tk viewer of a frame stream |
   | `omemo/` | `tacky::omemo` | `make omemo` | the OMEMO ratchet of `tacky-omemo`, one command per ABI function |
-  | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (not in the browser build) |
+  | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (in the browser build since 1.3.0) |
   | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
   | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
-  | `matrixrtc/` | `tacky::matrixrtc` | `make matrixrtc` | `tacky-matrixrtc`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (not in the browser build) |
+  | `matrixrtc/` | `tacky::matrixrtc` | `make matrixrtc` | `tacky-matrixrtc`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (in the browser build since 1.3.0, with `tacky_wasm_frame_transform` for the page) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
   `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
@@ -420,7 +420,8 @@ error). MatrixRTC counts as built when `tacky-matrixrtc/` and
 `ext/matrixrtc/matrixrtc.c` are in the tree (`MATRIXRTC_IN_TREE`, so a
 checkout without them still configures), its rules hang on `PROTO_MATRIXRTC`
 and its Init on `TACKY_WITH_MATRIXRTC` (embed/extensions.h); the browser build
-never has it (no Olm there). A protocol at 0 has no crate, binding, archive member,
+(platforms/wasm.mk) carries the same set, Olm and MatrixRTC included since
+1.3.0, and says it in `include/tacky_build.h` and `VERSION`. A protocol at 0 has no crate, binding, archive member,
 Init (`-DTACKY_WITHOUT_<P>` in EMBED_CFLAGS), fuzz target or suite in the
 build, and `prune-off-exts` removes its `_build/ext/` directory. tacky-crypto
 and SQLCipher are never optional. What the build carries is said four ways:
@@ -547,7 +548,8 @@ so `tacky_olm_verify` decodes keys itself (the fuzz target `olm` found
 it). Pickles are vodozemac's JSON with no pickle key: secrets at rest are
 the store's encryption, as OMEMO's. The ABI is frozen with the Matrix
 design (its section 3.1, plus the cross-signing `keypair` commands); the
-browser build has no `tacky::olm`. Everything above the ratchets (JSON,
+browser build has `tacky::olm` since 1.3.0 (vodozemac's randomness there is
+getrandom over Emscripten's getentropy, the page's crypto.getRandomValues). Everything above the ratchets (JSON,
 devices, key sharing, trust) is Tcl.
 
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
@@ -1214,7 +1216,7 @@ worked through at once. The cross-signing seeds and the verified users are
 two pte_seal lists (`urn:tacky:matrix-secrets:0`,
 `urn:tacky:matrix-verified:0`, `-signer verified`) instead of the design's
 one node with two items: the list machinery is what pte_seal offers. Inert
-without `tacky::olm` (the browser build). `tests/client/test_matrix.tcl`
+without `tacky::olm` (a build with `WITH_OLM=0`). `tests/client/test_matrix.tcl`
 runs two devices against a fake gateway whose Matrix user is scripted over
 `tacky::olm` and the protocol package; `test_matrix_protocol.tcl` holds the
 libolm vectors (which caught the SAS emoji read six bits low);
@@ -1376,7 +1378,15 @@ and keyRingSize 256 passed (its defaults PBKDF2 and 16 do not interoperate),
 so iOS runs `cryptor`; browsers run `cryptor` over livekit-client's e2ee
 worker (Apache-2.0, fed raw keys without a Room; RTCRtpScriptTransform in
 Chromium 141, Firefox 117, Safari 15.4; WebKitGTK has no WebRTC at all).
-`transform` on the page waits for the wasm build of tacky-matrixrtc.
+`transform` on the page: the browser build carries tacky-matrixrtc and
+`tacky_wasm_frame_transform(fn, ctx, direction, track, kind, codec, keyframe,
+ssrc, rtp_ts, in, in_len, out, out_cap)` (ext/matrixrtc, `__EMSCRIPTEN__`),
+which the page's RTCRtpScriptTransform glue calls per frame with the
+`<MediaFrameTransform>` integers; it answers the new length, -2 pass or -1
+drop. Without sockets (`-transfer memory`) the JWT POST goes through the
+host's transfer (matrixrtc.tcl `HttpPostHost`: a redirect or an answer over
+16 KiB refused after the fact, the public-address rule the URL check's
+alone), and the SFU's WebSocket is the page's (core::net::ws browser).
 Unit suite `tests/client/test_media_frame_e2ee.tcl`.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
