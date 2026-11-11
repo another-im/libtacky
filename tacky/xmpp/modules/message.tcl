@@ -5071,7 +5071,18 @@ snit::type tacky_message {
             # thumbnail; one that does not sees the same share it always saw,
             # which is why the <body> and the <x/> above stay exactly as they
             # were. `ExtractAttachments` prefers this one on the way back in.
-            if {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire} {
+            if {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
+                    && !$omemo && [is_media_key_url [dict getdef $share url ""]]} {
+                # An encrypted share without OMEMO (file_never_plain, since
+                # 1.2.9): the aesgcm:// body and OOB, and at most the
+                # metadata a legacy OMEMO share would carry beside its
+                # ciphertext (legacy_file_metadata) -- never the thumbnail,
+                # whose bytes are the picture, nor the plaintext's hash, nor
+                # a XEP-0447 or SIMS source repeating the key.
+                if {[$self LegacyFileMetadata]} {
+                    j #as-is [$self LegacySimsNode $share]
+                }
+            } elseif {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire} {
                 # `#as-is`, because `j` accumulates into its *caller's* frame:
                 # a method emitting `j` calls of its own builds a detached node
                 # and appends nothing here. Which is what `#as-is` is for --
@@ -5178,6 +5189,25 @@ snit::type tacky_message {
         set v ""
         catch {set v [tacky_setting_get $client legacy_file_metadata 0]}
         expr {$v eq "1"}
+    }
+
+    # The installation setting file_never_plain (since 1.2.9; "0" off,
+    # unset or anything else on): every file we upload is encrypted
+    # (XEP-0454), its aesgcm:// url carrying the key, in a chat without
+    # OMEMO too -- one-to-one, a room, a channel -- so the server keeps
+    # no file in the clear. Without OMEMO the url, key and all, goes in
+    # the clear: it keeps the file from the server's disk, not from
+    # whoever reads the message (the server's operator included). Off,
+    # such a chat uploads in the clear as before.
+    method NeverPlainFiles {} {
+        set v ""
+        catch {set v [tacky_setting_get $client file_never_plain 1]}
+        expr {$v ne "0"}
+    }
+
+    # Whether a file sent in a chat of $encMode goes up encrypted.
+    method UploadEncrypt {encMode} {
+        expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
     }
 
     method LegacySimsNode {share} {
@@ -5981,6 +6011,18 @@ snit::type tacky_message {
                 -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path) ""]]} {
             return $ts
         }
+        # A file the server is known to take no upload of (no service, or
+        # over its limit) is not tried (since 1.2.9): its end is the failed
+        # upload's at once, direct or the host's choice (OnUploadDone).
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+            set wire [expr {[file size $opts(-path)]
+                + ([$self UploadEncrypt $encMode] ? 16 : 0)}]
+            if {[$self UploadImpossible $wire]} {
+                $self OnUploadDone $chatJid $oid $ts $opts(-path) $att $encMode 1 "" \
+                    [$self UploadImpossibleText $wire]
+                return $ts
+            }
+        }
         $self StartUpload $chatJid $oid $ts $opts(-path) $att $encMode
         return $ts
     }
@@ -6074,7 +6116,19 @@ snit::type tacky_message {
                 || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
         # An encrypted Matrix chat likewise: each file its own event.
-        if {$at eq "" && ($encMode ne "" || $hashless || !$referable
+        # So too an album of encrypted files while file_never_plain is on
+        # (since 1.2.9): one we upload (a path) or one the host uploaded
+        # encrypted (an aesgcm:// url). An album's announcement is the
+        # files' thumbnails and hashes in the clear, which an encrypted
+        # file keeps to itself.
+        set sealed [expr {$encMode ne ""}]
+        if {!$sealed && [$self NeverPlainFiles]} {
+            foreach f $files {
+                set u [dict getdef $f url ""]
+                if {$u eq "" || [is_media_key_url $u]} { set sealed 1 }
+            }
+        }
+        if {$at eq "" && ($sealed || $hashless || !$referable
                 || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
@@ -6118,8 +6172,8 @@ snit::type tacky_message {
                 encryption $encMode attachments $atts \
                 thread $opts(-thread) thread_parent $opts(-thread_parent) \
                 server_status uploading silent $silent mentions $mentions]
-            if {$encMode ne ""} {
-                # Into an OMEMO chat each file is scheduled as itself, the
+            if {$sealed} {
+                # Into an OMEMO chat (or any, file_never_plain) each file is scheduled as itself, the
                 # caption a second after them; the answer is the last file's
                 # key.
                 set key ""
@@ -6539,7 +6593,7 @@ snit::type tacky_message {
     # XEP-0447 share with a Jingle source (SendAnnouncement).
     method DirectTarget {chatJid size {fallback 0}} {
         if {!$fallback && [tacky_setting_get $client file_transfer_p2p 0] ne "1"
-                && ![$self UploadImpossible $size]} {
+                && !([$self DirectFallback] && [$self UploadImpossible $size])} {
             return ""
         }
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
@@ -6571,6 +6625,50 @@ snit::type tacky_message {
         if {[dict getdef $s upload ""] eq ""} { return 1 }
         set max [dict getdef $s upload_max 0]
         expr {$max > 0 && $size > $max}
+    }
+
+    # The words of an upload UploadImpossible said cannot go, as the row's
+    # error: the file module's own for a slot the server refused so.
+    method UploadImpossibleText {size} {
+        if {$UploadServicesForTest ne ""} {
+            set s $UploadServicesForTest
+        } elseif {[catch {$client file services} s]} {
+            set s {}
+        }
+        if {[dict getdef $s upload ""] eq ""} { return "no upload service" }
+        return "slot refused: file-too-large max-file-size=[dict getdef $s upload_max 0]"
+    }
+
+    # The installation setting file_direct_fallback (since 1.2.9; "0" off,
+    # unset or anything else on): a file whose upload failed, for any
+    # reason but the user's cancel, goes direct at once where the chat
+    # allows (OnUploadDone). Off, the row fails and its <Status> says
+    # whether `send_direct` can send it (-direct), for the host to ask.
+    # Before 1.2.9 only an upload the server takes no part of went direct,
+    # whatever was set.
+    method DirectFallback {} {
+        set v ""
+        catch {set v [tacky_setting_get $client file_direct_fallback 1]}
+        expr {$v ne "0"}
+    }
+
+    # Whether a failed upload's row may be offered to go direct, for its
+    # <Status> -direct: "" where it never is -- a room or its occupant,
+    # oneself, a stranger, a user of a gateway (XEP-0100: Telegram's,
+    # Matrix's), whose files a device of theirs never takes --, "1" when
+    # a device of the contact can take a file of $size now
+    # (DirectTarget), "0" when none can (none online, or none taking
+    # XEP-0234; in an OMEMO chat none taking JET). Nothing waits for a
+    # device to come online: a direct send needs one there.
+    method DirectOffer {chatJid size} {
+        if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
+        if {[string first @ $chatJid] < 0 || [string first / $chatJid] >= 0} { return "" }
+        set bare [jid bare $chatJid]
+        if {![catch {$client roster transportUser $bare} gw] && $gw} { return "" }
+        if {[catch {$client roster subscription -jid $bare} sub] || $sub ni {to from both}} {
+            return ""
+        }
+        expr {[$self DirectTarget $chatJid $size 1] ne "" ? 1 : 0}
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
@@ -6658,6 +6756,58 @@ snit::type tacky_message {
         $self OnUploaded $chatJid [dict get $row own_id] [dict get $row timestamp] \
             $att $encMode $opts(-url)
         return
+    }
+
+    # send_direct -chat CHAT -id ID (since 1.2.9): a file of ours whose
+    # upload failed goes straight to the contact's device instead
+    # (JINGLE-FT.md), the host's answer to a failed <Status> that said
+    # -direct 1. The same row goes on: `uploading`, then the transfer's
+    # `file <Update>`s, and the announcement once it is done; a direct
+    # send that fails too leaves the row failed with the upload's words.
+    # Refused (an error) for a row that is no failed file of ours with
+    # its file on this device, an album, and a chat no device of which
+    # can take it now (DirectOffer: a room, a gateway's user, a stranger,
+    # a contact with no capable device online).
+    tackymethod send_direct {args} {
+        set args [$self RowArgs $args]
+        array set opts {-chat "" -timestamp ""}
+        array set opts $args
+        set chatJid $opts(-chat)
+        $self RefuseSecret $chatJid "a file"
+        set row [lindex [$messagestore get ids $chatJid [list $opts(-timestamp)]] 0]
+        if {$row eq "" || [dict get $row server_status] ne "failed"
+                || [dict get $row own_id] eq ""
+                || ![dict exists $row content] || [dict get $row content type] ne "media"} {
+            error "send_direct: no failed file at $opts(-timestamp)"
+        }
+        set atts [dict get $row content attachments]
+        if {[llength $atts] != 1} { error "send_direct: an album goes by upload only" }
+        set att [dict remove [lindex $atts 0] url]
+        set path [dict getdef $att path ""]
+        if {$path eq "" || ![file isfile $path]} {
+            error "send_direct: the file is not on this device"
+        }
+        set size [file size $path]
+        if {[$self DirectOffer $chatJid $size] ne "1"} {
+            error "send_direct: no device of [jid bare $chatJid] can take the file directly now"
+        }
+        set target [$self DirectTarget $chatJid $size 1]
+        set oid [dict get $row own_id]
+        set ts [dict get $row timestamp]
+        set encMode [dict getdef $row encryption ""]
+        set why [dict getdef $row error ""]
+        if {$why eq ""} { set why "the upload failed" }
+        $messagestore markUploading $chatJid $oid
+        $client emit message <Status> -jid $chatJid \
+            -timestamp $ts -server_status uploading -fail_reason ""
+        if {![$client jinglefile send -id $ts -chat $chatJid -oid $oid \
+                -to $target -path $path -att $att \
+                -encrypt [expr {$encMode eq "omemo"}] \
+                -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path $why]]} {
+            $self FailUpload $chatJid $oid $ts $why
+            error "send_direct: the direct transfer could not start"
+        }
+        return $ts
     }
 
     # The announcement of a file sent directly: the row's own stanza, so
@@ -6915,7 +7065,9 @@ snit::type tacky_message {
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         lassign [$self DeriveAddressing $chatJid] msgType
-        set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
+        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
+        # chat: the host encrypts into the slot (XEP-0454).
+        set encrypt [$self UploadEncrypt [$self OutgoingEncMode $chatJid $msgType]]
         set name $opts(-name)
         set size $opts(-size)
         # Refused here, before the tag below makes an empty file 16 bytes
@@ -6949,7 +7101,7 @@ snit::type tacky_message {
     # completion that turns the GET URL into the actual outgoing stanza.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
         $client file upload -id $ts -path $path \
-            -encrypt [expr {$encMode eq "omemo"}] \
+            -encrypt [$self UploadEncrypt $encMode] \
             -personal [$self IsSelfChat $chatJid] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
             -onerror [mymethod OnUploadError $chatJid $oid $ts $path $att $encMode $direct]
@@ -6964,11 +7116,13 @@ snit::type tacky_message {
     # A row whose upload failed: failed, fail_reason `upload`, and the
     # words it failed with kept as its `error` (Message) and told in the
     # <Status>, so a host can say why rather than only that.
-    method FailUpload {chatJid oid ts {text ""}} {
+    method FailUpload {chatJid oid ts {text ""} {direct ""}} {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
         if {![$messagestore markUploadFailed $chatJid $oid $text]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
+        # Whether `send_direct` can send it (DirectOffer), when asked.
+        if {$direct ne ""} { lappend extra -direct $direct }
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason upload {*}$extra
         # A forward's file that was holding later sends (Held) failed.
@@ -6978,27 +7132,29 @@ snit::type tacky_message {
         }
     }
 
-    # An upload's end. One that failed because the server takes no upload
-    # of this file (no service, or over its limit: UploadImpossible, known
-    # now the probe has answered) goes direct where the chat allows, once
-    # -- never again after a direct send that fell back to it ($direct 0).
-    # A cancel (the user's) is never sent another way. The size is the
-    # upload's: under OMEMO the ciphertext's, the GCM tag's 16 bytes more,
-    # as file.tcl checks it against the server's limit.
+    # An upload's end. One that failed, for any reason but a cancel (the
+    # user's, never sent another way), goes direct where the chat allows,
+    # once -- never again after a direct send that fell back to it
+    # ($direct 0) -- when file_direct_fallback is on (DirectFallback, the
+    # default); else, and where no device can take it, the row fails with
+    # its <Status> saying whether `send_direct` can still send it
+    # (DirectOffer). Before 1.2.9 only an upload the server takes no part
+    # of (no service, or over its limit) went direct.
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
             set size [file size $path]
-            set wire [expr {$encMode eq "omemo" ? $size + 16 : $size}]
-            if {[$self UploadImpossible $wire]} {
+            set why [expr {$text ne "" ? $text : "the upload failed"}]
+            if {[$self DirectFallback]} {
                 set target [$self DirectTarget $chatJid $size 1]
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                         -to $target -path $path -att $att \
                         -encrypt [expr {$encMode eq "omemo"}] \
-                        -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path \
-                            [expr {$text ne "" ? $text : "the server takes no upload of this file"}]]]} {
+                        -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path $why]]} {
                     return
                 }
             }
+            $self FailUpload $chatJid $oid $ts $text [$self DirectOffer $chatJid $size]
+            return
         }
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
     }
@@ -8762,7 +8918,7 @@ snit::type tacky_message {
             $self Hold $target $oid $ts
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
-                $client file upload -id $ts -path $path -encrypt 0 \
+                $client file upload -id $ts -path $path -encrypt [$self NeverPlainFiles] \
                     -personal [$self IsSelfChat $target] -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
@@ -8855,7 +9011,7 @@ snit::type tacky_message {
             $self OnForwardCopyFailed $target $oid $ts $err
             return
         }
-        $client file upload -id $ts -path $copy -encrypt 0 \
+        $client file upload -id $ts -path $copy -encrypt [$self NeverPlainFiles] \
             -personal [$self IsSelfChat $target] \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]

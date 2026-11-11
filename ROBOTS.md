@@ -128,7 +128,14 @@ instead of ringing on. A file goes by HTTP upload unless `file_transfer_p2p` is 
 (message.tcl DirectTarget, since 1.1.0-rc3), or the server takes no upload
 of it (no XEP-0363 service, or over its limit), in a one-to-one chat with
 a contact; "0" and unset alike leave only that fallback, "0" besides
-opening no SOCKS5 listener of ours. A direct file (jinglefile.tcl) tries the data channel, then
+opening no SOCKS5 listener of ours. Since 1.2.9 an upload that fails for
+any reason but a cancel goes direct the same way while `file_direct_fallback`
+is unset or "1"; at "0" the row fails with `<Status>` `-direct` 1/0 and
+`message send_direct` sends it when the host asks (OnUploadDone,
+DirectOffer); a file over the known limit is not tried. And since 1.2.9
+`file_never_plain` (unset = on) encrypts every upload (XEP-0454) in chats
+without OMEMO too, the aesgcm:// url in the clear with no thumbnail, hash
+or source beside it (BuildMessageStanza; UploadEncrypt). A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a

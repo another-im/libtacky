@@ -183,6 +183,7 @@ test album-paths-upload-one-after-another \
         foreach n {one.jpg two.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
         $::_client conn clear
         album_stub_uploads
+        tacky setting set -key file_never_plain -value 0
         try {
             tacky message send_album -acc $acc -chat bob@example.com \
                 -files [list [dict create path $dir/one.jpg] [dict create path $dir/two.jpg]]
@@ -206,6 +207,7 @@ test album-paths-upload-one-after-another \
                 [dict get $row server_status] \
                 [lmap a [dict get $row content attachments] {dict get $a url}]
         } finally {
+            tacky setting set -key file_never_plain -value ""
             album_unstub_uploads
             file delete -force $dir
         }
@@ -213,6 +215,42 @@ test album-paths-upload-one-after-another \
         [list 2 /tmp/album_[pid]/two.jpg 0] 3 2 \
         {https://up.example/one.jpg https://up.example/two.jpg} pending \
         {https://up.example/one.jpg https://up.example/two.jpg}]
+
+# file_never_plain (since 1.2.9), unset: an album of files we upload goes
+# one file per message, each encrypted, as into an OMEMO chat: the
+# desktop form's announcement would be the thumbnails and the hashes in
+# the clear.
+test album-never-plain-goes-file-by-file-encrypted \
+    {with file_never_plain unset an album of paths in a plain chat is one encrypted send per file: aesgcm:// body and OOB, no share, thumbnail or hash beside them} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set dir [file join /tmp album_np_[pid]]
+        file mkdir $dir
+        foreach n {one.jpg two.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
+        set thumb "data:image/png;base64,[binary encode base64 [binary decode hex 89504e470d0a1a0a0000000d49484452]]"
+        $::_client conn clear
+        album_stub_uploads
+        try {
+            tacky message send_album -acc $acc -chat bob@example.com \
+                -files [list [dict create path $dir/one.jpg thumb $thumb] [dict create path $dir/two.jpg]]
+            set n [llength [album_rows bob@example.com]]
+            set enc [lmap u $::uploads { dict get $u -encrypt }]
+            set k [string repeat 11 44]
+            foreach u $::uploads name {one two} {
+                {*}[dict get $u -command] aesgcm://up.example/$name.jpg#$k
+            }
+            set m [lindex [album_messages] 0]
+            list $n $enc [llength [album_messages]] \
+                [string match aesgcm://* [xsearch $m body -get body]] \
+                [string match aesgcm://* [xsearch $m x -ns jabber:x:oob url -get body]] \
+                [llength [xsearch $m file-sharing -ns urn:xmpp:sfs:0]] \
+                [llength [xsearch $m reference -ns urn:xmpp:reference:0]] \
+                [llength [xsearch $m data -ns urn:xmpp:bob]]
+        } finally {
+            album_unstub_uploads
+            file delete -force $dir
+        }
+    } -result {2 {1 1} 2 1 1 0 0 0}
 
 test album-failed-file-retries-from-where-it-stopped \
     {a failed upload fails the row; retry_upload goes on with the file still without a url} \

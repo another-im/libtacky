@@ -344,7 +344,7 @@ snit::type tacky_schedule {
             if {[dict getdef $att url ""] eq ""} {
                 set path [lindex $paths $i]
                 $client file upload -id $oid -path $path \
-                    -encrypt [expr {[dict get $row encryption] eq "omemo"}] \
+                    -encrypt [$client message UploadEncrypt [dict get $row encryption]] \
                     -personal [$client message IsSelfChat $chatJid] \
                     -command [mymethod OnUploaded $chatJid $oid $i] \
                     -onerror [mymethod OnUploadFailed $chatJid $oid]
