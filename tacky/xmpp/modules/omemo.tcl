@@ -961,6 +961,9 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:omemo:1                {OMEMO 1}
         urn:xmpp:omemo:2                {OMEMO 2}
     }
+    # The longest name (characters) an unreadable notice shows of a method
+    # the peer names (SynthesiseUnreadable); a longer one is cut.
+    variable EME_NAME_MAX 64
     # Encrypted payloads by their element, for a sender that sends no hint.
     variable ENCRYPTED_PAYLOADS {
         urn:xmpp:openpgp:0              openpgp
@@ -4850,13 +4853,33 @@ snit::type tacky_omemo {
         return [list $ns $name]
     }
 
+    # The name of an encryption a peer's <encryption/> hint gives (its
+    # `name`, or its namespace when it names none), as the notice may show
+    # it: C0 and C1 controls made spaces, the invisible format characters
+    # (bidi embeddings, overrides and isolates, zero-width ones; nick.tcl
+    # CleanCarried's set) taken out, so the name cannot reorder or hide the
+    # notice's own words, trimmed and cut at EME_NAME_MAX characters
+    # (interop#29 B7-6).
+    proc CleanName {name} {
+        set name [regsub -all {[\x00-\x1f\x7f-\x9f]+} $name " "]
+        set name [regsub -all {[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]+} $name ""]
+        set name [string trim $name]
+        set max $::xmpp::client::omemo::EME_NAME_MAX
+        if {[string length $name] > $max} {
+            set name "[string trimright [string range $name 0 [expr {$max - 2}]]]\u2026"
+        }
+        return $name
+    }
+
     # The message the chat gets for one it cannot read: its routing and
     # server-side children, and a notice naming the method in place of the
     # sender's fallback body. `unreadable` on the node (never serialised) is
     # the row's `encryption`, `unreadable:<namespace>`.
     method SynthesiseUnreadable {origStanza ns name} {
+        set name [CleanName $name]
+        if {$name eq ""} { set name [CleanName $ns] }
         set children [list [dict create tag body tail {} children {} ns {} attrs {} \
-            body "\[$name\] This message is encrypted with $name, which this client cannot read."]]
+            body "\[$name\] This message is encrypted in a way this client cannot read."]]
         foreach c [dict get $origStanza children] {
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
@@ -5451,6 +5474,7 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+            $self TellRefused $r [dict get $r sender] $room
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
@@ -5474,7 +5498,21 @@ snit::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
+    }
+
+    # An archived message whose XEP-0420 envelope was
+    # refused (`sce`: a <from/> or <to/> for another conversation, a <time/>
+    # out of bounds of the archive's stamp) is told as <DecryptFailed> as a
+    # live one is (interop#29 B7-4): a message forged or replayed while we
+    # were away is a refusal the host hears of, beside its placeholder row.
+    # The other failures of a catch-up stay the row alone (a day's run of
+    # unreadable ones, message.tcl). Told once: the walk's or a re-walk's
+    # copy of a message the ratchet already moved past is a duplicate.
+    method TellRefused {r jid {room ""}} {
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "sce"} return
+        $self TellFailed $r $jid $room
     }
 
     # A <message/> a scheduler lists as ours (schedule.tcl RowFromWire),
@@ -8200,13 +8238,15 @@ snit::type tacky_omemo {
     # no body. Authenticating a contact's key
     # tells our own devices that key, and the contact our own authenticated
     # keys; authenticating one of our devices tells our devices every key we
-    # have authenticated and distrusted; a distrust goes to our own devices.
+    # have authenticated and distrusted, and each contact with a device we
+    # authenticated that device's key (§4.2.1.1, since 1.2.9); a distrust
+    # goes to our own devices.
     # A send whose keys are not fetched yet is tried again (ATM_RETRY_MS, at
     # most ATM_TRIES times).
     #
     # Receiving (AtmReceived, from DispatchDecrypt: a live 1:1 OMEMO 2
-    # message whose envelope holds a <trust-message/>; one with no body ends
-    # there): ignored with auto trust off, or when not ATM's or not OMEMO 2's;
+    # message whose envelope holds a <trust-message/>, exactly one: one with
+    # more is refused whole, since 1.2.9; one with no body ends there): ignored with auto trust off, or when not ATM's or not OMEMO 2's;
     # from a device whose key is not authenticated it is kept (postponed, at
     # most ATM_MAX_POSTPONED) and acted on once that key is; from one of our
     # devices every owner counts, from a contact's only that contact's own
@@ -8310,6 +8350,19 @@ snit::type tacky_omemo {
                 if {[llength $owners] >= $::xmpp::client::omemo::ATM_MAX_OWNERS} break
             }
             $self AtmSend $accountJid $owners
+            # XEP-0450 §4.2.1.1 (its Example 3): each contact with a device
+            # whose key we authenticated learns the new device's key, keyed
+            # for those devices alone (AtmEncrypt); a contact with none gets
+            # nothing (interop#29 B7-12). Only on the user's decision, never
+            # at a start.
+            foreach j [lsort [dict keys $Devs]] {
+                if {$j eq $accountJid} continue
+                set any 0
+                foreach d [dict keys [dict get $Devs $j]] {
+                    if {[$self AtmAuthenticated $j $d]} { set any 1; break }
+                }
+                if {$any} { $self AtmSend $j [list $owner] }
+            }
             return
         }
         $self AtmSend $accountJid [list $owner]
@@ -8381,15 +8434,22 @@ snit::type tacky_omemo {
 
     # The <trust-message/> of a :2 envelope's other content, {} for none.
     method AtmFind {content} {
-        foreach c $content {
+        set tms [lmap c $content {
             if {[dict get $c tag] ne "trust-message" || [dict get $c ns] ne $::tacky::tm::NS} continue
-            if {[catch {::tacky::tm::parse $c} parsed]} {
-                jlog debug "ATM: a malformed trust message: $parsed"
-                return {}
-            }
-            return $parsed
+            set c
+        }]
+        if {![llength $tms]} { return {} }
+        # XEP-0434 §4: a message carries exactly one. Two or more are
+        # refused all together, none applied (interop#29 B7-10).
+        if {[llength $tms] > 1} {
+            jlog debug "ATM: [llength $tms] trust messages in one envelope, none applied"
+            return {}
         }
-        return {}
+        if {[catch {::tacky::tm::parse [lindex $tms 0]} parsed]} {
+            jlog debug "ATM: a malformed trust message: $parsed"
+            return {}
+        }
+        return $parsed
     }
 
     # A trust message from $from's device $dev (a parsed one).

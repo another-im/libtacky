@@ -861,7 +861,7 @@ test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the 
         list [xsearch $n body -get body] [dict get $n unreadable] [xsearch $n stanza-id -get @id] \
              [llength [xsearch $n openpgp]] [dict exists $n decrypted] \
              [expr {[c omemo decryptForwarded $n] eq $n}]
-    } -result {{[OpenPGP for XMPP] This message is encrypted with OpenPGP for XMPP, which this client cannot read.} unreadable:urn:xmpp:openpgp:0 s1 0 0 1}
+    } -result {{[OpenPGP for XMPP] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:openpgp:0 s1 0 0 1}
 
 test omemo-inbound-replay-is-silent {the same stanza twice is delivered once, with no failure event} \
     {*}$common -body {
@@ -3909,6 +3909,19 @@ test omemo-v2-envelope-time-behind-a-live-stanza-is-read {an envelope written tw
         c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
         lindex [::test::omemo::readAs] 0
     } -result {{kept offline}}
+
+test omemo-v2-archived-envelope-too-old-is-told {an archived envelope whose <time/> is 31 days before the archive's stamp is refused as on the live path: the sce placeholder, told as <DecryptFailed> (interop#29 B7-4)} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::envelopeAt "replayed" [expr {-31 * 86400}]]]
+        c clear
+        set mam [c omemo decryptForwarded [::test::omemo::romeoSendsEnvelopes \
+            [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]] [clock microseconds]]
+        list [xsearch $mam body -get body] \
+            [lmap e [c events <DecryptFailed>] { list [dict get $e -jid] [dict get $e -reason] }]
+    } -result [list {[OMEMO] Message refused: written for another conversation} \
+        [list [list romeo@montague.lit sce]]]
 
 test omemo-v2-envelope-for-someone-else-is-refused {an envelope written for another recipient, delivered to juliet, is refused} \
     {*}$common -body {
