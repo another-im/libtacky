@@ -14938,6 +14938,17 @@ proc NormalizeAuthorJid {chatJid fromJid} {
     return [jid bare $fromJid]
 }
 
+# The author a reply quotes (messagestore RowToDict's reply_author_jid), as
+# NormalizeAuthorJid has it, or "" when there is none to tell: the reply's
+# to= is a SHOULD (XEP-0461) and arrives missing, or is the peer's attribute
+# stored as sent and no JID, and a quoted row the store lacks has no from_jid
+# to fall back on. Reading a row back never fails over it, which would fail
+# every history page and chat-list update that row is on.
+proc ReplyAuthorJid {chatJid jid} {
+    if {$jid eq "" || [catch {NormalizeAuthorJid $chatJid $jid} author]} { return "" }
+    return $author
+}
+
 # Who a share's advertised hashes are recorded for (file.tcl ExpectHashes
 # -from, sfs_hash_key): the author as NormalizeAuthorJid has it, except a
 # room occupant the room vouches an occupant-id for (XEP-0421; OccupantIdOf,
