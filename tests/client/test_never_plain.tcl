@@ -154,7 +154,7 @@ test never-plain-retry-encrypts {retry_upload of a plain chat's failed file goes
         }
     } -result {failed 2 1}
 
-# A gateway that cannot open aesgcm:// (tackygram before 0.4.2) refuses
+# A gateway that cannot open aesgcm:// (tackygram before 0.4.3) refuses
 # the message: the row fails with the gateway's own words, nothing lost.
 test never-plain-gateway-refusal-fails-the-row {a gateway user's aesgcm:// share bounced with an error fails the row, the gateway's text its error} \
     {*}$common -body {
