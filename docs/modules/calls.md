@@ -69,3 +69,10 @@ can do with `-media-frame-e2ee` when it creates Tacky:
 A host that names neither cannot join an encrypted SFU call; Tacky warns
 instead of sending clear frames. The verbs and events are in the handbook
 (`media <HostCommand>`, `calls <MediaFrameKey>` and the rest).
+
+An SFU call runs two peer connections, one that only sends and one that
+only receives. Tacky names the leg when it asks for each (`sfu publisher`
+or `sfu subscriber`), and the host can say what its connections handle
+with `-media-sfu-caps`: `multiReceive` (many incoming tracks on one
+connection), `recvonlyOffer` (the server's offers of receive-only lines)
+and `sendonly`.

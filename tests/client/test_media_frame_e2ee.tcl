@@ -348,3 +348,41 @@ test frame-e2ee-driver-checks {a call open twice, no -self, a bind without a dir
         [catch {::tacky::media::e2ee::bind call1 p1 audio} e3] $e3 \
         [catch {::tacky::media::e2ee::set_key nosuch a 0 k} e4] $e4
 } -cleanup fe_cleanup -result {1 {frame e2ee: call1 is open} 1 {frame e2ee: -self required} 1 {frame e2ee bind: -direction must be send or recv} 1 {frame e2ee: no call nosuch}}
+
+# -- an SFU call's legs (since 1.3.0) ------------------------------------------
+
+test frame-e2ee-sfu-caps-declared-as-announced \
+    {-sfu-caps names what the app's and the page's pcs do for an SFU call (multiReceive, recvonlyOffer, sendonly); unsaid, none; another word is an open error} -body {
+        set ::fe_was [::tacky::media backend]
+        set out {}
+        foreach {backend caps} {host {} host {multiReceive sendonly} remote {recvonlyOffer multiReceive sendonly}} {
+            set emit [expr {$backend eq "host" ? {-emit fe_host} : {}}]
+            ::tacky::media open $backend {*}$emit -sfu-caps $caps
+            lappend out [lmap c {multiReceive recvonlyOffer sendonly} { ::tacky::media capability $c }]
+        }
+        lappend out [catch {::tacky::media open host -emit fe_host -sfu-caps simulcast} err] $err
+    } -cleanup {
+        ::tacky::media open host -emit fe_host -sfu-caps {}
+        ::tacky::media open remote -sfu-caps {}
+        ::tacky::media close
+        if {$::fe_was ne ""} { ::tacky::media open $::fe_was }
+    } -result {{0 0 0} {1 0 1} {1 1 1} 1 {host media backend: -sfu-caps takes multiReceive, recvonlyOffer, sendonly, not simulcast}}
+
+test frame-e2ee-host-sfu-leg-in-create-peer \
+    {createPeer -sfu publisher|subscriber reaches the app as createPeer's sfu; a pc of no SFU call, or another word, has none} -body {
+        fe_host_setup {}
+        ::tacky::media createPeer p2 -command fe_pc -sfu publisher
+        ::tacky::media createPeer p3 -command fe_pc -sfu subscriber -room r@x -participant r@x/me
+        ::tacky::media createPeer p4 -command fe_pc -sfu mesh
+        set ::fe_host
+    } -cleanup fe_cleanup -result {{-op createPeer -pc p2 -iceServers {} -sfu publisher} {-op createPeer -pc p3 -iceServers {} -room r@x -participant r@x/me -sfu subscriber} {-op createPeer -pc p4 -iceServers {}}}
+
+test frame-e2ee-page-sfu-leg-in-media-open \
+    {the page's <MediaOpen> of an SFU leg carries -sfu (a TURN URL's credentials moved out as for any pc); the subscriber's comes with the server's offer, and a pc of no SFU call has none} -body {
+        fe_page_setup {}
+        ::tacky::media createPeer p2 -command fe_pc -sid rtc-2 -emit fe_page -sfu subscriber \
+            -ice-servers {turn:u:p@turn.example.org:3478}
+        ::tacky::media setRemoteDescription p2 -sdp v=0 -type offer
+        ::tacky::media setLocalDescription p1
+        set ::fe_page
+    } -cleanup fe_cleanup -result {{<MediaOpen> -sid rtc-2 -role answer -video 0 -ice_servers {{urls turn:turn.example.org:3478 username u credential p}} -sfu subscriber} {<MediaRemote> -sid rtc-2 -sdp v=0 -type offer} {<MediaOpen> -sid rtc-1 -role offer -video 0 -ice_servers {}}}

@@ -8,9 +8,14 @@
 #
 #   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
 #                          -ice_servers {{urls u username n credential c} ...}
+#                          ?-sfu publisher|subscriber?
 #     -> role offer:  build a pc, add the local media, make an offer and
 #                     report it with `calls local_description`
 #     -> role answer: build a pc, add the local media, wait for <MediaRemote>
+#     -> -sfu (since 1.3.0): the pc is one leg of an SFU call. publisher:
+#        add the local media send-only and nothing comes back; subscriber:
+#        add no local media and receive every track the server's offers
+#        bring (a recvonly line each, renegotiated as they come)
 #   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
 #     -> apply it; for an offer, make the answer and report it. Mid-call
 #        (since 1.2.0) an offer is the peer adding or removing a
@@ -130,6 +135,10 @@ namespace eval ::tacky::media::remote {
     # The frame E2EE modes the page has, from `open -frame-e2ee`.
     variable FrameE2ee {}
     variable FRAME_MODES {transform cryptor}
+    # What the page's pcs do for an SFU call, from `open -sfu-caps`
+    # (since 1.3.0; media_host.tcl's SfuCaps).
+    variable SfuCaps {}
+    variable SFU_CAPS {multiReceive recvonlyOffer sendonly}
 }
 
 ::tacky::media register remote ::tacky::media::remote::Op
@@ -159,6 +168,17 @@ proc ::tacky::media::remote::SetCodecPreference {pc args} {}
 proc ::tacky::media::remote::Open {args} {
     variable FrameE2ee
     variable FRAME_MODES
+    variable SfuCaps
+    variable SFU_CAPS
+    if {[dict exists $args -sfu-caps]} {
+        set caps [dict get $args -sfu-caps]
+        foreach cap $caps {
+            if {$cap ni $SFU_CAPS} {
+                error "remote media backend: -sfu-caps takes [join $SFU_CAPS {, }], not $cap"
+            }
+        }
+        set SfuCaps [lsort -unique $caps]
+    }
     if {[dict exists $args -frame-e2ee]} {
         set modes [dict get $args -frame-e2ee]
         foreach mode $modes {
@@ -190,7 +210,11 @@ proc ::tacky::media::remote::Close {} {
 # of its own and answers the peer's (calls.tcl, "Renegotiation").
 proc ::tacky::media::remote::Capabilities {} {
     variable FrameE2ee
+    variable SfuCaps
     return [dict create \
+        multiReceive [expr {"multiReceive" in $SfuCaps}] \
+        recvonlyOffer [expr {"recvonlyOffer" in $SfuCaps}] \
+        sendonly [expr {"sendonly" in $SfuCaps}] \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0 \
         autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1 \
         audioCalls 1 videoCalls 1 preview 1 renegotiate 1 \
@@ -218,7 +242,7 @@ proc ::tacky::media::remote::PayloadTypes {} {
 proc ::tacky::media::remote::CreatePeer {h args} {
     variable Peer
     set opts [dict merge {-ice-servers {} -sid "" -emit "" -video 0
-                          -room "" -participant "" -data 0} $args]
+                          -room "" -participant "" -data 0 -sfu ""} $args]
     if {[dict get $opts -sid] eq "" || [dict get $opts -emit] eq ""} {
         error "remote media backend: createPeer needs -sid and -emit"
     }
@@ -230,6 +254,7 @@ proc ::tacky::media::remote::CreatePeer {h args} {
         data        [expr {[dict get $opts -data] ? 1 : 0}] \
         room        [dict get $opts -room] \
         participant [dict get $opts -participant] \
+        sfu         [expr {[dict get $opts -sfu] in {publisher subscriber} ? [dict get $opts -sfu] : ""}] \
         opened      0 \
         pending     {}]
     return
@@ -563,8 +588,10 @@ proc ::tacky::media::remote::OpenAs {h role} {
     if {[dict get $Peer($h) data]} {
         Event $h <MediaOpen> -role $role -data 1 -ice_servers $servers
     } else {
+        set sfu {}
+        if {[dict get $Peer($h) sfu] ne ""} { set sfu [list -sfu [dict get $Peer($h) sfu]] }
         Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
-            -ice_servers $servers
+            -ice_servers $servers {*}$sfu
     }
     set pending [dict get $Peer($h) pending]
     dict set Peer($h) pending {}

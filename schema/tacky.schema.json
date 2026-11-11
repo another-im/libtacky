@@ -3989,6 +3989,7 @@
             "ice_servers": {"type": "list<IceServer>"},
             "participant": {"type": "jid", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
             "room": {"type": "jid", "doc": "For a group-call leg, the call's room, on this and every other event to the page for that pc (MediaRemote, MediaCandidate, MediaClose): one microphone and camera capture can feed every leg of the room. Absent for a one-to-one call or a file transfer."},
+            "sfu": {"type": "string", "doc": "The pc is one leg of an SFU call (since 1.3.0): `publisher`, add the local media send-only; `subscriber`, add no local media and receive every track the server's offers bring. Absent for any other pc."},
             "video": {"type": "bool"}
           }
         },
@@ -6665,6 +6666,7 @@
             "on": {"type": "bool"},
             "outputVolume": {"type": "double"},
             "ratchetWindowSize": {"type": "int", "doc": "openKeyRing: ratchets a receiver tries. Since 1.3.0."},
+            "sfu": {"type": "string", "doc": "createPeer: the pc is one leg of an SFU call, `publisher` (sends our tracks only) or `subscriber` (takes the server's offers of everyone else's tracks and sends nothing); absent for any other pc. Since 1.3.0."},
             "sharedKey": {"type": "bool", "doc": "openKeyRing: always false, keys are per participant. Since 1.3.0."},
             "volume": {"type": "double"}
           }
