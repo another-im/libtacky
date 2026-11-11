@@ -731,6 +731,44 @@ foreach {upf_max upf_words} {100 {file exceeds gateway limit (2048 > 100)} "" {f
         } -result [list [list failed $upf_words] 1]
 }
 
+# M18 of the tackygram 0.5 review: a PUT to the gateway's slot that fails
+# (a front refusing the body, 413) is tried once more through the
+# account's own service, encrypted as -encrypt says; a second failure there
+# is the end.
+test file-upload-gateway-put-failure-falls-back-once-encrypted \
+    {a failed PUT to the gateway's slot uploads the file again through the account's own service, encrypted under -encrypt 1, once} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        set t1 [lindex [upf_events <Transfer>] 0]
+        tacky file transfer_done -id [dict get $t1 -id] -status 413 -error ""
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set ts [upf_events <Transfer>]
+        set t2 [lindex $ts end]
+        tacky file transfer_done -id [dict get $t2 -id] -status 201 -error ""
+        list [dict get $t1 -url] [xsearch $req -get @to] [xsearch $req request -get @size] \
+            [llength $ts] [dict get $t2 -url] [string match aesgcm://* $::upf_res] [upf_last]
+    } -result [list $UPF_GWPUT upload.test.example.com 2064 2 $UPF_PUT 1 {done {}}]
+
+test file-upload-gateway-put-failure-then-own-failure-fails \
+    {a PUT failing at the gateway and again at the account's own service fails the upload with the second's words, plain when -encrypt 0} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 502 -error ""
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] end] -id] -status 500 -error ""
+        list [xsearch $req request -get @size] [llength [upf_events <Transfer>]] [upf_last] $::upf_res
+    } -result {2048 2 {failed {PUT status=ok code=500}} {}}
+
 test file-upload-gateway-not-registered-is-not-asked \
     {a gateway domain at subscription from or none, or not in the roster, is not asked: the account's own service at once} \
     {*}$upf_env -body {

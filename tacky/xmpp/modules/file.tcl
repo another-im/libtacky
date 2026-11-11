@@ -2226,6 +2226,9 @@ snit::type tacky_file {
             return
         }
         dict set Transfers($id) gateway $service
+        # What the account's own service takes if the PUT to the gateway
+        # fails (GatewayPutFailed): the file as the caller asked for it.
+        dict set Transfers($id) gwfallback [list $path $name $mime $encrypt $personal]
         $self RequestSlot $service $name $size $mime \
             [mymethod OnGatewaySlot $id $serial $path $name $mime $encrypt $personal $service]
     }
@@ -2419,8 +2422,34 @@ snit::type tacky_file {
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
+            if {[$self GatewayPutFailed $id "PUT: $err"]} return
             $self Terminal $id failed "PUT: $err"
         }
+    }
+
+    # A PUT to a gateway's slot that failed (M18 of the tackygram 0.5
+    # review: a front before the gateway that takes no body that big, or
+    # the gateway down) is tried once more through the account's own
+    # service, under the rule that service has for the chat: encrypted
+    # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
+    # never the gateway's plain exception. 1 when that upload started.
+    method GatewayPutFailed {id why} {
+        if {![dict exists $Transfers($id) gwfallback]} { return 0 }
+        lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
+        jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
+        dict unset Transfers($id) gwfallback
+        dict unset Transfers($id) gateway
+        dict unset Transfers($id) puturl
+        set tok [dict get $Transfers($id) httptoken]
+        dict set Transfers($id) httptoken ""
+        if {$tok ne ""} { catch {$self Transfer forget $tok} }
+        dict set Transfers($id) lastfrac -1
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return 1
+        }
+        $self UploadOwn $id $path $name $mime $encrypt $personal
+        return 1
     }
 
     # The staged ciphertext of upload $id made again from its file, its new
@@ -2473,6 +2502,7 @@ snit::type tacky_file {
         } else {
             set why "PUT status=$st code=$nc"
             if {[dict exists $result error]} { append why " ([dict get $result error])" }
+            if {[$self GatewayPutFailed $id $why]} return
             $self Terminal $id failed $why
         }
     }
