@@ -58,10 +58,12 @@
 # taken from our own account or a roster contact (pubsub.tcl -contacts),
 # its newest item only. An item with no valid lat and lon (decimal degrees
 # in range) is ignored; an empty <geoloc/>, a retraction, a purge or a
-# deletion is "no location now". The last location per bare JID is kept in
-# the account's store (pep_items) with when it was received, so it
-# survives a restart; <Changed> goes out when it changes. The timestamp is
-# the publisher's own word (XEP-0082 DateTime, 0 when missing or invalid).
+# deletion is "no location now" (one done while we were away is learnt
+# after the next sign-in: pubsub.tcl keeps, since 1.2.10). The last location
+# per bare JID is kept in the account's store (pep_items) with when it was
+# received, so it survives a restart; <Changed> goes out when it changes.
+# The timestamp is the publisher's own word (XEP-0082 DateTime, 0 when
+# missing or invalid).
 #
 # ejabberd 26.09 sends a whitelist node's notifications to its subscribers
 # only, never to members through +notify (Prosody 13 does both), so there a
@@ -100,6 +102,7 @@ snit::type tacky_geoloc {
         $self configurelist $args
         set client $options(-client)
         $client pubsub handler $NS -contacts [mymethod OnNotification]
+        $client pubsub keeps $NS
         $client caps addFeature $NS+notify
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
     }

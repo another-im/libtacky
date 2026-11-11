@@ -325,3 +325,90 @@ test activity-explicit-status-wins {an explicit status is not overwritten by the
         c.conn feed [act_push user@test.example.com [act_node working coding]]
         list [expr {[llength [c.conn get_written]] - $n}] [dict get [c presence own] status]
     } -result {0 {do not disturb}}
+
+# -- kept activities asked again after a sign-in (pubsub keeps) ---------------
+
+# The items get the recheck wrote to $to, "" for none.
+proc act_recheck_to {to} {
+    foreach iq [lreverse [c.conn get_written]] {
+        if {[xsearch $iq pubsub items -get @node] eq $::NS_ACT
+                && [xsearch $iq -get @type] eq "get" && [xsearch $iq -get @to] eq $to} {
+            return $iq
+        }
+    }
+    return ""
+}
+
+# A fresh sign-in whose recheck runs at once; $between runs before it does.
+proc act_fresh_ready {{between {}}} {
+    set ::tacky_pubsub::RecheckDelayMs 0
+    try {
+        c bus publish <Ready>
+        uplevel #0 $between
+        update
+    } finally {
+        set ::tacky_pubsub::RecheckDelayMs 30000
+    }
+}
+
+test activity-node-deleted-while-away-is-forgotten {a kept activity whose node is gone after a sign-in (item-not-found, no event while we were away) is forgotten; one whose last item the server pushed meanwhile is not asked (interop #29 wave 3, 0108-1)} \
+    {*}$act_common -body {
+        c.conn feed [act_push alice@example.com [act_node working writing "x108 r-restart"]]
+        c.conn feed [act_push bob@example.com [act_node eating]]
+        set ::act_events {}
+        act_fresh_ready {
+            c.conn feed [act_push bob@example.com [act_node eating]]
+        }
+        set iq [act_recheck_to alice@example.com]
+        set asked [list [xsearch $iq pubsub items -get @max_items] [act_recheck_to bob@example.com]]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from alice@example.com {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list $asked [dict get [c activity get -jid alice@example.com] activity] \
+            [dict get [c status get -jid alice@example.com] source] $::act_events \
+            [lmap e [c activity list] { dict get $e jid }]
+    } -result {{1 {}} {} {} {{alice@example.com {} {} {}}} bob@example.com}
+
+test activity-recheck-answers {after a sign-in an empty node clears a kept activity, a newer item replaces it, and a refusal other than item-not-found keeps it} \
+    {*}$act_common -body {
+        c roster StoreItem [j item -jid carol@example.com -subscription both]
+        c.conn feed [act_push alice@example.com [act_node working]]
+        c.conn feed [act_push bob@example.com [act_node eating]]
+        c.conn feed [act_push carol@example.com [act_node relaxing]]
+        act_fresh_ready
+        c.conn feed [j iq -type result -id [xsearch [act_recheck_to alice@example.com] -get @id] \
+            -from alice@example.com {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node http://jabber.org/protocol/activity
+            }
+        }]
+        c.conn feed [j iq -type result -id [xsearch [act_recheck_to bob@example.com] -get @id] \
+            -from bob@example.com {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node http://jabber.org/protocol/activity {
+                    j item -id current { j #as-is [act_node drinking having_tea] }
+                }
+            }
+        }]
+        c.conn feed [j iq -type error -id [xsearch [act_recheck_to carol@example.com] -get @id] \
+            -from carol@example.com {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        lmap e [c activity list] { list [dict get $e jid] [dict get $e activity] [dict get $e specific] }
+    } -result {{bob@example.com drinking having_tea} {carol@example.com relaxing {}}}
+
+test activity-no-recheck-on-an-adopted-stream {an adopted stream's <Ready> asks nothing again (the call tier had the session's pushes)} \
+    {*}$act_common -body {
+        c.conn feed [act_push alice@example.com [act_node working]]
+        set n [llength [c.conn get_written]]
+        set ::tacky_pubsub::RecheckDelayMs 0
+        try {
+            c AdoptedReady
+            update
+        } finally {
+            set ::tacky_pubsub::RecheckDelayMs 30000
+        }
+        list [act_recheck_to alice@example.com] [dict get [c activity get -jid alice@example.com] activity]
+    } -result {{} working}

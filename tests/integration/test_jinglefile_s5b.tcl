@@ -191,15 +191,15 @@ namespace eval ::test::s5b_int {
             list same=$same activations=$::test::s5b_int::activations [ends]
         } -result {same=1 activations=0 {socks5/done socks5/done}}
 
-    # Not on Prosody: its mod_proxy65 relays through server.link with a
-    # 4096-byte buffer, and the file's last partial block (992 bytes of
-    # 300000 here) stays in the relay until the sender closes, which ours
-    # does only after DONE_GRACE_MS without the receiver's word: the
-    # receiver ends done 30 s late, the sender failed `unconfirmed`, in
-    # most runs (Prosody 13.0, 2026-11-07).
+    # On Prosody too since 1.2.10: its mod_proxy65 reads a relayed stream
+    # 4096 bytes per readable event, and with our writes up to 64 KiB the
+    # file's last bytes stayed in the relay until the sender closed, which
+    # ours does only after DONE_GRACE_MS without the receiver's word (the
+    # receiver done 30 s late, the sender failed `unconfirmed`, in most
+    # runs on Prosody 13.0, 2026-11-07); we write 4 KiB at a time now.
     test s5b-int-through-mod-proxy65 \
-        {with nothing direct offered the file crosses ejabberd's mod_proxy65: both sides use the other's proxy candidate, the responder activates the initiator's choice} \
-        {*}$common -constraints {withServer proxy65 notProsody} -body {
+        {with nothing direct offered the file crosses the server's mod_proxy65: both sides use the other's proxy candidate, the responder activates the initiator's choice} \
+        {*}$common -constraints {withServer proxy65} -body {
             # The installation's switch, both accounts': no listener, no
             # direct candidate; the send is made by hand, as the policy
             # would upload with the switch off.
