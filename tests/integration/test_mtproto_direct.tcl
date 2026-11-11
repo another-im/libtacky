@@ -7,6 +7,7 @@
 # arrives when it is back, and the end reaches the other side. What the
 # server keeps is checked too: its archive for each of them holds nothing
 # of the chat, and no <message> of it ever reached either client.
+# protocols: mtproto
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

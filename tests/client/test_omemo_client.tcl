@@ -25,6 +25,7 @@
 # tool: they assert on stanzas and events one at a time and do not want a whole
 # client underneath. The server side is shared -- `omemo_fake_server` is a
 # fixture either way, and nothing here talks to a network (ROBOTS.md 8).
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

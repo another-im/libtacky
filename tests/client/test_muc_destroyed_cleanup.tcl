@@ -44,7 +44,7 @@ proc dc_destroy {} {
 }
 
 test muc-destroyed-cleanup-joined-state-in-the-modules \
-    {a destroy of a room we are in drops its state in omemo (Rooms), message (JoinHistory, RoomWalkQueue) and avatar (parked vCard hashes) as a <Left> does} \
+    {a destroy of a room we are in drops its state in omemo (Rooms), message (JoinHistory, RoomWalkQueue) and avatar (parked vCard hashes) as a <Left> does} -constraints omemoBuilt \
     {*}$dc_common \
     -body {
         dc_joined

@@ -4,6 +4,7 @@
 # module's events and back. On matrix_fixture.tcl's fake gateway and
 # scripted bob, with tacky::mockmedia for the media (driven by hand: the
 # offers, answers and candidates below are generated).
+# protocols: olm
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

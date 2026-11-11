@@ -6,6 +6,7 @@
 # claiming device when the MAC is one of its offers' and the key it pinned
 # is the one claimed. A wrong MAC, a replay, an expired offer and a key
 # that differs from the one vouched for verify nothing.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

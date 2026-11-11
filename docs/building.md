@@ -35,6 +35,23 @@ The media backend is chosen with `MEDIA_BACKEND`:
 | `datachannel` | libtackymedia, over libdatachannel |
 | `none` | no media |
 
+Each end-to-end encryption protocol can be left out (since 1.3.0); all
+are on by default:
+
+| variable | protocol |
+|---|---|
+| `WITH_OMEMO=0` | OMEMO |
+| `WITH_OLM=0` | Matrix encryption (Olm, Megolm) |
+| `WITH_OTR=0` | OTR secret chats |
+| `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
+| `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm; not built yet) |
+
+A protocol left out is not in the library at all: its methods answer an
+error, nothing of it goes on the wire, and what arrives of it reads as it
+would in a client without it. `make config` prints what a build carries;
+`make all` prints the same first. The library says it too: `library
+version` on the wire, `tacky_protocols()` in `tacky.h`.
+
 Other platforms:
 
 | goal | output |

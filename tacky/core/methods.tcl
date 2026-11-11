@@ -107,6 +107,9 @@ namespace eval ::tacky::core::wire {
         jinglefile {
             proxies proxy set_proxy set_transports transports
         }
+        library {
+            version
+        }
         linkmeta {
             preview
         }

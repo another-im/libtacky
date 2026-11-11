@@ -356,6 +356,36 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
                                   {*}$suiteDirs] "
 "]
 
+# The suites of an end-to-end encryption protocol this build leaves out
+# (protocols.mk's WITH_*, since 1.3.0): a suite names what it needs in a header
+# line `# protocols: otr` (several, space-separated, each needed); one
+# whose protocol has no binding among the extensions above (a build
+# without it removes its _build/ext/ directory) is not run, and is reported
+# by name as not built, neither passed nor failed.
+set builtProtocols [lmap p {omemo olm otr mtproto matrixrtc} {
+    if {$p ni [lmap d $extDirs {file tail $d}]} continue
+    set p
+}]
+proc suiteProtocols {suite} {
+    set f [open $suite]
+    set head [read $f 16384]
+    close $f
+    if {[regexp -line {^#\s*protocols:\s*(.*)$} $head -> need]} { return [string trim $need] }
+    return {}
+}
+set offSuites {}
+set suites [lmap suite $suites {
+    set missing [lmap p [suiteProtocols $suite] {
+        if {$p in $builtProtocols} continue
+        set p
+    }]
+    if {[llength $missing]} {
+        lappend offSuites [list [file tail $suite] $missing]
+        continue
+    }
+    set suite
+}]
+
 set total 0; set passed 0; set failed 0; set skipped 0
 set broken {}; set losers {}; set testTimes {}
 set tclsh [info nameofexecutable]
@@ -474,6 +504,10 @@ puts "total   $total"
 puts "passed  $passed"
 puts "failed  $failed"
 puts "skipped $skipped"
+if {[llength $offSuites]} {
+    puts "\nsuites not run, their protocol not built ([llength $offSuites]; built: [join $builtProtocols { }]):"
+    foreach o $offSuites { puts "  [lindex $o 0]: [join [lindex $o 1] { }]" }
+}
 if {[llength $losers]} {
     puts "\nsuites with failures:"
     foreach l [lsort -index 2 -integer -decreasing $losers] {

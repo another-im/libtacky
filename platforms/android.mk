@@ -64,6 +64,8 @@ JOBS           ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n
 # Defined before every simply-expanded path (:=) below: they would otherwise
 # see an empty root and land under /.
 TACKY_DIR    ?= .
+# The protocols the archive carries (WITH_OMEMO and the rest).
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 NDK_TC  := $(ANDROID_NDK)/toolchains/llvm/prebuilt/linux-x86_64
 NDK_BIN := $(NDK_TC)/bin
 
@@ -154,7 +156,9 @@ A_MTPROTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mtproto.a
 # MatrixRTC's media side (tacky-matrixrtc, over tacky-crypto), the same way.
 A_MATRIXRTC := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_matrixrtc.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM) $(A_OTR) $(A_MTPROTO) $(A_MATRIXRTC)
+# A protocol's crate only when the build carries it (protocols.mk).
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) \
+                    $(foreach p,$(PROTOCOLS),$(A_$(call proto-upper,$(p))))
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -302,6 +306,8 @@ libtacky-android: android-deps
 	    ANDROID_OTR_A=$(A_OTR) \
 	    ANDROID_MTPROTO_A=$(A_MTPROTO) \
 	    ANDROID_MATRIXRTC_A=$(A_MATRIXRTC) \
+	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

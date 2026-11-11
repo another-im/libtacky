@@ -38,6 +38,7 @@
 # bot is started by with_bot.sh - it publishes its device_list and bundle
 # to PEP via slixmpp-omemo before signalling ready, so prepare_chat()
 # from our side resolves on the first round-trip.
+# protocols: omemo
 
 package require tcltest
 package require tacky::testhelpers

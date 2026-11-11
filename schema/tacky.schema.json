@@ -818,6 +818,15 @@
         "status": {"type": "string", "required": true, "doc": "The status text of its last unavailable presence, empty when none."}
       }
     },
+    "LibraryVersion": {
+      "doc": "What `library version` answers (since 1.3.0).",
+      "kind": "object",
+      "fields": {
+        "known": {"type": "list<string>", "required": true, "doc": "Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build."},
+        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), matrixrtc (MatrixRTC calls' frame encryption, not built before its crate is in the tree). A later library may name more."},
+        "version": {"type": "string", "required": true, "doc": "The release, as XEP-0092 answers it (::tacky::version when the host set one)."}
+      }
+    },
     "LinkMetadata": {
       "doc": "A preview of one link in a message body, as XEP-0511 Link Metadata carries it (reserved at 0.9.9-alpha6, carried since 1.1.6): Message.link_metadata and the answer of `linkmeta preview`. Whether previews are sent or shown is the setting `link_previews`. A received one is what its sender attached, nothing fetched: its url is a link in the body, its texts cut (title 300, description 1000, site 100 characters) and cleared of control and bidi-override characters, its image only a `data:` URI of a PNG, JPEG, GIF or WebP its bytes confirm, 64 KiB at most decoded; one with nothing but its url is not kept.",
       "kind": "object",
@@ -6144,6 +6153,21 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<string>"
+        }
+      },
+      "events": {}
+    },
+    "library": {
+      "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
+      "scope": "process",
+      "tcl": ["tacky/xmpp/modules/library.tcl"],
+      "methods": {
+        "version": {
+          "kind": "request",
+          "doc": "The library's version and the end-to-end encryption protocols built in.",
+          "since": "1.3.0",
+          "args": {},
+          "reply": "LibraryVersion"
         }
       },
       "events": {}

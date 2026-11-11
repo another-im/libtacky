@@ -11,6 +11,7 @@
 # pins, urn:tacky:drafts:1 drafts and tags) are test_mute.tcl's,
 # test_pins.tcl's, test_drafts_sealed.tcl's and test_tags.tcl's; OMEMO 2 as
 # the mechanism is test_pte_omemo.tcl's.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

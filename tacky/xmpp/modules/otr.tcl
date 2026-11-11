@@ -126,8 +126,16 @@
 #      fingerprint (either value) or an SMP run with it succeeds. Our own
 #      rows carry in sender_fp the fingerprint they were encrypted to, as
 #      the peer's carry the one they came from.
+#   5. OTR is a build option (protocols.mk WITH_OTR, since 1.3.0). A build
+#      without it has no engine (tacky::xmpp::otr over tacky::otr is not
+#      loaded): the module stays, for the message path calls it, and is
+#      off whatever otr_enabled says (Enabled): nothing advertised, an OTR
+#      message the foreign-encryption notice, every host method refused
+#      {TACKY NOT_BUILT otr} (client.tcl _routeToClient).
 
-package require tacky::xmpp::otr
+if {[::tacky::core::build::has otr]} {
+    package require tacky::xmpp::otr
+}
 
 namespace eval ::tacky::xmpp::client::otr {
     variable NS_HINTS   urn:xmpp:hints
@@ -385,6 +393,7 @@ snit::type tacky_otr {
     # The installation setting otr_enabled: "0" turns the module off, unset
     # or anything else is on.
     method Enabled {} {
+        if {![::tacky::core::build::has otr]} { return 0 }
         set v ""
         catch {set v [tacky_setting_get $client otr_enabled 1]}
         expr {$v ne "0"}
@@ -976,6 +985,7 @@ snit::type tacky_otr {
     # Only what the engine owns is one: a person's text that happens to
     # begin with "?OTR" is kept.
     method claimsArchived {node} {
+        if {![::tacky::core::build::has otr]} { return 0 }
         # The body first: the setting is a store read, and nearly no body
         # is OTR's.
         if {![::tacky::xmpp::client::otr::engine_body [xsearch $node body -get body]]} { return 0 }

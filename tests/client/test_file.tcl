@@ -2612,7 +2612,7 @@ test message-uploadslot-plaintext {a plaintext chat asks for the file's own size
 # up is 16 bytes longer than the file. The server enforces the size it was
 # told against the body it receives, so it has to be told that one. The type
 # stays the file's: the server serves it, and Gajim previews nothing else.
-test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under the file's type and says so} \
+test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under the file's type and says so} -constraints omemoBuilt \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 1

@@ -17,6 +17,7 @@
 # blind trust (the app's "Accepted"), then verifies it again; A2, started
 # after each step, must show each: verified, trusted but not verified,
 # verified. Its accounts are trustda and trustdb.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

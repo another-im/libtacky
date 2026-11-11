@@ -44,7 +44,12 @@
 #                                   and the keyring, -C panic=abort,
 #                                   WASM_PROFILE (release unless told debug)
 #   WASM_OUT/include/               tcl.h and the headers it includes,
-#                                   tclemnotify.h
+#                                   tclemnotify.h, tacky_build.h (the
+#                                   protocols built: OMEMO, OTR and MTProto
+#                                   are build options, protocols.mk, and
+#                                   their objects and archives above are
+#                                   only there when built; VERSION's
+#                                   `protocols` line says the same)
 #   WASM_OUT/fs/                    the interpreter's filesystem, for emcc's
 #                                   --preload-file: tcl/library (what the
 #                                   backend reads of Tcl's script library:
@@ -75,6 +80,10 @@
 # how the build images name theirs (a distribution rustc has no such std).
 
 TACKY_DIR ?= .
+# The protocols the browser build carries (WITH_OMEMO and the rest), less
+# what it never has: Olm (its module is inert in the worker) and MatrixRTC.
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
+WASM_PROTOCOLS := $(filter omemo otr mtproto,$(PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
 
 WASM_OUT   ?= $(TACKY_DIR)/dist/wasm
@@ -182,13 +191,14 @@ EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT)/core
 
-PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/ws.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
-            $(OBJ)/tackycrypto.o $(OBJ)/tackyotr.o $(OBJ)/tackymtproto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
+PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/ws.o $(OBJ)/view.o \
+            $(foreach p,$(WASM_PROTOCOLS),$(OBJ)/tacky$(p).o) \
+            $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
-OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_OUT)/lib/libtacky_omemo.a \
+OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a \
             $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a \
-            $(WASM_OUT)/lib/libtacky_otr.a $(WASM_OUT)/lib/libtacky_mtproto.a
+            $(foreach p,$(WASM_PROTOCOLS),$(WASM_OUT)/lib/libtacky_$(p).a)
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
 STAGED_SRCS := $(shell find $(TACKY_DIR)/tacky -type f 2>/dev/null)
@@ -430,12 +440,26 @@ $(WASM_OUT)/lib/libtacky_mtproto.a: $(TACKY_MTPROTO_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 
-$(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h
+$(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h $(WASM_BUILD)/protocols.stamp
 	rm -rf $(@D)
 	mkdir -p $(@D)
 	cp $(TCL_SRC)/generic/tcl.h $(TCL_SRC)/generic/tclDecls.h $(TCL_SRC)/generic/tclPlatDecls.h $(@D)/
 	cp $(NOTIFY)/tclemnotify.h $(@D)/
+	{ echo '/* tacky_build.h - written by platforms/wasm.mk: the end-to-end encryption'; \
+	  echo ' * protocols this browser build carries (protocols.mk), so a worker registers'; \
+	  echo ' * the Inits and links the archives of these and no others. */'; \
+	  echo '#ifndef TACKY_BUILD_H'; echo '#define TACKY_BUILD_H'; \
+	  $(foreach p,omemo olm otr mtproto matrixrtc,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
+	  echo '#define TACKY_BUILD_PROTOCOLS "$(WASM_PROTOCOLS)"'; echo '#endif'; } > $(@D)/tacky_build.h
 	touch $@
+
+# The protocol set the headers and VERSION were written for: rewritten, and
+# so a dependency changed, only when the set changes.
+$(WASM_BUILD)/protocols.stamp: FORCE
+	@mkdir -p $(@D)
+	@echo '$(WASM_PROTOCOLS)' | cmp -s - $@ 2>/dev/null || echo '$(WASM_PROTOCOLS)' > $@
+.PHONY: FORCE
+FORCE:
 
 # The interpreter's tree, copied rather than symlinked: emcc's file packager
 # follows what it is given, and the checkout stays read-only. Of Tcl's
@@ -474,7 +498,8 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	    > $(@D)/tcl/bin/tacky-embed.tcl
 	touch $@
 
-$(WASM_OUT)/VERSION: $(OUT_LIBS) $(OUT_FS)
+$(WASM_OUT)/VERSION: $(OUT_LIBS) $(OUT_FS) $(WASM_BUILD)/protocols.stamp
 	{ echo "commit $$(git -C $(TACKY_DIR) rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "tcl $(TCL_VER)"; echo "tcllib $(TCLLIB_VER)"; echo "libressl $(LIBRESSL_VER)"; \
-	  echo "sqlcipher $(SQLCIPHER_VER) (without the codec)"; echo "rust $(WASM_PROFILE)"; } > $@
+	  echo "sqlcipher $(SQLCIPHER_VER) (without the codec)"; echo "rust $(WASM_PROFILE)"; \
+	  echo "protocols $(or $(WASM_PROTOCOLS),none)"; } > $@

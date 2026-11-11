@@ -33,6 +33,18 @@
  *                    libtackymedia_webrtc by path (ext/media); only in
  *                    an archive built without TACKY_WITHOUT_AV, which the
  *                    Makefile defines for every build but webrtc's
+ *   X(Tackymatrixrtc) the package tacky::matrixrtc, MatrixRTC's frame
+ *                    encryption over tacky-matrixrtc (ext/matrixrtc); only
+ *                    with TACKY_WITH_MATRIXRTC, which the Makefile defines
+ *                    once that crate is in the tree and WITH_MATRIXRTC=1
+ *
+ * The end-to-end encryption protocols are build options (deps.mk's
+ * WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC): the
+ * Makefile defines TACKY_WITHOUT_<P> for each one left out, and its Init
+ * is then not called (nor linked: its archives are not merged). Without
+ * any of these defines the list is the full one. TACKY_PROTOCOLS is the
+ * same set as tacky_protocols() answers it (embed/tacky.h's
+ * TACKY_PROTOCOL_* bits).
  */
 #ifdef TACKY_WITHOUT_AV
 #define TACKY_EXTENSIONS_AV(X)
@@ -40,13 +52,53 @@
 #define TACKY_EXTENSIONS_AV(X) X(Tackymedia)
 #endif
 
+#ifdef TACKY_WITHOUT_OMEMO
+#define TACKY_EXTENSIONS_OMEMO(X)
+#define TACKY_PROTOCOLS_OMEMO 0u
+#else
+#define TACKY_EXTENSIONS_OMEMO(X) X(Tackyomemo)
+#define TACKY_PROTOCOLS_OMEMO TACKY_PROTOCOL_OMEMO
+#endif
+#ifdef TACKY_WITHOUT_OLM
+#define TACKY_EXTENSIONS_OLM(X)
+#define TACKY_PROTOCOLS_OLM 0u
+#else
+#define TACKY_EXTENSIONS_OLM(X) X(Tackyolm)
+#define TACKY_PROTOCOLS_OLM TACKY_PROTOCOL_OLM
+#endif
+#ifdef TACKY_WITHOUT_OTR
+#define TACKY_EXTENSIONS_OTR(X)
+#define TACKY_PROTOCOLS_OTR 0u
+#else
+#define TACKY_EXTENSIONS_OTR(X) X(Tackyotr)
+#define TACKY_PROTOCOLS_OTR TACKY_PROTOCOL_OTR
+#endif
+#ifdef TACKY_WITHOUT_MTPROTO
+#define TACKY_EXTENSIONS_MTPROTO(X)
+#define TACKY_PROTOCOLS_MTPROTO 0u
+#else
+#define TACKY_EXTENSIONS_MTPROTO(X) X(Tackymtproto)
+#define TACKY_PROTOCOLS_MTPROTO TACKY_PROTOCOL_MTPROTO
+#endif
+#ifdef TACKY_WITH_MATRIXRTC
+#define TACKY_EXTENSIONS_MATRIXRTC(X) X(Tackymatrixrtc)
+#define TACKY_PROTOCOLS_MATRIXRTC TACKY_PROTOCOL_MATRIXRTC
+#else
+#define TACKY_EXTENSIONS_MATRIXRTC(X)
+#define TACKY_PROTOCOLS_MATRIXRTC 0u
+#endif
+
+/* The protocols built in, as tacky_protocols() answers them. */
+#define TACKY_PROTOCOLS (TACKY_PROTOCOLS_OMEMO | TACKY_PROTOCOLS_OLM | TACKY_PROTOCOLS_OTR | \
+                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_MATRIXRTC)
+
 #define TACKY_EXTENSIONS(X) \
     X(Sqlite3)              \
     X(Tackycore)            \
-    X(Tackyomemo)           \
-    X(Tackyolm)             \
-    X(Tackyotr)             \
-    X(Tackymtproto)         \
-    X(Tackymatrixrtc)       \
-    X(Tackycrypto)            \
+    TACKY_EXTENSIONS_OMEMO(X) \
+    TACKY_EXTENSIONS_OLM(X) \
+    TACKY_EXTENSIONS_OTR(X) \
+    TACKY_EXTENSIONS_MTPROTO(X) \
+    TACKY_EXTENSIONS_MATRIXRTC(X) \
+    X(Tackycrypto)          \
     TACKY_EXTENSIONS_AV(X)

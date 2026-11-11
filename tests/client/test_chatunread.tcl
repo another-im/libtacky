@@ -9,6 +9,7 @@
 # list from another own device replacing them and re-emitting the rows it
 # changes, an older one not, the node read at a connect. A secret chat's
 # mark staying here is in test_otr.tcl.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

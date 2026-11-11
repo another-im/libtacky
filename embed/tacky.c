@@ -39,6 +39,48 @@ extern const unsigned char _binary_scripts_zip_end[];
  * the backend still finds its scripts. //zipfs:/app until 2026-10-07. */
 #define TACKY_ZIPFS_ROOT "//zipfs:/libtacky"
 
+/* The protocols built in (extensions.h, from the Makefile's
+ * TACKY_WITHOUT_<P>), by their wire names: what tacky::core::build reads
+ * (tacky/core/build.tcl), so `library version` and tacky_protocols() say
+ * the same. */
+static const char *const ProtocolNames[] = {
+#ifndef TACKY_WITHOUT_OMEMO
+    "omemo",
+#endif
+#ifndef TACKY_WITHOUT_OLM
+    "olm",
+#endif
+#ifndef TACKY_WITHOUT_OTR
+    "otr",
+#endif
+#ifndef TACKY_WITHOUT_MTPROTO
+    "mtproto",
+#endif
+#ifdef TACKY_WITH_MATRIXRTC
+    "matrixrtc",
+#endif
+    NULL
+};
+
+unsigned int tacky_protocols(void) {
+    return TACKY_PROTOCOLS;
+}
+
+/* ::tacky::core::build::compiled, the list above, before anything loads
+ * tacky::core::build. */
+static int SetProtocols(Tcl_Interp *interp) {
+    Tcl_Obj *list = Tcl_NewListObj(0, NULL);
+    for (const char *const *p = ProtocolNames; *p; p++) {
+        Tcl_ListObjAppendElement(NULL, list, Tcl_NewStringObj(*p, -1));
+    }
+    if (Tcl_EvalEx(interp, "namespace eval ::tacky::core::build {}", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        Tcl_DecrRefCount(list);
+        return TCL_ERROR;
+    }
+    return Tcl_ObjSetVar2(interp, Tcl_NewStringObj("::tacky::core::build::compiled", -1), NULL, list,
+                          TCL_GLOBAL_ONLY | TCL_LEAVE_ERR_MSG) ? TCL_OK : TCL_ERROR;
+}
+
 struct tacky {
     Tcl_ThreadId  tid;
     Tcl_DString   boot;       /* ::tacky::core::wire::boot tacky_native_emit {*}backend_args */
@@ -244,6 +286,7 @@ static const char *BackendInit(tacky *t) {
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return #name "_Init";
     TACKY_EXTENSIONS(INIT)
 #undef INIT
+    if (SetProtocols(interp) != TCL_OK) return "the protocols built in";
     /* Before the boot: backend's constructor emits for the accounts it knows. */
     Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, t, NULL);
     if (Tcl_EvalEx(interp, "package require tacky::core::wire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {

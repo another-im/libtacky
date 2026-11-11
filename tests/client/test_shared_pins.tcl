@@ -215,7 +215,7 @@ proc sp_under_omemo {p} {
 }
 
 test sharedpin-omemo-2-inside-the-envelope \
-    {under OMEMO 2 the marker and its fallback ride inside the envelope with the fallback text; nothing of it beside the ciphertext} \
+    {under OMEMO 2 the marker and its fallback ride inside the envelope with the fallback text; nothing of it beside the ciphertext} -constraints omemoBuilt \
     {*}$sp_env -body {
         lassign [sp_under_omemo v2] plain extra stanza
         list $plain [lmap n $extra { dict get $n tag }] [xsearch [lindex $extra 0] -get @id] \
@@ -224,7 +224,7 @@ test sharedpin-omemo-2-inside-the-envelope \
     } -result {{pinned a message} {pin fallback} o1 0 1 urn:xmpp:omemo:2}
 
 test sharedpin-omemo-legacy-marker-beside \
-    {under OMEMO 0.3 the marker goes in the clear beside the ciphertext (the message id alone), the text encrypted} \
+    {under OMEMO 0.3 the marker goes in the clear beside the ciphertext (the message id alone), the text encrypted} -constraints omemoBuilt \
     {*}$sp_env -body {
         lassign [sp_under_omemo legacy] plain extra stanza
         list $plain [xsearch $stanza pin -ns $NS_PIN -get @id] \

@@ -1792,7 +1792,7 @@ test message-resend-plaintext-status-carries-stamp \
     } -result {{enc {}}}
 
 test message-resend-honors-stamp \
-    {plain resend re-attempts OMEMO (no silent downgrade)} \
+    {plain resend re-attempts OMEMO (no silent downgrade)} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
@@ -1816,7 +1816,7 @@ test message-resend-honors-stamp \
 # and fail closed (NOT_READY here, store uninit) rather than going out in
 # cleartext - the downgrade we observed in the wild.
 test message-retrysend-missing-stamp-no-downgrade \
-    {RetrySend reads the omemo stamp from the DB when the dict drops it} \
+    {RetrySend reads the omemo stamp from the DB when the dict drops it} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
@@ -1881,7 +1881,7 @@ test message-pendingsends-omemo-scope-excludes-in-flight \
 # (integration test_flaky_send.tcl flaky-omemo-restart-while-out; the audit
 # of 2026-11-02, F3-6).
 test message-omemo-ready-leaves-a-sent-row-to-the-archive \
-    {the keys' events retry only OMEMO sends that never left; one that left waits for RetryPending} \
+    {the keys' events retry only OMEMO sends that never left; one that left waits for RetryPending} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg chat_jid bob@example.com body sent \
@@ -1908,7 +1908,7 @@ test message-omemo-ready-leaves-a-sent-row-to-the-archive \
 # Once RetryPending has judged such a row (the archive did not have it) and
 # its retry waits for keys, the keys' events take it as before.
 test message-omemo-ready-retries-a-sent-row-the-archive-judged \
-    {after RetryPending sent it on, a left OMEMO row parked for keys is the keys' events' again} \
+    {after RetryPending sent it on, a left OMEMO row parked for keys is the keys' events' again} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg chat_jid bob@example.com body sent \
@@ -1926,7 +1926,7 @@ test message-omemo-ready-retries-a-sent-row-the-archive-judged \
 # the connects that find it still parked (ParkedTooLong), not by a counter
 # of these ticks.
 test message-omemo-warming-ticks-keep-row-pending \
-    {repeated NOT_READY retries during warming do not fail the message} \
+    {repeated NOT_READY retries during warming do not fail the message} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg chat_jid bob@example.com body secret \
@@ -2491,7 +2491,7 @@ test message-catchup-walks-from-the-anchor-id-past-a-send-that-never-left \
     } -result {s-answer {}}
 
 test message-catchup-parked-send-not-failed-by-archive-floor \
-    {a parked send older than an incomplete walk's floor is tried again, not failed as undelivered} \
+    {a parked send older than an incomplete walk's floor is tried again, not failed as undelivered} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_parked oid-parked bob@example.com 1000000
@@ -2501,7 +2501,7 @@ test message-catchup-parked-send-not-failed-by-archive-floor \
     } -result {pending {}}
 
 test message-parked-send-fails-after-three-connects \
-    {a send still parked for keys at the third connect fails as encrypt} \
+    {a send still parked for keys at the third connect fails as encrypt} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_parked oid-parked bob@example.com 1000000
@@ -2515,7 +2515,7 @@ test message-parked-send-fails-after-three-connects \
     } -result {pending/ pending/ failed/encrypt}
 
 test message-parked-send-young-stays-pending \
-    {a send parked for keys less than ten minutes ago is not failed however many connects find it} \
+    {a send parked for keys less than ten minutes ago is not failed however many connects find it} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_parked oid-young bob@example.com [clock microseconds]
@@ -2524,7 +2524,7 @@ test message-parked-send-young-stays-pending \
     } -result {pending}
 
 test message-parked-send-retry-starts-the-count-again \
-    {the user's retry of a parked send gives it three more connects} \
+    {the user's retry of a parked send gives it three more connects} -constraints omemoBuilt \
     {*}$msg_common \
     -body {
         msg_parked oid-parked bob@example.com 1000000
@@ -9580,7 +9580,7 @@ test message-forward-of-a-forward-carbon-from-another-device \
 # NOT_READY: the row parks pending under its omemo stamp and nothing reaches
 # the wire -- the same parking a first send to the peer gets.
 test message-forward-omemo-parks-pending \
-    {a forward into an OMEMO chat that is not ready parks, and puts nothing on the wire} \
+    {a forward into an OMEMO chat that is not ready parks, and puts nothing on the wire} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
@@ -9595,7 +9595,7 @@ test message-forward-omemo-parks-pending \
 # handed to `encrypt` -- the text in the body, the <forwarded/> and its marker
 # as envelope content -- and appear nowhere on the stanza outside it.
 test message-forward-omemo-wire-keeps-the-original-inside \
-    {an OMEMO forward puts the wrapper inside the envelope and nothing of the original in the clear} \
+    {an OMEMO forward puts the wrapper inside the envelope and nothing of the original in the clear} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
@@ -9630,7 +9630,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
 # its metadata as a sourceless SIMS (never XEP-0447: see
 # message-legacy-omemo-picture-has-no-file-sharing).
 test message-forward-omemo-media-describes-the-share-inside \
-    {a plaintext share into an OMEMO chat rides inside the envelope; beside the legacy ciphertext nothing of it: no OOB, no SIMS (legacy_file_metadata unset, since 1.2.8), no <file-sharing/>, no source} \
+    {a plaintext share into an OMEMO chat rides inside the envelope; beside the legacy ciphertext nothing of it: no OOB, no SIMS (legacy_file_metadata unset, since 1.2.8), no <file-sharing/>, no source} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         set url https://dl.example/GET/pic.png
@@ -9742,7 +9742,7 @@ proc fwd_order_unstub {} {
 }
 
 test message-forward-order-omemo-keys-arrive-midway \
-    {forwards and a comment into an OMEMO chat leave in the order they were made when the keys come in between them} \
+    {forwards and a comment into an OMEMO chat leave in the order they were made when the keys come in between them} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body one] \
@@ -9769,7 +9769,7 @@ test message-forward-order-omemo-keys-arrive-midway \
     } -result {{one two three comment} {one two three comment} 4 {pending pending pending pending}}
 
 test message-forward-order-held-until-keys \
-    {a send behind a forward still waiting for keys waits too, and both go in order when they come} \
+    {a send behind a forward still waiting for keys waits too, and both go in order when they come} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body one]]
@@ -9790,7 +9790,7 @@ test message-forward-order-held-until-keys \
     } -result {{{} 0} {one comment} 2}
 
 test message-forward-order-terminal-releases \
-    {a held send that fails for good lets the ones behind it go, in order} \
+    {a held send that fails for good lets the ones behind it go, in order} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body one] \
@@ -9848,7 +9848,7 @@ test message-forward-order-behind-reupload \
 # (the room saw the last forward, then the comment, then the rest). The
 # room gets them in the order they were made.
 test message-forward-order-room-comment-first \
-    {a comment and three forwards into an OMEMO room leave in the order the app made them when the keys come in before the last} \
+    {a comment and three forwards into an OMEMO room leave in the order the app made them when the keys come in before the last} -constraints omemoBuilt \
     {*}$msg_common -body {
         msg_store [list [msg_msg timestamp 3000000 body one] \
             [msg_msg timestamp 4000000 body two] \
@@ -10114,7 +10114,7 @@ test message-forward-aesgcm-download-failed-fails-the-row \
 # Into an OMEMO chat the aesgcm:// url is reused as it is: it rides inside
 # the envelope, the key with it, and nothing goes up again.
 test message-forward-aesgcm-into-omemo-reuses-the-url \
-    {encrypted media forwarded into an OMEMO chat reuses its aesgcm:// url inside the envelope and uploads nothing} \
+    {encrypted media forwarded into an OMEMO chat reuses its aesgcm:// url inside the envelope and uploads nothing} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
@@ -12264,7 +12264,7 @@ proc fwd_retry_downgraded {} {
 }
 
 test message-forward-omemo-file-parked-is-never-downgraded-into-the-clear \
-    {a forwarded OMEMO file parked under its omemo stamp fails `encrypt` when the peer turns out to have no OMEMO; nothing with its aesgcm:// url is written} \
+    {a forwarded OMEMO file parked under its omemo stamp fails `encrypt` when the peer turns out to have no OMEMO; nothing with its aesgcm:// url is written} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
@@ -12276,7 +12276,7 @@ test message-forward-omemo-file-parked-is-never-downgraded-into-the-clear \
     } -result {0 -1 failed encrypt}
 
 test message-forward-plain-text-parked-is-downgraded-as-before \
-    {the control: a parked forward of text whose peer has no OMEMO goes in the clear} \
+    {the control: a parked forward of text whose peer has no OMEMO goes in the clear} -constraints omemoBuilt \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "plain original"]]

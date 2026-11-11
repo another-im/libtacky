@@ -447,7 +447,7 @@ test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the f
         [dict get $status -fail_reason] [dict getdef $status -error -]
 } -result {failed upload {file exceeds server limit (11534336 > 10485760)} upload {file exceeds server limit (11534336 > 10485760)}}
 
-test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} \
+test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     c omemo set_enabled -jid $::ftt::RBARE -value 1
@@ -459,7 +459,7 @@ test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a devi
     list $omemo [c message p2p_target -chat $::ftt::RBARE -size 1000]
 } -result {romeo@montague.lit/jet romeo@montague.lit/garden}
 
-test jinglefile-target-omemo-without-jet-uploads {an OMEMO chat with no JET device sends nothing direct: send_file uploads} \
+test jinglefile-target-omemo-without-jet-uploads {an OMEMO chat with no JET device sends nothing direct: send_file uploads} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     c omemo set_enabled -jid $::ftt::RBARE -value 1
@@ -1855,7 +1855,7 @@ test jinglefile-jet-xep0396-is-aes128-only {an OMEMO 0.3 key transport under AES
 # Interop #9 P4: XEP-0396's example, Dino and Conversations spell the
 # cipher without ":0"; its text names XEP-0391's URN with it. Either is
 # taken (the sending side: test_jinglefile_seal.tcl).
-test jinglefile-jet-xep0396-cipher-without-the-0 {a XEP-0396 offer naming urn:xmpp:ciphers:aes-128-gcm-nopadding, as Dino and Conversations write it, lands as its plaintext} \
+test jinglefile-jet-xep0396-cipher-without-the-0 {a XEP-0396 offer naming urn:xmpp:ciphers:aes-128-gcm-nopadding, as Dino and Conversations write it, lands as its plaintext} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     set plain [::ftt::bytes 3000]
@@ -1869,7 +1869,7 @@ test jinglefile-jet-xep0396-cipher-without-the-0 {a XEP-0396 offer naming urn:xm
     list [::ftt::romeo_said] [expr {[d file read -url [dict get $att url]] eq $plain}]
 } -result {{session-accept received session-terminate/success} 1}
 
-test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its plaintext} \
+test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its plaintext} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     set plain [::ftt::bytes 5000]
@@ -1882,7 +1882,7 @@ test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its p
     list [::ftt::romeo_said] [expr {[d file read -url [dict get $att url]] eq $plain}]
 } -result {{session-accept received session-terminate/success} 1}
 
-test jinglefile-jet-tampered-bytes-are-refused "a JET file whose GCM tag fails is refused media-error and nothing is kept" \
+test jinglefile-jet-tampered-bytes-are-refused "a JET file whose GCM tag fails is refused media-error and nothing is kept" -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     set plain [::ftt::bytes 5000]
@@ -1943,7 +1943,7 @@ proc ::ftt::offer_from {from sid name size {mime ""} {jet 0}} {
 # AUDIT-2026-10-22 item 16: a JET offer's <file/> crosses the server in
 # clear, so the row shown as encrypted does not take its media type and
 # says its name is unauthenticated.
-test jinglefile-jet-offer-type-is-not-taken {a JET offer's media type is not taken (the name's own mapping stands) and its row's name is marked unauthenticated; a plain offer's type is taken} \
+test jinglefile-jet-offer-type-is-not-taken {a JET offer's media type is not taken (the name's own mapping stands) and its row's name is marked unauthenticated; a plain offer's type is taken} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::with_kt $::ftt::KT_OK {
@@ -1996,7 +1996,7 @@ test jinglefile-jet-size-cap {a JET file past JET_MAX is not sent direct, and a 
 # AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
 # the sender's (or a server's) choice to send it in clear: it waits for
 # the user.
-test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched unasked only while the chat's outgoing mode is plaintext} \
+test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched unasked only while the chat's outgoing mode is plaintext} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::offer_from $::ftt::JFULL ft-pl1 a.bin 100

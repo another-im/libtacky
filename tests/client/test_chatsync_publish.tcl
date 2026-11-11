@@ -3,6 +3,7 @@
 # raised, and leaves the local state as it was. The account comes up with an
 # OMEMO identity, without which a draft is never published at all
 # (test_drafts_sealed.tcl).
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -81,6 +81,8 @@ IOS_OUT ?= $(TACKY_DIR)/_build/ios
 # Defined before every simply-expanded path (:=) below: they would otherwise
 # see an empty root and land under /.
 TACKY_DIR    ?= .
+# The protocols the slices carry (WITH_OMEMO and the rest).
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 I_OUT   := $(abspath $(IOS_OUT))
 # Where ios-lib leaves each slice's libtacky-<sdk>.a; dist/ in the checkout by
 # default, elsewhere for a host that builds the nested checkout read-only.
@@ -138,6 +140,8 @@ olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
 otr_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_otr.a
 mtproto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mtproto.a
 matrixrtc_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_matrixrtc.a
+# The protocol crates a slice links: those the build carries (protocols.mk).
+protocols_of = $(foreach p,$(PROTOCOLS),$(call $(p)_of,$(1)))
 
 # cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
 # CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
@@ -153,8 +157,7 @@ openssl_flags = -DOPENSSL_ROOT_DIR=$(call prefix_of,$(1)) -DOPENSSL_USE_STATIC_L
     -DOPENSSL_SSL_LIBRARY=$(call prefix_of,$(1))/lib/libssl.a
 
 ALL_ARCHIVES := $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))/lib/libssl.a \
-    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call omemo_of,$(s)) $(call olm_of,$(s)) \
-    $(call otr_of,$(s)) $(call mtproto_of,$(s)) $(call matrixrtc_of,$(s)))
+    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call protocols_of,$(s)))
 
 .PHONY: help check-xcode ios-deps libtacky-ios xcframework ios-check clean-ios FORCE
 FORCE:
@@ -274,8 +277,8 @@ $(call matrixrtc_of,$(1)): $(TACKY_MATRIXRTC_SRCS)
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
-$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(call olm_of,$(1)) \
-        $(call otr_of,$(1)) $(call mtproto_of,$(1)) $(call matrixrtc_of,$(1)) $(SQLCIPHER_AMALG) FORCE
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) \
+        $(call protocols_of,$(1)) $(SQLCIPHER_AMALG) FORCE
 	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
 	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
 	    IOS_PREFIX=$(call prefix_of,$(1)) \
@@ -286,6 +289,8 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    IOS_OTR_A=$(call otr_of,$(1)) \
 	    IOS_MTPROTO_A=$(call mtproto_of,$(1)) \
 	    IOS_MATRIXRTC_A=$(call matrixrtc_of,$(1)) \
+	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef

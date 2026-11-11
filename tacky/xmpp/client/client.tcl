@@ -32,6 +32,9 @@ package require tacky::core::keyring
 # The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
 # jlog use it, so it is loaded once here.
 package require tacky::core
+# What the build carries (since 1.3.0): the modules of an end-to-end
+# encryption protocol left out answer as a client without it (build.tcl).
+package require tacky::core::build
 
 # Pull the condition and optional human text out of a response stanza's
 # <error> child. Returns {condition <c> text <t>}: condition is "unknown" when
@@ -348,6 +351,9 @@ snit::type tacky_type {
     component log -public log
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
     component color -public color
+    # What the library is and what the build carries (modules/library.tcl,
+    # since 1.3.0): pure, per process.
+    component library -public library
     # The chat list's tags (modules/tags.tcl): one list for the installation,
     # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
     component tags -public tags
@@ -628,6 +634,7 @@ snit::type tacky_type {
         install log using tacky_log ${selfns}::log \
             -cache-dir $options(-cache-dir)
         install color using tacky_color ${selfns}::color
+        install library using tacky_library ${selfns}::library
         # The chat list's tags (modules/tags.tcl): the installation's, read
         # from its settings; before the clients, whose synced tags list attaches here.
         install tags using tacky_tags ${selfns}::tags -owner $self
@@ -1419,7 +1426,19 @@ snit::type tacky_type {
 
     delegate method * using {%s _routeToClient %m}
 
+    # The wire modules of an end-to-end encryption protocol, which a build
+    # may leave out (protocols.mk's WITH_*, tacky::core::build): every method of
+    # one whose protocol is not built is refused with errorcode {TACKY
+    # NOT_BUILT <protocol>} before any account is looked at (since 1.3.0).
+    typevariable PROTOCOL_MODULES {
+        omemo omemo otr otr mtproto mtproto matrix olm
+    }
+
     method _routeToClient {module method args} {
+        if {[dict exists $PROTOCOL_MODULES $module]
+                && ![::tacky::core::build::has [dict get $PROTOCOL_MODULES $module]]} {
+            ::tacky::core::build::refuse "$module $method" [dict get $PROTOCOL_MODULES $module]
+        }
         # The host's answers to `file <Transfer>` carry no account: the
         # transfer object is the backend's (modules/transfer.tcl).
         if {$module eq "file" && $method in {transfer_progress transfer_done}

@@ -8,6 +8,7 @@
 # to only once it is trusted. A device that cannot read the account's mute
 # list or pins yet publishes nothing over them; a list ignored as signed by
 # an own device the user had not verified is read again once that device is.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

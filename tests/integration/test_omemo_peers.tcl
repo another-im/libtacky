@@ -14,6 +14,7 @@
 # Uses two accounts of its own - every other integration file logs romeo and
 # juliet in and out, and each login leaves another dead device id behind on
 # their device_list.
+# protocols: omemo
 
 package require tcltest
 package require tacky::testhelpers

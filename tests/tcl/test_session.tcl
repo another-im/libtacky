@@ -295,86 +295,91 @@ close $silent
 # the assertion is that the dict recovered on the far side is the one the
 # ratchet exported, byte for byte.
 
-package require tacky::omemo 0.2
+# Only where OMEMO is built (protocols.mk WITH_OMEMO): without the ratchet there
+# is no bundle to carry.
+if {[catch {package require tacky::omemo 0.2}]} {
+    puts "skip the bundle's trip: no tacky::omemo in this build (WITH_OMEMO=0)"
+} else {
 
-# A device's bundle as OMEMO 0.3 publishes it: the ratchet's raw keys with
-# their 0x05.
-proc bundle_of {store} {
-    set b [tacky::omemo::ratchet store bundle $store]
-    set spk [dict get $b signed_prekey]
-    dict create profile legacy identity_key \x05[tacky::omemo::ratchet store identity $store] \
-        signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
-        signature [dict get $spk signature] \
-        prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
-}
+    # A device's bundle as OMEMO 0.3 publishes it: the ratchet's raw keys with
+    # their 0x05.
+    proc bundle_of {store} {
+        set b [tacky::omemo::ratchet store bundle $store]
+        set spk [dict get $b signed_prekey]
+        dict create profile legacy identity_key \x05[tacky::omemo::ratchet store identity $store] \
+            signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
+            signature [dict get $spk signature] \
+            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
+    }
 
-proc bundle_node {b} {
-    j bundle -ns eu.siacs.conversations.axolotl {
-        j signedPreKeyPublic -signedPreKeyId [dict get $b signed_pre_key_id] \
-            -body [binary encode base64 [dict get $b signed_pre_key]]
-        j signedPreKeySignature -body [binary encode base64 [dict get $b signature]]
-        j identityKey -body [binary encode base64 [dict get $b identity_key]]
-        j prekeys {
-            foreach k [dict get $b prekeys] {
-                j preKeyPublic -preKeyId [dict get $k id] \
-                    -body [binary encode base64 [dict get $k key]]
+    proc bundle_node {b} {
+        j bundle -ns eu.siacs.conversations.axolotl {
+            j signedPreKeyPublic -signedPreKeyId [dict get $b signed_pre_key_id] \
+                -body [binary encode base64 [dict get $b signed_pre_key]]
+            j signedPreKeySignature -body [binary encode base64 [dict get $b signature]]
+            j identityKey -body [binary encode base64 [dict get $b identity_key]]
+            j prekeys {
+                foreach k [dict get $b prekeys] {
+                    j preKeyPublic -preKeyId [dict get $k id] \
+                        -body [binary encode base64 [dict get $k key]]
+                }
             }
         }
     }
-}
 
-proc bundle_dict {node} {
-    set pks {}
-    xsearch $node prekeys preKeyPublic -script pk {
-        lappend pks [dict create id [xsearch $pk -get @preKeyId] \
-            key [binary decode base64 -strict [regsub -all {[ \t\r\n]} [dict get $pk body] ""]]]
+    proc bundle_dict {node} {
+        set pks {}
+        xsearch $node prekeys preKeyPublic -script pk {
+            lappend pks [dict create id [xsearch $pk -get @preKeyId] \
+                key [binary decode base64 -strict [regsub -all {[ \t\r\n]} [dict get $pk body] ""]]]
+        }
+        set spk [lindex [xsearch $node signedPreKeyPublic] 0]
+        set b64 {apply {{s} {binary decode base64 -strict [regsub -all {[ \t\r\n]} $s ""]}}}
+        return [dict create profile legacy \
+            identity_key      [{*}$b64 [xsearch $node identityKey -get body]] \
+            signed_pre_key    [{*}$b64 [dict get $spk body]] \
+            signed_pre_key_id [xsearch $spk -get @signedPreKeyId] \
+            signature         [{*}$b64 [xsearch $node signedPreKeySignature -get body]] \
+            prekeys           $pks]
     }
-    set spk [lindex [xsearch $node signedPreKeyPublic] 0]
-    set b64 {apply {{s} {binary decode base64 -strict [regsub -all {[ \t\r\n]} $s ""]}}}
-    return [dict create profile legacy \
-        identity_key      [{*}$b64 [xsearch $node identityKey -get body]] \
-        signed_pre_key    [{*}$b64 [dict get $spk body]] \
-        signed_pre_key_id [xsearch $spk -get @signedPreKeyId] \
-        signature         [{*}$b64 [xsearch $node signedPreKeySignature -get body]] \
-        prekeys           $pks]
-}
 
-fakepeer create ::peer
-set h [tacky::xmpp::session::open -command on_event]
-tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
-    -username me -password secret
-tacky::xmpp::session::connect $h
-wait_event $h ready
-set A [tacky::omemo::ratchet store new]
-set B [tacky::omemo::ratchet store new]
-set bdev 4242
-set bundle [bundle_of $B]
-set bnodeLocal [bundle_node $bundle]
-foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -pretty $bnodeLocal]] {
-    peer send-xml "<iq xmlns='jabber:client' type='result' id='b-$label'\
-        from='you@example.test' to='me@example.test/desk'>\
-        <pubsub xmlns='http://jabber.org/protocol/pubsub'>\
-        <items node='eu.siacs.conversations.axolotl.bundles:$bdev'>\
-        <item id='current'>$payload</item></items></pubsub></iq>"
-    set ev [wait_event $h stanza]
-    set bnode [lindex [xsearch [dict get $ev node] pubsub items item bundle] 0]
-    check "$label bundle arrives as a node" {$bnode ne "" && [dict get $bnode ns] eq "eu.siacs.conversations.axolotl"}
-    check "$label bundle keeps its pre-keys" {[llength [xsearch $bnode prekeys preKeyPublic]] == 100}
-    check "$label bundle survives the trip byte for byte" {[bundle_dict $bnode] eq $bundle}
-    set got [bundle_dict $bnode]
-    set pk [lindex [dict get $got prekeys] 0]
-    set raw {apply {{k} {string range $k 1 end}}}
-    check "$label bundle starts a session after the round trip" {![catch {
-        tacky::omemo::ratchet session free [tacky::omemo::ratchet session initiate $A \
-            -identity [{*}$raw [dict get $got identity_key]] \
-            -signed_prekey [dict create id [dict get $got signed_pre_key_id] \
-                key [{*}$raw [dict get $got signed_pre_key]] signature [dict get $got signature]] \
-            -prekey [dict create id [dict get $pk id] key [{*}$raw [dict get $pk key]]]]
-    } err]}
+    fakepeer create ::peer
+    set h [tacky::xmpp::session::open -command on_event]
+    tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
+        -username me -password secret
+    tacky::xmpp::session::connect $h
+    wait_event $h ready
+    set A [tacky::omemo::ratchet store new]
+    set B [tacky::omemo::ratchet store new]
+    set bdev 4242
+    set bundle [bundle_of $B]
+    set bnodeLocal [bundle_node $bundle]
+    foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -pretty $bnodeLocal]] {
+        peer send-xml "<iq xmlns='jabber:client' type='result' id='b-$label'\
+            from='you@example.test' to='me@example.test/desk'>\
+            <pubsub xmlns='http://jabber.org/protocol/pubsub'>\
+            <items node='eu.siacs.conversations.axolotl.bundles:$bdev'>\
+            <item id='current'>$payload</item></items></pubsub></iq>"
+        set ev [wait_event $h stanza]
+        set bnode [lindex [xsearch [dict get $ev node] pubsub items item bundle] 0]
+        check "$label bundle arrives as a node" {$bnode ne "" && [dict get $bnode ns] eq "eu.siacs.conversations.axolotl"}
+        check "$label bundle keeps its pre-keys" {[llength [xsearch $bnode prekeys preKeyPublic]] == 100}
+        check "$label bundle survives the trip byte for byte" {[bundle_dict $bnode] eq $bundle}
+        set got [bundle_dict $bnode]
+        set pk [lindex [dict get $got prekeys] 0]
+        set raw {apply {{k} {string range $k 1 end}}}
+        check "$label bundle starts a session after the round trip" {![catch {
+            tacky::omemo::ratchet session free [tacky::omemo::ratchet session initiate $A \
+                -identity [{*}$raw [dict get $got identity_key]] \
+                -signed_prekey [dict create id [dict get $got signed_pre_key_id] \
+                    key [{*}$raw [dict get $got signed_pre_key]] signature [dict get $got signature]] \
+                -prekey [dict create id [dict get $pk id] key [{*}$raw [dict get $pk key]]]]
+        } err]}
+    }
+    tacky::omemo::ratchet store free $A; tacky::omemo::ratchet store free $B
+    tacky::xmpp::session::destroy $h
+    peer destroy
 }
-tacky::omemo::ratchet store free $A; tacky::omemo::ratchet store free $B
-tacky::xmpp::session::destroy $h
-peer destroy
 
 # -- bare mode (in-band registration's shape) ---------------------------------
 

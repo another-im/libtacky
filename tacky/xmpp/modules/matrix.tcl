@@ -219,7 +219,9 @@ snit::type tacky_matrix {
         set Sas [dict create]
         set GwCalls [dict create]
         set GwFeat [dict create]
-        set Crypto [expr {![catch {package require tacky::olm}]}]
+        # No Olm in the build (protocols.mk WITH_OLM, since 1.3.0, or no binding
+        # to be had): the module is inert, Enabled 0 whatever the setting.
+        set Crypto [expr {[::tacky::core::build::has olm] && ![catch {package require tacky::olm}]}]
         $self Load
         if {[$client has calls]} {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]

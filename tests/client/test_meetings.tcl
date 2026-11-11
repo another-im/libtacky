@@ -281,7 +281,7 @@ test meetings-reject-leave-and-retract-send-their-answers \
     } -result [list [list reject $NS_CI invite_01] [list left $NS_CI invite_01] [list retract $NS_CI invite_01]]
 
 test meetings-an-encrypted-chat-gets-no-meeting-in-the-clear \
-    {with OMEMO on for the chat, invite, accept, reject, leave and retract refuse ({MEETINGS ENCRYPTED}) and write nothing, the URL being the meeting's bearer secret; OMEMO off again, the invite goes (interop#1 S1)} \
+    {with OMEMO on for the chat, invite, accept, reject, leave and retract refuse ({MEETINGS ENCRYPTED}) and write nothing, the URL being the meeting's bearer secret; OMEMO off again, the invite goes (interop#1 S1)} -constraints omemoBuilt \
     {*}$mt_common -body {
         $::_client omemo set_enabled -jid juliet@capulet.example -value 1
         set before [llength [mt_written message]]

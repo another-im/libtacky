@@ -21,18 +21,21 @@ namespace eval ::tacky_test_dsa {
     variable Next 0
     variable Size 8
 }
-package require tacky::otr
-rename ::tacky::otr::dsa_generate ::tacky_test_dsa::generate
-proc ::tacky::otr::dsa_generate {} {
-    namespace upvar ::tacky_test_dsa Pool Pool Next Next Size Size
-    if {[llength $Pool] < $Size} {
-        set k [::tacky_test_dsa::generate]
-        lappend Pool [::tacky::otr::dsa_export $k]
+# Only where OTR is built (protocols.mk WITH_OTR): a build without it has no keys
+# to make.
+if {![catch {package require tacky::otr}]} {
+    rename ::tacky::otr::dsa_generate ::tacky_test_dsa::generate
+    proc ::tacky::otr::dsa_generate {} {
+        namespace upvar ::tacky_test_dsa Pool Pool Next Next Size Size
+        if {[llength $Pool] < $Size} {
+            set k [::tacky_test_dsa::generate]
+            lappend Pool [::tacky::otr::dsa_export $k]
+            return $k
+        }
+        set k [::tacky::otr::dsa_import [lindex $Pool $Next]]
+        set Next [expr {($Next + 1) % $Size}]
         return $k
     }
-    set k [::tacky::otr::dsa_import [lindex $Pool $Next]]
-    set Next [expr {($Next + 1) % $Size}]
-    return $k
 }
 
 # The libwebrtc implementation of the media header a webrtc build made:
@@ -76,6 +79,17 @@ if {[tacky_native_backend] eq "webrtc"} {
     set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
 }
 ::tcltest::testConstraint nativeMedia [expr {[tacky_native_backend] ne ""}]
+
+# The end-to-end encryption protocols this build carries (protocols.mk's WITH_*,
+# tacky::core::build): <protocol>Built for a test that holds only where the
+# protocol is built, <protocol>Off for one only where it is not. A suite
+# that needs one throughout says so in a `# protocols:` header line instead,
+# and tests/run.tcl leaves it out of a build without it.
+foreach _p [::tacky::core::build::known] {
+    ::tcltest::testConstraint ${_p}Built [::tacky::core::build::has $_p]
+    ::tcltest::testConstraint ${_p}Off [expr {![::tacky::core::build::has $_p]}]
+}
+unset _p
 
 # The media backend a fixture runs on when the suite names none (tacky_type
 # takes none for granted): datachannel where it opens --

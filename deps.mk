@@ -104,6 +104,12 @@ endif
 MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
+# The end-to-end encryption protocols this build carries (WITH_OMEMO,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; all on by default):
+# protocols.mk, which platforms/*.mk include too.
+# Beside this file, wherever TACKY_DIR points (a scratch tree of test-build's).
+include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
+
 # Every build tree below is overridable, and that is what lets a containerised
 # build run over this same checkout without meeting a host-native build in it:
 # CMake refuses a cache whose source directory differs from the one it was
@@ -163,7 +169,32 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 ##   the crates, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What this repository's `make`
 ##   builds before the archive itself.
-floor: rust tacky-crypto media sqlite3 core crypto omemo olm otr mtproto matrixrtc another-tacky
+floor: rust tacky-crypto media sqlite3 core crypto $(PROTO_EXTS) another-tacky
+
+## config: what this build carries, as `make all` prints it first: the
+##   media backend, each end-to-end encryption protocol on or off (the
+##   WITH_* knobs above) and the crates' versions
+.PHONY: config prune-off-exts
+crate-version = $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' $(TACKY_DIR)/$(1)/Cargo.toml 2>/dev/null | head -1)
+proto-crate = tacky-$(1)
+proto-state = $(if $(filter $(1),$(PROTOCOLS)),on   $(call proto-crate,$(1)) $(call crate-version,$(call proto-crate,$(1))),$(if $(and $(filter matrixrtc,$(1)),$(if $(MATRIXRTC_IN_TREE),,x)),absent (not built: no tacky-matrixrtc in this tree),off  (WITH_$(call proto-upper,$(1))=0)))
+media-version := $(shell awk '/^project.tacky_media VERSION/ { print $$3; exit }' $(TACKY_DIR)/tacky-media/CMakeLists.txt 2>/dev/null)
+config-line = $(info $(shell printf '  %-15s %s' '$(1)' '$(2)'))
+define config-info
+$(info libtacky build configuration (deps.mk; make config))
+$(call config-line,media backend,$(MEDIA_BACKEND)$(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC), (tacky-media $(media-version))))
+$(foreach p,$(PROTOCOLS_KNOWN),$(call config-line,$(p),$(call proto-state,$(p))))
+$(call config-line,core crates,$(foreach c,tacky-core tacky-keyring tacky-crypto,$(c) $(call crate-version,$(c))))
+$(call config-line,protocols,$(or $(PROTOCOLS),none))
+endef
+config:
+	@:$(config-info)
+
+# A protocol left out leaves no binding in _build/ext/: tests/run.tcl and
+# the suites put every directory there on auto_path, and one an earlier
+# build with the protocol left behind would answer their `package require`.
+prune-off-exts:
+	$(if $(PROTO_EXTS_OFF),rm -rf $(addprefix $(EXT_DIR)/,$(PROTO_EXTS_OFF)))
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md, rule 2);
@@ -180,7 +211,7 @@ floor: rust tacky-crypto media sqlite3 core crypto omemo olm otr mtproto matrixr
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-sqlite3 test-libressl test-core test-crypto \
-            test-omemo test-olm test-otr test-mtproto test-matrixrtc test-tclemnotify test-tclemnotify-native \
+            $(addprefix test-,$(PROTO_EXTS)) test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
@@ -421,21 +452,21 @@ test-rust:
 	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
-	$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR))
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
+	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
+	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
+	$(if $(PROTO_MATRIXRTC),$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR)))
 
 test-rust-full:
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
-	$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR))
-	$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR))
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
+	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
+	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
+	$(if $(PROTO_MATRIXRTC),$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR)))
 
 ## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
@@ -865,9 +896,9 @@ $(EXT_DIR)/matrixrtc/tackymatrixrtc.so: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 core crypto omemo olm otr mtproto matrixrtc $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
+EXT_NAMES := sqlite3 core crypto $(PROTO_EXTS) $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
-another-tacky: rust sqlite3 core crypto omemo olm otr mtproto matrixrtc
+another-tacky: rust sqlite3 core crypto $(PROTO_EXTS) prune-off-exts
 	@printf 'lappend auto_path [file normalize %s/tacky]\n' \
 	    "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
@@ -982,7 +1013,7 @@ define tackycore-suite
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_ws.tcl $(1) $(WS_TEST_SERVER)
 endef
 
-test-core: core sqlite3 omemo tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
+test-core: core sqlite3 $(filter omemo,$(PROTO_EXTS)) tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(call tackycore-suite,$(abspath $(EXT_DIR)/core))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
@@ -1480,12 +1511,15 @@ test-tclemnotify-native:
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
+# TACKY_EXPECT_PROTOCOLS is the protocol set this make built (WITH_*), which
+# test_build_protocols.tcl holds `library version` to; the suites of a
+# protocol left out are not run (tests/run.tcl, `# protocols:`).
 # The sign-in's suites run their TLS cases over the stream core's relay
 # (tests/client/session_auth_rig.tcl): built first, named in STREAM_RELAY, and
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
 	cd $(TACKY_DIR) && $(TACKY_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
-		$(TCLSH9) tests/run.tcl -j $(JOBS)
+		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS)' $(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # Coverage. One target per
@@ -1519,7 +1553,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-profdata) $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata))
 LLVM_COV      ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-cov) $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov))
 GCOV          ?= gcov
-COV_EXTS      := core crypto omemo olm otr mtproto matrixrtc
+COV_EXTS      := core crypto $(PROTO_EXTS)
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1547,11 +1581,11 @@ coverage-rust:
 	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
-	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
-	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
-	$(call cov-rust-crate,$(TACKY_OTR_DIR),)
-	$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),)
-	$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),)
+	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
+	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
+	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
+	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
+	$(if $(PROTO_MATRIXRTC),$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),))
 	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/rust/prof/*.profraw -o $(COV_DIR)/rust/merged.profdata
 	$(LLVM_COV) export -summary-only -instr-profile=$(COV_DIR)/rust/merged.profdata \
 	    '--ignore-filename-regex=(/\.cargo/|/rustc/|/tests/|/target/)' \
@@ -1566,11 +1600,11 @@ coverage-c: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(call tackycore-suite,$(COV_DIR)/ext/core)
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto
-	$(call tackyomemo-suite,$(COV_DIR)/ext/omemo)
-	$(call tackyolm-suite,$(COV_DIR)/ext/olm)
-	$(call tackyotr-suite,$(COV_DIR)/ext/otr)
-	$(call tackymtproto-suite,$(COV_DIR)/ext/mtproto)
-	$(call tackymatrixrtc-suite,$(COV_DIR)/ext/matrixrtc)
+	$(if $(PROTO_OMEMO),$(call tackyomemo-suite,$(COV_DIR)/ext/omemo))
+	$(if $(PROTO_OLM),$(call tackyolm-suite,$(COV_DIR)/ext/olm))
+	$(if $(PROTO_OTR),$(call tackyotr-suite,$(COV_DIR)/ext/otr))
+	$(if $(PROTO_MTPROTO),$(call tackymtproto-suite,$(COV_DIR)/ext/mtproto))
+	$(if $(PROTO_MATRIXRTC),$(call tackymatrixrtc-suite,$(COV_DIR)/ext/matrixrtc))
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done

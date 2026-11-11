@@ -3,6 +3,7 @@
 # OMEMO 0.3, which has no envelope to hold it: its payload rides in an OMEMO
 # 2 element's XEP-0420 envelope. The peer (romeo) is an omemo_test_peer, as
 # in test_omemo.tcl.
+# protocols: omemo
 
 package require tcltest
 namespace import ::tcltest::*

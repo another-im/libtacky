@@ -5,6 +5,7 @@
 # another own device replacing the choices here and telling the hosts, an
 # older, unsigned, foreign or clear one not; and nothing published without
 # an OMEMO identity.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -20,6 +20,7 @@
 #
 # Skipped, not failed, under the `nativeMedia` constraint (tests/client/helpers.tcl)
 # on a build with no native backend.
+# protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -1127,7 +1127,7 @@ set ::s5t::NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
 set ::s5t::JET_KEY [binary decode hex 00112233445566778899aabbccddeeff]
 set ::s5t::JET_IV  [binary decode hex 0102030405060708090a0b0c]
 
-test s5b-jet-file-crosses {a JET file crosses SOCKS5 as its ciphertext and lands as its plaintext} \
+test s5b-jet-file-crosses {a JET file crosses SOCKS5 as its ciphertext and lands as its plaintext} -constraints omemoBuilt \
     {*}$::s5t::common -body {
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL [concat $::s5t::FEATS $::s5t::NS_JET $::s5t::NS_JET_OMEMO]

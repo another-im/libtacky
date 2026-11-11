@@ -56,11 +56,11 @@ coverage-all-build: $(LIBRESSL_LIB)
 	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
-	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
-	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
-	$(call cov-rust-crate,$(TACKY_OTR_DIR),)
-	$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),)
-	$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),)
+	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
+	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
+	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
+	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
+	$(if $(PROTO_MATRIXRTC),$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),))
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
@@ -70,6 +70,14 @@ coverage-all-build: $(LIBRESSL_LIB)
 	@# suite's work.
 	rm -f $(COV_ALL_PROF)/build-*.profraw
 	find $(COV_DIR)/ext -name '*.gcda' -delete
+
+# A protocol binding's suite and its fault half against the instrumented
+# tree (only the protocols built: protocols.mk); olm's reads libolm's vectors,
+# matrixrtc's the crate's.
+cov-proto-suite = $(TCLSH9) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1).tcl $(COV_DIR)/ext/$(1) \
+    $(if $(filter olm,$(1)),$(abspath $(TACKY_DIR))/tests/client/fixtures/matrix) \
+    $(if $(filter matrixrtc,$(1)),$(abspath $(TACKY_MATRIXRTC_DIR))/tests/vectors) && \
+    $(FAULT_RUN) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1)_faults.tcl $(COV_DIR)/ext/$(1)
 
 # The extension suites and Tacky's, all against the instrumented tree.
 coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
@@ -90,16 +98,7 @@ coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/omemo/tests/test_omemo.tcl $(COV_DIR)/ext/omemo && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/omemo/tests/test_omemo_faults.tcl $(COV_DIR)/ext/omemo && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/olm/tests/test_olm.tcl $(COV_DIR)/ext/olm $(abspath $(TACKY_DIR))/tests/client/fixtures/matrix && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/olm/tests/test_olm_faults.tcl $(COV_DIR)/ext/olm && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/otr/tests/test_otr.tcl $(COV_DIR)/ext/otr && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/otr/tests/test_otr_faults.tcl $(COV_DIR)/ext/otr && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto.tcl $(COV_DIR)/ext/mtproto && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto_faults.tcl $(COV_DIR)/ext/mtproto && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/matrixrtc/tests/test_matrixrtc.tcl $(COV_DIR)/ext/matrixrtc $(abspath $(TACKY_MATRIXRTC_DIR))/tests/vectors && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/matrixrtc/tests/test_matrixrtc_faults.tcl $(COV_DIR)/ext/matrixrtc
+	$(foreach p,$(PROTO_EXTS),$(call cov-proto-suite,$(p)) &&) true
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).

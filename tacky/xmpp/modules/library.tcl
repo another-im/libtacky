@@ -1,0 +1,22 @@
+# tacky_library - what this library is: its version and what the build
+# carries (since 1.3.0). Pure, per process, no account: the type sits on
+# backend itself (`tacky library ...`), as color does.
+#
+# Tacky API:
+#     tacky library version
+#         Returns a dict: version (the release, as XEP-0092 answers it:
+#         disco.tcl's SoftwareVersion), protocols (the end-to-end encryption
+#         protocols built in, a list in known's order: omemo, olm, otr,
+#         mtproto, matrixrtc), known (every protocol a build may carry, the
+#         ones not in protocols left out by the build: protocols.mk's WITH_*
+#         knobs). The same set as tacky_protocols() (embed/tacky.h) answers.
+
+snit::type tacky_library {
+
+    tackymethod version {args} {
+        dict create \
+            version [tacky_disco::SoftwareVersion] \
+            protocols [::tacky::core::build::protocols] \
+            known [::tacky::core::build::known]
+    }
+}

@@ -184,7 +184,11 @@ the peer's proxy candidates, every connection through the account's proxy).
 **Builds.** The native archive is `dist/libtacky.a` (Tcl, the extensions
 and the Rust core, statically linked); the browser build is
 `platforms/wasm.mk` (Emscripten); iOS is `platforms/ios.mk`
-(an xcframework). All run in the container image.
+(an xcframework). All run in the container image. Every end-to-end
+encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
+`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_MATRIXRTC`, all on by
+default; "Optional protocols" below); `make config` says what a build
+carries.
 
 **Trust.** Peers' `from`, delay stamps, hashes and ids are checked before
 use; secrets are redacted from logs; a certificate that fails verification
@@ -210,6 +214,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
+- `protocols.mk`: the end-to-end encryption protocols' build knobs
+  (`WITH_*`), read by deps.mk and `platforms/*.mk`; `tacky/core/build.tcl`
+  (`tacky::core::build`) is what a build carries, at run time.
 - `tacky/core/`: core's Tcl beside the `tacky::core` extension: the wire
   (`wire.tcl`, `tacky::core::wire`, with the generated `methods.tcl`), the
   store (`storage.tcl`, `tacky::core::storage`, `tacky_store`), the
@@ -394,6 +401,41 @@ its binding (`ext/otr`, `ext/mtproto`: the packages `tacky::otr` and
 `{TACKY tacky::mtproto ...}`), its fuzz target (`otr`, `mtproto`) and its
 archive in every link set. New crypto still goes on tacky-crypto when it is
 a primitive; a protocol gets a crate.
+
+**Optional protocols (2026-11-11, 1.3).** The user: "make all the e2ee
+protocols optional, incl. matrixrtc, mtproto, otr and olm -- during
+configuration/building, and it should report enabled protocols". Each is a
+knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`),
+`?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, and
+`WITH_MATRIXRTC`, which follows `WITH_OLM` unless named (its call keys go
+over Olm's to-device messages; `WITH_MATRIXRTC=1 WITH_OLM=0` is a make
+error). MatrixRTC is reserved: it counts as built only once `tacky-matrixrtc/`
+and `ext/matrixrtc/matrixrtc.c` are in the tree (`MATRIXRTC_IN_TREE`), and its
+lane hangs its rules on `PROTO_MATRIXRTC`, its Init on `TACKY_WITH_MATRIXRTC`
+(embed/extensions.h). A protocol at 0 has no crate, binding, archive member,
+Init (`-DTACKY_WITHOUT_<P>` in EMBED_CFLAGS), fuzz target or suite in the
+build, and `prune-off-exts` removes its `_build/ext/` directory. tacky-crypto
+and SQLCipher are never optional. What the build carries is said four ways:
+`make config` (and the same block at the start of `make all`), `library
+version` on the wire (`protocols`, `known`), `tacky_protocols()` in
+embed/tacky.h (`TACKY_PROTOCOL_*` bits) and `tacky::core::build`
+(`protocols`, `has`), which reads the shim's `::tacky::core::build::compiled`
+in libtacky.a and asks whether the binding loads anywhere else. At run time
+a protocol left out is as in a client without it: every method of its wire
+module (omemo, otr, mtproto, matrix for olm) answers errorcode `{TACKY
+NOT_BUILT <protocol>}` (client.tcl `_routeToClient`, before any account; a
+tokenless notify is dropped by the wire), the omemo, otr and matrix modules
+stay but are inert (nothing advertised, published or subscribed, the
+settings ignored; an OMEMO or OTR message is the foreign-encryption
+notice), the mtproto module is not installed (as in the browser worker).
+The schema is the same in every build. Soft dependency: the sealed PEP
+lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
+by the OMEMO identity, so without OMEMO they are not synced. A suite that
+needs a protocol says `# protocols: <p>` in its header and `tests/run.tcl`
+does not run it where the binding is missing; a test says `-constraints
+<p>Built` (or `<p>Off`, helpers.tcl). `test_build_protocols.tcl` and
+embed_host's `protocols` case hold the reported set to the one make built
+(`TACKY_EXPECT_PROTOCOLS`).
 
 **The crate mirrors (2026-10-07).** The crates (seven with tacky-otr and
 tacky-mtproto since 1.3) are published as

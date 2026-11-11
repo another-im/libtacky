@@ -4,6 +4,7 @@
 # clients on mock connections -- juliet's devices c (balcony) and e (tomb) --
 # a fake gateway at mx.example and a scripted Matrix user @bob:matrix.org
 # with two devices whose crypto is tacky::olm itself.
+# protocols: olm
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
