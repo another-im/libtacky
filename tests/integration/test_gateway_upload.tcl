@@ -212,6 +212,19 @@ namespace eval ::test::gwup_int {
         return $p
     }
 
+    # Every attachment url in Juliet's chat with Romeo.
+    proc julietsUrls {} {
+        variable ROMEO
+        variable JULIET
+        set us {}
+        foreach r [[tacky client $JULIET] message messagestore rows $ROMEO] {
+            foreach a [dict getdef $r attachments {}] {
+                if {[dict getdef $a url ""] ne ""} { lappend us [dict get $a url] }
+            }
+        }
+        return $us
+    }
+
     # The bytes at $url, downloaded by Juliet and read as plaintext
     # (aesgcm:// opened; such a file is kept as ciphertext at rest).
     proc fetch {url} {
@@ -257,15 +270,15 @@ namespace eval ::test::gwup_int {
         variable JULIET
         set bytes [string repeat "plain contact " 100]
         set path [writeFile note.bin $bytes]
+        # The urls Juliet holds from Romeo already (an earlier suite's
+        # files on the same rig) are not this file's.
+        set before [julietsUrls]
         [tacky client $ROMEO] message send_file -chat $JULIET -path $path
         set url ""
         if {![until {
-            set rows [[tacky client $JULIET] message messagestore rows $ROMEO]
             set url ""
-            foreach r $rows {
-                foreach a [dict getdef $r attachments {}] {
-                    if {[dict getdef $a url ""] ne ""} { set url [dict get $a url] }
-                }
+            foreach u [julietsUrls] {
+                if {$u ni $before} { set url $u }
             }
             expr {$url ne ""}
         }]} { error "juliet got no file" }
