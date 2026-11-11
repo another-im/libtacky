@@ -438,6 +438,10 @@ snit::type tacky_message {
     # An album source message's id -> {chat ts} of its row, while the
     # server has not acked it (SourceWrite, AckSources).
     variable SourceOwners {}
+    # chat -> the own ids of rows whose caption waits for an album's other
+    # files (after_oids, CaptionWaitsOn), and the pending look at them.
+    variable CaptionWaits {}
+    variable CaptionLook ""
     # Stanza-ids taken while their archive's features were unknown
     # (ArchiveStanzaId): "" for our account's or the room's bare JID ->
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
@@ -486,6 +490,7 @@ snit::type tacky_message {
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
         $client bus subscribe $self omemo:<SessionReady> \
             [mymethod OnOmemoSessionReady]
         # A peer's device_list resolving (to devices or empty) also wakes
@@ -568,6 +573,7 @@ snit::type tacky_message {
         if {$SweepTimer ne ""} { after cancel $SweepTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
+        catch {after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
     }
@@ -5945,7 +5951,7 @@ snit::type tacky_message {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
-            -thread "" -thread_parent "" -silent 0 -at "" -mentions {}}
+            -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {}}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
@@ -5997,6 +6003,11 @@ snit::type tacky_message {
         if {$caption ne "" && $at eq ""} {
             set attach [dict create state wait form file caption $caption \
                 reply_ts $opts(-reply_to_ts) silent $silent mentions $mentions]
+            # Internal (send_album): the own ids of the album's other
+            # files, whose messages the caption follows too.
+            if {[llength $opts(-caption_after)]} {
+                dict set attach after_oids $opts(-caption_after)
+            }
         } elseif {$opts(-reply_to_ts) ne ""} {
             lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
         }
@@ -6090,7 +6101,8 @@ snit::type tacky_message {
     # the caption attached to the last. Into an encrypted chat each file
     # goes as a send_file of its own, the caption one encrypted message
     # attached to the last (the user's answers of 2026-10-26: no encrypted
-    # album form). A scheduled album keeps the one-message form of before
+    # album form). Sent file by file, the caption goes once every file's
+    # message is out or failed (after_oids, since 1.2.10). A scheduled album keeps the one-message form of before
     # 1.1.5 (AlbumWire), which is still read.
     #
     # Answers the album row's stamp (the last file's when they went one by
@@ -6162,9 +6174,14 @@ snit::type tacky_message {
                 || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
+            # The caption waits for every file's message, not only the
+            # last's: each file uploads on its own, and an earlier one
+            # finishing late went after the caption (interop #29 wave 3,
+            # hint-2; since 1.2.10).
             set n [llength $files]
             set i 0
             set ts ""
+            set oids {}
             foreach f $files h $hashes {
                 incr i
                 set fargs [list -chat $chatJid -thread $opts(-thread) \
@@ -6172,11 +6189,14 @@ snit::type tacky_message {
                 dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
                 if {$h ne ""} { lappend fargs -hash $h }
                 if {$i == $n && $caption ne ""} {
-                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts) -mentions $mentions
+                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts) -mentions $mentions \
+                        -caption_after $oids
                 } elseif {$i == 1 && $caption eq ""} {
                     lappend fargs -reply_to_ts $opts(-reply_to_ts)
                 }
                 set ts [$self send_file {*}$fargs]
+                set row [$messagestore rowAt $chatJid $ts]
+                if {$row ne ""} { lappend oids [dict get $row own_id] }
             }
             return $ts
         }
@@ -6403,6 +6423,16 @@ snit::type tacky_message {
         if {$row eq "" || [dict get $row retracted] || [dict get $row own_id] eq ""} return
         set attach [dict get $row attach]
         if {$attach eq "" || [dict getdef $attach state ""] ne "wait"} return
+        # An album's caption goes after every file's message (send_album):
+        # one still uploading holds it, and its message going out (or its
+        # failure) looks again (OnOwnStatus).
+        foreach o [dict getdef $attach after_oids {}] {
+            set other [$messagestore rowByOwnId $chatJid $o]
+            if {$other ne "" && [dict get $other server_status] eq "uploading"} {
+                $self CaptionWaitsOn $chatJid [dict get $row own_id]
+                return
+            }
+        }
         if {[IsRoomChatJid $chatJid]} {
             # The room's stanza-id is what anything attached names.
             set ref [dict get $row server_id]
@@ -6443,6 +6473,42 @@ snit::type tacky_message {
         if {$caption ne ""} {
             $self send -chat $chatJid -body $caption -attach_ts $ts \
                 -reply_to_ts $replyTs -silent $silent -mentions $mentions
+        }
+    }
+
+    # A caption held for an album's other files (SendAttachTail): looked at
+    # again when a row of the chat leaves `uploading`.
+    method CaptionWaitsOn {chatJid oid} {
+        set waits [dict getdef $CaptionWaits $chatJid {}]
+        if {$oid ni $waits} { dict set CaptionWaits $chatJid [linsert $waits end $oid] }
+    }
+
+    # A status of one of our rows: where a caption waits in that chat, it is
+    # looked at once the event's own work is done (the row's message is
+    # written in the same turn as its <Status>).
+    method OnOwnStatus {args} {
+        set chatJid [dict getdef $args -jid ""]
+        if {![dict exists $CaptionWaits $chatJid]} return
+        if {[dict getdef $args -server_status ""] eq "uploading"} return
+        if {$CaptionLook eq ""} {
+            set CaptionLook [after idle [mymethod LookAtCaptions]]
+        }
+    }
+
+    method LookAtCaptions {} {
+        set CaptionLook ""
+        set waits $CaptionWaits
+        set CaptionWaits {}
+        dict for {chatJid oids} $waits {
+            foreach oid $oids {
+                set row [$messagestore rowByOwnId $chatJid $oid]
+                if {$row eq "" || [dict getdef [dict get $row attach] state ""] ne "wait"} continue
+                # Its own message not out yet: its own write sends the
+                # caption (AfterWrite, HandleConfirmation).
+                if {[dict get $row server_status] ni {pending ""}} continue
+                if {[IsRoomChatJid $chatJid] && [dict get $row server_id] eq ""} continue
+                $self SendAttachTail $chatJid [dict get $row timestamp]
+            }
         }
     }
 

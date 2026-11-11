@@ -58,6 +58,21 @@ proc mb_answer {{type result} {script {}} {iq ""}} {
     update
     return $::mb_r
 }
+# Answer the pending disco#info of $jid (the attachments' service check)
+# with $features.
+proc mb_disco {jid {features {}}} {
+    foreach iq [lreverse [mb_written]] {
+        if {[xsearch $iq -get @to] eq $jid
+                && [xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""} break
+    }
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from $jid {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    update
+}
 proc mb_refuse {condition {iq ""}} {
     mb_answer error [list j error -type cancel [list j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas]] $iq
 }
@@ -176,10 +191,15 @@ test microblog-the-attachments-node-is-made-for-many-items \
         set att [mb_last]
         mb_refuse not-acceptable
         set again [mb_last]
+        mb_refuse not-acceptable
+        set third [mb_last]
         list [lindex [mb_what $att] 1] [xsearch $att pubsub configure x field @var pubsub#max_items value -get body] \
-            [lindex [mb_what $again] 1] [llength [xsearch $again pubsub configure x field @var pubsub#max_items]] \
-            [xsearch $again pubsub configure x field @var pubsub#publish_model value -get body]
-    } -result {create max create 0 open}
+            [xsearch $att pubsub configure x field @var pubsub#itemreply value -get body] \
+            [lindex [mb_what $again] 1] [llength [xsearch $again pubsub configure x field @var pubsub#itemreply]] \
+            [xsearch $again pubsub configure x field @var pubsub#max_items value -get body] \
+            [lindex [mb_what $third] 1] [llength [xsearch $third pubsub configure x field @var pubsub#max_items]] \
+            [xsearch $third pubsub configure x field @var pubsub#publish_model value -get body]
+    } -result {create max publisher create 0 max create 0 open}
 
 test microblog-publish-without-comments-or-with-a-refusing-service-goes-without-a-replies-link \
     {-comments 0 publishes at once with no comments node; a comments service refusing its node (and refusing again without max_items, then without itemreply) leaves the post without one} \
@@ -516,9 +536,10 @@ test microblog-react-with-nothing-left-retracts-and-a-bad-reaction-is-refused \
     } -result {retract user@test.example.com {ok {}} error error 1}
 
 test microblog-attachments-lists-each-jids-and-drops-a-forged-one \
-    {attachments answers each JID's noticed and reactions; an item whose id is no JID, or stamped with another publisher, is left out; one stamped with its own is verified} \
+    {attachments answers each JID's noticed and reactions; an item whose id is no JID, stamped with another publisher, or unstamped from a service that does not check ids (interop #29 wave 3, 0470 on Prosody) is left out; one stamped with its own is verified} \
     {*}$common -body {
         mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        mb_disco alice@test.example.com
         set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
             j item -id bob@test.example.com -publisher bob@test.example.com/pc {
                 j attachments -ns urn:xmpp:pubsub-attachments:1 {
@@ -531,14 +552,40 @@ test microblog-attachments-lists-each-jids-and-drops-a-forged-one \
             j item -id {not a jid} { j attachments -ns urn:xmpp:pubsub-attachments:1 }
         }]]]
         lindex $r 1
-    } -result {{jid bob@test.example.com noticed 1 noticed_at 1793491200 reactions 👍 verified 1} {jid carol@test.example.com noticed 0 noticed_at 0 reactions 🎉 verified 0}}
+    } -result {{jid bob@test.example.com noticed 1 noticed_at 1793491200 reactions 👍 verified 1}}
+
+test microblog-attachments-unstamped-from-a-checking-service {an unstamped item is taken from a service that checks ids itself (urn:xmpp:pubsub-attachments:1, XEP-0470 4.4-4.5); one stamped with another publisher still is not} \
+    {*}$common -body {
+        mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        mb_disco alice@test.example.com urn:xmpp:pubsub-attachments:1
+        set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id carol@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j reactions { j reaction -body 🎉 } } }
+            j item -id dave@test.example.com -publisher mallory@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j noticed } }
+        }]]]
+        lindex $r 1
+    } -result {{jid carol@test.example.com noticed 0 noticed_at 0 reactions 🎉 verified 1}}
+
+test microblog-react-carries-on-only-our-own-item {react rebuilds from the item under our id only when no other publisher is stamped on it} \
+    {*}$common -body {
+        mb_call react -acc $acc -jid alice@test.example.com -id p1 -reactions {🎉}
+        mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id user@test.example.com -publisher mallory@test.example.com {
+                j attachments -ns urn:xmpp:pubsub-attachments:1 {
+                    j bookmark -ns urn:example:bookmark
+                }
+            }
+        }]]
+        set a [lindex [xsearch [mb_last] pubsub publish item attachments] 0]
+        lmap c [dict get $a children] { dict get $c tag }
+    } -result reactions
 
 test microblog-attachments-in-another-namespace-are-not-read \
     {M4: an <attachments/> in a namespace other than XEP-0470's carries nothing: no noticed, no reactions, and react does not keep its children (XEP-0470 4.5)} \
     {*}$common -body {
         mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        mb_disco alice@test.example.com
         set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
-            j item -id bob@test.example.com {
+            j item -id bob@test.example.com -publisher bob@test.example.com {
                 j attachments -ns urn:example:not-attachments {
                     j noticed -timestamp 2026-11-01T00:00:00Z
                     j reactions { j reaction -body 👍 }
@@ -558,25 +605,29 @@ test microblog-attachments-in-another-namespace-are-not-read \
         set a [lindex [xsearch $pub pubsub publish item attachments] 0]
         list [lindex $r 1] [lmap c [dict get $a children] { dict get $c tag }] \
             [xsearch $a reactions reaction -gather body]
-    } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 0}} reactions 🎉}
+    } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 1}} reactions 🎉}
 
 test microblog-attachments-on-our-posts-are-told \
-    {a followed attachments node's items are <Attachments> for the post, a retract an empty set for that JID} \
+    {a followed attachments node's items are <Attachments> for the post once the service's disco#info says whether it checks ids: one stamped with its publisher, a retract an empty set for that JID; an unstamped one from a service that does not check, and one stamped with another publisher, are not} \
     {*}$common -body {
-        set anode "urn:xmpp:pubsub-attachments:1/xmpp:user@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=m1"
-        $::_client pubsub Remember user@test.example.com $anode \
-            [list attachments {xmpp:user@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=m1}]
-        $::_client conn feed [j message {
+        set anode "urn:xmpp:pubsub-attachments:1/xmpp:alice@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=m1"
+        $::_client pubsub Remember alice@test.example.com $anode \
+            [list attachments {xmpp:alice@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=m1}]
+        $::_client conn feed [j message -from alice@test.example.com {
             j event -ns $::PSE { j items -node $anode {
-                j item -id bob@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j noticed } }
+                j item -id bob@test.example.com -publisher bob@test.example.com/pc { j attachments -ns urn:xmpp:pubsub-attachments:1 { j noticed } }
+                j item -id alice@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j noticed } }
+                j item -id dave@test.example.com -publisher mallory@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j noticed } }
                 j retract -id carol@test.example.com
             } }
         }]
         update
-        lmap e [mb_events <Attachments>] {
+        set before [llength [mb_events <Attachments>]]
+        mb_disco alice@test.example.com
+        list $before [lmap e [mb_events <Attachments>] {
             list [dict get $e -id] [dict get [dict get $e -attachment] jid] [dict get [dict get $e -attachment] noticed]
-        }
-    } -result {{m1 bob@test.example.com 1} {m1 carol@test.example.com 0}}
+        }]
+    } -result {0 {{m1 bob@test.example.com 1} {m1 carol@test.example.com 0}}}
 
 # -- retracting ---------------------------------------------------------------
 

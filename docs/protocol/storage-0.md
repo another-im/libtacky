@@ -96,13 +96,21 @@ Not applicable.
   `https://` form, without the fragment; the fragment (IV and key) is put
   back on the URL that comes out, since the service copies the ciphertext
   byte for byte. A stage other than `completed`, or no `url` field, is a
-  failure.
+  failure, and so is a `url` that is not `https://`, or whose host is not
+  within the domain of the storage service, of the upload service or of
+  the account (since 1.2.10; see §6).
 - `file services` reports both services and their limits.
 
 ## 6. Business rules
 
 - At most one personal storage service per session (the first found).
 - A storage service is never used as the transient upload service.
+- The `url` a `keep` answers with is taken only as `https://` on a host
+  within the storage service's domain, the upload service's or the
+  account's (a subdomain counts): the client puts an aesgcm key on it and
+  shares it as the user's own copy, so one on another host would hand
+  that host the file's readers (refused since 1.2.10; before, any URL was
+  taken).
 
 ## 7. Security considerations
 

@@ -855,6 +855,10 @@ snit::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial} return
         dict set Rooms($roomJid) infoPending 0
+        if {![info exists Hidden($roomJid)] && [IsAccountInfo $stanza]} {
+            $self NotARoom $roomJid
+            return
+        }
         if {[dict getdef $Rooms($roomJid) await 0]} {
             dict set Rooms($roomJid) await 0
             # Left while the answer was awaited: the presence the join held
@@ -894,6 +898,59 @@ snit::type tacky_muc {
             }
         }
         $self NoteRoomFeatures $roomJid
+    }
+
+    # Whether a disco#info answer is a user account's (identity account,
+    # or a PEP service, and no conference): a JID that is no room
+    # (XEP-0045 6.4: a room answers with a conference identity).
+    proc IsAccountInfo {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} { return 0 }
+        set query [lindex [xsearch $stanza query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$query eq ""} { return 0 }
+        set account 0
+        set conference 0
+        xsearch $query identity -script i {
+            set category [xsearch $i -get @category]
+            if {$category eq "conference"} { set conference 1 }
+            if {$category eq "account" || ($category eq "pubsub"
+                    && [xsearch $i -get @type] eq "pep")} { set account 1 }
+        }
+        expr {$account && !$conference}
+    }
+
+    # Whether a JID about to be joined is a roster contact and not a room
+    # of ours: no bookmark names it.
+    method IsContactNotRoom {roomJid} {
+        if {[catch {$client roster itemOf $roomJid} item] || $item eq ""} { return 0 }
+        if {![catch {$client bookmarks Row $roomJid} mark] && $mark ne ""} { return 0 }
+        return 1
+    }
+
+    # A join's disco#info said the JID is a user's account: the join is
+    # given up and the JID is no room for this session, so its messages
+    # stay in its own chat (since 1.2.10). A join presence that went out
+    # is taken back.
+    method NotARoom {roomJid} {
+        jlog warn "$roomJid: its disco#info names a user's account, not a room; the join is given up"
+        set room $Rooms($roomJid)
+        if {[llength [dict get $room joinIds]] && ![dict get $room leaving]} {
+            $client write [j presence -to $roomJid/[dict get $room nick] -type unavailable \
+                -id ml[incr JoinIdSeq]]
+        }
+        $self FailJoin $roomJid "This is a contact, not a group chat"
+        # <Left> in every case, so what took the JID for a room at
+        # <Joining> (omemo.tcl's rooms) lets go of it.
+        if {[dict get $room joined]} {
+            $self emit muc <Left> -jid $roomJid -nick [dict get $room nick] \
+                -involuntary 1 -codes {}
+        } else {
+            $self emit muc <Left> -jid $roomJid -nick [dict get $room nick] \
+                -involuntary 1 -codes {} -failed 1
+        }
+        dict set Rooms($roomJid) joinIds {}
+        $self CleanupRoom $roomJid
+        $self ForgetFeatures $roomJid
+        $self emit muc <Error> -jid $roomJid -error not-acceptable -stanza ""
     }
 
     # A disco#info answer as the info dict Rooms and SubRooms keep, or ""
@@ -1523,6 +1580,22 @@ snit::type tacky_muc {
                 {*}$opts(-onerror) "Invalid nickname"
             }
             $self emit muc <Error> -jid $opts(-jid) -error jid-malformed -stanza ""
+            return
+        }
+
+        # A roster contact is no room (interop #29 wave 3, 0158/0463: a
+        # `muc join` on a contact's bare JID by mistake made the contact a
+        # room for the session, its messages filed under a full-JID chat):
+        # refused unless it is bookmarked as one, or a room we are in or
+        # joining already. One not in the roster is caught by its
+        # disco#info (OnRoomInfo, NotARoom). Since 1.2.10.
+        if {!$JoiningHidden && ![info exists Rooms($opts(-jid))]
+                && [$self IsContactNotRoom $opts(-jid)]} {
+            jlog warn "muc join: $opts(-jid) is a contact in the roster, not a room; not joined"
+            if {$opts(-onerror) ne ""} {
+                {*}$opts(-onerror) "This is a contact, not a group chat"
+            }
+            $self emit muc <Error> -jid $opts(-jid) -error not-acceptable -stanza ""
             return
         }
 

@@ -25,13 +25,15 @@
 # server's default access model (presence), and +notify is in our caps. An
 # event is taken from our own account or a roster contact (pubsub.tcl
 # -contacts), its newest item only; an empty <activity/>, a retraction, a
-# purge or a deletion say there is none now. An activity whose general
-# category the XEP does not name is ignored (the XEP has no `undefined`); a
-# specific activity not listed under its category, or one of another
-# namespace (the XEP's extension, which we do not read), is left out and
-# the general kept; the text is trimmed and cut at MaxText characters. The
-# last activity per bare JID is kept in the account's store (pep_items),
-# and <Changed> goes out only when it changes. Expiry as mood.tcl's.
+# purge or a deletion say there is none now (one done while we were away
+# is learnt after the next sign-in: pubsub.tcl keeps, since 1.2.10). An
+# activity whose general category the XEP does not name is ignored (the XEP
+# has no `undefined`); a specific activity not listed under its category, or
+# one of another namespace (the XEP's extension, which we do not read), is
+# left out and the general kept; the text is trimmed and cut at MaxText
+# characters. The last activity per bare JID is kept in the account's store
+# (pep_items), and <Changed> goes out only when it changes. Expiry as
+# mood.tcl's.
 #
 # Our presence <status/> follows our activity when it follows the mood and
 # there is no mood to show (presencemod.tcl StatusSent): `ownStatus` is its
@@ -76,6 +78,7 @@ snit::type tacky_activity {
         $self configurelist $args
         set client $options(-client)
         $client pubsub handler $NS -contacts [mymethod OnNotification]
+        $client pubsub keeps $NS
         $client caps addFeature $NS+notify
         install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
             -ns $NS -name activity -onexpire [mymethod OnExpired] \
