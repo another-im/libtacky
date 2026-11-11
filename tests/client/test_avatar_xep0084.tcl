@@ -313,7 +313,7 @@ test avatar-reader-never-fetches-a-plain-http-url \
             [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
     } -result {{} 1 1 1}
 
-# H5 of the tackygram 0.5 review: a url that gives no image (a limiter's
+# H5 of the gateway review: a url that gives no image (a limiter's
 # 429, a gateway reconnecting's 503) is followed by one try of the data
 # node by the info's id, and its bytes are taken from there.
 test avatar-reader-falls-back-to-the-data-node-when-the-url-fails \

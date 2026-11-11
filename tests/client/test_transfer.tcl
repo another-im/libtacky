@@ -405,7 +405,7 @@ test transfer-builtin-404 {a 404 is a completed exchange: status ok, code 404} \
         list $arrived [dict remove $::_res url] [expr {[dict get $::_res url] eq "http://127.0.0.1:$port/missing"}]
     } -result {1 {status ok code 404} 1}
 
-# M5 of the tackygram 0.5 review: a 503's Retry-After reaches the result
+# M5 of the gateway review: a 503's Retry-After reaches the result
 # as `retry_after`, which file.tcl's download waits before asking again.
 test transfer-builtin-503-carries-retry-after {a 503 with Retry-After: 7 completes as status ok, code 503, retry_after 7} \
     {*}$builtin -body {

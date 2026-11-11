@@ -252,7 +252,7 @@ test album-never-plain-goes-file-by-file-encrypted \
         }
     } -result {2 {1 1} 2 1 1 0 0 0}
 
-# R1-24 of the tackygram 0.5 review: an album of paths to a user behind a
+# R1-24 of the gateway review: an album of paths to a user behind a
 # registered gateway names the chat to every upload (the gateway's own
 # service when it has one), and file_never_plain no longer splits it one
 # message per file: the gateway takes the files in the clear, and one it

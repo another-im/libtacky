@@ -2724,13 +2724,13 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
 # and no encryption, whatever file_never_plain says; an OMEMO chat there
 # keeps to the account's own service, encrypted.
 # The gateway's domain is asked first whether it is one: answered with
-# the gateway identity (tackygram's answer), when that is the last iq out.
+# the gateway identity (a gateway's answer), when that is the last iq out.
 proc slot_gw_answer_domain {{category gateway}} {
     set iq [lindex [$::_client conn get_written] end]
     if {[xsearch $iq -get @to] ne "tg.example.org"} return
     $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org [format {
         j query -ns http://jabber.org/protocol/disco#info {
-            j identity -category %s -type telegram
+            j identity -category %s -type sms
         }
     } $category]]
 }
@@ -2833,7 +2833,7 @@ test message-uploadslot-gateway-refusing-is-ours \
     list $first $::_why [llength [$::_client conn get_written]]
 } -result {{upload.test.example.com 1} {file exceeds gateway limit (4096 > 100)} 0}
 
-# R1-24 of the tackygram 0.5 review: the gateway's own <file-too-large/>
+# R1-24 of the gateway review: the gateway's own <file-too-large/>
 # is the host's error, the own service not asked: the file would bounce
 # at the gateway.
 test message-uploadslot-gateway-file-too-large-is-the-end \
@@ -2858,7 +2858,7 @@ test message-uploadslot-gateway-file-too-large-is-the-end \
     list $::_why [expr {[lindex [$::_client conn get_written] end] eq $iq}]
 } -result {{file exceeds gateway limit (2048 > 1000)} 1}
 
-# R1-24 of the tackygram 0.5 review: a scheduled file's slot (-at) is
+# R1-24 of the gateway review: a scheduled file's slot (-at) is
 # never the gateway's, as `file upload -peer` is never told for one; the
 # gateway's domain and its user are not asked.
 test message-uploadslot-scheduled-at-a-gateway-is-ours \

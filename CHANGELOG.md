@@ -8,8 +8,8 @@ Host-visible
   and naming an identity of category gateway in its disco#info, as for
   scheduled messages) goes to the gateway's own XEP-0363 service when the
   peer's bare JID (a room's JID for a room) lists
-  `urn:xmpp:http:upload:0` in its disco#info, as tackygram from 0.5
-  advertises it on its users' and rooms' JIDs and never on its domain;
+  `urn:xmpp:http:upload:0` in its disco#info, as a gateway serving its
+  users' uploads advertises it on their JIDs and never on its domain;
   the slot is asked of that JID, in the clear over TLS whatever
   `file_never_plain` says: the gateway is the recipient's side, and
   nothing of the file is stored on the account's server.
@@ -26,8 +26,8 @@ Host-visible
   setting.
 - `stickers catalogue` reads a service that pages its items (XEP-0059
   inside `<pubsub/>`) page by page, 20 a page after the first and 25
-  pages at most, so a gateway listing its user's Telegram sticker sets
-  (`-jid` the gateway, tackygram from 0.5) is listed whole; a later page
+  pages at most, so a gateway listing its user's sticker sets
+  (`-jid` the gateway) is listed whole; a later page
   that fails ends the list with what came before.
 
 Fixes

@@ -1165,7 +1165,7 @@ test stickers-catalogue-publishers-are-held-to-the-owners-rule \
         set out
     } -result {ok 0 ok 0 ok 1 ok 1 ok 0}
 
-# A gateway serving its users' Telegram sticker sets pages the items
+# A gateway serving its users' sticker sets pages the items
 # (XEP-0059 inside <pubsub/>, since 1.2.11): every page is read, each
 # after the last id the one before named, until the count is reached; a
 # later page that fails ends the walk with what came before.

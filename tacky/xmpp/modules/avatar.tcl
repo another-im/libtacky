@@ -1000,7 +1000,7 @@ snit::type tacky_avatar {
     # most MaxBytes, and kept only when its SHA-1 is the announced id.
     #
     # At most MaxUrlFetches at once per account, the rest queued in order
-    # (H5 of the tackygram 0.5 review: a first roster of 200 contacts behind
+    # (H5 of the gateway review: a first roster of 200 contacts behind
     # a gateway that publishes its avatars by url asked for all of them at
     # once, and a limiter in front of the gateway refused the most). A url
     # that gives no image (an error, a status that is not 2xx, other bytes)

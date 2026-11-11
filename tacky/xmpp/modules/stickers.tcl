@@ -25,8 +25,8 @@
 #     lists that admin in its admin-addresses.
 #     Nothing is cached: each call reads the node (-refresh changes
 #     nothing). Since 1.2.11 a service that pages the items (XEP-0059
-#     inside <pubsub/>, as a gateway serving its users' Telegram sticker
-#     sets does) is read page by page (CataloguePage); -jid may name such
+#     inside <pubsub/>, as a gateway serving its users' sticker
+#     sets may) is read page by page (CataloguePage); -jid may name such
 #     a gateway, whose packs' URIs fetch_pack and import_pack take as any. An admin publishes to it with `tackyd stickers publish`
 #     (tacky/programs/stickers.tcl).
 # tacky stickers import_pack -acc $acc -uri $uri -> the pack's id
@@ -343,7 +343,7 @@ snit::type tacky_stickers {
     # One page of the catalogue's items: the first with no <set/> (a
     # service that does not page answers them all), each later one after
     # the last item id the previous page named (XEP-0059, since 1.2.11: a
-    # gateway serving its users' Telegram sticker sets pages them).
+    # gateway serving its users' sticker sets may page them).
     method CataloguePage {service items pages after command onerror} {
         $client iq request -type get -to $service \
             -payload [j pubsub -ns $NS_PUBSUB {

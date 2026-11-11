@@ -557,7 +557,7 @@ proc upf_gw_roster {{sub both}} {
 # max-file-size.
 #
 # The gateway's domain is asked first whether it is one (an identity of
-# category gateway): answered here as tackygram answers, the identity and
+# category gateway): answered here as a gateway answers, the identity and
 # no upload feature, when that question is the last one out.
 proc upf_gw_info {{upload 1} {max 0} {who ""}} {
     if {$who eq ""} { set who $::UPF_GWUSER }
@@ -585,7 +585,7 @@ proc upf_gw_domain {{category gateway}} {
     if {[xsearch $iq -get @to] ne $::UPF_GW} return
     upf_answer $iq result [format {
         j query -ns http://jabber.org/protocol/disco#info {
-            j identity -category %s -type telegram
+            j identity -category %s -type sms
         }
     } $category]
 }
@@ -664,7 +664,7 @@ test file-upload-the-gateway-domain-itself-is-never-asked \
             [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
     } -result {tg.example.org 12345@tg.example.org 1 upload.test.example.com}
 
-# R1-24 of the tackygram 0.5 review: a subscribed bare domain that does
+# R1-24 of the gateway review: a subscribed bare domain that does
 # not say it is a gateway is no gateway, whatever its users' JIDs list.
 foreach {upf_how upf_what} {component {names no identity of category gateway} error {answers an error}} {
     test file-upload-a-domain-without-the-gateway-identity-is-no-gateway-$upf_how \
@@ -709,7 +709,7 @@ test file-upload-gateway-refusing-the-slot-falls-back-to-our-service \
             [string match aesgcm://* $::upf_res] [upf_last]
     } -result {upload.test.example.com 2064 1 {done {}}}
 
-# R1-24 of the tackygram 0.5 review: the gateway's own <file-too-large/>
+# R1-24 of the gateway review: the gateway's own <file-too-large/>
 # ends the upload, with or without the limit it names; the account's own
 # service is never asked (the file would bounce at the gateway).
 foreach {upf_max upf_words} {100 {file exceeds gateway limit (2048 > 100)} "" {file exceeds gateway limit}} {
@@ -731,7 +731,7 @@ foreach {upf_max upf_words} {100 {file exceeds gateway limit (2048 > 100)} "" {f
         } -result [list [list failed $upf_words] 1]
 }
 
-# M18 of the tackygram 0.5 review: a PUT to the gateway's slot that fails
+# M18 of the gateway review: a PUT to the gateway's slot that fails
 # (a front refusing the body, 413) is tried once more through the
 # account's own service, encrypted as -encrypt says; a second failure there
 # is the end.
@@ -837,7 +837,7 @@ test file-upload-own-service-is-never-a-gateway \
         set first [upf_request http://jabber.org/protocol/disco#info]
         upf_answer $first result {
             j query -ns http://jabber.org/protocol/disco#info {
-                j identity -category gateway -type telegram
+                j identity -category gateway -type sms
                 j feature -var urn:xmpp:http:upload:0
             }
         }
@@ -851,7 +851,7 @@ test file-upload-own-service-is-never-a-gateway \
             [dict get [$::_client file services] upload]
     } -result {tg.example.org upload.test.example.com upload.test.example.com}
 
-# -- a download answered 429 or 503 (M5 of the tackygram 0.5 review) ---------------
+# -- a download answered 429 or 503 (M5 of the gateway review) ---------------
 #
 # Asked again after the answer's Retry-After (60 s at most), or a few
 # seconds doubling when it names none, twice at most; the rest as before.

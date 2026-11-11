@@ -6178,7 +6178,7 @@ snit::type tacky_message {
         # files' thumbnails and hashes in the clear, which an encrypted
         # file keeps to itself.
         # Not a file we upload for a chat behind a registered gateway
-        # (R1-24 of the tackygram 0.5 review): it goes to the gateway's
+        # (R1-24 of the gateway review): it goes to the gateway's
         # own service in the clear when it has one (AlbumNext passes the
         # chat), so the album keeps its form; one the gateway does not
         # take goes to our service encrypted (AlbumNext's -encrypt) and
@@ -6302,7 +6302,7 @@ snit::type tacky_message {
         foreach att $atts {
             if {[dict getdef $att url ""] eq ""} {
                 # The chat's gateway's own service when it has one (R1-24 of
-                # the tackygram 0.5 review: the album's files went to our
+                # the gateway review: the album's files went to our
                 # server in the clear); else ours, encrypted only under
                 # file_never_plain, which keeps an album in the clear only
                 # for a chat at a gateway (send_album's `sealed`).
@@ -7230,7 +7230,7 @@ snit::type tacky_message {
 
     # The gateway gave no slot: the account's own service, as if it had
     # none. Over its limit is the file's own fault and is said as it is,
-    # the gateway's own <file-too-large/> too (R1-24 of the tackygram 0.5
+    # the gateway's own <file-too-large/> too (R1-24 of the gateway
     # review): sent through our service, the file would bounce when the
     # gateway fetched it.
     method OnGatewaySlotRefused {service chatJid encMode name size mime cmd ecb why} {

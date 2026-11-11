@@ -151,8 +151,8 @@ catch {package require tacky::crypto}
 # gateway, and it advertises uploads on its users' and rooms' JIDs, never
 # on its domain; its max-file-size the limit), the slot is
 # asked of that JID and the file goes up in the clear, -encrypt notwithstanding:
-# the gateway is the recipient's side (tackygram hands the bytes straight
-# to Telegram) and nothing of the file is stored on our server. A gateway
+# the gateway is the recipient's side (it hands the bytes straight
+# on to its network) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
 # -encrypt says. `message` passes -peer only for a chat with no encryption
 # of its own (message UploadPeer), and never for a scheduled file, which
@@ -1077,7 +1077,7 @@ snit::type tacky_file {
         }
     }
 
-    # A download answered 429 or 503 (M5 of the tackygram 0.5 review: a
+    # A download answered 429 or 503 (M5 of the gateway review: a
     # gateway's per-account stream cap, a limiter before it, a service
     # restarting) is asked again after the answer's Retry-After, at most
     # RETRY_AFTER_MAX_S, or RETRY_BASE_MS doubling when it names none (the
@@ -2272,7 +2272,7 @@ snit::type tacky_file {
     # A gateway that gives no slot (it refused, or its answer was no
     # https slot) sends the file to the account's own service instead, as
     # if the gateway had none. Its <file-too-large/> is the end (R1-24 of
-    # the tackygram 0.5 review): the recipient's network takes no file that
+    # the gateway review): the recipient's network takes no file that
     # big, and one sent through our own service would only bounce when the
     # gateway fetched it.
     method OnGatewaySlot {id serial path name mime encrypt personal service slot} {
@@ -2327,14 +2327,14 @@ snit::type tacky_file {
     # registered with (AtGateway). The gateway advertises uploads on its
     # users' and rooms' JIDs only, never on its own domain, so a client
     # looking for the server's upload service among the domain's items
-    # never takes the gateway for it (tackygram from 0.5). The disco#info
+    # never takes the gateway for it. The disco#info
     # is the session's shared answer (disco ask), asked once.
     #
     # The gateway's own domain must say it is one first (an identity of
     # category gateway in its disco#info, as schedule.tcl's Trusted asks
     # since the audit of 2026-10-26): a subscribed bare-domain item alone
     # is any service the user ever subscribed to, and its users' files are
-    # not to go up in the clear because of it (R1-24 of the tackygram 0.5
+    # not to go up in the clear because of it (R1-24 of the gateway
     # review). Both answers are the session's shared ones (disco ask).
     method GatewayService {peer cmd} {
         if {![$self AtGateway $peer]} {
@@ -2463,7 +2463,7 @@ snit::type tacky_file {
         }
     }
 
-    # A PUT to a gateway's slot that failed (M18 of the tackygram 0.5
+    # A PUT to a gateway's slot that failed (M18 of the gateway
     # review: a front before the gateway that takes no body that big, or
     # the gateway down) is tried once more through the account's own
     # service, under the rule that service has for the chat: encrypted
@@ -2857,8 +2857,8 @@ snit::type tacky_file {
     # A gateway (identity category gateway) is never the account's own
     # service, whatever it advertises: one that serves XEP-0363 takes
     # uploads for its own users' chats only, and the server lists it among
-    # its items like any component (since 1.2.11; tackygram 0.5 advertises
-    # uploads on its users' JIDs, not its domain, but another may not).
+    # its items like any component (since 1.2.11; a gateway may advertise
+    # uploads on its users' JIDs alone, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
         if {[llength [xsearch $stanza query feature @var $NS]] > 0
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {

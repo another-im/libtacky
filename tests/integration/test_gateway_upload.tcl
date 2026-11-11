@@ -1,8 +1,8 @@
 # A gateway's own upload service (XEP-0363, since 1.2.11) against a real
 # server: a gateway in the test itself serves on the rig's component
-# listener (helpers.tcl: server_component), identity gateway/telegram, with
+# listener (helpers.tcl: server_component), identity gateway/sms, with
 # urn:xmpp:http:upload:0 on its users' JIDs only and never on its own
-# domain, as tackygram 0.5 does, so the server's upload service is still the
+# domain, as such a gateway does, so the server's upload service is still the
 # one every account finds among the domain's items. Its slots stand for the
 # gateway's own: for each request it takes, it asks the server's upload
 # service for a slot through Juliet's account and hands those URLs back,
@@ -123,8 +123,8 @@ namespace eval ::test::gwup_int {
             set c [server_component]
             set C [tacky::xmpp::component new -domain [dict get $c domain] \
                 -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
-                -name Telegram -backoff {500} -command [namespace current]::onEvent]
-            tacky::xmpp::component disco $C identity gateway telegram -name Telegram
+                -name Gateway -backoff {500} -command [namespace current]::onEvent]
+            tacky::xmpp::component disco $C identity gateway sms -name Gateway
             tacky::xmpp::component disco $C entity [namespace current]::onUserDisco
             tacky::xmpp::component handle $C iq get $NS [namespace current]::onSlot
             tacky::xmpp::component handle $C message [namespace current]::onMessage
@@ -239,7 +239,7 @@ namespace eval ::test::gwup_int {
         variable Slots
         variable Messages
         variable ROMEO
-        set bytes [string repeat "tackygram 0.5 " 300]
+        set bytes [string repeat "gateway file " 300]
         set path [writeFile pic.bin $bytes]
         set to 4242@[gw]
         [tacky client $ROMEO] message send_file -chat $to -path $path
@@ -272,7 +272,7 @@ namespace eval ::test::gwup_int {
         list [llength $Slots] [string match aesgcm://* $url] [expr {[fetch $url] eq $bytes}]
     } -result {0 1 1}
 
-    # M18 of the tackygram 0.5 review: a PUT to the gateway's slot that the
+    # M18 of the gateway review: a PUT to the gateway's slot that the
     # HTTP side refuses goes once more through the account's own service,
     # encrypted as file_never_plain (unset: 1) says, and the message carries
     # that aesgcm:// URL.
