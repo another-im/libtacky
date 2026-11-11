@@ -2719,6 +2719,165 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
     set out
 } -result {{file is empty} 0 {file is empty} 0}
 
+# A chat at a gateway the account is registered with whose own service
+# takes uploads (since 1.2.11): the gateway's slot, of the file's own size,
+# and no encryption, whatever file_never_plain says; an OMEMO chat there
+# keeps to the account's own service, encrypted.
+# The gateway's domain is asked first whether it is one: answered with
+# the gateway identity (a gateway's answer), when that is the last iq out.
+proc slot_gw_answer_domain {{category gateway}} {
+    set iq [lindex [$::_client conn get_written] end]
+    if {[xsearch $iq -get @to] ne "tg.example.org"} return
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org [format {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category %s -type sms
+        }
+    } $category]]
+}
+
+proc slot_gw_answer_info {} {
+    slot_gw_answer_domain
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    return [xsearch $iq -get @to]
+}
+
+test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
+    {a plaintext chat with a user behind a registered gateway whose JID lists uploads asks that JID for a slot of the file's size and says encrypt 0} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set asked [slot_gw_answer_info]
+    set req [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from 42@tg.example.org {
+        j slot -ns urn:xmpp:http:upload:0 {
+            j put -url "https://up.example/tg/u/pic.png"
+            j get -url "https://dl.example/GET/pic.png"
+        }
+    }]
+    list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
+        [dict get $::_got encrypt] [dict get $::_got get_url]
+} -result {42@tg.example.org 42@tg.example.org 2048 0 https://dl.example/GET/pic.png}
+
+test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
+    {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 1
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
+test message-uploadslot-gateway-without-uploads-is-ours \
+    {a gateway user whose JID lists no uploads leaves the slot to the account's own service, encrypted under file_never_plain} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    slot_gw_answer_domain
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+        }
+    }]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [xsearch $req -get @to] [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {upload.test.example.com 2064 1}
+
+test message-uploadslot-gateway-refusing-is-ours \
+    {a gateway that refuses the slot leaves it to the account's own service; over the gateway's limit is said as it is} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    slot_gw_answer_info
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from 42@tg.example.org {
+        j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    set first [list [xsearch $req -get @to] [dict get $::_got encrypt]]
+    # The gateway's answer is the session's: asked once.
+    $::_client conn clear
+    set ::_why NONE
+    $::_client file SlotAt tg.example.org 100 big.png 4096 "" \
+        [list apply {{d} {set ::_why WRONG}}] [list apply {{w} {set ::_why $w}}] gateway
+    list $first $::_why [llength [$::_client conn get_written]]
+} -result {{upload.test.example.com 1} {file exceeds gateway limit (4096 > 100)} 0}
+
+# R1-24 of the gateway review: the gateway's own <file-too-large/>
+# is the host's error, the own service not asked: the file would bounce
+# at the gateway.
+test message-uploadslot-gateway-file-too-large-is-the-end \
+    {a gateway refusing upload_slot's slot as file-too-large fails it with the gateway's limit, no slot of the own service asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_why NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_why WRONG}}] \
+        -onerror [list apply {{w} {set ::_why $w}}]
+    slot_gw_answer_info
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from 42@tg.example.org {
+        j error -type modify {
+            j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j file-too-large -ns urn:xmpp:http:upload:0 { j max-file-size -body 1000 }
+        }
+    }]
+    list $::_why [expr {[lindex [$::_client conn get_written] end] eq $iq}]
+} -result {{file exceeds gateway limit (2048 > 1000)} 1}
+
+# R1-24 of the gateway review: a scheduled file's slot (-at) is
+# never the gateway's, as `file upload -peer` is never told for one; the
+# gateway's domain and its user are not asked.
+test message-uploadslot-scheduled-at-a-gateway-is-ours \
+    {upload_slot -at for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -at [expr {([clock seconds] + 3600) * 1000000}] \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
 # --- send_file with the bytes already up ------------------------------------
 
 test message-sendfile-url-sends-the-share {a finished upload becomes the same OOB share} \
@@ -4627,6 +4786,33 @@ test bob-thumbnail-not-fetched-for-a-stranger-or-an-offline-resource {no IQ goes
     $::_client conn feed [thumb_share_no_data m2 bob@example.com/laptop]
     list $stranger [llength [bob_asks]]
 } -result {0 0}
+
+test bob-thumbnail-of-an-encrypted-message-is-never-fetched {a cid only an OMEMO or Matrix payload named, or one sealed or unreadable here, puts no clear XEP-0231 IQ on the wire, live or held; a plain one still does (interop #29 batch 7d)} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    $::_client roster StoreItem [j item -jid bob@example.com -subscription both]
+    $::_client conn feed [j presence -from bob@example.com/phone -to $::acc]
+    set cid [::tacky::bob::cid [binary decode base64 $::thumb_b64]]
+    set att [dict create url https://dl.example/GET/pic.png thumb_cid $cid thumb_cid_type image/webp]
+    set out {}
+    foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable {}} {
+        $::_client conn clear
+        set m [j message -type chat -from bob@example.com/phone -id m-$key]
+        if {$key ne ""} { dict set m $key 1 }
+        dict set att thumb_cid [::tacky::bob::cid "pic $key"]
+        set got [$::_client message FetchThumbnails bob@example.com $m [list -origin_id m-$key] [list $att]]
+        update
+        lappend out [llength [bob_asks]] [dict exists [lindex $got 0] thumb_cid]
+    }
+    # Held for a quiet chat's archive page: nothing is queued either.
+    set [$::_client message info vars InPage] 1
+    set [$::_client message info vars Live] 0
+    set m [j message -type chat -from bob@example.com/phone -id held]
+    dict set m decrypted 1
+    $::_client message FetchThumbnails bob@example.com $m {-origin_id held} [list $att]
+    set held [llength [set [$::_client message info vars HeldThumbs]]]
+    set [$::_client message info vars InPage] 0
+    lappend out $held
+} -result {0 0 0 0 0 0 0 0 0 0 1 0 0}
 
 test bob-features-advertised {the client advertises XEP-0231 and XEP-0264} \
     {*}[tacky_env -mock conn -account $acc] -body {

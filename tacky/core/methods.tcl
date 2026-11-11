@@ -859,6 +859,7 @@ namespace eval ::tacky::core::wire {
         file/request_direct {timestamp int}
         file/set_thumbnail {height int width int}
         file/slot {personal bool size int}
+        file/transfer_done {retry_after int}
         file/transfer_progress {total int}
         file/upload {encrypt bool personal bool}
         gateway/register {form dict values dict}
@@ -906,7 +907,7 @@ namespace eval ::tacky::core::wire {
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict timestamp int}
         message/thread_id {timestamp int}
-        message/upload_slot {size int}
+        message/upload_slot {at int size int}
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
@@ -1123,7 +1124,7 @@ namespace eval ::tacky::core::wire {
         file/set_thumbnail {acc jid}
         file/slot {acc jid}
         file/uncache {acc jid}
-        file/upload {acc jid}
+        file/upload {acc jid peer jid}
         gateway/prompt {acc jid jid jid}
         gateway/register {acc jid jid jid}
         gateway/registration {acc jid jid jid}

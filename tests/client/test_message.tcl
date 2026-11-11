@@ -3483,6 +3483,27 @@ test message-reply-author-direct {reply_author_jid is bare for 1:1 replies} \
         dict get $m reply_author_jid
     } -result {alice@example.com}
 
+test message-reply-without-to-quoting-an-unknown-message-reads {a 1:1 reply with no to= (XEP-0461 makes it a SHOULD) quoting a message this store lacks reads with no author, and the page it is on reads whole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body before] \
+            [msg_msg timestamp 200 chat_jid alice@example.com server_id s2 body hi \
+                reply_id not-in-this-store reply_to ""]]
+        set page [msg_history -chat alice@example.com -limit 10]
+        list [llength $page] [dict get [lindex $page 1] reply_author_jid] \
+             [dict get [lindex $page 0] content body]
+    } -result {2 {} before}
+
+test message-reply-to-that-is-no-jid-reads {a reply whose to= is not a JID (the peer's attribute, stored as sent) reads with no author instead of failing the page} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body hi \
+            reply_id not-in-this-store reply_to "not a jid@@/"]]
+        set m [lindex [msg_history -chat alice@example.com -limit 1] 0]
+        list [dict get $m content body] [dict get $m reply_author_jid]
+    } -result {hi {}}
+
 # =============================================================================
 # History: MAM fallback
 # =============================================================================

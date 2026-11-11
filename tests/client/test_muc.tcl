@@ -7453,6 +7453,66 @@ test muc-error-removal-within-the-spacing-rejoins-when-it-is-up \
         }
     } -result {0 1}
 
+test muc-abandoned-joins-stay-renamed-is-left-under-its-new-nick \
+    {joining as me, then as ann: the room takes me late, renames that stay to me2, then refuses ann; the join fails and the stay is left as me2} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/ann] -get @id]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me2
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me2 self 1]
+        c.conn feed [muc_refusal room@muc.example.com ann $id2 conflict]
+        list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
+    } -result {0 room@muc.example.com/me2}
+
+test muc-join-left-before-any-answer-ends-with-left \
+    {a join left before the room answered anything, ended at its timer, is told as the leave's echo would tell it: <Left> -involuntary 0, and bookmarks' state leaves joining} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_watched room@muc.example.com
+            muc_watch_events {<Joined> <Left>}
+            c muc leave -jid room@muc.example.com
+            set during [c bookmarks RoomState room@muc.example.com]
+            muc_wait 400
+            set left {}
+            foreach e $::evlog { lappend left [lrange $e 0 1] }
+            list $during $left [c bookmarks RoomState room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {joining {{<Left> me}} idle}
+
+test muc-join-if-exists-left-before-the-room-answers-sends-nothing \
+    {a library join waiting for the room's disco#info, left meanwhile: its presence does not go out on the answer, and the join ends as a leave does} \
+    {*}$muc_common \
+    -body {
+        muc_join_if_exists_watched room@muc.example.com
+        muc_watch_events {<Joined> <Left>}
+        c muc leave -jid room@muc.example.com
+        muc_room_there room@muc.example.com
+        set joins 0
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st -get @type] eq ""
+                    && [string match room@muc.example.com/* [xsearch $st -get @to]]} { incr joins }
+        }
+        list $joins $::got $::evlog [c muc IsKnown room@muc.example.com] \
+            [c bookmarks RoomState room@muc.example.com]
+    } -result {0 {{error {Left the room}}} {{<Left> me 0}} 0 idle}
+
 # -- a contact is no room (interop #29 wave 3, 0158/0463; since 1.2.10) ---------
 
 test muc-join-refuses-a-roster-contact {joining a roster contact's bare JID is refused before anything is written; the contact's messages stay in its own chat} \

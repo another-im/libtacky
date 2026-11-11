@@ -1,5 +1,73 @@
 # Changes
 
+## 1.2.11 — 2026-11-11
+
+Built on 1.2.10 (2afde863). A patch of the 1.2 line: uploads through a
+gateway's own service, hickory 0.26 with SRV on iOS, the interop runs'
+batch 7 findings (issue 29) and the MUC fuzzer's next ones.
+
+Host-visible
+- Apple hosts link `-framework SystemConfiguration` beside CoreFoundation
+  (tcl.mk's macOS and iOS libraries, the generated Package.swift,
+  docs/building.md): tacky-core reads the resolver configuration from
+  the system's dynamic store, so iOS, which has no /etc/resolv.conf and
+  fell back to the domain on 5222, looks up SRV records as every other
+  platform does. hickory-resolver is 0.26.3; the five hickory-proto
+  advisories are gone from audit.toml, which allows RUSTSEC-2026-0387
+  alone.
+- A file sent to a user or a room behind a gateway the account is
+  registered with (its domain in the roster at to or both, with a disco
+  identity of category gateway) goes to the gateway's own XEP-0363
+  service when the peer's bare JID lists `urn:xmpp:http:upload:0`, in
+  the clear over TLS whatever `file_never_plain` says (the gateway is
+  the recipient's side); a PUT there that fails goes once to the
+  account's own service, the gateway's `<file-too-large/>` fails the
+  upload (`file exceeds gateway limit`), and an OMEMO chat or a
+  scheduled file keeps to the account's own service. `file upload`
+  takes `peer`, `message upload_slot` takes `at`; an album's files to
+  such a peer keep the one-album form. The account's own upload probe
+  passes over any gateway identity. No setting.
+- `stickers catalogue` reads a service that pages its items (XEP-0059
+  inside `<pubsub/>`) page by page, so a gateway listing its user's
+  sticker sets (`-jid` the gateway) is listed whole.
+- SCRAM: on a stream whose certificate only the user's time-limited
+  exception accepts (R3), a server asking for fewer than 4096
+  iterations ends the sign-in with an auth error naming the count,
+  before any proof is sent. A verified or pinned certificate takes any
+  count as before.
+- XEP-0264 thumbnails named by a cid (XEP-0231) are fetched only for a
+  message that came in clear, never for one read inside encryption; the
+  host derives the thumbnail from the downloaded file then.
+- A JID with a Unicode noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF)
+  in any part is invalid: refused on the way in, and `jid why` names
+  the part.
+- iOS build: an optional Mac Catalyst slice (`IOS_SDKS=... maccatalyst`,
+  experimental; the default slices unchanged).
+- A download answered 429 or 503 is asked again after its
+  `Retry-After` (60 s at most; 3 s then 6 s without one), twice at
+  most; the http done event, the transfer result and `file
+  transfer_done` carry `retry_after`.
+
+Fixes
+- XEP-0084 avatars published by url: four url fetches at once per
+  account, the rest queued; a url that gives no image is followed by
+  one try of the data node's item.
+- A backup holding a row stored at time zero (written by 1.2.8 or
+  earlier) restores again.
+- An IQ answer held while the stream was down that the next stream's
+  smaller XEP-0478 limit refuses goes out as policy-violation instead
+  of no answer.
+- A store's connection waits up to 5 s for a lock held elsewhere (an
+  export beside the live account) from its first read, rather than
+  failing "database is locked".
+- MUC and bookmarks (fuzzer): an abandoned join's stay is followed
+  through its renames, a left join the room never answers ends with
+  `<Left>`, a library join left before the room's disco#info sends
+  nothing, autojoin turned on while a leave is out joins again, and a
+  purge keeps the rooms being written.
+- A reply quoting a message the store lacks, with no `to`, reads with
+  no author.
+
 ## 1.2.10 — 2026-11-11
 
 Built on 1.2.9 (862ed8ad). A patch of the 1.2 line: the interop VM

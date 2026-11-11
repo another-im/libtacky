@@ -2975,6 +2975,20 @@ snit::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # A Matrix placeholder (unreadable `matrix_key`) whose key came and
+    # that is no message of its own -- an edit or a reaction its patch path
+    # applied, a call's or a verification's event (matrix.tcl Handled): no
+    # placeholder any more, and folded under a stamp no row has (attached_ts
+    # -1), which hides it from every page, count and the chat list
+    # (MoveCaptions); never deleted. Answers its timestamp, "" for none.
+    method matrixHandled {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unreadable='', attached_ts=-1
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='matrix_key'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # A Matrix placeholder's text: why it stays unread (a withheld key).
     method matrixPlaceholderText {chatJid ts text} {
         set ts [Int $ts]
@@ -4181,7 +4195,7 @@ snit::type tacky_messagestore {
                 if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
                 set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
                 set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
-                dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
+                dict set d reply_author_jid [ReplyAuthorJid $chatJid $targetFrom]
                 # A file is quoted by its kind and its caption, never by the
                 # URL its body carries (an aesgcm:// one holds the key).
                 lassign [ReplyMedia $target [$self captionText $chatJid $target]] replyKind replyWords
@@ -4194,7 +4208,7 @@ snit::type tacky_messagestore {
                 }
             } else {
                 dict set d reply_author_jid \
-                    [NormalizeAuthorJid $chatJid [dict get $d reply_to]]
+                    [ReplyAuthorJid $chatJid [dict get $d reply_to]]
             }
         }
         # XEP-0201: where the row's thread was opened from, when this chat

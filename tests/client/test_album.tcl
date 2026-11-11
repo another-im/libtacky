@@ -252,6 +252,40 @@ test album-never-plain-goes-file-by-file-encrypted \
         }
     } -result {2 {1 1} 2 1 1 0 0 0}
 
+# R1-24 of the gateway review: an album of paths to a user behind a
+# registered gateway names the chat to every upload (the gateway's own
+# service when it has one), and file_never_plain no longer splits it one
+# message per file: the gateway takes the files in the clear, and one it
+# does not take goes to our service encrypted (-encrypt 1).
+foreach {alb_np alb_enc} {0 0 "" 1} {
+    test album-to-a-gateway-user-keeps-its-form-never-plain-[expr {$alb_np eq "" ? "unset" : "off"}] \
+        "an album of paths to a registered gateway's user is one row whose uploads name the chat, -encrypt $alb_enc" \
+        {*}$common -body {
+            $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+            $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+            set dir [file join /tmp album_gw_[pid]]
+            file mkdir $dir
+            foreach n {one.jpg two.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
+            $::_client conn clear
+            album_stub_uploads
+            tacky setting set -key file_never_plain -value $alb_np
+            try {
+                tacky message send_album -acc $acc -chat 42@tg.example.org \
+                    -files [list [dict create path $dir/one.jpg] [dict create path $dir/two.jpg]]
+                set n [llength [album_rows 42@tg.example.org]]
+                {*}[dict get [lindex $::uploads 0] -command] https://tg.example/u/one.jpg
+                {*}[dict get [lindex $::uploads 1] -command] https://tg.example/u/two.jpg
+                list $n [lmap u $::uploads { dict get $u -peer }] \
+                    [lmap u $::uploads { dict get $u -encrypt }] [llength [album_messages]] \
+                    [dict get [album_row 42@tg.example.org] server_status]
+            } finally {
+                tacky setting set -key file_never_plain -value ""
+                album_unstub_uploads
+                file delete -force $dir
+            }
+        } -result [list 1 {42@tg.example.org 42@tg.example.org} [list $alb_enc $alb_enc] 3 pending]
+}
+
 test album-file-by-file-caption-follows-every-file \
     {sent file by file, the caption goes after every file's message, not only the last's: a first file whose upload ends last still goes before it (interop #29 wave 3, hint-2), and one that fails lets it go} \
     {*}$common -body {

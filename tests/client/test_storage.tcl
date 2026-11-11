@@ -56,6 +56,50 @@ test storage-store-has-codec {a store says whether its package carries the SQLCi
         list [::_codec has_codec] [expr {[[::_codec db] eval {PRAGMA cipher_version}] ne ""}]
     } -result {1 1}
 
+# -- busy at open --------------------------------------------------------------
+
+# A store opened while another connection holds its file locked waits for it
+# (busy_timeout) from the first statement that reads, rather than failing with
+# "database is locked": an export opening the account's files beside the live
+# connection met that once (interop #29 batch 7, `storage export`). Another
+# process holds the lock, as SQLite's locks are between connections and this
+# interpreter would block on its own.
+test storage-open-waits-for-a-lock-held-elsewhere {a store opened while another process holds its file exclusively waits for the lock rather than failing "database is locked"} \
+    -setup {
+        set dir [file tempdir tacky-storage-busy]
+        set path [file join $dir busy.aps]
+        # A real store, then out of WAL (where a writer never blocks a
+        # reader) for the child's exclusive lock to keep readers out.
+        tacky_store ::_busystore -path $path
+        ::_busystore destroy
+        sqlite3 ::_busy $path
+        ::_busy eval {PRAGMA journal_mode = DELETE; CREATE TABLE t(x); INSERT INTO t VALUES (1)}
+        ::_busy close
+        set child [file join $dir hold.tcl]
+        set fh [open $child w]
+        puts $fh [list set auto_path $::auto_path]
+        puts $fh [string map [list @P@ $path @D@ $dir] {
+            package require sqlite3
+            sqlite3 db {@P@}
+            db eval {BEGIN EXCLUSIVE; INSERT INTO t VALUES (2)}
+            close [open [file join {@D@} held] w]
+            after 700
+            db eval {COMMIT}
+            db close
+        }]
+        close $fh
+        exec [info nameofexecutable] $child &
+        for {set i 0} {$i < 400 && ![file exists [file join $dir held]]} {incr i} { after 25 }
+    } -cleanup {
+        catch {::_busystore destroy}
+        after 800
+        file delete -force -- $dir
+    } -body {
+        set held [file exists [file join $dir held]]
+        set ok [catch {tacky_store ::_busystore -path $path} err]
+        list $held $ok [expr {$ok ? $err : [[::_busystore db] onecolumn {SELECT count(*) FROM t}]}]
+    } -result {1 0 2}
+
 # -- bursts: one commit for a run of writes ---------------------------------
 # Each case's database in a directory of its own (file tempdir, unique per
 # call): two runners of the suite on one checkout -- two gate lanes -- never

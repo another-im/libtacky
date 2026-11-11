@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.10. Licence GPL-3.0.
+Version 1.2.11. Licence GPL-3.0.
 
 ## What you get
 
@@ -139,29 +139,29 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.10 (2026-11-11, Prosody and
+Integration results, measured on 1.2.11 (2026-11-11, Prosody and
 ejabberd three rigs each, MongooseIM and Openfire two rigs each, on the
-release tree before its test_microblog rig marking), the rigs' media
+release tree before its test_gateway_upload fix), the rigs' media
 library present:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 473 | 0 | 41 |
-| ejabberd 26.09 | 492 | 0 | 22 |
-| MongooseIM 6.10.0 | 405 | 1 | 108 |
-| Openfire 5.1.2 | 402 | 0 | 112 |
+| Prosody 13 | 476 | 0 | 41 |
+| ejabberd 26.09 | 495 | 0 | 22 |
+| MongooseIM 6.10.0 | 408 | 1 | 108 |
+| Openfire 5.1.2 | 405 | 0 | 112 |
 
-Nine cases failed in the full runs and are counted from runs alone or
-as marked: ejabberd's test_flaky_send (18 of 18 alone, twice) and
-test_otr (7 of 7), Openfire's test_otr (passed alone), MongooseIM's
-test_stickers (3 of 3) and test_avatar (11 of 11), and MongooseIM's two
-XEP-0470 reaction cases of test_microblog, now marked off MongooseIM:
-since 1.2.10 an attachments item is taken only when the service stamps
-its publisher or says it checks ids, and MongooseIM does neither. The
-one left is MongooseIM's test_muc_invite members-only-while-away, a test
-race since 1.2.8: MongooseIM sends an invitation of its own when the
-owner grants membership, so room?join holds two pending invitations
-where the test counts one.
+Eleven cases failed in the full runs and are counted from runs alone:
+test_gateway_upload's first case on all four servers and its third on
+Openfire (a test body three hundred bytes short and the component
+domain written as Prosody's, both fixed in the suite; 3 of 3 alone on
+each), Prosody's test_pep_statuses (8 of 8) and test_otr (7 of 7),
+MongooseIM's test_otr (7 of 7) and test_chatstates (5 of 5), and
+Openfire's test_muc_invite (passed alone). The one left is MongooseIM's
+test_muc_invite members-only-while-away, a test race since 1.2.8:
+MongooseIM sends an invitation of its own when the owner grants
+membership, so room?join holds two pending invitations where the test
+counts one.
 Openfire is built from the release tarball with the OF-3416 backport.
 What MongooseIM and Openfire lack is marked off them by name in the
 suites and said in their launchers' headers. Skips are features a

@@ -148,6 +148,23 @@ test limits-a-held-stanza-the-next-stream-refuses-is-told {held under the last s
     lappend out [rig::st pending]
 } -result {0 0 2 0 1 1 held-big 1 1 1 0}
 
+test limits-a-held-answer-the-next-stream-refuses-is-answered-policy-violation {an IQ result held under the last stream's 8192 that the next stream's 4096 refuses at the flush goes as the XEP-0478 error in its place, its requester told rather than left to time out; the refused event still names the result (interop #29 batch 7c, a disco#info under a small limit unanswered)} -body {
+    set S [ready "" [limits 8192] -autoreconnect 1 -backoff {100}]
+    drop
+    rig::events
+    set iq [dict create tag iq ns jabber:client attrs {type result id d2 to peer@example.test/fz} body "" tail "" \
+        children [list [dict create tag query ns urn:test attrs {} body [string repeat x 6000] tail "" children {}]]]
+    set out [lindex [try_send $S $iq] 0]
+    rig::advance 100
+    rig::open
+    signin "" [limits 4096]
+    set wire [rig::wire]
+    lappend out [regexp {<iq xmlns='jabber:client' id='d2' to='peer@example.test/fz' type='error'><error type='modify'><policy-violation } $wire] \
+        [string match *xxxxxxxx* $wire]
+    set r [lsearch -inline -index 1 [rig::notable] refused]
+    lappend out [expr {$r eq "" ? "" : [xsearch [dict get $r node] -get @type]}] [rig::st pending]
+} -result {0 1 0 result 0}
+
 test limits-a-node-the-writer-refuses-is-ARG-alone {a node the stream cannot write at all is ARG without the TOO_LARGE word, held or sent at once} -body {
     set bad [rig::msg bad]
     dict set bad children [list [dict create tag "no space" ns {} attrs {} body {} tail {} children {}]]

@@ -156,7 +156,9 @@ SHIM_CC      := $(CC)
 
 ifdef MACOS
   # Tcl's own notifier (CFRunLoop) needs CoreFoundation, so tclsh links it too.
-  TCL_SYSLIBS := $(TCL_SYSLIBS) -framework CoreFoundation
+  # SystemConfiguration: tacky-core's SRV lookup reads the resolver
+  # configuration from its dynamic store (hickory's system-config, since 1.2.11).
+  TCL_SYSLIBS := $(TCL_SYSLIBS) -framework CoreFoundation -framework SystemConfiguration
 endif
 
 ifdef WIN
@@ -225,7 +227,7 @@ ifdef IOS
   TCL_TC      := CC="$(IOS_CC) $(IOS_CFLAGS)" CXX="xcrun --sdk $(IOS_XCSDK) clang++ $(IOS_CFLAGS)" \
                  AR="xcrun --sdk $(IOS_XCSDK) ar" RANLIB="xcrun --sdk $(IOS_XCSDK) ranlib" \
                  LD="$(IOS_CC) $(IOS_CFLAGS)"
-  TCL_SYSLIBS := -lz -lm -framework CoreFoundation
+  TCL_SYSLIBS := -lz -lm -framework CoreFoundation -framework SystemConfiguration
   SHIM_CC     := $(IOS_CC) $(IOS_CFLAGS)
   KIT_CC      := $(IOS_CC) $(IOS_CFLAGS)
   HOST_TCLSH  ?= $(shell command -v tclsh9.0 || command -v tclsh || echo /opt/homebrew/bin/tclsh9.0)

@@ -861,6 +861,13 @@ snit::type tacky_muc {
         }
         if {[dict getdef $Rooms($roomJid) await 0]} {
             dict set Rooms($roomJid) await 0
+            # Left while the answer was awaited: the presence the join held
+            # back does not go out after the leave (since 1.2.10).
+            if {[dict get $Rooms($roomJid) leaving]} {
+                jlog inform "$roomJid: left before the join went out; not sent"
+                $self EndLeftJoin $roomJid
+                return
+            }
             if {[xsearch $stanza -get @type] eq "error"
                     && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
                 $self JoinGone $roomJid $stanza
@@ -2026,14 +2033,12 @@ snit::type tacky_muc {
         set nick [dict get $Rooms($roomJid) nick]
         # Left before the room answered: a room that never had us does not
         # echo the leave (XEP-0045: it ignores an unavailable from a
-        # non-occupant), so the join's wait is what ends it -- quietly, as
-        # the leave asked, never with the join asked again (since 1.2.10).
+        # non-occupant), so the join's wait is what ends it, as the echo
+        # would have (EndLeftJoin), never with the join asked again (since
+        # 1.2.10).
         if {[dict get $Rooms($roomJid) leaving]} {
             jlog inform "$roomJid: left while joining, and no answer to either; done"
-            $self FailJoin $roomJid "Left the room"
-            $self TellFailedJoin $roomJid
-            $self CleanupRoom $roomJid
-            $self ForgetHidden $roomJid
+            $self EndLeftJoin $roomJid
             return
         }
         # Asked once more before giving up (since 1.2.8): a room may drop a
@@ -3161,6 +3166,13 @@ snit::type tacky_muc {
         info exists Rooms([jid norm $jid])
     }
 
+    # A leave of ours is out for the room: in it or joining it, we are on
+    # our way out (since 1.2.10).
+    method IsLeaving {jid} {
+        set jid [jid norm $jid]
+        expr {[info exists Rooms($jid)] && [dict get $Rooms($jid) leaving]}
+    }
+
     tackymethod rooms {args} {
         set result {}
         foreach jid [array names Rooms] {
@@ -3729,7 +3741,12 @@ snit::type tacky_muc {
                     || $nick eq [dict get $Rooms($roomJid) stray]
                     || (![dict get $Rooms($roomJid) leaving] && 332 ni $codes
                         && ![llength [xsearch $mucX destroy]]))} {
-            dict set Rooms($roomJid) stray ""
+            # The stray stay renamed (303) goes on under its new nick;
+            # out of it otherwise.
+            if {$nick eq [dict get $Rooms($roomJid) stray]} {
+                set renamed [expr {303 in $codes ? [xsearch $mucX item -get @nick] : ""}]
+                dict set Rooms($roomJid) stray $renamed
+            }
             jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
                 [dict get $Rooms($roomJid) nick] stands"
             set occs [dict get $Rooms($roomJid) occupants]
@@ -5134,6 +5151,14 @@ snit::type tacky_muc {
                 || ![dict get $Rooms($roomJid) told]} return
         $self emit muc <Left> -jid $roomJid -nick [dict get $Rooms($roomJid) nick] \
             -involuntary 1 -codes {} -failed 1
+    }
+
+    # A join we left that the room will not answer (it never had us, or the
+    # presence never went out) ends as the room's echo of the leave would
+    # have ended it: the join answered "Left the room", <Left>
+    # -involuntary 0 (bookmarks' state leaves `joining`; nothing rejoins).
+    method EndLeftJoin {roomJid} {
+        $self SelfLeft $roomJid 0 {}
     }
 
     method SelfLeft {roomJid involuntary codes} {

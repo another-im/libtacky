@@ -764,21 +764,25 @@ without an id of ours is open.
 **Bookmarks against the rooms (2026-11-11, since 1.2.10; muc_fuzz.tcl
 -bookmarks 1, which models the account's PEP bookmarks beside the rooms).**
 A join left before the room answered anything ends at its timer, never asked
-again (a room that never had us does not echo the leave). No bookmarks event
-of a room is acted on while a write of ours of it is on the wire or queued
-(Writing: Busy or Next): the echo of our own earlier publish is older than
-that write, and read as another device's change it joined a room the user
-had just left. Rejoins after a removal are spaced (RejoinSpacingMs, 60 s per
-room; one sooner waits for the spacing, RejoinLater) instead of one per
-stream, which a fresh stream's own rejoin used up. Left alone as not worth
-the code (narrow windows, mild and recoverable effects; the fuzzer reports
-them): a library join (JoinIfExists) left in the one round trip it waits for
-the room's disco#info still sends its presence; autojoin turned on before a
-leave's echo joins nothing; another device's purge drops the row of a room
-our publish is re-creating; an abandoned join's stay the room renames is not
-followed. Open: a fresh session replays the old session's directed presence
-(sm.tcl FreshReplay) -- a room status or nick change -- to rooms it is not
-in, which ejabberd takes for a join (most of the fuzzer's ejabberd ghosts).
+again (a room that never had us does not echo the leave), and as the echo
+would have ended it (EndLeftJoin: <Left> -involuntary 0, so bookmarks' state
+leaves joining). A library join (JoinIfExists) left while it waits for the
+room's disco#info ends the same way, its presence never sent. No bookmarks
+event of a room is acted on while a write of ours of it is on the wire or
+queued (Writing: Busy or Next): the echo of our own earlier publish is older
+than that write, and read as another device's change it joined a room the
+user had just left; a purge keeps the rows of such rooms. bookmarks
+InOrJoining reads a room we are leaving (muc IsLeaving) as out, so autojoin
+turned on before the leave's echo joins again. An abandoned join's stay is
+followed through the room's renames (Rooms stray). Rejoins after a removal
+are spaced (RejoinSpacingMs, 60 s per room; one sooner waits for the
+spacing, RejoinLater) instead of one per stream, which a fresh stream's own
+rejoin used up. The rule these were weighed by: a race is a bug when its
+outcome is one neither an earlier nor a later timing of the same actions
+would give, however narrow the window. Open: a fresh session replays the
+old session's directed presence (sm.tcl FreshReplay) -- a room status or
+nick change -- to rooms it is not in, which ejabberd takes for a join (most
+of the fuzzer's ejabberd ghosts).
 
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
@@ -1787,13 +1791,17 @@ them. Line numbers drift.
   webpki-roots 1.0.10 and tokio 1.53.3 taken. Since 1.2.0 (the Rust bump:
   image Rust 1.99.1 from rustup, wasm included on emsdk 6.0.13, crates'
   rust-version 1.91, every lock file `cargo update`d within it, the
-  dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone.
-  hickory is 0.26.3 since 2026-11-11 (-0119, -0487, -0489, -0490, -0491):
-  its async resolver under a current-thread tokio runtime per lookup, and
-  `system-config` on Windows only; elsewhere srv.rs reads /etc/resolv.conf
-  itself, as 0.24 did, not 0.26's JNI (Android) or SystemConfiguration
-  (Apple). One advisory stays allowed in audit.toml because its fix is no
-  mechanical lift: crypto-bigint
+  dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone. Since 1.2.11
+  hickory-resolver is 0.26 (hickory-proto -0119, -0487, -0489, -0490 and
+  -0491 gone): its async resolver runs on a current-thread tokio runtime
+  per lookup (src/stream/srv.rs), and hickory's system-config is used
+  everywhere but Android: on Apple it reads the SystemConfiguration dynamic
+  store, so iOS (no /etc/resolv.conf) gets SRV, and Apple hosts link
+  `-framework SystemConfiguration` (tcl.mk TCL_SYSLIBS, ios.mk's
+  Package.swift, docs/building.md); Android reads /etc/resolv.conf in
+  srv.rs as 0.24 did after netd, not over JNI (ndk-context). One
+  advisory stays allowed in audit.toml because its fix is no mechanical
+  lift: crypto-bigint
   -0387 (0.7.10: a new API over rand_core 0.10, with the RustCrypto 0.11
   generation; the fixed leaks are 0.7-line code). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds

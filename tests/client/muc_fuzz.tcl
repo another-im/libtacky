@@ -1501,9 +1501,12 @@ proc sim::onEvent {event args} {
         }
         <Left> - <Destroyed> {
             variable nickPending; unset -nocomplain nickPending($room)
-            # A failed join's end (since 1.2.8) is told without <Joined>.
+            # A failed join's end (since 1.2.8), and a join the user left
+            # (-involuntary 0, as the room's echo of the leave tells it), are
+            # told without <Joined>.
             if {(![info exists evJoined($room)] || !$evJoined($room))
-                    && ![dict getdef $args -failed 0]} {
+                    && ![dict getdef $args -failed 0]
+                    && !($event eq "<Left>" && ![dict getdef $args -involuntary 1])} {
                 fail exit-unjoined "$room: $event for a room the host never heard joined"
             }
             set evJoined($room) 0
@@ -1560,6 +1563,9 @@ proc sim::check {where} {
         if {$ej != $in} { fail event-joined "$where $room: events say joined=$ej, is_joined=$in" }
         set st [cl bookmarks RoomState $room]
         if {($st eq "joined") != $in} { fail room-state "$where $room: <RoomState> $st, is_joined=$in" }
+        if {$st eq "joining" && [clientState $room] eq "out"} {
+            fail room-state "$where $room: <RoomState> joining for a room the client has no join of"
+        }
         if {!$in || !$srvIn} continue
         set mine [cl muc my_nick -jid $room]
         if {$mine ne $us} { fail nick "$where $room: client nick $mine, service $us" }

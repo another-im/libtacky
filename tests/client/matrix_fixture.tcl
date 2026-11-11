@@ -64,6 +64,14 @@ proc ::mxg::reset {} {
     # More features the gateway advertises (test_matrixrtc.tcl's
     # urn:tacky:matrix-rtc:0).
     set ::mxg::ExtraFeatures {}
+    # Users the gateway answers as it does when it cannot refresh them:
+    # fresh='0', no device keys, no master key.
+    set ::mxg::Stale {}
+    # Queries the gateway leaves unanswered (their tags).
+    set ::mxg::Silent {}
+    # Iqs to domains other than the gateway's, the server's and the store's.
+    set ::mxg::Others {}
+    set ::mxg::ToDeviceSizes {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -83,6 +91,7 @@ proc ::mxg::toDevice {dev type sender content} {
         if {$m eq $::mxg::ME && $d eq $dev} { set cl [clientOf $full] }
     }
     if {$cl eq ""} return
+    set ::mxg::LastToDevice [list $dev $type $sender $content]
     set seq [incr ::mxg::Seq]
     if {$cl in $::mxg::Hold} {
         dict lappend ::mxg::Held $cl [list $seq $type $sender $content]
@@ -229,6 +238,7 @@ proc ::mxg::iq {cl s} {
     }
     set domain [lindex [split [lindex [split $to /] 0] @] end]
     if {$domain ne $::mxg::GW} {
+        lappend ::mxg::Others [list $cl $to [dict getdef [lindex [dict get $s children] 0] ns ""]]
         answer $cl $s error [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
         return
     }
@@ -245,6 +255,7 @@ proc ::mxg::iq {cl s} {
         return
     }
     set tag [dict get $q tag]
+    if {$tag in $::mxg::Silent} return
     if {[dict exists $::mxg::Refuse $tag]} {
         refuse $cl $s {*}[dict get $::mxg::Refuse $tag]
         return
@@ -322,6 +333,10 @@ proc ::mxg::gw::keys-query {cl s q to} {
     set users [xsearch $q user -gather @id]
     ::mxg::answer $cl $s result [j keys-query -ns $::mxg::NS {
         foreach u $users {
+            if {$u in $::mxg::Stale} {
+                j user -id $u -stream_id 1 -fresh 0 -body [::mxg::M jtext [::mxg::M jobj device_keys [::mxg::M jobj]]]
+                continue
+            }
             set o [::mxg::M jobj]
             set dk [::mxg::M jobj]
             dict for {dev t} [dict getdef $::mxg::Devices $u {}] { set dk [::mxg::M jput $dk $dev $t] }
@@ -374,6 +389,14 @@ proc ::mxg::gw::to-device {cl s q to} {
     set type [xsearch $q -get @type]
     set sender $::mxg::ME
     set from [::mxg::devOf $cl]
+    # The gateway's limit: 64 KiB of JSON in one iq (<too-large/>).
+    set size 0
+    xsearch $q user device -script d { incr size [string length [xsearch $d -get body]] }
+    lappend ::mxg::ToDeviceSizes $size
+    if {$size > 65536} {
+        ::mxg::refuse $cl $s not-acceptable too-large
+        return
+    }
     ::mxg::answer $cl $s result
     xsearch $q user -script u {
         set mxid [xsearch $u -get @id]
@@ -397,12 +420,22 @@ proc ::mxg::roomOfJid {jid} {
     return ""
 }
 
+# A room's <room-info/>; a room with `powers` {mxid level} and `redact`
+# also says each member's level and the redact level (AUDIT2 L4/B18), as
+# the gateway does since; one without them is an older gateway's.
 proc ::mxg::roomInfo {id} {
     set r [dict get $::mxg::Rooms $id]
     j room-info -ns $::mxg::NS -id $id -version 9 -direct [dict get $r direct] -power 100 \
         {*}[expr {[dict get $r encrypted] ? [list -encryption m.megolm.v1.aes-sha2 \
-            -rotation_period_ms 604800000 -rotation_period_msgs [dict get $r rotation_msgs]] : {}}] {
-        dict for {m st} [dict get $r members] { j member -id $m -membership $st }
+            -rotation_period_ms 604800000 -rotation_period_msgs [dict get $r rotation_msgs]] : {}}] \
+        {*}[expr {[dict exists $r redact] ? [list -redact [dict get $r redact]] : {}}] {
+        dict for {m st} [dict get $r members] {
+            if {[dict exists $r powers]} {
+                j member -id $m -membership $st -power [dict getdef [dict get $r powers] $m 0]
+            } else {
+                j member -id $m -membership $st
+            }
+        }
     }
 }
 
@@ -410,6 +443,11 @@ proc ::mxg::gw::room-info {cl s q to} {
     set id [::mxg::roomOfJid $to]
     if {$id eq ""} { ::mxg::refuse $cl $s item-not-found; return }
     ::mxg::answer $cl $s result [::mxg::roomInfo $id]
+}
+
+# disco#info of a room JID (what a client asks around a MUC join): none here.
+proc ::mxg::gw::query {cl s q to} {
+    ::mxg::refuse $cl $s service-unavailable
 }
 
 proc ::mxg::newRoom {jid direct encrypted members} {
@@ -527,7 +565,7 @@ proc ::mxg::bobStanza {room type content evid extra} {
             } elseif {[dict exists $extra body]} {
                 j body -body [dict get $extra body]
             }
-            j event -ns $::mxg::NS -type $type -id $evid -room $room -sender $::mxg::BOB \
+            j event -ns $::mxg::NS -type $type -id $evid -room $room -sender [dict getdef $extra sender $::mxg::BOB] \
                 -ts 1761390000000 {*}[dict getdef $extra attrs {}] \
                 -body [expr {$content eq "" ? "" : [::mxg::M jtext $content]}]
             j x -ns p1:matrix -room_id $room
@@ -754,6 +792,11 @@ proc ::mxg::rows {cl chat} {
     }
 }
 proc ::mxg::bodies {cl chat} { lmap r [rows $cl $chat] { dict get $r body } }
+# The rows of CHAT a page shows (a handled placeholder is kept, hidden).
+proc ::mxg::shown {cl chat} {
+    lmap r [::mxg::rows $cl $chat] { if {[dict get $r attached_ts] != 0} continue; set r }
+}
+proc ::mxg::shownBodies {cl chat} { lmap r [::mxg::shown $cl $chat] { dict get $r body } }
 proc ::mxg::field {cl chat f} { lmap r [rows $cl $chat] { dict get $r $f } }
 
 # Both devices up: registered, keys uploaded, our devices known to each other.

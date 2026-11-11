@@ -1031,11 +1031,22 @@ snit::type tacky_bookmarks {
     }
 
     # Every bookmark gone at once: the rows, then the rooms they kept us in.
+    # A room with a write of ours on the wire or waiting keeps its row, as
+    # an item event leaves it (since 1.2.10): that write reaches the server
+    # after the purge and puts the bookmark back there.
     method DropAll {} {
-        set rows [$self Rows]
-        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set gone {}
+        set kept {}
+        foreach row [$self Rows] {
+            if {[$self Writing [dict get $row jid]]} {
+                lappend kept [$self PutOp $row]
+            } else {
+                lappend gone [dict get $row jid]
+            }
+        }
+        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE] {*}$kept]
         $client emit bookmarks <Changed> -action clear
-        foreach row $rows { $self LeaveIfJoined [dict get $row jid] }
+        foreach jid $gone { $self LeaveIfJoined $jid }
     }
 
     # Build a standalone <item><conference>...</conference></item> node.
@@ -1510,8 +1521,12 @@ snit::type tacky_bookmarks {
 
     # Whether we are in $jid or a join of it is in flight: a room joining
     # already (a fresh stream's rejoin after <Left>, a join of the host's)
-    # is neither joined a second time nor left behind by a removal.
+    # is neither joined a second time nor left behind by a removal. A room
+    # we are leaving is neither (since 1.2.10): autojoin turned on before
+    # the room answered the leave joins it again (muc `join` after a leave
+    # joins for real), where it used to wait for nothing and stay out.
     method InOrJoining {jid} {
+        if {![catch {$client muc IsLeaving $jid} leaving] && $leaving} { return 0 }
         if {[$client muc is_joined -jid $jid]} { return 1 }
         expr {![catch {$client muc IsJoining $jid} joining] && $joining}
     }

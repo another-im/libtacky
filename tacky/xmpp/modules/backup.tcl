@@ -2285,8 +2285,12 @@ proc ::tacky_backup::RowFromResult {result me} {
     dict set row raw_xml $rawXml
     set ext [Child $result $NS_AIM row]
     if {$ext ne ""} {
-        set ts [IntAttr $ext ts 0]
-        if {$ts == 0} { Format "a <row/> without a stamp" }
+        # A ts our export wrote, 0 included: a row an older build stored at
+        # the epoch (an own <delay stamp='0000-...'/> before 1.2.9, interop
+        # #29 B7-13) is written so and restored where it was. A ts missing
+        # or not a count is no stamp, and refuses the restore.
+        set ts [IntAttr $ext ts -1]
+        if {$ts < 0} { Format "a <row/> without a stamp" }
         foreach {col attr} {
             chat_jid chat from_jid from from_resource resource server_id server-id own_id own-id
             origin_id origin-id wire_id wire-id occupant_id occupant-id reply_id reply-id reply_to reply-to

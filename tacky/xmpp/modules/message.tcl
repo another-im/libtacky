@@ -5246,6 +5246,17 @@ snit::type tacky_message {
         expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
     }
 
+    # The chat `file upload -peer` is told, for a file that goes to the
+    # chat's gateway's own upload service when it has one (since 1.2.11):
+    # a chat with no encryption of its own. That upload is in the clear
+    # whatever file_never_plain says -- the gateway is the recipient's
+    # side, and nothing of the file lands on our server; an OMEMO chat's
+    # file goes encrypted to our own service as ever, since the gateway
+    # could not read the message that carries its key.
+    method UploadPeer {chatJid encMode} {
+        expr {$encMode eq "" ? $chatJid : ""}
+    }
+
     method LegacySimsNode {share} {
         set share [dict merge {url "" name "" mime "" size "" duration 0 kind ""} $share]
         set name [dict get $share name]
@@ -6055,7 +6066,10 @@ snit::type tacky_message {
         # A file the server is known to take no upload of (no service, or
         # over its limit) is not tried (since 1.2.9): its end is the failed
         # upload's at once, direct or the host's choice (OnUploadDone).
-        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+        # Not for a chat at a gateway, whose own service may take it
+        # (file AtGateway, since 1.2.11): the file module finds out.
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]
+                && !($encMode eq "" && [$client file AtGateway $chatJid])} {
             set wire [expr {[file size $opts(-path)]
                 + ([$self UploadEncrypt $encMode] ? 16 : 0)}]
             if {[$self UploadImpossible $wire]} {
@@ -6163,11 +6177,18 @@ snit::type tacky_message {
         # encrypted (an aesgcm:// url). An album's announcement is the
         # files' thumbnails and hashes in the clear, which an encrypted
         # file keeps to itself.
+        # Not a file we upload for a chat behind a registered gateway
+        # (R1-24 of the gateway review): it goes to the gateway's
+        # own service in the clear when it has one (AlbumNext passes the
+        # chat), so the album keeps its form; one the gateway does not
+        # take goes to our service encrypted (AlbumNext's -encrypt) and
+        # the announcement is the gateway's to read anyway.
         set sealed [expr {$encMode ne ""}]
         if {!$sealed && [$self NeverPlainFiles]} {
+            set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
             foreach f $files {
                 set u [dict getdef $f url ""]
-                if {$u eq "" || [is_media_key_url $u]} { set sealed 1 }
+                if {($u eq "" && !$atGateway) || [is_media_key_url $u]} { set sealed 1 }
             }
         }
         if {$at eq "" && ($sealed || $hashless || !$referable
@@ -6280,7 +6301,14 @@ snit::type tacky_message {
         set i 0
         foreach att $atts {
             if {[dict getdef $att url ""] eq ""} {
-                $client file upload -id $ts -path [dict getdef $att path ""] -encrypt 0 \
+                # The chat's gateway's own service when it has one (R1-24 of
+                # the gateway review: the album's files went to our
+                # server in the clear); else ours, encrypted only under
+                # file_never_plain, which keeps an album in the clear only
+                # for a chat at a gateway (send_album's `sealed`).
+                $client file upload -id $ts -path [dict getdef $att path ""] \
+                    -encrypt [$self NeverPlainFiles] \
+                    -peer [$self UploadPeer $chatJid ""] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
                     -onerror [mymethod OnAlbumUploadError $chatJid $oid $ts $i]
@@ -7153,27 +7181,77 @@ snit::type tacky_message {
     # longer -- XEP-0454 is AES-256-GCM and the tag rides with the ciphertext
     # -- and the slot is asked for that, since the server enforces the size it
     # was told against the body it receives.
+    #
+    # `-at` (since 1.2.11) says the file is for a scheduled send (send_file
+    # -url -at): such a file never goes to the chat's gateway, which would
+    # have to keep it until it goes (as `file upload -peer` is never told
+    # for a scheduled file); the account's own service as for any chat.
     method upload_slot {args} {
-        array set opts {-chat "" -name "" -size 0 -mime "" \
+        array set opts {-chat "" -name "" -size 0 -mime "" -at "" \
             -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_slot \
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         lassign [$self DeriveAddressing $chatJid] msgType
-        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
-        # chat: the host encrypts into the slot (XEP-0454).
-        set encrypt [$self UploadEncrypt [$self OutgoingEncMode $chatJid $msgType]]
-        set name $opts(-name)
-        set size $opts(-size)
+        set encMode [$self OutgoingEncMode $chatJid $msgType]
         # Refused here, before the tag below makes an empty file 16 bytes
         # that `file slot` would ask a slot for.
-        if {$size == 0} {
+        if {$opts(-size) == 0} {
             $client file SlotFailed $opts(-onerror) "file is empty"
             return
         }
         set mime $opts(-mime)
-        if {$mime eq ""} { set mime [attachment_mime $name] }
+        if {$mime eq ""} { set mime [attachment_mime $opts(-name)] }
+        # A chat at a gateway whose JID takes uploads itself: its slot, the
+        # file in the clear (UploadPeer, since 1.2.11); the account's own
+        # service when the gateway has none or gives none.
+        set peer [$self UploadPeer $chatJid $encMode]
+        if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
+        if {[$client file AtGateway $peer]} {
+            $client file GatewayService $peer [mymethod OnGatewayForSlot \
+                $chatJid $encMode $opts(-name) $opts(-size) $mime $opts(-command) $opts(-onerror)]
+            return
+        }
+        $self OwnUploadSlot $chatJid $encMode $opts(-name) $opts(-size) $mime \
+            $opts(-command) $opts(-onerror)
+    }
+
+    method OnGatewayForSlot {chatJid encMode name size mime cmd ecb service max} {
+        if {$service eq ""} {
+            $self OwnUploadSlot $chatJid $encMode $name $size $mime $cmd $ecb
+            return
+        }
+        $client file SlotAt $service $max $name $size $mime \
+            [mymethod OnUploadSlot 0 $cmd] \
+            [mymethod OnGatewaySlotRefused $service $chatJid $encMode $name $size $mime $cmd $ecb] \
+            gateway
+    }
+
+    # The gateway gave no slot: the account's own service, as if it had
+    # none. Over its limit is the file's own fault and is said as it is,
+    # the gateway's own <file-too-large/> too (R1-24 of the gateway
+    # review): sent through our service, the file would bounce when the
+    # gateway fetched it.
+    method OnGatewaySlotRefused {service chatJid encMode name size mime cmd ecb why} {
+        if {[string match "file exceeds gateway limit*" $why]} {
+            {*}$ecb $why
+            return
+        }
+        set tooLarge [$client file GatewayTooLarge $why $size]
+        if {$tooLarge ne ""} {
+            {*}$ecb $tooLarge
+            return
+        }
+        jlog inform "upload slot: $service at its gateway gave none ($why); the account's own service instead"
+        $self OwnUploadSlot $chatJid $encMode $name $size $mime $cmd $ecb
+    }
+
+    # A slot of the account's own service for upload_slot.
+    method OwnUploadSlot {chatJid encMode name size mime cmd ecb} {
+        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
+        # chat: the host encrypts into the slot (XEP-0454).
+        set encrypt [$self UploadEncrypt $encMode]
         # The file's type, encrypted or not, as `file upload` asks for it:
         # the name keeps its extension, so the type tells the server nothing
         # the url does not, and a server serves the type it was told -- the
@@ -7181,8 +7259,8 @@ snit::type tacky_message {
         if {$encrypt} { incr size 16 }
         $client file slot -name $name -size $size -mime $mime \
             -personal [$self IsSelfChat $chatJid] \
-            -onerror $opts(-onerror) \
-            -command [mymethod OnUploadSlot $encrypt $opts(-command)]
+            -onerror $ecb \
+            -command [mymethod OnUploadSlot $encrypt $cmd]
     }
 
     method OnUploadSlot {encrypt cmd slot} {
@@ -7199,6 +7277,7 @@ snit::type tacky_message {
         $client file upload -id $ts -path $path \
             -encrypt [$self UploadEncrypt $encMode] \
             -personal [$self IsSelfChat $chatJid] \
+            -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
             -onerror [mymethod OnUploadError $chatJid $oid $ts $path $att $encMode $direct]
     }
@@ -9074,7 +9153,7 @@ snit::type tacky_message {
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -encrypt [$self NeverPlainFiles] \
-                    -personal [$self IsSelfChat $target] -command $done \
+                    -personal [$self IsSelfChat $target] -peer $target -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
             }
@@ -9167,7 +9246,7 @@ snit::type tacky_message {
             return
         }
         $client file upload -id $ts -path $copy -encrypt [$self NeverPlainFiles] \
-            -personal [$self IsSelfChat $target] \
+            -personal [$self IsSelfChat $target] -peer $target \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
     }
@@ -12952,9 +13031,20 @@ snit::type tacky_message {
     # rendered, and a message from the archive is not worth an IQ to a
     # resource long gone. The row is found again by the message's ids and
     # author once the answer comes. The cid never reaches the row.
+    #
+    # Never for a message that came inside encryption (OMEMO, Matrix, or
+    # one sealed or unreadable here): XEP-0231 has no encrypted form, so
+    # the IQ would put in clear, for the server to read, a cid only the
+    # ciphertext named -- a hash of the picture and the fact that we drew
+    # it (interop #29, batch 7d). The host derives a thumbnail from the
+    # bytes once the file is downloaded, as for a share with none.
     method FetchThumbnails {chatJid msgNode parseArgs attachments} {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
+        set inside 0
+        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
+            if {[dict exists $msgNode $key]} { set inside 1 }
+        }
         set idx 0
         foreach att $attachments {
             if {[dict exists $att thumb_cid]} {
@@ -12964,7 +13054,7 @@ snit::type tacky_message {
                 dict unset att thumb_cid_type
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
-                if {$targetId ne ""} {
+                if {$targetId ne "" && !$inside} {
                     set author [NormalizeAuthorJid $chatJid $rawFrom]
                     if {[$self HoldsForArchived $chatJid]} {
                         lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
@@ -15002,6 +15092,17 @@ proc NormalizeAuthorJid {chatJid fromJid} {
         return $fromJid
     }
     return [jid bare $fromJid]
+}
+
+# The author a reply quotes (messagestore RowToDict's reply_author_jid), as
+# NormalizeAuthorJid has it, or "" when there is none to tell: the reply's
+# to= is a SHOULD (XEP-0461) and arrives missing, or is the peer's attribute
+# stored as sent and no JID, and a quoted row the store lacks has no from_jid
+# to fall back on. Reading a row back never fails over it, which would fail
+# every history page and chat-list update that row is on.
+proc ReplyAuthorJid {chatJid jid} {
+    if {$jid eq "" || [catch {NormalizeAuthorJid $chatJid $jid} author]} { return "" }
+    return $author
 }
 
 # Who a share's advertised hashes are recorded for (file.tcl ExpectHashes

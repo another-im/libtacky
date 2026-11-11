@@ -2244,8 +2244,10 @@ snit::type tacky_matrixrtc {
         $self SendKey $jid $to $index
     }
 
-    method KeySent {jid to unreached} {
-        if {[llength $unreached]} { jlog inform "matrixrtc: the call key did not reach $to" }
+    # UNREACHED: no Olm session to the device; FAILED: the gateway refused
+    # its <to-device/> (matrix SendOlm, AUDIT-B B6).
+    method KeySent {jid to unreached {failed {}}} {
+        if {[llength $unreached] || [llength $failed]} { jlog inform "matrixrtc: the call key did not reach $to" }
     }
 
     # An Olm-sealed call key from SENDER's device DEV (matrix.tcl OpenOlm:

@@ -323,6 +323,7 @@ proc http_read {ch} {
             flush $ch
             return
         }
+        /busy* { puts -nonewline $ch "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 7\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" }
         default { puts -nonewline $ch "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" }
     }
     flush $ch
@@ -403,6 +404,21 @@ test transfer-builtin-404 {a 404 is a completed exchange: status ok, code 404} \
         file delete $out
         list $arrived [dict remove $::_res url] [expr {[dict get $::_res url] eq "http://127.0.0.1:$port/missing"}]
     } -result {1 {status ok code 404} 1}
+
+# M5 of the gateway review: a 503's Retry-After reaches the result
+# as `retry_after`, which file.tcl's download waits before asking again.
+test transfer-builtin-503-carries-retry-after {a 503 with Retry-After: 7 completes as status ok, code 503, retry_after 7} \
+    {*}$builtin -body {
+        lassign [http_start] srv port
+        set out [file join [temporaryDirectory] builtin-503.part]
+        set ::_res NONE
+        transfer request -method GET -url http://127.0.0.1:$port/busy -file $out \
+            -command {apply {{tok r} {set ::_res $r}}}
+        set arrived [until {$::_res ne "NONE"} 10000]
+        http_stop $srv
+        file delete $out
+        list $arrived [dict remove $::_res url]
+    } -result {1 {status ok code 503 retry_after 7}}
 
 test transfer-builtin-cancel {cancel ends the request as cancelled} \
     {*}$builtin -body {
