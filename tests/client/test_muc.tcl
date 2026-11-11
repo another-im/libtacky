@@ -7475,3 +7475,23 @@ test muc-abandoned-joins-stay-renamed-is-left-under-its-new-nick \
         c.conn feed [muc_refusal room@muc.example.com ann $id2 conflict]
         list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
     } -result {0 room@muc.example.com/me2}
+
+test muc-join-left-before-any-answer-ends-with-left \
+    {a join left before the room answered anything, ended at its timer, is told as the leave's echo would tell it: <Left> -involuntary 0, and bookmarks' state leaves joining} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_watched room@muc.example.com
+            muc_watch_events {<Joined> <Left>}
+            c muc leave -jid room@muc.example.com
+            set during [c bookmarks RoomState room@muc.example.com]
+            muc_wait 400
+            set left {}
+            foreach e $::evlog { lappend left [lrange $e 0 1] }
+            list $during $left [c bookmarks RoomState room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {joining {{<Left> me}} idle}

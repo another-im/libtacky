@@ -1953,14 +1953,12 @@ snit::type tacky_muc {
         set nick [dict get $Rooms($roomJid) nick]
         # Left before the room answered: a room that never had us does not
         # echo the leave (XEP-0045: it ignores an unavailable from a
-        # non-occupant), so the join's wait is what ends it -- quietly, as
-        # the leave asked, never with the join asked again (since 1.2.10).
+        # non-occupant), so the join's wait is what ends it, as the echo
+        # would have (EndLeftJoin), never with the join asked again (since
+        # 1.2.10).
         if {[dict get $Rooms($roomJid) leaving]} {
             jlog inform "$roomJid: left while joining, and no answer to either; done"
-            $self FailJoin $roomJid "Left the room"
-            $self TellFailedJoin $roomJid
-            $self CleanupRoom $roomJid
-            $self ForgetHidden $roomJid
+            $self EndLeftJoin $roomJid
             return
         }
         # Asked once more before giving up (since 1.2.8): a room may drop a
@@ -5073,6 +5071,14 @@ snit::type tacky_muc {
                 || ![dict get $Rooms($roomJid) told]} return
         $self emit muc <Left> -jid $roomJid -nick [dict get $Rooms($roomJid) nick] \
             -involuntary 1 -codes {} -failed 1
+    }
+
+    # A join we left that the room will not answer (it never had us, or the
+    # presence never went out) ends as the room's echo of the leave would
+    # have ended it: the join answered "Left the room", <Left>
+    # -involuntary 0 (bookmarks' state leaves `joining`; nothing rejoins).
+    method EndLeftJoin {roomJid} {
+        $self SelfLeft $roomJid 0 {}
     }
 
     method SelfLeft {roomJid involuntary codes} {
