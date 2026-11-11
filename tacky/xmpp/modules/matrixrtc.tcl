@@ -2151,7 +2151,12 @@ snit::type tacky_matrixrtc {
                     $self E2ee set_key $jid [$self SelfId $jid] $i $key
                 }
                 send {
-                    $self SendKey $jid [dict get $a to] [dict get $a index]
+                    # TO is a list of members (user|device): every member
+                    # the policy names at once gets the key.
+                    foreach to [dict get $a to] {
+                        if {![dict exists $Sess $jid]} return
+                        $self SendKey $jid $to [dict get $a index]
+                    }
                 }
                 use {
                     dict set Sess $jid key_index [dict get $a index]

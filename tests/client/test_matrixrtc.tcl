@@ -84,6 +84,7 @@ proc ::tacky::matrixrtc::cryptor {sub args} {
 }
 # The key policy, minimal: key 0 at the first membership, sent to every
 # participant not sent it yet, used at once; a participant gone makes key 1.
+# A send names its members as a list, all at once (tacky-matrixrtc's).
 proc ::tacky::matrixrtc::policy {sub args} {
     lappend ::mxr::lk::Log [list policy $sub {*}$args]
     switch -- $sub {
@@ -98,15 +99,15 @@ proc ::tacky::matrixrtc::policy {sub args} {
                 set ::mxr::lk::Started [expr {$idx + 1}]
                 lappend out [dict create type new_key index $idx]
                 set ::mxr::lk::Sent {}
-                foreach p $who { lappend out [dict create type send to $p index $idx]; lappend ::mxr::lk::Sent $p }
+                if {[llength $who]} { lappend out [dict create type send to $who index $idx] }
+                lappend ::mxr::lk::Sent {*}$who
                 lappend out [dict create type use index $idx]
                 return $out
             }
-            foreach p $who {
-                if {$p ni $::mxr::lk::Sent} {
-                    lappend out [dict create type send to $p index $idx]
-                    lappend ::mxr::lk::Sent $p
-                }
+            set new [lmap p $who { if {$p in $::mxr::lk::Sent} continue; set p }]
+            if {[llength $new]} {
+                lappend out [dict create type send to $new index $idx]
+                lappend ::mxr::lk::Sent {*}$new
             }
             return $out
         }
@@ -689,6 +690,22 @@ test matrixrtc-our-key-goes-to-bobs-device-over-olm \
             [expr {[lindex $set 1] eq ""}] [lindex $set 2] \
             [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
     } -result {1 BOBPHONEAA 1 0 32 1 1 1 1 0 0}
+
+test matrixrtc-our-key-goes-to-every-member-the-policy-names-at-once \
+    {a policy send naming several members at once (bob's phone and laptop both in the call when we join) sends our key to each of their devices} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobJoins $::mxg::BOBJID 900 "" oldest_membership BOBLAPTOPB
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" ice_servers {} \
+            participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"] \
+                [dict create sid PA_bob2 identity "$::mxg::BOB:BOBLAPTOPB"]]]
+        ::mxg::pump
+        set got [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; lindex $g 0 }]
+        list [lsort $got] [lmap c [::mxr::lk::calls cryptor set_key] { lindex $c 2 }]
+    } -result {{BOBLAPTOPB BOBPHONEAA} 0}
 
 test matrixrtc-bobs-key-is-taken-only-over-olm-from-his-member-device \
     {bob's key from BOBPHONEAA claiming BOBPHONEAA, in Olm, is set for his identity; one claiming another device, one for a room we are not in a call in, one from a device with no membership, and one sent in the clear are dropped} \
