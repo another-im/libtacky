@@ -1844,6 +1844,13 @@ snit::type tacky_store {
                 # not as corruption.
                 $db eval [::tacky::core::storage::KeyPragma key $options(-rawkey) $options(-passphrase)]
             }
+            # Before anything reads a page (the probe first): a file another
+            # connection holds locked for a moment -- the live account's,
+            # beside an export opening the same file, or a checkpoint -- is
+            # waited for, not failed as "database is locked" (interop #29,
+            # batch 7's `storage export`). It reads no page, so it may
+            # follow the key.
+            $db eval {PRAGMA busy_timeout = 5000}
             ::tacky::core::storage::ProbeKey $db
             # Per-connection state, so set here on every open. FULL: in WAL
             # mode NORMAL does not fsync on commit, and a power cut could lose
@@ -1854,7 +1861,6 @@ snit::type tacky_store {
             # outlive the process: it skips the fsync (the tests' stores, one
             # pair a fixture, and a session with no config dir).
             $db eval [expr {$Temp ne "" ? {PRAGMA synchronous = OFF} : {PRAGMA synchronous = FULL}}]
-            $db eval {PRAGMA busy_timeout = 5000}
             # What is deleted or overwritten is zeroed in place, not left in
             # the file's free space: a removed setting (the app's old PIN
             # hash), a retracted message or a forgotten key cannot be read
