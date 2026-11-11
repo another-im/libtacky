@@ -131,6 +131,20 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The tick: the session's pings and the policy's use-delay.
     variable TICK_MS 1000
     variable PROTOCOL 17
+    # A subscribed track that comes before its participant's
+    # ParticipantUpdate or Matrix membership: held this long, at most
+    # HOLD_MAX of them, and played once both are there (never otherwise).
+    variable HOLD_MS 10000
+    variable HOLD_MAX 32
+    # Our cryptor's view of a participant's frames (transform mode): a
+    # bound track whose participant's key has not come in this long is
+    # missingKey, as a host's cryptor says; and our key is sent again to a
+    # participant whose frames went bad at most once in RESEND_MS.
+    variable KEY_WAIT_MS 10000
+    variable RESEND_MS 10000
+    # The codecs a MatrixRTC call's pcs offer and answer first (design
+    # section 9, risk 4: Element Call's and LiveKit's default is VP8).
+    variable CODECS {video {vp8} audio {opus}}
     variable HttpHandle ""
 }
 
@@ -267,8 +281,27 @@ snit::type tacky_matrixrtc {
     method Lk {args} { ::tacky::matrixrtc {*}$args }
 
     method WsConnect {url cmd ev} {
-        ::tacky::core::net::ws::connect $url \
+        set net [$self Net]
+        set opts {}
+        if {[dict get $net proxy] ne ""} { lappend opts -proxy [dict get $net proxy] }
+        if {[dict get $net cafile] ne ""} { lappend opts -cafile [dict get $net cafile] }
+        if {[llength [dict get $net overrides]]} { lappend opts -overrides [dict get $net overrides] }
+        ::tacky::core::net::ws::connect $url {*}$opts \
             -timeout $::tacky::xmpp::client::matrixrtc::WS_TIMEOUT_MS -command $cmd -event $ev
+    }
+
+    # How the account reaches the SFU and the JWT service, as its XMPP
+    # stream reaches its server: its route (the SOCKS5 proxy its proxy, Tor
+    # or I2P setting makes, account.tcl Route; "" for direct), the PEM
+    # anchors it trusts beside the platform's (-tls-ca, the first) and the
+    # certificates its user accepted (CERTPIN, -tls-overrides). With a route
+    # nothing is dialled around it. {proxy P cafile F overrides L}.
+    method Net {} {
+        set net [dict create proxy "" cafile "" overrides {}]
+        if {![catch {$client cget -proxy} route]} { dict set net proxy $route }
+        if {![catch {$client cget -tls-ca} ca]} { dict set net cafile [lindex $ca 0] }
+        if {![catch {$client cget -tls-overrides} ov]} { dict set net overrides $ov }
+        return $net
     }
 
     method Media {args} { ::tacky::media {*}$args }
@@ -1086,7 +1119,7 @@ snit::type tacky_matrixrtc {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} tracks {} sub_sdp "" tries 0 restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
-            camera $video got_keys {}]
+            camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {}]
         $self Touch $jid
         if {![$self FrameCapable]} {
             # Element encrypts every call's frames; a backend that cannot
@@ -1374,7 +1407,7 @@ snit::type tacky_matrixrtc {
         set body [J jtext [J jobj room [J jstr $lkRoom] openid_token $tok device_id [J jstr $dev]]]
         set url [string trimright [dict get $focus livekit_service_url] /]/sfu/get
         jlog inform "matrixrtc: a token for $jid's call asked of $url"
-        {*}$::tacky::xmpp::client::matrixrtc::HttpPost $url $body [$self PrivateFocus] \
+        {*}$::tacky::xmpp::client::matrixrtc::HttpPost $url $body [$self PrivateFocus] [$self Net] \
             [mymethod OnSfuGet $jid $n]
     }
 
@@ -1500,6 +1533,9 @@ snit::type tacky_matrixrtc {
         if {[dict get $Sess $jid policy] ne ""} {
             $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
         }
+        if {![dict exists $Sess $jid]} return
+        $self CryptorEvents $jid $now
+        $self RetryHeld $jid
         $self Flush $jid
         $self ArmTick $jid
     }
@@ -1573,11 +1609,74 @@ snit::type tacky_matrixrtc {
     }
 
     # tacky::media::e2ee: a participant's frames went bad (decryptionFailed,
-    # missingKey) or came back (ok), on a backend whose cryptor reports.
-    # Their key comes again with the policy's next rotation or their next
-    # send; logged.
+    # missingKey) or came back (ok), as the host's or the page's cryptor
+    # reports them (frameCryptorState) or ours does (CryptorEvents). Gone
+    # bad, our current key goes to that member's device again over Olm, at
+    # most once in RESEND_MS (MatrixRTC has no message asking a member for
+    # its key: theirs comes with their policy's next send or rotation, which
+    # our key reaching them, and the Olm session being made again where it
+    # was lost, brings about).
     method OnFrameState {jid participant state} {
         jlog inform "matrixrtc: $jid: the frames of $participant are $state"
+        if {![dict exists $Sess $jid] || $state eq "ok"} return
+        set index [dict get $Sess $jid key_index]
+        if {$index < 0} return
+        set now [clock milliseconds]
+        if {$now - [dict getdef [dict get $Sess $jid resent] $participant 0] < [V RESEND_MS]} return
+        dict set Sess $jid resent $participant $now
+        lassign [$self Me] me dev
+        foreach {k m} [$self Live $jid] {
+            if {$k eq "$me|$dev" || [IdentityOf $m] ne $participant} continue
+            jlog inform "matrixrtc: $jid: call key $index sent again to $k"
+            $self SendKey $jid $k $index
+        }
+    }
+
+    # Our cryptor's reports (transform mode; a host's or a page's cryptor
+    # reports frameCryptorState itself): an index of a participant's that
+    # failed past the tolerance is decryptionFailed, a bound track whose
+    # participant's key has not come in KEY_WAIT_MS is missingKey, fed to
+    # tacky::media::e2ee as the backend's state would be.
+    method CryptorEvents {jid now} {
+        set s [dict get $Sess $jid]
+        if {[dict get $s e2ee] ne "transform" || [dict get $s cryptor] eq ""} return
+        if {[catch {$self Lk cryptor events [dict get $s cryptor]} events]} { set events {} }
+        foreach e $events {
+            if {[dict getdef $e type ""] ne "undecryptable"} continue
+            set who [dict getdef $e participant ""]
+            if {$who eq ""} continue
+            catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+                track "" participant $who state decryptionFailed]}
+        }
+        if {![dict exists $Sess $jid]} return
+        dict for {who since} [dict get $Sess $jid key_wait] {
+            if {[dict exists [dict get $Sess $jid got_keys] $who]} {
+                dict unset Sess $jid key_wait $who
+            } elseif {$now - $since >= [V KEY_WAIT_MS]} {
+                dict unset Sess $jid key_wait $who
+                catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+                    track "" participant $who state missingKey]}
+            }
+        }
+    }
+
+    # A participant's key came (transform mode): frames that were bad are
+    # taken to be good again, the cryptor saying so anew if they are not.
+    method KeyCame {jid identity} {
+        if {[dict get $Sess $jid e2ee] ne "transform"} return
+        dict unset Sess $jid key_wait $identity
+        if {[catch {::tacky::media::e2ee::status $jid} st]} return
+        if {[dict getdef $st $identity ""] in {decryptionFailed missingKey encryptionFailed internalError}} {
+            catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+                track "" participant $identity state ok]}
+        }
+    }
+
+    # Every call left, REASON on <Left>: what account.tcl asks (through
+    # groupcall LeaveAll) when the account's connections move behind a
+    # proxy, which a call's media could not follow.
+    method LeaveAll {reason} {
+        foreach jid [dict keys $Sess] { catch {$self Leave $jid $reason} }
     }
 
     method MediaCatch {jid args} {
@@ -1640,6 +1739,12 @@ snit::type tacky_matrixrtc {
                 return
             }
             dict set pcs $which $pc
+            # VP8 and Opus first (design section 9, risk 4); a backend
+            # with one codec per kind refuses, the host's and the page's
+            # choose their own.
+            dict for {kind codecs} [V CODECS] {
+                catch {$self Media setCodecPreference $pc -kind $kind -codecs $codecs}
+            }
         }
         dict set Sess $jid pcs $pcs
         set pub [dict get $pcs pub]
@@ -1722,22 +1827,70 @@ snit::type tacky_matrixrtc {
     # channel, and the cryptor told whose frames these are (the offer's
     # msid names LiveKit's participant sid|track sid).
     method OnTrack {jid ev} {
-        set pc [$self Pc $jid sub]
-        set track [dict get $ev track]
-        set mid [dict getdef $ev mid ""]
-        set psid [MsidParticipant [dict get $Sess $jid sub_sdp] $mid]
-        set identity [dict getdef [dict get $Sess $jid identities] $psid ""]
+        set identity [$self TrackIdentity $jid $ev]
         if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
-            # Someone in the SFU's room with no membership in the Matrix
-            # room, or a track nobody's: never played, never keyed (§8).
-            jlog inform "matrixrtc: a track of '$identity', who is not in $jid's call, not played"
+            # Its participant not known yet (the track can come before the
+            # SFU's ParticipantUpdate or the member's Matrix membership):
+            # held, HOLD_MAX at most, until both are there or HOLD_MS ran
+            # out (RetryHeld). Someone with no membership in the Matrix
+            # room, or a track nobody's, is never played, never keyed (§8).
+            if {[llength [dict get $Sess $jid held]] >= [V HOLD_MAX]} {
+                jlog inform "matrixrtc: a track of '$identity' in $jid's call not played: too many held"
+                return
+            }
+            dict set Sess $jid held [linsert [dict get $Sess $jid held] end \
+                [list [expr {[clock milliseconds] + [V HOLD_MS]}] $ev]]
             return
         }
-        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity -mid $mid]} return
+        $self PlayTrack $jid $ev $identity
+    }
+
+    # The participant of a subscribed track: the subscriber offer's msid
+    # names its LiveKit sid, the SFU's ParticipantUpdate its identity; ""
+    # while either is missing.
+    method TrackIdentity {jid ev} {
+        set psid [MsidParticipant [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+        if {$psid eq ""} { return "" }
+        dict getdef [dict get $Sess $jid identities] $psid ""
+    }
+
+    # A track of a live member: the cryptor told whose frames these are,
+    # then the speakers or a video channel.
+    method PlayTrack {jid ev identity} {
+        set pc [$self Pc $jid sub]
+        set track [dict get $ev track]
+        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
+                -mid [dict getdef $ev mid ""]]} return
+        if {[dict get $Sess $jid e2ee] eq "transform" && ![dict exists [dict get $Sess $jid got_keys] $identity]
+                && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
+            dict set Sess $jid key_wait $identity [clock milliseconds]
+        }
         if {[dict get $ev kind] eq "audio"} {
             $self MediaCatch $jid attachAudio $pc $track
         } else {
             $self MediaCatch $jid attachVideoReceiver $pc $track
+        }
+    }
+
+    # The held tracks again: played once their participant is a live
+    # member, dropped when their time ran out.
+    method RetryHeld {jid} {
+        if {![dict exists $Sess $jid]} return
+        set held [dict get $Sess $jid held]
+        if {![llength $held]} return
+        dict set Sess $jid held {}
+        set now [clock milliseconds]
+        foreach h $held {
+            lassign $h deadline ev
+            if {![dict exists $Sess $jid] || [dict get $Sess $jid pcs] eq ""} return
+            set identity [$self TrackIdentity $jid $ev]
+            if {$identity ne "" && [$self IdentityLive $jid $identity]} {
+                $self PlayTrack $jid $ev $identity
+            } elseif {$now >= $deadline} {
+                jlog inform "matrixrtc: a track of '$identity', who is not in $jid's call, not played"
+            } else {
+                dict set Sess $jid held [linsert [dict get $Sess $jid held] end $h]
+            }
         }
     }
 
@@ -1770,11 +1923,29 @@ snit::type tacky_matrixrtc {
             if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 set sids {}
                 foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
-                if {[llength $sids]} { $self Lk session subscribe [dict get $Sess $jid lk] $sids 0 }
+                if {[llength $sids]} {
+                    $self Lk session subscribe [dict get $Sess $jid lk] $sids 0
+                    dict set Sess $jid unsubscribed $identity $sids
+                }
                 jlog inform "matrixrtc: $identity is in $jid's SFU room with no membership; not subscribed"
             }
         }
+        $self RetryHeld $jid
         $self Touch $jid
+    }
+
+    # Members whose membership came after the SFU named them: their tracks
+    # subscribed after all, and any of theirs held played.
+    method Resubscribe {jid} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid lk] eq ""} return
+        dict for {identity sids} [dict get $Sess $jid unsubscribed] {
+            if {![$self IdentityLive $jid $identity]} continue
+            dict unset Sess $jid unsubscribed $identity
+            $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
+            jlog inform "matrixrtc: $identity is a member of $jid's call now; subscribed"
+        }
+        $self RetryHeld $jid
+        $self Flush $jid
     }
 
     method IdentityLive {jid identity} {
@@ -1790,6 +1961,7 @@ snit::type tacky_matrixrtc {
         $client emit groupcall <PeerJoined> -jid $jid -nick [dict get $m user] \
             -peer [MxidJid [dict get $m user] [$self Gateway $jid]] -sid [IdentityOf $m] \
             -video [expr {[dict get $m intent] eq "video"}] -kind matrixrtc
+        $self Resubscribe $jid
     }
 
     method PeerLeft {jid key reason} {
@@ -1802,6 +1974,7 @@ snit::type tacky_matrixrtc {
             catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
         }
         dict unset Sess $jid got_keys $identity
+        foreach k {key_wait resent unsubscribed} { dict unset Sess $jid $k $identity }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
     }
@@ -1925,6 +2098,7 @@ snit::type tacky_matrixrtc {
             dict set Sess $jid pending_keys [list {*}[dict get $Sess $jid pending_keys] $identity $index $key]
         } else {
             $self E2ee set_key $jid $identity $index $key
+            $self KeyCame $jid $identity
         }
         dict set Sess $jid got_keys $identity 1
         jlog inform "matrixrtc: call key $index of $sender $dev taken for $jid"
@@ -2028,6 +2202,7 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid jwt ""
         dict set Sess $jid identities {}
         dict set Sess $jid got_keys {}
+        foreach k {held unsubscribed key_wait resent} { dict set Sess $jid $k {} }
     }
 
     # groupcall decline of a Matrix ring: the row declined (the MSC4310
@@ -2251,9 +2426,13 @@ proc ::tacky::xmpp::client::matrixrtc::Cryptor {c self verb args} {
 }
 
 # The JWT service's POST (tacky::http, its own handle): JSON, a deadline,
-# a size bound, no redirect, and only public addresses unless PRIVATE.
-# CMD hears tacky::http's done dict. A test replaces the variable HttpPost.
-proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private cmd} {
+# a size bound, no redirect, and only public addresses unless PRIVATE. NET
+# is the account's way out (Net): through its proxy when it has one (every
+# dial through it, the host named to it, so the public-only check, which
+# resolves here, is the proxy's to make), with its anchors and accepted
+# certificates. CMD hears tacky::http's done dict. A test replaces the
+# variable HttpPost.
+proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private net cmd} {
     variable HttpHandle
     variable HttpCmds
     package require tacky::http
@@ -2266,7 +2445,14 @@ proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private cmd} {
         timeout_ms $::tacky::xmpp::client::matrixrtc::HTTP_TIMEOUT_MS \
         max_bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX \
         redirect_allowed ::tacky::xmpp::client::matrixrtc::NoRedirect]
-    if {!$private} { dict set spec public 1 }
+    set proxy [dict getdef $net proxy ""]
+    if {$proxy ne ""} {
+        dict set spec proxy $proxy
+    } elseif {!$private} {
+        dict set spec public 1
+    }
+    if {[dict getdef $net cafile ""] ne ""} { dict set spec ca_file [dict get $net cafile] }
+    if {[llength [dict getdef $net overrides {}]]} { dict set spec tls_overrides [dict get $net overrides] }
     if {[catch {::tacky::http::start $HttpHandle $spec} err]} {
         unset HttpCmds($id)
         after idle [list {*}$cmd [dict create status 0 error $err body ""]]

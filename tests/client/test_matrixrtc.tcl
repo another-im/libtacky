@@ -38,6 +38,7 @@ namespace eval ::mxr::lk {
     variable Seq 0
     variable Sent {}
     variable Started 0
+    variable CrEvents {}
 }
 proc ::mxr::lk::reset {} {
     variable Log {}
@@ -45,6 +46,7 @@ proc ::mxr::lk::reset {} {
     variable Out {}
     variable Sent {}
     variable Started 0
+    variable CrEvents {}
 }
 proc ::mxr::lk::calls {kind sub} {
     set out {}
@@ -76,6 +78,7 @@ proc ::tacky::matrixrtc::cryptor {sub args} {
     switch -- $sub {
         new { return cr[incr ::mxr::lk::Seq] }
         transform { return {4096 8192} }
+        events { set e $::mxr::lk::CrEvents; set ::mxr::lk::CrEvents {}; return $e }
         default { return "" }
     }
 }
@@ -174,8 +177,8 @@ namespace eval ::tacky::media { namespace export setFrameTransform }
 
 # The JWT service.
 namespace eval ::mxr::http { variable Asked {}; variable Answer {} }
-proc ::mxr::http::post {url body private cmd} {
-    lappend ::mxr::http::Asked [list $url $body $private]
+proc ::mxr::http::post {url body private net cmd} {
+    lappend ::mxr::http::Asked [list $url $body $private $net]
     set a $::mxr::http::Answer
     if {$a eq ""} {
         set a [dict create status 200 error "" \
@@ -206,6 +209,9 @@ proc ::mxr::reset {} {
     ::mxr::ws::reset
     set ::tacky::xmpp::client::matrixrtc::HttpPost ::mxr::http::post
     set ::tacky::xmpp::client::matrixrtc::RESTART_MS 5000
+    set ::tacky::xmpp::client::matrixrtc::HOLD_MS 10000
+    set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 10000
+    set ::tacky::xmpp::client::matrixrtc::RESEND_MS 10000
 }
 
 # A <state/> message from JID (the chat) to our devices.
@@ -979,8 +985,9 @@ test matrixrtc-the-jwt-request-is-public-json-with-no-redirect \
         proc ::tacky::http::start {h spec} { lappend ::mxr::spec $spec; error stop }
         set ::mxr::spec {}
         set ::mxr::done {}
-        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 0 {lappend ::mxr::done}
-        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 1 {lappend ::mxr::done}
+        set net {proxy "" cafile "" overrides {}}
+        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 0 $net {lappend ::mxr::done}
+        ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 1 $net {lappend ::mxr::done}
         update
         rename ::tacky::http::start {}
         rename ::mxr::httpStartOrig ::tacky::http::start
@@ -989,3 +996,133 @@ test matrixrtc-the-jwt-request-is-public-json-with-no-redirect \
             [{*}[dict get $a redirect_allowed] https://elsewhere] [dict getdef $a public 0] \
             [dict getdef [lindex $::mxr::spec 1] public 0] [lmap d $::mxr::done { dict get $d error }]
     } -result {POST application/json 10000 16384 false 1 0 {stop stop}}
+
+# ---- the integration gaps (lane K) ----------------------------------------------------
+
+# Wait for the call's next tick (TICK_MS) to have run.
+proc ::mxr::tick {} {
+    after [expr {$::tacky::xmpp::client::matrixrtc::TICK_MS + 100}] {set ::mxr::ticked 1}
+    vwait ::mxr::ticked
+    ::mxg::pump
+}
+
+# A subscribed track on the subscriber pc whose offer line MID names
+# participant sid PSID.
+proc ::mxr::subTrack {psid mid kind} {
+    lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+    ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=$kind 9 x 0\r\na=mid:$mid\r\na=msid:$psid|TR_$mid TR_$mid\r\n"]
+    ::tacky::media::emit $sub track track tr$mid kind $kind mid $mid
+    ::mxg::pump
+}
+
+test matrixrtc-a-track-before-its-participant-is-held-then-played \
+    {a subscribed track whose LiveKit participant the SFU has not named yet is held, not dropped, and bound to bob and played once the ParticipantUpdate names bob, a live member} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::subTrack PA_bob2 7 audio
+        set out [list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA"]]]
+        lappend out [lmap c [::mxr::lk::calls cryptor bind_track] { lrange $c 1 end }] [llength [mockmedia::calls AttachAudio]]
+    } -result [list 0 0 [list [list tr7 "$::mxg::BOB:BOBPHONEAA"]] 1]
+
+test matrixrtc-a-held-track-of-nobody-is-dropped-when-its-time-is-up \
+    {a held track whose participant is no live member when HOLD_MS ran out is dropped, and is not played when the SFU names its participant later} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set ::tacky::xmpp::client::matrixrtc::HOLD_MS 0
+        ::mxr::subTrack PA_x 8 audio
+        ::mxr::tick
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_x identity "$::mxg::BOB:BOBPHONEAA"]]]
+        list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]
+    } -result {0 0}
+
+test matrixrtc-a-member-the-sfu-named-first-is-subscribed-once-their-membership-comes \
+    {a LiveKit participant unsubscribed for having no membership is subscribed again when its Matrix membership arrives} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_l identity "$::mxg::BOB:BOBLAPTOPB" tracks [list [dict create sid TR_l1]]]]]
+        ::mxr::bobJoins $::mxg::BOBJID 500 "" oldest_membership BOBLAPTOPB
+        ::mxg::pump
+        lmap c [::mxr::lk::calls session subscribe] { lrange $c 1 end }
+    } -result {{TR_l1 0} {TR_l1 1}}
+
+test matrixrtc-our-cryptors-undecryptable-report-sends-our-key-again \
+    {in transform mode the cryptor's undecryptable event for bob is his frames gone bad (decryptionFailed): our current key goes to his device over Olm again, once in RESEND_MS; his next key makes them ok} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        proc keys {} {
+            llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }]
+        }
+        set out [keys]
+        set ::mxr::lk::CrEvents [list [dict create type undecryptable participant "$::mxg::BOB:BOBPHONEAA" index 0]]
+        ::mxr::tick
+        lappend out [keys] [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"]
+        set ::mxr::lk::CrEvents [list [dict create type undecryptable participant "$::mxg::BOB:BOBPHONEAA" index 1]]
+        ::mxr::tick
+        lappend out [keys]
+        set k [::mxg::M jobj index [::mxg::M jint 1] key [::mxg::M jstr [::mxg::M b64 [string repeat B 32]]]]
+        ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] io.element.call.encryption_keys \
+            [::mxg::M jobj room_id [::mxg::M jstr [::mxg::roomOfJid $::mxg::BOBJID]] media_key $k \
+                member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+        ::mxg::pump
+        lappend out [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"]
+    } -result {1 2 decryptionFailed 2 ok}
+
+test matrixrtc-a-bound-track-without-its-key-is-missing-key \
+    {in transform mode a track of bob's bound while no key of his has come is missingKey once KEY_WAIT_MS ran out, and our key goes to him again} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 0
+        ::mxr::subTrack PA_bob 9 video
+        ::mxr::tick
+        list [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"] \
+            [llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }]]
+    } -result {missingKey 2}
+
+test matrixrtc-the-pcs-prefer-vp8-and-opus \
+    {both pcs of a MatrixRTC call are given VP8 first for video and Opus first for audio (design section 9, risk 4)} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        string map [list $sub SUB $pub PUB] [mockmedia::calls SetCodecPreference]
+    } -result {{SUB -kind video -codecs vp8} {SUB -kind audio -codecs opus} {PUB -kind video -codecs vp8} {PUB -kind audio -codecs opus}}
+
+test matrixrtc-the-sfu-and-the-jwt-service-take-the-accounts-trust \
+    {the SFU's WebSocket and the JWT POST carry the account's PEM anchors (-tls-ca) and its accepted certificates (-tls-overrides), and no proxy when it has none} \
+    {*}$::mxr::env -body {
+        c configure -tls-ca {/tmp/anchor.pem /tmp/other.pem} -tls-overrides {{host sfu.example.org sha256 AB}}
+        ::mxr::joined
+        set opts [dict get [lindex $::mxr::ws::Conns 0] opts]
+        list [dict getdef $opts -cafile ""] [dict getdef $opts -overrides ""] [dict exists $opts -proxy] \
+            [lindex $::mxr::http::Asked 0 3]
+    } -result {/tmp/anchor.pem {{host sfu.example.org sha256 AB}} 0 {proxy {} cafile /tmp/anchor.pem overrides {{host sfu.example.org sha256 AB}}}}
+
+test matrixrtc-with-a-proxy-nothing-goes-around-it \
+    {an account behind a proxy (Tor, I2P or SOCKS5) refuses the call before any dial (calls cannot follow a proxy); its route reaches the WebSocket and the JWT POST (proxy, never public-only, which would dial around it); a route arriving during a call leaves it} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set route {host 127.0.0.1 port 9050 username a password b}
+        c configure -proxy $route
+        set out [list [expr {[dict get [c matrixrtc Net] proxy] eq $route}]]
+        c groupcall LeaveAll "the account's connections now go through a proxy"
+        ::mxg::pump
+        lappend out [c groupcall in_call -jid $::mxg::BOBJID]
+        set n [llength $::mxr::ws::Conns]
+        lappend out [catch {c groupcall join -jid $::mxg::BOBJID} msg] [string match *proxy* $msg] \
+            [expr {[llength $::mxr::ws::Conns] == $n}]
+        rename ::tacky::http::start ::mxr::httpStartOrig
+        proc ::tacky::http::start {h spec} { lappend ::mxr::spec $spec; error stop }
+        set ::mxr::spec {}
+        try {
+            ::tacky::xmpp::client::matrixrtc::HttpPostReal https://rtc.example.org/sfu/get {{}} 0 \
+                [c matrixrtc Net] {lappend ::mxr::done}
+        } finally {
+            rename ::tacky::http::start {}
+            rename ::mxr::httpStartOrig ::tacky::http::start
+        }
+        set a [lindex $::mxr::spec 0]
+        c matrixrtc WsConnect wss://sfu.example.org/rtc list list
+        lappend out [expr {[dict getdef $a proxy ""] eq $route}] [dict getdef $a public 0] \
+            [expr {[dict getdef [dict get [lindex $::mxr::ws::Conns end] opts] -proxy ""] eq $route}]
+    } -result {1 0 1 1 1 1 0 1}
+

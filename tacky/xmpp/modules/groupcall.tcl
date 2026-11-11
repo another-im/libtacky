@@ -1198,6 +1198,9 @@ snit::type tacky_groupcall {
             unset Calls($room)
             if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
         }
+        # And the MatrixRTC calls (matrixrtc.tcl), whose media could not
+        # follow a proxy either.
+        if {[$client has matrixrtc]} { $client matrixrtc LeaveAll $reason }
     }
 
     # =========================================================================

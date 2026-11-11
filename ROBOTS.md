@@ -1247,7 +1247,25 @@ page), `bind` of our tracks (send) and of each subscribed track whose
 participant has a live membership (recv; any other track is not played),
 `set_key`/`use_key` from the policy and OnKey (keys before the
 JoinResponse wait in `pending_keys`), `close` in Teardown before the pcs
-close. `open` answering "" is the `no-e2ee` Warning. The adapter maps our
+close. A subscribed track whose participant is not known yet (before the
+SFU's ParticipantUpdate or the member's Matrix membership) is held,
+`HOLD_MAX` 32 for `HOLD_MS` 10 s, and played once both are there
+(`RetryHeld` on each update, membership and tick); a LiveKit participant
+unsubscribed for having no membership is subscribed again when its
+membership comes (`Resubscribe`). Frame health: the host's and the page's
+cryptors report `frameCryptorState`; in transform mode the tick polls our
+cryptor's `events` (undecryptable -> decryptionFailed) and a bound track
+whose participant's key has not come in `KEY_WAIT_MS` is missingKey, a key
+coming back makes it ok; on a participant gone bad (`OnFrameState`) our
+current key is sent to that member's device again, once in `RESEND_MS`
+(MatrixRTC has no key request message). Both pcs prefer VP8 and Opus
+(`CODECS`, setCodecPreference; the datachannel backend refuses, the host
+and the page choose their own). The SFU's socket and the JWT POST take the
+account's way out (`Net`: the client's `-proxy` route, the first `-tls-ca`
+anchor file, `-tls-overrides`); with a route the POST goes through it and
+is not public-only (that check would dial around it), and calls are
+refused under a route anyway (calls Blocked), a route arriving during a
+call leaving it (groupcall `LeaveAll` -> `matrixrtc LeaveAll`). `open` answering "" is the `no-e2ee` Warning. The adapter maps our
 identity to the crate's own ring (participant ""), ignores `-sid` on
 `connect_url` (the session resumes with its own), and releases every
 `transform` context at `close`, after the driver cleared the hooks. The
