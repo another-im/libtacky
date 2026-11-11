@@ -7374,3 +7374,21 @@ test muc-fresh-stream-drops-what-a-pending-join-heard \
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         list $::evlog [lsort [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o nick }]]
     } -result {{{<Left> me 1} {<Joined> me 0}} {ben me}}
+
+test muc-join-left-before-any-answer-is-not-asked-again \
+    {joined and left before the room said anything (a room that never had us does not echo the leave): the join's wait ends it quietly, with no join asked again} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_watched room@muc.example.com
+            c muc leave -jid room@muc.example.com
+            c.conn clear
+            muc_wait 400
+            list $::got $::errev [c muc IsKnown room@muc.example.com] \
+                [llength [muc_join_presence_to room@muc.example.com/me]]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{error {Left the room}}} {} 0 0}

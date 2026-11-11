@@ -1951,6 +1951,18 @@ snit::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) joined]} return
         set nick [dict get $Rooms($roomJid) nick]
+        # Left before the room answered: a room that never had us does not
+        # echo the leave (XEP-0045: it ignores an unavailable from a
+        # non-occupant), so the join's wait is what ends it -- quietly, as
+        # the leave asked, never with the join asked again (since 1.2.10).
+        if {[dict get $Rooms($roomJid) leaving]} {
+            jlog inform "$roomJid: left while joining, and no answer to either; done"
+            $self FailJoin $roomJid "Left the room"
+            $self TellFailedJoin $roomJid
+            $self CleanupRoom $roomJid
+            $self ForgetHidden $roomJid
+            return
+        }
         # Asked once more before giving up (since 1.2.8): a room may drop a
         # join outright -- ejabberd's temporary room, its last occupant just
         # gone, loses one queued for it (the rigs, test_muc_server_joins) --
