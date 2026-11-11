@@ -2434,14 +2434,25 @@ snit::type tacky_file {
             $self SlotFailed $ecb "keep answered without a url"
             return
         }
+        # The kept copy is the storage service's (docs/protocol/storage-0.md
+        # §6): https only, on a host of the storage service's domain, the
+        # upload service's or the account's own, since 1.2.10. Before, an
+        # answer naming any other host was taken, and an aesgcm:// file's
+        # key put on it (interop #29 wave 3, storage-2), and a plain
+        # http:// answer for a plain file too.
+        if {![string match -nocase https://* $newUrl]} {
+            $self SlotFailed $ecb "keep answered with a url that is not https"
+            return
+        }
+        if {![$self KeepHostOk [attachment_url_host $newUrl]]} {
+            jlog warn "keep: the storage service answered a url on another host: $newUrl"
+            $self SlotFailed $ecb "keep answered with a url on another host"
+            return
+        }
         if {[is_media_key_url $url]} {
             # XEP-0454: no url but an https one becomes aesgcm:// (it is
             # fetched as https://), as for an upload slot's (RequestSlot);
             # an aescbc:// one stays aescbc://.
-            if {![string match -nocase https://* $newUrl]} {
-                $self SlotFailed $ecb "keep answered with a url that is not https"
-                return
-            }
             if {[is_aesgcm_url $url]} {
                 lassign [aesgcm_parse $url] _ iv key
                 set newUrl [aesgcm_url $newUrl $iv $key]
@@ -2451,6 +2462,16 @@ snit::type tacky_file {
             }
         }
         if {$cmd ne ""} { {*}$cmd $newUrl }
+    }
+
+    # Whether a kept copy's host is ours to believe: within the storage
+    # service's domain, the upload service's, or the account's.
+    method KeepHostOk {host} {
+        if {$host eq ""} { return 0 }
+        foreach owner [list $StorageJid $ServiceJid [$client cget -jid]] {
+            if {$owner ne "" && [host_within $host [jid domain $owner]]} { return 1 }
+        }
+        return 0
     }
 
     # A slot request has no transfer behind it, so there is no `file <Update>`

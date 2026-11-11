@@ -5039,7 +5039,7 @@
         },
         "keep": {
           "kind": "request",
-          "doc": "Copy one of our transient URLs into the personal storage and answer the new URL.",
+          "doc": "Copy one of our transient URLs into the personal storage and answer the new URL. The storage service's answer is taken only as an https URL on a host within its domain, the upload service's or the account's, else the call fails (since 1.2.10; docs/protocol/storage-0.md).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
