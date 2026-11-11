@@ -120,7 +120,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] \
+#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -142,6 +142,20 @@ catch {package require tacky::crypto}
 # is the storage service's XEP-0050 `keep` command: one of our transient URLs
 # copied into the personal storage, the new URL handed back -- with the
 # aesgcm fragment of the original carried over, since the bytes are the same.
+#
+# A gateway's own upload service (since 1.2.11). `upload -peer CHAT` names
+# the chat the file is for; when CHAT is a user or a room behind a gateway
+# the account is registered with (AtGateway: its domain a roster item
+# subscribed to) and that gateway says it is one and serves XEP-0363 itself
+# (GatewayService: disco#info identity category gateway, feature
+# urn:xmpp:http:upload:0, its max-file-size the limit), the slot is the
+# gateway's and the file goes up in the clear, -encrypt notwithstanding:
+# the gateway is the recipient's side (tackygram hands the bytes straight
+# to Telegram) and nothing of the file is stored on our server. A gateway
+# that gives no slot sends the file to the account's own service, as
+# -encrypt says. `message` passes -peer only for a chat with no encryption
+# of its own (message UploadPeer), and never for a scheduled file, which
+# the gateway would have to keep until it goes.
 
 snit::type tacky_file {
     option -client -readonly yes
@@ -2111,7 +2125,7 @@ snit::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0}
+        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
@@ -2145,9 +2159,33 @@ snit::type tacky_file {
         # was offered as a download and never drawn; Gajim and Conversations
         # upload their own encrypted files with the file's type.
         set name [file tail $path]
-        set putPath $path
         set mime [attachment_mime $name]
-        if {$opts(-encrypt)} {
+        # A file for a user or a room behind a gateway the account is
+        # registered with goes to that gateway's own upload service when
+        # it has one (GatewayService), in the clear: it is the recipient's
+        # side already, and nothing of it is stored on our server. The
+        # account's own service otherwise, and when the gateway gives no
+        # slot. Asked first, the file encrypted only once the answer is
+        # known.
+        if {[$self AtGateway $opts(-peer)]} {
+            dict set Transfers($id) total [file size $path]
+            dict set Transfers($id) encrypt 0
+            dict set Transfers($id) phase xmpp
+            $self Watch $id
+            $self EmitUpdate $id
+            set serial [dict get $Transfers($id) serial]
+            $self GatewayService $opts(-peer) [mymethod OnGatewayForUpload $id $serial \
+                $path $name $mime $opts(-encrypt) $opts(-personal)]
+            return
+        }
+        $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
+    }
+
+    # Upload $id to the account's own service: encrypted first when
+    # $encrypt says, then discovery, the slot and the PUT.
+    method UploadOwn {id path name mime encrypt personal} {
+        set putPath $path
+        if {$encrypt} {
             if {[catch {$self EncryptToTemp $path} enc]} {
                 $self Terminal $id failed "encrypt: $enc"
                 return
@@ -2159,14 +2197,98 @@ snit::type tacky_file {
         }
         set size [file size $putPath]
         dict set Transfers($id) total $size
-        dict set Transfers($id) encrypt $opts(-encrypt)
+        dict set Transfers($id) encrypt $encrypt
         # Discovery and the slot IQ under the same watch (paused while the
         # stream is down: OnInterrupted); the PUT re-arms it.
         dict set Transfers($id) phase xmpp
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $putPath $size $name $mime $opts(-personal)]
+            [dict get $Transfers($id) serial] $putPath $size $name $mime $personal]
+    }
+
+    # The gateway's answer for upload $id: its service and limit, or ""
+    # for none, then the account's own service.
+    method OnGatewayForUpload {id serial path name mime encrypt personal service max} {
+        if {![$self Current $id $serial]} return
+        if {$service eq ""} {
+            $self UploadOwn $id $path $name $mime $encrypt $personal
+            return
+        }
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
+        }
+        set size [file size $path]
+        if {$max > 0 && $size > $max} {
+            $self Terminal $id failed "file exceeds gateway limit ($size > $max)"
+            return
+        }
+        dict set Transfers($id) gateway $service
+        $self RequestSlot $service $name $size $mime \
+            [mymethod OnGatewaySlot $id $serial $path $name $mime $encrypt $personal $service]
+    }
+
+    # A gateway that gives no slot (it refused, or its answer was no
+    # https slot) sends the file to the account's own service instead, as
+    # if the gateway had none.
+    method OnGatewaySlot {id serial path name mime encrypt personal service slot} {
+        if {![$self Current $id $serial]} return
+        lassign $slot putUrl getUrl headers why
+        if {$putUrl eq "" || $getUrl eq ""} {
+            jlog inform "upload $id: the gateway $service gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
+            dict unset Transfers($id) gateway
+            $self UploadOwn $id $path $name $mime $encrypt $personal
+            return
+        }
+        $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # Whether $peer, a chat's JID, is a user or a room behind a gateway
+    # the account is registered with: a localpart at a domain not the
+    # account's own, that domain a roster item subscribed to (to or both),
+    # as XEP-0100 registration leaves it. The roster alone, no network:
+    # GatewayService asks the gateway what it serves.
+    method AtGateway {peer} {
+        if {$peer eq "" || [$client kind] ne "client"} { return 0 }
+        if {[catch {list [jid username $peer] [jid domain $peer]} parts]} { return 0 }
+        lassign $parts user dom
+        if {$user eq "" || $dom eq ""} { return 0 }
+        if {[string equal -nocase $dom [jid domain [$client cget -jid]]]} { return 0 }
+        if {[catch {$client roster subscription -jid $dom} sub]} { return 0 }
+        expr {$sub in {to both}}
+    }
+
+    # The upload service of $peer's gateway, as {*}$cmd JID MAX: the
+    # gateway's domain when it says it is a gateway (an identity of
+    # category gateway) and serves XEP-0363 itself, and its
+    # max-file-size (0 for none said); "" 0 when not, or $peer is at no
+    # gateway we are registered with (AtGateway). Its disco#info is the
+    # session's shared answer (disco ask), asked once.
+    method GatewayService {peer cmd} {
+        if {![$self AtGateway $peer]} {
+            {*}$cmd "" 0
+            return
+        }
+        set dom [jid domain $peer]
+        if {[catch {::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom $cmd]} err]} {
+            jlog debug "upload: the gateway $dom not asked: $err"
+            {*}$cmd "" 0
+        }
+    }
+
+    method OnGatewayInfo {dom cmd stanza} {
+        set ok 0
+        if {[xsearch $stanza -get @type] eq "result"
+                && "gateway" in [xsearch $stanza query identity -gather @category]
+                && [llength [xsearch $stanza query feature @var $NS]] > 0} {
+            set ok 1
+        }
+        if {!$ok} {
+            {*}$cmd "" 0
+            return
+        }
+        {*}$cmd $dom [$self ReadMaxFileSize $stanza]
     }
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
@@ -2358,12 +2480,24 @@ snit::type tacky_file {
             $self SlotFailed $ecb "no upload service advertised by server"
             return
         }
+        $self SlotAt $serviceJid $max $name $size $mime $cmd $ecb
+    }
+
+    # A slot of $serviceJid (limit $max, 0 for none) for a caller that
+    # PUTs itself: `slot`'s, and `message upload_slot`'s at a chat's
+    # gateway (GatewayService), whose words say "gateway limit".
+    method SlotAt {serviceJid max name size mime cmd ecb {what server}} {
+        if {$size == 0} {
+            $self SlotFailed $ecb "file is empty"
+            return
+        }
         # Refused here rather than on the PUT: the server would reject it, but
         # only after the caller had sent every byte.
         if {$max > 0 && $size > $max} {
-            $self SlotFailed $ecb "file exceeds server limit ($size > $max)"
+            $self SlotFailed $ecb "file exceeds $what limit ($size > $max)"
             return
         }
+        if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
             [mymethod OnSlotForCaller $cmd $ecb $max]
     }

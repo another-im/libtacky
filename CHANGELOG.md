@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- A file sent to a user or a room behind a gateway the account is
+  registered with goes to the gateway's own XEP-0363 service when the
+  gateway advertises one (tackygram from 0.5), in the clear over TLS
+  whatever `file_never_plain` says: the gateway is the recipient's
+  side, and nothing of the file is stored on the account's server.
+  `message send_file`, a forward's re-upload and `message upload_slot`
+  (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
+  scheduled file keep to the account's own service. A gateway that
+  gives no slot leaves the file to the account's own service as
+  before. `file upload` takes `peer` (the chat) for it. No setting.
+
 ## 1.2.10 — 2026-11-11
 
 Built on 1.2.9 (862ed8ad). A patch of the 1.2 line: the interop VM

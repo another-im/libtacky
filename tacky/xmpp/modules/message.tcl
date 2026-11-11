@@ -5246,6 +5246,17 @@ snit::type tacky_message {
         expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
     }
 
+    # The chat `file upload -peer` is told, for a file that goes to the
+    # chat's gateway's own upload service when it has one (since 1.2.11):
+    # a chat with no encryption of its own. That upload is in the clear
+    # whatever file_never_plain says -- the gateway is the recipient's
+    # side, and nothing of the file lands on our server; an OMEMO chat's
+    # file goes encrypted to our own service as ever, since the gateway
+    # could not read the message that carries its key.
+    method UploadPeer {chatJid encMode} {
+        expr {$encMode eq "" ? $chatJid : ""}
+    }
+
     method LegacySimsNode {share} {
         set share [dict merge {url "" name "" mime "" size "" duration 0 kind ""} $share]
         set name [dict get $share name]
@@ -6055,7 +6066,10 @@ snit::type tacky_message {
         # A file the server is known to take no upload of (no service, or
         # over its limit) is not tried (since 1.2.9): its end is the failed
         # upload's at once, direct or the host's choice (OnUploadDone).
-        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+        # Not for a chat at a gateway, whose own service may take it
+        # (file AtGateway, since 1.2.11): the file module finds out.
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]
+                && !($encMode eq "" && [$client file AtGateway $chatJid])} {
             set wire [expr {[file size $opts(-path)]
                 + ([$self UploadEncrypt $encMode] ? 16 : 0)}]
             if {[$self UploadImpossible $wire]} {
@@ -7161,19 +7175,55 @@ snit::type tacky_message {
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         lassign [$self DeriveAddressing $chatJid] msgType
-        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
-        # chat: the host encrypts into the slot (XEP-0454).
-        set encrypt [$self UploadEncrypt [$self OutgoingEncMode $chatJid $msgType]]
-        set name $opts(-name)
-        set size $opts(-size)
+        set encMode [$self OutgoingEncMode $chatJid $msgType]
         # Refused here, before the tag below makes an empty file 16 bytes
         # that `file slot` would ask a slot for.
-        if {$size == 0} {
+        if {$opts(-size) == 0} {
             $client file SlotFailed $opts(-onerror) "file is empty"
             return
         }
         set mime $opts(-mime)
-        if {$mime eq ""} { set mime [attachment_mime $name] }
+        if {$mime eq ""} { set mime [attachment_mime $opts(-name)] }
+        # A chat at a gateway that serves uploads itself: its slot, the
+        # file in the clear (UploadPeer, since 1.2.11); the account's own
+        # service when the gateway has none or gives none.
+        set peer [$self UploadPeer $chatJid $encMode]
+        if {[$client file AtGateway $peer]} {
+            $client file GatewayService $peer [mymethod OnGatewayForSlot \
+                $chatJid $encMode $opts(-name) $opts(-size) $mime $opts(-command) $opts(-onerror)]
+            return
+        }
+        $self OwnUploadSlot $chatJid $encMode $opts(-name) $opts(-size) $mime \
+            $opts(-command) $opts(-onerror)
+    }
+
+    method OnGatewayForSlot {chatJid encMode name size mime cmd ecb service max} {
+        if {$service eq ""} {
+            $self OwnUploadSlot $chatJid $encMode $name $size $mime $cmd $ecb
+            return
+        }
+        $client file SlotAt $service $max $name $size $mime \
+            [mymethod OnUploadSlot 0 $cmd] \
+            [mymethod OnGatewaySlotRefused $service $chatJid $encMode $name $size $mime $cmd $ecb] \
+            gateway
+    }
+
+    # The gateway gave no slot: the account's own service, as if it had
+    # none. Over its limit is the file's own fault and is said as it is.
+    method OnGatewaySlotRefused {service chatJid encMode name size mime cmd ecb why} {
+        if {[string match "file exceeds gateway limit*" $why]} {
+            {*}$ecb $why
+            return
+        }
+        jlog inform "upload slot: the gateway $service gave none ($why); the account's own service instead"
+        $self OwnUploadSlot $chatJid $encMode $name $size $mime $cmd $ecb
+    }
+
+    # A slot of the account's own service for upload_slot.
+    method OwnUploadSlot {chatJid encMode name size mime cmd ecb} {
+        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
+        # chat: the host encrypts into the slot (XEP-0454).
+        set encrypt [$self UploadEncrypt $encMode]
         # The file's type, encrypted or not, as `file upload` asks for it:
         # the name keeps its extension, so the type tells the server nothing
         # the url does not, and a server serves the type it was told -- the
@@ -7181,8 +7231,8 @@ snit::type tacky_message {
         if {$encrypt} { incr size 16 }
         $client file slot -name $name -size $size -mime $mime \
             -personal [$self IsSelfChat $chatJid] \
-            -onerror $opts(-onerror) \
-            -command [mymethod OnUploadSlot $encrypt $opts(-command)]
+            -onerror $ecb \
+            -command [mymethod OnUploadSlot $encrypt $cmd]
     }
 
     method OnUploadSlot {encrypt cmd slot} {
@@ -7199,6 +7249,7 @@ snit::type tacky_message {
         $client file upload -id $ts -path $path \
             -encrypt [$self UploadEncrypt $encMode] \
             -personal [$self IsSelfChat $chatJid] \
+            -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
             -onerror [mymethod OnUploadError $chatJid $oid $ts $path $att $encMode $direct]
     }
@@ -9074,7 +9125,7 @@ snit::type tacky_message {
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -encrypt [$self NeverPlainFiles] \
-                    -personal [$self IsSelfChat $target] -command $done \
+                    -personal [$self IsSelfChat $target] -peer $target -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
             }
@@ -9167,7 +9218,7 @@ snit::type tacky_message {
             return
         }
         $client file upload -id $ts -path $copy -encrypt [$self NeverPlainFiles] \
-            -personal [$self IsSelfChat $target] \
+            -personal [$self IsSelfChat $target] -peer $target \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
     }

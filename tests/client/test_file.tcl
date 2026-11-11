@@ -2719,6 +2719,106 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
     set out
 } -result {{file is empty} 0 {file is empty} 0}
 
+# A chat at a gateway the account is registered with whose own service
+# takes uploads (since 1.2.11): the gateway's slot, of the file's own size,
+# and no encryption, whatever file_never_plain says; an OMEMO chat there
+# keeps to the account's own service, encrypted.
+proc slot_gw_answer_info {} {
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category gateway -type telegram -name Telegram
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    return [xsearch $iq -get @to]
+}
+
+test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
+    {a plaintext chat at a registered gateway that serves uploads asks the gateway for a slot of the file's size and says encrypt 0} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set asked [slot_gw_answer_info]
+    set req [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from tg.example.org {
+        j slot -ns urn:xmpp:http:upload:0 {
+            j put -url "https://up.example/tg/u/pic.png"
+            j get -url "https://dl.example/GET/pic.png"
+        }
+    }]
+    list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
+        [dict get $::_got encrypt] [dict get $::_got get_url]
+} -result {tg.example.org tg.example.org 2048 0 https://dl.example/GET/pic.png}
+
+test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
+    {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 1
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
+test message-uploadslot-gateway-without-uploads-is-ours \
+    {a gateway that serves no uploads leaves the slot to the account's own service, encrypted under file_never_plain} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category gateway -type telegram -name Telegram
+        }
+    }]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [xsearch $req -get @to] [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {upload.test.example.com 2064 1}
+
+test message-uploadslot-gateway-refusing-is-ours \
+    {a gateway that refuses the slot leaves it to the account's own service; over the gateway's limit is said as it is} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_got $d}}]
+    slot_gw_answer_info
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from tg.example.org {
+        j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    set first [list [xsearch $req -get @to] [dict get $::_got encrypt]]
+    # The gateway's answer is the session's: asked once.
+    $::_client conn clear
+    set ::_why NONE
+    $::_client file SlotAt tg.example.org 100 big.png 4096 "" \
+        [list apply {{d} {set ::_why WRONG}}] [list apply {{w} {set ::_why $w}}] gateway
+    list $first $::_why [llength [$::_client conn get_written]]
+} -result {{upload.test.example.com 1} {file exceeds gateway limit (4096 > 100)} 0}
+
 # --- send_file with the bytes already up ------------------------------------
 
 test message-sendfile-url-sends-the-share {a finished upload becomes the same OOB share} \

@@ -1112,7 +1112,7 @@ namespace eval ::tacky::core::wire {
         file/set_thumbnail {acc jid}
         file/slot {acc jid}
         file/uncache {acc jid}
-        file/upload {acc jid}
+        file/upload {acc jid peer jid}
         gateway/prompt {acc jid jid jid}
         gateway/register {acc jid jid jid}
         gateway/registration {acc jid jid jid}
