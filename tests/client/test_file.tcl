@@ -2771,7 +2771,7 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
-    {*}$file_env -body {
+    -constraints omemoBuilt {*}$file_env -body {
     slot_resolve_service
     $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
     $::_client omemo set_enabled -jid 42@tg.example.org -value 1
