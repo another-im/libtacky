@@ -538,6 +538,32 @@ test s5b-direct-end-to-end {a file crosses a direct SOCKS5 stream: both sides re
         [llength $::s5t::readies] [::s5t::delivered $path] [::s5t::ends]
 } -match glob -result {candidate-used/* candidate-used/* * 1 {} 2 1 {socks5/done socks5/done}}
 
+test s5b-writes-at-most-4-kib-and-ends-the-stream {the sender's channel hands the socket at most 4096 bytes a write, and once the last byte is on the wire its write side is shut, the receiver done before its word comes back (Prosody's mod_proxy65 kept a relayed stream's last bytes until a side closed: interop #29 wave 3, 0065-1)} \
+    {*}$::s5t::common -body {
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    set path [::s5t::write_file pic.png 100000]
+    set ::s5t::sizes {}
+    set ::s5t::shut {}
+    set pump {apply {{cmd op} {
+        lappend ::s5t::sizes [fconfigure [lindex $cmd 6] -buffersize]
+    }}}
+    set half {apply {{cmd op} {
+        lappend ::s5t::shut [lindex $cmd 5]
+    }}}
+    trace add execution ::tacky_jinglefile::Snit_methodS5bPump enter $pump
+    trace add execution ::tacky_jinglefile::Snit_methodS5bHalfClose enter $half
+    try {
+        c message send_file -chat $::s5t::RBARE -path $path
+        ::s5t::until {[::s5t::both_idle]} 20000
+    } finally {
+        trace remove execution ::tacky_jinglefile::Snit_methodS5bPump enter $pump
+        trace remove execution ::tacky_jinglefile::Snit_methodS5bHalfClose enter $half
+    }
+    list [lsort -unique $::s5t::sizes] [expr {[llength $::s5t::shut] >= 1}] \
+        [::s5t::delivered $path] [::s5t::ends]
+} -result {4096 1 1 {socks5/done socks5/done}}
+
 test s5b-both-report-the-others-candidate {each side reports the candidate the other offered} \
     {*}$::s5t::common -body {
     ::s5t::contacts
