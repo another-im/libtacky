@@ -2975,6 +2975,20 @@ snit::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # A Matrix placeholder (unreadable `matrix_key`) whose key came and
+    # that is no message of its own -- an edit or a reaction its patch path
+    # applied, a call's or a verification's event (matrix.tcl Handled): no
+    # placeholder any more, and folded under a stamp no row has (attached_ts
+    # -1), which hides it from every page, count and the chat list
+    # (MoveCaptions); never deleted. Answers its timestamp, "" for none.
+    method matrixHandled {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unreadable='', attached_ts=-1
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='matrix_key'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # A Matrix placeholder's text: why it stays unread (a withheld key).
     method matrixPlaceholderText {chatJid ts text} {
         set ts [Int $ts]

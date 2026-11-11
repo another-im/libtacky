@@ -659,6 +659,48 @@ test matrix-an-encrypted-event-marks-its-room-encrypted \
             [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] encryption]
     } -result {1 1 m.room.encrypted matrix}
 
+test matrix-a-joined-room-is-asked-its-room-info \
+    {a Matrix room joined that the device has not heard of is asked its <room-info/> at once, so the first message into an encrypted one is Megolm; an unencrypted one stays plain} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !enc%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set pjid !plain%matrix.org@mx.example
+        ::mxg::newRoom $pjid 0 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        set out [list [c matrix Routes $rjid]]
+        c emit muc <Joined> -jid $rjid -nick juliet
+        c emit muc <Joined> -jid $pjid -nick juliet
+        ::mxg::pump
+        lappend out [c matrix Routes $rjid] [dict get [c matrix state -jid $rjid] room_id] \
+            [c matrix Routes $pjid] [dict get [c matrix state -jid $pjid] encrypted]
+        string map [list $room ROOM] $out
+    } -result {0 1 ROOM 0 0}
+
+test matrix-a-synced-verification-verifies-the-users-devices \
+    {the verified users list from another of our devices (urn:tacky:matrix-verified:0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it; a device not cross-signed and a blocked one stay as they are} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        set m MASTERKEYOFBOBxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        c matrix Put user/$::mxg::BOB [dict merge [c matrix Get user/$::mxg::BOB] [dict create master $m verified 0]]
+        set devs [lmap x [c matrix devices -mxid $::mxg::BOB] { dict get $x device_id }]
+        lassign $devs d1 d2
+        set r1 [c matrix Get device/$::mxg::BOB/$d1]
+        dict set r1 signed_by_ssk 1
+        c matrix Put device/$::mxg::BOB/$d1 $r1
+        set ts [clock microseconds]
+        set xml [::tacky::core::xml::write [j verified -ns urn:tacky:matrix-verified:0 {
+            j user -id $::mxg::BOB -master $m -ts $ts -body ""
+        }]]
+        c matrix ApplyVerified $ts $xml juliet@capulet.lit/tomb
+        set out [list [dict get [c matrix Get user/$::mxg::BOB] verified]]
+        foreach x [c matrix devices -mxid $::mxg::BOB] {
+            lappend out [dict get $x device_id] [dict get $x trust]
+        }
+        string map [list $d1 SIGNED $d2 UNSIGNED] $out
+    } -result {1 SIGNED verified UNSIGNED unverified}
+
 test matrix-a-device-list-change-reaches-the-new-device \
     {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
     {*}$::mxg::common -body {
@@ -1219,7 +1261,11 @@ test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
         c matrix trust -mxid $::mxg::BOB -device BOBLAPTOPB -trust blocked
         c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust verified
         set saved [dict get $::mxg::Devices $::mxg::BOB]
-        dict set ::mxg::Devices $::mxg::BOB [dict create]
+        # Both left out of an answer that lists another device of his (an
+        # answer naming no device at all is no answer: AUDIT-B B9).
+        set tab [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB [dict create BOBTABLETC [::mxg::M device_keys $tab $::mxg::BOB BOBTABLETC]]
+        ::tacky::olm account free $tab
         c matrix Query [list $::mxg::BOB] {apply {ok {}}}
         ::mxg::pump
         set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
@@ -1232,7 +1278,7 @@ test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
         ::tacky::olm account free $acc
         lappend out [::mxg::trustOf c $::mxg::BOB BOBLAPTOPB] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] \
             [lmap e [::mxg::events matrix <KeyChanged>] { dict get $e -device }]
-    } -result {0 blocked blocked BOBPHONEAA}
+    } -result {1 blocked blocked BOBPHONEAA}
 
 test matrix-a-room-key-sent-again-by-another-device-keeps-its-sender \
     {W2-9: mallory, who holds bob's room key as any member does, sends it to us again from her device: the session stays bob's, and his next message still reads as his} \
@@ -1291,7 +1337,7 @@ test matrix-a-failing-send-leaves-no-secret-in-its-trace \
     } -result {1 1 0}
 
 test matrix-a-reaction-whose-key-comes-late-lands-on-its-message \
-    {W2-11: bob's m.reaction sent before its key is a placeholder; when the key comes the reaction is on his message, and the placeholder says it was a reaction instead of turning into an empty message} \
+    {W2-11: bob's m.reaction sent before its key is a placeholder; when the key comes the reaction is on his message, and the placeholder is put away instead of turning into an empty message} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
@@ -1305,9 +1351,11 @@ test matrix-a-reaction-whose-key-comes-late-lands-on-its-message \
         ::mxg::pump
         ::mxg::peer::outbound BOBPHONEAA $room
         ::mxg::pump
+        # The reaction's placeholder put away (AUDIT-B B13): only the message
+        # shows.
         list [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
-            [lmap b [::mxg::bodies c $::mxg::BOBJID] { expr {$b eq "" ? "EMPTY" : $b} }]
-    } -result {👍 {hello {This was a reaction, shown on its message.}}}
+            [lmap b [::mxg::shownBodies c $::mxg::BOBJID] { expr {$b eq "" ? "EMPTY" : $b} }]
+    } -result {👍 hello}
 
 test matrix-a-forwarded-key-names-a-sender-only-by-both-its-keys \
     {W2-13: a forwarded room key whose sender_key is bob's phone's but whose claimed Ed25519 key is another names no sender (it is not bob's); with both of his keys it is his} \
