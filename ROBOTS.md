@@ -32,8 +32,9 @@ Dates are when a decision was made; check `git log` for what landed since.
    │                      per handle (resolve, connect, TLS, XML)
    ├── tacky::core::keyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ tacky/core/storage.tcl: one encrypted store per account
-   ├── tacky::core::net ─ two children: socket (tacky-core (Rust): resolve,
-   │             RFC 8305 dial, cancel) and tls (rustls, the sans-io client)
+   ├── tacky::core::net ─ three children: socket (tacky-core (Rust): resolve,
+   │             RFC 8305 dial, cancel), tls (rustls, the sans-io client)
+   │             and ws (a WebSocket client, tungstenite on a thread)
    ├── tacky::http ─ tacky/http (Tcl library): HTTP/1.1 uploads and downloads,
    │             several at once, over tacky::core::net::socket, TLS plugged
    │             in (default tacky::core::net::tls::import)
@@ -107,6 +108,44 @@ memory`) and the page keeps its own fetch, under the browser's TLS and
 trust; what Tacky itself must ask over HTTP and keeps in memory (OAuth's
 discovery, registration and token, ejabberd's page) is handed to the page
 as `file <Transfer>`, and a transfer of a file is refused.
+
+**WebSocket.** `tacky::core::net::ws` (since 1.3, for MatrixRTC's
+LiveKit signalling and any later `wss://` need) is a generic RFC 6455
+client: `connect URL ?-headers? ?-protocols? ?-timeout? ?-proxy? ?-cafile?
+?-overrides? -command CB ?-event EV` answers a command H at once; CB gets
+`{ok 1 protocol peer port tls exception pinned}` or `{ok 0 kind error}`
+(kinds resolve, refused, timeout, tls, handshake, io, cancelled), EV the
+`text`, `binary`, `pong`, at most one `error` and last one `close {code
+reason clean}`, after which H is gone; `$H send -text|-binary`, `$H ping
+?bytes?`, `$H close ?code? ?reason?`, `$H destroy` (no close frame, no
+more callbacks). The work is Rust (`tacky-core/src/net/ws.rs`,
+`net/ws/{session,native,browser}.rs`, ABI `tacky_net_ws_*` in
+`src/ffi/net/ws.rs`, binding `ext/core/ws.c`): natively one thread per
+connection dials with `net::socket::connect_via` (SOCKS5 included, the
+proxy resolving), wraps TLS with the stream core's `tls_config_flagged`
+(roots + `-cafile` + the CERTPIN overrides, ALPN http/1.1; `exception`
+and `pinned` reported like the stream's link), runs the Upgrade under one
+deadline (`StepGuard`), then goes non-blocking and waits with
+`stream::wakeup::wait_rw` on the socket and its wakeup. tungstenite does
+framing, masking, fragments, the automatic pong and the close handshake;
+`permessage-deflate` is never offered. Bounds: 1 MiB per message and frame
+(1009 past it), 125-byte pings, close codes 1000 or 3000-4999 and 123-byte
+reasons, `OUTPUT_CAP` 8 MiB unsent (FULL), `INPUT_CAP` 16 MiB unpolled
+(the thread stops reading), `CLOSE_WAIT` 5 s for the server's close frame
+(then 1006). The browser build (`browser` on Emscripten) is the page's
+WebSocket through `emscripten/websocket.h` (`net/ws/browser/sys.rs`, its
+logic tested natively over `browser/fake.rs`): the same events and ABI;
+`-headers`, `-proxy`, `-cafile`, `-overrides` and `ping` answer
+UNAVAILABLE there, timeouts and the close wait are page timers. Design
+§4.5 of the MatrixRTC note shows `-tls prefix`; there is no TLS plug here,
+TLS being rustls inside the connection's thread, so the trust options are
+the stream's (`-cafile`, `-overrides`). Tests: Rust `net/ws/tests.rs` and
+`ffi/net/ws/tests.rs` (in-process tungstenite servers, rcgen TLS, a
+SOCKS5 of their own), `ext/core/tests/test_ws.tcl` against
+`examples/ws_test_server.rs` (`make ws-test-server`, test-core), fuzz
+target `core_ws` (`Session::raw` over split server bytes). `tacky/http`
+still refuses Upgrade (its own client headers and a 101 answer,
+test_http_spec.tcl and test_https.tcl).
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
 host names (`-media-backend`): one of tacky-media's two
@@ -226,7 +265,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
       package require sqlite3; package require tacky::omemo
 
   The browser build (`platforms/wasm.mk`) compiles `core.c`, `xml.c`,
-  `json.c`, `keyring.c` and `view.c` with `-DTACKY_WITHOUT_TLS` (no
+  `json.c`, `keyring.c`, `ws.c` and `view.c` with `-DTACKY_WITHOUT_TLS` (no
   `tacky::core::net::tls`: the page's WebSocket does the TLS) and leaves
   `net.c` out under `__EMSCRIPTEN__` (no sockets either); `tacky::core::stream`
   is there as everywhere, over the browser's stream core under the same

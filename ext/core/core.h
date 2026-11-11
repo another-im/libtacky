@@ -9,8 +9,8 @@
 #include "../../tacky-core/include/tacky_core.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 
-/* The XML, JSON, keyring, net and TLS parts of `tacky::core` (xml.c,
- * json.c, keyring.c, net.c, tls.c): their commands, created from
+/* The XML, JSON, keyring, net, TLS and WebSocket parts of `tacky::core`
+ * (xml.c, json.c, keyring.c, net.c, tls.c, ws.c): their commands, created from
  * Tackycore_Init. A build whose core has no TLS object (the browser's:
  * tacky-core without `net`) defines TACKY_WITHOUT_TLS and leaves tls.c
  * out; it has no sockets either, and net.c is compiled out under
@@ -18,6 +18,8 @@
 int tackyxml_init(Tcl_Interp *interp);
 int tackyjson_init(Tcl_Interp *interp);
 int tackykeyring_init(Tcl_Interp *interp);
+/* The WebSocket client (ws.c): every build, the browser's too. */
+int tackyws_init(Tcl_Interp *interp);
 #ifndef __EMSCRIPTEN__
 int tackynet_init(Tcl_Interp *interp);
 /* A blocking dial by tacky-core's net (net.c), through `proxy` (the -proxy

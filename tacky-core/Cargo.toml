@@ -49,6 +49,13 @@ path = "examples/tls_test_server.rs"
 name = "stream-relay"
 path = "examples/stream_relay.rs"
 
+[[example]]
+# The WebSocket peer of a host's tests of the WebSocket client
+# (src/net/ws.rs): plain and TLS, echo and a few scripted answers. Its
+# command line is in its header.
+name = "ws-test-server"
+path = "examples/ws_test_server.rs"
+
 [dependencies]
 # The keyring (src/ffi/keyring.rs): what remains of the storage crate on
 # the Rust side since 2026-09-29 (tacky-keyring/README.md). Pure Rust, so the

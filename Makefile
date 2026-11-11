@@ -205,9 +205,10 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) $(EXT_COMM
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyws.o $(EXT_SRC)/core/ws.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/tackyws.o $(@D)/view.o
 
 # omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
@@ -580,9 +581,10 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyws.o $(EXT_SRC)/core/ws.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/tackyws.o $(@D)/view.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -734,9 +736,10 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyws.o $(EXT_SRC)/core/ws.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/tackyws.o $(@D)/view.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -904,9 +907,10 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyws.o $(EXT_SRC)/core/ws.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/tackyws.o $(@D)/view.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)

@@ -28,9 +28,9 @@
 use std::time::Duration;
 
 #[cfg(unix)]
-pub use unix::{Wakeup, handle, wait};
+pub use unix::{Wakeup, handle, wait, wait_rw};
 #[cfg(windows)]
-pub use windows::{Wakeup, handle, wait};
+pub use windows::{Wakeup, handle, wait, wait_rw};
 
 /// A `poll` timeout in milliseconds: `None` blocks, and a huge one is clamped
 /// rather than wrapped.
@@ -188,11 +188,27 @@ mod unix {
     /// interrupts is made again with what is left of `timeout`: with the
     /// whole of it, a thread signalled more often than that never timed out.
     pub fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
+        wait_rw(sock, wake, timeout, true, false).map(|(r, _, w)| (r, w))
+    }
+
+    /// [`wait`] with the socket's interest chosen: readable when `read`,
+    /// writable when `write` (a WebSocket's frames the socket would not
+    /// take yet, `net::ws`). Returns `(readable or hung up, writable or
+    /// hung up, wakeup)`; a hang-up or an error counts as both, so the
+    /// caller's read or write meets it.
+    pub fn wait_rw(sock: Handle, wake: Handle, timeout: Option<Duration>, read: bool, write: bool) -> io::Result<(bool, bool, bool)> {
         let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let mut events = 0;
+        if read {
+            events |= libc::POLLIN;
+        }
+        if write {
+            events |= libc::POLLOUT;
+        }
         let mut fds = [
             libc::pollfd {
                 fd: sock,
-                events: libc::POLLIN,
+                events,
                 revents: 0,
             },
             libc::pollfd {
@@ -215,9 +231,10 @@ mod unix {
             }
             break;
         }
-        let hung = libc::POLLIN | libc::POLLHUP | libc::POLLERR;
+        let bad = libc::POLLHUP | libc::POLLERR;
         Ok((
-            fds[0].revents & hung != 0,
+            fds[0].revents & (libc::POLLIN | bad) != 0,
+            fds[0].revents & (libc::POLLOUT | bad) != 0,
             fds[1].revents & libc::POLLIN != 0,
         ))
     }
@@ -231,7 +248,7 @@ mod windows {
     use std::time::Duration;
 
     use windows_sys::Win32::Networking::WinSock::{
-        POLLERR, POLLHUP, POLLIN, SOCKET_ERROR, WSAGetLastError, WSAPOLLFD, WSAPoll,
+        POLLERR, POLLHUP, POLLIN, POLLOUT, SOCKET_ERROR, WSAGetLastError, WSAPOLLFD, WSAPoll,
     };
 
     use crate::stream::error::Error;
@@ -318,12 +335,24 @@ mod windows {
     /// (`POLLIN` there is `POLLRDNORM | POLLRDBAND`), and only the readiness
     /// flags may be asked for -- `POLLERR` and `POLLHUP` come back unasked.
     pub fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
+        wait_rw(sock, wake, timeout, true, false).map(|(r, _, w)| (r, w))
+    }
+
+    /// [`wait`] with the socket's interest chosen, as the Unix one.
+    pub fn wait_rw(sock: Handle, wake: Handle, timeout: Option<Duration>, read: bool, write: bool) -> io::Result<(bool, bool, bool)> {
+        let mut events = 0;
+        if read {
+            events |= POLLIN;
+        }
+        if write {
+            events |= POLLOUT;
+        }
         // `RawSocket` is `u64`; a `SOCKET` is `usize`. Both are the handle the
         // kernel gave, so this is a re-spelling, not a conversion.
         let mut fds = [
             WSAPOLLFD {
                 fd: sock as usize,
-                events: POLLIN,
+                events,
                 revents: 0,
             },
             WSAPOLLFD {
@@ -340,9 +369,10 @@ mod windows {
         if n == SOCKET_ERROR {
             return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
         }
-        let hung = POLLIN | POLLHUP | POLLERR;
+        let bad = POLLHUP | POLLERR;
         Ok((
-            fds[0].revents & hung != 0,
+            fds[0].revents & (POLLIN | bad) != 0,
+            fds[0].revents & (POLLOUT | bad) != 0,
             fds[1].revents & POLLIN != 0,
         ))
     }

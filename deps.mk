@@ -320,7 +320,7 @@ $(TACKY_OLM_A): $(TACKY_OLM_SRCS)
 	$(CARGO) build --manifest-path $(TACKY_OLM_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
-.PHONY: rust tacky-crypto tls-test-server stream-relay test-rust test-rust-full \
+.PHONY: rust tacky-crypto tls-test-server stream-relay ws-test-server test-rust test-rust-full \
         headers check-headers check-native-neutral doc
 
 ## rust: the keyring and core crates (the core is the stream core and the C ABI)
@@ -358,6 +358,14 @@ tls-test-server:
 STREAM_RELAY := $(RUST_TARGET)/examples/stream-relay
 stream-relay:
 	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES) --example stream-relay
+
+## ws-test-server: the WebSocket peer of the tacky::core::net::ws suite
+##   (tacky-core/examples/ws_test_server.rs) -> $(WS_TEST_SERVER). Run as
+##   `ws-test-server --cert PEM`: it writes its certificate to PEM, prints
+##   `port N tls M`, and exits when its stdin ends.
+WS_TEST_SERVER := $(RUST_TARGET)/examples/ws-test-server
+ws-test-server:
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES) --example ws-test-server
 
 ## test-rust: the short suite -- all five crates, each by its own manifest
 ##   (none is a Cargo workspace member), with the keyring crate's key
@@ -661,7 +669,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   time a session took -store). One .so keeps it so for whatever else ever
 ##   links the crate; the bundled libtacky.a build merges the .a once and has
 ##   no such split.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c net.c tls.c view.c)
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c net.c tls.c ws.c view.c)
 TACKYCORE_HDRS := $(addprefix $(EXT_SRC)/core/,core.h view.h keyring.h)
 core: $(EXT_DIR)/core/tackycore.so
 
@@ -832,7 +840,11 @@ endef
 ##   loop's timers served, destroy with events queued, `now`, against a
 ##   Tcl socket server for `tls none` and the stream core's relay
 ##   ($(STREAM_RELAY)) for TLS and WebSocket; under the shim, a stream that cannot be
-##   made and connect's codes no config produces). Then Tacky's
+##   made and connect's codes no config produces); the WebSocket client
+##   (test_ws.tcl: connect's arguments, text and binary both ways, pings,
+##   close codes, a dropped connection, a message past 1 MiB, wss under
+##   the server's anchor, a SOCKS5 proxy, a refused Upgrade, against
+##   $(WS_TEST_SERVER)). Then Tacky's
 ##   (tests/tcl/test_session.tcl over tests/client/fakepeer.tcl): a session as
 ##   connection.tcl drives it -- SCRAM, bind, SM, acks, drop and resume,
 ##   backoff, bare mode, suspend, CSI, interpreter teardown. No network.
@@ -859,9 +871,10 @@ define tackycore-suite
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_net_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_stream.tcl $(1) $(STREAM_RELAY)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_stream_faults.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_ws.tcl $(1) $(WS_TEST_SERVER)
 endef
 
-test-core: core sqlite3 omemo tls-test-server stream-relay $(FAULT_SHIM)
+test-core: core sqlite3 omemo tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(call tackycore-suite,$(abspath $(EXT_DIR)/core))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
@@ -1390,7 +1403,7 @@ coverage-rust:
 	    $$(sed -n '2,$$s/^/-object=/p' $(COV_DIR)/rust/objects.txt) \
 	    > $(COV_DIR)/rust/summary.json
 
-coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
+coverage-c: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)

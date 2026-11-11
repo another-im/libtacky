@@ -27,9 +27,15 @@
  *            ciphertext, take ciphertext out, write and read plaintext,
  *            the host moving the bytes (over the connect's socket or any
  *            other); its trust overrides and info are structs of
- *            tacky_core.h; tacky_tls_* until 2026-10-07. Life and codes:
- *            the module docs of src/ffi/net/socket.rs and
- *            src/ffi/net/tls.rs.
+ *            tacky_core.h; tacky_tls_* until 2026-10-07. tacky_net_ws_*
+ *            is a WebSocket client, one connection per handle, declared
+ *            in every build: natively a thread per connection over the
+ *            socket's dial, the stream core's TLS and a SOCKS5 proxy,
+ *            in the browser build the page's own WebSocket; its events
+ *            (OPEN or FAILED, messages, pongs, ERROR, CLOSE) are polled
+ *            as a stream's are, behind the same wake. Life and codes:
+ *            the module docs of src/ffi/net/socket.rs,
+ *            src/ffi/net/tls.rs and src/ffi/net/ws.rs.
  *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
  * declared in tacky_core.h, written by hand and included below.
@@ -315,6 +321,123 @@
  */
 #define TACKY_NET_TLS_FAILED 16
 
+/*
+ Success.
+ */
+#define TACKY_NET_WS_OK 0
+
+/*
+ Bad argument: a NULL, a URL that is not `ws://` or `wss://` (or names a
+ user), a header the client writes itself or with a line break in it, a
+ subprotocol that is no token, a `ca_file` that cannot be read, an
+ override that is not one, a text message that is not UTF-8, a message
+ past 1 MiB, a ping past 125 bytes, a close code other than 1000 or 3000
+ to 4999, a reason past 123 bytes.
+ */
+#define TACKY_NET_WS_E_ARG 1
+
+/*
+ Not now: a send, ping or close before OPEN was queued, after a close,
+ or after the end.
+ */
+#define TACKY_NET_WS_E_STATE 2
+
+/*
+ The connection's thread or wakeup could not be made.
+ */
+#define TACKY_NET_WS_E_IO 3
+
+/*
+ A Rust panic below the ABI, caught at the boundary (see the crate docs).
+ */
+#define TACKY_NET_WS_E_PANIC 4
+
+/*
+ This build cannot: the browser's sets no header, sends no ping, takes
+ no proxy and no trust option; a build with neither backend, anything.
+ */
+#define TACKY_NET_WS_E_UNAVAILABLE 5
+
+/*
+ 8 MiB wait to be written already: send again later.
+ */
+#define TACKY_NET_WS_E_FULL 6
+
+/*
+ [`tacky_net_ws_event_t`] `type`: nothing queued.
+ */
+#define TACKY_NET_WS_EV_NONE 0
+
+/*
+ The handshake is done.
+ */
+#define TACKY_NET_WS_EV_OPEN 1
+
+/*
+ The connect failed; nothing follows.
+ */
+#define TACKY_NET_WS_EV_FAILED 2
+
+/*
+ A text message.
+ */
+#define TACKY_NET_WS_EV_TEXT 3
+
+/*
+ A binary message.
+ */
+#define TACKY_NET_WS_EV_BINARY 4
+
+/*
+ A pong.
+ */
+#define TACKY_NET_WS_EV_PONG 5
+
+/*
+ What ended the connection, when that was a failure; CLOSE follows.
+ */
+#define TACKY_NET_WS_EV_ERROR 6
+
+/*
+ The end; nothing follows.
+ */
+#define TACKY_NET_WS_EV_CLOSE 7
+
+/*
+ FAILED `kind`: the name did not resolve, or to no address.
+ */
+#define TACKY_NET_WS_K_RESOLVE 1
+
+/*
+ FAILED `kind`: every address refused the connection.
+ */
+#define TACKY_NET_WS_K_REFUSED 2
+
+/*
+ FAILED `kind`: the timeout passed.
+ */
+#define TACKY_NET_WS_K_TIMEOUT 3
+
+/*
+ FAILED `kind`: TLS failed (the certificate, the handshake).
+ */
+#define TACKY_NET_WS_K_TLS 4
+
+/*
+ FAILED `kind`: the server answered the Upgrade with no WebSocket.
+ */
+#define TACKY_NET_WS_K_HANDSHAKE 5
+
+/*
+ FAILED `kind`: anything else.
+ */
+#define TACKY_NET_WS_K_IO 6
+
+/*
+ FAILED `kind`: the handle went first.
+ */
+#define TACKY_NET_WS_K_CANCELLED 7
+
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  `tacky_net_socket_t`: one connect, opaque to the host.
@@ -327,6 +450,11 @@ typedef struct tacky_net_socket_t tacky_net_socket_t;
  at a time, the caller serialising.
  */
 typedef struct tacky_net_tls_t tacky_net_tls_t;
+
+/*
+ `tacky_net_ws_t`: one connection, opaque to the host.
+ */
+typedef struct tacky_net_ws_t tacky_net_ws_t;
 
 /*
  What unlocks a slot.
@@ -425,6 +553,127 @@ typedef struct {
   tacky_str_t error;
 } tacky_net_socket_event_t;
 #endif
+
+/*
+ What [`tacky_net_ws_new`] connects to and how. Strings are UTF-8, not
+ NUL-terminated; an empty one is none.
+ */
+typedef struct {
+  /*
+   `ws://` or `wss://`, with no user or password in it.
+   */
+  tacky_str_t url;
+  /*
+   Extra request headers, `2 * n_headers` strings: name, value, name,
+   value. Not the ones the client writes (Host, Connection, Upgrade,
+   Sec-WebSocket-*, Content-Length, Transfer-Encoding); at most 32,
+   8 KiB together.
+   */
+  const tacky_str_t *headers;
+  /*
+   Header pairs at `headers`.
+   */
+  size_t n_headers;
+  /*
+   Subprotocols offered, in order; none offered when 0 (a server that
+   picks one anyway fails the handshake, as one that picks one not
+   offered does).
+   */
+  const tacky_str_t *protocols;
+  /*
+   Strings at `protocols`, at most 16.
+   */
+  size_t n_protocols;
+  /*
+   Resolving, dialling, TLS and the Upgrade together, in ms; 0: 30 s.
+   */
+  uint32_t timeout_ms;
+  /*
+   A SOCKS5 proxy in front ("" none): asked for the URL's host, which
+   it resolves; nothing falls back to a direct connect.
+   */
+  tacky_str_t proxy_host;
+  /*
+   The proxy's port, 1 to 65535.
+   */
+  uint16_t proxy_port;
+  /*
+   RFC 1929's login ("" both: none offered).
+   */
+  tacky_str_t proxy_username;
+  /*
+   RFC 1929's password.
+   */
+  tacky_str_t proxy_password;
+  /*
+   A PEM file of anchors trusted beside the platform's roots ("" none).
+   */
+  tacky_str_t ca_file;
+  /*
+   The user's pins and exceptions (tacky_core.h), as the TLS client
+   takes them.
+   */
+  const tacky_trust_override_t *overrides;
+  /*
+   Entries at `overrides`.
+   */
+  size_t n_overrides;
+} tacky_net_ws_config_t;
+
+/*
+ One event, filled by [`tacky_net_ws_poll`] (module docs).
+ */
+typedef struct {
+  /*
+   `TACKY_NET_WS_EV_*`.
+   */
+  int type;
+  /*
+   TEXT, BINARY, PONG: the payload (`len` bytes; text is UTF-8).
+   */
+  const uint8_t *data;
+  /*
+   Its length.
+   */
+  size_t len;
+  /*
+   OPEN: the subprotocol; FAILED, ERROR: the reason; CLOSE: the close
+   frame's reason.
+   */
+  tacky_str_t text;
+  /*
+   OPEN: the address reached.
+   */
+  tacky_str_t peer;
+  /*
+   OPEN: the port reached.
+   */
+  uint16_t port;
+  /*
+   FAILED: `TACKY_NET_WS_K_*`.
+   */
+  int kind;
+  /*
+   CLOSE: the close code.
+   */
+  uint16_t code;
+  /*
+   CLOSE: 1 when both close frames were exchanged.
+   */
+  int clean;
+  /*
+   OPEN: 1 under TLS.
+   */
+  int tls;
+  /*
+   OPEN: the certificate passed only by the user's exception.
+   */
+  int exception;
+  /*
+   OPEN: the certificate passed by the user's pin.
+   */
+  int pinned;
+} tacky_net_ws_event_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -952,6 +1201,89 @@ void tacky_net_tls_destroy(tacky_net_tls_t *t);
  slot as `tacky_stream_last_error` and `tacky_keyring_last_error`.
  */
 const char *tacky_net_tls_last_error(void);
+
+/*
+ Start a connection by `config`; `*out` its handle, whose first event
+ says how the connect went (never from inside this call). `wake` may be
+ NULL for a host that polls on its own schedule.
+
+ # Safety
+
+ `config` readable, with every string and array it points at, during the
+ call; `out` writable; `wake`, when not NULL, callable with `ud` from
+ another thread until [`tacky_net_ws_destroy`] returns.
+ */
+int tacky_net_ws_new(const tacky_net_ws_config_t *config,
+                     void (*wake)(void *ud),
+                     void *ud,
+                     tacky_net_ws_t **out);
+
+/*
+ Send one message: text (`binary` 0; `data` UTF-8) or binary (1).
+
+ # Safety
+
+ `h` a live handle; `data` readable for `len` bytes.
+ */
+int tacky_net_ws_send(tacky_net_ws_t *h,
+                      int binary,
+                      const uint8_t *data,
+                      size_t len);
+
+/*
+ Send a ping of at most 125 bytes; its pong comes as PONG.
+
+ # Safety
+
+ `h` a live handle; `data` readable for `len` bytes.
+ */
+int tacky_net_ws_ping(tacky_net_ws_t *h, const uint8_t *data, size_t len);
+
+/*
+ Start the close handshake with `code` (0: 1000; else 1000 or 3000 to
+ 4999) and `reason` (at most 123 bytes); CLOSE follows within 5 s.
+
+ # Safety
+
+ `h` a live handle; `reason` readable.
+ */
+int tacky_net_ws_close(tacky_net_ws_t *h, uint16_t code, tacky_str_t reason);
+
+/*
+ The next event into `*ev` (`type` NONE when none is queued).
+
+ # Safety
+
+ `h` a live handle; `ev` writable.
+ */
+int tacky_net_ws_poll(tacky_net_ws_t *h, tacky_net_ws_event_t *ev);
+
+/*
+ Drop the last event's bytes now rather than at the next poll. NULL is
+ ignored.
+
+ # Safety
+
+ `h` NULL or a live handle.
+ */
+void tacky_net_ws_release(tacky_net_ws_t *h);
+
+/*
+ End the connection at once (no close frame; a connect in flight is
+ cancelled) and free the handle; NULL is ignored. The wake never runs
+ once this returns.
+
+ # Safety
+
+ `h` NULL or a live handle, not used again.
+ */
+void tacky_net_ws_destroy(tacky_net_ws_t *h);
+
+/*
+ The message of the last failure on the calling thread, NUL-terminated;
+ "" when there has been none. The library's one slot.
+ */
+const char *tacky_net_ws_last_error(void);
 
 #ifdef __cplusplus
 }  // extern "C"

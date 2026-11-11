@@ -62,7 +62,7 @@ FUZZ_RUST_LIBS := -lpthread -ldl -lm -lgcc_s -lrt -lutil
 # tacky-<crate>, the function tacky_fuzz_<target>.
 FUZZ_RUST_TARGETS := \
     omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt \
-    core_xml_reader core_xml_element core_hostmeta core_srv \
+    core_xml_reader core_xml_element core_hostmeta core_srv core_ws \
     keyring_file keyring_envelope \
     crypto_ffi crypto_otr crypto_mtproto \
     olm

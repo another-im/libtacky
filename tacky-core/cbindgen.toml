@@ -46,9 +46,15 @@ header = """/*
  *            ciphertext, take ciphertext out, write and read plaintext,
  *            the host moving the bytes (over the connect's socket or any
  *            other); its trust overrides and info are structs of
- *            tacky_core.h; tacky_tls_* until 2026-10-07. Life and codes:
- *            the module docs of src/ffi/net/socket.rs and
- *            src/ffi/net/tls.rs.
+ *            tacky_core.h; tacky_tls_* until 2026-10-07. tacky_net_ws_*
+ *            is a WebSocket client, one connection per handle, declared
+ *            in every build: natively a thread per connection over the
+ *            socket's dial, the stream core's TLS and a SOCKS5 proxy,
+ *            in the browser build the page's own WebSocket; its events
+ *            (OPEN or FAILED, messages, pongs, ERROR, CLOSE) are polled
+ *            as a stream's are, behind the same wake. Life and codes:
+ *            the module docs of src/ffi/net/socket.rs,
+ *            src/ffi/net/tls.rs and src/ffi/net/ws.rs.
  *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
  * declared in tacky_core.h, written by hand and included below.

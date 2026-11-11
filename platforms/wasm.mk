@@ -165,7 +165,7 @@ EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT)/core
 
-PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
+PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/ws.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
@@ -312,12 +312,13 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 # ext/core without tls.c and net.c: the browser's core is built without
 # `net` and has no tacky_net_tls_* and no tacky_net_socket_*, so
 # TACKY_WITHOUT_TLS keeps Tackycore_Init from providing the TLS commands and
-# __EMSCRIPTEN__ the socket commands, and nothing else. The tacky::core::stream commands
+# __EMSCRIPTEN__ the socket commands, and nothing else. ws.c is here: its
+# client is the page's WebSocket (tacky-core's src/net/ws/browser.rs). The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml. keyring.c is
 # the keyring's commands (tacky::core::keyring::native), the object
 # tackykeyring.o of an extension of its own until 2026-10-07.
-$(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/keyring.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
+$(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/keyring.o $(OBJ)/ws.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
         $(EXT)/core/view.h $(EXT)/core/keyring.h $(FFI)/include/tacky_core.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
