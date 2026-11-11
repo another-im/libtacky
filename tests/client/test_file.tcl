@@ -405,6 +405,27 @@ test file-maxfilesize-only-from-the-upload-form {a max-file-size in a form of an
     set out
 } -result {0 0 1000}
 
+test file-maxfilesize-form-type-must-be-hidden {an upload form whose FORM_TYPE field is not type='hidden' (text-single, or no type) sets no limit, XEP-0068 §4.3 (interop #29 B7-11)} {*}$file_env -body {
+    set out {}
+    foreach type {text-single "" hidden} {
+        set iq [j iq -type result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j feature -var urn:xmpp:http:upload:0
+                j x -ns jabber:x:data -type result {
+                    if {$type eq ""} {
+                        j field -var FORM_TYPE { j value -body urn:xmpp:http:upload:0 }
+                    } else {
+                        j field -var FORM_TYPE -type $type { j value -body urn:xmpp:http:upload:0 }
+                    }
+                    j field -var max-file-size { j value -body 1000 }
+                }
+            }
+        }]
+        lappend out [$::_client file ReadMaxFileSize $iq]
+    }
+    set out
+} -result {0 0 1000}
+
 test file-discoinfo-match {OnDiscoInfo selects a component advertising the upload feature} {*}$file_env -body {
     set iq [j iq -type result -from upload.test.example.com {
         j query -ns http://jabber.org/protocol/disco#info {

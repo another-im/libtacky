@@ -2611,7 +2611,9 @@ snit::type tacky_file {
 
     # XEP-0363 §3: the limit is the max-file-size of the XEP-0128 form
     # whose FORM_TYPE is urn:xmpp:http:upload:0, never of another form a
-    # component's disco#info carries beside it.
+    # component's disco#info carries beside it. A FORM_TYPE field that is
+    # not type='hidden' gives the form no type at all (XEP-0068 §4.3: it
+    # MUST be ignored), so its max-file-size is no limit either.
     method ReadMaxFileSize {stanza} {
         set size 0
         foreach x [xsearch $stanza query x -ns jabber:x:data] {
@@ -2619,7 +2621,11 @@ snit::type tacky_file {
             set max ""
             foreach f [xsearch $x field] {
                 switch -- [xsearch $f -get @var] {
-                    FORM_TYPE     { set formType [string trim [xsearch $f value -get body]] }
+                    FORM_TYPE {
+                        if {[xsearch $f -get @type] eq "hidden"} {
+                            set formType [string trim [xsearch $f value -get body]]
+                        }
+                    }
                     max-file-size { set max [string trim [xsearch $f value -get body]] }
                 }
             }
