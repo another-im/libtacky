@@ -3082,7 +3082,7 @@ Events:
     matrix <State> {acc: jid, attention: int, encrypted: bool, jid: jid}
 
 - `<DecryptFailed>`: A Matrix message could not be read.
-- `<KeyChanged>`: A device's Ed25519 key changed under its id: it is blocked until the user decides.
+- `<KeyChanged>`: A device's Ed25519 key changed under its id: it is blocked until the user decides. Since 1.2.12 also with `device` "" when the master key of a user the user had verified changed: the user is no longer verified (nor any device of theirs that was so through it).
 - `<Members>`: A chat's members or their devices changed: ask `matrix members` again.
 - `<NewDevice>`: A device seen for the first time on a verified user.
 - `<OwnKeysReady>`: This device's Matrix keys are registered and cross-signed.
@@ -3600,7 +3600,7 @@ Scheduled messages (urn:tacky:schedule:0, docs/protocol/schedule-0.md): a messag
 - `send_now`: Send a scheduled message now: the scheduler releases it (a failed one is the retry; one never taken is submitted to go at once). It leaves the list and reaches the history when its copy comes back, as at its time.
 - `supported`: Whether messages to the chat can be scheduled, asking the chat's domain and the account's server (XEP-0030) what this session has not asked yet. `reason` when not: `secret` (an OTR or MTProto secret chat), `pm` (a room's private message), `not_subscribed` (a room we are not a MUC/Sub subscriber of: offer it greyed, saying so), `unsupported` (no scheduler), `offline` (signed out, and the chat's scheduler not known yet: ask again once online). `max_at` is the latest time the scheduler takes (now plus its max-horizon); a time picker stops there.
 
-`ScheduleSupport`: Whether a chat's messages can be scheduled (schedule supported). `max_at`: The latest time the scheduler takes, microseconds since the epoch; 0 when not supported. `reason`: "" when supported; else `secret`, `pm`, `not_subscribed`, `unsupported` or `offline`. `supported`: Whether `at` may be given for the chat.
+`ScheduleSupport`: Whether a chat's messages can be scheduled (schedule supported). `max_at`: The latest time the scheduler takes, microseconds since the epoch; 0 when not supported. `reason`: "" when supported; else `secret`, `pm`, `not_subscribed`, `unsupported`, `offline`, or since 1.2.12 `matrix` (an encrypted Matrix chat: its Megolm events are made at the send). `supported`: Whether `at` may be given for the chat.
 
 Events:
 

@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.11. Licence GPL-3.0.
+Version 1.2.12. Licence GPL-3.0.
 
 ## What you get
 
@@ -102,10 +102,10 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |---|---|---|---:|---:|---|
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,973 | 1,814 | 99.1 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,634 | 3,878 | 98.8 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 15,950 | 8,182 | 98.8 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 15,951 | 8,185 | 98.8 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 581 | 512 | 99.4 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 618 | 1,379 | 99.9 % lines |
-| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,068 | 2,199 | 100.0 % procs |
+| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,084 | 2,206 | 100.0 % procs |
 | **matrixrtc** | C | `ext/matrixrtc`: the `tacky::matrixrtc` binding of MatrixRTC's media side | 1,086 | 257 | -- |
 |  | Rust | `tacky-matrixrtc`: LiveKit's signalling, its frame end-to-end encryption and the MatrixRTC key policy, without I/O, with a C ABI | 2,965 | 1,399 | -- |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,570 | 2,344 | 97.8 % procs |
@@ -119,9 +119,9 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | -- |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | -- |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 93,558 | 166,111 | 99.0 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,917 | 6,205 | -- |
-| **total** (without *everything else*) | Tcl 99,169 · C/C++ 24,708 · Rust 24,508 | | **148,385** | **207,577** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 94,283 | 168,131 | 99.0 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,932 | 6,205 | -- |
+| **total** (without *everything else*) | Tcl 99,910 · C/C++ 24,708 · Rust 24,509 | | **149,127** | **209,607** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-07 at commit `f5483b52`.
 <!-- /stats:architecture -->
@@ -139,7 +139,7 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.11 (2026-11-11, Prosody and
+Integration results, measured on 1.2.12 (2026-11-12, Prosody and
 ejabberd three rigs each, MongooseIM and Openfire two rigs each, on the
 release tree before its test_gateway_upload fix), the rigs' media
 library present:
@@ -151,13 +151,12 @@ library present:
 | MongooseIM 6.10.0 | 408 | 1 | 108 |
 | Openfire 5.1.2 | 405 | 0 | 112 |
 
-Eleven cases failed in the full runs and are counted from runs alone:
-test_gateway_upload's first case on all four servers and its third on
-Openfire (a test body three hundred bytes short and the component
-domain written as Prosody's, both fixed in the suite; 3 of 3 alone on
-each), Prosody's test_pep_statuses (8 of 8) and test_otr (7 of 7),
-MongooseIM's test_otr (7 of 7) and test_chatstates (5 of 5), and
-Openfire's test_muc_invite (passed alone). The one left is MongooseIM's
+Eight cases failed in the full runs and are counted from runs alone:
+test_gateway_upload's contact case on all four servers (it took the url
+of a file an earlier suite had sent on the same rig, fixed in the
+suite; 3 of 3 after test_file on each), MongooseIM's and Openfire's
+test_otr (7 of 7, and 5 passed 2 skipped) and Openfire's test_muc_invite
+(passed alone). The one left is MongooseIM's
 test_muc_invite members-only-while-away, a test race since 1.2.8:
 MongooseIM sends an invitation of its own when the owner grants
 membership, so room?join holds two pending invitations where the test
@@ -176,14 +175,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-148,385 lines of code, 207,577 lines of tests (23,595 of them integration suites), 11,564 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-07 at commit `f5483b52`).
+149,127 lines of code, 209,607 lines of tests (23,848 of them integration suites), 11,644 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-07 at commit `f5483b52`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 272 | 8541 |
-| Tacky integration suites (tests/integration, need a server) | 86 | 499 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 273 | 8618 |
+| Tacky integration suites (tests/integration, need a server) | 87 | 502 |
 | Rust: tacky-core | 63 | 490 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 64 |
@@ -195,7 +194,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 28 | 1538 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **562** | **11564** |
+| **total** | **564** | **11644** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
