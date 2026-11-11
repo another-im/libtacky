@@ -190,6 +190,7 @@ proc ::mf::pub::of {pc type} {
 }
 proc ::mf::pub::call {key keyC audioOwner dir} {
     set ::mf::pub::Ev {}
+    package require tacky::media::native
     ::tacky::media::native::RegisterWebrtc
     ::tacky::media open webrtc -lib $::tacky_webrtc_lib -frame-dir $dir
     ::tacky::media createPeer pub -command [list ::mf::pub::ev pub] -sfu publisher
