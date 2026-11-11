@@ -4,7 +4,7 @@
 # flipped, cut short, lengths edited and words duplicated decode to a dict
 # or raise {MTPROTO PARSE}, never anything else, and quickly; then mutated
 # envelopes sealed under a chat's key go through `receive`, which never
-# raises. The Rust side's libFuzzer target (crypto_mtproto) covers open.
+# raises. The Rust side's libFuzzer target (mtproto, tacky-mtproto) covers open.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto

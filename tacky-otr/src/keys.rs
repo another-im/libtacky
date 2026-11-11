@@ -6,9 +6,9 @@
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::Error;
-use crate::hash::{self, Hash};
-use crate::otr::ake::Dh;
-use crate::otr::group;
+use tacky_crypto::hash::{self, Hash};
+use crate::ake::Dh;
+use crate::group;
 
 /// A pairing's keys; wiped when dropped.
 pub struct SessionKeys {
@@ -81,12 +81,12 @@ impl SessionKeys {
     /// AES128-CTR under the sending key, the counter's eight bytes the top
     /// half of the IV.
     pub fn encrypt(&self, ctr: &[u8; 8], data: &[u8]) -> Result<Vec<u8>, Error> {
-        crate::aes::encrypt(crate::aes::Mode::Ctr, &self.send_enc, &Self::iv(ctr), data)
+        tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, &self.send_enc, &Self::iv(ctr), data)
     }
 
     /// The same under the receiving key.
     pub fn decrypt(&self, ctr: &[u8; 8], data: &[u8]) -> Result<Vec<u8>, Error> {
-        crate::aes::encrypt(crate::aes::Mode::Ctr, &self.recv_enc, &Self::iv(ctr), data)
+        tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, &self.recv_enc, &Self::iv(ctr), data)
     }
 
     /// HMAC-SHA1 of `data` under the sending MAC key.
@@ -98,7 +98,7 @@ impl SessionKeys {
     /// constant time.
     pub fn verify(&self, data: &[u8], mac: &[u8]) -> bool {
         let expect = Zeroizing::new(hash::hmac(Hash::Sha1, &self.recv_mac, data));
-        crate::ct_eq(&expect, mac)
+        tacky_crypto::ct_eq(&expect, mac)
     }
 
     /// The receiving MAC key, which "Revealing MAC Keys" publishes once the
@@ -116,8 +116,8 @@ impl SessionKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::otr::ake::tests::fixed as dh;
-    use crate::otr::group::Int;
+    use crate::ake::tests::fixed as dh;
+    use crate::group::Int;
 
     #[test]
     fn the_two_ends_mirror_each_other() {
@@ -164,9 +164,9 @@ mod tests {
         let ctr = [9u8; 8];
         let mut iv = [0u8; 16];
         iv[..8].copy_from_slice(&ctr);
-        assert_eq!(k.encrypt(&ctr, b"abc").unwrap(), crate::aes::encrypt(crate::aes::Mode::Ctr, send_enc, &iv, b"abc").unwrap());
+        assert_eq!(k.encrypt(&ctr, b"abc").unwrap(), tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, send_enc, &iv, b"abc").unwrap());
         let recv_enc = &h1(2)[..16];
-        assert_eq!(k.decrypt(&ctr, b"abc").unwrap(), crate::aes::encrypt(crate::aes::Mode::Ctr, recv_enc, &iv, b"abc").unwrap());
+        assert_eq!(k.decrypt(&ctr, b"abc").unwrap(), tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, recv_enc, &iv, b"abc").unwrap());
         let send_mac = hash::digest(Hash::Sha1, send_enc);
         assert_eq!(k.mac(b"m").to_vec(), hash::hmac(Hash::Sha1, &send_mac, b"m"));
         assert_eq!(k.reveal().to_vec(), hash::digest(Hash::Sha1, recv_enc));

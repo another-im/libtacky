@@ -22,9 +22,9 @@ use rand_core::OsRng;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::Error;
-use crate::hash::{self, Hash};
-use crate::otr::group::{uint_from_be, uint_to_be, uint_to_be_padded};
-use crate::otr::mpi;
+use tacky_crypto::hash::{self, Hash};
+use crate::group::{uint_from_be, uint_to_be, uint_to_be_padded};
+use crate::mpi;
 
 /// p, g and y: up to 4096 bits.
 type Wide = U4096;
@@ -172,7 +172,7 @@ impl DsaKey {
         let two_q = NonZero::new(q_wide.shl_vartime(1)).expect("q is not zero");
         let p = loop {
             let mut bytes = Zeroizing::new([0u8; 128]);
-            crate::random::fill(bytes.as_mut())?;
+            tacky_crypto::random::fill(bytes.as_mut())?;
             bytes[0] |= 0x80;
             let x: U1024 = uint_from_be(bytes.as_ref()).expect("128 bytes fit 1024 bits");
             let c = x.rem(&two_q);
@@ -196,7 +196,7 @@ impl DsaKey {
         let mut public = Public { p: p_wide, q, g, y: Wide::ZERO };
         let x = loop {
             let mut bytes = Zeroizing::new([0u8; 20]);
-            crate::random::fill(bytes.as_mut())?;
+            tacky_crypto::random::fill(bytes.as_mut())?;
             let x: Narrow = uint_from_be(bytes.as_ref()).expect("20 bytes fit 192 bits");
             if bool::from(!x.is_zero()) && x.cmp_vartime(&q).is_lt() {
                 break x;

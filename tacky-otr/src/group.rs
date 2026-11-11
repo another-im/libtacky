@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 use crate::Error;
-use crate::otr::mpi;
+use crate::mpi;
 
 /// The integers of the group: 1536 bits.
 pub(crate) type Int = U1536;
@@ -133,7 +133,7 @@ pub(crate) fn element_from_mpi(bytes: &[u8]) -> Option<Int> {
 /// operating system's generator.
 pub(crate) fn random_exponent(bits: usize) -> Result<Int, Error> {
     let mut buf = Zeroizing::new(vec![0u8; bits.div_ceil(8)]);
-    crate::random::fill(&mut buf)?;
+    tacky_crypto::random::fill(&mut buf)?;
     let extra = buf.len() * 8 - bits;
     if let Some(first) = buf.first_mut() {
         *first &= 0xffu8 >> extra;

@@ -4,14 +4,14 @@
 //! once the other side's public key is known.
 //!
 //! The same pair, its AKE part forgotten, is the first of the data phase's
-//! key pairs (keyid 1), and [`crate::otr::keys::SessionKeys`] is derived
+//! key pairs (keyid 1), and [`crate::keys::SessionKeys`] is derived
 //! from it there; every later pair is a fresh [`Dh`] that never commits.
 
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::Error;
-use crate::hash::{self, Hash};
-use crate::otr::group::{self, Int};
+use tacky_crypto::hash::{self, Hash};
+use crate::group::{self, Int};
 
 /// The private exponent's length: "at least 320 bits".
 pub const PRIVATE_BITS: usize = 320;
@@ -127,9 +127,9 @@ impl Dh {
             return Err(Error::Invalid);
         }
         let mut r = Zeroizing::new([0u8; 16]);
-        crate::random::fill(r.as_mut())?;
+        tacky_crypto::random::fill(r.as_mut())?;
         let gx = self.public_mpi();
-        let encrypted = crate::aes::encrypt(crate::aes::Mode::Ctr, r.as_ref(), &[0; 16], &gx)?;
+        let encrypted = tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, r.as_ref(), &[0; 16], &gx)?;
         let hashed = copy(&hash::digest(Hash::Sha256, &gx));
         self.r = Some(r);
         Ok((encrypted, hashed))
@@ -183,7 +183,7 @@ impl Dh {
             return Err(Error::Length);
         }
         let full = Zeroizing::new(self.mac(which, data)?);
-        Ok(crate::ct_eq(full.get(..mac.len()).unwrap_or(&[]), mac))
+        Ok(tacky_crypto::ct_eq(full.get(..mac.len()).unwrap_or(&[]), mac))
     }
 
     /// AES128-CTR of `data` under c or c', the IV zero: the same call
@@ -194,7 +194,7 @@ impl Dh {
             AkeCipher::C => &keys.c,
             AkeCipher::CPrime => &keys.c_prime,
         };
-        crate::aes::encrypt(crate::aes::Mode::Ctr, key, &[0; 16], data)
+        tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, key, &[0; 16], data)
     }
 
     /// Forget r and the AKE's keys, keeping the pair: done when the AKE is.
@@ -217,8 +217,8 @@ impl Dh {
 /// compared in constant time; [`Error::Invalid`] otherwise. What comes out
 /// is their MPI(g^x), public from then on.
 pub fn open_commitment(r: &[u8; 16], encrypted: &[u8], hash: &[u8; 32]) -> Result<Vec<u8>, Error> {
-    let opened = crate::aes::decrypt(crate::aes::Mode::Ctr, r, &[0; 16], encrypted)?;
-    if crate::ct_eq(&hash::digest(Hash::Sha256, &opened), hash) { Ok(opened) } else { Err(Error::Invalid) }
+    let opened = tacky_crypto::aes::decrypt(tacky_crypto::aes::Mode::Ctr, r, &[0; 16], encrypted)?;
+    if tacky_crypto::ct_eq(&hash::digest(Hash::Sha256, &opened), hash) { Ok(opened) } else { Err(Error::Invalid) }
 }
 
 /// Whether `mpi` is exactly an MPI of a legal D-H public key.
@@ -276,9 +276,9 @@ pub(crate) mod tests {
         assert_eq!(&ssid[..], &h(0)[..8]);
         let c = &h(1)[..16];
         let pt = b"hello";
-        assert_eq!(a.crypt(AkeCipher::C, pt).unwrap(), crate::aes::encrypt(crate::aes::Mode::Ctr, c, &[0; 16], pt).unwrap());
+        assert_eq!(a.crypt(AkeCipher::C, pt).unwrap(), tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, c, &[0; 16], pt).unwrap());
         let cp = &h(1)[16..];
-        assert_eq!(a.crypt(AkeCipher::CPrime, pt).unwrap(), crate::aes::encrypt(crate::aes::Mode::Ctr, cp, &[0; 16], pt).unwrap());
+        assert_eq!(a.crypt(AkeCipher::CPrime, pt).unwrap(), tacky_crypto::aes::encrypt(tacky_crypto::aes::Mode::Ctr, cp, &[0; 16], pt).unwrap());
         for (which, b) in [(AkeMac::M1, 2), (AkeMac::M2, 3), (AkeMac::M1Prime, 4), (AkeMac::M2Prime, 5)] {
             assert_eq!(a.mac(which, b"d").unwrap().to_vec(), hash::hmac(Hash::Sha256, &h(b), b"d"), "{which:?}");
         }
@@ -305,7 +305,7 @@ pub(crate) mod tests {
         let (enc, hashed) = a.commit().unwrap();
         assert_eq!(a.commit().err(), Some(Error::Invalid), "one r per pair");
         let r = a.reveal().unwrap();
-        let gx = crate::aes::decrypt(crate::aes::Mode::Ctr, &r, &[0; 16], &enc).unwrap();
+        let gx = tacky_crypto::aes::decrypt(tacky_crypto::aes::Mode::Ctr, &r, &[0; 16], &enc).unwrap();
         assert_eq!(gx, a.public_mpi());
         assert_eq!(hash::digest(Hash::Sha256, &gx), hashed.to_vec());
         a.forget_ake();

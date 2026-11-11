@@ -43,6 +43,16 @@
 //! (hashlib, tgcrypto and Python integers: tests/client/fixtures/mtproto/
 //! gen.py in libtacky's tree, its output copied to tests/mtproto/), and
 //! IGE's from OpenSSL's test/igetest.c.
+//!
+//! The primitives are tacky-crypto's (random bytes, the constant-time
+//! comparison, the [`Error`] every call answers with); the protocol is this
+//! crate's, over the RustCrypto crates and crypto-bigint, with `ffi` its
+//! C face, declared in include/tacky_mtproto.h. It was tacky-crypto's
+//! module `mtproto` until libtacky 1.3, when every whole protocol got a
+//! crate of its own and tacky-crypto kept the primitives alone.
+
+// Unsafe code is for the C boundary alone: `ffi` allows it on itself.
+#![deny(unsafe_code)]
 
 use ::aes::Aes256;
 use ::aes::cipher::generic_array::GenericArray;
@@ -58,7 +68,11 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::{Error, ct_eq, random};
+pub use tacky_crypto::Error;
+use tacky_crypto::{ct_eq, random};
+
+#[cfg(feature = "capi")]
+pub mod ffi;
 
 /// The length of p, of every D-H value and of the shared key: 2048 bits.
 pub const KEY_LEN: usize = 256;

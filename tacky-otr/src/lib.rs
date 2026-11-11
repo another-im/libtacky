@@ -22,8 +22,22 @@
 //! Every computation on a secret is constant time (crypto-bigint);
 //! comparisons and range checks of public values may not be. Inputs a peer
 //! controls (MPIs, PUBKEYs, signatures, SMP payloads) are parsed here with
-//! every length bounded, and anything malformed is [`crate::Error::Invalid`]
-//! or [`crate::Error::Length`], never a panic.
+//! every length bounded, and anything malformed is [`Error::Invalid`]
+//! or [`Error::Length`], never a panic.
+
+//!
+//! The primitives are tacky-crypto's (SHA-1 and SHA-256, HMAC, AES-CTR,
+//! random bytes, the constant-time comparison, and the [`Error`] every call
+//! answers with); the protocol's arithmetic is this crate's, over
+//! crypto-bigint, with `ffi` its C face, declared in include/tacky_otr.h.
+//! It was tacky-crypto's module `otr` until libtacky 1.3, when every whole
+//! protocol got a crate of its own and tacky-crypto kept the primitives
+//! alone.
+
+// Unsafe code is for the C boundary alone: `ffi` allows it on itself.
+#![deny(unsafe_code)]
+
+pub use tacky_crypto::Error;
 
 pub mod ake;
 pub mod dsa;

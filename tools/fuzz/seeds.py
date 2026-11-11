@@ -192,7 +192,7 @@ def core():
     put("tacky-core", "core_srv", "no-service", b"\x01" + rec(0, 0, 0, 1, "."))
 
 
-# ---- tacky-keyring, tacky-crypto ------------------------------------------------
+# ---- tacky-keyring, tacky-crypto, tacky-otr, tacky-mtproto -------------------
 
 def keyring_crypto():
     key, nonce, aad = bytes(range(32)), bytes(range(24)), b"slot"
@@ -212,7 +212,7 @@ def keyring_crypto():
     put("tacky-crypto", "crypto_ffi", "ed-to-x", op(4, 0, b"", b"", b"", 0, bytes(range(32))))
     put("tacky-crypto", "crypto_ffi", "x25519", op(5, 0, k32, b"", b"", 0, b"\x09" + bytes(31)))
 
-    # crypto_otr: [op] data -- a D-H key, a PUBKEY and signature, an AKE MAC,
+    # otr (tacky-otr): [op] data -- a D-H key, a PUBKEY and signature, an AKE MAC,
     # SMP messages 1 to 4 (shaped right, their proofs wrong).
     p = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DD"
             "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
@@ -224,20 +224,20 @@ def keyring_crypto():
         return struct.pack(">I", len(b)) + b
 
     gx = pow(2, 0x1234567890ABCDEF, p)
-    put("tacky-crypto", "crypto_otr", "dh-key", b"\x00" + mpi(gx))
+    put("tacky-otr", "otr", "dh-key", b"\x00" + mpi(gx))
     pubkey = b"\x00\x00" + mpi(gx) + mpi((1 << 159) + 7) + mpi(2) + mpi(gx - 5)
-    put("tacky-crypto", "crypto_otr", "dsa-verify", b"\x01" + struct.pack(">H", len(pubkey)) + pubkey + bytes(32) + bytes(range(40)))
-    put("tacky-crypto", "crypto_otr", "ake-mac", b"\x02\x02" + bytes(20) + b"data")
-    put("tacky-crypto", "crypto_otr", "open-commit", b"\x07" + bytes(range(16)) + bytes(32) + mpi(gx))
+    put("tacky-otr", "otr", "dsa-verify", b"\x01" + struct.pack(">H", len(pubkey)) + pubkey + bytes(32) + bytes(range(40)))
+    put("tacky-otr", "otr", "ake-mac", b"\x02\x02" + bytes(20) + b"data")
+    put("tacky-otr", "otr", "open-commit", b"\x07" + bytes(range(16)) + bytes(32) + mpi(gx))
     for step, count in ((3, 6), (4, 11), (5, 8), (6, 3)):
-        put("tacky-crypto", "crypto_otr", f"smp-{step - 2}", bytes([step]) + struct.pack(">I", count) + b"".join(mpi(gx + i) for i in range(count)))
+        put("tacky-otr", "otr", f"smp-{step - 2}", bytes([step]) + struct.pack(">I", count) + b"".join(mpi(gx + i) for i in range(count)))
 
-    # crypto_mtproto: [op] data -- messages under the vectors' key
-    # (tacky-crypto/tests/mtproto/vectors.txt, gen.py's: genuine ones and
+    # mtproto (tacky-mtproto): [op] data -- messages under the vectors' key
+    # (tacky-mtproto/tests/mtproto/vectors.txt, gen.py's: genuine ones and
     # forged framing), the D-H checks over Telegram's prime and RFC 3526's,
     # and IGE fed in pieces.
     vectors = {}
-    with open(os.path.join(ROOT, "tacky-crypto", "tests", "mtproto", "vectors.txt")) as f:
+    with open(os.path.join(ROOT, "tacky-mtproto", "tests", "mtproto", "vectors.txt")) as f:
         for line in f:
             kind, name, *fields = line.split()
             vectors[(kind, name)] = {k: (v if k in ("fp", "g", "x", "verdict") else bytes.fromhex(v))
@@ -246,14 +246,14 @@ def keyring_crypto():
                        ("forged", "pad11"), ("forged", "past-end"), ("forged", "pad1024")):
         v = vectors[(kind, name)]
         op = b"\x00" if v["x"] == "0" else b"\x01"
-        put("tacky-crypto", "crypto_mtproto", f"open-{kind}-{name}", op + v["out"])
+        put("tacky-mtproto", "mtproto", f"open-{kind}-{name}", op + v["out"])
     dh = vectors[("dh", "telegram-g3")]
-    put("tacky-crypto", "crypto_mtproto", "dh-telegram", b"\x02\x03" + dh["p"] + dh["ga"])
-    put("tacky-crypto", "crypto_mtproto", "dh-bad-peer", b"\x02\x03" + dh["p"] + b"\x01")
+    put("tacky-mtproto", "mtproto", "dh-telegram", b"\x02\x03" + dh["p"] + dh["ga"])
+    put("tacky-mtproto", "mtproto", "dh-bad-peer", b"\x02\x03" + dh["p"] + b"\x01")
     modp = vectors[("prime", "modp2048-g2")]["p"]
-    put("tacky-crypto", "crypto_mtproto", "dh-modp", b"\x02\x02" + modp + (1 << 1984).to_bytes(256, "big"))
-    put("tacky-crypto", "crypto_mtproto", "dh-notsafe", b"\x02\x02" + vectors[("prime", "notsafe-g2")]["p"])
-    put("tacky-crypto", "crypto_mtproto", "ige-pieces", b"\x03\x03\x10\x05\x20" + bytes(range(80)))
+    put("tacky-mtproto", "mtproto", "dh-modp", b"\x02\x02" + modp + (1 << 1984).to_bytes(256, "big"))
+    put("tacky-mtproto", "mtproto", "dh-notsafe", b"\x02\x02" + vectors[("prime", "notsafe-g2")]["p"])
+    put("tacky-mtproto", "mtproto", "ige-pieces", b"\x03\x03\x10\x05\x20" + bytes(range(80)))
 
 
 # ---- tacky-media --------------------------------------------------------------

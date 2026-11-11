@@ -1,0 +1,29 @@
+# tacky-otr's fuzz target (fuzz.mk, `make fuzz-otr`; not part of the gate).
+#
+# A staticlib whose `tacky_fuzz_otr` takes libFuzzer's input; tools/fuzz/shim.c
+# names it as LLVMFuzzerTestOneInput and clang's -fsanitize=fuzzer links the
+# two, as tacky-crypto/fuzz does (fuzz.mk says why there is no cargo-fuzz).
+# Its own workspace root, beside the crate's, so the crate's builds never
+# see it; its Cargo.lock is the crate's with this package added.
+[workspace]
+
+[package]
+name = "tacky-otr-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+tacky-otr = { path = ".." }
+
+# Optimised, with every check a debug build makes: an overflow is a
+# finding. A panic aborts, which libFuzzer reports as the crash it is.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+panic = "abort"

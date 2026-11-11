@@ -1,25 +1,140 @@
-//! OTR's C ABI, declared in include/tacky_crypto.h under "OTR version 3":
-//! four opaque objects (`tacky_otr_dsa_t`, `tacky_otr_dh_t`,
-//! `tacky_otr_keys_t`, `tacky_otr_smp_t`), each made by its `_new` (or
-//! `_generate`, `_import`) and freed, wiped, by its `_free`. The header is
-//! where each function's contract is written down; the conventions are the
-//! rest of the header's (a pointer and a length per byte string, statuses
-//! 0 or a negative code, results into the caller's buffers), and a call that
-//! changes an object's state (a commitment, an SMP step) wants a buffer of
-//! the size the header names up front, so it never runs twice for want of
-//! room.
+//! OTR's C ABI, declared in include/tacky_otr.h: four opaque objects
+//! (`tacky_otr_dsa_t`, `tacky_otr_dh_t`, `tacky_otr_keys_t`,
+//! `tacky_otr_smp_t`), each made by its `_new` (or `_generate`, `_import`)
+//! and freed, wiped, by its `_free`. The header is where each function's
+//! contract is written down; the conventions are the header's (a pointer
+//! and a length per byte string, statuses 0 or a negative code, results
+//! into the caller's buffers), and a call that changes an object's state (a
+//! commitment, an SMP step) wants a buffer of the size the header names up
+//! front, so it never runs twice for want of room.
+//!
+//! Every pointer is checked before it becomes a slice, and no panic crosses
+//! the boundary: the one wrapper every function goes through catches it and
+//! answers [`TACKY_OTR_E_INTERNAL`]. The status codes have the values
+//! tacky-crypto's `TACKY_OTR_E_*` have, the same failure each.
 #![allow(unsafe_code)]
 #![allow(clippy::too_many_arguments)]
 
 use std::ffi::c_int;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::slice;
 
-use crate::ffi::{
-    TACKY_CRYPTO_E_ARG, TACKY_CRYPTO_E_LENGTH, TACKY_CRYPTO_E_NULL, array, bytes, bytes_mut, code, deliver, exact, guarded, run,
-};
-use crate::otr::ake::{self, AkeCipher, AkeMac, Dh};
-use crate::otr::dsa::{self, DsaKey};
-use crate::otr::keys::SessionKeys;
-use crate::otr::smp::Smp;
+use zeroize::Zeroizing;
+
+use crate::Error;
+use crate::ake::{self, AkeCipher, AkeMac, Dh};
+use crate::dsa::{self, DsaKey};
+use crate::keys::SessionKeys;
+use crate::smp::Smp;
+
+/// The operating system gave no random bytes.
+pub const TACKY_OTR_E_RANDOM: c_int = -1;
+/// A length the call does not take, or an output buffer too small for the
+/// result.
+pub const TACKY_OTR_E_LENGTH: c_int = -2;
+/// A key, a proof, a signature, a commitment or a state the object refused.
+pub const TACKY_OTR_E_INVALID: c_int = -3;
+/// A null pointer where bytes or an object were expected.
+pub const TACKY_OTR_E_NULL: c_int = -4;
+/// A key number the header does not define.
+pub const TACKY_OTR_E_ARG: c_int = -5;
+/// A panic below the boundary, caught there.
+pub const TACKY_OTR_E_INTERNAL: c_int = -6;
+
+pub(crate) fn code(error: Error) -> c_int {
+    match error {
+        Error::Random => TACKY_OTR_E_RANDOM,
+        Error::Length => TACKY_OTR_E_LENGTH,
+        Error::Invalid => TACKY_OTR_E_INVALID,
+    }
+}
+
+/// `f`'s answer, or `on_panic` when it panics. Unwind safety is asserted
+/// because nothing a panic interrupts is seen again: the closures own their
+/// state.
+pub(crate) fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(on_panic)
+}
+
+/// The status of a function body, as the header's codes.
+pub(crate) fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
+    guarded(TACKY_OTR_E_INTERNAL, || f().map_or_else(|code| code, |()| 0))
+}
+
+/// `len` bytes at `ptr`; a null pointer is the empty slice when `len` is 0.
+///
+/// # Safety
+/// A non-null `ptr` must be readable for `len` bytes for the call.
+pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
+    match (ptr.is_null(), len) {
+        (_, 0) => Ok(&[]),
+        (true, _) => Err(TACKY_OTR_E_NULL),
+        // SAFETY: non-null and readable for `len` bytes by this function's contract.
+        (false, _) => Ok(unsafe { slice::from_raw_parts(ptr, len) }),
+    }
+}
+
+/// [`bytes`] for a buffer the call writes.
+///
+/// # Safety
+/// A non-null `ptr` must be writable for `len` bytes and not otherwise
+/// borrowed for the call.
+pub(crate) unsafe fn bytes_mut<'a>(ptr: *mut u8, len: usize) -> Result<&'a mut [u8], c_int> {
+    match (ptr.is_null(), len) {
+        (_, 0) => Ok(&mut []),
+        (true, _) => Err(TACKY_OTR_E_NULL),
+        // SAFETY: non-null and writable for `len` bytes by this function's contract.
+        (false, _) => Ok(unsafe { slice::from_raw_parts_mut(ptr, len) }),
+    }
+}
+
+/// The `N` bytes of a fixed-size argument (a MAC, a fingerprint, r).
+///
+/// # Safety
+/// A non-null `ptr` must be readable for `N` bytes for the call.
+pub(crate) unsafe fn array<'a, const N: usize>(ptr: *const u8) -> Result<&'a [u8; N], c_int> {
+    // SAFETY: by this function's contract; `[u8; N]` has the alignment of `u8`.
+    unsafe { ptr.cast::<[u8; N]>().as_ref() }.ok_or(TACKY_OTR_E_NULL)
+}
+
+/// A result whose length the caller fixed (a fingerprint or MAC into
+/// `out_len` bytes): copied when the lengths agree, [`TACKY_OTR_E_LENGTH`]
+/// with nothing written when they do not.
+///
+/// # Safety
+/// As [`bytes_mut`] for `out` and `out_len`.
+pub(crate) unsafe fn exact(result: Vec<u8>, out: *mut u8, out_len: usize) -> Result<(), c_int> {
+    let result = Zeroizing::new(result);
+    if result.len() != out_len {
+        return Err(TACKY_OTR_E_LENGTH);
+    }
+    // SAFETY: passed on from this function's contract.
+    unsafe { bytes_mut(out, out_len) }?.copy_from_slice(&result);
+    Ok(())
+}
+
+/// A result of a length only the call knows: its length goes to
+/// `*out_len`, and its bytes to `out` when `out_cap` holds them, else
+/// [`TACKY_OTR_E_LENGTH`] with nothing written. The result is made in a
+/// `Vec` and the input's slice is dead before `out` becomes one, which is
+/// why `out` may overlap the input without two live references to the same
+/// bytes; the `Vec` is wiped when dropped.
+///
+/// # Safety
+/// As [`bytes_mut`] for `out` and `out_cap`; a non-null `out_len` must be
+/// writable.
+pub(crate) unsafe fn deliver(result: Result<Vec<u8>, Error>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+    // SAFETY: a writable size_t when not null, by this function's contract.
+    let out_len = unsafe { out_len.as_mut() }.ok_or(TACKY_OTR_E_NULL)?;
+    let result = Zeroizing::new(result.map_err(code)?);
+    *out_len = result.len();
+    if result.len() > out_cap {
+        return Err(TACKY_OTR_E_LENGTH);
+    }
+    // SAFETY: `out` holds `out_cap` bytes, and `out_cap` is at least the length.
+    unsafe { bytes_mut(out, result.len()) }?.copy_from_slice(&result);
+    Ok(())
+}
 
 /// The long-term DSA key (`tacky_otr_dsa_t`).
 pub type TackyOtrDsa = DsaKey;
@@ -56,7 +171,7 @@ fn cipher_of(which: c_int) -> Result<AkeCipher, c_int> {
     match which {
         TACKY_OTR_C => Ok(AkeCipher::C),
         TACKY_OTR_C_PRIME => Ok(AkeCipher::CPrime),
-        _ => Err(TACKY_CRYPTO_E_ARG),
+        _ => Err(TACKY_OTR_E_ARG),
     }
 }
 
@@ -66,7 +181,7 @@ fn mac_of(which: c_int) -> Result<AkeMac, c_int> {
         TACKY_OTR_M2 => Ok(AkeMac::M2),
         TACKY_OTR_M1_PRIME => Ok(AkeMac::M1Prime),
         TACKY_OTR_M2_PRIME => Ok(AkeMac::M2Prime),
-        _ => Err(TACKY_CRYPTO_E_ARG),
+        _ => Err(TACKY_OTR_E_ARG),
     }
 }
 
@@ -74,9 +189,9 @@ fn mac_of(which: c_int) -> Result<AkeMac, c_int> {
 ///
 /// # Safety
 /// `out` is null or writable.
-unsafe fn put<T>(out: *mut *mut T, value: Result<T, crate::Error>) -> Result<(), c_int> {
+unsafe fn put<T>(out: *mut *mut T, value: Result<T, Error>) -> Result<(), c_int> {
     // SAFETY: by this function's contract.
-    let out = unsafe { out.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)?;
+    let out = unsafe { out.as_mut() }.ok_or(TACKY_OTR_E_NULL)?;
     *out = Box::into_raw(Box::new(value.map_err(code)?));
     Ok(())
 }
@@ -87,7 +202,7 @@ unsafe fn put<T>(out: *mut *mut T, value: Result<T, crate::Error>) -> Result<(),
 /// `p` is null or a live object from its `_new`, not used by another thread.
 unsafe fn obj<'a, T>(p: *const T) -> Result<&'a T, c_int> {
     // SAFETY: by this function's contract.
-    unsafe { p.as_ref() }.ok_or(TACKY_CRYPTO_E_NULL)
+    unsafe { p.as_ref() }.ok_or(TACKY_OTR_E_NULL)
 }
 
 /// The object at `p`, for a call that changes it.
@@ -96,7 +211,7 @@ unsafe fn obj<'a, T>(p: *const T) -> Result<&'a T, c_int> {
 /// As [`obj`].
 unsafe fn obj_mut<'a, T>(p: *mut T) -> Result<&'a mut T, c_int> {
     // SAFETY: by this function's contract.
-    unsafe { p.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)
+    unsafe { p.as_mut() }.ok_or(TACKY_OTR_E_NULL)
 }
 
 /// Free and wipe the object at `p` (null is nothing).
@@ -118,13 +233,13 @@ unsafe fn free<T>(p: *mut T) {
 /// `flag` is null or writable.
 unsafe fn set_flag(flag: *mut c_int, value: bool) -> Result<(), c_int> {
     // SAFETY: by this function's contract.
-    *unsafe { flag.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)? = c_int::from(value);
+    *unsafe { flag.as_mut() }.ok_or(TACKY_OTR_E_NULL)? = c_int::from(value);
     Ok(())
 }
 
 /// Refuse a buffer smaller than `need` before a call that changes state.
 fn room(out_cap: usize, need: usize) -> Result<(), c_int> {
-    if out_cap < need { Err(TACKY_CRYPTO_E_LENGTH) } else { Ok(()) }
+    if out_cap < need { Err(TACKY_OTR_E_LENGTH) } else { Ok(()) }
 }
 
 // ---- the long-term key ----------------------------------------------------
@@ -230,7 +345,7 @@ pub unsafe extern "C" fn tacky_otr_fingerprint(public: *const u8, public_len: us
     run(|| {
         // SAFETY: the header asks for `public_len` readable bytes and 20 writable ones.
         unsafe {
-            let fp = dsa::fingerprint_of(bytes(public, public_len)?).ok_or(code(crate::Error::Invalid))?;
+            let fp = dsa::fingerprint_of(bytes(public, public_len)?).ok_or(code(Error::Invalid))?;
             exact(fp.to_vec(), out, dsa::FINGERPRINT_LEN)
         }
     })
@@ -408,7 +523,7 @@ pub unsafe extern "C" fn tacky_otr_dh_check(mpi: *const u8, len: usize) -> c_int
     run(|| {
         // SAFETY: the header asks for `len` readable bytes.
         let mpi = unsafe { bytes(mpi, len) }?;
-        if ake::check_public(mpi) { Ok(()) } else { Err(code(crate::Error::Invalid)) }
+        if ake::check_public(mpi) { Ok(()) } else { Err(code(Error::Invalid)) }
     })
 }
 
@@ -646,7 +761,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step4(
             let payload = bytes(payload, len)?;
             let smp = obj_mut(smp)?;
             if matched.is_null() {
-                return Err(TACKY_CRYPTO_E_NULL);
+                return Err(TACKY_OTR_E_NULL);
             }
             let (message, ok) = smp.step4(payload).map_err(code)?;
             set_flag(matched, ok)?;
@@ -667,7 +782,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step5(smp: *mut TackyOtrSmp, payload: *co
             let payload = bytes(payload, len)?;
             let smp = obj_mut(smp)?;
             if matched.is_null() {
-                return Err(TACKY_CRYPTO_E_NULL);
+                return Err(TACKY_OTR_E_NULL);
             }
             let ok = smp.step5(payload).map_err(code)?;
             set_flag(matched, ok)
@@ -683,4 +798,22 @@ pub unsafe extern "C" fn tacky_otr_smp_step5(smp: *mut TackyOtrSmp, payload: *co
 pub unsafe extern "C" fn tacky_otr_smp_free(smp: *mut TackyOtrSmp) {
     // SAFETY: the header's contract.
     unsafe { free(smp) }
+}
+
+// What tests/ffi.rs cannot reach through the ABI: the arithmetic does not
+// panic, and the operating system's generator does not fail on demand.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_reported_not_unwound() {
+        assert_eq!(run(|| panic!("below the boundary")), TACKY_OTR_E_INTERNAL);
+    }
+
+    #[test]
+    fn errors_map_to_their_codes() {
+        let codes = [Error::Random, Error::Length, Error::Invalid].map(code);
+        assert_eq!(codes, [TACKY_OTR_E_RANDOM, TACKY_OTR_E_LENGTH, TACKY_OTR_E_INVALID]);
+    }
 }

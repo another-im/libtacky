@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """An independent SMP (OTR version 3) over Python's integers, for the
-known-answer vectors in src/otr/smp.rs: prints the SHA-256 of each
+known-answer vectors in src/smp.rs: prints the SHA-256 of each
 message's payload when the n-th random exponent of a side is 2^n mod p,
 n counting from 101 (Alice) and 201 (Bob)."""
 import hashlib

@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 use std::ffi::c_int;
 use std::ptr::{null, null_mut};
 
-use tacky_crypto::ffi::*;
-use tacky_crypto::otr::ffi::*;
+use tacky_otr::ffi::*;
 
 /// MPI(x) for a magnitude.
 fn mpi(magnitude: &[u8]) -> Vec<u8> {
@@ -201,7 +200,7 @@ fn ake_data_and_smp_through_the_c_abi() {
         assert_eq!(opened, gx);
         let mut bad = hashgx;
         bad[0] ^= 1;
-        assert_eq!(tacky_otr_open_commit(r.as_ptr(), enc.as_ptr(), enc.len(), bad.as_ptr(), opened.as_mut_ptr(), 196, &mut opened_len), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(tacky_otr_open_commit(r.as_ptr(), enc.as_ptr(), enc.len(), bad.as_ptr(), opened.as_mut_ptr(), 196, &mut opened_len), TACKY_OTR_E_INVALID);
         let mut ssid_a = [0u8; 8];
         assert_eq!(tacky_otr_dh_agree(alice.dh, opened.as_ptr(), opened.len(), ssid_a.as_mut_ptr()), 0);
         assert_eq!(ssid_a, ssid_b);
@@ -213,7 +212,7 @@ fn ake_data_and_smp_through_the_c_abi() {
         assert_eq!(alice_fp, fingerprint(alice.dsa));
         for p in [&alice, &bob] {
             assert_eq!(tacky_otr_dh_forget(p.dh), 0);
-            assert_eq!(tacky_otr_dh_reveal(p.dh, r.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
+            assert_eq!(tacky_otr_dh_reveal(p.dh, r.as_mut_ptr()), TACKY_OTR_E_INVALID);
         }
 
         // Data: the AKE's pairs are keyid 1 of each side.
@@ -236,11 +235,11 @@ fn ake_data_and_smp_through_the_c_abi() {
         tag[0] ^= 1;
         assert_eq!(tacky_otr_keys_verify(kb, ct.as_ptr(), ct.len(), tag.as_ptr(), 20, &mut valid), 0);
         assert_eq!(valid, 0);
-        let (mut ra, mut sb) = ([0u8; 20], [0u8; 20]);
+        let mut ra = [0u8; 20];
         assert_eq!(tacky_otr_keys_reveal(kb, ra.as_mut_ptr()), 0);
         tag[0] ^= 1;
         // Bob's receiving MAC key is Alice's sending one: verify a tag under it.
-        assert_eq!(tacky_crypto_hmac(TACKY_CRYPTO_SHA1, ra.as_ptr(), 20, ct.as_ptr(), ct.len(), sb.as_mut_ptr(), 20), 0);
+        let sb = tacky_crypto::hash::hmac(tacky_crypto::hash::Hash::Sha1, &ra, &ct);
         assert_eq!(sb, tag);
         let (mut ea, mut eb) = ([0u8; 32], [0u8; 32]);
         assert_eq!(tacky_otr_keys_extra(ka, ea.as_mut_ptr()), 0);
@@ -263,20 +262,20 @@ fn every_documented_error() {
     let (mut buf, mut len, mut flag) = ([0u8; 64], 0usize, -1);
     unsafe {
         // Null outs and objects.
-        assert_eq!(tacky_otr_dsa_generate(null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dh_new(null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_smp_new(null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dsa_import(null(), 5, &mut key), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dsa_import(buf.as_ptr(), 3, &mut key), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(tacky_otr_dsa_generate(null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dh_new(null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_smp_new(null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dsa_import(null(), 5, &mut key), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dsa_import(buf.as_ptr(), 3, &mut key), TACKY_OTR_E_INVALID);
         assert!(key.is_null());
-        assert_eq!(tacky_otr_dsa_export(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dsa_public(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dsa_fingerprint(null(), buf.as_mut_ptr()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dsa_sign(null(), buf.as_ptr(), buf.as_mut_ptr()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dh_public(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_dh_forget(null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_keys_mac(null(), null(), 0, buf.as_mut_ptr()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_smp_step2a(null_mut(), null(), 0), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_dsa_export(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dsa_public(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dsa_fingerprint(null(), buf.as_mut_ptr()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dsa_sign(null(), buf.as_ptr(), buf.as_mut_ptr()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dh_public(null(), buf.as_mut_ptr(), 64, &mut len), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dh_forget(null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_keys_mac(null(), null(), 0, buf.as_mut_ptr()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_smp_step2a(null_mut(), null(), 0), TACKY_OTR_E_NULL);
         // Free of null is nothing.
         tacky_otr_dsa_free(null_mut());
         tacky_otr_dh_free(null_mut());
@@ -285,76 +284,76 @@ fn every_documented_error() {
 
         assert_eq!(tacky_otr_dh_new(&mut dh), 0);
         // Before agreement and commitment.
-        assert_eq!(tacky_otr_dh_reveal(dh, buf.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_dh_mac(dh, TACKY_OTR_M1, null(), 0, buf.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_dh_mac(dh, 9, null(), 0, buf.as_mut_ptr()), TACKY_CRYPTO_E_ARG);
-        assert_eq!(tacky_otr_dh_crypt(dh, 9, null(), 0, buf.as_mut_ptr(), 64, &mut len), TACKY_CRYPTO_E_ARG);
-        assert_eq!(tacky_otr_dh_verify(dh, 0, null(), 0, buf.as_ptr(), 20, &mut flag), TACKY_CRYPTO_E_ARG);
+        assert_eq!(tacky_otr_dh_reveal(dh, buf.as_mut_ptr()), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_dh_mac(dh, TACKY_OTR_M1, null(), 0, buf.as_mut_ptr()), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_dh_mac(dh, 9, null(), 0, buf.as_mut_ptr()), TACKY_OTR_E_ARG);
+        assert_eq!(tacky_otr_dh_crypt(dh, 9, null(), 0, buf.as_mut_ptr(), 64, &mut len), TACKY_OTR_E_ARG);
+        assert_eq!(tacky_otr_dh_verify(dh, 0, null(), 0, buf.as_ptr(), 20, &mut flag), TACKY_OTR_E_ARG);
         // A commitment wants room for the largest MPI before it runs.
         let mut hash = [0u8; 32];
-        assert_eq!(tacky_otr_dh_commit(dh, buf.as_mut_ptr(), 64, &mut len, hash.as_mut_ptr()), TACKY_CRYPTO_E_LENGTH);
+        assert_eq!(tacky_otr_dh_commit(dh, buf.as_mut_ptr(), 64, &mut len, hash.as_mut_ptr()), TACKY_OTR_E_LENGTH);
         let mut big = [0u8; TACKY_OTR_MPI_MAX];
-        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, null_mut()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, null_mut()), TACKY_OTR_E_NULL);
         assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, hash.as_mut_ptr()), 0);
-        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, hash.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, hash.as_mut_ptr()), TACKY_OTR_E_INVALID);
         // Public keys that are not.
         let one = mpi(&[1]);
-        assert_eq!(tacky_otr_dh_check(one.as_ptr(), one.len()), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_dh_agree(dh, one.as_ptr(), one.len(), buf.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_dh_agree(dh, one.as_ptr(), one.len(), null_mut()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_dh_check(one.as_ptr(), one.len()), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_dh_agree(dh, one.as_ptr(), one.len(), buf.as_mut_ptr()), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_dh_agree(dh, one.as_ptr(), one.len(), null_mut()), TACKY_OTR_E_NULL);
         let mut k = null_mut();
-        assert_eq!(tacky_otr_keys_new(dh, one.as_ptr(), one.len(), &mut k), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(tacky_otr_keys_new(dh, one.as_ptr(), one.len(), &mut k), TACKY_OTR_E_INVALID);
         assert!(k.is_null());
         // A MAC of the wrong length.
         let gy = dh_public(dh);
         assert_eq!(tacky_otr_dh_agree(dh, gy.as_ptr(), gy.len(), buf.as_mut_ptr()), 0);
-        assert_eq!(tacky_otr_dh_verify(dh, TACKY_OTR_M2, null(), 0, buf.as_ptr(), 19, &mut flag), TACKY_CRYPTO_E_LENGTH);
-        assert_eq!(tacky_otr_dh_verify(dh, TACKY_OTR_M2, null(), 0, buf.as_ptr(), 20, null_mut()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_dh_verify(dh, TACKY_OTR_M2, null(), 0, buf.as_ptr(), 19, &mut flag), TACKY_OTR_E_LENGTH);
+        assert_eq!(tacky_otr_dh_verify(dh, TACKY_OTR_M2, null(), 0, buf.as_ptr(), 20, null_mut()), TACKY_OTR_E_NULL);
         let k = keys(dh, &gy);
-        assert_eq!(tacky_otr_keys_encrypt(k, null(), null(), 0, buf.as_mut_ptr(), 64, &mut len), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_keys_encrypt(k, buf.as_ptr(), buf.as_ptr(), 64, buf.as_mut_ptr(), 10, &mut len), TACKY_CRYPTO_E_LENGTH);
+        assert_eq!(tacky_otr_keys_encrypt(k, null(), null(), 0, buf.as_mut_ptr(), 64, &mut len), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_keys_encrypt(k, buf.as_ptr(), buf.as_ptr(), 64, buf.as_mut_ptr(), 10, &mut len), TACKY_OTR_E_LENGTH);
         assert_eq!(len, 64, "the length a too small buffer needs");
-        assert_eq!(tacky_otr_keys_verify(k, null(), 0, buf.as_ptr(), 20, null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_keys_reveal(k, null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_keys_extra(k, null_mut()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_keys_verify(k, null(), 0, buf.as_ptr(), 20, null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_keys_reveal(k, null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_keys_extra(k, null_mut()), TACKY_OTR_E_NULL);
         tacky_otr_keys_free(k);
         tacky_otr_dh_free(dh);
 
         // Signatures and keys a peer could send.
         let m = [7u8; 32];
-        assert_eq!(tacky_otr_dsa_verify(buf.as_ptr(), 4, m.as_ptr(), buf.as_ptr(), 40, &mut flag), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_fingerprint(buf.as_ptr(), 4, buf.as_mut_ptr()), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_dsa_verify(buf.as_ptr(), 4, null(), buf.as_ptr(), 40, &mut flag), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_otr_dsa_verify(buf.as_ptr(), 4, m.as_ptr(), buf.as_ptr(), 40, &mut flag), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_fingerprint(buf.as_ptr(), 4, buf.as_mut_ptr()), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_dsa_verify(buf.as_ptr(), 4, null(), buf.as_ptr(), 40, &mut flag), TACKY_OTR_E_NULL);
 
         // SMP: room first, order, nulls.
         let mut s = null_mut();
         assert_eq!(tacky_otr_smp_new(&mut s), 0);
         let f = [1u8; 20];
         let mut out = vec![0u8; TACKY_OTR_SMP_MAX];
-        assert_eq!(tacky_otr_smp_step1(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_CRYPTO_E_LENGTH);
-        assert_eq!(tacky_otr_smp_step1(s, null(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_smp_step2b(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_CRYPTO_E_LENGTH);
-        assert_eq!(tacky_otr_smp_step2b(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_smp_step3(s, null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_CRYPTO_E_LENGTH);
-        assert_eq!(tacky_otr_smp_step3(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), 100, &mut len, &mut flag), TACKY_CRYPTO_E_LENGTH);
-        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len, null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len, &mut flag), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_smp_step5(s, null(), 0, null_mut()), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_otr_smp_step5(s, null(), 0, &mut flag), TACKY_CRYPTO_E_INVALID);
-        assert_eq!(tacky_otr_smp_step2a(s, buf.as_ptr(), 4), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(tacky_otr_smp_step1(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_OTR_E_LENGTH);
+        assert_eq!(tacky_otr_smp_step1(s, null(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_smp_step2b(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_OTR_E_LENGTH);
+        assert_eq!(tacky_otr_smp_step2b(s, f.as_ptr(), f.as_ptr(), f.as_ptr(), null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_smp_step3(s, null(), 0, out.as_mut_ptr(), 100, &mut len), TACKY_OTR_E_LENGTH);
+        assert_eq!(tacky_otr_smp_step3(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), 100, &mut len, &mut flag), TACKY_OTR_E_LENGTH);
+        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len, null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_smp_step4(s, null(), 0, out.as_mut_ptr(), out.len(), &mut len, &mut flag), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_smp_step5(s, null(), 0, null_mut()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_smp_step5(s, null(), 0, &mut flag), TACKY_OTR_E_INVALID);
+        assert_eq!(tacky_otr_smp_step2a(s, buf.as_ptr(), 4), TACKY_OTR_E_INVALID);
         tacky_otr_smp_free(s);
     }
 }
 
-/// Every `tacky_otr_*` function of src/otr/ffi.rs is declared in the
+/// Every `tacky_otr_*` function of src/ffi.rs is declared in the
 /// header and every one declared there is defined, and the constants agree.
 #[test]
 fn header_and_source_name_the_same_otr_functions() {
     let ident = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
-    let source = include_str!("../src/otr/ffi.rs");
+    let source = include_str!("../src/ffi.rs");
     let defined: BTreeSet<&str> = source.split("#[unsafe(no_mangle)]").skip(1).filter_map(|s| s.split_once(" fn ")?.1.split('(').next()).collect();
-    let header = include_str!("../include/tacky_crypto.h");
+    let header = include_str!("../include/tacky_otr.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_otr_")).collect();
     assert_eq!(defined.len(), 37, "{defined:?}");
@@ -367,11 +366,33 @@ fn header_and_source_name_the_same_otr_functions() {
         ("TACKY_OTR_M1_PRIME ", TACKY_OTR_M1_PRIME as i64),
         ("TACKY_OTR_M2_PRIME ", TACKY_OTR_M2_PRIME as i64),
         ("TACKY_OTR_MPI_MAX ", TACKY_OTR_MPI_MAX as i64),
+        ("TACKY_OTR_E_RANDOM ", TACKY_OTR_E_RANDOM as i64),
+        ("TACKY_OTR_E_LENGTH ", TACKY_OTR_E_LENGTH as i64),
+        ("TACKY_OTR_E_INVALID ", TACKY_OTR_E_INVALID as i64),
+        ("TACKY_OTR_E_NULL ", TACKY_OTR_E_NULL as i64),
+        ("TACKY_OTR_E_ARG ", TACKY_OTR_E_ARG as i64),
+        ("TACKY_OTR_E_INTERNAL ", TACKY_OTR_E_INTERNAL as i64),
     ] {
         let line = header.lines().find(|l| l.starts_with(&format!("#define {name}"))).unwrap_or_else(|| panic!("{name}"));
-        assert_eq!(line.split_whitespace().last().unwrap().parse::<i64>().unwrap(), value, "{name}");
+        let text = line.split_whitespace().last().unwrap().trim_start_matches('(').trim_end_matches(')');
+        assert_eq!(text.parse::<i64>().unwrap(), value, "{name}");
     }
     assert_eq!(TACKY_OTR_SMP_MAX, 4 + 11 * 196);
     assert_eq!(TACKY_OTR_DSA_EXPORT_MAX, 1 + 3 * 516 + 2 * 28);
     assert_eq!(TACKY_OTR_DSA_PUBLIC_MAX, 2 + 3 * 516 + 28);
+}
+
+/// The header compiles as C. A machine without `cc` fails the test rather
+/// than passing it unchecked, unless TACKY_CRYPTO_NO_CC is set, which says
+/// so (tacky-crypto's switch, for every crate of the tree).
+#[test]
+fn header_compiles_as_c() {
+    let header = concat!(env!("CARGO_MANIFEST_DIR"), "/include/tacky_otr.h");
+    match std::process::Command::new("cc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-x", "c", header]).status() {
+        Ok(status) => assert!(status.success(), "the header does not compile"),
+        Err(_) if std::env::var_os("TACKY_CRYPTO_NO_CC").is_some() => {
+            eprintln!("TACKY_CRYPTO_NO_CC is set and there is no cc on PATH: the header's syntax is left unchecked")
+        }
+        Err(e) => panic!("no cc to compile the header with ({e}); set TACKY_CRYPTO_NO_CC to skip this check"),
+    }
 }

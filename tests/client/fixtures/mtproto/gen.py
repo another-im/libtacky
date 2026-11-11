@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Vectors for tacky-crypto's MTProto 2.0 end-to-end primitives, from a
+"""Vectors for tacky-mtproto's MTProto 2.0 end-to-end primitives, from a
 second implementation.
 
 Telegram's secret chats (core.telegram.org/api/end-to-end, /mtproto/
 description, /mtproto/security_guidelines) are checked here by code that
-shares nothing with tacky-crypto's src/mtproto.rs: hashlib for SHA-1,
+shares nothing with tacky-mtproto's src/lib.rs: hashlib for SHA-1,
 SHA-256 and MD5, tgcrypto (pinned below; Pyrogram's C AES, the IGE every
 Python Telegram client runs) for AES-256-IGE, Python's own integers for the
 Diffie-Hellman arithmetic, and the message key and KDF written out from the
@@ -27,12 +27,12 @@ Made with, from the repository root (a throwaway container, nothing on the
 host):
 
     podman run --rm -v $PWD/tests/client/fixtures/mtproto:/w:Z \\
-        -v $PWD/tacky-crypto/tests/mtproto:/c:Z \\
+        -v $PWD/tacky-mtproto/tests/mtproto:/c:Z \\
         docker.io/library/python:3.11-slim \\
         sh -c 'pip install -q --only-binary=:all: tgcrypto==1.2.5 && python3 /w/gen.py /w /c'
 
 It writes vectors.txt into each directory it is given (the same bytes: the
-Tcl suite reads the first, tacky-crypto's own tests the second, so the
+Tcl suite reads the first, tacky-mtproto's own tests the second, so the
 crate stays whole on its own). One vector per line, `kind name key=hex ...`
 (an integer in decimal where the field says so); every random value comes
 from a fixed seed, so a rerun writes the same bytes.

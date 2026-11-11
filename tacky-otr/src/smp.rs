@@ -16,9 +16,9 @@
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::Error;
-use crate::hash::{self, Hash};
-use crate::otr::group::{self, Int, MAX_BYTES};
-use crate::otr::mpi;
+use tacky_crypto::hash::{self, Hash};
+use crate::group::{self, Int, MAX_BYTES};
+use crate::mpi;
 
 /// The random exponents' length: the group's.
 pub const EXPONENT_BITS: usize = 1536;
