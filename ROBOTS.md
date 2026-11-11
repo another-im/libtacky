@@ -591,6 +591,35 @@ until its owner configures it (muc_room_locking, on by default, 5 minutes,
 item-not-found to anyone else, our own other device under our nick too;
 the rig's conference service has it off, lockedconf.example.local on).
 
+**What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
+XEP-0410 self-ping between a nick change and the room's answer (Rooms
+nickTo, nickSince): the ping waits for the answer (NickSettled) or
+PingRetryMs of a live stream (a resume restarts the wait). Our presence
+(`status`, a module's extension) waits for that answer too (SendOwn, Rooms
+owed): to the old nick the room reads it as a change back, to the new one as
+the change asked again. The ids of joins given up on a stream -- superseded,
+refused, timed out, or of a stay the room ended (a retry can reach it after
+a kick) -- are kept (Abandoned): a room that answers one late has us without
+the host knowing, and is left: at once when we no longer track the room;
+when a join is pending there, only if that join fails (Rooms stray; leaving
+at once would take the new nick out too: Prosody routes an unavailable to
+the occupant whatever nick it names). While a join is pending a 110 removal
+before the join's own answer ends an earlier stay, not the join -- a room
+answers a join with roster and self-presence in one go and refuses with an
+error -- unless a leave of ours is out, the room is destroyed (under the
+join's nick) or the service shuts down (332); without 303 it drops what that
+stay showed (`<Left> -failed 1`). A destruction told to another nick than
+the pending join's ends that old stay only; the room answers the join itself.
+An unavailable with no status code from the pending join's nick is the
+occupant there before us (Prosody's "pre-existing session" again, a join
+read as a nick change into our other device's nick), not us. A join
+replacing a pending one keeps the occupants that one was shown: if the room
+took it, it reads the new join as a nick change, which brings no roster. A
+fresh stream drops what pending joins were shown on the old session.
+ejabberd's legacy join (a status to a room we left, groupchat 1.0) is still
+followed by nothing: whether to leave a room that shows us 110 untracked and
+without an id of ours is open.
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite

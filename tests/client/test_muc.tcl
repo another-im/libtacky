@@ -2126,6 +2126,62 @@ test muc-self-ping-remote-server-timeout-keeps-room-joined \
         c muc is_joined -jid room@muc.example.com
     } -result 1
 
+test muc-self-ping-waits-for-the-nick-change-answer \
+    {XEP-0410 3.1: no self-ping while our nick change is unanswered; it goes to the new nick once the room answers} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc nick -jid room@muc.example.com -nick me2
+        c.conn clear
+        c bus publish <Resumed>; update idletasks
+        set during [llength [muc_self_ping_iqs]]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me2
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me2 self 1]
+        update idletasks
+        list $during [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
+    } -result {0 room@muc.example.com/me2}
+
+test muc-self-ping-waits-for-a-refused-nick-change \
+    {a refused nick change lets the held self-ping go, to the nick we kept} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc nick -jid room@muc.example.com -nick bob
+        c.conn clear
+        c bus publish <Resumed>; update idletasks
+        set during [llength [muc_self_ping_iqs]]
+        c.conn feed [j presence -type error -from room@muc.example.com/bob {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        list $during [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
+    } -result {0 room@muc.example.com/me}
+
+test muc-self-ping-not-held-forever-by-an-unanswered-nick-change \
+    {a nick change the room never answers holds the self-ping back the retry delay, no longer} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 100000 60 {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            c muc nick -jid room@muc.example.com -nick me2
+            c.conn clear
+            c bus publish <Resumed>; update idletasks
+            set during [llength [muc_self_ping_iqs]]
+            muc_wait 150
+            list $during [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
+        }
+    } -result {0 room@muc.example.com/me}
+
 # -- Error handling -----------------------------------------------------------
 
 test muc-error-event {<Error> event fires on presence error} \
@@ -7029,3 +7085,292 @@ test muc-join-after-an-unanswered-leave-tells-the-stay-ended \
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         set ::evlog
     } -result {{<Left> me 0} {<Joined> me 0}}
+
+# Presences of ours leaving $room since the last clear: their `to`, each.
+proc muc_leaves_to {room} {
+    set out {}
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @type] eq "unavailable"
+                && [jid bare [xsearch $st -get @to]] eq $room} {
+            lappend out [xsearch $st -get @to]
+        }
+    }
+    return $out
+}
+
+test muc-superseded-join-taken-then-the-new-nick-refused-leaves \
+    {joining as me, then as ann: the room takes me (its id) and refuses ann; the join fails and the room is left, not kept with us as a ghost} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/ann] -get @id]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        set during [list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]]
+        c.conn feed [muc_refusal room@muc.example.com ann $id2 conflict]
+        list $during [c muc is_joined -jid room@muc.example.com] \
+            [muc_leaves_to room@muc.example.com]
+    } -result {{0 {}} 0 room@muc.example.com/me}
+
+test muc-superseded-join-taken-then-the-new-nick-taken-stays \
+    {joining as me, then as ann: the room takes me, then ann as a nick change from it; joined as ann, nothing left} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/ann] -get @id]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        set p [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick ann
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [dict set p attrs id $id2]
+        set p [muc_presence from room@muc.example.com/ann self 1]
+        c.conn feed [dict set p attrs id $id2]
+        list [c muc is_joined -jid room@muc.example.com] \
+            [c muc my_nick -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
+    } -result {1 ann {}}
+
+test muc-join-given-up-then-answered-is-left \
+    {a join refused (another presence's refusal aside) and dropped: the room's late acceptance of an earlier join of ours (its id) is left at once} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/ann] -get @id]
+        c.conn feed [muc_refusal room@muc.example.com ann $id2 forbidden]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
+    } -result {0 room@muc.example.com/me}
+
+test muc-self-presence-of-an-untracked-room-without-our-id-is-not-left \
+    {a 110 from a room we never asked of on this stream (no id of ours) is left alone} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id mj999999]
+        muc_leaves_to room@muc.example.com
+    } -result {}
+
+test muc-status-during-a-nick-change-waits-for-the-answer \
+    {a status set while our nick change is unanswered is not sent to the old nick (a change back); it goes to the new one once the room has us there} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc nick -jid room@muc.example.com -nick me2
+        c.conn clear
+        c muc status -jid room@muc.example.com -show away
+        set during [muc_room_presences room@muc.example.com]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me2
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me2 self 1]
+        list $during [muc_room_presences room@muc.example.com]
+    } -result {{} {{room@muc.example.com/me2 0 away}}}
+
+test muc-status-during-a-refused-nick-change-goes-to-the-kept-nick \
+    {a status held by a nick change the room refuses goes to the nick we kept} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc nick -jid room@muc.example.com -nick bob
+        c.conn clear
+        c muc status -jid room@muc.example.com -show dnd
+        c.conn feed [j presence -type error -from room@muc.example.com/bob {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        muc_room_presences room@muc.example.com
+    } -result {{room@muc.example.com/me 0 dnd}}
+
+test muc-self-ping-wait-for-a-nick-change-starts-at-the-resume \
+    {a nick change written while the link was down holds the self-ping the retry delay from the resume, not from the write} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 100000 100 {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            c muc nick -jid room@muc.example.com -nick me2
+            muc_wait 150
+            c.conn clear
+            c bus publish <Resumed>; update idletasks
+            set during [llength [muc_self_ping_iqs]]
+            muc_wait 200
+            list $during [llength [muc_self_ping_iqs]]
+        }
+    } -result {0 1}
+
+test muc-destruction-told-to-an-earlier-stay-leaves-the-join \
+    {left as me2 (no echo yet) and joining as me: the room's destruction told to me2 ends that stay, not the join, which the room answers itself} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me2
+        c muc leave -jid room@muc.example.com
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got [list error $e] }}]
+        set id [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me2 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation owner
+                j destroy { j reason -body gone }
+                j status -code 110
+            }
+        }]
+        set during [list [c muc IsJoining room@muc.example.com] $::got]
+        set p [muc_presence from room@muc.example.com/me self 1 codes 201 affiliation owner role moderator]
+        c.conn feed [dict set p attrs id $id]
+        update
+        list $during [c muc is_joined -jid room@muc.example.com] $::got
+    } -result {{1 {}} 1 ok}
+
+test muc-join-replacing-a-pending-one-keeps-its-occupants \
+    {joining as me2 (ann shown), then as me: the room takes me2 and renames it me; ann, sent once, is still in the roster} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me2
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me2] -get @id]
+        c.conn feed [muc_presence from room@muc.example.com/ann self 0]
+        c muc join -jid room@muc.example.com -nick me
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c.conn feed [muc_presence from room@muc.example.com/ben self 0]
+        set p [muc_presence from room@muc.example.com/me2 self 1]
+        c.conn feed [dict set p attrs id $id1]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me2 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        list [c muc is_joined -jid room@muc.example.com] \
+            [lsort [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o nick }]]
+    } -result {1 {ann ben me}}
+
+test muc-stale-stay-ending-drops-what-it-showed \
+    {joining as me (eve shown), then as ann: the room's 110 removal of me ends that stay; eve goes with it (<Left> -failed 1), the join as ann stands} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/eve self 0]
+        c muc join -jid room@muc.example.com -nick ann
+        muc_watch_events {<Joined> <Left>}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 \
+            type unavailable role none affiliation outcast codes 301]
+        list $::evlog [c muc IsJoining room@muc.example.com] \
+            [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o nick }]
+    } -result {{{<Left> ann 1}} 1 {}}
+
+test muc-join-into-our-other-devices-nick-is-not-ended-by-prosodys-notice \
+    {in as me2, joining as me (our other device's): Prosody's role-none unavailable for me with no code is no end of the join; its 303 and 110 complete it} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me2
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me2] -get @id]
+        c muc join -jid room@muc.example.com -nick me
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c.conn feed [muc_presence from room@muc.example.com/me self 0]
+        set p [muc_presence from room@muc.example.com/me2 self 1]
+        c.conn feed [dict set p attrs id $id1]
+        muc_watch_events {<Joined> <Left>}
+        c.conn feed [muc_presence from room@muc.example.com/me self 0 type unavailable role none]
+        set during [list $::evlog [c muc IsJoining room@muc.example.com]]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me2 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id2]
+        list $during $::evlog [c muc is_joined -jid room@muc.example.com]
+    } -result {{{} 1} {{<Joined> me 0}} 1}
+
+test muc-removal-from-an-abandoned-joins-stay-leaves-the-join \
+    {joining as me twice over (the first given up for ann, then me again): the room's late answer to the first, then its kick of that stay, end no join; the pending one's own answer completes it} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        c muc join -jid room@muc.example.com -nick me
+        set id3 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        muc_watch_events {<Joined> <Left>}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 \
+            type unavailable role none codes 307]
+        set during [list $::evlog [c muc IsJoining room@muc.example.com]]
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id3]
+        list $during $::evlog [c muc is_joined -jid room@muc.example.com]
+    } -result {{{} 1} {{<Joined> me 0}} 1}
+
+test muc-kick-before-the-joins-answer-ends-an-earlier-stay \
+    {a 110 kick under the pending join's nick, before the room answered it, ends an earlier stay: the join stands and its own answer completes it} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        muc_watch_events {<Joined> <Left>}
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            role none affiliation none type unavailable self 1 codes 307]
+        set during [list $::got $::evlog [c muc IsJoining room@muc.example.com]]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        list $during $::got $::evlog
+    } -result {{{} {} 1} ok {{<Joined> me 0}}}
+
+test muc-join-presence-repeated-after-a-kick-is-left \
+    {in, then kicked: the room's answer to a join presence of ours it read after the kick (its id) takes us in again, unknown to the host; it is left} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 \
+            type unavailable role none codes 307]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id]
+        list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
+    } -result {0 room@muc.example.com/me}
+
+test muc-fresh-stream-drops-what-a-pending-join-heard \
+    {a join pending across a fresh stream (eve shown on the old one): eve goes with the old session (<Left> -failed 1); the join's answer on the new one brings its own roster} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/eve self 0]
+        muc_watch_events {<Joined> <Left>}
+        c.conn fire_ready 0
+        update
+        c.conn feed [muc_presence from room@muc.example.com/ben self 0]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        list $::evlog [lsort [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o nick }]]
+    } -result {{{<Left> me 1} {<Joined> me 0}} {ben me}}
