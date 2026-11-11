@@ -65,7 +65,7 @@ FUZZ_RUST_TARGETS := \
     core_xml_reader core_xml_element core_hostmeta core_srv core_ws \
     keyring_file keyring_envelope \
     crypto_ffi crypto_otr crypto_mtproto \
-    olm
+    olm matrixrtc_signal matrixrtc_frame
 # C: tacky-media/fuzz/fuzz_<target>.c, all of them against tacky-media's
 # build tree (the `tacky-media` goal's: libdatachannel, Opus, libvpx).
 FUZZ_C_TARGETS := rtcmv_rtp rtcmv_frame_reader rtcma_sdp rtcma_recv tacky_media_sdp

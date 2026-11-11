@@ -30,7 +30,7 @@
 # whose own .gitmodules is the root one) becomes the mirror's .gitmodules.
 set -eu
 
-CRATES="tacky-core tacky-crypto tacky-keyring tacky-omemo tacky-otr tacky-mtproto tacky-media"
+CRATES="tacky-core tacky-crypto tacky-keyring tacky-omemo tacky-otr tacky-mtproto tacky-media tacky-matrixrtc"
 SUBTREE_REMOTE=${SUBTREE_REMOTE:-ssh://git@dev.another.im:3022/another-im}
 
 dry=0

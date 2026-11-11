@@ -23,6 +23,9 @@
  *   X(Tackymtproto)  the package tacky::mtproto, MTProto 2.0's end-to-end
  *                    encryption (Telegram's secret chats) over tacky-mtproto
  *                    (ext/mtproto)
+ *   X(Tackymatrixrtc) the package tacky::matrixrtc, MatrixRTC's media side
+ *                    (LiveKit signalling, frame encryption, key policy) over
+ *                    tacky-matrixrtc (ext/matrixrtc)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -44,5 +47,6 @@
     X(Tackyolm)             \
     X(Tackyotr)             \
     X(Tackymtproto)         \
+    X(Tackymatrixrtc)       \
     X(Tackycrypto)            \
     TACKY_EXTENSIONS_AV(X)

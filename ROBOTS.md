@@ -46,6 +46,8 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             encryption; the secret chats' protocol is tacky/xmpp/mtproto.tcl's
    ├── tacky::olm ─ tacky-olm (Rust, over vodozemac): Olm, Megolm, the SAS
    │             and Ed25519 for Matrix chats through a gateway
+   ├── tacky::matrixrtc ─ tacky-matrixrtc (Rust, sans-I/O): LiveKit
+   │             signalling, LiveKit frame E2EE and the MatrixRTC key policy
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
 
@@ -235,7 +237,11 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
-- `ext/*`: seven stubs-linked Tcl extensions over one shared header layer
+  `tacky-matrixrtc`: MatrixRTC's media side without I/O, LiveKit's
+  signalling (protocol 17) as a state machine, its frame encryption with the
+  key ring, and the outbound key policy, a C ABI over tacky-crypto; the
+  per-frame entry point has tacky-media's frame transform signature.
+- `ext/*`: eight stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
   and nothing prebuilt is dropped there -- what does not build from source
@@ -251,6 +257,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (not in the browser build) |
   | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
   | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
+  | `matrixrtc/` | `tacky::matrixrtc` | `make matrixrtc` | `tacky-matrixrtc`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (not in the browser build) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
   `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
@@ -452,6 +459,24 @@ component to its server domain, so the session's liveness probes a
 component stream under `-ping-interval` exactly like a client one's,
 through `-ping-to` (the component's `-server`, by default its domain minus
 its leftmost label); a component with no `-ping-to` is not probed.
+
+**MatrixRTC's crate (2026-11-11).** `tacky-matrixrtc` holds what of a
+MatrixRTC call is binary, hot or rule-heavy (design: matrixrtc-design-1.3,
+section 4.1): `livekit::proto` (a hand-written subset of livekit_rtc.proto,
+unknown fields skipped), `livekit::Session` (bytes in, frames and events
+out, the publisher offer held until every `add_track` is published),
+`e2ee` (the frame format of livekit-client's e2ee worker, held byte for
+byte to vectors that worker made, `tests/vectors/gen-livekit-e2ee.mjs`) and
+`keys` (matrix-js-sdk's RTCEncryptionManager rules over a fake clock).
+Membership JSON, Olm, tokens and timers stay Tcl's. Events and actions
+cross the C ABI as self-describing records (`src/record.rs`), so the
+binding converts them without knowing each one. The frame transform takes
+the cryptor's mutex per frame; its context is an `Arc`, released by
+`tacky_matrixrtc_transform_ctx_release`. Two differences from LiveKit's
+JavaScript, both supersets: the ratchet window really ratchets up to N steps
+(the worker's re-derives one step each attempt), and the policy rotates for
+the next joiner after the last member left. Codec numbers are the frame
+hook's: Opus 1, VP8 2, VP9 3, H.264 4, AV1 5 (refused), H.265 6.
 
 **Olm and Megolm (2026-10-25).** Matrix's end-to-end encryption, for
 chats with Matrix users through a gateway that holds no key, is the crate

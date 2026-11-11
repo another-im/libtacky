@@ -1,0 +1,60 @@
+# MatrixRTC's media side for a device that joins Matrix calls: LiveKit's
+# signalling (protocol 17) as a state machine that takes and gives bytes,
+# LiveKit's frame encryption (the format of client-sdk-js's e2ee worker,
+# which Element Call uses) with its key ring, and the outbound key policy of
+# matrix-js-sdk's RTCEncryptionManager. Sans-I/O: no socket, no clock, no
+# thread; the caller hands in every WebSocket frame and the time, and sends
+# what comes out. Nothing of Matrix's events or of the key transport is
+# here -- membership JSON, to-device keys, Olm and the timers are the
+# caller's.
+#
+# Its own workspace root, like every crate here: deps.mk builds it by its
+# own manifest into the shared CARGO_TARGET_DIR, always in release (a debug
+# AES-GCM per frame is slow enough to matter to the media suites).
+[workspace]
+
+[package]
+name = "tacky-matrixrtc"
+description = "MatrixRTC media for native clients: LiveKit signalling (protocol 17), LiveKit frame end-to-end encryption and the MatrixRTC key policy, sans-I/O, with a C ABI"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+# `capi`: the C ABI (src/ffi.rs, src/transform.rs), every `#[no_mangle]`
+# function of this crate. On by default, for libtacky_matrixrtc.a and the
+# crate's own tests; off where another crate of ours would depend on this
+# one (none does today), as tacky-crypto's Cargo.toml explains.
+[features]
+default = ["capi"]
+capi = []
+
+[dependencies]
+# The primitives only (HKDF-SHA256, AES-GCM, SHA-256, random bytes), and
+# without its C ABI: libtacky_crypto.a carries that, and a second copy here
+# would clash with it in an archive that rolls both up.
+tacky-crypto = { path = "../tacky-crypto", default-features = false }
+zeroize = "1"
+
+[dev-dependencies]
+# The vectors of tests/vectors/livekit-e2ee.json, read in the tests alone.
+serde_json = "1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"

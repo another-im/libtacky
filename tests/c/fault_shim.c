@@ -5,7 +5,8 @@
  * The core extension calls the FFI through the one shared
  * libtacky_core.so beside it (deps.mk: tackycore.so's RUNPATH), tackyomemo calls the
  * ratchet's ABI it links in and exports, tackyolm likewise tacky-olm's,
- * tackyotr tacky-otr's and tackymtproto tacky-mtproto's, and the profile
+ * tackyotr tacky-otr's, tackymtproto tacky-mtproto's and tackymatrixrtc
+ * tacky-matrixrtc's, and the profile
  * lock calls libc's
  * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the
@@ -47,6 +48,7 @@
 #include "../../tacky-olm/include/tacky_olm.h"
 #include "../../tacky-otr/include/tacky_otr.h"
 #include "../../tacky-mtproto/include/tacky_mtproto.h"
+#include "../../tacky-matrixrtc/include/tacky_matrixrtc.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int
@@ -67,13 +69,14 @@ fault(const char *name, int *code)
 
 /* The real function: libc's are next in the global scope, the FFI's are in
  * libtacky_core.so, the ratchet's in tackyomemo.so, Olm's in tackyolm.so,
- * OTR's in tackyotr.so and MTProto's in tackymtproto.so, which Tcl's `load`
+ * OTR's in tackyotr.so, MTProto's in tackymtproto.so and MatrixRTC's in
+ * tackymatrixrtc.so, which Tcl's `load`
  * brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
  * by their sonames. */
 static void *
 real_fn(const char *name)
 {
-    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so", "tackyolm.so", "tackyotr.so", "tackymtproto.so"};
+    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so", "tackyolm.so", "tackyotr.so", "tackymtproto.so", "tackymatrixrtc.so"};
     void *f = dlsym(RTLD_NEXT, name);
     size_t i;
     for (i = 0; f == NULL && i < sizeof libs / sizeof libs[0]; i++) {
@@ -426,4 +429,43 @@ tacky_mtproto_open(const uint8_t key[256], int32_t x, const uint8_t msg_key[16],
     REAL(tacky_mtproto_open);
     if (fault(__func__, &code)) return code;
     return real(key, x, msg_key, ct, ct_len, out, out_cap, out_len);
+}
+
+int
+tacky_matrixrtc_session_new(const char *sdk, const char *version, int auto_subscribe,
+                            tacky_matrixrtc_session_t **out)
+{
+    int code;
+    REAL(tacky_matrixrtc_session_new);
+    if (fault(__func__, &code)) return code;
+    return real(sdk, version, auto_subscribe, out);
+}
+
+int
+tacky_matrixrtc_session_next_event(tacky_matrixrtc_session_t *s, uint8_t *out, size_t cap, size_t *len)
+{
+    int code;
+    REAL(tacky_matrixrtc_session_next_event);
+    if (fault(__func__, &code)) return code;
+    return real(s, out, cap, len);
+}
+
+int
+tacky_matrixrtc_cryptor_encrypt(tacky_matrixrtc_cryptor_t *c, int codec, int keyframe, uint32_t ssrc,
+                                uint32_t ts, const uint8_t *data, size_t n, uint8_t *out, size_t cap,
+                                size_t *len)
+{
+    int code;
+    REAL(tacky_matrixrtc_cryptor_encrypt);
+    if (fault(__func__, &code)) return code;
+    return real(c, codec, keyframe, ssrc, ts, data, n, out, cap, len);
+}
+
+int
+tacky_matrixrtc_policy_current_index(tacky_matrixrtc_policy_t *p)
+{
+    int code;
+    REAL(tacky_matrixrtc_policy_current_index);
+    if (fault(__func__, &code)) return code;
+    return real(p);
 }
