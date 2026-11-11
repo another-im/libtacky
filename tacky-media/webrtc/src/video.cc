@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -536,9 +537,16 @@ struct PeerVideo {
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
-    std::unique_ptr<Stream> incoming;
-    std::unique_ptr<StreamSink> sink;
-    scoped_refptr<VideoTrackInterface> remote_track;
+    // The peer's video, one stream per track attached (ABI 1.5,
+    // TACKY_MEDIA_CAP_MULTI_RECEIVE), keyed by the name it was attached
+    // with. The sink is declared after the stream it publishes into, so it
+    // goes first.
+    struct Incoming {
+        std::unique_ptr<Stream> stream;
+        std::unique_ptr<StreamSink> sink;
+        scoped_refptr<VideoTrackInterface> track;   // nullptr: no such track
+    };
+    std::map<std::string, Incoming> incoming;
 };
 
 namespace {
@@ -718,7 +726,8 @@ void VideoClosePreview(uint64_t tag) { ReleaseCamera(tag); }
 
 void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
-    if (v->incoming != nullptr) return;
+    // Once per track: each of the peer's video tracks gets a stream of its own.
+    if (v->incoming.count(track) != 0) return;
 
     scoped_refptr<VideoTrackInterface> remote;
     auto found = peer->FindRemoteTrack(track);
@@ -738,24 +747,40 @@ void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string
             break;
         }
     }
+    // One stream per remote track, whatever name it was attached by.
+    if (remote != nullptr) {
+        for (const auto& [name, in] : v->incoming) {
+            if (in.track == remote) return;
+        }
+    }
 
-    v->incoming = std::make_unique<Stream>();
-    if (!v->incoming->Create("incoming", dir)) {
-        v->incoming.reset();
+    PeerVideo::Incoming in;
+    in.stream = std::make_unique<Stream>();
+    if (!in.stream->Create("incoming", dir)) {
         EmitError(peer->tag(), "attachVideoReceiver", "frame stream could not be created", false);
         return;
     }
-    v->sink = std::make_unique<StreamSink>(v->incoming.get());
+    in.sink = std::make_unique<StreamSink>(in.stream.get());
+    std::string mid = "video";
     if (remote != nullptr) {
-        remote->AddOrUpdateSink(v->sink.get(), VideoSinkWants());
-        v->remote_track = remote;
-        RTC_LOG(LS_INFO) << "tacky: incoming video from track " << track << " -> stream";
+        remote->AddOrUpdateSink(in.sink.get(), VideoSinkWants());
+        in.track = remote;
+        for (auto& transceiver : peer->pc()->GetTransceivers()) {
+            if (transceiver->receiver()->track() == remote) {
+                mid = transceiver->mid().value_or(mid);
+                break;
+            }
+        }
+        RTC_LOG(LS_INFO) << "tacky: incoming video from track " << track << " (mid " << mid
+                         << ") -> stream";
     } else {
         RTC_LOG(LS_WARNING) << "tacky: attachVideoReceiver: no remote video track " << track
                             << "; its stream will stay empty";
         EmitError(peer->tag(), "attachVideoReceiver", "no such track: " + track, false);
     }
-    EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_INCOMING, "video", v->incoming->name());
+    const char* name = in.stream->name();
+    v->incoming.emplace(track, std::move(in));
+    EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_INCOMING, mid, name);
 }
 
 void VideoSetEnabled(Peer* peer, bool on) {
@@ -820,9 +845,20 @@ std::vector<CameraInfo> VideoEnumerate() {
 #endif
 }
 
+bool VideoAddExtra(Peer* peer, const std::string& track) {
+    auto video_track = E()->factory->CreateVideoTrack(CameraSourceShared(), track);
+    if (video_track == nullptr) return false;
+    auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
+    if (!sender.ok()) return false;
+    peer->local_tracks[track] = video_track;
+    return true;
+}
+
+bool VideoSending(Peer* peer) { return peer->video != nullptr && peer->video->sender != nullptr; }
+
 void VideoState(Peer* peer, bool* sending, bool* receiving) {
     *sending = peer->video != nullptr && (peer->video->holds_camera || peer->video->holds_screen);
-    *receiving = peer->video != nullptr && peer->video->incoming != nullptr;
+    *receiving = peer->video != nullptr && !peer->video->incoming.empty();
 }
 
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
@@ -836,7 +872,7 @@ void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
     } else if (peer->video->holds_camera && Cam().preview != nullptr) {
         *preview = Cam().preview->published();
     }
-    if (peer->video->incoming != nullptr) *incoming = peer->video->incoming->published();
+    for (const auto& [name, in] : peer->video->incoming) *incoming += in.stream->published();
 }
 
 namespace {
@@ -854,17 +890,15 @@ void VideoReap(Peer* peer) {
     // A stopped transceiver may already be out of the pc's list (libwebrtc
     // drops one once the description that stopped it is applied), so what
     // is gone is what no live transceiver still carries.
-    bool sender_live = false, receiver_live = false;
+    bool sender_live = false;
+    std::set<const MediaStreamTrackInterface*> live_tracks;
     for (auto& transceiver : peer->pc()->GetTransceivers()) {
         if (Ended(transceiver)) continue;
         if (v->sender != nullptr && transceiver->sender() == v->sender) sender_live = true;
-        if (v->remote_track != nullptr &&
-            transceiver->receiver()->track() == v->remote_track) {
-            receiver_live = true;
-        }
+        auto track = transceiver->receiver()->track();
+        if (track != nullptr) live_tracks.insert(track.get());
     }
     bool sender_gone = v->sender != nullptr && !sender_live;
-    bool receiver_gone = v->remote_track != nullptr && !receiver_live;
     if (sender_gone) {
         RTC_LOG(LS_INFO) << "tacky: video sender " << v->local_handle
                          << " ended by a renegotiation";
@@ -880,20 +914,24 @@ void VideoReap(Peer* peer) {
         v->sender = nullptr;
         v->local_handle.clear();
     }
-    if (receiver_gone) {
-        RTC_LOG(LS_INFO) << "tacky: incoming video ended by a renegotiation";
-        if (v->sink != nullptr) v->remote_track->RemoveSink(v->sink.get());
-        v->remote_track = nullptr;
-        v->sink.reset();
-        v->incoming.reset();
+    for (auto it = v->incoming.begin(); it != v->incoming.end();) {
+        PeerVideo::Incoming& in = it->second;
+        if (in.track == nullptr ||
+            live_tracks.count(static_cast<const MediaStreamTrackInterface*>(in.track.get())) != 0) {
+            ++it;
+            continue;
+        }
+        RTC_LOG(LS_INFO) << "tacky: incoming video " << it->first << " ended by a renegotiation";
+        in.track->RemoveSink(in.sink.get());
+        it = v->incoming.erase(it);
     }
 }
 
 void VideoClosePeer(Peer* peer) {
     if (peer->video == nullptr) return;
     PeerVideo* v = peer->video;
-    if (v->remote_track != nullptr && v->sink != nullptr) {
-        v->remote_track->RemoveSink(v->sink.get());
+    for (auto& [name, in] : v->incoming) {
+        if (in.track != nullptr) in.track->RemoveSink(in.sink.get());
     }
     if (v->holds_camera) ReleaseCamera(peer->tag());
     if (v->holds_screen) ReleaseScreen(peer->tag());

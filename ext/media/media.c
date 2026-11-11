@@ -56,6 +56,12 @@
  *   tacky::media::rtc::set-video-device H PC -id ID
  *   tacky::media::rtc::open-preview H NAME ?-device-id ID?
  *   tacky::media::rtc::close-preview H NAME
+ *   tacky::media::rtc::set-frame-transform H PC FN CTX
+ *                                   (ABI 1.5) FN and CTX two addresses as
+ *                                   integers, a frame transform's function
+ *                                   and context, handed over by another
+ *                                   native library's binding; FN 0 clears
+ *   tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.5)
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
  *   tacky::media::rtc::test-camera H     -> dict open opens users preview
  *   tacky::media::rtc::test-screen H     -> dict open users
@@ -288,6 +294,12 @@ typedef void (*TestCameraFn)(TestCameraState *);
 typedef void (*TestScreenFn)(int *, int *);
 typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
 
+/* What ABI 1.5 added: resolved by name beside the table, so a library of
+ * an older minor still loads (NULL there, and the commands refuse with
+ * UNSUPPORTED). */
+typedef int (*SetFrameTransformFn)(tacky_media_pc *, tacky_media_frame_transform_fn, void *);
+typedef int (*SetCodecPreferenceFn)(tacky_media_pc *, tacky_media_media_kind, const char *const *, size_t);
+
 /* One open backend. */
 typedef struct Backend {
     Tcl_Interp *interp;
@@ -298,6 +310,8 @@ typedef struct Backend {
     TestCameraFn test_camera; /* the hooks, or NULL */
     TestStreamsFn test_streams;
     TestScreenFn test_screen;
+    SetFrameTransformFn set_frame_transform;    /* ABI 1.5, or NULL */
+    SetCodecPreferenceFn set_codec_preference;
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -843,6 +857,10 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->test_streams, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_test_screen");
     memcpy(&be->test_screen, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_set_frame_transform");
+    memcpy(&be->set_frame_transform, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_set_codec_preference");
+    memcpy(&be->set_codec_preference, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -875,6 +893,8 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     }
 #else
     be->api = &linkedApi;
+    be->set_frame_transform = tacky_media_set_frame_transform;
+    be->set_codec_preference = tacky_media_set_codec_preference;
 #endif
     if (v[1] != NULL && LoadApi(interp, Tcl_GetString(v[1]), be) != TCL_OK) {
         Tcl_Free((char *) be);
@@ -893,6 +913,9 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     memset(&cfg, 0, sizeof cfg);
     cfg.abi = abi < TACKY_MEDIA_ABI_VERSION ? abi : TACKY_MEDIA_ABI_VERSION;
     be->abi = cfg.abi;
+    /* An older minor's library may have a function of that name; the
+     * ABI spoken says whether it is the header's. */
+    if ((be->abi & 0xffffu) < 5) be->set_frame_transform = NULL, be->set_codec_preference = NULL;
     cfg.frame_dir = Str(v[2]);
     cfg.on_event = OnEvent;
     cfg.user = be;
@@ -970,6 +993,7 @@ CapCount(uint32_t abi)
 {
     if ((abi & 0xffffu) < 2) return 14;     /* DATA_BACKPRESSURE is 1.2's */
     if ((abi & 0xffffu) < 4) return 15;     /* RENEGOTIATE, SCREEN_CAPTURE are 1.4's */
+    if ((abi & 0xffffu) < 5) return 17;     /* MULTI_RECEIVE .. FRAME_TRANSFORM are 1.5's */
     return TACKY_MEDIA_CAP_COUNT;
 }
 
@@ -1542,6 +1566,81 @@ ClosePreviewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "close-preview");
 }
 
+/* -- encoded frames (ABI 1.5) ------------------------------------------- */
+
+static int
+NotThere(Tcl_Interp *interp, const char *what)
+{
+    char msg[200];
+    snprintf(msg, sizeof msg, "%s: the implementation is older than ABI 1.5", what);
+    return atcl_error(interp, PKG, TACKY_MEDIA_E_UNSUPPORTED, "UNSUPPORTED", msg);
+}
+
+/* An address as Tcl holds it: a non-negative wide integer. */
+static int
+Address(Tcl_Interp *interp, Tcl_Obj *val, void **out)
+{
+    Tcl_WideInt w;
+    if (Tcl_GetWideIntFromObj(interp, val, &w) != TCL_OK) return TCL_ERROR;
+    if (w < 0 || (sizeof(void *) < sizeof w && (unsigned long long) w > (uintptr_t) -1)) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("not an address: %s", Tcl_GetString(val)));
+        Tcl_SetErrorCode(interp, "TACKY", PKG, "-1", "INVALID", NULL);
+        return TCL_ERROR;
+    }
+    *out = (void *) (uintptr_t) w;
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::set-frame-transform H PC FN CTX. The pair comes from
+ * the native library that owns the function (its binding hands it to Tcl
+ * as two integers), native to native: this file only passes it on. */
+static int
+SetFrameTransformCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    void *fn, *ctx;
+    tacky_media_frame_transform_fn f;
+    int rc;
+    (void) cd;
+    if (objc != 5) return atcl_wrong_args(interp, 1, objv, "handle pc fn ctx");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK || Address(interp, objv[3], &fn) != TCL_OK
+        || Address(interp, objv[4], &ctx) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    if (be->set_frame_transform == NULL) return NotThere(interp, "set-frame-transform");
+    memcpy(&f, &fn, sizeof f);
+    rc = be->set_frame_transform(pc, f, fn != NULL ? ctx : NULL);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-frame-transform");
+}
+
+/* tacky::media::rtc::set-codec-preference H PC -kind K -codecs L */
+static int
+SetCodecPreferenceCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-kind", "-codecs", NULL };
+    Tcl_Obj *v[2], **elems = NULL;
+    Backend *be;
+    tacky_media_pc *pc;
+    Tcl_Size n = 0, i;
+    const char **names;
+    int kind, rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc -kind k -codecs list");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK
+        || Enum(interp, v[0], MEDIA_KINDS, "kind", 1, TACKY_MEDIA_VIDEO, &kind) != TCL_OK
+        || (v[1] && Tcl_ListObjGetElements(interp, v[1], &n, &elems) != TCL_OK)) {
+        return TCL_ERROR;
+    }
+    if (be->set_codec_preference == NULL) return NotThere(interp, "set-codec-preference");
+    names = (const char **) Tcl_Alloc((n > 0 ? (size_t) n : 1) * sizeof *names);
+    for (i = 0; i < n; i++) names[i] = Tcl_GetString(elems[i]);
+    rc = be->set_codec_preference(pc, (tacky_media_media_kind) kind, names, (size_t) n);
+    Tcl_Free((char *) names);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-codec-preference");
+}
+
 /* -- stats --------------------------------------------------------------- */
 
 /* tacky::media::rtc::stats H PC -> the pc's tacky_media_stats as a dict */
@@ -1700,6 +1799,8 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-video-device", SetVideoDeviceCmd },
         { "open-preview", OpenPreviewCmd },
         { "close-preview", ClosePreviewCmd },
+        { "set-frame-transform", SetFrameTransformCmd },
+        { "set-codec-preference", SetCodecPreferenceCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },
         { "test-screen", TestScreenCmd },

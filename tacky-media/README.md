@@ -97,6 +97,7 @@ Status, per feature:
 | Host | **Logging.** One process-wide sink for libdatachannel's, rtc-ma's, rtc-mv's and the library's lines, with a level. | 🔵 MOSTLY |
 | Host | **Linking.** `libtackymedia.so.1` (engines, Opus and libvpx inside, only `tacky_media_*` exported, RUNPATH `$ORIGIN`) and `libtackymedia.a`, both against a shared libdatachannel; `tacky_media.pc`. No CMake package config yet. | 🟡 WIP |
 | Platforms | **Linux** (x86-64; glibc) built and tested in the container. **macOS** builds on the host with Xcode's toolchain (miniaudio's CoreAudio; no camera backend). **Windows x64** cross-built as `libtackymedia.dll` (`win-lib`), receive-only video, not run here. No Android or iOS build of this stack: libtacky's mobile builds use its libwebrtc backend. | 🟡 WIP |
+| Peers | **ABI 1.5: frame transform, several tracks per pc, codec choice.** `tacky_media_set_frame_transform` (every encoded frame through a caller's function), `multiReceive`, `recvonlyOffer`, `sendonly` and `tacky_media_set_codec_preference` are the webrtc implementation's (`webrtc/README.md`); here the two functions answer `TACKY_MEDIA_E_UNSUPPORTED` and the four flags are 0. | 🔴 TODO |
 | Host | **Either implementation by path.** Both libraries export the same `tacky_media_*` functions and nothing else of the header's, so a host that resolves them by name from a path takes either one; `tacky_media_abi_version` before `tacky_media_open` tells it the ABI it got. | 🔵 MOSTLY |
 
 ## Status and tests

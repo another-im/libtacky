@@ -5,12 +5,14 @@
 #include "screen.h"
 #include "recv_budget.h"
 #include "test_hooks.h"
+#include "transform.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 
 #include "api/audio_options.h"
@@ -23,6 +25,7 @@
 #include "api/set_remote_description_observer_interface.h"
 #include "api/stats/rtc_stats_collector_callback.h"
 #include "api/stats/rtcstats_objects.h"
+#include "pc/session_description.h"
 #include "rtc_base/event.h"
 #include "rtc_base/logging.h"
 
@@ -704,10 +707,43 @@ bool SetDirection(Peer* peer, const std::string& track, tacky_media_direction di
     return true;
 }
 
+// An audio track of ours whose line a description stopped (rejected or
+// removed in a renegotiation) is no track of the pc's any more, as a video
+// one is not (VideoReap). Under g_ops.
+void AudioReap(Peer* peer) {
+    std::set<const MediaStreamTrackInterface*> live;
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->stopped() || transceiver->stopping()) continue;
+        if (auto t = transceiver->sender()->track()) live.insert(t.get());
+    }
+    for (auto it = peer->local_tracks.begin(); it != peer->local_tracks.end();) {
+        if (it->second->kind() == MediaStreamTrackInterface::kAudioKind && live.count(it->second.get()) == 0) {
+            RTC_LOG(LS_INFO) << "tacky: audio track " << it->first << " ended by a renegotiation";
+            it = peer->local_tracks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+// Whether the peer's description lets us send on the line `mid`: a line it
+// marks sendonly or inactive only brings its media (TACKY_MEDIA_CAP_RECVONLY_OFFER).
+bool PeerTakes(Peer* peer, const std::string& mid) {
+    const SessionDescriptionInterface* remote = peer->pc()->remote_description();
+    if (remote == nullptr || remote->description() == nullptr) return true;
+    const MediaContentDescription* line = remote->description()->GetContentDescriptionByName(mid);
+    if (line == nullptr) return true;
+    return line->direction() == RtpTransceiverDirection::kSendRecv ||
+           line->direction() == RtpTransceiverDirection::kRecvOnly;
+}
+
 // Transceivers from a peer's offer only receive, and a callee adds no tracks.
-// Send on each, as libdatachannel does, keyed by the peer's track id that the
-// track event carries and attach is called with; no video on a pc that has
-// none of ours.
+// Send on each line the peer takes media on, as libdatachannel does, keyed
+// by the peer's track id that the track event carries and attach is called
+// with; no video on a pc that has none of ours. A line the peer only sends
+// on (an SFU's subscriber offer: one per track it forwards) stays
+// receive-only, as does a further video line once one sends our camera
+// (one camera per pc): neither is an error.
 void SendOnOfferedLines(Peer* peer, bool no_video) {
     for (auto& transceiver : peer->pc()->GetTransceivers()) {
         if (transceiver->stopped() || transceiver->stopping() ||
@@ -716,10 +752,11 @@ void SendOnOfferedLines(Peer* peer, bool no_video) {
         }
         auto remote = transceiver->receiver()->track();
         if (remote == nullptr) continue;
+        if (!PeerTakes(peer, transceiver->mid().value_or(""))) continue;
         bool ok = false;
         std::string err;
         if (remote->kind() == MediaStreamTrackInterface::kVideoKind) {
-            if (no_video) continue;
+            if (no_video || VideoSending(peer)) continue;
             ok = VideoAddTrack(peer, remote->id(), transceiver);
             if (!ok) err = "video track could not be created";
         } else if (remote->kind() == MediaStreamTrackInterface::kAudioKind) {
@@ -733,6 +770,51 @@ void SendOnOfferedLines(Peer* peer, bool no_video) {
                           transceiver->mid().value_or("?") + ": " + err,
                       false);
         }
+    }
+}
+
+std::string Lower(const std::string& s) {
+    std::string out;
+    for (char c : s) out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    return out;
+}
+
+// The codec order of tacky_media_set_codec_preference on every transceiver
+// of a kind that has one: its names first, in order, then the others as
+// libwebrtc has them (rtx, red and fec among them). Under g_ops.
+void ApplyCodecPrefs(Peer* peer) {
+    if (peer->codec_prefs.empty()) return;
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->stopped() || transceiver->stopping()) continue;
+        int kind = transceiver->media_type() == MediaType::VIDEO ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
+        auto pref = peer->codec_prefs.find(kind);
+        if (pref == peer->codec_prefs.end()) continue;
+        std::vector<RtpCodecCapability> order;
+        if (!pref->second.empty()) {
+            RtpCapabilities caps = E()->factory->GetRtpReceiverCapabilities(transceiver->media_type());
+            std::vector<bool> taken(caps.codecs.size(), false);
+            for (const std::string& name : pref->second) {
+                for (size_t i = 0; i < caps.codecs.size(); i++) {
+                    if (!taken[i] && Lower(caps.codecs[i].name) == name) {
+                        order.push_back(caps.codecs[i]);
+                        taken[i] = true;
+                    }
+                }
+            }
+            for (size_t i = 0; i < caps.codecs.size(); i++) {
+                if (!taken[i]) order.push_back(caps.codecs[i]);
+            }
+        }
+        RTCError e = transceiver->SetCodecPreferences(order);
+        if (!e.ok()) {
+            EmitError(peer->tag(), "setCodecPreference",
+                      std::string("on ") + transceiver->mid().value_or("a new line") + ": " + e.message(),
+                      false);
+        }
+    }
+    // An empty list restored the default once; nothing to keep applying.
+    for (auto it = peer->codec_prefs.begin(); it != peer->codec_prefs.end();) {
+        it = it->second.empty() ? peer->codec_prefs.erase(it) : std::next(it);
     }
 }
 
@@ -840,6 +922,8 @@ void Teardown(tacky_media_pc* pc) {
         return;
     }
     E()->live--;
+    // No call of the caller's transform once tacky_media_close_peer returns.
+    TransformClear(pc->peer.get());
     pc->peer->pc()->Close();
     pc->peer.reset();
     E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });
@@ -872,6 +956,8 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_PREVIEW | TACKY_MEDIA_CAP_TRICKLE_ICE |
            TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_ICE_RESTART |
            TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE |
+           TACKY_MEDIA_CAP_FRAME_TRANSFORM | TACKY_MEDIA_CAP_MULTI_RECEIVE |
+           TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY |
            (ScreenCompiled() || getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN") != nullptr
                 ? TACKY_MEDIA_CAP_SCREEN_CAPTURE : 0u);
 }
@@ -1142,6 +1228,8 @@ int tacky_media_add_track(tacky_media_pc* pc, const char* track, tacky_media_med
         if (!ok && err.empty()) err = "video track could not be created";
         if (ok) ok = SetDirection(peer, track, direction, &err);
         if (!ok) EmitError(peer->tag(), "addTrack", err, true);
+        ApplyCodecPrefs(peer);
+        TransformInstall(peer);
         return TACKY_MEDIA_OK;
     });
 }
@@ -1199,7 +1287,12 @@ int tacky_media_set_remote_description(tacky_media_pc* pc, const char* sdp, cons
         // A video m-section the description rejects (port 0): its camera
         // and incoming stream go (TACKY_MEDIA_CAP_RENEGOTIATE).
         VideoReap(peer);
-        if (parsed == SdpType::kOffer) SendOnOfferedLines(peer, pc->no_video);
+        AudioReap(peer);
+        if (parsed == SdpType::kOffer) {
+            SendOnOfferedLines(peer, pc->no_video);
+            ApplyCodecPrefs(peer);   // the answer's order
+        }
+        TransformInstall(peer);
         return TACKY_MEDIA_OK;
     });
 }
@@ -1478,6 +1571,32 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
     });
 }
 
+// ABI 1.5
+
+int tacky_media_set_frame_transform(tacky_media_pc* pc, tacky_media_frame_transform_fn fn, void* ctx) {
+    return OnPc(pc, [&](Peer* peer) {
+        TransformSet(peer, fn, ctx);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_codec_preference(tacky_media_pc* pc, tacky_media_media_kind kind,
+                                     const char* const* names, size_t count) {
+    if ((kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO) || (count != 0 && names == nullptr)) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    std::vector<std::string> list;
+    for (size_t i = 0; i < count; i++) {
+        if (Empty(names[i])) return TACKY_MEDIA_E_INVALID;
+        list.push_back(Lower(names[i]));
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        peer->codec_prefs[kind] = std::move(list);
+        ApplyCodecPrefs(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
 // Test hooks (test_hooks.h)
 
 int tacky_media_test_drive(tacky_media_pc* pc, const tacky_media_event* ev) {
@@ -1555,6 +1674,20 @@ void tacky_media_test_screen(int* open, int* users) {
     if (open == nullptr || users == nullptr) return;
     std::lock_guard<std::mutex> guard(g_ops);
     VideoScreenState(open, users);
+}
+
+int tacky_media_test_add_video(tacky_media_pc* pc, const char* track, tacky_media_direction direction) {
+    if (Empty(track) || tacky_media_direction_name(direction) == nullptr) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (peer->local_tracks.count(track) != 0) return TACKY_MEDIA_E_EXISTS;
+        std::string err;
+        if (!VideoAddExtra(peer, track) || !SetDirection(peer, track, direction, &err)) {
+            return TACKY_MEDIA_E_FAILURE;
+        }
+        ApplyCodecPrefs(peer);
+        TransformInstall(peer);
+        return TACKY_MEDIA_OK;
+    });
 }
 
 int tacky_media_test_streams(tacky_media_pc* pc, uint64_t* preview, uint64_t* incoming) {

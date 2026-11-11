@@ -2253,3 +2253,21 @@ int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
     PC_LEAVE(TACKY_MEDIA_OK);
 }
+
+/* ABI 1.5. libdatachannel's media is hand-built RTP over rtc-ma and rtc-mv,
+ * with no frame seam exposed yet and one codec per kind: neither is here. */
+int tacky_media_set_frame_transform(tacky_media_pc *pc, tacky_media_frame_transform_fn fn, void *ctx)
+{
+    (void)fn;
+    (void)ctx;
+    return pc ? TACKY_MEDIA_E_UNSUPPORTED : TACKY_MEDIA_E_INVALID;
+}
+
+int tacky_media_set_codec_preference(tacky_media_pc *pc, tacky_media_media_kind kind,
+                                     const char *const *names, size_t count)
+{
+    (void)kind;
+    (void)names;
+    (void)count;
+    return pc ? TACKY_MEDIA_E_UNSUPPORTED : TACKY_MEDIA_E_INVALID;
+}

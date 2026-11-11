@@ -173,7 +173,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 4
+#define TACKY_MEDIA_ABI_MINOR 5
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -292,9 +292,31 @@ typedef enum {
                                             attach_video_sender and set_video_device
                                             take it. Whether the system can serve it
                                             is known only then: no portal or no
-                                            PipeWire is `error op <that op> fatal 0` */
+                                            PipeWire is `error op <that op> fatal 0` */,
+    TACKY_MEDIA_CAP_MULTI_RECEIVE  = 1u << 17, /* ABI 1.5: every remote track of a pc
+                                            is a `track` event (its mid, kind and
+                                            the backend's id for it), however many
+                                            the pc carries; attach_video_receiver
+                                            takes each video one, a stream each,
+                                            and every remote audio track plays,
+                                            mixed, once attach_audio was called */
+    TACKY_MEDIA_CAP_RECVONLY_OFFER = 1u << 18, /* ABI 1.5: a remote offer's line that
+                                            only sends to us (sendonly, or one of a
+                                            kind we send on another line already)
+                                            gets no track of ours and is answered
+                                            recvonly, without an error; a pc that
+                                            is up takes an offer that adds or
+                                            removes audio lines as it does video
+                                            ones (RENEGOTIATE) */
+    TACKY_MEDIA_CAP_SENDONLY       = 1u << 19, /* ABI 1.5: add_track's direction is
+                                            the line's: sendonly sends and never
+                                            receives (the peer's answer brings no
+                                            track), recvonly receives and sends
+                                            nothing */
+    TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20 /* ABI 1.5: tacky_media_set_frame_transform
+                                            works */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 17
+#define TACKY_MEDIA_CAP_COUNT 21
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -653,7 +675,10 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
 #define TACKY_MEDIA_SCREEN_DEVICE "screen"
 
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
- * videoChannel direction incoming. One per pc; errors as the sender's. */
+ * videoChannel direction incoming, with the line's mid. One per pc; with
+ * TACKY_MEDIA_CAP_MULTI_RECEIVE (ABI 1.5) one per remote video track, each
+ * its own stream, and a track attached again is a no-op. Errors as the
+ * sender's. */
 TACKY_MEDIA_API int tacky_media_attach_video_receiver(tacky_media_pc *pc, const char *track);
 
 /* Camera mute (setVideoEnabled): 0 stops sending frames, 1 resumes on a
@@ -694,6 +719,71 @@ typedef struct {
  * TACKY_MEDIA_E_FAILURE when the engine cannot enumerate. */
 TACKY_MEDIA_API int tacky_media_enumerate_audio_devices(tacky_media_backend *b, tacky_media_device **out, size_t *count);
 TACKY_MEDIA_API int tacky_media_enumerate_cameras(tacky_media_backend *b, tacky_media_device **out, size_t *count);
+
+/* ------------------------------------------------------------------ */
+/* Encoded frames (ABI 1.5)                                             */
+/* ------------------------------------------------------------------ */
+
+/* The codec of an encoded frame. */
+typedef enum {
+    TACKY_MEDIA_CODEC_UNKNOWN = 0, TACKY_MEDIA_CODEC_OPUS, TACKY_MEDIA_CODEC_VP8,
+    TACKY_MEDIA_CODEC_VP9, TACKY_MEDIA_CODEC_H264, TACKY_MEDIA_CODEC_AV1
+} tacky_media_codec;
+
+/* Which way a frame goes through a transform. */
+typedef enum { TACKY_MEDIA_FRAME_SEND = 0, TACKY_MEDIA_FRAME_RECV = 1 } tacky_media_frame_direction;
+
+/* One encoded frame handed to a transform. `in` is the frame as the encoder
+ * made it (send) or as it was reassembled from the peer's packets (receive);
+ * a transform that changes it writes the new frame to `out` (out_cap bytes,
+ * at least in_len + 64) and its length to out_len. Valid during the call
+ * only. */
+#define TACKY_MEDIA_FRAME_ABI 1
+#define TACKY_MEDIA_FRAME_SLACK 64
+typedef struct tacky_media_frame {
+    uint32_t       abi;            /* TACKY_MEDIA_FRAME_ABI                    */
+    int            kind;           /* TACKY_MEDIA_AUDIO or TACKY_MEDIA_VIDEO   */
+    int            codec;          /* tacky_media_codec                        */
+    int            keyframe;       /* video: 1 for a key frame; audio: 0       */
+    uint32_t       ssrc;
+    uint32_t       rtp_timestamp;
+    const uint8_t *in;
+    size_t         in_len;
+    uint8_t       *out;
+    size_t         out_cap;
+    size_t         out_len;
+} tacky_media_frame;
+
+/* A frame transform: 0 sends (or decodes) `out`, out_len bytes of it; 1
+ * passes `in` on unchanged; < 0 drops the frame. `direction` is a
+ * tacky_media_frame_direction; `track` names the track the frame is on: the
+ * caller's name for one of ours (send), the backend's, as the `track` event
+ * gave it, for the peer's (receive). It runs on a media thread, once per
+ * encoded frame of every track of the pc, sending before packetisation and
+ * receiving before the decoder; it must not block and must not call
+ * tacky-media. An out_len past out_cap drops the frame. */
+typedef int (*tacky_media_frame_transform_fn)(void *ctx, int direction, const char *track,
+                                               tacky_media_frame *frame);
+
+/* Put every encoded frame of the pc, both ways, through `fn` (with `ctx`
+ * its first argument), from now on; NULL fn: none any more. Once it
+ * returns, the transform it replaced is not running and is never called
+ * again, so the caller may free that ctx; tacky_media_close_peer is the
+ * same. The function is another native library's (a frame cipher, say):
+ * tacky-media knows only this signature. With TACKY_MEDIA_CAP_FRAME_TRANSFORM;
+ * TACKY_MEDIA_E_UNSUPPORTED without. */
+TACKY_MEDIA_API int tacky_media_set_frame_transform(tacky_media_pc *pc,
+                                                    tacky_media_frame_transform_fn fn, void *ctx);
+
+/* The codecs of `kind` this pc offers or answers first, in that order
+ * (lower-case names from tacky_media_codecs), the rest after them in the
+ * backend's order; names the backend does not have are skipped, and count 0
+ * restores its order. For the transceivers the pc has and the ones it gets
+ * later, from the next offer or answer on (a line already negotiated keeps
+ * the order it was negotiated with, as JSEP has it). TACKY_MEDIA_E_UNSUPPORTED from a
+ * backend with one codec per kind (libtackymedia). */
+TACKY_MEDIA_API int tacky_media_set_codec_preference(tacky_media_pc *pc, tacky_media_media_kind kind,
+                                                     const char *const *names, size_t count);
 
 /* ------------------------------------------------------------------ */
 /* Stats                                                                */

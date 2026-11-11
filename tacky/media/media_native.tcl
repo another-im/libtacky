@@ -163,6 +163,20 @@ foreach {verb command} {
 }
 unset verb command
 
+# ABI 1.5: the pair is another native library's (a frame cipher's binding
+# hands it to Tcl as two integers); the binding passes it on.
+proc ::tacky::media::native::SetFrameTransform {pc args} {
+    variable B
+    ::tacky::media::rtc::set-frame-transform $B $pc [dict get $args -fn] [dict get $args -ctx]
+    return
+}
+
+proc ::tacky::media::native::SetCodecPreference {pc args} {
+    variable B
+    ::tacky::media::rtc::set-codec-preference $B $pc {*}$args
+    return
+}
+
 # The implementation's test hooks (the binding's test-camera, test-screen and
 # test-streams), for the suites that count frames: refused by an
 # implementation without them.

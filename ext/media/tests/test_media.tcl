@@ -35,6 +35,11 @@ testConstraint nofd [expr {$NOFD ne "" && [file exists $NOFD]}]
 set OLDABI [expr {[info exists env(TACKYMEDIA_OLDABI)] ? $env(TACKYMEDIA_OLDABI) : ""}]
 testConstraint oldabi [expr {$OLDABI ne "" && [file exists $OLDABI]}]
 testConstraint testCamera [expr {[info exists env(RTCMV_CAMERA)] && $env(RTCMV_CAMERA) eq "test"}]
+# libtoyxform.so: a toy frame transform as a Tcl extension (tests/toyxform.c),
+# its function and context as two integers, as a frame cipher's binding gives them.
+set TOYXFORM [expr {[info exists env(TACKYMEDIA_TOYXFORM)] ? $env(TACKYMEDIA_TOYXFORM) : ""}]
+testConstraint toyxform [expr {$TOYXFORM ne "" && [file exists $TOYXFORM]}]
+if {[testConstraint toyxform]} { load $TOYXFORM Toyxform }
 # libtackymedia_webrtc.so, the one implementation with test hooks: this
 # build's, when it is a webrtc build (TACKY_WEBRTC_LIB, else dist/).
 set WEBRTC [expr {[info exists env(TACKY_WEBRTC_LIB)] ? $env(TACKY_WEBRTC_LIB)
@@ -127,7 +132,7 @@ test tackymedia-commands {the binding's commands, one per call of the header} -b
     open-data-channel send-data buffered-amount close-data attach-audio
     set-audio-device set-audio-volume attach-video-sender attach-video-receiver
     set-video-enabled set-video-device open-preview close-preview stats
-    test-camera test-screen test-streams
+    test-camera test-screen test-streams set-frame-transform set-codec-preference
 }]
 
 # -- the backend ------------------------------------------------------------
@@ -148,13 +153,13 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.4 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.5 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0}
 
 test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]
@@ -288,6 +293,7 @@ test tackymedia-no-such-pc {every pc command refuses an id that is no live pc} -
         {rtc set-audio-volume $h nope -kind capture -volume 1} {rtc attach-video-sender $h nope t}
         {rtc attach-video-receiver $h nope t} {rtc set-video-enabled $h nope -on 0}
         {rtc set-video-device $h nope -id x} {rtc stats $h nope} {rtc test-streams $h nope}
+        {rtc set-frame-transform $h nope 0 0} {rtc set-codec-preference $h nope -codecs vp8}
     } {
         catch [subst $call] err
         lappend out [list $err [lindex $::errorCode 3]]
@@ -718,6 +724,99 @@ test tackymedia-log-after-a-close {closing the backend that holds the native sin
 test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}
 } -returnCodes error -result {bad level "loud": must be none, fatal, error, warning, info, debug, or verbose}
+
+# -- encoded frames (ABI 1.5) ----------------------------------------------------
+
+test tackymedia-frame-transform-args {set-frame-transform takes two addresses as integers} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    set out {}
+    foreach call {{rtc set-frame-transform $h p} {rtc set-frame-transform $h p x 0}
+                  {rtc set-frame-transform $h p 0 -1}} {
+        lappend out [catch [subst $call] err] $err
+    }
+    set out
+} -cleanup { rtc close $h } -match glob -result {1 {wrong # args: should be "* handle pc fn ctx"} 1 {expected integer but got "x"} 1 {not an address: -1}}
+
+test tackymedia-frame-transform-unsupported {datachannel has no frame transform and no codec choice: UNSUPPORTED, by name} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    set out {}
+    foreach call {{rtc set-frame-transform $h p 1 2} {rtc set-frame-transform $h p 0 0}
+                  {rtc set-codec-preference $h p -kind video -codecs {vp9 vp8}}} {
+        catch [subst $call] err
+        lappend out [lindex $::errorCode 3]
+    }
+    set out
+} -cleanup { rtc close $h } -result {UNSUPPORTED UNSUPPORTED UNSUPPORTED}
+
+test tackymedia-frame-transform-older-minor {an ABI 1.1 library, whatever it exports, is not asked for 1.5's calls} -constraints oldabi -setup {
+    set h [rtc open -lib $OLDABI -command ev]
+    rtc create-peer $h p
+} -body {
+    list [catch {rtc set-frame-transform $h p 0 0} err] $err [lindex $::errorCode 3] \
+        [catch {rtc set-codec-preference $h p -codecs vp8} err] $err
+} -cleanup { rtc close $h } -result {1 {set-frame-transform: the implementation is older than ABI 1.5} UNSUPPORTED 1 {set-codec-preference: the implementation is older than ABI 1.5}}
+
+test tackymedia-codec-preference-args {set-codec-preference: a kind by name, a list of names} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    list [catch {rtc set-codec-preference $h p -kind data -codecs vp8} err] $err \
+        [catch {rtc set-codec-preference $h p -codecs "\{"} err] $err
+} -cleanup { rtc close $h } -result {1 {bad kind "data": must be audio or video} 1 {unmatched open brace in list}}
+
+test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame cipher on both pcs, its function and context given as integers: every frame through it both ways, the video decoding, none after a clear} -constraints {webrtcLib toyxform} -setup {
+    reset
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set h [rtc open -command relay -lib $::WEBRTC -frame-dir [makeDirectory tm-xf]]
+    wire $h a b
+    rtc create-peer $h a -role offerer
+    rtc create-peer $h b -role answerer
+    lassign [toyxform::new] fn cx
+} -body {
+    rtc set-frame-transform $h a $fn $cx
+    rtc set-frame-transform $h b $fn $cx
+    rtc set-codec-preference $h a -kind video -codecs {vp8}
+    rtc add-track $h a mic -kind audio -direction sendonly
+    rtc add-track $h a cam -kind video -direction sendonly
+    rtc attach-audio $h a mic
+    rtc attach-video-sender $h a cam -device-id test
+    rtc set-local-description $h a
+    waitFor {[llength [events a localDescription]]}
+    rtc set-local-description $h b -type answer
+    waitFor {[connected a] && [connected b] && [llength [events b track]] >= 2} 20000
+    foreach t [events b track] {
+        if {[dict get $t kind] eq "video"} { rtc attach-video-receiver $h b [dict get $t track] }
+    }
+    waitFor {[dict get [rtc test-streams $h b] incoming] >= 10 && [dict get [toyxform::counts $cx] recv] >= 40} 20000
+    set on [toyxform::counts $cx]
+    set incoming [dict get [rtc test-streams $h b] incoming]
+    rtc set-frame-transform $h a 0 $cx
+    rtc set-frame-transform $h b 0 0
+    set off [toyxform::counts $cx]
+    waitFor {[dict get [rtc test-streams $h b] incoming] >= $incoming + 10} 20000
+    list [expr {[dict get $on send] >= 40}] [expr {[dict get $on recv] >= 40}] [dict get $on foreign] \
+        [expr {[dict get [rtc test-streams $h b] incoming] >= $incoming + 10}] \
+        [expr {[toyxform::counts $cx] eq $off}] [llength [events a error]] [llength [events b error]]
+} -cleanup {
+    rtc close $h
+    toyxform::free $cx
+    removeDirectory tm-xf
+    unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
+} -result {1 1 0 1 1 0 0}
+
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.5's flags} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set h [rtc open -command ev -lib $::WEBRTC]
+} -body {
+    set c [rtc capabilities $h]
+    list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
+        [dict get $c sendonly] [dict get $c frameTransform]
+} -cleanup { rtc close $h } -result {1.5 1 1 1 1}
 
 # -- the test hooks -------------------------------------------------------------
 

@@ -48,6 +48,7 @@ namespace eval mockrtc {
         send-data buffered-amount close-data attach-audio set-audio-device
         set-audio-volume attach-video-sender attach-video-receiver
         set-video-enabled set-video-device open-preview close-preview stats
+        set-frame-transform set-codec-preference
     }
 }
 
@@ -200,6 +201,15 @@ proc mockrtc::Dispatch {name args} {
         open-preview {
             return -code error -errorcode {TACKY tacky::media::rtc -3 UNSUPPORTED} \
                 "open-preview: not supported by this backend"
+        }
+        set-frame-transform - set-codec-preference {
+            # libtackymedia has neither (ABI 1.5's are webrtc's), unless a
+            # suite plays webrtc with mockrtc::caps.
+            variable Caps
+            if {$name eq "set-frame-transform" && [dict exists $Caps frameTransform]
+                && [dict get $Caps frameTransform]} return
+            return -code error -errorcode {TACKY tacky::media::rtc -3 UNSUPPORTED} \
+                "$name: not supported by this backend"
         }
     }
     return

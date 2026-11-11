@@ -1155,6 +1155,14 @@ old names (another-rtc, fartc) are read as aliases for one release only.
 libdatachannel's ICE URL parser cannot read bracketed IPv6; the fix is a
 local patch under `tacky-media/patches/`, with no upstream PR (the
 user's ruling). Re-check it when the submodule pin moves.
+ABI 1.5 (2026-11-11, for MatrixRTC): `tacky_media_set_frame_transform`
+(a native function and context, handed from one binding to another as two
+integers: `tacky::media setFrameTransform PC -fn F -ctx C`, never a Tcl
+callback), `multiReceive`, `recvonlyOffer`, `sendonly` and
+`tacky_media_set_codec_preference`, webrtc only; datachannel answers
+UNSUPPORTED (its share is a later lane). The webrtc contract suite plays an
+SFU's several video lines with the test hook `tacky_media_test_add_video`;
+`ext/media/tests/toyxform.c` is the toy transform the binding's suite uses.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader

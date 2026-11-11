@@ -104,8 +104,11 @@ namespace eval ::tacky::media::remote {
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData OpenPreview ClosePreview
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview SetCodecPreference
 }
+
+# The page's engine picks its own codecs (media.tcl: setCodecPreference).
+proc ::tacky::media::remote::SetCodecPreference {pc args} {}
 
 # ==========================================================================
 # Lifecycle

@@ -94,8 +94,11 @@ namespace eval ::tacky::media::host {
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData OpenPreview ClosePreview
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview SetCodecPreference
 }
+
+# The app's engine picks its own codecs (media.tcl: setCodecPreference).
+proc ::tacky::media::host::SetCodecPreference {pc args} {}
 
 # Lifecycle
 
