@@ -7452,3 +7452,26 @@ test muc-error-removal-within-the-spacing-rejoins-when-it-is-up \
             set ::tacky_bookmarks::RejoinSpacingMs $old
         }
     } -result {0 1}
+
+test muc-abandoned-joins-stay-renamed-is-left-under-its-new-nick \
+    {joining as me, then as ann: the room takes me late, renames that stay to me2, then refuses ann; the join fails and the stay is left as me2} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set id1 [xsearch [muc_join_presence_to room@muc.example.com/me] -get @id]
+        c muc join -jid room@muc.example.com -nick ann
+        set id2 [xsearch [muc_join_presence_to room@muc.example.com/ann] -get @id]
+        c.conn clear
+        set p [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [dict set p attrs id $id1]
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me2
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me2 self 1]
+        c.conn feed [muc_refusal room@muc.example.com ann $id2 conflict]
+        list [c muc is_joined -jid room@muc.example.com] [muc_leaves_to room@muc.example.com]
+    } -result {0 room@muc.example.com/me2}

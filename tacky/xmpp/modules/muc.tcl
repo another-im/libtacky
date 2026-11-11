@@ -3656,7 +3656,12 @@ snit::type tacky_muc {
                     || $nick eq [dict get $Rooms($roomJid) stray]
                     || (![dict get $Rooms($roomJid) leaving] && 332 ni $codes
                         && ![llength [xsearch $mucX destroy]]))} {
-            dict set Rooms($roomJid) stray ""
+            # The stray stay renamed (303) goes on under its new nick;
+            # out of it otherwise.
+            if {$nick eq [dict get $Rooms($roomJid) stray]} {
+                set renamed [expr {303 in $codes ? [xsearch $mucX item -get @nick] : ""}]
+                dict set Rooms($roomJid) stray $renamed
+            }
             jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
                 [dict get $Rooms($roomJid) nick] stands"
             set occs [dict get $Rooms($roomJid) occupants]
