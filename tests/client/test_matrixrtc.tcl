@@ -210,6 +210,8 @@ proc ::mxr::reset {} {
     ::mxr::ws::reset
     set ::tacky::xmpp::client::matrixrtc::HttpPost ::mxr::http::post
     set ::tacky::xmpp::client::matrixrtc::RESTART_MS 5000
+    set ::tacky::xmpp::client::matrixrtc::EXPIRES_MS 14400000
+    set ::tacky::xmpp::client::matrixrtc::REFRESH_HEADROOM_MS 5000
     set ::tacky::xmpp::client::matrixrtc::HOLD_MS 10000
     set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 10000
     set ::tacky::xmpp::client::matrixrtc::RESEND_MS 10000
@@ -610,6 +612,22 @@ test matrixrtc-the-delayed-leave-is-pushed-back-and-made-again-when-gone \
         set mem [::mxr::sends $::mxr::A]
         list $acts $before [llength $mem] [lindex $mem end-1 3] [::mxg::M jval [lindex $mem end 4] application]
     } -result {restart 2 4 8000 m.call}
+
+test matrixrtc-our-membership-is-sent-again-before-it-expires-with-a-delayed-leave \
+    {with a working delayed leave our generation A membership is still sent again REFRESH_HEADROOM_MS before its expires runs out, so it never lapses mid-call; the one delayed leave stays as it is} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::EXPIRES_MS 150
+        set ::tacky::xmpp::client::matrixrtc::REFRESH_HEADROOM_MS 50
+        ::mxr::joined
+        set n [llength [::mxr::sends $::mxr::A]]
+        after 250
+        ::mxg::pump
+        set mem [::mxr::sends $::mxr::A]
+        set last [lindex $mem end]
+        list $n [expr {[llength $mem] >= 3}] [lindex $last 3] [::mxg::M jval [lindex $last 4] application] \
+            [::mxg::M jval [lindex $last 4] expires] \
+            [dict size $::mxr::Delayed] [llength [lmap m $mem { if {[lindex $m 3] eq ""} continue; set m }]]
+    } -result {2 1 {} m.call 150 1 1}
 
 test matrixrtc-our-membership-ended-by-the-room-is-sent-again \
     {while we are in the call, an empty membership of ours the room shows (the gateway's switch fired) makes us send our membership again} \

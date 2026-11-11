@@ -106,7 +106,7 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable SLOT m.call#ROOM
     # Generation A: a membership's life when it names none (js-sdk's
     # DEFAULT_EXPIRE_DURATION), and how long before its end ours is sent
-    # again when there is no delayed leave.
+    # again (delayed leave or not).
     variable EXPIRES_MS 14400000
     variable REFRESH_HEADROOM_MS 5000
     # The delayed leave (js-sdk's defaults): its delay, and how often it is
@@ -1363,8 +1363,9 @@ snit::type tacky_matrixrtc {
         after 100 [mymethod WaitRoom $jid $n [expr {$waited + 100}]]
     }
 
-    # The delayed leave pushed back every RESTART_MS; with none, the
-    # membership sent again before it expires.
+    # The delayed leave pushed back every RESTART_MS; a generation A
+    # membership sent again before it expires, with or without a delayed
+    # leave (the leave only ends it early; js-sdk refreshes in both modes).
     method ArmRestart {jid} {
         set s [dict get $Sess $jid]
         foreach t {restart refresh} {
@@ -1372,7 +1373,8 @@ snit::type tacky_matrixrtc {
         }
         if {[dict get $s delay_id] ne ""} {
             dict set Sess $jid restart [after [V RESTART_MS] [mymethod Restart $jid [dict get $s gen_n]]]
-        } elseif {[dict get $s gen] eq "A"} {
+        }
+        if {[dict get $s gen] eq "A"} {
             dict set Sess $jid refresh [after [expr {[V EXPIRES_MS] - [V REFRESH_HEADROOM_MS]}] \
                 [mymethod Refresh $jid [dict get $s gen_n]]]
         }
