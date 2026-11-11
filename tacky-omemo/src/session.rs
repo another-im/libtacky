@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn lookahead_counts_the_keys_an_out_of_order_unwrap_keeps_and_changes_nothing() {
-        let (mut alice, mut a, mut bob, mut b) = established();
+        let (alice, mut a, mut bob, mut b) = established();
         deliver(&alice, &mut a, &mut bob, &mut b, b"on the chain");
         let sent: Vec<_> = (0..5).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
         let before = b.to_bytes();
@@ -1320,7 +1320,7 @@ mod tests {
 
     #[test]
     fn lookahead_says_when_the_kept_keys_would_not_fit_and_when_the_gap_is_refused() {
-        let (mut alice, mut a, mut bob, mut b) = established();
+        let (alice, mut a, mut bob, mut b) = established();
         deliver(&alice, &mut a, &mut bob, &mut b, b"on the chain");
         let sent: Vec<_> = (0..MAX_SKIP + 2).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
         let at = |n: usize| b.lookahead(&sent[n], false);
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn lookahead_of_a_key_exchange_tells_a_repeat_from_a_fresh_one_and_a_replay() {
-        let (alice, mut a, mut bob, b) = started();
+        let (alice, mut a, bob, b) = started();
         // Alice has not heard back: her messages repeat the exchange.
         let sent: Vec<_> = (0..3).map(|_| a.encrypt_key(&alice, b"again").unwrap().0).collect();
         // Bob read the first message, counter 0: the fourth is 3 on, two
@@ -1352,7 +1352,7 @@ mod tests {
         assert_eq!(Omemo::lookahead_fresh(b"\xff").unwrap_err(), Error::Encoding, "no pre-key message");
         // Alice starting over twice: the first exchange is neither state's
         // any more, a replay.
-        let (mut alice, mut a, mut bob, mut b) = started();
+        let (alice, mut a, mut bob, mut b) = started();
         let (first, _) = a.encrypt_key(&alice, b"first again").unwrap();
         for _ in 0..2 {
             a.restart(&alice, &bundle_of(&bob, true)).unwrap();
