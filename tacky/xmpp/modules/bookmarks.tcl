@@ -106,9 +106,16 @@ snit::type tacky_bookmarks {
     variable mucStatus {}
     variable mucReason {}
 
-    # Rooms already re-entered after being put out, this stream. One attempt
-    # per stream bounds a server that keeps removing us.
+    # Rooms re-entered after being put out: room -> when (clock
+    # milliseconds). One attempt per RejoinSpacingMs bounds a server that
+    # keeps removing us; a removal sooner than that is re-entered once the
+    # spacing is up (RejoinLater: room -> its timer), never dropped. It was
+    # one per stream until 1.2.10, which the fresh stream's own rejoin of
+    # the old session's rooms used up: a room restarted later in that
+    # session (332) was never re-entered.
     variable mucRejoined {}
+    variable RejoinLater {}
+    typevariable RejoinSpacingMs 60000
 
     # Fields `item` accepts from a caller. jid is excluded: it is the key and
     # is canonicalized separately, so a caller's raw ?join form must not
@@ -136,6 +143,7 @@ snit::type tacky_bookmarks {
     destructor {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
+        dict for {jid t} $RejoinLater { after cancel $t }
     }
 
     # PEP last time: fetched now. Otherwise once the account's disco#info
@@ -144,6 +152,7 @@ snit::type tacky_bookmarks {
         # A fresh stream under -autoreconnect follows no <Disconnect>: a room
         # rejoined once in the last session may be rejoined in this one.
         set mucRejoined {}
+        $self CancelRejoins
         set AwaitInfo 1
         set FetchedFrom ""
         if {[$self Storage] eq "pep"} {
@@ -702,9 +711,28 @@ snit::type tacky_bookmarks {
         foreach code {301 307 321 322} {
             if {$code in $codes} return
         }
-        if {[dict exists $mucRejoined $jid]} return
-        dict set mucRejoined $jid 1
+        set now [clock milliseconds]
+        if {[dict exists $mucRejoined $jid]
+                && $now - [dict get $mucRejoined $jid] < $RejoinSpacingMs} {
+            if {[dict exists $RejoinLater $jid]} return
+            set wait [expr {$RejoinSpacingMs - ($now - [dict get $mucRejoined $jid])}]
+            jlog inform "$jid: put out again within [expr {$RejoinSpacingMs / 1000}] s of re-entering; re-entering in [expr {$wait / 1000}] s"
+            dict set RejoinLater $jid [after $wait [mymethod RejoinNow $jid]]
+            return
+        }
+        dict set mucRejoined $jid $now
         $self AutojoinOne $jid
+    }
+
+    method RejoinNow {jid} {
+        dict unset RejoinLater $jid
+        dict set mucRejoined $jid [clock milliseconds]
+        $self AutojoinOne $jid
+    }
+
+    method CancelRejoins {} {
+        dict for {jid t} $RejoinLater { after cancel $t }
+        set RejoinLater {}
     }
 
     method EmitRoomState {jid} {
@@ -717,6 +745,7 @@ snit::type tacky_bookmarks {
         set mucStatus {}
         set mucReason {}
         set mucRejoined {}
+        $self CancelRejoins
         set AwaitInfo 0
         # The next session fetches private XML again before writing it;
         # changes made meanwhile wait for that fetch (WriteLegacy).

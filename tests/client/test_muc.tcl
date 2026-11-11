@@ -4822,7 +4822,7 @@ test muc-error-removal-skips-non-autojoin-room {a room we do not autojoin is lef
         llength [c.conn get_written]
     } -result 0
 
-test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us gets one answer} \
+test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us gets one answer within the rejoin spacing (the next waits for it)} \
     {*}$muc_common \
     -body {
         c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
@@ -4840,6 +4840,35 @@ test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us ge
         }
         set joins
     } -result 2
+
+test muc-error-removal-rejoins-again-after-the-spacing \
+    {put out, re-entered, and put out again a while later in the same stream: re-entered again (it was once per stream until 1.2.10, which a fresh stream's own rejoin used up)} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_bookmarks::RejoinSpacingMs
+        set ::tacky_bookmarks::RejoinSpacingMs 50
+        try {
+            c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+            muc_join room@muc.example.com me
+            c.conn clear
+            c.conn feed [muc_error from room@muc.example.com]
+            muc_room_there room@muc.example.com
+            muc_join room@muc.example.com me
+            muc_wait 120
+            c.conn feed [muc_error from room@muc.example.com]
+            muc_room_there room@muc.example.com
+            set joins 0
+            foreach st [c.conn get_written] {
+                if {[xsearch $st -get @to] eq "room@muc.example.com/me"
+                        && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+                    incr joins
+                }
+            }
+            set joins
+        } finally {
+            set ::tacky_bookmarks::RejoinSpacingMs $old
+        }
+    } -result 3
 
 test muc-left-voluntary-not-involuntary {leaving on purpose is not a removal} \
     {*}$muc_common \
@@ -7392,3 +7421,34 @@ test muc-join-left-before-any-answer-is-not-asked-again \
             muc_join_timeout $old
         }
     } -result {{{error {Left the room}}} {} 0 0}
+
+test muc-error-removal-within-the-spacing-rejoins-when-it-is-up \
+    {put out twice in quick succession: the second removal is re-entered once the rejoin spacing is up, not dropped} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_bookmarks::RejoinSpacingMs
+        set ::tacky_bookmarks::RejoinSpacingMs 100
+        try {
+            c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+            muc_join room@muc.example.com me
+            c.conn clear
+            c.conn feed [muc_error from room@muc.example.com]
+            muc_room_there room@muc.example.com
+            muc_join room@muc.example.com me
+            c.conn clear
+            c.conn feed [muc_error from room@muc.example.com]
+            set soon 0
+            foreach st [c.conn get_written] {
+                if {[xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} { incr soon }
+            }
+            muc_wait 250
+            muc_room_there room@muc.example.com
+            set later 0
+            foreach st [c.conn get_written] {
+                if {[xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} { incr later }
+            }
+            list $soon $later
+        } finally {
+            set ::tacky_bookmarks::RejoinSpacingMs $old
+        }
+    } -result {0 1}
