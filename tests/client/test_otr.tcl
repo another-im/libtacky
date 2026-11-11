@@ -1445,23 +1445,25 @@ test otr-a-bounced-query-ends-the-wait \
 test otr-an-answer-after-giving-up-is-a-request \
     {romeo accepts after juliet gave up: juliet's chat turns pending (otr <Request>), and accepting it encrypts both} \
     {*}$::otrt::common -body {
+        # Only juliet's start waits the short time: romeo's accept and
+        # juliet's own accept below wait the usual AWAIT_TTL_MS, so a slow
+        # key exchange under load never makes romeo give up too.
         set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
         set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 30
         try {
             c otr start -jid $::otrt::RFULL
-            ::otrt::pump
-            after 120 {set ::otrt::tick 1}
-            vwait ::otrt::tick
-            set gaveUp [::otrt::state c $::otrt::RFULL]
-            d otr accept -jid $::otrt::JFULL
-            ::otrt::pump
-            set asked [::otrt::state c $::otrt::RFULL]
-            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
-            c otr accept -jid $::otrt::RFULL
-            ::otrt::pump
         } finally {
             set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
         }
+        ::otrt::pump
+        after 120 {set ::otrt::tick 1}
+        vwait ::otrt::tick
+        set gaveUp [::otrt::state c $::otrt::RFULL]
+        d otr accept -jid $::otrt::JFULL
+        ::otrt::pump
+        set asked [::otrt::state c $::otrt::RFULL]
+        c otr accept -jid $::otrt::RFULL
+        ::otrt::pump
         list $gaveUp $asked [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
     } -result {plaintext pending encrypted encrypted}
 
