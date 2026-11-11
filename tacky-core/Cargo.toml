@@ -79,14 +79,21 @@ tungstenite = { version = "0.30.0", optional = true, features = ["rustls-tls-nat
 # A certificate's fingerprint and tls-server-end-point (src/stream/certtrust.rs).
 sha2 = { version = "0.10", optional = true }
 # RFC 6120 §3.2.1 / XEP-0368 SRV lookups (src/stream/srv.rs), with the
-# system's resolver configuration. Only the synchronous `Resolver` is used,
-# so the runtime it brings up is a current-thread one that lives for one
-# lookup. No DNS-over-anything: the stub resolver is what the machine
-# already trusts.
+# system's resolver configuration. hickory's resolver is async since 0.25,
+# so srv.rs drives it on a current-thread tokio runtime of its own that
+# lives for one domain's two queries (what 0.24's synchronous `Resolver`
+# did inside). No DNS-over-anything: the stub resolver is what the machine
+# already trusts. hickory's `system-config` only where it reads the
+# configuration as libtacky always has (resolv.conf on Linux and the BSDs,
+# the registry on Windows); on Android and Apple it reads it over JNI
+# (ndk-context) and SystemConfiguration, a context and a framework no
+# embedder gives us, so there srv.rs reads /etc/resolv.conf itself with
+# resolv-conf, as hickory 0.24 did (Android asks netd first, see srv.rs).
 # A Unicode domain's A-label for TLS (src/stream/certtrust.rs): rustls takes
 # ASCII names only. Already in the tree through hickory's own IDN handling.
 idna = { version = "1.1", optional = true }
-hickory-resolver = { version = "0.24", optional = true, default-features = false, features = ["system-config", "tokio-runtime"] }
+hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio"] }
+tokio = { version = "1.54", optional = true, default-features = false, features = ["rt", "net", "time"] }
 
 # The I/O thread's wakeup and wait (src/stream/wakeup.rs) and the dial's
 # connect (src/stream/transport.rs) are the places the crate touches the
@@ -100,7 +107,19 @@ libc = { version = "0.2", optional = true }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking_WinSock"] }
 
+# hickory's own reading of the resolver configuration where it is the one
+# libtacky has always used (see hickory-resolver above).
+[target.'cfg(any(windows, all(unix, not(target_os = "android"), not(target_vendor = "apple"))))'.dependencies]
+hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio", "system-config"] }
+
+# /etc/resolv.conf read by srv.rs itself on Android and Apple.
+[target.'cfg(any(target_os = "android", target_vendor = "apple"))'.dependencies]
+resolv-conf = { version = "0.7", optional = true }
+
 [dev-dependencies]
+# The resolv.conf reader of Android and Apple (src/stream/srv.rs), tested
+# on every host.
+resolv-conf = "0.7"
 # Certificates for the TLS tests, generated in the test rather than checked
 # in: a fixture on disk expires, and a private key in a repository is a
 # smell even when it only ever signs for 127.0.0.1. `aws_lc_rs` rather than
@@ -121,7 +140,7 @@ default = ["net"]
 ## socket for a host's own protocol). Off, the ffi module is the keyring
 ## and the fragment parser, and with `browser` the stream over the page's
 ## WebSocket (the page has no sockets: no connect in that build).
-net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver", "dep:idna"]
+net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver", "dep:tokio", "dep:resolv-conf", "dep:idna"]
 ## The stream core over the page's WebSocket and timers instead
 ## (wasm32-unknown-emscripten). It pulls in no dependencies: the browser is
 ## the dependency.
