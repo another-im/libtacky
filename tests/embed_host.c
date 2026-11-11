@@ -432,6 +432,45 @@ static int bad_requests(void) {
     return 1;
 }
 
+/* The protocols built in (since 1.3.0): tacky_protocols() and the wire's
+ * `library version` say the same set, and it is the set the archive was
+ * built with (TACKY_EXPECT_PROTOCOLS, the Makefile's: deps.mk's WITH_*). */
+static int protocols(void) {
+    static const struct { unsigned int bit; const char *name; } known[] = {
+        {TACKY_PROTOCOL_OMEMO, "omemo"}, {TACKY_PROTOCOL_OLM, "olm"}, {TACKY_PROTOCOL_OTR, "otr"},
+        {TACKY_PROTOCOL_MTPROTO, "mtproto"}, {TACKY_PROTOCOL_MATRIXRTC, "matrixrtc"},
+    };
+    char want[128] = "", wire[160];
+    unsigned int bits = tacky_protocols();
+    struct ctx c;
+
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
+        if (!(bits & known[i].bit)) continue;
+        snprintf(want + strlen(want), sizeof want - strlen(want), "%s\"%s\"", *want ? "," : "", known[i].name);
+    }
+    CHECK(!(bits & ~0x1fu), "tacky_protocols() sets a bit no protocol has: %#x", bits);
+#ifdef TACKY_EXPECT_PROTOCOLS
+    {
+        char expect[128] = "", list[] = TACKY_EXPECT_PROTOCOLS;
+        for (char *w = strtok(list, " "); w; w = strtok(NULL, " ")) {
+            snprintf(expect + strlen(expect), sizeof expect - strlen(expect), "%s\"%s\"", *expect ? "," : "", w);
+        }
+        CHECK(strcmp(want, expect) == 0, "tacky_protocols() is [%s], the build's set [%s]", want, expect);
+    }
+#endif
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, NULL));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"library\",\"version\",{},5]");
+    int got = wait_for(&c, NULL, 5, 20000);
+    stop(&c, t);
+    CHECK(got, "no answer to library version");
+    snprintf(wire, sizeof wire, "\"protocols\":[%s]", want);
+    CHECK(strstr(c.frame[5], wire), "library version does not say %s: %s", wire, c.frame[5]);
+    printf("protocols: ok (%s)\n", *want ? want : "none");
+    return 1;
+}
+
 #ifdef TACKY_TEST_HOOKS
 /* ---- the cases that need the stop event's script ---- */
 
@@ -687,7 +726,7 @@ int main(void) {
     tacky_destroy(NULL);
 
     ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests()
-         && host_mount();
+         && host_mount() && protocols();
 #ifdef TACKY_TEST_HOOKS
     ok = ok && stall() && stall_waited() && stall_unbounded() && stall_bounded() && chatty_destroy() && failing_stop_script() && surrogate() && nested_stop();
 #endif

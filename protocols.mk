@@ -1,0 +1,68 @@
+# protocols.mk -- the end-to-end encryption protocols a build carries.
+#
+# Included by deps.mk (so by the Makefile) and by platforms/*.mk, whose
+# cross and browser builds take the same knobs: one place that says which
+# protocols are on, what each one's crate and binding are called, and what
+# the shim is compiled with. Nothing here builds anything.
+#
+TACKY_DIR ?= .
+
+# The end-to-end encryption protocols, each its own knob
+# (the user, 2026-11-11: "make all the e2ee protocols optional ... during
+# configuration/building, and it should report enabled protocols"), all on
+# by default:
+#
+#   WITH_OMEMO      OMEMO (XEP-0384): tacky-omemo, ext/omemo
+#   WITH_OLM        Matrix's Olm and Megolm (through a gateway): tacky-olm, ext/olm
+#   WITH_OTR        OTR version 3 secret chats: tacky-otr, ext/otr
+#   WITH_MTPROTO    MTProto 2.0 secret chats: tacky-mtproto, ext/mtproto
+#   WITH_MATRIXRTC  MatrixRTC calls' frame encryption: tacky-matrixrtc,
+#                   ext/matrixrtc; needs Olm (its keys go over Olm's
+#                   to-device messages), so it follows WITH_OLM unless named,
+#                   and WITH_MATRIXRTC=1 with WITH_OLM=0 is an error. Built
+#                   only once the crate and its binding are in the tree
+#                   (MATRIXRTC_IN_TREE); until then it is reported absent.
+#
+# A protocol at 0 is not built at all: its crate is not compiled, its
+# binding not built (and its _build/ext/ directory removed, so nothing on
+# a suite's auto_path finds a stale one), nothing of either is linked into
+# libtacky.a, the cross archives or the browser build, the shim does not
+# call its Init (EMBED_CFLAGS: -DTACKY_WITHOUT_<P>), and its suites are
+# skipped. The Tcl modules stay and answer as a client without the
+# protocol would (tacky/core/build.tcl); the schema is the same in every
+# build. tacky-crypto and SQLCipher are not optional. `make config` prints
+# what a build carries; `tacky_protocols()` (embed/tacky.h) and `library
+# version` answer it from the library.
+WITH_OMEMO     ?= 1
+WITH_OLM       ?= 1
+WITH_OTR       ?= 1
+WITH_MTPROTO   ?= 1
+WITH_MATRIXRTC ?= $(WITH_OLM)
+PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc
+$(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\
+    $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))
+ifeq ($(WITH_MATRIXRTC)$(WITH_OLM),10)
+$(error WITH_MATRIXRTC=1 needs WITH_OLM=1: MatrixRTC's call keys go to the other devices over Olm (to-device), so a build without Olm has no MatrixRTC -- say WITH_OLM=1, or WITH_MATRIXRTC=0 too)
+endif
+# MatrixRTC's wiring point: the crate and its binding come from their own
+# lane. Until both are in the tree the protocol is absent whatever
+# WITH_MATRIXRTC says; once they are, their rules hang on PROTO_MATRIXRTC
+# like the others' on PROTO_<P>.
+proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst t,T,$(subst x,X,$(1))))))))))))
+MATRIXRTC_IN_TREE := $(and $(wildcard $(TACKY_DIR)/tacky-matrixrtc/Cargo.toml),$(wildcard $(TACKY_DIR)/ext/matrixrtc/matrixrtc.c))
+PROTO_OMEMO     := $(filter 1,$(WITH_OMEMO))
+PROTO_OLM       := $(filter 1,$(WITH_OLM))
+PROTO_OTR       := $(filter 1,$(WITH_OTR))
+PROTO_MTPROTO   := $(filter 1,$(WITH_MTPROTO))
+PROTO_MATRIXRTC := $(if $(MATRIXRTC_IN_TREE),$(filter 1,$(WITH_MATRIXRTC)))
+# The protocols built, and the ones left out, in PROTOCOLS_KNOWN's order;
+# PROTO_EXTS are their bindings' names under ext/ and _build/ext/.
+PROTOCOLS     := $(strip $(foreach p,$(PROTOCOLS_KNOWN),$(if $(PROTO_$(call proto-upper,$(p))),$(p))))
+PROTOCOLS_OFF := $(filter-out $(PROTOCOLS),$(PROTOCOLS_KNOWN))
+PROTO_EXTS    := $(PROTOCOLS)
+PROTO_EXTS_OFF := $(strip $(filter-out matrixrtc,$(PROTOCOLS_OFF)) $(if $(MATRIXRTC_IN_TREE),$(filter matrixrtc,$(PROTOCOLS_OFF))))
+# What the shim and the other C of embed/ are compiled with: the Init of a
+# protocol left out is not called (embed/extensions.h), and tacky_protocols()
+# answers the set (embed/tacky.c).
+PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
+                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC))

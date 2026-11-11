@@ -74,6 +74,8 @@ JOBS        ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 
 # Defined before every simply-expanded path (:=) below: they would otherwise
 # see an empty root and land under /.
 TACKY_DIR    ?= .
+# The protocols the archive carries (WITH_OMEMO and the rest).
+include $(TACKY_DIR)/protocols.mk
 W_CC      := $(WIN_TRIPLE)-gcc
 W_CXX     := $(WIN_TRIPLE)-g++
 W_AR      := $(WIN_TRIPLE)-ar
@@ -173,7 +175,9 @@ W_OLM := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_olm.a
 W_OTR := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_otr.a
 W_MTPROTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_mtproto.a
 
-WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO) $(W_OLM) $(W_OTR) $(W_MTPROTO)
+# A protocol's crate only when the build carries it (protocols.mk).
+WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) \
+                    $(foreach p,$(PROTOCOLS),$(W_$(call proto-upper,$(p))))
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
         libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win libtacky-win
@@ -401,6 +405,8 @@ libtacky-win: windows-deps
 	    WIN_OLM_A=$(W_OLM) \
 	    WIN_OTR_A=$(W_OTR) \
 	    WIN_MTPROTO_A=$(W_MTPROTO) \
+	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

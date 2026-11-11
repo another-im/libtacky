@@ -70,6 +70,21 @@ void tacky_destroy(tacky *t);
  * TACKY_REAP_MS). */
 void tacky_destroy_wait(tacky *t, unsigned int max_ms);
 
+/* The end-to-end encryption protocols this library was built with, one bit
+ * each (since 1.3.0): each is a build option (libtacky's deps.mk, WITH_OMEMO
+ * and the rest), and one left out is not in the library at all -- its
+ * methods answer an error with errorcode {TACKY NOT_BUILT <name>} and
+ * nothing of it goes on the wire. The same set as the wire's `library
+ * version` answers in `protocols`, by the names in brackets. A bit this
+ * header does not name may be set by a later library: ignore it. Callable
+ * at any time from any thread, with or without a handle. */
+#define TACKY_PROTOCOL_OMEMO     0x01u /* [omemo] OMEMO (XEP-0384), 0.3 and 2 */
+#define TACKY_PROTOCOL_OLM       0x02u /* [olm] Matrix's Olm and Megolm, through a gateway */
+#define TACKY_PROTOCOL_OTR       0x04u /* [otr] OTR version 3 secret chats */
+#define TACKY_PROTOCOL_MTPROTO   0x08u /* [mtproto] MTProto 2.0 secret chats */
+#define TACKY_PROTOCOL_MATRIXRTC 0x10u /* [matrixrtc] MatrixRTC calls' frame encryption */
+unsigned int tacky_protocols(void);
+
 #ifdef __cplusplus
 }
 #endif

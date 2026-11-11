@@ -19,7 +19,8 @@ MAKE=${MAKE:-make}
 # command line into the environment (the gate's REQUIRE=1, its target trees):
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
-    MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL
+    MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL \
+    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_MATRIXRTC
 
 # The pinned SQLCipher release, read from deps.mk, so a bump cannot leave a
 # case naming a tarball no rule makes (which fails for another reason and
@@ -302,6 +303,41 @@ test_a_release_build_of_the_keyring_with_a_cheap_kdf_is_refused() {
             *) echo "$feature, RUSTFLAGS=$flags: failed, but not by the build script: $out"; return 1 ;; esac
     done
     done
+}
+
+# The end-to-end encryption protocols' knobs (protocols.mk, since 1.3.0).
+test_matrixrtc_without_olm_is_a_configure_error() {
+    out=$($MAKE -s -f deps.mk WITH_OLM=0 WITH_MATRIXRTC=1 config 2>&1) && {
+        echo "WITH_MATRIXRTC=1 WITH_OLM=0 configured"; return 1; }
+    case $out in *'WITH_MATRIXRTC=1 needs WITH_OLM=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
+    # Olm off alone takes MatrixRTC with it, quietly.
+    out=$($MAKE -s -f deps.mk WITH_OLM=0 config 2>&1) || { echo "WITH_OLM=0 alone failed: $out"; return 1; }
+}
+
+test_a_protocol_knob_takes_only_0_or_1() {
+    out=$($MAKE -s -f deps.mk WITH_OTR=no config 2>&1) && { echo "WITH_OTR=no configured"; return 1; }
+    case $out in *'WITH_OTR=no: 1 builds the protocol, 0 leaves it out'*) ;; *) echo "failed otherwise: $out"; return 1 ;; esac
+}
+
+test_config_says_what_the_build_carries() {
+    out=$($MAKE -s -f deps.mk WITH_OTR=0 WITH_MTPROTO=0 config 2>&1) || { echo "config failed: $out"; return 1; }
+    for want in 'omemo           on   tacky-omemo' 'olm             on   tacky-olm' 'otr             off  (WITH_OTR=0)' \
+                'mtproto         off  (WITH_MTPROTO=0)' 'protocols       omemo olm'; do
+        case $out in *"$want"*) ;; *) echo "config does not say \"$want\": $out"; return 1 ;; esac
+    done
+}
+
+test_a_protocol_left_out_is_not_linked_or_initialised() {
+    # The archive's members and the shim's flags, from make's database.
+    db=$(database WITH_OTR=0 WITH_OLM=0)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackyotr.a*|*libtacky_otr.a*|*libtackyolm.a*|*libtacky_olm.a*)
+        echo "the archive still merges OTR or Olm: $libs"; return 1 ;; esac
+    case $libs in *libtackyomemo.a*libtacky_omemo.a*) ;; *) echo "OMEMO is not merged: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ "$flags" = "-DTACKY_WITHOUT_OLM -DTACKY_WITHOUT_OTR" ] || { echo "the shim's flags: $flags"; return 1; }
+    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
+    case $floor in *' otr '*|*' olm '*) echo "floor builds a binding left out: $floor"; return 1 ;; esac
 }
 
 # The cases are read from this file by its absolute path: the cd above
