@@ -2748,8 +2748,13 @@ snit::type tacky_file {
             -command [mymethod IfProbe $ProbeGen OnDiscoInfo $first $items]
     }
 
+    # A gateway (identity category gateway) is never the account's own
+    # service, whatever it advertises: one that serves XEP-0363 (tackygram
+    # from 0.5) takes uploads for its own users' chats only, and the
+    # server lists it among its items like any component (since 1.2.11).
     method OnDiscoInfo {jidProbed rest stanza} {
-        if {[llength [xsearch $stanza query feature @var $NS]] > 0} {
+        if {[llength [xsearch $stanza query feature @var $NS]] > 0
+                && "gateway" ni [xsearch $stanza query identity -gather @category]} {
             set max [$self ReadMaxFileSize $stanza]
             if {[llength [xsearch $stanza query feature @var $NS_STORAGE]] > 0} {
                 if {$StorageJid eq ""} {

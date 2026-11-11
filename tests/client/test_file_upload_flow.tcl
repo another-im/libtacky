@@ -706,3 +706,30 @@ test file-upload-send-file-to-a-gateway-user-sends-the-gateways-url \
         list [xsearch $msg body -get body] [xsearch $msg x -ns jabber:x:oob url -get body] \
             [expr {[dict get $t -path] ne "" && [file size [dict get $t -path]] == 2048}]
     } -result [list $UPF_GWGET $UPF_GWGET 1]
+
+test file-upload-own-service-is-never-a-gateway \
+    {a gateway among the server's items that serves uploads is passed over for the account's own service} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 64]
+        upf_answer [upf_request http://jabber.org/protocol/disco#items] result {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid $::UPF_GW
+                j item -jid $::UPF_SVC
+            }
+        }
+        set first [upf_request http://jabber.org/protocol/disco#info]
+        upf_answer $first result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+                j feature -var urn:xmpp:http:upload:0
+            }
+        }
+        upf_answer [upf_request http://jabber.org/protocol/disco#info] result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category store -type file
+                j feature -var urn:xmpp:http:upload:0
+            }
+        }
+        list [xsearch $first -get @to] [xsearch [upf_request urn:xmpp:http:upload:0] -get @to] \
+            [dict get [$::_client file services] upload]
+    } -result {tg.example.org upload.test.example.com upload.test.example.com}

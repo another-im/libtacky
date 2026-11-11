@@ -14,6 +14,12 @@ Host-visible
   gives no slot leaves the file to the account's own service as
   before. `file upload` takes `peer` (the chat) for it. No setting.
 
+Fixes
+- The account's own upload service is never a gateway: a component the
+  server lists that names an identity of category gateway is passed
+  over by the upload probe even when it advertises XEP-0363, as a
+  gateway serving uploads for its own users' chats does.
+
 ## 1.2.10 — 2026-11-11
 
 Built on 1.2.9 (862ed8ad). A patch of the 1.2 line: the interop VM
