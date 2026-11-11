@@ -779,3 +779,47 @@ test bookmarks-pin-from-another-device-is-read \
         bm_feed_pinned 0
         list $a [bm_pin_row room@muc.example.com]
     } -result {{1 never} {0 never}}
+
+# The id of the last publish of ours on the wire.
+proc bm_last_publish_id {} {
+    set id ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st pubsub publish] ne ""} {
+            set id [xsearch $st -get @id]
+        }
+    }
+    return $id
+}
+
+test bookmarks-echo-of-an-earlier-write-while-the-next-is-out-changes-nothing \
+    {autojoin turned off while the server has not yet answered that publish: the echo of the earlier publish (autojoin on) is no other device turning it on, and joins nothing} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn configure -bound-jid user@test.example.com/res
+        c bookmarks item -jid room@muc.example.com -autojoin 0 -nick me
+        c.conn feed [j iq -type result -id [bm_last_publish_id]]
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        c.conn feed [j iq -type result -id [bm_last_publish_id]]
+        c muc leave -jid room@muc.example.com
+        c bookmarks item -jid room@muc.example.com -autojoin 0
+        c.conn clear
+        # The server's notification of the autojoin-on publish, ahead of
+        # its answer to the autojoin-off one.
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin true { j nick -body me }
+                    }
+                }
+            }
+        }]
+        set joins 0
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+                incr joins
+            }
+        }
+        list $joins [c bookmarks autojoin -jid room@muc.example.com]
+    } -result {0 0}

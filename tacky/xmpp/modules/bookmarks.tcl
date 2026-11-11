@@ -926,13 +926,17 @@ snit::type tacky_bookmarks {
             return
         }
 
-        # Handle item publications. A room with a write of ours waiting
-        # (Next) keeps its local row: that write is newer than any event
-        # of the room, our own earlier writes' coming back included, and
-        # puts the server right.
+        # Handle item publications. A room with a write of ours on the wire
+        # (Busy) or waiting (Next) keeps its local row: that write is newer
+        # than any event of the room that reaches us before its answer,
+        # our own earlier writes' coming back included, and puts the server
+        # right. Waiting only on Next (until 1.2.10), the echo of our
+        # earlier publish -- autojoin on -- landing while the next one
+        # (autojoin off, `leave`) was on the wire read as another device
+        # turning autojoin on, and joined the room the user had just left.
         xsearch $eventNode items item -script itemNode {
             set jid [ItemJid $itemNode]
-            if {$jid eq "" || [dict exists $Next $jid]} continue
+            if {$jid eq "" || [$self Writing $jid]} continue
 
             set old [$self Row $jid]
             $self StoreItem $jid $itemNode
@@ -959,13 +963,18 @@ snit::type tacky_bookmarks {
         # and its echo leaves nothing -- `remove -leave 0` stays.
         xsearch $eventNode items retract -script retractNode {
             set jid [ItemJid $retractNode]
-            if {$jid eq "" || [dict exists $Next $jid]} continue
+            if {$jid eq "" || [$self Writing $jid]} continue
             if {[$self Row $jid] eq ""} continue
 
             $self Delete $jid
             $client emit bookmarks <Changed> -action remove -jid $jid
             $self LeaveIfJoined $jid
         }
+    }
+
+    # A write of ours of $jid is on the wire or waiting behind one.
+    method Writing {jid} {
+        expr {[dict exists $Busy $jid] || [dict exists $Next $jid]}
     }
 
     # Another device of ours changed our nick in a room through its
