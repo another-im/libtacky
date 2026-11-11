@@ -18,9 +18,10 @@
 #               carries one is refused where stanzas come in
 #               (client.tcl ingressAddresses, component.tcl).
 #   valid       parses, each part at most 1023 bytes of UTF-8 (3.2-3.4), no
-#               control character anywhere, no space or " & ' / : < > @ in
-#               a localpart (3.3.1), no space in a domain, and a domain's
-#               xn-- labels decode as Punycode
+#               control character and no noncharacter (RFC 8264 9.14)
+#               anywhere, no space or " & ' / : < > @ in a localpart
+#               (3.3.1), no space in a domain, and a domain's xn-- labels
+#               decode as Punycode
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
 #                            ASCII (width mapping), then Unicode lower case
@@ -78,6 +79,17 @@ namespace eval ::jid {
     unset c
     # The full stops IDNA 2008 (RFC 5895) reads as '.'.
     variable DOTS [list \u3002 . \uFF0E . \uFF61 .]
+    # The Unicode noncharacters (U+FDD0..U+FDEF, and U+FFFE and U+FFFF of
+    # every plane), which PRECIS disallows in every class (RFC 8264 9.14),
+    # so in every part of a JID; as a regexp class. Servers refuse them
+    # (nodeprep too); a hostile one's stanza from such an address was filed
+    # as a chat (interop #29 batch 7c, repro-fuzz-3, libtacky 1.2.8).
+    variable NONCHAR {\uFDD0-\uFDEF}
+    for {set p 0} {$p <= 16} {incr p} {
+        append NONCHAR [format {\U%08X\U%08X} [expr {$p * 0x10000 + 0xFFFE}] [expr {$p * 0x10000 + 0xFFFF}]]
+    }
+    set NONCHAR "\[$NONCHAR\]"
+    unset p
     # Non-ASCII spaces (Unicode Zs), which OpaqueString maps to U+0020.
     variable SPACES {}
     foreach c {00A0 1680 2000 2001 2002 2003 2004 2005 2006 2007 2008 2009 200A 202F 205F 3000} {
@@ -268,12 +280,16 @@ proc ::jid::PunyAdapt {delta numpoints first} {
 # Why the parts of a parsed JID are not a JID, or "".
 proc ::jid::Problem {local domain resource} {
     variable MAX_PART
+    variable NONCHAR
     foreach part [list $local $domain $resource] name {localpart domain resource} {
         if {[string length [encoding convertto utf-8 $part]] > $MAX_PART} {
             return "the $name is longer than $MAX_PART bytes"
         }
         if {[regexp {[\x00-\x1f\x7f-\x9f]} $part]} {
             return "the $name has a control character"
+        }
+        if {![string is ascii $part] && [regexp $NONCHAR $part]} {
+            return "the $name has a noncharacter"
         }
     }
     if {[regexp {["&'/:<>@]} $local]} {

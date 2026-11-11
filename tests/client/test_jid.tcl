@@ -59,6 +59,15 @@ test jid-localpart-forbidden-characters {a localpart with " & ' : < > is no JID,
         [jid valid "a@example.com/it's: <fine> & \"so\""]
 } -result {0 0 0 0 0 0 0 0 1}
 
+test jid-noncharacters-are-no-jid {a Unicode noncharacter (U+FDD0..U+FDEF, U+FFFE and U+FFFF of any plane), which PRECIS disallows in every part (RFC 8264 9.14), makes a JID invalid wherever it is; the characters beside them are fine (interop #29 batch 7c, repro-fuzz-3)} -body {
+    set out {}
+    foreach c [list \uFDD0 \uFDEF \uFFFE \uFFFF \U0001FFFE \U0010FFFF] {
+        lappend out [jid valid "fuzz${c}@example.com"] [jid valid "a@ex${c}ample.com"] [jid valid "a@example.com/r${c}"]
+    }
+    lappend out [jid why "fuzz\uFDD0@example.com"]
+    lappend out [jid valid "fuzz\uFDCF@example.com"] [jid valid "fuzz\uFDF0@example.com/\uFFFD"] [jid valid "a@example.com/\U0001FFFD"]
+} -result [list {*}[lrepeat 18 0] {the localpart has a noncharacter} 1 1 1]
+
 # -- the preparation JIDs are compared by ---------------------------------------------
 
 test jid-norm-localpart-and-domain-fold-case {localpart and domain are lower-cased, Unicode letters too; the resource keeps its case} -body {
