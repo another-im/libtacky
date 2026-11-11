@@ -7215,10 +7215,18 @@ snit::type tacky_message {
     }
 
     # The gateway gave no slot: the account's own service, as if it had
-    # none. Over its limit is the file's own fault and is said as it is.
+    # none. Over its limit is the file's own fault and is said as it is,
+    # the gateway's own <file-too-large/> too (R1-24 of the tackygram 0.5
+    # review): sent through our service, the file would bounce when the
+    # gateway fetched it.
     method OnGatewaySlotRefused {service chatJid encMode name size mime cmd ecb why} {
         if {[string match "file exceeds gateway limit*" $why]} {
             {*}$ecb $why
+            return
+        }
+        set tooLarge [$client file GatewayTooLarge $why $size]
+        if {$tooLarge ne ""} {
+            {*}$ecb $tooLarge
             return
         }
         jlog inform "upload slot: $service at its gateway gave none ($why); the account's own service instead"

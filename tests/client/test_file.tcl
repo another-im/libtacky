@@ -2833,6 +2833,31 @@ test message-uploadslot-gateway-refusing-is-ours \
     list $first $::_why [llength [$::_client conn get_written]]
 } -result {{upload.test.example.com 1} {file exceeds gateway limit (4096 > 100)} 0}
 
+# R1-24 of the tackygram 0.5 review: the gateway's own <file-too-large/>
+# is the host's error, the own service not asked: the file would bounce
+# at the gateway.
+test message-uploadslot-gateway-file-too-large-is-the-end \
+    {a gateway refusing upload_slot's slot as file-too-large fails it with the gateway's limit, no slot of the own service asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_why NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+        -command [list apply {{d} {set ::_why WRONG}}] \
+        -onerror [list apply {{w} {set ::_why $w}}]
+    slot_gw_answer_info
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from 42@tg.example.org {
+        j error -type modify {
+            j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j file-too-large -ns urn:xmpp:http:upload:0 { j max-file-size -body 1000 }
+        }
+    }]
+    list $::_why [expr {[lindex [$::_client conn get_written] end] eq $iq}]
+} -result {{file exceeds gateway limit (2048 > 1000)} 1}
+
 # R1-24 of the tackygram 0.5 review: a scheduled file's slot (-at) is
 # never the gateway's, as `file upload -peer` is never told for one; the
 # gateway's domain and its user are not asked.

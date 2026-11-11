@@ -18,7 +18,8 @@ Host-visible
   scheduled file keep to the account's own service (`message
   upload_slot` takes `at` for a host's scheduled file). A peer that lists
   no uploads, or gives no slot, leaves the file to the account's own
-  service as before. `file upload` takes `peer` (the chat) for it. No
+  service as before; the gateway's own `<file-too-large/>` fails it
+  (`file exceeds gateway limit`), since the file would bounce there. `file upload` takes `peer` (the chat) for it. No
   setting.
 - `stickers catalogue` reads a service that pages its items (XEP-0059
   inside `<pubsub/>`) page by page, 20 a page after the first and 25

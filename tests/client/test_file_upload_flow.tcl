@@ -709,6 +709,28 @@ test file-upload-gateway-refusing-the-slot-falls-back-to-our-service \
             [string match aesgcm://* $::upf_res] [upf_last]
     } -result {upload.test.example.com 2064 1 {done {}}}
 
+# R1-24 of the tackygram 0.5 review: the gateway's own <file-too-large/>
+# ends the upload, with or without the limit it names; the account's own
+# service is never asked (the file would bounce at the gateway).
+foreach {upf_max upf_words} {100 {file exceeds gateway limit (2048 > 100)} "" {file exceeds gateway limit}} {
+    test file-upload-gateway-file-too-large-is-terminal-[expr {$upf_max eq "" ? "nolimit" : "limit"}] \
+        "a gateway refusing the slot as file-too-large fails the upload \"$upf_words\", the own service never asked" \
+        {*}$upf_env -body {
+            upf_gw_roster
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info
+            upf_answer [upf_request urn:xmpp:http:upload:0] error [format {
+                j error -type modify {
+                    j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j file-too-large -ns urn:xmpp:http:upload:0 {
+                        if {"%s" ne ""} { j max-file-size -body %s }
+                    }
+                }
+            } $upf_max $upf_max]
+            list [upf_last] [catch {upf_request http://jabber.org/protocol/disco#items}]
+        } -result [list [list failed $upf_words] 1]
+}
+
 test file-upload-gateway-not-registered-is-not-asked \
     {a gateway domain at subscription from or none, or not in the roster, is not asked: the account's own service at once} \
     {*}$upf_env -body {

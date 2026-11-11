@@ -2232,10 +2232,18 @@ snit::type tacky_file {
 
     # A gateway that gives no slot (it refused, or its answer was no
     # https slot) sends the file to the account's own service instead, as
-    # if the gateway had none.
+    # if the gateway had none. Its <file-too-large/> is the end (R1-24 of
+    # the tackygram 0.5 review): the recipient's network takes no file that
+    # big, and one sent through our own service would only bounce when the
+    # gateway fetched it.
     method OnGatewaySlot {id serial path name mime encrypt personal service slot} {
         if {![$self Current $id $serial]} return
         lassign $slot putUrl getUrl headers why
+        set tooLarge [$self GatewayTooLarge $why [dict get $Transfers($id) total]]
+        if {$tooLarge ne ""} {
+            $self Terminal $id failed $tooLarge
+            return
+        }
         if {$putUrl eq "" || $getUrl eq ""} {
             jlog inform "upload $id: $service at its gateway gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
             dict unset Transfers($id) gateway
@@ -2243,6 +2251,19 @@ snit::type tacky_file {
             return
         }
         $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # A gateway's slot refusal $why (OnSlotResult's words) for a file of
+    # $size bytes, when it is XEP-0363's <file-too-large/>: the words the
+    # upload fails with, as the gateway's advertised limit says them
+    # (`file exceeds gateway limit (SIZE > MAX)`, or with no limit given
+    # `file exceeds gateway limit`); "" for any other refusal.
+    method GatewayTooLarge {why size} {
+        if {![string match "slot refused: file-too-large*" $why]} { return "" }
+        if {[regexp {max-file-size=(\d+)} $why -> max]} {
+            return "file exceeds gateway limit ($size > $max)"
+        }
+        return "file exceeds gateway limit"
     }
 
     # Whether $peer, a chat's JID, is a user or a room behind a gateway
