@@ -240,9 +240,12 @@ namespace eval ::test::corrections_int {
     # which bounces every message with an error naming its id) puts our row
     # back to what it said before it and says so (<EditRefused>), since
     # 1.2.9; until then the refused text stayed on the row as sent.
+    # Not on Openfire (`notOpenfire`): 5.1.2 answers nothing for a local
+    # address with no account, so no message bounces and nothing is refused
+    # (the 1.2.9 release gate, alone too).
     test corrections-int-a-refused-correction-is-rolled-back \
         {a bounced correction leaves our row as it was before it and is told as EditRefused} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable A
             variable HOST
