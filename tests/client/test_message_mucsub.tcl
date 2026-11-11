@@ -14,7 +14,7 @@ set room room@muc.example.com
 
 set sub_common [tacky_env -mock conn -account $acc \
     -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
-    -extra-cleanup {mockmucsub::uninstall}]
+    -extra-cleanup {mockmucsub::uninstall; array unset ::sub_info_answered}]
 
 # The room's message as the mucsub module hands it over: from room/$nick,
 # with the room's stanza-id $sid, and -origin / -occ / -replace when given.
@@ -34,6 +34,33 @@ proc sub_msg {nick body sid args} {
 
 proc sub_deliver {stanza} {
     $::_client message OnSubscribedRoomMessage $::room $stanza
+    sub_answer_info
+}
+
+# Answer the room's disco#info that muc SubRoom asked, if one is
+# unanswered: with $features, or with an error (the room says nothing, so
+# it vouches for no occupant id) when none are given. A subscribed room's
+# messages wait for that answer (muc HoldForSubRoomInfo).
+proc sub_answer_info {{features {}}} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $::room
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        set id [xsearch $st -get @id]
+        if {[info exists ::sub_info_answered($id)]} continue
+        set ::sub_info_answered($id) 1
+        if {$features eq ""} {
+            $::_client iq feed [j iq -type error -id $id -from $::room {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        } else {
+            $::_client iq feed [j iq -type result -id $id -from $::room {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category conference -type text -name Room
+                    foreach f $features { j feature -var $f }
+                }
+            }]
+        }
+    }
 }
 
 proc sub_rows {chat} {
@@ -243,6 +270,36 @@ test message-mucsub-correction-edits-the-message-it-corrects \
         set rows [sub_rows $::room?join]
         list [llength $rows] [lmap r $rows { dict get $r content body }]
     } -result {1 hello}
+
+test message-mucsub-first-message-waits-for-the-rooms-answer \
+    {the first message of a subscribed room, before its disco#info answers, waits for it and keeps its occupant id, so the author's correction edits it (interop #29 B7-8)} \
+    {*}$sub_common -body {
+        $::_client message OnSubscribedRoomMessage $::room [sub_msg alice "helo" s1 -origin a-1 -id a-1 -occ occ-a]
+        set before [llength [sub_rows $::room?join]]
+        sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        set occ [dict get [lindex [sub_rows $::room?join] 0] occupant_id]
+        sub_deliver [sub_msg alice "hello" s2 -origin a-2 -occ occ-a -replace a-1]
+        set rows [sub_rows $::room?join]
+        list $before $occ [llength $rows] [lmap r $rows { dict get $r content body }]
+    } -result {0 occ-a 1 hello}
+
+test message-mucsub-held-messages-go-when-the-room-says-nothing \
+    {messages held for a subscribed room's disco#info are read in order when it answers an error, and when the stream drops before it answers} \
+    {*}$sub_common -body {
+        $::_client message OnSubscribedRoomMessage $::room [sub_msg alice "one" s1]
+        $::_client message OnSubscribedRoomMessage $::room [sub_msg bob "two" s2]
+        set held [llength [sub_rows $::room?join]]
+        sub_answer_info
+        set after [lmap r [sub_rows $::room?join] { dict get $r content body }]
+        # Asked again on the next stream, and released unanswered when
+        # that one drops.
+        $::_client conn fire_disconnect gone
+        sub_ready
+        $::_client message OnSubscribedRoomMessage $::room [sub_msg carol "three" s3]
+        set held2 [llength [sub_rows $::room?join]]
+        $::_client conn fire_disconnect gone
+        list $held [lsort $after] $held2 [llength [sub_rows $::room?join]]
+    } -result {0 {one two} 2 3}
 
 test message-mucsub-a-decline-is-no-stranger-when-subscribed \
     {the stranger rule lets a subscribed room through as it does a joined one} \

@@ -817,6 +817,24 @@ test jinglesdp-trr-int-both-ways "a=rtcp-fb trr-int, per payload and for the sec
         [lsearch -all -inline -glob $ls a=rtcp-fb:*]
 } -result {250 100 nack {{a=rtcp-fb:96 nack} {a=rtcp-fb:96 trr-int 100} {a=rtcp-fb:* trr-int 250}}}
 
+test jinglesdp-to_sdp-trr-int-not-a-number "an rtcp-fb-trr-int whose value is not 0..MAXUINT (XEP-0293 Table 2) is rejected, per payload and for the section, and never reaches the a=rtcp-fb line" -body {
+    set out {}
+    foreach script {
+        { j payload-type -id 111 -name opus -clockrate 48000 {
+              j rtcp-fb-trr-int -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -value abc } }
+        { j payload-type -id 111 -name opus -clockrate 48000
+          j rtcp-fb-trr-int -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -value 4294967296 }
+        { j payload-type -id 111 -name opus -clockrate 48000
+          j rtcp-fb-trr-int -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -value -1 }
+        { j payload-type -id 111 -name opus -clockrate 48000
+          j rtcp-fb-trr-int -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -value 4294967295 }
+    } {
+        set rc [catch {jinglesdp::to_sdp [jinglesdp_test_session $script]} e]
+        lappend out $rc [expr {$rc ? $e : [llength [lsearch -all -glob [jinglesdp_test::lines $e] {a=rtcp-fb:* trr-int 4294967295}]]}]
+    }
+    set out
+} -result {1 {rtcp-fb-trr-int value is not a number} 1 {rtcp-fb-trr-int value is not a number} 1 {rtcp-fb-trr-int value is not a number} 0 1}
+
 # -- XEP-0176 candidates we build --
 
 test jinglesdp-BuildCandidate-network-and-generation "a candidate with no generation or network-id gets 0 for each; given ones are kept" -body {

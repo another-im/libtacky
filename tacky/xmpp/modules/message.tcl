@@ -3462,13 +3462,17 @@ snit::type tacky_message {
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed [expr {$trusted ne ""}]
         $self DispatchLive $chatJid $verdict
-        # A message the server held for us (its offline store; any
-        # <delay/>, whatever stamp it carries) is from the past: what the
-        # archive took in after it, sent while another of our devices was
-        # online, is unknown until a catch-up or a page reaches past it.
-        # A hole above it says so; the next stored row bounds it.
+        # A message the server held for us (its offline store: a <delay/>
+        # from our domain, whatever stamp it carries) is from the past:
+        # what the archive took in after it, sent while another of our
+        # devices was online, is unknown until a catch-up or a page reaches
+        # past it. A hole above it says so; the next stored row bounds it.
+        # A <delay/> anyone else wrote -- a sender's own, our other
+        # device's from our bare JID -- says nothing of the archive: the
+        # message came live, and a hole above a row it backdated cut every
+        # row below off the chat's newest page (interop #29 B7-9).
         if {[dict get $verdict verdict] eq "new" && $held
-                && ![IsRoomChatJid $chatJid]} {
+                && ![IsRoomChatJid $chatJid] && [$self ServerHeld $stanza]} {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
             if {$sid ne ""} {
                 set at [$messagestore serverIdTs $chatJid $sid]
@@ -3485,6 +3489,18 @@ snit::type tacky_message {
         }
     }
 
+    # Whether a <delay/> on the stanza is our server's (from our domain):
+    # the mark of its offline store (XEP-0160) on what it held for us.
+    method ServerHeld {stanza} {
+        set myJid [$client cget -jid]
+        if {$myJid eq ""} { return 0 }
+        set domain [string tolower [jid domain $myJid]]
+        foreach by [xsearch $stanza delay -ns urn:xmpp:delay -gather @from] {
+            if {[jid valid $by] && [string tolower $by] eq $domain} { return 1 }
+        }
+        return 0
+    }
+
     # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a message of a room we are
     # subscribed to, unwrapped by the mucsub module from the room's event
     # (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
@@ -3496,7 +3512,7 @@ snit::type tacky_message {
     # missing, so what is ours is told by our send's origin-id (SubscribedOwnId).
     # A room we are joined to meanwhile sends its live traffic, and a copy
     # that still comes this way goes the live way.
-    method OnSubscribedRoomMessage {room stanza} {
+    method OnSubscribedRoomMessage {room stanza {released 0}} {
         if {[catch {jid norm [jid bare $room]} room]} return
         set from [xsearch $stanza -get @from]
         if {![jid valid $from] || [jid norm [jid bare $from]] ne $room} {
@@ -3517,6 +3533,12 @@ snit::type tacky_message {
         # What the room vouches for (occupant ids, stanza-ids) is asked of
         # it once, as a join asks it.
         catch {$client muc SubRoom $room}
+        # And what it says is waited for: before it the room vouches for no
+        # occupant id, and a message read then keeps none for good.
+        if {!$released && ![catch {$client muc HoldForSubRoomInfo $room \
+                [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
+            return
+        }
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         set ownId [$self SubscribedOwnId $room $stanza]
@@ -3693,7 +3715,9 @@ snit::type tacky_message {
             if {$by eq "" || ![jid valid $by]} continue
             set by [jid norm [jid bare $by]]
             set ts [ParseTimestamp [xsearch $d -get @stamp]]
-            if {$ts eq ""} continue
+            # One before 1970 is none the store can keep (it would file the
+            # row at the epoch), so it is no stamp, as an unreadable one.
+            if {$ts eq "" || $ts < 0} continue
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
                 if {$sessionStart ne "" && $ts < $sessionStart - $skew} continue
@@ -14108,8 +14132,8 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                 dict set att type image
             }
         }
-        set size [xsearch $fs file size -get body]
-        if {[string is entier -strict $size]} { dict set att size $size }
+        set size [attachment_size [xsearch $fs file size -get body]]
+        if {$size ne ""} { dict set att size $size }
         set att [MergeFileMetadata $att [xsearch $fs file -get node]]
         set sfsId [xsearch $fs -get @id]
         if {$sfsId ne ""} { dict set att sfs_id $sfsId }
@@ -14212,8 +14236,8 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
                 dict set att type image
             }
         }
-        set size [xsearch $ms file size -get body]
-        if {[string is entier -strict $size]} { dict set att size $size }
+        set size [attachment_size [xsearch $ms file size -get body]]
+        if {$size ne ""} { dict set att size $size }
         set att [MergeFileMetadata $att [xsearch $ms file -get node]]
         set hashes [hash_nodes [xsearch $ms file -get node]]
         if {[llength $hashes]} { dict set att hashes $hashes }
@@ -14383,6 +14407,16 @@ proc attachment_dict {url} {
         name $name size "" mime [attachment_mime $name] \
         thumb "" thumb_width 0 thumb_height 0 kind "" duration 0 \
         date 0 desc "" width 0 height 0
+}
+
+# A stated file <size/> (XEP-0234's, under SIMS or SFS) as a byte count the
+# store's 64-bit column holds: plain digits, at most 2^63-1, else "" (the
+# size not known). -1, 2^64 or a word are no size; XEP-0446 types it
+# xs:unsignedLong, and a negative one is nothing a sender can mean.
+proc attachment_size {v} {
+    set v [string trim $v]
+    if {![regexp {^[0-9]{1,19}$} $v] || $v > 9223372036854775807} { return "" }
+    return [scan $v %lld]
 }
 
 # Display text for a message with attachments: the body, emptied when it is

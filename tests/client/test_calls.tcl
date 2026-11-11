@@ -1030,13 +1030,13 @@ test calls-history-empty {no calls logged is an empty list, not an error} \
 
 # -- What we advertise --
 
-test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and ICE only on a backend that carries a call, and video only with video} \
+test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS, ICE and the SDP mappings (rtcp-fb, rtp-hdrext, RFC 5576, RFC 5888) only on a backend that carries a call, and video only with video} \
     -body {
         list [calls_features {audioCalls 0 videoCalls 0 dataChannel 0}] \
             [calls_features {audioCalls 0 videoCalls 0 dataChannel 1}] \
             [calls_features {audioCalls 1 videoCalls 0 dataChannel 1}] \
             [lsort [calls_features {audioCalls 1 videoCalls 1 dataChannel 0}]]
-    } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
+    } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1 urn:ietf:rfc:5888} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:rtp:rtcp-fb:0 urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 urn:ietf:rfc:5576 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1 urn:ietf:rfc:5888} {urn:ietf:rfc:5576 urn:ietf:rfc:5888 urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:rtcp-fb:0 urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
 
 # A build without the binding has no datachannel backend at all (`Compiled`
 # 0, test_media_backend.tcl), so there is no backend claiming no call to

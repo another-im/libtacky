@@ -156,7 +156,8 @@ proc ::tacky::forms::parse {formNode} {
             if {[dict exists $media cid] || [dict exists $media uri]} {
                 foreach dim {width height} {
                     set v [string trim [xsearch $mediaNode -get @$dim]]
-                    if {[string is entier -strict $v] && $v > 0 && $v < 100000} {
+                    # xs:unsignedShort (XEP-0221 §6), and 0 sizes nothing.
+                    if {[regexp {^[0-9]{1,5}$} $v] && $v > 0 && $v <= 65535} {
                         dict set media $dim $v
                     }
                 }
@@ -327,8 +328,8 @@ proc ::tacky::forms::MediaUris {field} {
     foreach dim {width height} {
         if {[dict exists $media $dim]} {
             set v [dict get $media $dim]
-            if {![string is entier -strict $v] || $v <= 0} {
-                error "offer: field \"$var\": media $dim must be a positive integer"
+            if {![regexp {^[0-9]{1,5}$} $v] || $v <= 0 || $v > 65535} {
+                error "offer: field \"$var\": media $dim must be an integer from 1 to 65535"
             }
             lappend dims -$dim $v
         }

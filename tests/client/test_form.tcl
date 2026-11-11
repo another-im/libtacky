@@ -275,6 +275,17 @@ test form-parse-media-size-and-https-uri {the <media>'s width and height and its
         [::tacky::forms::mediaMap $form]
 } -result {{cid sha1+abc@bob.xmpp.org type image/png uri https://captcha.example.org/ocr.jpg uri_type image/jpeg uris {{type image/jpeg uri https://captcha.example.org/ocr.jpg}} width 290 height 80} {type image/png uri HTTPS://captcha.example.org/ocr.png uri_type image/png uris {{type image/png uri HTTPS://captcha.example.org/ocr.png}}} {sha1+abc@bob.xmpp.org ocr}}
 
+test form-parse-media-size-is-an-unsigned-short {a <media> width or height above 65535 (xs:unsignedShort, XEP-0221 §6), zero or not plain digits is not taken; 65535 is (interop #29 B7-5)} -body {
+    set out {}
+    foreach {w h} {65536 65535 0 100 0x10 +5 99999 1} {
+        set x [::tacky::core::xml::parse "<x xmlns='jabber:x:data' type='form'><field var='ocr'><media xmlns='urn:xmpp:media-element' width='$w' height='$h'><uri type='image/png'>cid:a@bob.xmpp.org</uri></media></field></x>"]
+        set m [dict get [form_field [::tacky::forms::parse $x] 0] media]
+        lappend out [expr {[dict exists $m width] ? [dict get $m width] : "-"}] \
+            [expr {[dict exists $m height] ? [dict get $m height] : "-"}]
+    }
+    set out
+} -result {- 65535 - 100 - - - 1}
+
 # -- offer: the form as an entity offers it (XEP-0050's use) ----------------
 
 set ::offer_x [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
@@ -388,12 +399,13 @@ test form-offer-media-roundtrips-through-parse {parse[offer[form]] keeps a field
         eq [lmap fl [dict get $f fields] {expr {[dict exists $fl media] ? [dict get $fl media] : ""}}]}
 } -result 1
 
-test form-offer-refuses-media-it-cannot-write {a media dict that names no rendering, or one without a type, or a bad width, is an error naming the field, not a <media/> no client can use} -body {
+test form-offer-refuses-media-it-cannot-write {a media dict that names no rendering, or one without a type, or a width or height outside xs:unsignedShort's 1..65535 (XEP-0221 §6), is an error naming the field, not a <media/> no client can use} -body {
     list \
         [catch {::tacky::forms::offer {fields {{var a media {width 10}}}}} e1] $e1 \
         [catch {::tacky::forms::offer {fields {{var b media {cid x@bob.xmpp.org}}}}} e2] $e2 \
-        [catch {::tacky::forms::offer {fields {{var c media {cid x@bob.xmpp.org type image/png width -1}}}}} e3] $e3
-} -result {1 {offer: field "a": its media names no cid, uri or uris} 1 {offer: field "b": media "cid:x@bob.xmpp.org" has no type} 1 {offer: field "c": media width must be a positive integer}}
+        [catch {::tacky::forms::offer {fields {{var c media {cid x@bob.xmpp.org type image/png width -1}}}}} e3] $e3 \
+        [catch {::tacky::forms::offer {fields {{var d media {cid x@bob.xmpp.org type image/png height 65536}}}}} e4] $e4
+} -result {1 {offer: field "a": its media names no cid, uri or uris} 1 {offer: field "b": media "cid:x@bob.xmpp.org" has no type} 1 {offer: field "c": media width must be an integer from 1 to 65535} 1 {offer: field "d": media height must be an integer from 1 to 65535}}
 
 test form-offer-roundtrips-through-parse {parse[offer[form]] keeps the title, every instructions line, and each field's var, type, label, required, desc, value and options} -body {
     set back [::tacky::forms::parse [::tacky::forms::offer [::tacky::forms::parse $::offer_x]]]
