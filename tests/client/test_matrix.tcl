@@ -270,7 +270,7 @@ test matrix-the-outbound-session-rotates-at-its-count-and-when-a-member-leaves \
     } -result {101 1 1 1 {m101 after}}
 
 test matrix-a-second-dm-with-the-same-user-keeps-its-chat \
-    {a second DM bob makes with us comes to the same chat: its room gets a row naming the chat, so a member change in it is <Members> for the chat and no background error, and a message in it lands in the chat; the chat keeps its first room for sending} \
+    {a second DM bob makes with us comes to the same chat: its room gets a row naming the chat, so a member change in it is <Members> for the chat and no background error, and a message in it lands in the chat; the chat keeps its first room for sending (the second's row is alt, not taken as the chat's at the next start)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
@@ -295,8 +295,9 @@ test matrix-a-second-dm-with-the-same-user-keeps-its-chat \
         }
         set members [lrange [::mxg::events matrix <Members>] $n end]
         list $::mxg::traces [llength $members] [lsort -unique [lmap e $members { dict get $e -jid }]] \
-            [::mxg::bodies c $::mxg::BOBJID] [c matrix Routes $::mxg::BOBJID]
-    } -result [list {} 2 $::mxg::BOBJID {first second} 1]
+            [::mxg::bodies c $::mxg::BOBJID] [c matrix Routes $::mxg::BOBJID] \
+            [dict getdef [c matrix Get room/$plain] alt 0] [dict getdef [c matrix Get room/$room] alt 0]
+    } -result [list {} 2 $::mxg::BOBJID {first second} 1 1 0]
 
 # ---- redactions, retractions, edits ------------------------------------------------------
 

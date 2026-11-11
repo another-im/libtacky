@@ -269,7 +269,8 @@ snit::type tacky_matrix {
             dict set St $k $text
         }
         dict for {k v} $St {
-            if {[string match room/* $k] && ![catch {dict get $v jid} j] && $j ne ""} {
+            if {[string match room/* $k] && ![catch {dict get $v jid} j] && $j ne ""
+                    && ![dict getdef $v alt 0]} {
                 dict set JidRoom $j [string range $k 5 end]
             }
         }
@@ -2944,20 +2945,27 @@ snit::type tacky_matrix {
         }
         set chat [$self ChatOfStanza $stanza]
         set room [dict get $f room]
-        if {$room ne "" && ![dict exists $JidRoom [Bare $chat]]} {
-            dict set JidRoom [Bare $chat] $room
-        }
-        # Every room gets its row with its chat, a second room of a chat
-        # too (a Matrix user's second DM with us comes to the same JID): the
-        # chat keeps its first room for sending.
-        # A row an older build wrote without its chat gets it.
+        # Every room gets its row with its chat (a row an older build wrote
+        # without it gets it), a second room of a chat too: a Matrix user's
+        # second DM with us comes to the same JID. The chat keeps its first
+        # room for sending; a second one's row is `alt`, which Load does not
+        # take as the chat's room (an encrypted DM must not give way to a
+        # plain one after a restart). The gateway's <room-info/> answer
+        # (TakeRoomInfo) names the chat's room whatever this says.
         if {$room ne ""} {
+            set first [dict getdef $JidRoom [Bare $chat] ""]
+            if {$first eq ""} {
+                dict set JidRoom [Bare $chat] $room
+                set first $room
+            }
             set r [$self Get room/$room]
-            if {$r eq ""} {
-                $self Put room/$room [dict create jid [Bare $chat] \
-                    direct [expr {![string match {*\?join} $chat]}] encrypted 0 algorithm "" members {}]
-            } elseif {[dict getdef $r jid ""] eq ""} {
+            if {$r eq "" || [dict getdef $r jid ""] eq ""} {
+                if {$r eq ""} {
+                    set r [dict create direct [expr {![string match {*\?join} $chat]}] \
+                        encrypted 0 algorithm "" members {}]
+                }
                 dict set r jid [Bare $chat]
+                if {$first ne $room} { dict set r alt 1 }
                 $self Put room/$room $r
             }
         }
