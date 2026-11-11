@@ -122,13 +122,13 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-11-11 at commit `8c0cd28f` by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs, MongooseIM 2 rigs, Openfire 2 rigs.
+Measured on 2026-11-11 at commit `b5d8f632` by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs, MongooseIM 2 rigs, Openfire 2 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 473 | 3 | 41 |
+| Prosody | 475 | 1 | 41 |
 | ejabberd | 494 | 1 | 22 |
-| MongooseIM | 405 | 4 | 108 |
+| MongooseIM | 406 | 3 | 108 |
 | Openfire | 402 | 3 | 112 |
 
 Per suite (passed / failed / skipped), with what the skips named:
@@ -149,7 +149,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_catchup_history.tcl | 19 / 0 / 0 | 19 / 0 / 0 | 19 / 0 / 0 | 18 / 0 / 1 (notOpenfire 1) |
 | test_catchup_rooms.tcl | 5 / 0 / 1 (notProsody 1) | 6 / 0 / 0 | 5 / 0 / 1 (notMongoose 1) | 1 / 0 / 5 (notOpenfire 5) |
 | test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_chatstates.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 1 / 0 | 5 / 0 / 0 |
+| test_chatstates.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_clients.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 0 / 4 (notMongoose 4) | 0 / 0 / 4 (notOpenfire 4) |
 | test_component.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
 | test_connection.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -162,7 +162,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_file.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_gateway_upload.tcl | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 1 / 2 / 0 |
+| test_gateway_upload.tcl | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_video.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -194,10 +194,10 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notMongoose 1) | 0 / 0 / 1 (notOpenfire 1) |
 | test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_omemo_trust_start.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_otr.tcl | 6 / 1 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 5 / 0 / 2 (notOpenfire 2) |
+| test_otr.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 4 / 1 / 2 (notOpenfire 2) |
 | test_people_directory.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
-| test_pep_statuses.tcl | 7 / 1 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_polls.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (withServer 3) | 3 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -230,15 +230,12 @@ Skipped on every rig measured (2):
 
 Failed in this run:
 
-- Prosody `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
-- Prosody `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- Prosody `test_pep_statuses.tcl` pep-int-activity-clear-is-heard
-- ejabberd `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
-- MongooseIM `test_chatstates.tcl` chatstates-int-a-room-state-reaches-the-occupant-under-a-nick
-- MongooseIM `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
+- Prosody `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
+- ejabberd `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
+- MongooseIM `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
 - MongooseIM `test_muc_invite.tcl` muc-invite-int-members-only-while-away
 - MongooseIM `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- Openfire `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
-- Openfire `test_gateway_upload.tcl` gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service-encrypted
+- Openfire `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
 - Openfire `test_muc_invite.tcl` muc-invite-int-members-only-while-away
+- Openfire `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
 <!-- /stats:rigs-measured -->

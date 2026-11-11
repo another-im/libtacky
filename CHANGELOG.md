@@ -1,5 +1,54 @@
 # Changes
 
+## 1.2.12 — 2026-11-12
+
+Built on 1.2.11 (a9ad459b). A patch of the 1.2 line: the Matrix device
+audit's fixes (AUDIT-B of 2026-11-02, the device's half; the gateway's
+half is the server's), joined with develop's own Matrix review in the
+same places. Matrix end-to-end encryption stays experimental and off
+unless a host sets `matrix_e2e_enabled`.
+
+Security
+- Matrix: a master key is verified only while it is the one verified. A
+  keys answer with no master key, or the gateway's own master key for
+  our user, no longer leaves the user verified and lets the next key
+  pass (B1, Critical); our own user is verified by our own seeds alone,
+  and a verified user's changed master key clears the verification and
+  is told as `<KeyChanged>` with `device` "".
+- Matrix: a placeholder decrypted once its key comes goes through the
+  live path's checks, so a late edit can no longer rewrite another
+  member's message under their name (B2, Critical); edits and reactions
+  are judged as live ones, and a room key from another device never
+  re-binds a session (B4).
+- Matrix: an `<event/>` is opened only from a gateway our server or the
+  roster names, and a room id changes only its own chat (B3, B8); a
+  room's members are asked again after its MUC presence changes and a
+  leave rotates the room key (B5); the room key goes in iqs under the
+  gateway's 64 KiB limit and counts as shared only from a result (B6);
+  the cross-signing seeds are sealed only to own devices the user
+  verified (B7).
+- Matrix: a forwarded redaction is applied only from the row's sender or
+  a member at the room's redact level (`<room-info redact=''/>`,
+  `<member power=''/>`).
+
+Host-visible
+- A scheduled send into an encrypted Matrix chat is refused
+  ({SCHEDULE UNSUPPORTED}; `schedule supported` says reason `matrix`)
+  rather than sent at once.
+- A Matrix room joined that the device has not heard of is asked its
+  `<room-info/>` at once, so the first message into an encrypted room is
+  Megolm; the verified users list from another of our devices verifies
+  those users' cross-signed devices too.
+
+Fixes
+- Matrix: a stale or empty keys answer changes nothing (B9); a withheld
+  is taken only from the session's sender (B10); an Olm message that
+  opens nowhere keeps the sessions, a new one at most hourly, five per
+  device (B11, B19); a SAS verifies the key it MACed (B12); an Olm item
+  waiting for its sender's keys stays in the inbox (B14); verification
+  requests, waiting sessions and key requests are bounded (B17, B20,
+  B21); items for a retired device id are drained (B24).
+
 ## 1.2.11 — 2026-11-11
 
 Built on 1.2.10 (2afde863). A patch of the 1.2 line: uploads through a
