@@ -33,6 +33,17 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.
+- ABI 1.5: `frameTransform` (`src/transform.cc`: a
+  `FrameTransformerInterface` on every sender and receiver of a pc once a
+  transform is set, each frame through the caller's function under the
+  pc's lock, so a clear or a close waits for the call running);
+  `multiReceive` (a stream per remote video track attached);
+  `recvonlyOffer` (a remote line marked sendonly or inactive gets no track
+  of ours, nor does a second video line once one sends our camera; audio
+  lines a description stops leave the pc's tracks) and `sendonly`;
+  `tacky_media_set_codec_preference` through `SetCodecPreferences`. A second
+  video sender per pc is not there (one camera per pc); the contract suite
+  plays an SFU's several video lines through a test hook.
 - Codecs: audio `opus`, video `vp8 vp9 av1` (H.264 is off in the prebuilt);
   payload types are libwebrtc's defaults, 111 opus 48000/2, 96 VP8, 98 VP9,
   35 AV1. The SDP is libwebrtc's own: every codec it has, with header

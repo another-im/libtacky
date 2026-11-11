@@ -34,6 +34,7 @@
 namespace tackywebrtc {
 class Peer;
 class RecvBudget;
+struct TransformSlot;
 }
 
 // A pc of the caller's, or the name of an open preview (tacky_media_open_preview),
@@ -126,6 +127,16 @@ class Peer : public webrtc::PeerConnectionObserver {
     std::vector<webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> RemoteTracks() const;
 
     PeerVideo* video = nullptr;  // owned by video.cc
+
+    // The frame transform (transform.h): none until one is set, then the
+    // slot every transformer of the pc shares, and the senders and
+    // receivers given one (held, so an address is never taken for another).
+    std::shared_ptr<TransformSlot> transform;
+    std::map<const void*, webrtc::scoped_refptr<webrtc::RefCountInterface>> transformed;
+
+    // tacky_media_set_codec_preference: per kind, the codec names first, as
+    // given; applied to every transceiver of that kind the pc has and gets.
+    std::map<int, std::vector<std::string>> codec_prefs;
 
     // The one data channel of a data pc (tacky_media.h): the one
     // OpenDataChannel created, or the peer's, whichever SetChannel's glare
@@ -315,6 +326,11 @@ void VideoClosePeer(Peer* peer);
 void VideoReap(Peer* peer);
 // Drops the shared camera; before the engine's threads go.
 void VideoCloseAll();
+// tacky_media_test_add_video: a video track on the shared camera beside
+// the pc's sender.
+bool VideoAddExtra(Peer* peer, const std::string& track);
+// Whether the pc has a video sender of ours (one per pc).
+bool VideoSending(Peer* peer);
 // Whether the peer sends its camera and receives video.
 void VideoState(Peer* peer, bool* sending, bool* receiving);
 // Frames published into this peer's preview and incoming streams, for tests.

@@ -259,6 +259,55 @@ test media-conformance-catches-bad-payload-type {a payload type without a clock 
     mediaconform::run mock -drive conform_drive_mock
 } -result {{payloadTypes audio: no clockrate in id 111 name opus}}
 
+# -- setFrameTransform / setCodecPreference (tacky-media ABI 1.5) --
+
+test media-frame-transform-refused-without-the-capability {setFrameTransform throws on a backend without frameTransform, and nothing reaches it} -setup {
+    mockrtc::install
+    ::tacky::media open datachannel
+} -cleanup {
+    ::tacky::media close
+    mockrtc::uninstall
+} -body {
+    ::tacky::media createPeer pc1 -command {apply {ev {}}}
+    list [::tacky::media capability frameTransform] \
+        [catch {::tacky::media setFrameTransform pc1 -fn 1 -ctx 2} err] $err \
+        [mockrtc::calls set-frame-transform]
+} -result {0 1 {setFrameTransform: the datachannel media backend has no frame transform} {}}
+
+test media-frame-transform-reaches-the-binding {setFrameTransform hands the function and context, two integers, to the binding as they came; -fn 0 clears} -setup {
+    mockrtc::install
+    mockrtc::caps {frameTransform 1}
+    ::tacky::media open datachannel
+} -cleanup {
+    ::tacky::media close
+    mockrtc::uninstall
+} -body {
+    ::tacky::media createPeer pc1 -command {apply {ev {}}}
+    ::tacky::media setFrameTransform pc1 -fn 140737488355328 -ctx 94000000
+    ::tacky::media setFrameTransform pc1 -fn 0
+    list [::tacky::media capability frameTransform] [mockrtc::calls set-frame-transform]
+} -result {1 {{pc1 140737488355328 94000000} {pc1 0 0}}}
+
+test media-codec-preference-by-backend {setCodecPreference: the binding is told; datachannel refuses it, the host's app and the mock take it} -setup {
+    mockrtc::install
+    mockmedia::reset
+} -cleanup {
+    ::tacky::media close
+    mockrtc::uninstall
+} -body {
+    ::tacky::media open datachannel
+    ::tacky::media createPeer pc1 -command {apply {ev {}}}
+    set r [list [catch {::tacky::media setCodecPreference pc1 -kind video -codecs {vp8 vp9}} err] $err \
+        [mockrtc::calls set-codec-preference]]
+    ::tacky::media open host -emit conform_host_sink
+    ::tacky::media createPeer pc2 -command {apply {ev {}}}
+    lappend r [catch {::tacky::media setCodecPreference pc2 -codecs vp8}]
+    ::tacky::media open mock
+    ::tacky::media createPeer pc3 -command {apply {ev {}}}
+    ::tacky::media setCodecPreference pc3 -kind audio -codecs opus
+    lappend r [mockmedia::calls SetCodecPreference]
+} -result {1 {set-codec-preference: not supported by this backend} {{pc1 -kind video -codecs {vp8 vp9}}} 0 {{pc3 -kind audio -codecs opus}}}
+
 # -- openPreview / closePreview: the self-view with no pc --
 
 test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (datachannel opens the camera per pc)} -setup {

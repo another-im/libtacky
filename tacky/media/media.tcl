@@ -112,6 +112,15 @@
 #                 yet delivered and closes the channel past that, so the
 #                 caller takes them at the pace of the wire, as the event
 #                 loop does
+#   multiReceive  every remote track of a pc is a `track` event (an SFU's
+#                 subscriber pc carries many), and attachVideoReceiver
+#                 takes each video one, a stream each (webrtc)
+#   recvonlyOffer a remote offer's line the peer only sends on gets no
+#                 track of ours and is answered recvonly, without an error;
+#                 audio lines renegotiate as video ones do (webrtc)
+#   sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
+#   frameTransform setFrameTransform works: every encoded frame of a pc
+#                 through a native function, both ways (webrtc)
 #
 # Commands:
 #
@@ -166,6 +175,17 @@
 #   tacky::media attachVideoReceiver <pc> <track>
 #   tacky::media setVideoEnabled <pc> -on 0|1
 #   tacky::media setVideoDevice  <pc> -id <id>
+#
+#   tacky::media setFrameTransform  <pc> -fn <F> -ctx <C>
+#     ;# every encoded frame of the pc through the native function F (an
+#     ;# address, as the native library that owns it hands it to Tcl) with
+#     ;# its context C; -fn 0 clears it, and once that returns F is not
+#     ;# called again. Only a backend declaring frameTransform takes it.
+#   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
+#     ;# those codecs first in the pc's next offer or answer; an empty list
+#     ;# is the backend's order again. A backend that cannot choose
+#     ;# (datachannel, one codec per kind) throws; the host's and the
+#     ;# page's choose their own and ignore it
 #
 #   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
 #   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
@@ -230,7 +250,7 @@ namespace eval ::tacky::media {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
-        renegotiate screenCapture
+        renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform
     }
 
     # The data channel's pacing constants, shared by every sender over it.
@@ -244,7 +264,7 @@ namespace eval ::tacky::media {
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
-        openDataChannel sendData closeData
+        openDataChannel sendData closeData setFrameTransform setCodecPreference
     namespace ensemble create -command ::tacky::media
 }
 
@@ -617,6 +637,20 @@ proc ::tacky::media::setVideoEnabled {pc args} {
 
 proc ::tacky::media::setVideoDevice {pc args} {
     Dispatch SetVideoDevice $pc {*}[dict merge {-id ""} $args]
+    return
+}
+
+proc ::tacky::media::setFrameTransform {pc args} {
+    set opts [dict merge {-fn 0 -ctx 0} $args]
+    if {![capability frameTransform]} {
+        error "setFrameTransform: the [backend] media backend has no frame transform"
+    }
+    Dispatch SetFrameTransform $pc -fn [dict get $opts -fn] -ctx [dict get $opts -ctx]
+    return
+}
+
+proc ::tacky::media::setCodecPreference {pc args} {
+    Dispatch SetCodecPreference $pc {*}[dict merge {-kind video -codecs {}} $args]
     return
 }
 

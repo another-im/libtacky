@@ -5237,6 +5237,15 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 yet delivered and closes the channel past that, so the
                 caller takes them at the pace of the wire, as the event
                 loop does
+  multiReceive  every remote track of a pc is a `track` event (an SFU's
+                subscriber pc carries many), and attachVideoReceiver
+                takes each video one, a stream each (webrtc)
+  recvonlyOffer a remote offer's line the peer only sends on gets no
+                track of ours and is answered recvonly, without an error;
+                audio lines renegotiate as video ones do (webrtc)
+  sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
+  frameTransform setFrameTransform works: every encoded frame of a pc
+                through a native function, both ways (webrtc)
 ```
 
 Commands:
@@ -5294,6 +5303,17 @@ Commands:
   tacky::media setVideoEnabled <pc> -on 0|1
   tacky::media setVideoDevice  <pc> -id <id>
 
+  tacky::media setFrameTransform  <pc> -fn <F> -ctx <C>
+    ;# every encoded frame of the pc through the native function F (an
+    ;# address, as the native library that owns it hands it to Tcl) with
+    ;# its context C; -fn 0 clears it, and once that returns F is not
+    ;# called again. Only a backend declaring frameTransform takes it.
+  tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
+    ;# those codecs first in the pc's next offer or answer; an empty list
+    ;# is the backend's order again. A backend that cannot choose
+    ;# (datachannel, one codec per kind) throws; the host's and the
+    ;# page's choose their own and ignore it
+
   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
 ```
@@ -5342,7 +5362,7 @@ Pacing is the caller's: at most DATA_WINDOW bytes handed to sendData and not yet
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -6013,6 +6033,12 @@ Any implementation of the header can sit behind it: the libtackymedia this exten
   tacky::media::rtc::set-video-device H PC -id ID
   tacky::media::rtc::open-preview H NAME ?-device-id ID?
   tacky::media::rtc::close-preview H NAME
+  tacky::media::rtc::set-frame-transform H PC FN CTX
+                                  (ABI 1.5) FN and CTX two addresses as
+                                  integers, a frame transform's function
+                                  and context, handed over by another
+                                  native library's binding; FN 0 clears
+  tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.5)
   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
   tacky::media::rtc::test-camera H     -> dict open opens users preview
   tacky::media::rtc::test-screen H     -> dict open users
@@ -6029,7 +6055,7 @@ A refusal (a negative TACKY_MEDIA_E\_\*) is a Tcl error with -errorcode {TACKY t
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
+Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
 
 ## tacky::media::view (ext/media)
 

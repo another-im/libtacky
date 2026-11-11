@@ -1105,6 +1105,9 @@ TACKY_MEDIA_TESTNULL_NOFD := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_nofd.so
 # (ext/media/tests/oldabi.c: its version and capability names, the rest
 # testnull's as for nofd), for the binding's older-minor path.
 TACKY_MEDIA_TESTNULL_OLDABI := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_oldabi.so
+# And a toy frame transform as a Tcl extension (ext/media/tests/toyxform.c),
+# handed to set-frame-transform as two integers (ABI 1.5).
+TACKY_MEDIA_TOYXFORM := $(TACKY_MEDIA_BUILD)/testnull/libtoyxform.so
 tacky-media-testnull: tacky-media
 	mkdir -p $(dir $(TACKY_MEDIA_TESTNULL))
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -DTACKY_MEDIA_BUILDING \
@@ -1119,6 +1122,8 @@ tacky-media-testnull: tacky-media
 	    -o $(TACKY_MEDIA_TESTNULL_NOFD) $(TACKYMEDIA_SRC)/tests/nofd.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -I$(TACKY_MEDIA_DIR)/include \
 	    -o $(TACKY_MEDIA_TESTNULL_OLDABI) $(TACKYMEDIA_SRC)/tests/oldabi.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_MEDIA_DIR)/include \
+	    -o $(TACKY_MEDIA_TOYXFORM) $(TACKYMEDIA_SRC)/tests/toyxform.c $(TCL9_STUB)
 
 ## webrtc: MEDIA_BACKEND=webrtc's `media`: tacky-media's webrtc lane
 ##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
@@ -1223,6 +1228,7 @@ test-media: tacky-media tacky-media-testnull
 	$(TACKY_MEDIA_MAKE) test
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
 	    TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) TACKYMEDIA_OLDABI=$(TACKY_MEDIA_TESTNULL_OLDABI) \
+	    TACKYMEDIA_TOYXFORM=$(TACKY_MEDIA_TOYXFORM) \
 	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_media.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\

@@ -22,6 +22,17 @@
  *   call      audio both ways and video A -> B: offer and answer, trickle
  *             ICE, track and videoChannel events, frames read off B's
  *             stream, the stats
+ *   transform (ABI 1.5) a toy frame cipher on both pcs of a call: every
+ *             encoded frame through it both ways, named by its track, the
+ *             video decoding only through both; cleared, and closed, it is
+ *             never called again; refused where it is not the backend's
+ *   multi     (ABI 1.5) an SFU's subscriber offer: one audio and two video
+ *             lines it only sends on, received on one pc, a stream per
+ *             video track; sendonly lines bring nothing back; two more
+ *             lines while up (webrtc only: a second video line is a hook)
+ *   codecs    (ABI 1.5) a codec named first leads the offer and the
+ *             answer, and decodes; none named is the default again on a
+ *             line not negotiated yet
  *   glare     both sides open a data channel, before the answer and on
  *             connect: one channel kept, the same on both sides, messages
  *             both ways
@@ -98,6 +109,8 @@ struct side {
     const char *glare_label;        /* the callee opens a channel of its own ... */
     int glare_on_connect;           /* ... on connected, else before its answer */
     int in_callback_checks;         /* once: close and poll from the callback */
+    tacky_media_frame_transform_fn xf;  /* given to a pc the peer's offer creates */
+    void *xf_ctx;
 };
 static side A = { .name = "A" }, B = { .name = "B" };
 static int g_auto_answer;           /* the implementation answers by itself */
@@ -145,7 +158,10 @@ static void route(side *s, const tacky_media_event *ev)
     }
     if (ev->type != TACKY_MEDIA_EV_LOCAL_DESCRIPTION) return;
     int offer = strcmp(ev->u.local_description.sdp_type, "offer") == 0;
-    if (!pc && offer) EQ(tacky_media_create_peer(o->b, ev->pc, &o->callee, &pc), TACKY_MEDIA_OK);
+    if (!pc && offer) {
+        EQ(tacky_media_create_peer(o->b, ev->pc, &o->callee, &pc), TACKY_MEDIA_OK);
+        if (o->xf) EQ(tacky_media_set_frame_transform(pc, o->xf, o->xf_ctx), TACKY_MEDIA_OK);
+    }
     if (!pc) return;
     EQ(tacky_media_set_remote_description(pc, ev->u.local_description.sdp,
                                           ev->u.local_description.sdp_type), TACKY_MEDIA_OK);
@@ -710,6 +726,446 @@ static void t_call(void)
     EQ(live_peers(B.b), 1);
 
     EQ(tacky_media_close_peer(bp), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* transform                                                            */
+/* ------------------------------------------------------------------ */
+
+/* A toy frame cipher, as a frame-encryption library would plug in: the
+ * header bytes LiveKit's frame E2EE leaves in clear stay (10 of a VP8 key
+ * frame, 3 of a delta, 1 of Opus), the rest XORed, and a four-byte trailer
+ * appended on the way out, checked and stripped on the way in. It counts
+ * what it sees per direction and kind. */
+typedef struct {
+    atomic_int frames[2][3];        /* [direction][kind] */
+    atomic_int keyframes[2];        /* video key frames seen, per direction */
+    atomic_int bad;                 /* a frame not as the header promises */
+    atomic_int foreign;             /* a received frame without our trailer */
+    atomic_int on;                  /* calls are allowed (0: one is a bug) */
+    atomic_int late;                /* calls while not allowed */
+    pthread_mutex_t mu;
+    char send_tracks[128], recv_tracks[128];   /* names seen, space-separated */
+} toy_xform;
+
+static void toy_name(toy_xform *x, char *list, size_t cap, const char *track)
+{
+    char want[72];
+    snprintf(want, sizeof(want), " %s ", track);
+    pthread_mutex_lock(&x->mu);
+    if (!strstr(list, want) && strlen(list) + strlen(track) + 3 < cap) {
+        if (!*list) strcat(list, " ");
+        strcat(list, track);
+        strcat(list, " ");
+    }
+    pthread_mutex_unlock(&x->mu);
+}
+
+static int toy_transform(void *ctx, int direction, const char *track, tacky_media_frame *f)
+{
+    toy_xform *x = ctx;
+    if (!atomic_load(&x->on)) atomic_fetch_add(&x->late, 1);
+    if (f->abi != TACKY_MEDIA_FRAME_ABI || (direction != TACKY_MEDIA_FRAME_SEND && direction != TACKY_MEDIA_FRAME_RECV) ||
+        !track || !*track || (f->kind != TACKY_MEDIA_AUDIO && f->kind != TACKY_MEDIA_VIDEO) || !f->in ||
+        !f->out || f->out_cap < f->in_len + TACKY_MEDIA_FRAME_SLACK || f->out_len != 0 ||
+        f->codec != (f->kind == TACKY_MEDIA_AUDIO ? TACKY_MEDIA_CODEC_OPUS : TACKY_MEDIA_CODEC_VP8) ||
+        (f->kind == TACKY_MEDIA_AUDIO && f->keyframe) || f->ssrc == 0) {
+        atomic_fetch_add(&x->bad, 1);
+        return 1;
+    }
+    atomic_fetch_add(&x->frames[direction][f->kind], 1);
+    if (f->keyframe) atomic_fetch_add(&x->keyframes[direction], 1);
+    if (direction == TACKY_MEDIA_FRAME_SEND) toy_name(x, x->send_tracks, sizeof(x->send_tracks), track);
+    else toy_name(x, x->recv_tracks, sizeof(x->recv_tracks), track);
+    size_t clear = f->kind == TACKY_MEDIA_AUDIO ? 1 : f->keyframe ? 10 : 3;
+    size_t body = f->in_len;
+    if (direction == TACKY_MEDIA_FRAME_RECV) {
+        if (f->in_len < 4 || memcmp(f->in + f->in_len - 4, "TKY!", 4) != 0) {
+            atomic_fetch_add(&x->foreign, 1);
+            return -1;   /* not ours: dropped, as a cipher drops what it cannot open */
+        }
+        body -= 4;
+    }
+    if (clear > body) clear = body;
+    memcpy(f->out, f->in, clear);
+    for (size_t i = clear; i < body; i++) f->out[i] = f->in[i] ^ 0x5a;
+    f->out_len = body;
+    if (direction == TACKY_MEDIA_FRAME_SEND) {
+        memcpy(f->out + body, "TKY!", 4);
+        f->out_len += 4;
+    }
+    return 0;
+}
+
+static void toy_init(toy_xform *x)
+{
+    memset(x, 0, sizeof(*x));
+    pthread_mutex_init(&x->mu, NULL);
+    atomic_store(&x->on, 1);
+}
+
+static int toy_total(toy_xform *x)
+{
+    int n = 0;
+    for (int d = 0; d < 2; d++)
+        for (int k = 1; k < 3; k++) n += atomic_load(&x->frames[d][k]);
+    return n;
+}
+
+static int g_xf_want;
+static toy_xform g_xa, g_xb;
+static int xf_flowing(int from)
+{
+    (void)from;
+    return atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_VIDEO]) >= g_xf_want &&
+           atomic_load(&g_xb.frames[TACKY_MEDIA_FRAME_RECV][TACKY_MEDIA_VIDEO]) >= g_xf_want &&
+           atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_AUDIO]) >= g_xf_want &&
+           atomic_load(&g_xb.frames[TACKY_MEDIA_FRAME_RECV][TACKY_MEDIA_AUDIO]) >= g_xf_want &&
+           atomic_load(&g_xb.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_AUDIO]) >= g_xf_want &&
+           atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_RECV][TACKY_MEDIA_AUDIO]) >= g_xf_want;
+}
+
+/* A call with a frame transform on both pcs (ABI 1.5): every encoded frame
+ * goes through it both ways, B decodes A's video only because B's transform
+ * undoes A's, the tracks are named as the caller and the track events name
+ * them, and once cleared (and once the pc is closed) it is never called
+ * again. A backend without the capability refuses it. */
+static void t_transform(void)
+{
+    int from = g_nrec;
+    g_pc = "xf";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "xf", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_frame_transform(NULL, toy_transform, &g_xa), TACKY_MEDIA_E_INVALID);
+    if (tacky_media_capability(A.b, TACKY_MEDIA_CAP_FRAME_TRANSFORM) != 1) {
+        EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_E_UNSUPPORTED);
+        EQ(tacky_media_set_frame_transform(a, NULL, NULL), TACKY_MEDIA_E_UNSUPPORTED);
+        EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+        printf("  transform: not this backend's (unsupported)\n");
+        return;
+    }
+    toy_init(&g_xa);
+    toy_init(&g_xb);
+    /* Set before the tracks: the ones added later get it too. */
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    B.xf = toy_transform;
+    B.xf_ctx = &g_xb;
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    tacky_media_pc *bp = tacky_media_peer(B.b, "xf");
+    CHECK(bp);
+    rec *in = NULL;
+    for (int i = from; i < g_nrec && !in; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "xf") == 0)
+            in = &g_rec[i];
+    CHECK(in && in->i1 == TACKY_MEDIA_VIDEO_INCOMING);
+    int w = 0, h = 0;
+    int frames = read_frames(in->text, 10, 15.0, &w, &h);
+    printf("  transform: %d frames %dx%d decoded on B through both transforms\n", frames, w, h);
+    CHECK(frames >= 10 && w > 0 && h > 0);
+    g_xf_want = 20;
+    CHECK(pump(10.0, xf_flowing, from));
+    printf("  transform: A sent %d audio %d video (%d key), received %d audio; "
+           "B received %d audio %d video (%d key), sent %d audio\n",
+           atomic_load(&g_xa.frames[0][TACKY_MEDIA_AUDIO]), atomic_load(&g_xa.frames[0][TACKY_MEDIA_VIDEO]),
+           atomic_load(&g_xa.keyframes[0]), atomic_load(&g_xa.frames[1][TACKY_MEDIA_AUDIO]),
+           atomic_load(&g_xb.frames[1][TACKY_MEDIA_AUDIO]), atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]),
+           atomic_load(&g_xb.keyframes[1]), atomic_load(&g_xb.frames[0][TACKY_MEDIA_AUDIO]));
+    CHECK(atomic_load(&g_xa.keyframes[0]) >= 1 && atomic_load(&g_xb.keyframes[1]) >= 1);
+    EQ(atomic_load(&g_xa.bad) + atomic_load(&g_xb.bad), 0);
+    EQ(atomic_load(&g_xa.foreign) + atomic_load(&g_xb.foreign), 0);
+    /* A names its tracks as it added them; B the peer's as its track events did. */
+    printf("  transform: A sends on [%s], B receives on [%s]\n", g_xa.send_tracks, g_xb.recv_tracks);
+    CHECK(strcmp(g_xa.send_tracks, " mic cam ") == 0 || strcmp(g_xa.send_tracks, " cam mic ") == 0);
+    for (int i = from; i < g_nrec; i++) {
+        rec *r = &g_rec[i];
+        if (r->s != &B || r->type != TACKY_MEDIA_EV_TRACK || strcmp(r->pc, "xf") != 0) continue;
+        char want[72];
+        snprintf(want, sizeof(want), " %s ", r->a);
+        CHECK(strstr(g_xb.recv_tracks, want));
+    }
+
+    /* Cleared on B: B's transform is not called again while A's still is.
+     * Cleared on A too: plain frames, B's video decodes again. */
+    EQ(tacky_media_set_frame_transform(bp, NULL, NULL), TACKY_MEDIA_OK);
+    atomic_store(&g_xb.on, 0);
+    int xb = toy_total(&g_xb), xa = toy_total(&g_xa);
+    settle(1.0);
+    EQ(toy_total(&g_xb), xb);
+    EQ(atomic_load(&g_xb.late), 0);
+    CHECK(toy_total(&g_xa) > xa);
+    EQ(tacky_media_set_frame_transform(a, NULL, NULL), TACKY_MEDIA_OK);
+    atomic_store(&g_xa.on, 0);
+    xa = toy_total(&g_xa);
+    frames = read_frames(in->text, 10, 15.0, &w, &h);
+    printf("  transform: cleared on both, %d frames decoded on B\n", frames);
+    CHECK(frames >= 10);
+    EQ(toy_total(&g_xa), xa);
+    EQ(atomic_load(&g_xa.late), 0);
+
+    /* Set again, then the pc closed: no call after close_peer returns. */
+    atomic_store(&g_xa.on, 1);
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+    g_xf_want = 0;
+    xa = atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_VIDEO]);
+    double end = now_s() + 5.0;
+    while (atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_VIDEO]) < xa + 5 && now_s() < end) settle(0.05);
+    CHECK(atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_VIDEO]) >= xa + 5);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    atomic_store(&g_xa.on, 0);
+    settle(0.5);
+    EQ(atomic_load(&g_xa.late), 0);
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_E_CLOSED);
+    EQ(fatal_errors("xf", from), 0);
+    EQ(tacky_media_close_peer(bp), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+    B.xf = NULL;
+    B.xf_ctx = NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* multi                                                                */
+/* ------------------------------------------------------------------ */
+
+#ifdef TEST_WEBRTC_HOOKS
+static int g_multi_video;   /* incoming videoChannels B must have */
+static int multi_streams(int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "multi") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO_INCOMING)
+            n++;
+    return n >= g_multi_video;
+}
+static int multi_answered(int from)
+{
+    return find(&B, "multi", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL;
+}
+static int b_tracks(tacky_media_media_kind kind, int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_TRACK && strcmp(g_rec[i].pc, "multi") == 0 &&
+            g_rec[i].i1 == (int)kind)
+            n++;
+    return n;
+}
+/* The SDP's lines with this attribute (a=sendonly, ...), counted. */
+static int sdp_count(const char *sdp, const char *line)
+{
+    int n = 0;
+    size_t len = strlen(line);
+    for (const char *p = strstr(sdp, line); p; p = strstr(p + len, line))
+        if ((p == sdp || p[-1] == '\n') && (p[len] == '\r' || p[len] == '\n')) n++;
+    return n;
+}
+#endif
+
+/* What an SFU's subscriber pc is (ABI 1.5): the peer's offer carries several
+ * lines it only sends on, one audio and two video, all through one pc. B
+ * answers each recvonly without sending or complaining (recvonlyOffer),
+ * names each a track (multiReceive), gets a stream per video track with its
+ * own mid, and frames on both; A's sendonly lines bring A nothing back
+ * (sendonly). Then the call grows by another audio and another video line
+ * while it is up (audio renegotiated as video is), and B gets those too. */
+static void t_multi(void)
+{
+#ifndef TEST_WEBRTC_HOOKS
+    printf("  multi: needs the webrtc test hooks (a second video line)\n");
+#else
+    uint32_t need = TACKY_MEDIA_CAP_MULTI_RECEIVE | TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY;
+    uint32_t caps = 0;
+    EQ(tacky_media_capabilities(A.b, &caps), TACKY_MEDIA_OK);
+    EQ(caps & need, need);
+    int from = g_nrec;
+    g_pc = "multi";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "multi", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_add_video(a, "cam2", TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_add_video(a, "cam2", TACKY_MEDIA_SENDONLY), TACKY_MEDIA_E_EXISTS);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    g_multi_video = 2;
+    CHECK(pump(10.0, multi_streams, from));
+    tacky_media_pc *bp = tacky_media_peer(B.b, "multi");
+    CHECK(bp);
+    rec *offer = find(&A, "multi", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    rec *answer = find(&B, "multi", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(offer && answer && strcmp(answer->a, "answer") == 0);
+    EQ(sdp_count(offer->text, "a=sendonly"), 3);
+    EQ(sdp_count(answer->text, "a=recvonly"), 3);
+    EQ(b_tracks(TACKY_MEDIA_AUDIO, from), 1);
+    EQ(b_tracks(TACKY_MEDIA_VIDEO, from), 2);
+    EQ(count(&A, "multi", TACKY_MEDIA_EV_TRACK, from), 0);
+
+    /* Each video track its stream, its mid, its frames. */
+    char names[2][256], mids[2][64];
+    int k = 0;
+    for (int i = from; i < g_nrec && k < 2; i++) {
+        rec *r = &g_rec[i];
+        if (r->s != &B || r->type != TACKY_MEDIA_EV_VIDEO_CHANNEL || strcmp(r->pc, "multi") != 0 ||
+            r->i1 != TACKY_MEDIA_VIDEO_INCOMING)
+            continue;
+        snprintf(names[k], sizeof(names[k]), "%s", r->text);
+        mids[k][0] = 0;
+        for (int j = from; j < g_nrec; j++)
+            if (g_rec[j].s == &B && g_rec[j].type == TACKY_MEDIA_EV_TRACK && strcmp(g_rec[j].pc, "multi") == 0 &&
+                strcmp(g_rec[j].a, r->a) == 0)
+                snprintf(mids[k], sizeof(mids[k]), "%s", g_rec[j].text);
+        k++;
+    }
+    EQ(k, 2);
+    CHECK(strcmp(names[0], names[1]) != 0 && *mids[0] && *mids[1] && strcmp(mids[0], mids[1]) != 0);
+    for (k = 0; k < 2; k++) {
+        int w = 0, h = 0;
+        int frames = read_frames(names[k], 5, 15.0, &w, &h);
+        printf("  multi: video mid %s: %d frames %dx%d\n", mids[k], frames, w, h);
+        CHECK(frames >= 5 && w > 0);
+    }
+    /* Attached twice is one stream. */
+    int vc = count(&B, "multi", TACKY_MEDIA_EV_VIDEO_CHANNEL, from);
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_TRACK && strcmp(g_rec[i].pc, "multi") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO)
+            EQ(tacky_media_attach_video_receiver(bp, g_rec[i].a), TACKY_MEDIA_OK);
+    settle(0.2);
+    EQ(count(&B, "multi", TACKY_MEDIA_EV_VIDEO_CHANNEL, from), vc);
+    uint64_t pv = 0, inc = 0;
+    EQ(tacky_media_test_streams(bp, &pv, &inc), TACKY_MEDIA_OK);
+    CHECK(inc >= 10);
+    for (int i = from; i < g_nrec; i++)
+        CHECK(!(g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, "multi") == 0));
+
+    /* While up: one more audio and one more video line, one new offer. */
+    int r0 = g_nrec;
+    EQ(tacky_media_add_track(a, "mic2", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_add_video(a, "cam3", TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, multi_answered, r0));
+    g_multi_video = 1;
+    CHECK(pump(10.0, multi_streams, r0));
+    rec *reoffer = find(&A, "multi", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r0);
+    CHECK(reoffer && strcmp(reoffer->a, "offer") == 0 && sdp_count(reoffer->text, "a=sendonly") == 5);
+    EQ(b_tracks(TACKY_MEDIA_AUDIO, r0), 1);
+    EQ(b_tracks(TACKY_MEDIA_VIDEO, r0), 1);
+    tacky_media_stats st;
+    EQ(tacky_media_pc_stats(bp, &st, sizeof(st)), TACKY_MEDIA_OK);
+    print_stats("B", &st);
+    CHECK(st.connection_state == TACKY_MEDIA_CONN_CONNECTED && st.video_receiver && st.tracks >= 5);
+    EQ(fatal_errors("multi", from), 0);
+    for (int i = from; i < g_nrec; i++)
+        CHECK(!(g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, "multi") == 0));
+    EQ(tacky_media_close_peer(bp), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+#endif
+}
+
+/* ------------------------------------------------------------------ */
+/* codecs                                                               */
+/* ------------------------------------------------------------------ */
+
+/* The payload type an m= line of `kind` lists first, by its rtpmap name. */
+static void first_codec(const char *sdp, const char *kind, char *name, size_t cap)
+{
+    char mline[16];
+    snprintf(mline, sizeof(mline), "m=%s ", kind);
+    const char *m = strstr(sdp, mline);
+    CHECK(m);
+    int pt = -1;
+    CHECK(sscanf(m, "m=%*s %*d %*s %d", &pt) == 1);
+    char want[32];
+    snprintf(want, sizeof(want), "a=rtpmap:%d ", pt);
+    const char *r = strstr(m, want);
+    CHECK(r);
+    snprintf(name, cap, "%s", r + strlen(want));
+    name[strcspn(name, "/\r\n")] = 0;
+}
+
+static int codecs2_offered(int from) { return find(&A, "codecs2", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
+
+/* tacky_media_set_codec_preference (ABI 1.5): VP9 named first leads the
+ * offer's video line, opus stays the audio's, and a call made so decodes;
+ * none named is the backend's own order again. One codec per kind is a
+ * refusal. */
+static void t_codecs(void)
+{
+    int from = g_nrec;
+    g_pc = "codecs";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    static const char *const vp9[] = { "vp9" }, *const bogus[] = { "nonesuch", "VP9" };
+    EQ(tacky_media_create_peer(A.b, "codecs", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_codec_preference(NULL, TACKY_MEDIA_VIDEO, vp9, 1), TACKY_MEDIA_E_INVALID);
+    if (!has_codec(A.b, TACKY_MEDIA_VIDEO, "vp9")) {
+        EQ(tacky_media_set_codec_preference(a, TACKY_MEDIA_VIDEO, vp9, 1), TACKY_MEDIA_E_UNSUPPORTED);
+        EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+        printf("  codecs: one codec per kind here (unsupported)\n");
+        return;
+    }
+    EQ(tacky_media_set_codec_preference(a, (tacky_media_media_kind)7, vp9, 1), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_set_codec_preference(a, TACKY_MEDIA_VIDEO, NULL, 1), TACKY_MEDIA_E_INVALID);
+    /* An unknown name is skipped, a known one's case does not matter. */
+    EQ(tacky_media_set_codec_preference(a, TACKY_MEDIA_VIDEO, bogus, 2), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    rec *offer = find(&A, "codecs", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    rec *answer = find(&B, "codecs", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(offer && answer);
+    char v[32], au[32], av[32];
+    first_codec(offer->text, "video", v, sizeof(v));
+    first_codec(offer->text, "audio", au, sizeof(au));
+    first_codec(answer->text, "video", av, sizeof(av));
+    printf("  codecs: offer leads with %s and %s, the answer with %s\n", v, au, av);
+    CHECK(strcmp(v, "VP9") == 0 && strcmp(au, "opus") == 0 && strcmp(av, "VP9") == 0);
+    rec *in = NULL;
+    for (int i = from; i < g_nrec && !in; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "codecs") == 0)
+            in = &g_rec[i];
+    CHECK(in);
+    int w = 0, h = 0;
+    CHECK(read_frames(in->text, 5, 15.0, &w, &h) >= 5);
+    /* The default again, on a pc not negotiated yet (a negotiated line
+     * keeps the order it was negotiated with, as JSEP has it). */
+    int r0 = g_nrec;
+    tacky_media_pc *a2;
+    EQ(tacky_media_create_peer(A.b, "codecs2", &c, &a2), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a2, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_codec_preference(a2, TACKY_MEDIA_VIDEO, vp9, 1), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_codec_preference(a2, TACKY_MEDIA_VIDEO, NULL, 0), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+    EQ(tacky_media_set_local_description(a2, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, codecs2_offered, r0));
+    offer = find(&A, "codecs2", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r0);
+    first_codec(offer->text, "video", v, sizeof(v));
+    printf("  codecs: by default the offer leads with %s\n", v);
+    CHECK(strcmp(v, "VP8") == 0);
+    EQ(tacky_media_close_peer(a2), TACKY_MEDIA_OK);
+    settle(0.5);
+    EQ(fatal_errors("codecs", from), 0);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "codecs")), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
     A.route = B.route = 0;
 }
@@ -1514,6 +1970,7 @@ static void t_refused(void)
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
+    { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS

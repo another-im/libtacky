@@ -45,6 +45,15 @@ TACKY_MEDIA_API void tacky_media_test_screen(int *open, int *users);
  * and its incoming stream. TACKY_MEDIA_E_CLOSED for a closed pc. */
 TACKY_MEDIA_API int tacky_media_test_streams(tacky_media_pc *pc, uint64_t *preview, uint64_t *incoming);
 
+/* Add a further video track of ours named `track`, on the shared camera,
+ * beside the pc's one sender (tacky-media sends one camera per pc): what an
+ * SFU's offer carries, several video lines, played for a test of the
+ * receiving side. Sent once the camera is open (attach_video_sender on any
+ * pc). TACKY_MEDIA_E_EXISTS for a track the pc has, TACKY_MEDIA_E_FAILURE
+ * when libwebrtc refuses it. */
+TACKY_MEDIA_API int tacky_media_test_add_video(tacky_media_pc *pc, const char *track,
+                                               tacky_media_direction direction);
+
 #ifdef __cplusplus
 }
 #endif
