@@ -1,0 +1,320 @@
+# urn:tacky:matrix-rtc:0 — MatrixRTC calls through a gateway
+
+Status: Implemented, the device side (since 1.3.0, work in progress). Code:
+`tacky/xmpp/modules/matrixrtc.tcl` (the device: membership, focus, token,
+ring, keys, the group-call rows), `tacky::matrixrtc` (the LiveKit
+signalling, the frame cryptor and the key policy, `ext/matrixrtc`),
+`tacky::core::net::ws` (the SFU's WebSocket). A gateway that speaks this
+extension is any XMPP service that federates with Matrix for the users of
+its server and already speaks [matrix-e2e-0.md](matrix-e2e-0.md); libtacky
+names none.
+
+A MatrixRTC call is a call in a Matrix room (a DM or a group room) whose
+media runs through a LiveKit SFU (the "focus"), not between the clients.
+Each participant publishes a membership event in the room, learns the other
+members' events and their focus, gets a LiveKit token, talks to the SFU
+directly over a WebSocket and two PeerConnections, and encrypts every media
+frame with a key of its own that it hands to the other participants over
+Olm to-device messages. The gateway `G` moves membership events, delayed
+events, OpenID tokens and ciphertext; it never holds a media key and never
+sees a frame.
+
+The Matrix side is MSC4143 (MatrixRTC), MSC4354 (sticky events), MSC4140
+(delayed events), MSC4075 (call notifications), MSC4195 (MatrixRTC over
+LiveKit), and the client-server API's OpenID endpoints of spec v1.19, as
+deployed on 2026-11-11 (Element Call, Element X, lk-jwt-service). This
+document is only the XMPP between the device and `G`. The legacy Matrix
+VoIP module (`m.call.*` in a DM) keeps riding on `matrix-e2e:0`'s
+`<event/>` (its "Calls" section); the two coexist.
+
+## Addresses
+
+As in matrix-e2e-0.md: `G` the gateway's service JID, a Matrix user
+`@u:srv` is `u%srv@G`, a room is `!opaque%srv@G` or `#alias%srv@G` (a MUC
+room), a DM with `@u:srv` is the 1:1 chat with `u%srv@G`. The "chat JID"
+below is the room's JID or, for a DM, the peer's `u%srv@G`. A device is its
+full JID and the Matrix `device_id` it registered with `<device/>`
+(matrix-e2e-0.md); `G` binds that device id to the resource and is the only
+one to name it on the Matrix side.
+
+## Discovery
+
+- `G`, every `u%srv@G` and every room JID advertise
+  `urn:tacky:matrix-rtc:0` in disco#info beside `urn:tacky:matrix-e2e:0`
+  and the identity `gateway/matrix`. A Matrix chat on such a gateway is
+  callable with MatrixRTC.
+- The device advertises `urn:tacky:matrix-rtc:0` in its XEP-0115 caps only
+  while it advertises `urn:tacky:matrix-e2e:0` (the installation setting
+  `matrix_e2e_enabled` at `1`) and was built with MatrixRTC.
+- **Capability gate.** `G` forwards the `<state/>` messages below only to
+  resources whose caps carry the feature; an account with no such resource
+  gets none, and the events are still stored. Every iq of this document
+  from a resource whose caps lack the feature is answered
+  `feature-not-implemented`. The legacy `m.call.*` forwarding keeps its own
+  `urn:tacky:matrix-e2e:0#calls` gate.
+
+## The Matrix event types carried
+
+| Type | Kind | What it is |
+|---|---|---|
+| `org.matrix.msc3401.call.member` | state | Generation A membership (`SessionMembershipData`), state key `_<mxid>_<device_id>` plus `_<application><slot>` when the slot is not the room's call (`m.call`, slot `""`); a leave is the same state key with `{}` |
+| `org.matrix.msc4143.rtc.member`, `m.rtc.member` | sticky (MSC4354) | Generation B membership (`RtcMembershipData`): `member {user_id device_id id membership}`, `sticky_key` = `member.id`; a leave is `member.membership` `leave` |
+| `org.matrix.msc4143.rtc.slot`, `m.rtc.slot` | state | Generation B slot, state key `<application>#<slot>`; `encryption {type m.per_member}` in an encrypted room |
+| `org.matrix.msc4075.rtc.notification`, `m.rtc.notification`, `org.matrix.msc4075.call.notify`, `m.call.notify` | timeline | The ring (MSC4075): `notification_type` `ring` or `notification`, `lifetime` ms, `sender_ts`, `m.mentions`, `m.relates_to` the sender's member event, `call_intent` |
+| `org.matrix.msc4310.rtc.decline` | timeline | A decline of a ring |
+
+These are "the RTC types" below. Media keys are **not** among them: they
+travel as Olm to-device `io.element.call.encryption_keys` (stable name
+`m.rtc.encryption_key`) inside `m.room.encrypted`, through
+matrix-e2e-0.md's `<to-device/>` unchanged.
+
+## Transport
+
+- What concerns a room rides on `<message>` (the RTC events to the device),
+  so carbons and push behave as for any message of the chat; what concerns
+  one device rides on `<iq>` (its sends, its delayed events, its tokens, its
+  reads of room state).
+- JSON crosses as an element's character data (XML-escaped), the Matrix
+  content object as it is.
+- Membership is not history: the gateway's messages carry
+  `<no-store xmlns='urn:xmpp:hints'/>` and no `<body/>`, so no archive
+  fills a chat with them.
+
+## Device to gateway
+
+All children are in `urn:tacky:matrix-rtc:0`. Errors carry the XMPP
+condition and, where named, an application element in this namespace.
+
+| iq | to | child | result | errors |
+|---|---|---|---|---|
+| set | chat JID | `<send type='T' state_key='K'? sticky_ms='N'? delay_ms='N'? txn='X'>JSON</send>` | `<sent event='$id' delay_id='D'?/>` | `forbidden` + `<power-level/>`; `not-acceptable` + `<state-key/>`, `<too-large/>` or `<bad-type/>`; `resource-constraint` + `<limit name='…'/>`; `item-not-found` |
+| set | `G` | `<delayed id='D' action='restart\|send\|cancel'/>` | empty | `item-not-found` |
+| get | `G` | `<delayed/>` | `<delayed><item id room type state_key? due_ms/>…</delayed>` | |
+| get | chat JID | `<room-state type='T'/>`, or `<room-state>` with one or more `<type>T</type>` children | `<room-state><state type id room sender ts state_key? sticky_ms?>JSON</state>…</room-state>` | `item-not-found` |
+| get | `G` | `<transports/>` | `<transports format='legacy\|sticky\|auto'><transport type='livekit' livekit_service_url='…'/>…<transport type='m.livekit' url='…' server_name='…'/>…</transports>` | |
+| get | `G` | `<openid/>` | `<openid access_token='…' token_type='Bearer' matrix_server_name='…' expires_in='N'/>` | `resource-constraint` |
+| get | `G` | `<livekit-token room='!r' slot_id='…' member_id='…' server_name='…' url='…'/>` | `<livekit-token jwt='…'/>` | `remote-server-not-found`, `remote-server-timeout`, `forbidden` |
+
+### `<send/>`
+
+One Matrix event of an RTC type into the chat's room, sent as the account's
+user from this resource's device.
+
+- `type` is one of the RTC types; any other is `not-acceptable` +
+  `<bad-type/>`. Plain timeline events keep going through
+  matrix-e2e-0.md's `<event/>`.
+- A `<send/>` with none of `state_key`, `sticky_ms` or `delay_ms` is
+  accepted only for the notification and decline types (timeline events);
+  for any other type it is `not-acceptable` + `<bad-type/>`.
+- `state_key` present: a state event with that key. The gateway takes the
+  key only from this attribute and checks it. For
+  `org.matrix.msc3401.call.member` it must be `_<own mxid>_<device id of
+  this resource>`, optionally followed by `_<application><slot>`; anything
+  else (another device's, another user's) is `not-acceptable` +
+  `<state-key/>`. For the slot types it must be `<application>#<slot>`.
+- `sticky_ms` present: an MSC4354 sticky event with that requested
+  duration (the gateway clamps it to 3 600 000). For the member types the
+  content's `member.user_id` must be the account's mxid, its
+  `member.device_id` this resource's device and `sticky_key` equal to
+  `member.id`, else `not-acceptable` + `<state-key/>`.
+- `delay_ms` present: an MSC4140 delayed event, scheduled by the gateway
+  instead of sent; the answer carries `delay_id` and no `event`. It may be
+  combined with `state_key` and `sticky_ms` (applied when it fires).
+  `delay_ms` above the gateway's maximum (24 h by default) is
+  `not-acceptable`; more than its count per user (10 by default) is
+  `resource-constraint` + `<limit name='delayed'/>`.
+- The content is at most 16 KiB of JSON (`not-acceptable` + `<too-large/>`).
+- In an encrypted room the RTC types are sent in the clear (membership is
+  plaintext in MatrixRTC, as Element sends it). A notification the device
+  wants sealed goes as a Megolm `<event/>` of matrix-e2e-0.md instead.
+- `txn` deduplicates: a second `<send/>` with the same `txn` from the same
+  device within 5 minutes is answered with the first one's result and sends
+  nothing.
+- The room's power levels decide as for any Matrix event; a refusal by
+  them is `forbidden` + `<power-level/>`. Rooms the gateway creates give
+  power level 0 to the member and notification types and 50 to the slot
+  types.
+- A DM that does not exist yet is created as for a first `<event/>`; an
+  unknown room JID is `item-not-found`.
+- Rate: 60 sends a minute per user (`resource-constraint` + `<limit
+  name='state'/>`).
+
+Example, a generation A join with its dead man's switch:
+
+```xml
+<iq type='set' id='r1' to='bob%matrix.org@G'>
+  <send xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+        state_key='_@juliet:capulet.lit_ABCDEFGHIJ' delay_ms='8000' txn='t1'>{}</send>
+</iq>
+<iq type='result' id='r1' from='bob%matrix.org@G'>
+  <sent xmlns='urn:tacky:matrix-rtc:0' delay_id='d-41'/>
+</iq>
+<iq type='set' id='r2' to='bob%matrix.org@G'>
+  <send xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+        state_key='_@juliet:capulet.lit_ABCDEFGHIJ' txn='t2'>{"application":"m.call","call_id":"",…}</send>
+</iq>
+<iq type='result' id='r2' from='bob%matrix.org@G'>
+  <sent xmlns='urn:tacky:matrix-rtc:0' event='$Hk3…'/>
+</iq>
+```
+
+### `<delayed/>`
+
+The device's delayed events (MSC4140), kept by the gateway on disc with
+the resource that made them.
+
+- `restart` sets the row's due time to now plus its `delay_ms`; `send`
+  fires it now; `cancel` removes it. An id that is not this account's (or
+  is gone) is `item-not-found`. A fired event is sent with the room's auth
+  at that moment; a failure is logged by the gateway and the row dropped.
+- `get` lists this account's rows, `due_ms` the time left.
+- **The dead man's switch.** When the resource that made a row goes
+  offline, the gateway fires the row after its `delay_ms` even if nobody
+  restarts it. Rows go when the account is deleted and when the user leaves
+  the row's room.
+- Rate: 120 actions a minute per user.
+
+### `<room-state/>`
+
+The current events of the asked types in the chat's room: for a state type
+every current state event of it (all state keys), for a sticky type every
+unexpired sticky event (the map MSC4354 keeps, `sticky_ms` the time left).
+It is the device's `/sync` for calls: asked at a join and after a stream
+that could not be resumed. An empty `<room-state/>` answer means no event
+of those types.
+
+### `<transports/>`
+
+The gateway's own foci and the write format, one round trip of
+configuration:
+
+- `<transport type='livekit' livekit_service_url='…'/>`: a generation A
+  focus (an lk-jwt-service; `/sfu/get` below).
+- `<transport type='m.livekit' url='wss://…' server_name='…'/>`: a
+  generation B transport (MSC4143's `/rtc/transports` entry).
+- `format`: `legacy` (write generation A), `sticky` (write generation B),
+  `auto` (follow the room's live members, generation A when there are none).
+
+With no transport the account can still join calls (the focus comes from
+the other members' events) but not start one.
+
+### `<openid/>`
+
+A Matrix OpenID token for the account's user, as the client-server API's
+`POST /user/{userId}/openid/request_token` gives one: 32 random bytes,
+unguessable, one hour, good only for the federation endpoint
+`GET /_matrix/federation/v1/openid/userinfo?access_token=…`, which the
+gateway serves unauthenticated (`200 {"sub": "@user:server"}` or `401
+M_UNKNOWN_TOKEN`). Rate: 10 a minute per user.
+
+### `<livekit-token/>`
+
+Generation B (MSC4195): the gateway asks the transport's owner
+(`server_name`) for a LiveKit JWT over federation (`POST
+/_matrix/federation/v1/rtc/livekit/get_token`, signed) for the room, slot
+and member id, and answers it. Rate: 10 a minute per user. A gateway that
+does not do this yet answers `feature-not-implemented`.
+
+## Gateway to device
+
+```xml
+<message type='chat' from='bob%matrix.org@G' to='juliet@capulet.lit'>
+  <state xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+         id='$Ev1' room='!r:matrix.org' sender='@bob:matrix.org' ts='1762860000000'
+         state_key='_@bob:matrix.org_BOBPHONEAA'>{"application":"m.call",…}</state>
+  <x xmlns='p1:matrix' room_id='!r:matrix.org'/>
+  <no-store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+- `type='groupchat'` from the room JID for a MUC-mapped room, `type='chat'`
+  from the peer's JID for a DM; to the account's bare JID.
+- One per RTC event the room takes (from Matrix or from the account's own
+  devices: the device's own events are echoed, unlike `<event/>`'s, since
+  a device needs its own event id for the ring's `m.relates_to` and to see
+  a competing write of its own state key).
+- Attributes: `type`, `id` (the event id), `room`, `sender`, `ts`
+  (`origin_server_ts`), `state_key` for a state event, `sticky_ms` (the
+  stickiness left, as MSC4354 computes it) for a sticky one. Empty content
+  `{}` is a generation A leave and is forwarded too.
+- **Owner check at the edge.** A generation A member event whose state
+  key's user part (from `_@` to the next `_`) is not its sender, and a
+  generation B member event whose `member.user_id` is not its sender or
+  whose `sticky_key` is not `member.id`, is stored (the room version allows
+  it) and not forwarded. The device checks again.
+- An RTC event that arrives Megolm-encrypted (a notification in an
+  encrypted room) is an `m.room.encrypted` `<event/>` of matrix-e2e-0.md,
+  as before; the device opens it and treats it as if it came here.
+- Beyond 600 forwarded RTC events a minute from one remote server, the rest
+  are stored and not forwarded.
+
+## On the device
+
+What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
+`method` names are its own):
+
+- **Membership** (`Members`, `MemberOfA`, `MemberOfB`): both generations
+  are read and merged on `(user, device)`, the newer event winning. A
+  generation A member is live until `created_ts + expires` (4 hours when
+  `expires` is absent; `created_ts` the event's `ts` when absent); a
+  generation B member until its `sticky_ms` runs out, and only while the
+  room's slot is open. Every `<state/>` is checked again for its owner
+  (`OwnerOk`) and dropped when it fails; a `<state/>` whose sender is not
+  the chat's gateway is dropped.
+- **Hashes** (`LivekitRoom`, `RtcIdentity`): the generation B LiveKit room
+  is `unpadded_base64(sha256(canonical_json([room_id, slot_id])))`, the
+  participant identity `unpadded_base64(sha256(canonical_json([sender,
+  member.id])))`; generation A uses `livekit_alias` (else the room id) and
+  `<mxid>:<device_id>`.
+- **Focus** (`ChooseFocus`): generation A `oldest_membership` takes the
+  oldest live member's first `foci_preferred` entry; `multi_sfu`, or no
+  live member, takes the first `livekit` entry of `<transports/>`;
+  generation B takes the oldest member's `transports.published` entry of a
+  type we subscribe to, else ours. A focus URL must be `https` (`wss` for
+  generation B), carry no credentials, and name no private or loopback
+  address unless the installation setting `matrix_rtc_private_focus` is
+  `1`. No focus: `groupcall <Warning>` `no-focus` and no join.
+- **Token** (`FetchToken`): generation A `<openid/>`, then `POST
+  {livekit_service_url}/sfu/get` with `{"room", "openid_token":
+  {access_token, token_type, matrix_server_name, expires_in}, "device_id"}`
+  over `tacky::http` (10 s, a 16 KiB answer at most, no redirect),
+  answering `{url, jwt}`; generation B `<livekit-token/>`. The JWT is kept
+  in memory only.
+- **Join** (`Join`): `<room-state/>` for the member and slot types, the
+  focus, the token; then the delayed leave (`<send … delay_ms='8000'>{}`,
+  restarted every 5 s with `<delayed action='restart'/>`), then our
+  membership event (`application m.call`, `call_id ""`, `scope m.room`,
+  `device_id`, `membershipID`, `created_ts`, `expires` 14 400 000,
+  `focus_active {type livekit focus_selection oldest_membership}`,
+  `foci_preferred` the focus we use, `m.call.intent`), then the SFU. A
+  gateway that answers `<send delay_ms/>` with an error gets no delayed
+  leave, and our membership is sent again before `expires` runs out. The
+  write format is `<transports/>`'s, or the live members' under `auto`.
+- **Leave** (`Leave`): our membership event empty (generation A) or with
+  `membership leave` (generation B), the delayed leave cancelled, the SFU
+  left. A membership of ours that expires while we are in the call is sent
+  again.
+- **Ring** (`OnNotification`): a `ring` notification from a live member,
+  within `min(sender_ts, ts) + lifetime` (20 s of clock slack), while we
+  are not in the call, writes the chat's XEP-0482-shaped invite row
+  (`kind call`, `room` the chat JID, `id` `<room_id>#<slot>`) and rings
+  (`groupcall <Invited>`). Our own start sends one notification
+  (`org.matrix.msc4075.rtc.notification`, `notification_type ring`,
+  `lifetime 30000`, `m.mentions` `{user_ids: [peer]}` in a DM and `{room:
+  true}` in a room, `m.relates_to` our member event, `call_intent`).
+- **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
+  sent Olm-encrypted (`SendOlm` of the matrix module) as
+  `io.element.call.encryption_keys` to every device of every live member,
+  blocked devices left out; a joiner gets the current key, a leave makes a
+  new one (index + 1 mod 256), used 5 s after it goes out. A key is taken
+  only from an Olm message (one in the clear is dropped), for a room we
+  are in a call in, from a live member, whose `claimed_device_id` is the
+  Olm-authenticated device or the member event's device. Keys are never
+  stored.
+
+## Not here
+
+The media itself (LiveKit's protocol between the device and the SFU, and
+LiveKit's frame encryption: `tacky::matrixrtc`), the in-room event key
+transport (legacy), MSC4195's delegated delayed leave, screen sharing,
+the gateway's sticky-event federation (its own business).
