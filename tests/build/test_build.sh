@@ -340,6 +340,30 @@ test_a_protocol_left_out_is_not_linked_or_initialised() {
     case $floor in *' otr '*|*' olm '*) echo "floor builds a binding left out: $floor"; return 1 ;; esac
 }
 
+test_matrixrtc_is_on_with_its_crate_and_off_on_its_own() {
+    ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' tacky-matrixrtc/Cargo.toml | head -1)
+    out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *"matrixrtc       on   tacky-matrixrtc $ver"*) ;; *) echo "config does not say matrixrtc on $ver: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk WITH_MATRIXRTC=0 config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *'matrixrtc       off  (WITH_MATRIXRTC=0)'*) ;; *) echo "WITH_MATRIXRTC=0: $out"; return 1 ;; esac
+    case $out in *'olm             on   tacky-olm'*) ;; *) echo "WITH_MATRIXRTC=0 took Olm: $out"; return 1 ;; esac
+    db=$(database)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackymatrixrtc.a*libtacky_matrixrtc.a*) ;; *) echo "MatrixRTC is not merged: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ "$flags" = "-DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags by default: $flags"; return 1; }
+    db=$(database WITH_MATRIXRTC=0)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *matrixrtc*) echo "the archive still merges MatrixRTC: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ -z "$flags" ] || { echo "the shim's flags without MatrixRTC: $flags"; return 1; }
+    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
+    case $floor in *matrixrtc*) echo "floor builds MatrixRTC's binding: $floor"; return 1 ;; esac
+    fuzz=$(printf '%s\n' "$db" | sed -n 's/^FUZZ_RUST_TARGETS := //p')
+    case $fuzz in *matrixrtc*) echo "a MatrixRTC fuzz target is left: $fuzz"; return 1 ;; esac
+    return 0
+}
+
 # The cases are read from this file by its absolute path: the cd above
 # made a relative $0 point nowhere (the gate's first run found none).
 cases=${*:-$(sed -n 's/^\(test_[a-z0-9_]*\)() {$/\1/p' "$self")}

@@ -14,6 +14,7 @@
 #   tacky::media           mockmedia plus the frameTransform capability and
 #                          setFrameTransform of media ABI 1.5
 #   the JWT service        matrixrtc's HttpPost variable (::mxr::http)
+# protocols: olm matrixrtc
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

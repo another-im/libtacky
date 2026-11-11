@@ -11,6 +11,7 @@
 # The contexts are released once the hooks are cleared.
 #
 # Skipped, not failed, where the build has no webrtc backend.
+# protocols: matrixrtc
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

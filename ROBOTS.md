@@ -409,10 +409,11 @@ knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`),
 `?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, and
 `WITH_MATRIXRTC`, which follows `WITH_OLM` unless named (its call keys go
 over Olm's to-device messages; `WITH_MATRIXRTC=1 WITH_OLM=0` is a make
-error). MatrixRTC is reserved: it counts as built only once `tacky-matrixrtc/`
-and `ext/matrixrtc/matrixrtc.c` are in the tree (`MATRIXRTC_IN_TREE`), and its
-lane hangs its rules on `PROTO_MATRIXRTC`, its Init on `TACKY_WITH_MATRIXRTC`
-(embed/extensions.h). A protocol at 0 has no crate, binding, archive member,
+error). MatrixRTC counts as built when `tacky-matrixrtc/` and
+`ext/matrixrtc/matrixrtc.c` are in the tree (`MATRIXRTC_IN_TREE`, so a
+checkout without them still configures), its rules hang on `PROTO_MATRIXRTC`
+and its Init on `TACKY_WITH_MATRIXRTC` (embed/extensions.h); the browser build
+never has it (no Olm there). A protocol at 0 has no crate, binding, archive member,
 Init (`-DTACKY_WITHOUT_<P>` in EMBED_CFLAGS), fuzz target or suite in the
 build, and `prune-off-exts` removes its `_build/ext/` directory. tacky-crypto
 and SQLCipher are never optional. What the build carries is said four ways:
@@ -427,7 +428,12 @@ NOT_BUILT <protocol>}` (client.tcl `_routeToClient`, before any account; a
 tokenless notify is dropped by the wire), the omemo, otr and matrix modules
 stay but are inert (nothing advertised, published or subscribed, the
 settings ignored; an OMEMO or OTR message is the foreign-encryption
-notice), the mtproto module is not installed (as in the browser worker).
+notice), the mtproto and matrixrtc modules are not installed (as mtproto in
+the browser worker: no `urn:tacky:matrix-rtc:0` in caps, and groupcall's
+`start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
+groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
+`test_matrixrtc_off.tcl`). The rig's `device-nortc` profile (design §7) is
+the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
 by the OMEMO identity, so without OMEMO they are not synced. A suite that

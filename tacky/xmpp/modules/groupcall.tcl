@@ -336,6 +336,7 @@ snit::type tacky_groupcall {
         array set opts $args
         if {$opts(-chat) eq ""} { error "start: -chat required" }
         # A Matrix chat's call is MatrixRTC's (matrixrtc.tcl, RtcRoute).
+        $self RtcNotBuilt start $opts(-chat)
         if {[$self RtcRoute $opts(-chat)]} {
             return [$client matrixrtc Start -chat $opts(-chat) -video $opts(-video)]
         }
@@ -385,6 +386,7 @@ snit::type tacky_groupcall {
             set opts(-jid) [dict get $at invite room]
             set opts(-id) [dict getdef [dict get $at invite] id ""]
         }
+        $self RtcNotBuilt join [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
         if {[$self RtcRoute [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]]} {
             return [$client matrixrtc JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat)]
         }
@@ -650,6 +652,18 @@ snit::type tacky_groupcall {
             lappend out $st
         }
         return $out
+    }
+
+    # A Matrix chat's call in a build without MatrixRTC (protocols.mk
+    # WITH_MATRIXRTC=0, since 1.3.0): its verb is refused {TACKY NOT_BUILT
+    # matrixrtc} rather than made a Muji call the gateway cannot carry.
+    method RtcNotBuilt {verb jid} {
+        if {$jid eq "" || [$client has matrixrtc] || ![$client has matrix]
+                || [::tacky::core::build::has matrixrtc]} return
+        regsub {\?join$} $jid {} jid
+        if {[catch {jid norm [jid bare $jid]} bare]
+                || [catch {$client matrix IsMatrix $bare} is] || !$is} return
+        ::tacky::core::build::refuse "groupcall $verb" matrixrtc
     }
 
     # Whether a verb on JID (a chat or a call's room, bare or ?join) is a

@@ -52,11 +52,12 @@ test build-library-version-names-the-release \
             [expr {[lsort [dict keys $v]] eq {known protocols version}}]
     } -result {1 1 1}
 
-test build-matrixrtc-is-absent-until-its-crate-is-in \
-    {MatrixRTC is known and, with no tacky-matrixrtc in the tree, never reported built} \
+test build-matrixrtc-only-with-olm \
+    {MatrixRTC is known and never built without Olm (its call keys go over Olm's to-device messages)} \
     {*}$::bp::plain -body {
-        list [expr {"matrixrtc" in [::tacky::core::build::known]}] [::tacky::core::build::has matrixrtc]
-    } -result {1 0}
+        list [expr {"matrixrtc" in [::tacky::core::build::known]}] \
+            [expr {![::tacky::core::build::has matrixrtc] || [::tacky::core::build::has olm]}]
+    } -result {1 1}
 
 test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
@@ -120,15 +121,16 @@ set ::bp::client [tacky_env -mock conn -capture-emit 1 \
     }]
 
 test build-advertised-features-follow-the-build \
-    {OMEMO's +notify, OTR's and MTProto's features are advertised only where the protocol is built} \
+    {OMEMO's +notify, OTR's and MTProto's features are advertised, and MTProto's and MatrixRTC's modules installed, only where the protocol is built} \
     {*}$::bp::client -body {
         set f [::bp::features c]
         list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
              [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
              [expr {"urn:tacky:otr:0" in $f}] \
              [expr {"urn:tacky:mtproto-e2e:0" in $f}] \
-             [c has mtproto]
-    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto]]
+             [c has mtproto] [c has matrixrtc]
+    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
+                   [::bp::built matrixrtc]]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
     {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \

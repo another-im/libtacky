@@ -811,6 +811,13 @@ snit::type tacky_client {
         if {![::tacky::core::build::has mtproto]} {
             set _modules [lsearch -all -inline -not -exact $_modules mtproto]
         }
+        # Nor a build without MatrixRTC (WITH_MATRIXRTC, since 1.3.0) its
+        # module: no urn:tacky:matrix-rtc:0 in caps, a gateway's call state
+        # left to the chat, and groupcall's verbs on a Matrix chat refused
+        # {TACKY NOT_BUILT matrixrtc} (groupcall.tcl RtcNotBuilt).
+        if {![::tacky::core::build::has matrixrtc]} {
+            set _modules [lsearch -all -inline -not -exact $_modules matrixrtc]
+        }
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
