@@ -1165,6 +1165,61 @@ test stickers-catalogue-publishers-are-held-to-the-owners-rule \
         set out
     } -result {ok 0 ok 0 ok 1 ok 1 ok 0}
 
+# A gateway serving its users' Telegram sticker sets pages the items
+# (XEP-0059 inside <pubsub/>, since 1.2.11): every page is read, each
+# after the last id the one before named, until the count is reached; a
+# later page that fails ends the walk with what came before.
+test stickers-catalogue-reads-every-page-of-a-paged-service \
+    {a catalogue whose items come in RSM pages is read page by page after each <last/>, every pack listed, and a failing later page keeps what came} \
+    {*}$common -body {
+        set second EpRv28DHHzFrE4zd+xaNpVb4
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org
+        set get1 [st_last_iq items]
+        st_answer $get1 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -index 0 -body $::XEP_ID; j last -body $::XEP_ID; j count -body 2
+                }
+            }
+        }
+        set get2 [st_last_iq items]
+        st_answer $get2 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                }
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -index 1 -body EpRv28DHHzFrE4zd+xaNpVb4; j last -body EpRv28DHHzFrE4zd+xaNpVb4; j count -body 2
+                }
+            }
+        }
+        st_answer_meta {tg.example.org}
+        set all [list [xsearch $get1 pubsub set -ns http://jabber.org/protocol/rsm -get node] \
+            [xsearch $get2 -get @to] [xsearch $get2 pubsub set after -get body] \
+            [xsearch $get2 pubsub set max -get body] [lindex $::st_r 0] \
+            [lmap p [lindex $::st_r 1] { dict get $p uri }]]
+        # Three pages said, the second refused: the first page's pack.
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+                j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 30 }
+            }
+        }
+        st_answer [st_last_iq items] error {
+            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        st_answer_meta
+        lappend all [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }]
+    } -result [list {} tg.example.org $XEP_ID 20 ok \
+        [list [st_uri tg.example.org $XEP_ID] [st_uri tg.example.org EpRv28DHHzFrE4zd+xaNpVb4]] \
+        ok [list $XEP_ID]]
+
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {
         set out {}

@@ -11483,7 +11483,7 @@
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>. A gateway that serves the node itself may be named (tackygram from 0.5 lists there the Telegram sticker sets of the asking user); its packs' `uri` is on the gateway, which fetch_pack and import_pack take as any other. Since 1.2.11 a service that pages the items (XEP-0059 inside <pubsub/>) is read page by page, 20 items a page after the first, 25 pages at most; a later page that fails ends the list with what came before."},
             "refresh": {"type": "bool", "required": false, "doc": "Accepted and without effect: there is no cache, every call reads the node."}
           },
           "reply": "list<StickerPack>"

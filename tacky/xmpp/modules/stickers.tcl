@@ -24,7 +24,10 @@
 #     an admin (or its gateway) make the node before any user can, or
 #     lists that admin in its admin-addresses.
 #     Nothing is cached: each call reads the node (-refresh changes
-#     nothing). An admin publishes to it with `tackyd stickers publish`
+#     nothing). Since 1.2.11 a service that pages the items (XEP-0059
+#     inside <pubsub/>, as a gateway serving its users' Telegram sticker
+#     sets does) is read page by page (CataloguePage); -jid may name such
+#     a gateway, whose packs' URIs fetch_pack and import_pack take as any. An admin publishes to it with `tackyd stickers publish`
 #     (tacky/programs/stickers.tcl).
 # tacky stickers import_pack -acc $acc -uri $uri -> the pack's id
 #     $uri is the XEP's pubsub item URI,
@@ -136,6 +139,10 @@ snit::type tacky_stickers {
     # The most files one create_pack takes.
     typevariable MaxCreateFiles 120
     typevariable FetchTimeoutMs 30000
+    # A paged catalogue (XEP-0059 on the items, as a gateway serving its
+    # users' sticker sets pages them) is read this many pages at most.
+    typevariable MaxCataloguePages 25
+    typevariable CataloguePageMax 20
     typevariable PublishOptions {pubsub#persist_items true pubsub#max_items max
                                  pubsub#access_model open}
     # A catalogue node's configuration (create_pack -catalogue): anyone
@@ -330,13 +337,32 @@ snit::type tacky_stickers {
         if {![jid valid $service]} {
             error "stickers catalogue: not a JID: \"$service\""
         }
-        $client iq request -type get -to $service \
-            -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_stickers::NS }] \
-            -command [mymethod OnCatalogue $service $command $onerror]
+        $self CataloguePage $service {} 0 "" $command $onerror
     }
 
-    method OnCatalogue {service command onerror stanza} {
+    # One page of the catalogue's items: the first with no <set/> (a
+    # service that does not page answers them all), each later one after
+    # the last item id the previous page named (XEP-0059, since 1.2.11: a
+    # gateway serving its users' Telegram sticker sets pages them).
+    method CataloguePage {service items pages after command onerror} {
+        $client iq request -type get -to $service \
+            -payload [j pubsub -ns $NS_PUBSUB {
+                j items -node $::tacky_stickers::NS
+                if {$after ne ""} {
+                    j #as-is [::tacky::rsm::request -max $::tacky_stickers::CataloguePageMax -after $after]
+                }
+            }] \
+            -command [mymethod OnCatalogue $service $items $pages $after $command $onerror]
+    }
+
+    method OnCatalogue {service items pages after command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
+            # A later page that fails ends the walk with what came before.
+            if {$pages > 0} {
+                jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; listed what came before"
+                $self CatalogueItems $service $items $command
+                return
+            }
             if {[dict get [stanza_error $stanza] condition] in $Absent} {
                 Answer $command {}
                 return
@@ -344,9 +370,27 @@ snit::type tacky_stickers {
             Fail $onerror "Could not read the sticker packs of $service: [stanza_error_text $stanza]"
             return
         }
+        set got [xsearch $stanza pubsub items item]
+        lappend items {*}$got
+        incr pages
+        set page [::tacky::rsm::parse [xsearch $stanza pubsub -get node]]
+        set last [expr {$page eq {} ? "" : [dict get $page last]}]
+        if {[llength $got] && $last ne "" && $last ne $after
+                && [::tacky::rsm::more $page [llength $items]]} {
+            if {$pages < $MaxCataloguePages} {
+                $self CataloguePage $service $items $pages $last $command $onerror
+                return
+            }
+            jlog inform "stickers: the catalogue $service has more than $pages pages; listed the first $pages"
+        }
+        $self CatalogueItems $service $items $command
+    }
+
+    # The catalogue's items read as packs, then whose node it is.
+    method CatalogueItems {service items command} {
         set out {}
         set seen {}
-        foreach item [xsearch $stanza pubsub items item] {
+        foreach item $items {
             set itemId [xsearch $item -get @id]
             set pack [lindex [xsearch $item pack -ns $NS] 0]
             if {$pack eq "" || [catch {ParsePack $pack} info]

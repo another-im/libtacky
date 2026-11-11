@@ -13,6 +13,11 @@ Host-visible
   scheduled file keep to the account's own service. A gateway that
   gives no slot leaves the file to the account's own service as
   before. `file upload` takes `peer` (the chat) for it. No setting.
+- `stickers catalogue` reads a service that pages its items (XEP-0059
+  inside `<pubsub/>`) page by page, 20 a page after the first and 25
+  pages at most, so a gateway listing its user's Telegram sticker sets
+  (`-jid` the gateway, tackygram from 0.5) is listed whole; a later page
+  that fails ends the list with what came before.
 
 Fixes
 - The account's own upload service is never a gateway: a component the
