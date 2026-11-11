@@ -966,6 +966,7 @@ snit::type tacky_chatlist {
     # `mtproto_device`, the peer device's resource.
     method MakeSecretEntry {chatJid tail tally pins closed {marks {}}} {
         set private [$client privateChat $chatJid]
+        set since 0
         set peer [jid norm [jid bare $chatJid]]
         set entry [$self RosterEntry $peer]
         dict set entry jid $chatJid
@@ -990,12 +991,18 @@ snit::type tacky_chatlist {
             dict set entry otr_state [dict get $otr state]
             dict set entry otr_trust [dict get $otr trust]
             dict set entry otr_fingerprint_changed [dict get $otr fingerprint_changed]
+            set since [dict getdef $otr since 0]
         }
         if {$tail ne ""} {
             dict set entry last_message $tail
             dict set entry last_activity [dict get $tail timestamp]
         } else {
-            dict set entry last_activity 0
+            # An OTR chat with nothing said yet is dated by when it was
+            # started, accepted or asked for, so it is listed among the
+            # newest and not at the foot of the list, where neither the
+            # one who started it nor the one asked found it (the user,
+            # 2026-11-11).
+            dict set entry last_activity $since
         }
         dict set entry unread [dict get $tally unread]
         dict set entry unread_mentions [dict get $tally mentions]

@@ -9735,6 +9735,16 @@ snit::type tacky_message {
         set localMessages [dict get $local messages]
         set bounded [dict get $local bounded]
         set hasCursor [expr {$before ne "" || $after ne ""}]
+        # A private chat (an OTR secret chat under the peer's full JID, an
+        # MTProto one) is off the record: no archive holds it, so its page is
+        # what this device stored and nothing else. Asking the archive with
+        # the full JID brought that device's every ordinary (OMEMO) message
+        # into the secret chat as rows it could not decrypt (the user,
+        # 2026-11-11).
+        if {[$client privateChat $chatJid] ne ""} {
+            {*}$callback $localMessages
+            return
+        }
         # A chat opened while a catch-up covers it draws every stored row
         # at once, the holes the run placed among them notwithstanding:
         # the run's newest page (the peek) brackets each chat's rows on it
