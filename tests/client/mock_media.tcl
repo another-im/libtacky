@@ -17,6 +17,8 @@ namespace eval mockmedia {
     variable Seq 0
     variable Tracks   ;# pc,track -> kind
     array set Tracks {}
+    variable Levels   ;# pc -> what AudioLevel answers (unset: an error, as a backend without it)
+    array set Levels {}
 
     variable DEFAULT_PAYLOAD_TYPES {
         audio {{id 111 name opus clockrate 48000 channels 2}}
@@ -48,6 +50,13 @@ proc mockmedia::reset {} {
     set Caps $DEFAULT_CAPS
     set Seq 0
     array unset Tracks
+    array unset Levels
+}
+
+# What AudioLevel answers for $pc, as a measuring backend's stats would.
+proc mockmedia::level {pc local remote} {
+    variable Levels
+    set Levels($pc) [dict create local $local remote $remote]
 }
 
 mockmedia::reset
@@ -137,6 +146,12 @@ proc mockmedia::Op {op args} {
 
     switch -- $op {
         Capabilities { return $Caps }
+        AudioLevel {
+            variable Levels
+            set pc [lindex $args 0]
+            if {![info exists Levels($pc)]} { error "mockmedia: no level for $pc" }
+            return $Levels($pc)
+        }
         Codecs       { return {audio {} video {}} }
         PayloadTypes { return $PayloadTypes }
         AddTrack {

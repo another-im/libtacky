@@ -24,11 +24,23 @@
 #        reporting a new offer with `calls local_description`
 #   calls <MediaCandidate> -sid $sid -mid $mid -candidate "candidate:..."
 #   calls <MediaClose>     -sid $sid
+#   calls <MediaAddVideo>  -sid $sid   (since 1.3.0)
+#     -> an SFU publisher opened without video: add the camera send-only
+#        and report the new offer with `calls local_description` (the
+#        camera turned on mid-call)
 #
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
 #   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
 #   calls media_failed     -sid $sid -reason $text
+#   calls media_track      -sid $sid -track $id -kind audio|video -mid $mid
+#                          (since 1.3.0) a track the pc receives: an SFU
+#                          subscriber's, each one (the page's track id
+#                          is what the participant's tile shows)
+#   calls audio_level      -sid $sid -local $l -remote $l
+#                          (since 1.3.0, optional) the pc's audio levels
+#                          now, 0 to 1 linear, -1 unknown (tacky::media
+#                          audioLevel), four a second at most
 #
 # The data channel (media.tcl's, over the page): a pc created with `-data 1` is a
 # file transfer's. Its <MediaOpen> carries `-data 1` (and no -video); for
@@ -304,6 +316,14 @@ proc ::tacky::media::remote::AddTrack {h track args} {
     set opts [dict merge {-kind audio -direction sendrecv} $args]
     if {![info exists Peer($h)]} { error "no such peer connection: $h" }
     if {[dict get $opts -kind] eq "video"} {
+        # An SFU publisher already open gets our camera added: the page
+        # adds it and reports its new offer (<MediaAddVideo>).
+        if {[dict get $Peer($h) opened] && ![dict get $Peer($h) video]
+                && [dict get $Peer($h) sfu] eq "publisher"} {
+            dict set Peer($h) video 1
+            Event $h <MediaAddVideo>
+            return
+        }
         dict set Peer($h) video 1
     }
     return
@@ -549,13 +569,18 @@ proc ::tacky::media::remote::event {h type args} {
             ::tacky::media::emit $h connectionState state [dict get $args state]
         }
         track {
-            # Not something today's page sends -- it renders the peer's
-            # tracks itself -- but part of the contract, and the shape a
-            # page would use if it did.
+            # A 1:1 call's page renders the peer's tracks itself and need
+            # not say; an SFU subscriber's reports each (calls media_track,
+            # since 1.3.0), so its owner knows whose it is and the page's
+            # track id names their tile.
             set mid ""
             if {[dict exists $args mid]} { set mid [dict get $args mid] }
             ::tacky::media::emit $h track track [dict get $args track] \
                 kind [dict get $args kind] mid $mid
+        }
+        audioLevel {
+            ::tacky::media::emit $h audioLevel local [dict get $args local] \
+                remote [dict get $args remote]
         }
         error {
             ::tacky::media::emit $h error op page \

@@ -2494,7 +2494,7 @@ test groupcall-state-banner {a call in a room of ours we are not in is idle, wit
             [dict get $st phase] [dict get $st count] \
             [gc_who $st bob] [dict get [gc_who $st carol] joined]
     } -result [list $ROOM $ROOM 0 idle 1 \
-        {nick bob jid bob@example.com joined 1 video 1 leg expected reason {} warning {} stream {}} 0]
+        {nick bob jid bob@example.com joined 1 video 1 leg expected reason {} warning {} stream {} audio_muted 0 video_muted 0} 0]
 
 test groupcall-state-nothing-to-show {a room with no call in it has no state} \
     {*}$groupcall_env -body {
@@ -2561,6 +2561,60 @@ test groupcall-state-leg-stream-host {on the host backend a leg's stream is the 
         c emit calls <VideoTrack> -sid $sid -mid 1 -direction incoming -id t7
         dict get [gc_who [gc_state] bob] stream
     } -result {t7}
+
+test groupcall-state-peer-mute {a participant's XEP-0167 mute on our leg with them (calls <PeerState>) is their row's audio_muted and video_muted} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        set out [list [dict filter [gc_who [gc_state] bob] key *_muted]]
+        c emit calls <PeerState> -sid $sid -held 0 -audio_muted 1 -video_muted 1
+        lappend out [dict filter [gc_who [gc_state] bob] key *_muted]
+        c emit calls <PeerState> -sid $sid -held 0 -audio_muted 0 -video_muted 1
+        lappend out [dict filter [gc_who [gc_state] bob] key *_muted]
+    } -result {{audio_muted 0 video_muted 0} {audio_muted 1 video_muted 1} {audio_muted 0 video_muted 1}}
+
+# Every <AudioLevels> so far, without -acc.
+proc gc_levels {} {
+    lmap e [gc_events] {
+        if {[lindex $e 0] ne "<AudioLevels>"} continue
+        lrange $e 1 end
+    }
+}
+
+test groupcall-audio-levels {while we are in the call each leg's audio level (tacky::media audioLevel of its pc) is <AudioLevels> at most every LEVEL_MS and only when it changed: ours, and each participant's whose level is known; nothing while nothing is known, nothing after we left} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        # Each leg asked for its own STUN/TURN services: answered, the pcs come.
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "iq"
+                    && [xsearch $w services -ns urn:xmpp:extdisco:2 -get node] ne ""} {
+                c.conn feed [j iq -type result -from test.example.com \
+                    -to user@test.example.com -id [xsearch $w -get @id] {
+                    j services -ns urn:xmpp:extdisco:2
+                }]
+            }
+        }
+        set ms $::tacky_groupcall::LEVEL_MS
+        gc_wait [expr {$ms + 50}]
+        set out [list [llength [gc_levels]]]
+        mockmedia::level [gc_pc_of [gc_sid_of bob]] 0.3 0.512
+        gc_wait [expr {$ms + 50}]
+        gc_wait [expr {$ms + 50}]
+        lappend out [gc_levels]
+        mockmedia::level [gc_pc_of [gc_sid_of carol]] 0.3 0.05
+        gc_wait [expr {$ms + 50}]
+        lappend out [lindex [gc_levels] end] [llength [gc_levels]]
+        c.groupcall leave -jid $ROOM
+        mockmedia::level [gc_pc_of [gc_sid_of bob]] 0.9 0.9
+        gc_wait [expr {2 * $ms + 50}]
+        lappend out [llength [gc_levels]]
+    } -result [list 0 [list [list -jid $ROOM -self 0.30 -levels {{nick bob jid bob@example.com level 0.51}}]] \
+        [list -jid $ROOM -self 0.30 -levels {{nick bob jid bob@example.com level 0.51} {nick carol jid carol@example.com level 0.05}}] 2 2]
 
 test groupcall-state-a-leg-not-ours-is-no-news {calls events of a sid no group call holds leave the state alone} \
     {*}$groupcall_env -body {
@@ -2716,8 +2770,8 @@ test groupcall-state-json {<State> and get reach the host typed: bools, numbers,
         set st {jid r@muc.example.com chat r@muc.example.com hosted 0 phase live reason {}
             warning {} since 1700000000000000 video 1 camera 0 preview {name /tmp/tv-1}
             count 2 participants {{nick bob jid bob@example.com joined 1 video 0
-                leg active reason {} warning {} stream {}}}}
-        set want {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{"name":"/tmp/tv-1"},"count":2,"participants":[{"nick":"bob","jid":"bob@example.com","joined":true,"video":false,"leg":"active","reason":"","warning":"","stream":""}]}}
+                leg active reason {} warning {} stream {} audio_muted 1 video_muted 0}}}
+        set want {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{"name":"/tmp/tv-1"},"count":2,"participants":[{"nick":"bob","jid":"bob@example.com","joined":true,"video":false,"leg":"active","reason":"","warning":"","stream":"","audio_muted":true,"video_muted":false}]}}
         list [expr {[::tacky::core::wire::jsonify convert groupcall/<State> $st] eq $want}] \
             [expr {[::tacky::core::wire::jsonify convert groupcall/get [list $st]] eq "\[$want\]"}] \
             [::tacky::core::wire::jsonify convert groupcall/<State> [dict replace $st preview {} participants {}]]

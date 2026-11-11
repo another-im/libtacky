@@ -76,3 +76,21 @@ or `sfu subscriber`), and the host can say what its connections handle
 with `-media-sfu-caps`: `multiReceive` (many incoming tracks on one
 connection), `recvonlyOffer` (the server's offers of receive-only lines)
 and `sendonly`.
+
+The page reports each track its receiving connection gets with
+`calls media_track`; the track id it gives is what that participant's
+tile shows (their `stream` in `groupcall <State>`). Turning the camera on
+in a call joined without it adds a video line to the sending connection:
+the page is asked with `calls <MediaAddVideo>` and answers with a new
+offer. The iOS app's backend does not renegotiate, so there the camera
+stays off and Tacky warns.
+
+### Who speaks, who is muted
+
+Since 1.3.0 a group call says who speaks with `groupcall <AudioLevels>`,
+at most four times a second, and each participant's row in
+`groupcall <State>` says whether their microphone and camera are muted.
+A Matrix call takes both from its server. A Muji call takes the mute from
+each leg's Jingle and the levels from the media: the webrtc backend
+measures them, the app and the page may report them (`media host_event`
+`audioLevel`, `calls audio_level`), and datachannel does not.

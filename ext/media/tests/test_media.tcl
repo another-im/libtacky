@@ -406,7 +406,7 @@ test tackymedia-audio-before-attach {the audio calls before attach-audio are no-
 # speaker that is not there at attach falls back to the default
 # (deviceFallback), a microphone that is not there later keeps the one open
 # (an advisory error).
-test tackymedia-loopback-call {a call between two pcs: every media event's shape, the attach and device calls, the stats} -constraints {testnull testCamera} -setup {
+test tackymedia-loopback-call {a call between two pcs: every media event's shape, the attach and device calls, the stats (libtackymedia measures no audio level: -1)} -constraints {testnull testCamera} -setup {
     reset
     set h [rtc open -command relay -lib $::TESTNULL -frame-dir [makeDirectory tm-frames]]
     wire $h a b
@@ -444,13 +444,14 @@ test tackymedia-loopback-call {a call between two pcs: every media event's shape
         [dict get $sa connectionState] [dict get $sa audioCapture] [dict get $sa videoSender] \
         [dict get $sb audioPlayback] [dict get $sb videoReceiver] [dict get $sb tracks] \
         [expr {[dict get $sa localAddress] ne ""}] [dict get $sa rtpPacketsSent] \
+        [dict get $sa audioLevelSent] [dict get $sb audioLevelReceived] \
         [llength [events a error]] [lindex [events b error] 0]
 } -cleanup { rtc close $h; removeDirectory tm-frames } -match glob -result [list \
     {{track kind mid} {track kind mid}} {audio video} \
     {track direction mid channel} preview cam stream 1 \
     incoming * {kind name} \
     {kind playback id no-such-speaker reason *} \
-    connected 1 1 1 1 2 1 -1 0 {op setAudioDevice reason * fatal 0 kind capture}]
+    connected 1 1 1 1 2 1 -1 -1.0 -1.0 0 {op setAudioDevice reason * fatal 0 kind capture}]
 
 # -- the data channel ----------------------------------------------------------
 

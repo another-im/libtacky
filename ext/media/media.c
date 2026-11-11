@@ -1655,7 +1655,11 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
     if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
-    rc = be->api->tacky_media_pc_stats(pc, &s, sizeof s);
+    /* A 1.4 library fills no audio level: unmeasured unless it does. */
+    memset(&s, 0, sizeof s);
+    s.audio_level_sent = s.audio_level_received = -1;
+    rc = be->api->tacky_media_pc_stats(pc, &s, (be->abi & 0xffffu) >= 5 ? sizeof s
+                                       : offsetof(tacky_media_stats, audio_level_sent));
     if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "stats");
     d = Tcl_NewListObj(0, NULL);
     Put(d, "connectionState", Text(be->api->tacky_media_connection_state_name(s.connection_state)));
@@ -1680,6 +1684,8 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Put(d, "rtpBytesSent", Tcl_NewWideIntObj(s.rtp_bytes_sent));
     Put(d, "rtpPacketsReceived", Tcl_NewWideIntObj(s.rtp_packets_received));
     Put(d, "rtpBytesReceived", Tcl_NewWideIntObj(s.rtp_bytes_received));
+    Put(d, "audioLevelSent", Tcl_NewDoubleObj(s.audio_level_sent));
+    Put(d, "audioLevelReceived", Tcl_NewDoubleObj(s.audio_level_received));
     Tcl_SetObjResult(interp, d);
     return TCL_OK;
 }

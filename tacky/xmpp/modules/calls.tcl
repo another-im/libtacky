@@ -227,6 +227,10 @@
 # tacky calls local_candidate  -acc $jid -sid $sid -candidate "candidate:..." -mid $mid
 # tacky calls media_state      -acc $jid -sid $sid -state $s  ;# RTCPeerConnectionState
 # tacky calls media_failed     -acc $jid -sid $sid -reason $text
+# tacky calls media_track      -acc $jid -sid $sid -track $id -kind audio|video -mid $mid
+#                                  ;# since 1.3.0: a track an SFU subscriber pc receives
+# tacky calls audio_level      -acc $jid -sid $sid -local $l -remote $l
+#                                  ;# since 1.3.0, optional: the pc's audio levels
 #
 # A report for a call with no open pc -- torn down already, never asked
 # for, or on a backend that is not `remote` -- is stale rather than wrong,
@@ -1291,6 +1295,43 @@ snit::type tacky_calls {
         if {$pc eq ""} return
         ::tacky::media::remote::event $pc error reason $opts(-reason)
         return
+    }
+
+    # A track the page's pc receives (since 1.3.0): an SFU subscriber's,
+    # each one, whose owner (matrixrtc.tcl) learns whose it is and shows
+    # the page's track id as that participant's stream.
+    tackymethod media_track {args} {
+        array set opts {-sid "" -track "" -kind "" -mid ""}
+        array set opts $args
+        if {$opts(-track) eq "" || $opts(-kind) ni {audio video}} {
+            error "media_track: -track and -kind audio|video required"
+        }
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc track \
+            track $opts(-track) kind $opts(-kind) mid $opts(-mid)
+        return
+    }
+
+    # The page's pc's audio levels (since 1.3.0, optional): kept by
+    # tacky::media for its audioLevel, a group call's speaking indicator.
+    tackymethod audio_level {args} {
+        array set opts {-sid "" -local -1 -remote -1}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc audioLevel \
+            local $opts(-local) remote $opts(-remote)
+        return
+    }
+
+    # A call's audio levels now (tacky::media audioLevel of its pc), for
+    # groupcall's speaking indicator: {local L remote L}, -1 unknown.
+    method AudioLevel {sid} {
+        if {![dict exists $Calls $sid]} { return {local -1 remote -1} }
+        set pc [dict get $Calls $sid pc]
+        if {$pc eq -1} { return {local -1 remote -1} }
+        ::tacky::media audioLevel $pc
     }
 
     # The data channel's three reports (JINGLE-FT.md §2.3): a file transfer's

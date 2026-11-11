@@ -145,6 +145,9 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The codecs a MatrixRTC call's pcs offer and answer first (design
     # section 9, risk 4: Element Call's and LiveKit's default is VP8).
     variable CODECS {video {vp8} audio {opus}}
+    # The speaking indicator: the SFU's speakers said as groupcall
+    # <AudioLevels> at most once in LEVEL_MS.
+    variable LEVEL_MS 250
     variable HttpHandle ""
 }
 
@@ -1162,7 +1165,8 @@ snit::type tacky_matrixrtc {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
-            camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {}]
+            camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            speakers {} mutes {} level_timer "" level_sent ""]
         $self Touch $jid
         if {![$self FrameCapable]} {
             # Element encrypts every call's frames; a backend that cannot
@@ -1631,7 +1635,8 @@ snit::type tacky_matrixrtc {
                 set sid [dict getdef [dict getdef $e track {}] sid ""]
                 if {$sid ne ""} { dict set Sess $jid published [dict get $e cid] $sid }
             }
-            TrackUnpublished - Speakers - Quality - Pong {}
+            Speakers         { $self OnSpeakers $jid [dict getdef $e speakers {}] }
+            TrackUnpublished - Quality - Pong {}
             RefreshToken     { dict set Sess $jid jwt [dict get $e jwt] }
             Leave {
                 switch -- [dict getdef $e action DISCONNECT] {
@@ -1972,6 +1977,13 @@ snit::type tacky_matrixrtc {
             $self MediaCatch $jid attachAudio $pc $track
         } else {
             $self MediaCatch $jid attachVideoReceiver $pc $track
+            # A backend with no video channel (the page: it reports each
+            # track with calls media_track and renders it itself) has the
+            # track's own id for the participant's tile.
+            if {[catch {::tacky::media capability videoChannel} vc] || !$vc} {
+                dict set Sess $jid streams $identity $track
+                $self Touch $jid
+            }
         }
     }
 
@@ -2038,9 +2050,18 @@ snit::type tacky_matrixrtc {
             if {$sid eq "" || $identity eq ""} continue
             if {[dict getdef $p state ""] eq "DISCONNECTED"} {
                 dict unset Sess $jid identities $sid
+                dict unset Sess $jid mutes $identity
                 continue
             }
             dict set Sess $jid identities $sid $identity
+            # Their microphone's and camera's mute, as their tracks say.
+            set mute {audio_muted 0 video_muted 0}
+            foreach t [dict getdef $p tracks {}] {
+                if {[dict getdef $t muted 0]} {
+                    dict set mute [expr {[dict getdef $t kind audio] eq "video" ? "video_muted" : "audio_muted"}] 1
+                }
+            }
+            dict set Sess $jid mutes $identity $mute
             if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 set sids {}
                 foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
@@ -2095,7 +2116,7 @@ snit::type tacky_matrixrtc {
             catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
         }
         dict unset Sess $jid got_keys $identity
-        foreach k {key_wait resent unsubscribed streams} { dict unset Sess $jid $k $identity }
+        foreach k {key_wait resent unsubscribed streams mutes} { dict unset Sess $jid $k $identity }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
     }
@@ -2323,7 +2344,10 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid jwt ""
         dict set Sess $jid identities {}
         dict set Sess $jid got_keys {}
-        foreach k {held unsubscribed key_wait resent streams track_ids preview published} { dict set Sess $jid $k {} }
+        foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes} { dict set Sess $jid $k {} }
+        if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
+        dict set Sess $jid level_timer ""
+        dict set Sess $jid level_sent ""
     }
 
     # groupcall decline of a Matrix ring: the row declined (the MSC4310
@@ -2346,8 +2370,12 @@ snit::type tacky_matrixrtc {
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid]} return
         set on [expr {$opts(-on) ? 1 : 0}]
-        dict set Sess $jid camera $on
         set pc [$self Pc $jid pub]
+        if {$on && ![dict get $Sess $jid video] && $pc ne ""} {
+            $self AddCamera $jid $pc
+            return
+        }
+        dict set Sess $jid camera $on
         if {$pc ne ""} { $self MediaCatch $jid setVideoEnabled $pc -on $on }
         # The others told through the SFU, as LiveKit's clients mute a
         # camera (the track stays published).
@@ -2358,6 +2386,76 @@ snit::type tacky_matrixrtc {
         }
         $self Touch $jid
         return
+    }
+
+    # The camera on in a call joined without video: a sendonly video
+    # track on the publisher, our camera on it, its frames through the
+    # call's E2EE, the track announced to the SFU, and the publisher's new
+    # offer (the session sends it once the SFU published the track). Only
+    # on a backend that renegotiates a pc that is up (webrtc, the page:
+    # it adds the camera on <MediaAddVideo>); another warns and stays
+    # without.
+    method AddCamera {jid pc} {
+        if {[catch {::tacky::media capability renegotiate} can] || !$can} {
+            dict set Sess $jid warning "this device's media cannot add the camera to a call under way"
+            $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] \
+                -kind matrixrtc
+            $self Touch $jid
+            return
+        }
+        dict set Sess $jid video 1
+        dict set Sess $jid camera 1
+        if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
+        $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
+        $self E2ee bind $jid $pc video -direction send
+        $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera -muted 0
+        $self MediaCatch $jid setLocalDescription $pc -type offer
+        $self Flush $jid
+        $self Touch $jid
+    }
+
+    # The SFU's speakers (SpeakersChanged: the participants whose level
+    # changed, theirs per mille and whether they speak), kept per LiveKit
+    # sid and said as groupcall <AudioLevels> at most once in LEVEL_MS:
+    # ours (our sid at the SFU) and every live member's who speaks; one
+    # left out is silent.
+    method OnSpeakers {jid list} {
+        foreach sp $list {
+            set sid [dict getdef $sp sid ""]
+            if {$sid eq ""} continue
+            set level [expr {[dict getdef $sp active 0] ? [dict getdef $sp level 0] / 1000.0 : 0.0}]
+            if {$level <= 0} {
+                dict unset Sess $jid speakers $sid
+            } else {
+                dict set Sess $jid speakers $sid [expr {$level > 1 ? 1.0 : $level}]
+            }
+        }
+        if {[dict get $Sess $jid level_timer] eq ""} {
+            dict set Sess $jid level_timer [after [V LEVEL_MS] [mymethod SayLevels $jid [dict get $Sess $jid gen_n]]]
+        }
+    }
+
+    method SayLevels {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid level_timer ""
+        set s [dict get $Sess $jid]
+        set own [format %.2f [dict getdef [dict get $s speakers] [dict get $s sid] 0]]
+        set levels {}
+        set seen {}
+        dict for {psid level} [dict get $s speakers] {
+            set identity [dict getdef [dict get $s identities] $psid ""]
+            if {$identity eq "" || $identity eq [dict getdef $s self_identity ""]} continue
+            foreach {k m} [$self Live $jid] {
+                if {[IdentityOf $m] ne $identity || [dict get $m user] in $seen} continue
+                lappend seen [dict get $m user]
+                lappend levels [dict create nick [dict get $m user] \
+                    jid [MxidJid [dict get $m user] [$self Gateway $jid]] level [format %.2f $level]]
+            }
+        }
+        set said [list $own $levels]
+        if {[dict get $s level_sent] eq $said} return
+        dict set Sess $jid level_sent $said
+        $client emit groupcall <AudioLevels> -jid $jid -kind matrixrtc -self $own -levels $levels
     }
 
     # =====================================================================
@@ -2464,17 +2562,19 @@ snit::type tacky_matrixrtc {
             set leg expected
             set enc 0
             set stream ""
+            set mute {audio_muted 0 video_muted 0}
             if {$in} {
                 set s [dict get $Sess $jid]
                 if {[dict exists [dict get $s peers] $k]} { set leg connecting }
                 if {$identity in [dict values [dict get $s identities]]} { set leg active }
                 set enc [dict exists [dict get $s got_keys] $identity]
                 set stream [dict getdef [dict get $s streams] $identity ""]
+                set mute [dict getdef [dict get $s mutes] $identity $mute]
             }
             lappend people [dict create nick [dict get $m user] \
                 jid [MxidJid [dict get $m user] [$self Gateway $jid]] joined 1 \
                 video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
-                stream $stream encrypted $enc]
+                stream $stream encrypted $enc {*}$mute]
         }
         set phase idle
         set video 0

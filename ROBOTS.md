@@ -1403,6 +1403,31 @@ track at the SFU once TrackPublished gave its sid, the subscriber's
 stun:/turn: URLs every backend takes (credentials percent-encoded into a
 TURN URL; media_remote.tcl splits them out again for the page). Before
 that a non-empty `ice_servers` failed createPeer on every backend.
+Grid follow-ups (lane L13, 2026-11-11, since 1.3.0). Speaking indicator:
+`groupcall <AudioLevels> -jid -self -levels {nick jid level}...` (0..1
+linear, `%.2f`, only when changed). Muji: groupcall's LevelTick polls
+each leg's `calls AudioLevel` (= `tacky::media audioLevel pc`) every
+LEVEL_MS 250 while StateX($room) exists. `audioLevel` is the native
+backends' `rtc stats` audioLevelSent/Received (tacky_media_stats ABI 1.5
+`audio_level_sent`/`_received`: webrtc from RTCAudioSourceStats and the
+loudest audio RTCInboundRtpStreamStats, datachannel -1; the binding
+passes a 1.4 library the 1.4 size), else the last `audioLevel` pc event a
+host (`media host_event`) or the page (`calls audio_level`) reported,
+which media.tcl's emit keeps and swallows. MatrixRTC: LiveKit's
+SpeakersChanged (`Speakers`, per mille, only changes) kept per SFU sid
+and said through SayLevels at most once per LEVEL_MS; not the media
+layer, since the subscriber pc's stats mix every participant. Mute:
+LegX's audio_muted/video_muted from calls `<PeerState>` (XEP-0167), and
+matrixrtc's `mutes` from ParticipantUpdate track `muted`, both in the
+State rows. Page subscriber tracks: `calls media_track` ->
+media_remote's `track` report; without the `videoChannel` capability
+PlayTrack sets the stream to the page's track id. Camera mid-call:
+matrixrtc AddCamera (needs `renegotiate`: webrtc and the page; the page
+gets `<MediaAddVideo>` from media_remote's AddTrack on an opened SFU
+publisher; the host backend declares no renegotiate and warns). Muji
+legs keep refusing it (calls RenegBlocked: a group call's leg does not
+renegotiate; adding a content would also need the <muji/> presence's
+contents changed for every peer).
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader

@@ -148,3 +148,33 @@ test media-remote-close-ends-previews {closing the backend closes a preview stil
         ::tacky::media close
         set ::rb_page
     } -result {{<MediaPreviewOpen> -preview gc:room} {<MediaPreviewClose> -preview gc:room}}
+
+# -- an SFU's legs (since 1.3.0) ------------------------------------------------
+
+test media-remote-a-reported-track-is-the-pcs-track-event \
+    {the page's report of a track (calls media_track's way in) reaches the pc's caller as a track event with its mid} \
+    {*}$rb_env -body {
+        ::tacky::media::remote::event p1 track track pg-7 kind video mid 3
+        set ::rb_events
+    } -result {{pc p1 type track track pg-7 kind video mid 3}}
+
+test media-remote-audio-levels-are-kept \
+    {the page's audio levels are kept for tacky::media audioLevel and reach no caller} \
+    {*}$rb_env -body {
+        set out [list [::tacky::media audioLevel p1]]
+        ::tacky::media::remote::event p1 audioLevel local 0.5 remote 0.125
+        lappend out [::tacky::media audioLevel p1] $::rb_events
+    } -result {{local -1 remote -1} {local 0.5 remote 0.125} {}}
+
+test media-remote-video-added-to-an-open-publisher-asks-the-page \
+    {a video track added to an SFU publisher the page opened without video is <MediaAddVideo> (the page adds its camera and offers again), once; before the open, or on another pc, it only marks the open's -video} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer pub -command rb_pc_sink -sid tk-pub -emit rb_page -sfu publisher
+        ::tacky::media addTrack pub audio -kind audio -direction sendonly
+        ::tacky::media setLocalDescription pub -type offer
+        ::tacky::media addTrack pub video -kind video -direction sendonly
+        ::tacky::media addTrack pub video2 -kind video -direction sendonly
+        ::tacky::media addTrack p1 video -kind video
+        ::tacky::media setLocalDescription p1 -type offer
+        set ::rb_page
+    } -result {{<MediaOpen> -sid tk-pub -role offer -video 0 -ice_servers {} -sfu publisher} {<MediaAddVideo> -sid tk-pub} {<MediaOpen> -sid tk-1 -role offer -video 1 -ice_servers {}}}

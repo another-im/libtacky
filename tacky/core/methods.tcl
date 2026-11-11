@@ -45,10 +45,11 @@ namespace eval ::tacky::core::wire {
             storage
         }
         calls {
-            accept conference_info data_low data_message data_state
-            frame_state hangup hide history list local_candidate
-            local_description media_failed media_state reject set_devices
-            set_hold set_mute set_screen_share set_video start status
+            accept audio_level conference_info data_low data_message
+            data_state frame_state hangup hide history list local_candidate
+            local_description media_failed media_state media_track reject
+            set_devices set_hold set_mute set_screen_share set_video start
+            status
         }
         caps {
             server_features server_identities software_version time
@@ -331,6 +332,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/set_notification {acc jid value}
         bookmarks/storage {acc}
         calls/accept {acc sid}
+        calls/audio_level {acc sid}
         calls/conference_info {acc sid}
         calls/data_low {acc sid}
         calls/data_message {acc b64 sid}
@@ -344,6 +346,7 @@ namespace eval ::tacky::core::wire {
         calls/local_description {acc sdp sid type}
         calls/media_failed {acc reason sid}
         calls/media_state {acc sid state}
+        calls/media_track {acc kind sid track}
         calls/reject {acc sid}
         calls/set_devices {acc sid}
         calls/set_hold {acc on sid}
@@ -826,6 +829,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/item {autojoin bool}
         bookmarks/pin {pinned bool}
         bookmarks/remove {leave bool}
+        calls/audio_level {local double remote double}
         calls/hide {timestamp int}
         calls/history {before int limit int}
         calls/set_hold {on bool}
@@ -1038,6 +1042,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/set_notification {acc jid jid jid}
         bookmarks/storage {acc jid}
         calls/accept {acc jid}
+        calls/audio_level {acc jid}
         calls/conference_info {acc jid}
         calls/data_low {acc jid}
         calls/data_message {acc jid}
@@ -1051,6 +1056,7 @@ namespace eval ::tacky::core::wire {
         calls/local_description {acc jid}
         calls/media_failed {acc jid}
         calls/media_state {acc jid}
+        calls/media_track {acc jid}
         calls/reject {acc jid}
         calls/set_devices {acc jid}
         calls/set_hold {acc jid}

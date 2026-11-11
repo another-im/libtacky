@@ -164,3 +164,24 @@ test media-host-event-needs-the-host-backend \
         catch {tacky media host_event -pc p1 -type connectionState -state failed} err
         set err
     } -result {media host_event: the host backend is not open}
+
+# -- audio levels (since 1.3.0) -----------------------------------------------------
+
+test media-host-audio-level-is-kept-for-audioLevel \
+    {the app's audioLevel event is kept for tacky::media audioLevel (clamped to 1, a bad value unknown) and never reaches the pc's caller; before any, the pc's level is unknown; a closed pc forgets it} \
+    {*}$host_env -body {
+        set out [list [::tacky::media audioLevel p1]]
+        host_send type audioLevel local 0.25 remote 1.5
+        lappend out [::tacky::media audioLevel p1]
+        host_send type audioLevel local nope remote 0.5
+        lappend out [::tacky::media audioLevel p1] [llength $::host_events] $::host_cmds
+        ::tacky::media closePeer p1
+        lappend out [::tacky::media audioLevel p1]
+    } -result {{local -1 remote -1} {local 0.25 remote 1.0} {local -1 remote 0.5} 0 {} {local -1 remote -1}}
+
+test media-host-audio-level-needs-both-levels \
+    {an audioLevel event without its levels is the pc's non-fatal error, as any short event} \
+    {*}$host_env -body {
+        host_send type audioLevel local 0.1
+        list [dict get [host_event error] fatal] [::tacky::media audioLevel p1]
+    } -result {0 {local -1 remote -1}}

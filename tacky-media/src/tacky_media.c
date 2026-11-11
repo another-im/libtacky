@@ -2250,6 +2250,7 @@ int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size
     s.data_bytes_received = pc->dbytes_rx;
     s.rtp_packets_sent = s.rtp_bytes_sent = -1;
     s.rtp_packets_received = s.rtp_bytes_received = -1;
+    s.audio_level_sent = s.audio_level_received = -1;   /* not measured */
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
     PC_LEAVE(TACKY_MEDIA_OK);
 }

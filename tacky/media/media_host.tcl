@@ -76,6 +76,15 @@
 #        on each state change, S one of new ok encryptionFailed
 #        decryptionFailed missingKey keyRatcheted internalError
 #
+# Audio levels (since 1.3.0, optional): an app that measures them reports
+# a pc's now and then, four a second at most being plenty, as
+#
+#   {pc PC type audioLevel local L remote L}
+#     L 0 (silence) to 1 (full scale), linear as WebRTC's audioLevel (the
+#     media-source's for local, the loudest inbound audio's for remote), -1
+#     unknown; kept by tacky::media for its audioLevel (a group call's
+#     speaking indicator), never passed to the pc's caller
+#
 #   ::tacky::media::host::event EV
 #       one answer from the app, a dict with `pc`, `type` and that type's
 #       keys, delivered to the pc's caller as it stands; no pc or type throws,
@@ -102,6 +111,7 @@ namespace eval ::tacky::media::host {
         dataMessage      {b64}
         dataLow          {}
         frameCryptorState {track participant state}
+        audioLevel       {local remote}
     }
 
     # Whether the app has data channels: `open

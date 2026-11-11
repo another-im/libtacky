@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 73 modules, 650 methods, 217 events, 201 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 73 modules, 652 methods, 219 events, 202 types.
 
 ## Contents
 
@@ -2128,6 +2128,7 @@ Events:
 One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events: the sid is the Matrix call_id), and the page-side media bridge the browser uses.
 
     calls accept {acc: jid, sid: string}                        -> string
+    calls audio_level {acc: jid, sid: string, local?: double, remote?: double} -> string
     calls conference_info {acc: jid, sid: string}               -> ConferenceInfo
     calls data_low {acc: jid, sid: string}                      -> string
     calls data_message {acc: jid, b64: base64, sid: string}     -> string
@@ -2141,6 +2142,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls local_description {acc: jid, sdp: string, sid: string, type: string} -> string
     calls media_failed {acc: jid, reason: string, sid: string}  -> string
     calls media_state {acc: jid, sid: string, state: string}    -> string
+    calls media_track {acc: jid, kind: string, sid: string, track: string, mid?: string} -> string
     calls reject {acc: jid, sid: string, reason?: string}       -> string
     calls set_devices {acc: jid, sid: string, input?: string, output?: string} -> string
     calls set_hold {acc: jid, on: bool, sid: string}            -> string
@@ -2167,6 +2169,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     IceServer = {credential: string, urls: string, username: string, ...}
 
 - `accept`: Answer an incoming call.
+- `audio_level`: The page's peer connection's audio levels now (the remote media backend; since 1.3.0, optional): tacky::media keeps them for its audioLevel, which a group call's speaking indicator (groupcall \<AudioLevels\>) asks. Four a second at most is plenty. A report for no pc is dropped.
 - `conference_info`: The conference information a call's mixer last sent (XEP-0298 Coin over RFC 4575, since 1.2.0): whether the peer said it mixes the call, and who is on it through the peer and what each sends, merged by version from the documents the peer sent. Empty `users` when the peer sent none. The users' URIs are the mixer's words, not verified. An error for an unknown call.
 - `data_low`: The page's data channel drained below its low-water mark (the remote media backend).
 - `data_message`: A data channel message the page received, base64.
@@ -2180,6 +2183,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `local_description`: The page's local SDP description (the remote media backend). Mid-call, once the session stands, a new offer is a renegotiation (since 1.2.0): an m-section the session lacks goes to the peer in a content-add, one it rejects (port 0) in a content-remove, and the answer comes back as MediaRemote (type answer), the new m-sections rejected when the peer did not take them; an answer after a MediaRemote offer becomes a content-accept or content-reject. \<Renegotiated\> reports each.
 - `media_failed`: The page could not set up the media for a call.
 - `media_state`: The page's peer connection state (RTCPeerConnectionState).
+- `media_track`: A track the page's peer connection receives (the remote media backend; since 1.3.0): an SFU subscriber's (\<MediaOpen\> -sfu subscriber), each one, reaches the pc's owner as its track event; a MatrixRTC call's participant then shows that track id as their stream. A one-to-one call's page need not report its peer's. A report for no pc is dropped.
 - `reject`: Decline an incoming call.
 - `set_devices`: Move a live call to another microphone or speaker.
 - `set_hold`: Put a call on hold or take it off (XEP-0167 session-info \<hold/\>, \<unhold/\>): held, we neither send nor listen, and the peer is told. Needs the Jingle session to exist (after the session-initiate); an error before that or for a call that is not live. The host and remote backends leave muting their own tracks to the host.
@@ -2218,6 +2222,7 @@ Events:
     calls <Ended> {acc: jid, duration_ms?: int, video?: bool}
     calls <Failed> {acc: jid, duration_ms?: int, reason?: string, video?: bool}
     calls <Incoming> {acc: jid, from?: jid, sid?: string, video?: bool}
+    calls <MediaAddVideo> {acc: jid, sid: string}               dynamic
     calls <MediaData> {acc: jid, b64?: string}                  dynamic
     calls <MediaFrameCryptor> {acc: jid, direction: string, enabled: bool, mid: string,
                                participant: string, ring: string, sid: string, track: string,
@@ -2255,6 +2260,7 @@ Events:
 - `<Ended>`: A call ended.
 - `<Failed>`: A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a \<Warning\> and the call rang on.
 - `<Incoming>`: A call is ringing here. One call at a time: a propose while any call is up (a group call's legs included) never rings; it is rejected with `busy` and reaches the host as `<Ended>` with outcome `missed`.
+- `<MediaAddVideo>`: Add the camera to an SFU publisher opened without video (the remote media backend; since 1.3.0): send-only, then report the new offer with local_description. The camera turned on mid-call in a MatrixRTC call joined without it.
 - `<MediaData>`: Data channel bytes for the page (the remote media backend).
 - `<MediaFrameCryptor>`: Run a pc's sender (send) or a receiver (recv) through the key ring as a participant's frames, or stop (enabled false: frames pass unchanged). Said of a pc before its \<MediaOpen\> it follows that event. The page reports each state change with frame_state.
 - `<MediaFrameKey>`: Key material for a participant at an index (the remote media backend's frame E2EE): 32 bytes, base64. The current index for that participant does not change (\<MediaFrameKeyIndex\> does).
@@ -2357,6 +2363,24 @@ with `-media-sfu-caps`: `multiReceive` (many incoming tracks on one
 connection), `recvonlyOffer` (the server's offers of receive-only lines)
 and `sendonly`.
 
+The page reports each track its receiving connection gets with
+`calls media_track`; the track id it gives is what that participant's
+tile shows (their `stream` in `groupcall <State>`). Turning the camera on
+in a call joined without it adds a video line to the sending connection:
+the page is asked with `calls <MediaAddVideo>` and answers with a new
+offer. The iOS app's backend does not renegotiate, so there the camera
+stays off and Tacky warns.
+
+### Who speaks, who is muted
+
+Since 1.3.0 a group call says who speaks with `groupcall <AudioLevels>`,
+at most four times a second, and each participant's row in
+`groupcall <State>` says whether their microphone and camera are muted.
+A Matrix call takes both from its server. A Muji call takes the mute from
+each leg's Jingle and the levels from the media: the webrtc backend
+measures them, the app and the page may report them (`media host_event`
+`audioLevel`, `calls audio_level`), and datachannel does not.
+
 ## groupcall
 
 Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's \<invite/\>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a \<Warning\>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries urn:tacky:matrix-rtc:0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.5); without them `start` and `join` refuse.
@@ -2380,16 +2404,17 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
                       warning: string, focus?: GroupcallFocus, kind?: string, ...}
     GroupcallFocus = {type: string, url: string, server_name?: string, ...}
     GroupcallStateParticipant = {jid: jid, joined: bool, leg: string, nick: string, reason: string,
-                                 stream: string, video: bool, warning: string, device?: int,
-                                 encrypted?: bool, encryption?: string, fingerprint?: string,
-                                 sas?: [int], sas_emoji?: [string], sas_names?: [string],
-                                 trust?: string, ...}
+                                 stream: string, video: bool, warning: string, audio_muted?: bool,
+                                 device?: int, encrypted?: bool, encryption?: string,
+                                 fingerprint?: string, sas?: [int], sas_emoji?: [string],
+                                 sas_names?: [string], trust?: string, video_muted?: bool, ...}
     GroupcallPreview = {id?: string, name?: string, ...}
     GroupcallCall = {count: int, hosted: bool, jid: jid, mode: string, video: bool, chat?: jid,
                      focus?: GroupcallFocus, kind?: string, preview?: GroupcallPreview, ...}
     GroupcallParticipant = {audio: bool, nick: string, preparing: bool, state: string, video: bool,
                             jid?: jid, sid?: string, ...}
     GroupcallStatus = {active: bool, count: int, joined: bool, mode: string, kind?: string, ...}
+    GroupcallLevel = {jid: jid, level: double, nick: string, ...}
 
 - `decline`: Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall \<Warning\> saying so.
 - `get`: The \<State\> of every call with something to show, as it stands: what a host re-seeds from after a restart or a reattach. A room with nothing to show (no call, or one we never saw) is left out.
@@ -2409,7 +2434,7 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `GroupcallFocus`: Since 1.3.0. The server a MatrixRTC call runs on, as the call's members name it: a LiveKit SFU behind an lk-jwt-service (generation A) or a MatrixRTC transport (generation B). `server_name`: Generation B: the Matrix server that owns the transport. `type`: `livekit` (generation A: `url` the SFU the JWT service named, its own URL before that) or `m.livekit` (generation B). `url`: The SFU's (or the JWT service's) URL.
 
-`GroupcallStateParticipant`: One occupant in a GroupcallState. `device`: Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls \<Security\> device); null with `none`. `encrypted`: Since 1.3.0, a MatrixRTC call's: a frame key of theirs came over Olm, so their media can be decrypted. `encryption`: Since 1.0.7. The leg's verdict, as its calls \<Encryption\> and \<Security\> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again; since 1.2.0 not for a seal only our own broken OMEMO session could not read, which heals: that leg is dialled again), else `none`. Absent until the leg's \<Security\> (or \<Encryption\>) came, and with no leg. `fingerprint`: Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls \<Security\> fingerprint); `""` with `none`. `jid`: Their real bare JID; `""` in a room that hides it. `joined`: They have announced the call (past \<preparing/\>). `leg`: Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address). `nick`: Their nick in the call's room. `reason`: With `ended` or `failed`, why; `""` otherwise. `sas`: Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls \<Security\> gives them, sealed or not. Absent before. `sas_emoji`: Since 1.0.7. The SAS as emoji (calls \<Security\> sas_emoji). `sas_names`: Since 1.0.7. The SAS emoji's names (calls \<Security\> sas_names). `stream`: Their incoming video: a frame stream's name, or on the host backend the track's id; `""` without. `trust`: Since 1.0.7. With `omemo`, that device's trust (calls \<Security\> trust); `""` with `none`. `video`: They announced a video content. `warning`: The leg's last calls \<Warning\>, cleared when its media comes up again.
+`GroupcallStateParticipant`: One occupant in a GroupcallState. `audio_muted`: Since 1.3.0. They muted their microphone: XEP-0167 \<mute/\> on our leg with them (a Muji call), their microphone track muted at the call's server (a MatrixRTC call); false otherwise. `device`: Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls \<Security\> device); null with `none`. `encrypted`: Since 1.3.0, a MatrixRTC call's: a frame key of theirs came over Olm, so their media can be decrypted. `encryption`: Since 1.0.7. The leg's verdict, as its calls \<Encryption\> and \<Security\> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again; since 1.2.0 not for a seal only our own broken OMEMO session could not read, which heals: that leg is dialled again), else `none`. Absent until the leg's \<Security\> (or \<Encryption\>) came, and with no leg. `fingerprint`: Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls \<Security\> fingerprint); `""` with `none`. `jid`: Their real bare JID; `""` in a room that hides it. `joined`: They have announced the call (past \<preparing/\>). `leg`: Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address). `nick`: Their nick in the call's room. `reason`: With `ended` or `failed`, why; `""` otherwise. `sas`: Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls \<Security\> gives them, sealed or not. Absent before. `sas_emoji`: Since 1.0.7. The SAS as emoji (calls \<Security\> sas_emoji). `sas_names`: Since 1.0.7. The SAS emoji's names (calls \<Security\> sas_names). `stream`: Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `""` without. `trust`: Since 1.0.7. With `omemo`, that device's trust (calls \<Security\> trust); `""` with `none`. `video`: They announced a video content. `video_muted`: Since 1.3.0. They turned their camera off, as audio_muted says it of the microphone. `warning`: The leg's last calls \<Warning\>, cleared when its media comes up again.
 
 `GroupcallPreview`: The whole call's self-view: a video channel, as `calls <VideoPreview>` names one; empty when there is none. `id`: A host-rendered channel's id (the host backend: the preview's name, as `media <HostCommand> openPreview` gave it). `name`: A frame stream's name (a backend writing rtc-mv streams).
 
@@ -2419,8 +2444,12 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `GroupcallStatus`: A room's group call as we see it, in it or not. `active`: Someone is in the call (count \> 0). `count`: Occupants announcing the call (not merely preparing), us included. `joined`: We are in it and have announced ourselves (past preparing). `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `mode`: How the media flows: `mesh` (one session per pair of participants) for a Muji call; since 1.3.0 `sfu` (every participant to the call's server) for a MatrixRTC call.
 
+`GroupcallLevel`: Since 1.3.0. One participant's audio level in groupcall \<AudioLevels\>. `jid`: Their real bare JID as the call's rows have it; `""` in a room that hides it. `level`: 0 (silence) to 1 (full scale), linear as WebRTC's audioLevel. `nick`: Their nick, as in GroupcallStateParticipant.
+
 Events:
 
+    groupcall <AudioLevels> {acc: jid, jid: jid, levels: [GroupcallLevel], self: double,
+                             kind?: string}
     groupcall <Changed> {acc: jid, active: bool, count: int, jid: jid, joined: bool, chat?: jid,
                          kind?: string}
     groupcall <Invited> {acc: jid, chat: jid, from: jid, jid: jid, timestamp: timestamp_us,
@@ -2440,6 +2469,7 @@ Events:
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
     groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string}
 
+- `<AudioLevels>`: Who speaks, for a speaking indicator (since 1.3.0): while we are in the call, at most four a second and only when a level changed (at two decimals). A Muji call asks each leg's media (tacky::media audioLevel: the webrtc backend measures it, the host app and the page report it if they do, datachannel does not), a MatrixRTC call says what its server's speaker updates say. Nothing is said while nothing is known.
 - `<Changed>`: A room's call changed: someone came, went or finished preparing. Room-level, for every room we are in, in the call or not: what a "call in progress, join" banner watches.
 - `<Invited>`: Someone else's call invite just arrived, live (never for our own, for room history or for the archive): the moment to ring. The `call_invite` message stored at `chat`/`timestamp` is the lasting record; answer it with `join` or `decline`.
 - `<Joined>`: We are in the call: our presence announces it, and legs to everyone already in are on their way.
@@ -2466,7 +2496,7 @@ The media backend calls run on (webrtc, datachannel, host or remote, one per pro
 - `backend`: The media backend's name.
 - `backends`: Every media backend compiled into this build and how far along it is: open, available (registered) or loadable (in the build, registered once its library is loaded).
 - `capabilities`: What the media backend can do, flag to bool.
-- `host_event`: An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor.
+- `host_event`: An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor, and audioLevel (local, remote: 0 to 1 linear, -1 unknown), optional, a pc's audio levels for a group call's speaking indicator.
 - `list`: The media backends this build offers.
 - `status`: The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0. A backend that would not open at startup does not stop the client: backend is "", reason says why, and calls are unavailable.
 
@@ -5432,6 +5462,16 @@ Commands:
   tacky::media setVideoEnabled <pc> -on 0|1
   tacky::media setVideoDevice  <pc> -id <id>
 
+  tacky::media audioLevel <pc>  -> dict local <L> remote <L>
+    ;# since 1.3.0, the audio level now, 0 (silence) to 1 (full scale),
+    ;# linear as WebRTC's audioLevel: of our capture as the pc sends it,
+    ;# and the loudest audio it receives; -1 when unknown. The native
+    ;# backends measure it when asked (webrtc's stats; datachannel
+    ;# answers -1); the host app and the page may report it as the pc
+    ;# event audioLevel {local L remote L} (media host_event, calls
+    ;# audio_level), as often as they like (four a second is plenty),
+    ;# which is kept here and answered, never passed to the pc's caller
+
   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
     ;# those codecs first in the pc's next offer or answer; an empty list
     ;# is the backend's order again. A backend that cannot choose
@@ -5528,7 +5568,7 @@ event, to the pc's -command:
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -5626,6 +5666,16 @@ Frame E2EE (since 1.3.0), for an app opened with -frame-e2ee naming the modes it
     <- {pc PC type frameCryptorState track T participant ID state S}
        on each state change, S one of new ok encryptionFailed
        decryptionFailed missingKey keyRatcheted internalError
+```
+
+Audio levels (since 1.3.0, optional): an app that measures them reports a pc's now and then, four a second at most being plenty, as
+
+```
+  {pc PC type audioLevel local L remote L}
+    L 0 (silence) to 1 (full scale), linear as WebRTC's audioLevel (the
+    media-source's for local, the loudest inbound audio's for remote), -1
+    unknown; kept by tacky::media for its audioLevel (a group call's
+    speaking indicator), never passed to the pc's caller
 
   ::tacky::media::host::event EV
       one answer from the app, a dict with `pc`, `type` and that type's
@@ -5658,11 +5708,23 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
        reporting a new offer with `calls local_description`
   calls <MediaCandidate> -sid $sid -mid $mid -candidate "candidate:..."
   calls <MediaClose>     -sid $sid
+  calls <MediaAddVideo>  -sid $sid   (since 1.3.0)
+    -> an SFU publisher opened without video: add the camera send-only
+       and report the new offer with `calls local_description` (the
+       camera turned on mid-call)
 
   calls local_description -sid $sid -sdp $sdp -type offer|answer
   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
   calls media_failed     -sid $sid -reason $text
+  calls media_track      -sid $sid -track $id -kind audio|video -mid $mid
+                         (since 1.3.0) a track the pc receives: an SFU
+                         subscriber's, each one (the page's track id
+                         is what the participant's tile shows)
+  calls audio_level      -sid $sid -local $l -remote $l
+                         (since 1.3.0, optional) the pc's audio levels
+                         now, 0 to 1 linear, -1 unknown (tacky::media
+                         audioLevel), four a second at most
 ```
 
 The data channel (media.tcl's, over the page): a pc created with `-data 1` is a file transfer's. Its \<MediaOpen\> carries `-data 1` (and no -video); for `role offer` the page creates the channel (label `file`, protocol `xmpp-jingle`) before its offer, for `role answer` it takes the one that arrives. The bytes cross base64:

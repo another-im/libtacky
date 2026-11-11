@@ -611,6 +611,8 @@ static void t_ice(void)
 
 /* A counter a backend does not keep is -1; one it keeps has counted. */
 #define COUNTED(v) ((v) == -1 || (v) > 0)
+/* An audio level: not measured (-1), or 0 to 1. */
+#define LEVEL(v) ((v) == -1 || ((v) >= 0 && (v) <= 1))
 
 /* The header's promise for an audio side: it runs, or no device could
  * serve it and the host was told (error op attachAudio kind <k> fatal 0). */
@@ -631,9 +633,10 @@ static int audio_side_ok(side *sd, const char *pc, tacky_media_device_kind kind,
 static void print_stats(const char *who, const tacky_media_stats *s)
 {
     printf("  stats %s: %s <-> %s, tracks %zu, audio capture %d playback %d, video sender %d receiver %d, "
-           "rtp sent %lld received %lld\n", who, s->local_address, s->remote_address, s->tracks,
-           s->audio_capture, s->audio_playback, s->video_sender, s->video_receiver,
-           (long long)s->rtp_packets_sent, (long long)s->rtp_packets_received);
+           "rtp sent %lld received %lld, audio level sent %.3f received %.3f\n", who, s->local_address,
+           s->remote_address, s->tracks, s->audio_capture, s->audio_playback, s->video_sender,
+           s->video_receiver, (long long)s->rtp_packets_sent, (long long)s->rtp_packets_received,
+           s->audio_level_sent, s->audio_level_received);
 }
 
 static void t_call(void)
@@ -715,12 +718,18 @@ static void t_call(void)
     CHECK(audio_side_ok(&A, "call", TACKY_MEDIA_DEVICE_CAPTURE, s.audio_capture, from));
     CHECK(audio_side_ok(&A, "call", TACKY_MEDIA_DEVICE_PLAYBACK, s.audio_playback, from));
     CHECK(COUNTED(s.rtp_packets_sent) && COUNTED(s.rtp_packets_received));
+    CHECK(LEVEL(s.audio_level_sent) && LEVEL(s.audio_level_received));
+    /* Counted RTP means a measuring backend (libwebrtc): audio flows both
+     * ways, so the peer's level is known. */
+    if (s.rtp_packets_received > 0) CHECK(s.audio_level_received >= 0);
     EQ(tacky_media_pc_stats(bp, &s, sizeof(s)), TACKY_MEDIA_OK);
     print_stats("B", &s);
     CHECK(s.connection_state == TACKY_MEDIA_CONN_CONNECTED && s.tracks >= 2 && s.video_receiver);
     CHECK(audio_side_ok(&B, "call", TACKY_MEDIA_DEVICE_CAPTURE, s.audio_capture, from));
     CHECK(audio_side_ok(&B, "call", TACKY_MEDIA_DEVICE_PLAYBACK, s.audio_playback, from));
     CHECK(COUNTED(s.rtp_packets_sent) && COUNTED(s.rtp_packets_received));
+    CHECK(LEVEL(s.audio_level_sent) && LEVEL(s.audio_level_received));
+    if (s.rtp_packets_received > 0) CHECK(s.audio_level_received >= 0);
     EQ(fatal_errors("call", from), 0);
     EQ(live_peers(A.b), 1);
     EQ(live_peers(B.b), 1);

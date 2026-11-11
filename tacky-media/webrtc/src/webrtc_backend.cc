@@ -823,11 +823,13 @@ void MakeLocalDescription(Peer* peer) {
         peer->tag(), scoped_refptr<PeerConnectionInterface>(peer->pc())));
 }
 
-// What tacky_media_pc_stats takes from one GetStats: the RTP counters and
+// What tacky_media_pc_stats takes from one GetStats: the RTP counters, the
+// audio levels (our capture's media-source, the loudest inbound audio) and
 // the selected candidate pair.
 class StatsCb : public RTCStatsCollectorCallback {
  public:
     uint64_t sent = 0, received = 0, bytes_sent = 0, bytes_received = 0;
+    double level_sent = -1, level_received = -1;
     std::string local, remote, local_address, remote_address;
     Event done;
 
@@ -839,6 +841,11 @@ class StatsCb : public RTCStatsCollectorCallback {
         for (auto* s : report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
             received += s->packets_received.value_or(0);
             bytes_received += s->bytes_received.value_or(0);
+            if (s->kind.value_or("") == "audio" && s->audio_level.has_value())
+                level_received = std::max(level_received, *s->audio_level);
+        }
+        for (auto* s : report->GetStatsOfType<RTCAudioSourceStats>()) {
+            if (s->audio_level.has_value()) level_sent = std::max(level_sent, *s->audio_level);
         }
         for (auto* t : report->GetStatsOfType<RTCTransportStats>()) {
             auto* pair = report->GetAs<RTCIceCandidatePairStats>(
@@ -1536,6 +1543,7 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
         s.gathering_state = static_cast<tacky_media_gathering_state>(conn->ice_gathering_state());
         s.signaling_state = SignalingOf(conn->signaling_state());
         s.rtp_packets_sent = s.rtp_bytes_sent = s.rtp_packets_received = s.rtp_bytes_received = -1;
+        s.audio_level_sent = s.audio_level_received = -1;
         auto cb = webrtc::make_ref_counted<StatsCb>();
         conn->GetStats(cb.get());
         // On time or not at all: a late callback writes what would be read.
@@ -1548,6 +1556,8 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
             s.rtp_bytes_sent = static_cast<int64_t>(cb->bytes_sent);
             s.rtp_packets_received = static_cast<int64_t>(cb->received);
             s.rtp_bytes_received = static_cast<int64_t>(cb->bytes_received);
+            s.audio_level_sent = std::min(cb->level_sent, 1.0);
+            s.audio_level_received = std::min(cb->level_received, 1.0);
         }
         s.tracks = peer->local_tracks.size() + peer->RemoteTracks().size();
         // The module's sides run for every call at once; a pc that attached

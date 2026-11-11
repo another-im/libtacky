@@ -177,6 +177,14 @@ proc ::tacky::media::native::SetCodecPreference {pc args} {
     return
 }
 
+# tacky::media audioLevel: the pc's stats (ABI 1.5's audio levels; -1 from
+# a backend that does not measure them).
+proc ::tacky::media::native::AudioLevel {pc} {
+    variable B
+    set st [::tacky::media::rtc::stats $B $pc]
+    dict create local [dict getdef $st audioLevelSent -1] remote [dict getdef $st audioLevelReceived -1]
+}
+
 # The implementation's test hooks (the binding's test-camera, test-screen and
 # test-streams), for the suites that count frames: refused by an
 # implementation without them.

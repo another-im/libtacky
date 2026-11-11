@@ -148,6 +148,9 @@
  *        m-section by a new offer and answer); TACKY_MEDIA_CAP_SCREEN_CAPTURE
  *        and the video device TACKY_MEDIA_SCREEN_DEVICE (a shared screen as
  *        the sender's source)
+ *   1.5  MULTI_RECEIVE, RECVONLY_OFFER, SENDONLY, FRAME_TRANSFORM and their
+ *        functions (below); tacky_media_stats.audio_level_sent and
+ *        audio_level_received at its end
  */
 
 #ifndef TACKY_MEDIA_H
@@ -819,6 +822,13 @@ typedef struct {
     int64_t data_messages_received, data_bytes_received;
     int64_t rtp_packets_sent, rtp_bytes_sent;
     int64_t rtp_packets_received, rtp_bytes_received;
+    /* ABI 1.5: the audio level now, 0 (silence) to 1 (full scale), linear
+     * as WebRTC's audioLevel: of our capture as this pc sends it, and the
+     * loudest of the peer's audio tracks this pc receives; -1 when the
+     * backend does not measure it (libtackymedia) or no audio flows. A
+     * caller passing a 1.4 struct's size gets neither. */
+    double  audio_level_sent;
+    double  audio_level_received;
 } tacky_media_stats;
 TACKY_MEDIA_API int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size);
 

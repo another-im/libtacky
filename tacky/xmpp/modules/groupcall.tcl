@@ -41,11 +41,14 @@
 #
 # Events (schema/tacky.schema.json, module groupcall): <Changed> <Started>
 # <StartFailed> <Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
-# <VideoPreview> <State>. <Changed> is room-level and fires for every room
+# <VideoPreview> <State> <AudioLevels>. <Changed> is room-level and fires for every room
 # we are in, in the call or not: what a "call in progress - join" banner
 # watches. The per-leg media state is the calls module's (<Active>,
 # <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview>, <VideoEnded>),
-# keyed by the sid <PeerJoined> handed out.
+# keyed by the sid <PeerJoined> handed out. <AudioLevels> (since 1.3.0) is
+# the speaking indicator, at most four a second while we are in a call
+# (LevelTick); a participant's mute (calls <PeerState>, XEP-0167) is their
+# row's audio_muted and video_muted in <State>.
 #
 # <State> is all of that folded into one snapshot of the room's call, for a
 # host that draws from one (upstream tacky's <State>, which quackchat's Qt
@@ -237,6 +240,10 @@ snit::type tacky_groupcall {
     # this often, at most this many times (Deliver).
     typevariable SEAL_RETRY_MS 500
     typevariable SEAL_TRIES 20
+    # The speaking indicator's pace (<AudioLevels>): every leg's audio
+    # level asked this often while we are in a call, said only when it
+    # changed (at two decimals).
+    typevariable LEVEL_MS 250
 
     typevariable ROOM_CONFIG {
         muc#roomconfig_membersonly    1
@@ -272,6 +279,9 @@ snit::type tacky_groupcall {
     variable SidRoom -array {}
     variable Dirty -array {}
     variable Sent -array {}
+    # <AudioLevels>: room -> the poll's after id, and the last levels said.
+    variable LevelTimer -array {}
+    variable LevelSent -array {}
 
     constructor args {
         $self configurelist $args
@@ -299,7 +309,7 @@ snit::type tacky_groupcall {
             $client bus subscribe $self groupcall:$ev [mymethod StateOn $ev]
         }
         foreach ev {<Active> <Warning> <VideoTrack> <VideoEnded> <Ended> <Failed>
-                    <Encryption> <Security>} {
+                    <Encryption> <Security> <PeerState>} {
             $client bus subscribe $self calls:$ev [mymethod StateOnLeg $ev]
         }
         foreach bus {muc mucHidden} {
@@ -314,6 +324,7 @@ snit::type tacky_groupcall {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach room [array names Dirty] { catch {after cancel $Dirty($room)} }
+        foreach room [array names LevelTimer] { catch {after cancel $LevelTimer($room)} }
         foreach room [array names Rooms] {
             catch {after cancel [dict get $Rooms($room) timer]}
             catch {dict for {n t} [dict get $Rooms($room) expect] { after cancel $t }}
@@ -1321,12 +1332,13 @@ snit::type tacky_groupcall {
                 if {[info exists Rooms($room)]} {
                     dict set StateX($room) video [dict get $Rooms($room) video]
                 }
+                $self LevelArm $room
             }
             <Warning> { dict set StateX($room) warning [dict get $args -reason] }
             <PeerJoined> {
                 set sid [dict get $args -sid]
                 set SidRoom($sid) $room
-                set LegX($sid) {active 0 warning "" stream "" security {}}
+                set LegX($sid) {active 0 warning "" stream "" security {} audio_muted 0 video_muted 0}
                 if {[info exists LegEnd($room)]} {
                     dict unset LegEnd($room) [dict get $args -nick]
                 }
@@ -1383,6 +1395,15 @@ snit::type tacky_groupcall {
                     [dict getdef $args -name [dict getdef $args -id ""]]
             }
             <VideoEnded> { dict set LegX($sid) stream "" }
+            <PeerState> {
+                # Their XEP-0167 mute, as the leg's session-info said it.
+                if {![info exists LegX($sid)]} return
+                foreach key {audio_muted video_muted} {
+                    if {[dict exists $args -$key]} {
+                        dict set LegX($sid) $key [expr {[dict get $args -$key] ? 1 : 0}]
+                    }
+                }
+            }
             <Encryption> - <Security> {
                 if {![info exists LegX($sid)]} return
                 set sec [dict get $LegX($sid) security]
@@ -1421,12 +1442,60 @@ snit::type tacky_groupcall {
         dict set st video $video
         dict set st camera [dict getdef $x camera $video]
         unset -nocomplain StateX($room) LegEnd($room)
+        $self LevelStop $room
         foreach sid [array names SidRoom] {
             if {$SidRoom($sid) eq $room} { unset -nocomplain SidRoom($sid) LegX($sid) }
         }
         $self SendState $st
         set Sent($room) ended
         $self Touch $room
+    }
+
+    # The speaking indicator (since 1.3.0): while we are in $room's call,
+    # each leg's audio level (calls AudioLevel: tacky::media audioLevel of
+    # its pc, measured by a native backend or reported by the host or the
+    # page) every LEVEL_MS, said as <AudioLevels> when it changed: ours
+    # (the capture, the same on every leg) and every participant's with a
+    # level known. Nothing is said while nothing is known.
+    method LevelArm {room} {
+        if {[info exists LevelTimer($room)]} return
+        set LevelTimer($room) [after $LEVEL_MS [mymethod LevelTick $room]]
+    }
+
+    method LevelStop {room} {
+        if {[info exists LevelTimer($room)]} { after cancel $LevelTimer($room) }
+        unset -nocomplain LevelTimer($room) LevelSent($room)
+    }
+
+    method LevelTick {room} {
+        unset -nocomplain LevelTimer($room)
+        if {![info exists Rooms($room)] || ![info exists StateX($room)]} {
+            $self LevelStop $room
+            return
+        }
+        set own -1
+        set levels {}
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            set sid [dict get $peer sid]
+            if {$sid eq ""} continue
+            if {[catch {$client calls AudioLevel $sid} l]} continue
+            set local [dict getdef $l local -1]
+            set remote [dict getdef $l remote -1]
+            if {$local >= 0 && $local > $own} { set own $local }
+            if {$remote < 0} continue
+            set real [$client muc RealJid $room $nick]
+            lappend levels [dict create nick $nick \
+                jid [expr {$real eq "" ? "" : [jid bare $real]}] \
+                level [format %.2f $remote]]
+        }
+        if {$own >= 0} { set own [format %.2f $own] }
+        set said [list $own $levels]
+        if {($own >= 0 || [llength $levels])
+                && (![info exists LevelSent($room)] || $LevelSent($room) ne $said)} {
+            set LevelSent($room) $said
+            $client emit groupcall <AudioLevels> -jid $room -self $own -levels $levels
+        }
+        $self LevelArm $room
     }
 
     # $room's <State> goes out at the end of this turn, if it changed.
@@ -1517,7 +1586,7 @@ snit::type tacky_groupcall {
             jid [expr {$real eq "" ? "" : [jid bare $real]}] \
             joined [expr {![dict get $info preparing]}] \
             video [dict exists [dict get $info contents] video] \
-            leg expected reason "" warning "" stream ""]
+            leg expected reason "" warning "" stream "" audio_muted 0 video_muted 0]
         if {!$inCall} { return $p }
         if {$real eq ""} {
             if {[dict get $Rooms($room) state] eq "announced"} {
@@ -1541,6 +1610,8 @@ snit::type tacky_groupcall {
             if {[dict get $LegX($sid) active]} { dict set p leg active }
             dict set p warning [dict get $LegX($sid) warning]
             dict set p stream [dict get $LegX($sid) stream]
+            dict set p audio_muted [dict get $LegX($sid) audio_muted]
+            dict set p video_muted [dict get $LegX($sid) video_muted]
             set p [dict merge $p [dict get $LegX($sid) security]]
         }
         return $p

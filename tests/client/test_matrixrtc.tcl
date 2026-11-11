@@ -1237,3 +1237,103 @@ test matrixrtc-a-participants-video-is-their-stream-in-the-state \
         ::mxg::pump
         lappend out [dict size [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID streams]]
     } -result {1 0}
+
+# ---- the grid's follow-ups (since 1.3.0) ------------------------------------------
+
+proc ::mxr::waitLevels {} {
+    after [expr {$::tacky::xmpp::client::matrixrtc::LEVEL_MS + 100}] {set ::mxr::lw 1}
+    vwait ::mxr::lw
+    ::mxg::pump
+}
+proc ::mxr::speakers {args} {
+    ::mxr::sfu [dict create type Speakers speakers [lmap {sid level active} $args {
+        dict create sid $sid level $level active $active
+    }]]
+}
+
+test matrixrtc-the-sfus-speakers-are-audio-levels \
+    {LiveKit's speaker updates (per mille) are groupcall <AudioLevels> at most once in LEVEL_MS: ours by our SFU sid, a live member's by theirs, a silent one left out; the same again says nothing} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::speakers PA_bob 500 1 PA_me 250 1
+        ::mxr::speakers PA_bob 512 1
+        ::mxr::waitLevels
+        set out [list [::mxr::ev <AudioLevels>]]
+        ::mxr::speakers PA_bob 0 0
+        ::mxr::waitLevels
+        ::mxr::speakers PA_me 250 1
+        ::mxr::waitLevels
+        lappend out [lrange [::mxr::ev <AudioLevels>] 1 end]
+    } -result [list [list [list -jid $::mxg::BOBJID -kind matrixrtc -self 0.25 \
+        -levels [list [list nick $::mxg::BOB jid $::mxg::BOBJID level 0.51]]]] \
+        [list [list -jid $::mxg::BOBJID -kind matrixrtc -self 0.25 -levels {}]]]
+
+test matrixrtc-a-participants-muted-tracks-are-their-mute-in-the-state \
+    {the SFU's ParticipantUpdate says which of a participant's tracks are muted: their row's audio_muted and video_muted, as it changes} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set p [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" state ACTIVE]
+        set out {}
+        foreach {a v} {1 0 0 1} {
+            ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict replace $p tracks [list \
+                [dict create sid TR_a kind audio muted $a] [dict create sid TR_v kind video muted $v]]]]]
+            ::mxg::pump
+            set row [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+            lappend out [dict filter $row key *_muted]
+        }
+        set out
+    } -result {{audio_muted 1 video_muted 0} {audio_muted 0 video_muted 1}}
+
+test matrixrtc-without-video-channels-a-track-id-is-the-stream \
+    {on a backend with no video channel (the page's) a live member's subscribed video track is their stream by its own id} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS videoChannel 0]
+        ::tacky::media open mock
+        ::mxr::joined
+        ::mxr::subTrack PA_bob 5 video
+        ::mxg::pump
+        dict get [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0] stream
+    } -result tr5
+
+test matrixrtc-on-the-page-a-reported-track-is-the-participants-stream \
+    {on the remote backend the page reports the subscriber's tracks (calls media_track, by the pc's sid): bob's video, bound to bob, is his stream by the page's track id} \
+    {*}$::mxr::env -body {
+        set ::mxr::FrameCap 0
+        ::tacky::media open remote -frame-e2ee cryptor -sfu-caps {multiReceive recvonlyOffer sendonly}
+        ::mxr::joined
+        ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:5\r\na=msid:PA_bob|TR_5 TR_5\r\n"]
+        c calls media_track -sid "$::mxg::BOBJID#sub" -track pg-5 -kind video -mid 5
+        ::mxg::pump
+        list [dict get [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0] stream] \
+            [lmap e [::mxg::events calls <MediaFrameCryptor>] { dict get $e -participant }]
+    } -match glob -result [list pg-5 "*$::mxg::BOB:BOBPHONEAA*"]
+
+test matrixrtc-the-camera-on-in-an-audio-call-is-added \
+    {set_video -on 1 in a call joined without video, on a backend that renegotiates: a sendonly video track on the publisher with our camera, announced to the SFU unmuted, and the publisher's new offer; the state's video and camera on} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set before [llength [mockmedia::calls SetLocalDescription]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        string map [list $pub PUB] [list [lmap c [mockmedia::calls AddTrack] { lrange $c 0 1 }] \
+            [lindex [mockmedia::calls AddTrack] end end] \
+            [lmap c [mockmedia::calls AttachVideoSender] { lindex $c 0 }] \
+            [lrange [lindex [::mxr::lk::calls session add_track] end] 1 end] \
+            [lrange [mockmedia::calls SetLocalDescription] $before end] \
+            [dict get $st video] [dict get $st camera]]
+    } -result {{{PUB audio} {PUB video}} sendonly PUB {-cid video -kind video -source camera -muted 0} {{PUB -sdp {} -type offer}} 1 1}
+
+test matrixrtc-the-camera-on-where-the-backend-cannot-renegotiate-warns \
+    {set_video -on 1 in an audio call on a backend that does not renegotiate a pc that is up: a <Warning>, no video track, the camera off} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::mxg::pump
+        list [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+            [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] camera]
+    } -result {audio {{this device's media cannot add the camera to a call under way}} 0}

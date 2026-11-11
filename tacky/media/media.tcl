@@ -193,6 +193,16 @@
 #   tacky::media setVideoEnabled <pc> -on 0|1
 #   tacky::media setVideoDevice  <pc> -id <id>
 #
+#   tacky::media audioLevel <pc>  -> dict local <L> remote <L>
+#     ;# since 1.3.0, the audio level now, 0 (silence) to 1 (full scale),
+#     ;# linear as WebRTC's audioLevel: of our capture as the pc sends it,
+#     ;# and the loudest audio it receives; -1 when unknown. The native
+#     ;# backends measure it when asked (webrtc's stats; datachannel
+#     ;# answers -1); the host app and the page may report it as the pc
+#     ;# event audioLevel {local L remote L} (media host_event, calls
+#     ;# audio_level), as often as they like (four a second is plenty),
+#     ;# which is kept here and answered, never passed to the pc's caller
+#
 #   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
 #     ;# those codecs first in the pc's next offer or answer; an empty list
 #     ;# is the backend's order again. A backend that cannot choose
@@ -293,6 +303,8 @@ namespace eval ::tacky::media {
     array set PcCb {}
     variable Previews      ;# preview name -> 1: the PcCb entries that are no pc
     array set Previews {}
+    variable Levels        ;# pc -> {local L remote L}, the last audioLevel event
+    array set Levels {}
 
     # Every flag any backend may declare. An omitted one is 0; an unknown one
     # is a typo and throws at open time.
@@ -327,7 +339,7 @@ namespace eval ::tacky::media {
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
         openDataChannel sendData closeData \
         setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
-        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference
+        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel
     namespace ensemble create -command ::tacky::media
 }
 
@@ -514,6 +526,7 @@ proc ::tacky::media::close {} {
     array unset PcCb
     array unset Previews
     array unset Rings
+    array unset Levels
     set Active ""
     set ActiveCmd ""
     set Caps {}
@@ -563,7 +576,19 @@ proc ::tacky::media::Dispatch {op args} {
 # an engine's text, which the caller logs: redacted.
 proc ::tacky::media::emit {pc type args} {
     variable PcCb
+    variable Levels
     if {![info exists PcCb($pc)]} return
+    if {$type eq "audioLevel"} {
+        # A host's or the page's measure, answered by audioLevel.
+        set l {}
+        foreach k {local remote} {
+            set v [expr {[dict exists $args $k] ? [dict get $args $k] : -1}]
+            if {![string is double -strict $v] || $v < 0} { set v -1 }
+            dict set l $k [expr {$v > 1 ? 1.0 : $v}]
+        }
+        set Levels($pc) $l
+        return
+    }
     set ev [dict create pc $pc type $type {*}$args]
     if {$type eq "error" && [dict exists $ev reason]} {
         dict set ev reason [redact [dict get $ev reason]]
@@ -618,8 +643,9 @@ proc ::tacky::media::createPeer {pc args} {
 
 proc ::tacky::media::closePeer {pc} {
     variable PcCb
+    variable Levels
     catch {Dispatch ClosePeer $pc}
-    unset -nocomplain PcCb($pc)
+    unset -nocomplain PcCb($pc) Levels($pc)
     return
 }
 
@@ -703,6 +729,18 @@ proc ::tacky::media::setVideoEnabled {pc args} {
 proc ::tacky::media::setVideoDevice {pc args} {
     Dispatch SetVideoDevice $pc {*}[dict merge {-id ""} $args]
     return
+}
+
+# What the backend measures (AudioLevel, the native ones), else what the
+# host or the page last reported for the pc, else unknown.
+proc ::tacky::media::audioLevel {pc} {
+    variable PcCb
+    variable Levels
+    set none {local -1 remote -1}
+    if {![info exists PcCb($pc)]} { return $none }
+    if {[info exists Levels($pc)]} { return $Levels($pc) }
+    if {[catch {Dispatch AudioLevel $pc} l] || [catch {dict size $l}]} { return $none }
+    return [dict merge $none $l]
 }
 
 proc ::tacky::media::setCodecPreference {pc args} {
