@@ -239,7 +239,7 @@ namespace eval ::test::gwup_int {
         variable Slots
         variable Messages
         variable ROMEO
-        set bytes [string repeat "gateway file " 300]
+        set bytes [string repeat "gateway files " 300]
         set path [writeFile pic.bin $bytes]
         set to 4242@[gw]
         [tacky client $ROMEO] message send_file -chat $to -path $path
@@ -247,7 +247,7 @@ namespace eval ::test::gwup_int {
         lassign [lindex $Messages 0] mto body
         list [llength $Slots] [lindex $Slots 0] $mto [string match https://* $body] \
             [expr {[fetch $body] eq $bytes}]
-    } -result [list 1 [list romeo@example.local 4242@component.example.local pic.bin 4200] 4242@component.example.local 1 1]
+    } -result [list 1 [list romeo@example.local 4242@[gw] pic.bin 4200] 4242@[gw] 1 1]
 
     test gwupload-int-a-contacts-file-goes-to-the-server-encrypted \
         {a file for a contact on the server goes to the server's own service as aesgcm://, the gateway never asked} \
@@ -292,7 +292,7 @@ namespace eval ::test::gwup_int {
         lassign [lindex $Messages 0] mto body
         list [llength $Slots] [lindex [lindex $Slots 0] 1] $mto [string match aesgcm://* $body] \
             [expr {[fetch $body] eq $bytes}]
-    } -result {1 4242@component.example.local 4242@component.example.local 1 1}
+    } -result [list 1 4242@[gw] 4242@[gw] 1 1]
 
     cleanupTests
 }
