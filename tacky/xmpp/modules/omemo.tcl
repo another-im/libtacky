@@ -961,6 +961,9 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:omemo:1                {OMEMO 1}
         urn:xmpp:omemo:2                {OMEMO 2}
     }
+    # The longest name (characters) an unreadable notice shows of a method
+    # the peer names (SynthesiseUnreadable); a longer one is cut.
+    variable EME_NAME_MAX 64
     # Encrypted payloads by their element, for a sender that sends no hint.
     variable ENCRYPTED_PAYLOADS {
         urn:xmpp:openpgp:0              openpgp
@@ -4850,13 +4853,33 @@ snit::type tacky_omemo {
         return [list $ns $name]
     }
 
+    # The name of an encryption a peer's <encryption/> hint gives (its
+    # `name`, or its namespace when it names none), as the notice may show
+    # it: C0 and C1 controls made spaces, the invisible format characters
+    # (bidi embeddings, overrides and isolates, zero-width ones; nick.tcl
+    # CleanCarried's set) taken out, so the name cannot reorder or hide the
+    # notice's own words, trimmed and cut at EME_NAME_MAX characters
+    # (interop#29 B7-6).
+    proc CleanName {name} {
+        set name [regsub -all {[\x00-\x1f\x7f-\x9f]+} $name " "]
+        set name [regsub -all {[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]+} $name ""]
+        set name [string trim $name]
+        set max $::xmpp::client::omemo::EME_NAME_MAX
+        if {[string length $name] > $max} {
+            set name "[string trimright [string range $name 0 [expr {$max - 2}]]]\u2026"
+        }
+        return $name
+    }
+
     # The message the chat gets for one it cannot read: its routing and
     # server-side children, and a notice naming the method in place of the
     # sender's fallback body. `unreadable` on the node (never serialised) is
     # the row's `encryption`, `unreadable:<namespace>`.
     method SynthesiseUnreadable {origStanza ns name} {
+        set name [CleanName $name]
+        if {$name eq ""} { set name [CleanName $ns] }
         set children [list [dict create tag body tail {} children {} ns {} attrs {} \
-            body "\[$name\] This message is encrypted with $name, which this client cannot read."]]
+            body "\[$name\] This message is encrypted in a way this client cannot read."]]
         foreach c [dict get $origStanza children] {
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
@@ -5451,6 +5474,7 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+            $self TellRefused $r [dict get $r sender] $room
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
@@ -5474,7 +5498,21 @@ snit::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
+    }
+
+    # An archived message whose XEP-0420 envelope was
+    # refused (`sce`: a <from/> or <to/> for another conversation, a <time/>
+    # out of bounds of the archive's stamp) is told as <DecryptFailed> as a
+    # live one is (interop#29 B7-4): a message forged or replayed while we
+    # were away is a refusal the host hears of, beside its placeholder row.
+    # The other failures of a catch-up stay the row alone (a day's run of
+    # unreadable ones, message.tcl). Told once: the walk's or a re-walk's
+    # copy of a message the ratchet already moved past is a duplicate.
+    method TellRefused {r jid {room ""}} {
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "sce"} return
+        $self TellFailed $r $jid $room
     }
 
     # A <message/> a scheduler lists as ours (schedule.tcl RowFromWire),

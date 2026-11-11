@@ -9651,7 +9651,7 @@
           }
         },
         "DecryptFailed": {
-          "doc": "A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place.",
+          "doc": "A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place. Told for live messages; for an archived one (the catch-up) only an `sce` refusal is told (since 1.2.9), its other failures being the row alone.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
