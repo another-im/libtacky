@@ -1214,6 +1214,36 @@ UNSUPPORTED (its share is a later lane). The webrtc contract suite plays an
 SFU's several video lines with the test hook `tacky_media_test_add_video`;
 `ext/media/tests/toyxform.c` is the toy transform the binding's suite uses.
 
+**Frame E2EE on host and remote (2026-11-11, the user: "add ios and
+browser e2ee to 1.3").** An SFU call keyed by the library (LiveKit's frame
+format, MatrixRTC) runs on the app's or the page's WebRTC too. Two
+capabilities, announced by the host with `-media-frame-e2ee` (tacky_type;
+`-frame-e2ee` to the backend's open): `frameTransform`, the backend calls a
+C function per encoded frame (tacky-media's frame transform ABI 1.5, the
+same verb `setFrameTransform` a native backend takes; keys never leave
+the library), and `frameCryptor`, the host's own LiveKit-format cryptor
+fed keys through key ring verbs (`openKeyRing`, `setFrameKey`,
+`setFrameKeyIndex`, `ratchetFrameKey`, `setSifTrailer`, `closeKeyRing`,
+`setFrameCryptor`; state back as `frameCryptorState`). On the host they
+are `<HostCommand>` ops; on the page `calls <MediaKeyRingOpen>`,
+`<MediaFrameKey>`, `<MediaFrameKeyIndex>`, `<MediaFrameRatchet>`,
+`<MediaSifTrailer>`, `<MediaKeyRingClose>`, `<MediaFrameCryptor>`,
+`<MediaFrameTransform>` with `calls frame_state` back (found by sid in
+media_remote.tcl, so any module's pc reports). `tacky::media::e2ee`
+(media_e2ee.tcl) is the one API a call module uses: it picks transform
+(given the library's cryptor as `-cryptor`) over cryptor, answers "" for
+neither (the caller warns and refuses an encrypted call), feeds keys and
+bindings, and reports a participant's frames going bad and back once each
+(`-on-state`, for the key policy to ask again). Research of 2026-11-11:
+stock WebRTC builds for iOS (stasel, Google's ObjC SDK) have neither; LiveKit's `LiveKitWebRTC`
+xcframework (MIT, LKRTC* classes) has `LKRTCFrameCryptor`, which needs HKDF
+and keyRingSize 256 passed (its defaults PBKDF2 and 16 do not interoperate),
+so iOS runs `cryptor`; browsers run `cryptor` over livekit-client's e2ee
+worker (Apache-2.0, fed raw keys without a Room; RTCRtpScriptTransform in
+Chromium 141, Firefox 117, Safari 15.4; WebKitGTK has no WebRTC at all).
+`transform` on the page waits for the wasm build of tacky-matrixrtc.
+Unit suite `tests/client/test_media_frame_e2ee.tcl`.
+
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
 and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl

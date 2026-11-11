@@ -10,3 +10,4 @@ if {[file exists [file join $dir media_native.tcl]]} {
 }
 package ifneeded tacky::media::host 0.1 [list source [file join $dir media_host.tcl]]
 package ifneeded tacky::media::remote 0.1 [list source [file join $dir media_remote.tcl]]
+package ifneeded tacky::media::e2ee 0.1 [list source [file join $dir media_e2ee.tcl]]

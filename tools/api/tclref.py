@@ -79,6 +79,7 @@ PACKAGES = [
     ('tacky::media::native', 'tacky/media', ['tacky/media/media_native.tcl'], None),
     ('tacky::media::host', 'tacky/media', ['tacky/media/media_host.tcl'], None),
     ('tacky::media::remote', 'tacky/media', ['tacky/media/media_remote.tcl'], None),
+    ('tacky::media::e2ee', 'tacky/media', ['tacky/media/media_e2ee.tcl'], None),
     ('tacky::core::wire', 'tacky/core', ['tacky/core/wire.tcl'], None),
     ('tacky::driver', 'tests/driver', ['tests/driver/driver.tcl'], None),
     ('tacky::core', 'ext/core',

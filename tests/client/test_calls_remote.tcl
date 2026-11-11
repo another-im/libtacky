@@ -439,3 +439,15 @@ test remote-incoming-json {<Incoming> carries video as a bool} \
         list [::tacky::core::wire::jsonify convert calls/<Incoming> {sid tk-1 from a@b video 0}] \
             [::tacky::core::wire::jsonify convert calls/list {{sid tk-1 peer a@b direction outgoing state proposed peer_ringing 0 video_local 1 video_remote 0}}]
     } -result {{{"sid":"tk-1","from":"a@b","video":false}} {[{"sid":"tk-1","peer":"a@b","direction":"outgoing","state":"proposed","peer_ringing":false,"video_local":true,"video_remote":false}]}}
+
+# Since 1.3.0: a frame cryptor's state from the page reaches the pc it was
+# set on, whichever module made the pc (media_remote.tcl finds it by sid).
+test remote-frame-state-reaches-the-pc {calls frame_state is the pc's frameCryptorState} \
+    {*}$remote_env -body {
+        set ::rfs {}
+        ::tacky::media createPeer rtc-pc -command {lappend ::rfs} -sid rtc-9 -emit {list}
+        c.calls frame_state -sid rtc-9 -track TR_1 -participant bob -state missingKey
+        c.calls frame_state -sid nosuch -track TR_1 -participant bob -state ok
+        ::tacky::media closePeer rtc-pc
+        set ::rfs
+    } -result {{pc rtc-pc type frameCryptorState track TR_1 participant bob state missingKey}}

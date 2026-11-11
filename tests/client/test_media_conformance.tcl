@@ -272,7 +272,7 @@ test media-frame-transform-refused-without-the-capability {setFrameTransform thr
     list [::tacky::media capability frameTransform] \
         [catch {::tacky::media setFrameTransform pc1 -fn 1 -ctx 2} err] $err \
         [mockrtc::calls set-frame-transform]
-} -result {0 1 {setFrameTransform: the datachannel media backend has no frame transform} {}}
+} -result {0 1 {setFrameTransform: the datachannel media backend has no frameTransform} {}}
 
 test media-frame-transform-reaches-the-binding {setFrameTransform hands the function and context, two integers, to the binding as they came; -fn 0 clears} -setup {
     mockrtc::install

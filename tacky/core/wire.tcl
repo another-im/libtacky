@@ -705,6 +705,11 @@ snit::type ::tacky::core::wire::jsonify_type {
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas {list int} sas_emoji list sas_names list}}
         calls/<MediaOpen>       {dict {video bool data bool ice_servers {list ice_server}}}
+        calls/<MediaKeyRingOpen> {dict {ratchet_window int failure_tolerance int key_ring_size int}}
+        calls/<MediaFrameKey>   {dict {index int}}
+        calls/<MediaFrameKeyIndex> {dict {index int}}
+        calls/<MediaFrameRatchet> {dict {index int}}
+        calls/<MediaFrameCryptor> {dict {enabled bool}}
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
@@ -729,7 +734,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         tags/<Changed>          {dict {tags {list tag}}}
-        media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
+        media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
     -argschemas {

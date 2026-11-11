@@ -79,6 +79,7 @@ snit::type tacky_media {
     option -webrtc-lib -default ""
     option -frame-dir  -default ""
     option -ice-restart -default 0
+    option -frame-e2ee  -default {}
 
     constructor args {
         $self configurelist $args
@@ -158,7 +159,8 @@ snit::type tacky_media {
             lappend common -frame-dir $options(-frame-dir)
         }
         set perBackend [dict create datachannel $common \
-            webrtc [concat $common [list -lib [$self WebrtcPath]]] remote $common]
+            webrtc [concat $common [list -lib [$self WebrtcPath]]] \
+            remote [concat $common [list -frame-e2ee $options(-frame-e2ee)]]]
         # host is a conversation with the frontend: with no backend to emit
         # through there is nobody on the other end.
         if {$name eq "host"} {
@@ -169,6 +171,7 @@ snit::type tacky_media {
             # emit on its line as the event's args.
             dict set perBackend host [concat $common [list \
                 -ice-restart $options(-ice-restart) \
+                -frame-e2ee $options(-frame-e2ee) \
                 -emit [list $options(-owner) emit media <HostCommand>]]]
         }
         if {[catch {::tacky::media init -backend $name -requested $requested \

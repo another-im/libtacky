@@ -1322,6 +1322,18 @@ snit::type tacky_calls {
         return
     }
 
+    # A frame cryptor's state on the page (since 1.3.0, media_remote.tcl):
+    # the backend finds the pc by its sid, since a cryptor may run on a pc
+    # that is not a call's.
+    tackymethod frame_state {args} {
+        array set opts {-sid "" -track "" -participant "" -state ""}
+        array set opts $args
+        if {[::tacky::media backend] ne "remote"} return
+        ::tacky::media::remote::frame_report $opts(-sid) $opts(-track) \
+            $opts(-participant) $opts(-state)
+        return
+    }
+
     # The pc a page's report is for, or "" when it does not count: no such
     # call, no pc asked for yet, or a backend that is not the page's.
     method RemotePc {sid} {

@@ -119,8 +119,20 @@
 #                 track of ours and is answered recvonly, without an error;
 #                 audio lines renegotiate as video ones do (webrtc)
 #   sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
-#   frameTransform setFrameTransform works: every encoded frame of a pc
-#                 through a native function, both ways (webrtc)
+#   frameTransform  every encoded frame of a pc passes through a transform
+#                 the caller sets (setFrameTransform, since 1.3.0): a C
+#                 function and its context, tacky-media's frame transform
+#                 ABI 1.5, called before packetisation and after reassembly.
+#                 The host app and the page declare it when their stack
+#                 lets them call it per frame (opened with -frame-e2ee
+#                 naming transform)
+#   frameCryptor  the backend's own stack encrypts and decrypts frames in
+#                 LiveKit's frame E2EE format (since 1.3.0: the host app's
+#                 RTCFrameCryptor, the page's e2ee worker), keyed by the
+#                 caller: openKeyRing, setFrameKey, setFrameCryptor below.
+#                 Host and page only (-frame-e2ee naming cryptor). A caller
+#                 with both uses frameTransform, which keeps the keys in
+#                 the library
 #
 # Commands:
 #
@@ -176,11 +188,6 @@
 #   tacky::media setVideoEnabled <pc> -on 0|1
 #   tacky::media setVideoDevice  <pc> -id <id>
 #
-#   tacky::media setFrameTransform  <pc> -fn <F> -ctx <C>
-#     ;# every encoded frame of the pc through the native function F (an
-#     ;# address, as the native library that owns it hands it to Tcl) with
-#     ;# its context C; -fn 0 clears it, and once that returns F is not
-#     ;# called again. Only a backend declaring frameTransform takes it.
 #   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
 #     ;# those codecs first in the pc's next offer or answer; an empty list
 #     ;# is the backend's order again. A backend that cannot choose
@@ -227,6 +234,44 @@
 # Pacing is the caller's: at most DATA_WINDOW bytes handed to sendData and
 # not yet followed by a dataLow; the chunk is DATA_CHUNK.
 #
+# Frame E2EE (since 1.3.0). Only a backend declaring the capability takes
+# these; the others throw. With frameTransform:
+#
+#   tacky::media setFrameTransform <pc> -fn <addr> -ctx <addr>
+#     ;# every frame of the pc through fn(ctx, ...), as decimal addresses
+#     ;# in this process (as the native library that owns it hands them to
+#     ;# Tcl); -fn 0 takes it off, and once that returns fn is not called
+#     ;# again
+#
+# With frameCryptor, a key ring (one per call; <ring> shares no namespace
+# with pcs) holds each participant's keys, and each track's cryptor names
+# its ring and participant:
+#
+#   tacky::media openKeyRing <ring> ?-ratchet-window 8? ?-failure-tolerance 10?
+#                                   ?-key-ring-size 256? ?-opt v ...?
+#     ;# LiveKit's KeyProvider, salt "LKFrameEncryptionKey", per-participant
+#     ;# keys; further options reach the backend (the page's needs -emit)
+#   tacky::media setFrameKey      <ring> -participant <id> -index <n> -key <bytes>
+#     ;# the 32 bytes of key material for that index (HKDF input)
+#   tacky::media setFrameKeyIndex <ring> -participant <id> -index <n>
+#     ;# the index that participant's frames are encrypted with: ours once
+#     ;# every peer has the key, a peer's as its key arrives
+#   tacky::media ratchetFrameKey  <ring> -participant <id> -index <n>
+#   tacky::media setSifTrailer    <ring> -trailer <bytes>
+#     ;# the SFU's marker for frames it injects in the clear (passed, never
+#     ;# decrypted)
+#   tacky::media closeKeyRing     <ring>   ;# the keys go; twice is harmless
+#   tacky::media setFrameCryptor  <pc> <track> -ring <ring> -participant <id>
+#                                 -direction send|recv ?-mid <m>? ?-enabled 0|1?
+#     ;# our track's sender (send) or the peer's track's receiver (recv)
+#     ;# encrypts or decrypts with that participant's keys; -enabled 0
+#     ;# passes its frames unchanged
+#
+# event, to the pc's -command:
+#   frameCryptorState track <t> participant <id> state <s>
+#     ;# s: new ok encryptionFailed decryptionFailed missingKey keyRatcheted
+#     ;# internalError (LiveKit's FrameCryptionState), on each change
+#
 # Backends implement the same verbs, capitalised, behind their command prefix
 # (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
@@ -250,7 +295,18 @@ namespace eval ::tacky::media {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
-        renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform
+        renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
+    }
+
+    # Key rings opened (frameCryptor): ring -> 1.
+    variable Rings
+    array set Rings {}
+
+    # What a frame cryptor may report (frameCryptorState), LiveKit's
+    # FrameCryptionState in camelCase.
+    variable FRAME_STATES {
+        new ok encryptionFailed decryptionFailed missingKey keyRatcheted
+        internalError
     }
 
     # The data channel's pacing constants, shared by every sender over it.
@@ -264,7 +320,9 @@ namespace eval ::tacky::media {
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
-        openDataChannel sendData closeData setFrameTransform setCodecPreference
+        openDataChannel sendData closeData \
+        setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
+        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference
     namespace ensemble create -command ::tacky::media
 }
 
@@ -445,10 +503,12 @@ proc ::tacky::media::close {} {
     variable Caps
     variable PcCb
     variable Previews
+    variable Rings
     if {$Active eq ""} return
     catch {{*}$ActiveCmd Close}
     array unset PcCb
     array unset Previews
+    array unset Rings
     set Active ""
     set ActiveCmd ""
     set Caps {}
@@ -640,15 +700,6 @@ proc ::tacky::media::setVideoDevice {pc args} {
     return
 }
 
-proc ::tacky::media::setFrameTransform {pc args} {
-    set opts [dict merge {-fn 0 -ctx 0} $args]
-    if {![capability frameTransform]} {
-        error "setFrameTransform: the [backend] media backend has no frame transform"
-    }
-    Dispatch SetFrameTransform $pc -fn [dict get $opts -fn] -ctx [dict get $opts -ctx]
-    return
-}
-
 proc ::tacky::media::setCodecPreference {pc args} {
     Dispatch SetCodecPreference $pc {*}[dict merge {-kind video -codecs {}} $args]
     return
@@ -688,6 +739,126 @@ proc ::tacky::media::closePreview {name} {
     if {![info exists Previews($name)]} return
     if {[capability preview]} { catch {Dispatch ClosePreview $name} }
     unset -nocomplain PcCb($name) Previews($name)
+    return
+}
+
+# ==========================================================================
+# Frame E2EE (since 1.3.0)
+# ==========================================================================
+
+proc ::tacky::media::NeedCapability {flag verb} {
+    if {![capability $flag]} {
+        error "$verb: the [backend] media backend has no $flag"
+    }
+    return
+}
+
+# An address is a decimal integer, 0 for none: what a binding hands over
+# for a C pointer.
+proc ::tacky::media::Address {verb opt value} {
+    if {![regexp {^[0-9]+$} $value]} {
+        error "$verb: $opt must be an address (a decimal integer), not $value"
+    }
+    return [expr {[scan $value %lld]}]
+}
+
+proc ::tacky::media::setFrameTransform {pc args} {
+    variable PcCb
+    NeedCapability frameTransform setFrameTransform
+    set opts [dict merge {-fn 0 -ctx 0} $args]
+    if {![info exists PcCb($pc)]} { error "setFrameTransform: no such pc $pc" }
+    set fn [Address setFrameTransform -fn [dict get $opts -fn]]
+    set ctx [Address setFrameTransform -ctx [dict get $opts -ctx]]
+    if {$fn == 0} { set ctx 0 }
+    Dispatch SetFrameTransform $pc -fn $fn -ctx $ctx
+    return
+}
+
+# A key index is 0..255 (the trailer's byte), a participant any non-empty
+# text the backend files keys under (the SFU's identity for it).
+proc ::tacky::media::KeyArgs {verb ring args} {
+    variable Rings
+    NeedCapability frameCryptor $verb
+    if {![info exists Rings($ring)]} { error "$verb: no key ring $ring" }
+    set opts [dict merge {-participant "" -index 0} $args]
+    if {[dict get $opts -participant] eq ""} {
+        error "$verb: -participant required"
+    }
+    set index [dict get $opts -index]
+    if {![string is integer -strict $index] || $index < 0 || $index > 255} {
+        error "$verb: -index must be 0..255, not $index"
+    }
+    return $opts
+}
+
+proc ::tacky::media::openKeyRing {ring args} {
+    variable Rings
+    NeedCapability frameCryptor openKeyRing
+    if {[info exists Rings($ring)]} { error "openKeyRing: $ring is open" }
+    set opts [dict merge {-ratchet-window 8 -failure-tolerance 10 -key-ring-size 256} $args]
+    foreach {opt lo hi} {-ratchet-window 0 255 -failure-tolerance -1 1000000 -key-ring-size 1 256} {
+        set v [dict get $opts $opt]
+        if {![string is integer -strict $v] || $v < $lo || $v > $hi} {
+            error "openKeyRing: $opt must be $lo..$hi, not $v"
+        }
+    }
+    Dispatch OpenKeyRing $ring {*}$opts
+    set Rings($ring) 1
+    return
+}
+
+proc ::tacky::media::setFrameKey {ring args} {
+    set opts [KeyArgs setFrameKey $ring {*}[dict merge {-key ""} $args]]
+    if {[string length [dict get $opts -key]] != 32} {
+        error "setFrameKey: -key must be 32 bytes"
+    }
+    Dispatch SetFrameKey $ring {*}$opts
+    return
+}
+
+proc ::tacky::media::setFrameKeyIndex {ring args} {
+    Dispatch SetFrameKeyIndex $ring {*}[KeyArgs setFrameKeyIndex $ring {*}$args]
+    return
+}
+
+proc ::tacky::media::ratchetFrameKey {ring args} {
+    Dispatch RatchetFrameKey $ring {*}[KeyArgs ratchetFrameKey $ring {*}$args]
+    return
+}
+
+proc ::tacky::media::setSifTrailer {ring args} {
+    variable Rings
+    NeedCapability frameCryptor setSifTrailer
+    if {![info exists Rings($ring)]} { error "setSifTrailer: no key ring $ring" }
+    Dispatch SetSifTrailer $ring {*}[dict merge {-trailer ""} $args]
+    return
+}
+
+proc ::tacky::media::closeKeyRing {ring} {
+    variable Rings
+    if {![info exists Rings($ring)]} return
+    unset Rings($ring)
+    catch {Dispatch CloseKeyRing $ring}
+    return
+}
+
+proc ::tacky::media::setFrameCryptor {pc track args} {
+    variable PcCb
+    variable Rings
+    NeedCapability frameCryptor setFrameCryptor
+    set opts [dict merge {-ring "" -participant "" -direction "" -mid "" -enabled 1} $args]
+    if {![info exists PcCb($pc)]} { error "setFrameCryptor: no such pc $pc" }
+    if {![info exists Rings([dict get $opts -ring])]} {
+        error "setFrameCryptor: no key ring [dict get $opts -ring]"
+    }
+    if {[dict get $opts -participant] eq ""} {
+        error "setFrameCryptor: -participant required"
+    }
+    if {[dict get $opts -direction] ni {send recv}} {
+        error "setFrameCryptor: -direction must be send or recv"
+    }
+    dict set opts -enabled [expr {[dict get $opts -enabled] ? 1 : 0}]
+    Dispatch SetFrameCryptor $pc $track {*}$opts
     return
 }
 
