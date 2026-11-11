@@ -6248,6 +6248,37 @@ test muc-mucsub-room-destroyed-is-told-to-mucsub \
         list [dict get $e -altRoom] [dict get $e -reason] [mockmucsub::gone]
     } -result {new@muc.example.com moved {{room@muc.example.com destroyed}}}
 
+proc mucsub_destroy_presence {} {
+    j presence -from room@muc.example.com -type unavailable {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation none -role none
+            j destroy -jid new@muc.example.com { j reason -body "moved" }
+        }
+    }
+}
+
+test muc-mucsub-room-destroyed-on-the-config-node-is-told-to-mucsub \
+    {a <destroy/> on the config node, where ejabberd sends it, is told as <Destroyed> and OnRoomGone destroyed, not as <ConfigChanged> (interop #29 B7-7)} \
+    {*}$mucsub_common -body {
+        mucsub_events <Destroyed>
+        set ::cfg 0
+        tacky listen muc <ConfigChanged> {apply {{ev} { incr ::cfg }}}
+        c muc OnSubscribedConfig room@muc.example.com [mucsub_destroy_presence]
+        set e [lindex $::mucsub_got 0]
+        list [llength $::mucsub_got] [dict get $e -altRoom] [dict get $e -reason] \
+            [mockmucsub::gone] $::cfg
+    } -result {1 new@muc.example.com moved {{room@muc.example.com destroyed}} 0}
+
+test muc-mucsub-room-destroyed-on-two-nodes-is-told-once \
+    {the same <destroy/> on the config node and then on the presence node, the subscription gone after the first, is told once (interop #29 B7-7)} \
+    {*}$mucsub_common -body {
+        mucsub_events <Destroyed>
+        c muc OnSubscribedConfig room@muc.example.com [mucsub_destroy_presence]
+        mockmucsub::subscribe room@muc.example.com ""
+        c muc OnSubscribedPresence room@muc.example.com [mucsub_destroy_presence]
+        list [llength $::mucsub_got] [llength [mockmucsub::gone]]
+    } -result {1 1}
+
 test muc-mucsub-joined-room-destroyed-live-is-told-to-mucsub \
     {a joined room's live destruction is told to the mucsub module when we are subscribed} \
     {*}$mucsub_common -body {

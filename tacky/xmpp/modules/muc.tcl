@@ -4472,14 +4472,33 @@ snit::type tacky_muc {
     }
 
     # The config node: the room's status codes (XEP-0045 10.2.1), told as
-    # <ConfigChanged>, and what the room is asked again.
+    # <ConfigChanged>, and what the room is asked again. ejabberd sends the
+    # room's <destroy/> presence on this node too (not on presence, which
+    # a subscription by default leaves out), and it ends the room here as
+    # it does there.
     method OnSubscribedConfig {room stanza} {
         if {[catch {jid norm [jid bare $room]} room]} return
         if {![$self FromSubscribed $room $stanza]} return
         set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
         if {$mucX eq ""} return
         $self SubRoom $room
+        if {[$self SubscribedDestroy $room $mucX]} return
         $self ConfigChanged $room [$self ParseStatusCodes $mucX]
+    }
+
+    # A <destroy/> in an event's muc#user <x/>: the room is gone, told once
+    # (<Destroyed>) though it may come on more than one node, and the
+    # subscription ends with it (RoomGone). 1 when there was one.
+    method SubscribedDestroy {room mucX} {
+        set destroy [lindex [xsearch $mucX destroy] 0]
+        if {$destroy eq ""} { return 0 }
+        if {[info exists DestroyTold($room)] && ![$self Subscribed $room]} { return 1 }
+        set altRoom [xsearch $destroy -get @jid]
+        set destroyReason [xsearch $destroy reason -get body]
+        set DestroyTold($room) 1
+        $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
+        $self RoomGone $room destroyed
+        return 1
     }
 
     # The presence and affiliations nodes: an occupant's presence (from
@@ -4506,15 +4525,7 @@ snit::type tacky_muc {
         set actor [xsearch $mucX item actor -get @nick]
         set reason [xsearch $mucX item reason -get body]
 
-        set destroy [lindex [xsearch $mucX destroy] 0]
-        if {$destroy ne ""} {
-            set altRoom [xsearch $destroy -get @jid]
-            set destroyReason [xsearch $destroy reason -get body]
-            set DestroyTold($room) 1
-            $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
-            $self RoomGone $room destroyed
-            return
-        }
+        if {[$self SubscribedDestroy $room $mucX]} return
 
         # Ours by 110, or by the item's JID: a ban or an affiliation is the
         # bare JID's, but a kick is one occupant's, and another device of
