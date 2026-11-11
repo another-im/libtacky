@@ -50,8 +50,9 @@ one to name it on the Matrix side.
   resources whose caps carry the feature; an account with no such resource
   gets none, and the events are still stored. Every iq of this document
   from a resource whose caps lack the feature is answered
-  `feature-not-implemented`. The legacy `m.call.*` forwarding keeps its own
-  `urn:tacky:matrix-e2e:0#calls` gate.
+  `feature-not-implemented`; one that is not from a full JID of a user of
+  the gateway's server is `not-allowed`. The legacy `m.call.*` forwarding
+  keeps its own `urn:tacky:matrix-e2e:0#calls` gate.
 
 ## The Matrix event types carried
 
@@ -83,16 +84,19 @@ matrix-e2e-0.md's `<to-device/>` unchanged.
 ## Device to gateway
 
 All children are in `urn:tacky:matrix-rtc:0`. Errors carry the XMPP
-condition and, where named, an application element in this namespace.
+condition and, where named, an application element in this namespace. A
+malformed request (an unknown child or the wrong iq type, a `<room-state/>`
+naming no type, a `sticky_ms` or `delay_ms` that is no count, content that
+is no JSON object, a `<delayed/>` action not listed) is `bad-request`.
 
 | iq | to | child | result | errors |
 |---|---|---|---|---|
-| set | chat JID | `<send type='T' state_key='K'? sticky_ms='N'? delay_ms='N'? txn='X'>JSON</send>` | `<sent event='$id' delay_id='D'?/>` | `forbidden` + `<power-level/>`; `not-acceptable` + `<state-key/>`, `<too-large/>` or `<bad-type/>`; `resource-constraint` + `<limit name='…'/>`; `item-not-found` |
-| set | `G` | `<delayed id='D' action='restart\|send\|cancel'/>` | empty | `item-not-found` |
-| get | `G` | `<delayed/>` | `<delayed><item id room type state_key? due_ms/>…</delayed>` | |
+| set | chat JID | `<send type='T' state_key='K'? sticky_ms='N'? delay_ms='N'? txn='X'>JSON</send>` | `<sent event='$id' delay_id='D'?/>` | `forbidden` + `<power-level/>`; `not-acceptable` + `<state-key/>`, `<too-large/>` or `<bad-type/>`; `resource-constraint` + `<limit name='state'/>` or `<limit name='delayed'/>`; `feature-not-implemented` (a sticky send, 1.3.0); `item-not-found` |
+| set | `G` | `<delayed id='D' action='restart\|send\|cancel'/>` | empty | `item-not-found`; `resource-constraint` + `<limit name='delayed'/>` |
+| get | `G` | `<delayed/>` | `<delayed><item id room type state_key? due_ms/>…</delayed>` | `resource-constraint` + `<limit name='delayed'/>` |
 | get | chat JID | `<room-state type='T'/>`, or `<room-state>` with one or more `<type>T</type>` children | `<room-state><state type id room sender ts state_key? sticky_ms?>JSON</state>…</room-state>` | `item-not-found` |
 | get | `G` | `<transports/>` | `<transports format='legacy\|sticky\|auto'><transport type='livekit' livekit_service_url='…'/>…<transport type='m.livekit' url='…' server_name='…'/>…</transports>` | |
-| get | `G` | `<openid/>` | `<openid access_token='…' token_type='Bearer' matrix_server_name='…' expires_in='N'/>` | `resource-constraint` |
+| get | `G` | `<openid/>` | `<openid access_token='…' token_type='Bearer' matrix_server_name='…' expires_in='N'/>` | `resource-constraint` + `<limit name='openid'/>` |
 | get | `G` | `<livekit-token room='!r' slot_id='…' member_id='…' server_name='…' url='…'/>` | `<livekit-token jwt='…'/>` | `remote-server-not-found`, `remote-server-timeout`, `forbidden` |
 
 ### `<send/>`
@@ -116,7 +120,9 @@ user from this resource's device.
   duration (the gateway clamps it to 3 600 000). For the member types the
   content's `member.user_id` must be the account's mxid, its
   `member.device_id` this resource's device and `sticky_key` equal to
-  `member.id`, else `not-acceptable` + `<state-key/>`.
+  `member.id`, else `not-acceptable` + `<state-key/>`. A gateway of 1.3.0
+  sends no sticky event yet: a sticky send that passes these checks is
+  `feature-not-implemented` (the device writes generation A).
 - `delay_ms` present: an MSC4140 delayed event, scheduled by the gateway
   instead of sent; the answer carries `delay_id` and no `event`. It may be
   combined with `state_key` and `sticky_ms` (applied when it fires).
@@ -135,7 +141,8 @@ user from this resource's device.
   power level 0 to the member and notification types and 50 to the slot
   types.
 - A DM that does not exist yet is created as for a first `<event/>`; an
-  unknown room JID is `item-not-found`.
+  unknown room JID is `item-not-found`. (A `<room-state/>` of a DM that
+  does not exist yet is an empty `<room-state/>`, not an error.)
 - Rate: 60 sends a minute per user (`resource-constraint` + `<limit
   name='state'/>`).
 
@@ -172,7 +179,8 @@ the resource that made them.
   offline, the gateway fires the row after its `delay_ms` even if nobody
   restarts it. Rows go when the account is deleted and when the user leaves
   the row's room.
-- Rate: 120 actions a minute per user.
+- Rate: 120 actions and lists a minute per user (`resource-constraint` +
+  `<limit name='delayed'/>`, as for the count of rows).
 
 ### `<room-state/>`
 
@@ -205,7 +213,8 @@ A Matrix OpenID token for the account's user, as the client-server API's
 unguessable, one hour, good only for the federation endpoint
 `GET /_matrix/federation/v1/openid/userinfo?access_token=…`, which the
 gateway serves unauthenticated (`200 {"sub": "@user:server"}` or `401
-M_UNKNOWN_TOKEN`). Rate: 10 a minute per user.
+M_UNKNOWN_TOKEN`). Rate: 10 a minute per user (`resource-constraint` +
+`<limit name='openid'/>`).
 
 ### `<livekit-token/>`
 
@@ -218,17 +227,21 @@ does not do this yet answers `feature-not-implemented`.
 ## Gateway to device
 
 ```xml
-<message type='chat' from='bob%matrix.org@G' to='juliet@capulet.lit'>
+<message type='chat' from='bob%matrix.org@G' to='juliet@capulet.lit/phone'>
   <state xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
          id='$Ev1' room='!r:matrix.org' sender='@bob:matrix.org' ts='1762860000000'
          state_key='_@bob:matrix.org_BOBPHONEAA'>{"application":"m.call",…}</state>
   <x xmlns='p1:matrix' room_id='!r:matrix.org'/>
   <no-store xmlns='urn:xmpp:hints'/>
+  <no-copy xmlns='urn:xmpp:hints'/>
 </message>
 ```
 
 - `type='groupchat'` from the room JID for a MUC-mapped room, `type='chat'`
-  from the peer's JID for a DM; to the account's bare JID.
+  from the peer's JID for a DM; to the full JID of each of the account's
+  resources whose caps carry the feature (the gate above), one message
+  each, with `<no-copy xmlns='urn:xmpp:hints'/>` so carbons do not take
+  it to the resources that lack the feature.
 - One per RTC event the room takes (from Matrix or from the account's own
   devices: the device's own events are echoed, unlike `<event/>`'s, since
   a device needs its own event id for the ring's `m.relates_to` and to see
@@ -238,10 +251,11 @@ does not do this yet answers `feature-not-implemented`.
   stickiness left, as MSC4354 computes it) for a sticky one. Empty content
   `{}` is a generation A leave and is forwarded too.
 - **Owner check at the edge.** A generation A member event whose state
-  key's user part (from `_@` to the next `_`) is not its sender, and a
-  generation B member event whose `member.user_id` is not its sender or
-  whose `sticky_key` is not `member.id`, is stored (the room version allows
-  it) and not forwarded. The device checks again.
+  key is not `_<sender>_…` (nor `<sender>` or `<sender>_…`, older
+  clients' forms; the sender is matched whole, a localpart may hold `_`),
+  and a generation B member event whose `member.user_id` is not its sender
+  or whose `sticky_key` is not `member.id`, is stored (the room version
+  allows it) and not forwarded. The device checks again.
 - An RTC event that arrives Megolm-encrypted (a notification in an
   encrypted room) is an `m.room.encrypted` `<event/>` of matrix-e2e-0.md,
   as before; the device opens it and treats it as if it came here.
