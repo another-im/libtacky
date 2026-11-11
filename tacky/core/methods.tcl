@@ -851,6 +851,7 @@ namespace eval ::tacky::core::wire {
         file/request_direct {timestamp int}
         file/set_thumbnail {height int width int}
         file/slot {personal bool size int}
+        file/transfer_done {retry_after int}
         file/transfer_progress {total int}
         file/upload {encrypt bool personal bool}
         gateway/register {form dict values dict}

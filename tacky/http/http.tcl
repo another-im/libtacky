@@ -46,7 +46,7 @@
 #       a few a second at most (PROGRESS_MS), and always at the end; total
 #       is 0 while unknown. An upload's progress counts the request body,
 #       a download's the response body.
-#   {type done id ID status N error TEXT body TEXT url URL ?certificate C?}
+#   {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?}
 #       exactly once per started transfer, last. A completed exchange has
 #       `status` its HTTP code (any code: the caller judges it) and `error`
 #       empty; anything else has `status` 0 and `error` the reason
@@ -56,7 +56,9 @@
 #       empty on an error. `certificate` rides only on the done of a
 #       transfer whose certificate the TLS refused: the refused leaf's
 #       report as tacky::core::net::tls::status gives it (host reason sha256
-#       subject issuer not_before not_after detail).
+#       subject issuer not_before not_after detail). `retry_after` rides
+#       on a 429 or 503 whose Retry-After says when to ask again: whole
+#       seconds from now (an HTTP-date counted down), a day at most.
 #
 # An error in CMD is the event loop's background error; delivery goes on.
 #

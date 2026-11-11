@@ -31,6 +31,12 @@ Host-visible
   that fails ends the list with what came before.
 
 Fixes
+- A download answered 429 or 503 is asked again after the answer's
+  `Retry-After` (60 s at most), or after 3 s and then 6 s when it names
+  none, twice at most, before it fails; before, the first such answer
+  failed it (a gateway's per-account stream cap, a limiter before it).
+  The http library's done event, the transfer result and the host's
+  `file transfer_done` carry `retry_after`.
 - XEP-0084 avatars published by url only: at most four url fetches
   run at once per account, the rest queued, and a url that gives no
   image (an error, a status that is not 2xx such as a limiter's 429,

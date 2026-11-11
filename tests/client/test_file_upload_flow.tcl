@@ -850,3 +850,89 @@ test file-upload-own-service-is-never-a-gateway \
         list [xsearch $first -get @to] [xsearch [upf_request urn:xmpp:http:upload:0] -get @to] \
             [dict get [$::_client file services] upload]
     } -result {tg.example.org upload.test.example.com upload.test.example.com}
+
+# -- a download answered 429 or 503 (M5 of the tackygram 0.5 review) ---------------
+#
+# Asked again after the answer's Retry-After (60 s at most), or a few
+# seconds doubling when it names none, twice at most; the rest as before.
+
+proc upf_wait {script {ms 5000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 $script]} {
+        if {[clock milliseconds] > $end} { return 0 }
+        after 10 {set ::upf_tick 1}
+        vwait ::upf_tick
+    }
+    return 1
+}
+
+# The host's answer to the newest <Transfer>: $status, its body written
+# first to the transfer's path for a 200, and $more (e.g. -retry_after N).
+proc upf_get_done {status {more {}}} {
+    set t [lindex [upf_events <Transfer>] end]
+    if {$status == 200} {
+        set f [open [dict get $t -path] wb]; puts -nonewline $f "picture"; close $f
+    }
+    tacky file transfer_done -id [dict get $t -id] -status $status -error "" {*}$more
+}
+
+test file-download-503-is-asked-again \
+    {a download answered 503 with no Retry-After is asked again after the short wait, and its 200 lands the file} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 20
+        try {
+            $::_client file download -url https://h.example/pic.png \
+                -command [list apply {{p} {set ::upf_res $p}}]
+            upf_get_done 503
+            set mid [list [llength [upf_events <Transfer>]] [lindex [upf_last] 0]]
+            set again [upf_wait { expr {[llength [upf_events <Transfer>]] == 2} }]
+            upf_get_done 200
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $mid $again [upf_last] [file isfile $::upf_res]
+    } -result {{1 active} 1 {done {}} 1}
+
+test file-download-429-gives-up-after-two-retries \
+    {a download answered 429 three times fails with the last answer's words; a 404 is never asked again} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 10
+        try {
+            $::_client file download -url https://h.example/busy.png
+            upf_get_done 429
+            upf_wait { expr {[llength [upf_events <Transfer>]] == 2} }
+            upf_get_done 429
+            upf_wait { expr {[llength [upf_events <Transfer>]] == 3} }
+            upf_get_done 429
+            set three [list [llength [upf_events <Transfer>]] [upf_last]]
+            $::_client file download -url https://h.example/gone.png
+            upf_get_done 404
+            after 100 {set ::upf_tick 1}; vwait ::upf_tick
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $three [llength [upf_events <Transfer>]] [upf_last]
+    } -result {{3 {failed {download: http status=ok code=429}}} 4 {failed {download: http status=ok code=404}}}
+
+test file-download-honours-retry-after \
+    {a 503's Retry-After (1 s) is the wait, not the default (a minute here); a cancel during the wait ends it with nothing asked again} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set ::tacky_file::RETRY_BASE_MS 60000
+        try {
+            $::_client file download -url https://h.example/ra.png
+            set t0 [clock milliseconds]
+            upf_get_done 503 {-retry_after 1}
+            set again [upf_wait { expr {[llength [upf_events <Transfer>]] == 2} } 4000]
+            set waited [expr {[clock milliseconds] - $t0}]
+            upf_get_done 503
+            set id [dict get [lindex [upf_events <Update>] end] -id]
+            $::_client file cancel -id $id
+            set n [llength [upf_events <Transfer>]]
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+        }
+        list $again [expr {$waited >= 900 && $waited < 4000}] $n [lindex [upf_last] 0]
+    } -result {1 1 2 idle}

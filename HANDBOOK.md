@@ -2014,7 +2014,8 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
     file set_thumbnail {acc: jid, data: base64, height?: int, mime?: string, path?: string,
                         url?: string, width?: int}
     file slot {acc: jid, mime: string, name: string, personal: bool, size: int} -> string
-    file transfer_done {body?: string, error?: string, id?: string, status?: string, url?: string}
+    file transfer_done {body?: string, error?: string, id?: string, retry_after?: int,
+                        status?: string, url?: string}
     file transfer_progress {id?: string, received?: string, total?: int}
     file uncache {acc: jid, path?: string, url?: string}
     file upload {acc: jid, encrypt: bool, id: string, path: string, personal: bool, peer?: jid} -> string
@@ -4972,7 +4973,7 @@ Events reach CMD as `{*}CMD HANDLE EVENTS`, from the event loop, EVENTS a list o
       a few a second at most (PROGRESS_MS), and always at the end; total
       is 0 while unknown. An upload's progress counts the request body,
       a download's the response body.
-  {type done id ID status N error TEXT body TEXT url URL ?certificate C?}
+  {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?}
       exactly once per started transfer, last. A completed exchange has
       `status` its HTTP code (any code: the caller judges it) and `error`
       empty; anything else has `status` 0 and `error` the reason
@@ -4982,7 +4983,9 @@ Events reach CMD as `{*}CMD HANDLE EVENTS`, from the event loop, EVENTS a list o
       empty on an error. `certificate` rides only on the done of a
       transfer whose certificate the TLS refused: the refused leaf's
       report as tacky::core::net::tls::status gives it (host reason sha256
-      subject issuer not_before not_after detail).
+      subject issuer not_before not_after detail). `retry_after` rides
+      on a 429 or 503 whose Retry-After says when to ask again: whole
+      seconds from now (an HTTP-date counted down), a day at most.
 ```
 
 An error in CMD is the event loop's background error; delivery goes on.
@@ -6106,7 +6109,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0077 | **In-Band Registration.** Registration (form or legacy) with answers matched to requests, password change (retried once through the server's changepassword form), account removal (a `<remove/>` with no `to`, answered by the result from the server, the bare JID or the session's own full JID as ejabberd sends it, or by the server ending the stream as 3.2 says; the account then disabled, never redialled); registering with a service such as a gateway (`gateway registration`, `register`, `unregister`: the form or legacy fields, `<registered/>`, `<remove/>`, a next form carried in an error as 3.3 has it). | 🔵 MOSTLY |
 | XEP-0080 | **User Location.** Version 1.9. Over PEP (`geoloc`): publish (lat, lon, accuracy, text, locality, country, timestamp) and stop (an empty `<geoloc/>`), only to an allowed list: every publish carries publish-options access_model=whitelist (a node under another model is reconfigured first, never published bare) and the list's JIDs are made the node's members (`set_allowed`) before the item goes out, a member no longer listed taken off by deleting the node and publishing afresh (ejabberd 26.09 keeps delivering to a reader's own subscription after an affiliation of none or outcast); refused when the server lacks PEP, does not advertise publish-options, cannot make the node a whitelist, or cannot read and set affiliations. Contacts' and our own other devices' locations received (+notify on Prosody; on ejabberd 26.09, which tells a whitelist's readers only by subscription, after `geoloc fetch`, which reads the node and subscribes), kept per JID across restarts, `<Changed>`. In a message: `message send_location` sends a `<geoloc/>` with a geo: URI body, and a received `<geoloc/>` or a body that is only a geo: URI is stored with content type `location`. Since 1.1.5 a share carries the XEP-0428 whole-body fallback for the geoloc namespace and `send_location -name -address` a venue (<description/>, <text/>, the body "Name, Address" over the geo: URI); a received venue's description, street, locality, postal code, country and http(s) uri are read (content name, address, uri), and a live location (urn:tacky:live-location:0) is moved by its sender's corrections with no revision kept. Missing: alt, speed and the other fields; sending a live location. | 🔵 MOSTLY |
 | XEP-0082 | **Date and Time Profiles.** DateTime parsing and formatting with fractions and offsets. | 🔵 MOSTLY |
-| XEP-0084 | **User Avatar.** Publish and receive PEP avatars; the PNG picked among renditions, https url renditions fetched; SHA-1 verified, cached per hash, fetched once per (jid, hash) however often the metadata is told (Prosody notifies twice), 1 MiB cap. | 🔵 MOSTLY |
+| XEP-0084 | **User Avatar.** Publish and receive PEP avatars; the PNG picked among renditions, https url renditions fetched (four at once per account, the rest queued; one that gives no image followed by the data node's item under its id, since 1.2.11); SHA-1 verified, cached per hash, fetched once per (jid, hash) however often the metadata is told (Prosody notifies twice), 1 MiB cap. | 🔵 MOSTLY |
 | XEP-0085 | **Chat State Notifications.** Typing states in 1:1 chats, room PMs and rooms, `<active/>` on sent bodies, §5.1 support negotiation. | 🔵 MOSTLY |
 | XEP-0092 | **Software Version.** Queries a peer's version, and the server's for `account server_info` (bounded at 5 s). Private by default (`software_version_private`): queries are refused with service-unavailable; set to 0, name and version go only to roster contacts and our own resources. The OS is never sent. | 🔵 MOSTLY |
 | XEP-0100 | **Gateway Interaction.** Gateway discovery, `jabber:iq:gateway` prompt and translate; registering and unregistering through `jabber:iq:register` (`gateway registration`, `register`, `unregister`), the gateway then added to the roster with its subscribe approved ahead (4.1), and on unregistering it and its users removed from the roster (4.3); a completed ad-hoc `register` takes the same roster steps. With `messages_from_strangers` at 0, a user of a gateway the account is subscribed to (the gateway's bare domain JID in the roster at to or both) is not a stranger, roster item or not, as mod_block_strangers's `allow_transports`; whatever that setting, such a user's `subscribe` is approved without asking the host and asked back unless we have or asked for its presence, so it ends at both (`roster <Subscribe>` says `preauth` 1), a JID the account blocks never so. A gateway contact whose JID answers XEP-0313 is read as an archive of its own (see XEP-0313). | 🔵 MOSTLY |

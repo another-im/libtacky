@@ -1077,6 +1077,41 @@ snit::type tacky_file {
         }
     }
 
+    # A download answered 429 or 503 (M5 of the tackygram 0.5 review: a
+    # gateway's per-account stream cap, a limiter before it, a service
+    # restarting) is asked again after the answer's Retry-After, at most
+    # RETRY_AFTER_MAX_S, or RETRY_BASE_MS doubling when it names none (the
+    # host backend never does), RETRY_TRIES times; 1 when it will be. The
+    # wait is the transfer's timer, so a cancel or the end stops it, and
+    # the host sees the transfer go on, never failed in between.
+    typevariable RETRY_TRIES 2
+    typevariable RETRY_BASE_MS 3000
+    typevariable RETRY_AFTER_MAX_S 60
+    method RetryLater {id full result} {
+        set tries [dict getdef $Transfers($id) retries 0]
+        if {$tries >= $RETRY_TRIES} { return 0 }
+        dict set Transfers($id) retries [incr tries]
+        set ms [expr {$RETRY_BASE_MS << ($tries - 1)}]
+        set ra [dict getdef $result retry_after ""]
+        if {[string is entier -strict $ra]} {
+            set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
+        }
+        jlog inform "download of [log_url [dict get $Transfers($id) url]]: HTTP [dict get $result code], again in $ms ms ($tries of $RETRY_TRIES)"
+        catch {file delete -- $full.part}
+        dict set Transfers($id) httptoken ""
+        catch {after cancel [dict get $Transfers($id) timer]}
+        dict set Transfers($id) timer [after $ms [mymethod Refetch $id [dict get $Transfers($id) serial] $full]]
+        return 1
+    }
+
+    method Refetch {id serial full} {
+        if {![$self Current $id $serial]} return
+        dict set Transfers($id) timer ""
+        dict set Transfers($id) loaded 0
+        dict set Transfers($id) lastfrac -1
+        $self StartFetch $id $full
+    }
+
     # The gateway's answer for an MTProto secret chat's file: the https url
     # of its ciphertext (fetched as any download, under the user's gates),
     # with the key and iv OnDownloaded decrypts it with (AES-256-IGE,
@@ -1169,6 +1204,7 @@ snit::type tacky_file {
             $self Terminal $id idle autofetch-foreign
             return
         }
+        if {$st eq "ok" && $nc in {429 503} && [$self RetryLater $id $full $result]} return
         if {$st ne "ok" || $nc < 200 || $nc >= 300} {
             set why [expr {[dict exists $result error]
                 ? [dict get $result error] : "http status=$st code=$nc"}]

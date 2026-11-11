@@ -51,14 +51,16 @@ dicts, oldest first, always from the event loop and never from inside a
 call of the library:
 
     {type progress id ID received N total N}
-    {type done id ID status N error TEXT body TEXT url URL ?certificate C?}
+    {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?}
 
 Progress comes a few times a second at most and always at the end. The done
 comes exactly once per started transfer, last: `status` is the HTTP code of
 a completed exchange (any code; the caller judges it) with `error` empty, or
 0 with `error` one of `cancelled`, `timeout`, `too large` or the reason. A
 transfer whose certificate the TLS refused carries the refused leaf's report
-in `certificate`.
+in `certificate`. A 429 or 503 whose `Retry-After` says when to ask again
+carries it in `retry_after`, whole seconds from now (an HTTP-date counted
+down), a day at most.
 
 **The TLS plug** is a command prefix, the handle's `-tls`. For an https URL
 the library calls it with the dialled socket:

@@ -25,6 +25,14 @@ test http-response-header-lines {names lower case, values trimmed, repeats kept 
         [::tacky::http::Header $h colons]
 } -result [list [list content-type text/plain x-thing a x-thing b "spaced name" v empty "" "" "no name" colons a:b:c "bare\nlf" kept] a {} a:b:c]
 
+test http-response-retry-after {Retry-After as seconds from now: delta-seconds, an HTTP-date counted down (0 once past), a day at most; anything else none} -body {
+    set now [clock scan "2026-11-11 12:00:00" -format "%Y-%m-%d %H:%M:%S" -gmt 1]
+    lmap v {"7" " 120 " "0" "999999" "Wed, 11 Nov 2026 12:00:30 GMT" "Wed, 11 Nov 2026 11:00:00 GMT"
+            "Thu, 12 Nov 2026 13:00:00 GMT" "" "soon" "-5" "1.5"} {
+        ::tacky::http::RetryAfter $v $now
+    }
+} -result {7 120 0 86400 30 0 86400 {} {} {} {}}
+
 test http-response-framing {chunked whatever else Transfer-Encoding names; a numeric Content-Length; otherwise to the close} -body {
     lmap headers {
         {transfer-encoding chunked} {transfer-encoding "gzip, CHUNKED" content-length 5}

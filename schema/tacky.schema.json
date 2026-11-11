@@ -5161,6 +5161,7 @@
             "body": {"type": "string", "required": false, "doc": "The message text."},
             "error": {"type": "string", "required": false, "doc": "The error text, when it failed."},
             "id": {"type": "string", "required": false, "doc": "The id of the item the call is about."},
+            "retry_after": {"type": "int", "required": false, "doc": "Since 1.2.11. On a 429 or 503: the answer's Retry-After in whole seconds from now (an HTTP-date counted down), which a download waits (60 s at most) before it asks again; without it the download waits a few seconds, doubling."},
             "status": {"type": "string", "required": false, "doc": "A status text."},
             "url": {"type": "string", "required": false, "doc": "A URL."}
           },

@@ -217,6 +217,11 @@ proc ::tacky::http::Finish {t status error body url} {
     set handle [Get $t handle]
     set id [Get $t id]
     set done [dict create type done id $id status $status error $error body $body url $url]
+    # A 429 or 503 that says when to ask again (Retry-After), in seconds.
+    if {$error eq "" && $status in {429 503}} {
+        set ra [RetryAfter [Header [Get $t rheaders] retry-after]]
+        if {$ra ne ""} { dict set done retry_after $ra }
+    }
     if {$error ne "" && [Get $t certificate] ne ""} { dict set done certificate [Get $t certificate] }
     Discard $t
     # The id is free before its done is heard.
