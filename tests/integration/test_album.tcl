@@ -24,6 +24,11 @@ namespace eval ::test::album_int {
         variable HOST
         server_tacky
         tacky setting set -key tls_ca_file -value [server_tls_ca]
+        # The album's plaintext form: since 1.2.9 a plain chat's files go
+        # up encrypted unless file_never_plain is 0, and encrypted files go
+        # one per message (test_never_plain.tcl, test_file.tcl's
+        # file-int-plain-chat-file-goes-up-encrypted).
+        tacky setting set -key file_never_plain -value 0
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
