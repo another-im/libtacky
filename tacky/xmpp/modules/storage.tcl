@@ -407,6 +407,9 @@ snit::type tacky_storage {
         sqlite3 $cmd $path
         try {
             if {$keyPragma ne ""} { $cmd eval $keyPragma }
+            # A file the live connection holds for a moment is waited for,
+            # as tacky_store's own open does (core/storage.tcl).
+            $cmd eval {PRAGMA busy_timeout = 5000}
             if {[catch {$cmd eval {SELECT count(*) FROM sqlite_master}} msg]} {
                 if {[$cmd errorcode] == 26 || [string match "*file is not a database*" $msg]} {
                     return wrong

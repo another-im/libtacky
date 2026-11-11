@@ -4628,6 +4628,33 @@ test bob-thumbnail-not-fetched-for-a-stranger-or-an-offline-resource {no IQ goes
     list $stranger [llength [bob_asks]]
 } -result {0 0}
 
+test bob-thumbnail-of-an-encrypted-message-is-never-fetched {a cid only an OMEMO or Matrix payload named, or one sealed or unreadable here, puts no clear XEP-0231 IQ on the wire, live or held; a plain one still does (interop #29 batch 7d)} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    $::_client roster StoreItem [j item -jid bob@example.com -subscription both]
+    $::_client conn feed [j presence -from bob@example.com/phone -to $::acc]
+    set cid [::tacky::bob::cid [binary decode base64 $::thumb_b64]]
+    set att [dict create url https://dl.example/GET/pic.png thumb_cid $cid thumb_cid_type image/webp]
+    set out {}
+    foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable {}} {
+        $::_client conn clear
+        set m [j message -type chat -from bob@example.com/phone -id m-$key]
+        if {$key ne ""} { dict set m $key 1 }
+        dict set att thumb_cid [::tacky::bob::cid "pic $key"]
+        set got [$::_client message FetchThumbnails bob@example.com $m [list -origin_id m-$key] [list $att]]
+        update
+        lappend out [llength [bob_asks]] [dict exists [lindex $got 0] thumb_cid]
+    }
+    # Held for a quiet chat's archive page: nothing is queued either.
+    set [$::_client message info vars InPage] 1
+    set [$::_client message info vars Live] 0
+    set m [j message -type chat -from bob@example.com/phone -id held]
+    dict set m decrypted 1
+    $::_client message FetchThumbnails bob@example.com $m {-origin_id held} [list $att]
+    set held [llength [set [$::_client message info vars HeldThumbs]]]
+    set [$::_client message info vars InPage] 0
+    lappend out $held
+} -result {0 0 0 0 0 0 0 0 0 0 1 0 0}
+
 test bob-features-advertised {the client advertises XEP-0231 and XEP-0264} \
     {*}[tacky_env -mock conn -account $acc] -body {
     set feats [xsearch [$::_client caps BuildQueryNode] feature -gather @var]

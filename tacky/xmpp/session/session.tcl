@@ -887,6 +887,25 @@ proc ::tacky::xmpp::session::session::Refused {S node op err} {
     Log $S warning "a stanza the stream refused was dropped: $text"
     Emit $S [dict create type refused node $node op $op too_large $tooLarge text $text \
         condition ""]
+    # An answer (an IQ result) held under a larger limit than this
+    # stream's goes as the error XEP-0478 names in its place, as the iq
+    # module's `respond` answers one refused at the call: dropped alone, its
+    # requester waited for it until its own timeout (interop #29, batch
+    # 7c: a disco#info under a small limit unanswered).
+    set attrs [dict get $node attrs]
+    if {$tooLarge && [dict get $node tag] eq "iq" && [dict getdef $attrs type ""] eq "result"} {
+        set ea [dict create type error id [dict getdef $attrs id ""]]
+        if {[dict exists $attrs to]} { dict set ea to [dict get $attrs to] }
+        set stanzas urn:ietf:params:xml:ns:xmpp-stanzas
+        set answer [dict create tag iq ns [dict get $node ns] attrs $ea body "" tail "" children [list \
+            [dict create tag error ns "" attrs {type modify} body "" tail "" children [list \
+                [dict create tag policy-violation ns $stanzas attrs {} body "" tail "" children {}] \
+                [dict create tag text ns $stanzas attrs {} body "Not sent: $text" tail "" children {}]]]]]
+        set seq [dict get [dict incr ::tacky::xmpp::session::State($S) opseq] opseq]
+        if {[catch {Write $S $answer $seq} err]} {
+            Log $S warning "the error in place of a refused answer was not sent either: $err"
+        }
+    }
 }
 
 # The server ended a ready stream with a stream error over a stanza of
