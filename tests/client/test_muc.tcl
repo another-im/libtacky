@@ -7495,3 +7495,20 @@ test muc-join-left-before-any-answer-ends-with-left \
             muc_join_timeout $old
         }
     } -result {joining {{<Left> me}} idle}
+
+test muc-join-if-exists-left-before-the-room-answers-sends-nothing \
+    {a library join waiting for the room's disco#info, left meanwhile: its presence does not go out on the answer, and the join ends as a leave does} \
+    {*}$muc_common \
+    -body {
+        muc_join_if_exists_watched room@muc.example.com
+        muc_watch_events {<Joined> <Left>}
+        c muc leave -jid room@muc.example.com
+        muc_room_there room@muc.example.com
+        set joins 0
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st -get @type] eq ""
+                    && [string match room@muc.example.com/* [xsearch $st -get @to]]} { incr joins }
+        }
+        list $joins $::got $::evlog [c muc IsKnown room@muc.example.com] \
+            [c bookmarks RoomState room@muc.example.com]
+    } -result {0 {{error {Left the room}}} {{<Left> me 0}} 0 idle}

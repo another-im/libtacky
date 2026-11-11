@@ -857,6 +857,13 @@ snit::type tacky_muc {
         dict set Rooms($roomJid) infoPending 0
         if {[dict getdef $Rooms($roomJid) await 0]} {
             dict set Rooms($roomJid) await 0
+            # Left while the answer was awaited: the presence the join held
+            # back does not go out after the leave (since 1.2.10).
+            if {[dict get $Rooms($roomJid) leaving]} {
+                jlog inform "$roomJid: left before the join went out; not sent"
+                $self EndLeftJoin $roomJid
+                return
+            }
             if {[xsearch $stanza -get @type] eq "error"
                     && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
                 $self JoinGone $roomJid $stanza
