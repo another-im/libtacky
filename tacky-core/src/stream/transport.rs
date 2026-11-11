@@ -797,7 +797,7 @@ pub const RESOLUTION_DELAY: Duration = Duration::from_millis(50);
 
 /// XEP-0495 Happy Eyeballs over one SRV priority group: every target of
 /// `group` (TCP candidates, the SRV order kept) resolved at once, each on
-/// a thread of its own, and their addresses raced as [`try_each`] races
+/// a thread of its own, and their addresses raced as `try_each` races
 /// one host's: IPv6 first and the families alternating (RFC 8305 §4, the
 /// First Address Family Count 1), within a family the targets in their
 /// SRV order, each connect started [`ATTEMPT_DELAY`] after the one before
@@ -805,7 +805,7 @@ pub const RESOLUTION_DELAY: Duration = Duration::from_millis(50);
 /// its place. Answers the first connected socket and the index of its
 /// target in `group`. Within `step` for the group as a whole; `stop` is
 /// asked between the waits. A resolution the race no longer waits for,
-/// and a connect that loses, end by themselves as [`try_each`]'s do.
+/// and a connect that loses, end by themselves as `try_each`'s do.
 ///
 /// # Errors
 ///

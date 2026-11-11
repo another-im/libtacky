@@ -211,16 +211,21 @@ ifdef IOS
   # -miphoneos-version-min spells the simulator apart from the device. The
   # deployment target matches anotherim-swift's project.yml.
   IOS_MIN     ?= 18.1
-  IOS_SDKROOT := $(shell xcrun --sdk $(IOS_SDK) --show-sdk-path 2>/dev/null)
+  # maccatalyst (EXPERIMENTAL) is the iOS ABI on the Mac: the macosx SDK with
+  # the -macabi target.
+  IOS_XCSDK   := $(if $(filter maccatalyst,$(IOS_SDK)),macosx,$(IOS_SDK))
+  IOS_SDKROOT := $(shell xcrun --sdk $(IOS_XCSDK) --show-sdk-path 2>/dev/null)
   ifeq ($(IOS_SDK),iphonesimulator)
     IOS_TARGET := arm64-apple-ios$(IOS_MIN)-simulator
+  else ifeq ($(IOS_SDK),maccatalyst)
+    IOS_TARGET := arm64-apple-ios$(IOS_MIN)-macabi
   else
     IOS_TARGET := arm64-apple-ios$(IOS_MIN)
   endif
-  IOS_CC      := xcrun --sdk $(IOS_SDK) clang
+  IOS_CC      := xcrun --sdk $(IOS_XCSDK) clang
   IOS_CFLAGS  := -target $(IOS_TARGET) -isysroot $(IOS_SDKROOT) -fPIC
-  TCL_TC      := CC="$(IOS_CC) $(IOS_CFLAGS)" CXX="xcrun --sdk $(IOS_SDK) clang++ $(IOS_CFLAGS)" \
-                 AR="xcrun --sdk $(IOS_SDK) ar" RANLIB="xcrun --sdk $(IOS_SDK) ranlib" \
+  TCL_TC      := CC="$(IOS_CC) $(IOS_CFLAGS)" CXX="xcrun --sdk $(IOS_XCSDK) clang++ $(IOS_CFLAGS)" \
+                 AR="xcrun --sdk $(IOS_XCSDK) ar" RANLIB="xcrun --sdk $(IOS_XCSDK) ranlib" \
                  LD="$(IOS_CC) $(IOS_CFLAGS)"
   TCL_SYSLIBS := -lz -lm -framework CoreFoundation -framework SystemConfiguration
   SHIM_CC     := $(IOS_CC) $(IOS_CFLAGS)

@@ -122,9 +122,14 @@ HOST_TCLSH       ?= $(shell command -v tclsh9.0 || echo tclsh9.0)
 
 # Per-slice names, as functions of the SDK. The Rust target differs between
 # the device and the simulator; the clang target triple carries `-simulator`.
-rust_triple = $(if $(filter iphonesimulator,$(1)),aarch64-apple-ios-sim,aarch64-apple-ios)
-clang_target = $(if $(filter iphonesimulator,$(1)),arm64-apple-ios$(IOS_MIN)-simulator,arm64-apple-ios$(IOS_MIN))
-sdkroot = $(shell xcrun --sdk $(1) --show-sdk-path 2>/dev/null)
+# maccatalyst (EXPERIMENTAL, not in the default IOS_SDKS) is the iOS ABI on the
+# Mac: xcrun's macosx SDK, the -macabi clang target, Rust's
+# aarch64-apple-ios-macabi; IOS_SDKS='iphoneos iphonesimulator maccatalyst'
+# adds it to the xcframework.
+xcsdk = $(if $(filter maccatalyst,$(1)),macosx,$(1))
+rust_triple = $(if $(filter iphonesimulator,$(1)),aarch64-apple-ios-sim,$(if $(filter maccatalyst,$(1)),aarch64-apple-ios-macabi,aarch64-apple-ios))
+clang_target = $(if $(filter iphonesimulator,$(1)),arm64-apple-ios$(IOS_MIN)-simulator,$(if $(filter maccatalyst,$(1)),arm64-apple-ios$(IOS_MIN)-macabi,arm64-apple-ios$(IOS_MIN)))
+sdkroot = $(shell xcrun --sdk $(call xcsdk,$(1)) --show-sdk-path 2>/dev/null)
 prefix_of = $(I_OUT)/$(1)/prefix
 rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
 tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
@@ -134,8 +139,14 @@ olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
 # cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
 # CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
 # because an iOS executable try-compile wants a signing identity.
-cmake_flags = -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$(1) \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$(IOS_MIN) \
+# Catalyst is cmake's Darwin with the macosx sysroot and the -macabi target in
+# the flags (no CMAKE_OSX_DEPLOYMENT_TARGET: it would add -mmacosx-version-min).
+cmake_flags = $(if $(filter maccatalyst,$(1)), \
+    -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_OSX_SYSROOT=$(call sdkroot,$(1)) \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    '-DCMAKE_C_FLAGS=-target $(call clang_target,$(1))' '-DCMAKE_ASM_FLAGS=-target $(call clang_target,$(1))', \
+    -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$(1) \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$(IOS_MIN)) \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DBUILD_SHARED_LIBS=OFF
@@ -165,7 +176,7 @@ help:
 check-xcode:
 	@[ "$$(uname -s)" = Darwin ] || { echo "ios.mk: this runs on macOS only; from elsewhere: make mac-libtacky-ios (mac/run.sh)" >&2; exit 1; }
 	@command -v xcrun >/dev/null 2>&1 || { echo "ios.mk: no xcrun; this runs on a Mac with Xcode" >&2; exit 1; }
-	@for s in $(IOS_SDKS); do xcrun --sdk $$s --show-sdk-path >/dev/null 2>&1 || { echo "ios.mk: no $$s SDK" >&2; exit 1; }; done
+	@for s in $(foreach s,$(IOS_SDKS),$(call xcsdk,$(s))); do xcrun --sdk $$s --show-sdk-path >/dev/null 2>&1 || { echo "ios.mk: no $$s SDK" >&2; exit 1; }; done
 	@command -v $(CMAKE) >/dev/null 2>&1 || { echo "ios.mk: no cmake (brew install cmake)" >&2; exit 1; }
 	@command -v $(NINJA) >/dev/null 2>&1 || { echo "ios.mk: no ninja (brew install ninja)" >&2; exit 1; }
 	@command -v $(CARGO) >/dev/null 2>&1 || { echo "ios.mk: no cargo (rustup)" >&2; exit 1; }
@@ -318,7 +329,7 @@ $(XC_PKG): $(lastword $(MAKEFILE_LIST))
 	  '' \
 	  'let package = Package(' \
 	  '    name: "AnotherTacky",' \
-	  '    platforms: [.iOS(.v18)],' \
+	  '    platforms: [.iOS(.v18), .macCatalyst(.v18)],' \
 	  '    products: [.library(name: "AnotherTacky", targets: ["AnotherTacky"])],' \
 	  '    targets: [' \
 	  '        .binaryTarget(name: "CTacky", path: "AnotherTacky.xcframework"),' \

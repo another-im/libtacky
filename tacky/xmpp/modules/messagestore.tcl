@@ -4181,7 +4181,7 @@ snit::type tacky_messagestore {
                 if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
                 set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
                 set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
-                dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
+                dict set d reply_author_jid [ReplyAuthorJid $chatJid $targetFrom]
                 # A file is quoted by its kind and its caption, never by the
                 # URL its body carries (an aesgcm:// one holds the key).
                 lassign [ReplyMedia $target [$self captionText $chatJid $target]] replyKind replyWords
@@ -4194,7 +4194,7 @@ snit::type tacky_messagestore {
                 }
             } else {
                 dict set d reply_author_jid \
-                    [NormalizeAuthorJid $chatJid [dict get $d reply_to]]
+                    [ReplyAuthorJid $chatJid [dict get $d reply_to]]
             }
         }
         # XEP-0201: where the row's thread was opened from, when this chat

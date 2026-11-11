@@ -623,21 +623,25 @@ without an id of ours is open.
 **Bookmarks against the rooms (2026-11-11, since 1.2.10; muc_fuzz.tcl
 -bookmarks 1, which models the account's PEP bookmarks beside the rooms).**
 A join left before the room answered anything ends at its timer, never asked
-again (a room that never had us does not echo the leave). No bookmarks event
-of a room is acted on while a write of ours of it is on the wire or queued
-(Writing: Busy or Next): the echo of our own earlier publish is older than
-that write, and read as another device's change it joined a room the user
-had just left. Rejoins after a removal are spaced (RejoinSpacingMs, 60 s per
-room; one sooner waits for the spacing, RejoinLater) instead of one per
-stream, which a fresh stream's own rejoin used up. Left alone as not worth
-the code (narrow windows, mild and recoverable effects; the fuzzer reports
-them): a library join (JoinIfExists) left in the one round trip it waits for
-the room's disco#info still sends its presence; autojoin turned on before a
-leave's echo joins nothing; another device's purge drops the row of a room
-our publish is re-creating; an abandoned join's stay the room renames is not
-followed. Open: a fresh session replays the old session's directed presence
-(sm.tcl FreshReplay) -- a room status or nick change -- to rooms it is not
-in, which ejabberd takes for a join (most of the fuzzer's ejabberd ghosts).
+again (a room that never had us does not echo the leave), and as the echo
+would have ended it (EndLeftJoin: <Left> -involuntary 0, so bookmarks' state
+leaves joining). A library join (JoinIfExists) left while it waits for the
+room's disco#info ends the same way, its presence never sent. No bookmarks
+event of a room is acted on while a write of ours of it is on the wire or
+queued (Writing: Busy or Next): the echo of our own earlier publish is older
+than that write, and read as another device's change it joined a room the
+user had just left; a purge keeps the rows of such rooms. bookmarks
+InOrJoining reads a room we are leaving (muc IsLeaving) as out, so autojoin
+turned on before the leave's echo joins again. An abandoned join's stay is
+followed through the room's renames (Rooms stray). Rejoins after a removal
+are spaced (RejoinSpacingMs, 60 s per room; one sooner waits for the
+spacing, RejoinLater) instead of one per stream, which a fresh stream's own
+rejoin used up. The rule these were weighed by: a race is a bug when its
+outcome is one neither an earlier nor a later timing of the same actions
+would give, however narrow the window. Open: a fresh session replays the
+old session's directed presence (sm.tcl FreshReplay) -- a room status or
+nick change -- to rooms it is not in, which ejabberd takes for a join (most
+of the fuzzer's ejabberd ghosts).
 
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
