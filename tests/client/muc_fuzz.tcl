@@ -27,7 +27,18 @@
 #
 #   tclsh9.0 tests/client/muc_fuzz.tcl ?-from 1 -to 200? ?-events 120?
 #       ?-seed N -v 1? ?-quiet 0? ?-rejoin 0|1? ?-nickout 0|1?
-#       ?-profile mixed|prosody|ejabberd|spec?
+#       ?-profile mixed|prosody|ejabberd|spec? ?-bookmarks 0|1?
+#
+# -bookmarks 1 adds the account's bookmarks (XEP-0402, on the account's own
+# PEP service, which the model then answers): the user adding, removing,
+# renaming and leaving through them, our other device publishing, retracting
+# and purging them, every change told to us as PEP notifies it. Checked
+# then: the client's list is the server's at every quiet point; a room
+# another device unbookmarked or turned autojoin off for is left (XEP-0402
+# 3.3/3.4); every autojoin room is joined at the end unless something said
+# no -- a refusal, a kick, ban or membership taken (decisions), the user
+# leaving, a join given up; and no stream sees a storm of joins. Off by
+# default, so the MUC sweeps replay as before.
 #
 # -profile picks the service: `prosody` and `ejabberd` behave as Prosody
 # 13.0 and ejabberd 26.09 were read and then checked on the rigs
@@ -43,7 +54,7 @@
 # that hit it. -seed N -v 1 replays one seed with its event log. FUZZ_LOG=1
 # prints the library's jlog.
 set ::FUZZ_OPTS [dict create -from 1 -to 200 -seed "" -v 0 -events 120 -quiet 1 \
-    -rejoin 1 -nickout 1 -profile mixed]
+    -rejoin 1 -nickout 1 -profile mixed -bookmarks 0]
 if {![info exists ::FUZZ_LIB]} {
     foreach {k v} $argv { dict set ::FUZZ_OPTS $k $v }
     set argv {}
@@ -162,7 +173,11 @@ proc sim::advance {ms} {
         if {$best eq ""} break
         dict unset timers $best
         set now [expr {max($now, [lindex $bt 0] * 1000)}]
-        if {[catch {uplevel #0 [lindex $bt 2]} err]} { fail error "timer: $err" }
+        if {[catch {uplevel #0 [lindex $bt 2]} err]} {
+            if {[string match "Could not save bookmark*" $err] || [string match "Could not remove bookmark*" $err]} {
+                say "  bookmarks error told the host: $err"
+            } else { fail error "timer: $err" }
+        }
         # The network is fast against the clock's steps: what the timer
         # wrote is answered before the next one falls due.
         pump 1
@@ -436,9 +451,14 @@ proc sim::kick333 {room nick} {
 
 # What the service does with a stanza of ours.
 proc sim::handle {s} {
-    variable srv; variable gc10; variable rejoinFull; variable pingNA
+    variable srv; variable gc10; variable rejoinFull; variable pingNA; variable opts
     set tag [dict get $s tag]
     set to [attr $s to]
+    if {[dict get $opts -bookmarks] && $tag eq "iq"
+            && ($to eq "" || ([jid valid $to] && [jid norm $to] eq $::ACC))} {
+        bmHandle $s
+        return
+    }
     if {$to eq "" || ![jid valid $to]} return
     set room [jid norm [jid bare $to]]
     set isRoom [info exists srv($room)]
@@ -747,6 +767,7 @@ proc sim::putOut {room codes {extra {}}} {
 proc sim::kickUs {} {
     set room [inRoom]; if {$room eq ""} return
     say "room $room: we are kicked"
+    block $room kick
     putOut $room 307
 }
 
@@ -755,6 +776,7 @@ proc sim::banUs {} {
     set room [liveRoom]; if {$room eq ""} return
     dict set srv($room) banned 1
     say "room $room: we are banned"
+    block $room ban
     devGone $room 301
     if {[dict get $srv($room) us] ne ""} { putOut $room 301 }
 }
@@ -781,6 +803,7 @@ proc sim::revokeUs {} {
         return
     }
     if {[dict get $srv($room) membersOnly]} {
+        block $room revoked
         devGone $room 321
         putOut $room 321
     } else {
@@ -818,6 +841,7 @@ proc sim::flipMembersOnly {} {
         if {$in} { toUs [pres $room $n $o {322} unavailable] }
     }
     if {[ourAffil $room] eq "none"} {
+        if {$in} { block $room membersonly }
         devGone $room 322
         if {$in} { putOut $room 322 }
     }
@@ -827,6 +851,7 @@ proc sim::destroyRoom {} {
     variable srv
     set room [liveRoom]; if {$room eq ""} return
     say "room $room: destroyed"
+    block $room destroyed
     devGone $room {} [list [j destroy { j reason -body "fuzz" }]]
     dict set srv($room) dev ""
     if {[dict get $srv($room) us] ne ""} {
@@ -877,6 +902,11 @@ proc sim::userJoin {} {
     set k [incr joinSeq]
     dict set joinAnswers $k {}
     say "user joins $room as $nick (join $k; client: [clientState $room])"
+    # In the room (as the client has it), a join is a nick change, which
+    # brings back no room that put us out unseen.
+    if {[clientState $room] ne "in"} { unblock $room }
+    userJoined $room
+    variable leaveExp; unset -nocomplain leaveExp($room)
     if {[catch {cl muc join -jid $room -nick $nick \
             -command [list sim::joinAnswer $k ok] \
             -onerror [list sim::joinAnswer $k err]} e]} {
@@ -893,6 +923,7 @@ proc sim::joinAnswer {k kind args} {
 proc sim::userLeave {} {
     set room [pick $::ROOMS]
     say "user leaves $room"
+    block $room user
     if {[catch {cl muc leave -jid $room} e]} { fail error "leave: $e" }
 }
 
@@ -914,6 +945,339 @@ proc sim::userStatus {} {
     set show [pick {"" away dnd}]
     say "user sets status in $room to '$show'"
     if {[catch {cl muc status -jid $room -show $show -status fuzz} e]} { fail error "status: $e" }
+}
+
+# --- bookmarks (-bookmarks 1) -------------------------------------------------
+#
+# The account's PEP service holds urn:xmpp:bookmarks:1 (bm: room ->
+# {autojoin nick name password}; bmNode: the node exists), offers
+# publish-options and #compat, and notifies every change to us, ours
+# included, as XEP-0402 4.1 has it. What the model expects of the client:
+#   blocked(room)   why the client may be out of an autojoin room: "" for
+#                   no reason (it must be in at the end); else refused,
+#                   kick, ban, revoked, membersonly, destroyed, user, gaveup
+#   leaveExp(room)  another device unbookmarked the room or turned its
+#                   autojoin off while we were in: we must leave
+#   joins(room)     join presences on this stream, user joins aside
+
+set ::NS_BM urn:xmpp:bookmarks:1
+set ::NS_PS http://jabber.org/protocol/pubsub
+set ::NS_PSE http://jabber.org/protocol/pubsub#event
+
+proc sim::bmConference {b} {
+    set attrs [list -ns $::NS_BM -autojoin [expr {[dict get $b autojoin] ? "true" : "false"}]]
+    if {[dict get $b name] ne ""} { lappend attrs -name [dict get $b name] }
+    j conference {*}$attrs {
+        if {[dict get $b nick] ne ""} { j nick -body [dict get $b nick] }
+        if {[dict get $b password] ne ""} { j password -body [dict get $b password] }
+    }
+}
+
+# A PEP notification to us: $what is a list of {item room} / {retract
+# room} / {purge}.
+proc sim::bmNotify {what} {
+    variable bm
+    set n [j message -from $::ACC -to $::FULL -type headline {
+        j event -ns $::NS_PSE {
+            if {[lindex $what 0 0] eq "purge"} {
+                j purge -node $::NS_BM
+            } else {
+                j items -node $::NS_BM {
+                    foreach w $what {
+                        lassign $w kind room
+                        if {$kind eq "item"} {
+                            j item -id $room { j #as-is [sim::bmConference [dict get $bm $room]] }
+                        } else {
+                            j retract -id $room
+                        }
+                    }
+                }
+            }
+        }
+    }]
+    toUs $n
+}
+
+proc sim::bmHandle {s} {
+    variable bm; variable bmNode
+    set type [attr $s type]
+    set id [attr $s id]
+    if {$type ni {get set}} return
+    set from [expr {[attr $s to] eq "" ? "" : $::ACC}]
+    set ok [list apply {{from id {body {}}} {
+        set fa [expr {$from eq "" ? {} : [list -from $from]}]
+        sim::toUs [j iq -type result -id $id {*}$fa -to $::FULL {
+            foreach e $body { j #as-is $e }
+        }]
+    }} $from $id]
+    set err [list apply {{from id type cond} {
+        set fa [expr {$from eq "" ? {} : [list -from $from]}]
+        sim::toUs [j iq -type error -id $id {*}$fa -to $::FULL {
+            j error -type $type { j $cond -ns $::NS_ST }
+        }]
+    }} $from $id]
+    if {[kid $s query http://jabber.org/protocol/disco#info] ne ""} {
+        {*}$ok [list [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+            j identity -category pubsub -type pep
+            foreach f {http://jabber.org/protocol/pubsub#publish-options
+                    urn:xmpp:bookmarks:1#compat http://jabber.org/protocol/pubsub} {
+                j feature -var $f
+            }
+        }]]
+        return
+    }
+    set ps [kid $s pubsub $::NS_PS]
+    if {$ps eq ""} {
+        if {$type eq "set"} { {*}$ok } else { {*}$err cancel service-unavailable }
+        return
+    }
+    if {[set items [kid $ps items]] ne "" && [attr $items node] eq $::NS_BM} {
+        if {!$bmNode} { {*}$err cancel item-not-found; return }
+        say "  PEP: the client fetches the bookmarks ([llength [dict keys $bm]])"
+        {*}$ok [list [j pubsub -ns $::NS_PS {
+            j items -node $::NS_BM {
+                dict for {room b} $bm {
+                    j item -id $room { j #as-is [sim::bmConference $b] }
+                }
+            }
+        }]]
+        return
+    }
+    if {[set pub [kid $ps publish]] ne "" && [attr $pub node] eq $::NS_BM} {
+        set item [kid $pub item]
+        set room [jid norm [attr $item id]]
+        set conf [kid $item conference $::NS_BM]
+        set b [dict create autojoin [expr {[attr $conf autojoin] in {true 1}}] \
+            name [attr $conf name] nick "" password ""]
+        foreach c [dict getdef $conf children {}] {
+            if {[dict get $c tag] in {nick password}} { dict set b [dict get $c tag] [dict getdef $c body ""] }
+        }
+        dict set bm $room $b
+        set bmNode 1
+        say "  PEP: the client publishes $room $b"
+        # Our write is the server's now, over another device's removal.
+        variable leaveExp; unset -nocomplain leaveExp($room)
+        if {[chance 0.5]} { {*}$ok; bmNotify [list [list item $room]] } else { bmNotify [list [list item $room]]; {*}$ok }
+        return
+    }
+    if {[set ret [kid $ps retract]] ne "" && [attr $ret node] eq $::NS_BM} {
+        set room [jid norm [attr [kid $ret item] id]]
+        if {![dict exists $bm $room]} { {*}$err cancel item-not-found; return }
+        dict unset bm $room
+        say "  PEP: the client retracts $room"
+        {*}$ok
+        bmNotify [list [list retract $room]]
+        return
+    }
+    if {$type eq "set"} { {*}$ok } else { {*}$err cancel item-not-found }
+}
+
+# The client in a room, or joining it.
+proc sim::inOrJoining {room} { expr {[clientState $room] ne "out"} }
+
+# The client holds a bookmark of the room: another device's removal of it
+# is news to the client (one it had dropped itself already, its own
+# removal not yet answered, is not).
+proc sim::clientHasBm {room} {
+    expr {$room in [lmap r [cl bookmarks get] { dict get $r jid }]}
+}
+
+# Something asks for the room: its autojoin bookmark is to be joined.
+proc sim::unblock {room} {
+    variable blocked; variable leaveExp
+    if {[info exists blocked($room)] && $blocked($room) ne ""} { say "  (model: $room to be joined again, was $blocked($room))" }
+    set blocked($room) ""
+    unset -nocomplain leaveExp($room)
+}
+
+proc sim::block {room why} {
+    variable blocked
+    say "  (model: $room may stay out: $why)"
+    set blocked($room) $why
+}
+
+proc sim::devBmPublish {} {
+    variable bm; variable bmNode; variable leaveExp
+    set room [pick $::ROOMS]
+    set old [dict getdef $bm $room {}]
+    set b [dict create autojoin [chance 0.6] nick [pick [concat $::OURNICKS {""}]] \
+        name [pick {"" Room}] password ""]
+    if {[llength $old] && [chance 0.5]} {
+        # An edit of one field: autojoin flipped, or the nick.
+        set b $old
+        if {[chance 0.5]} { dict set b autojoin [expr {![dict get $old autojoin]}] } else {
+            dict set b nick [pick [concat $::OURNICKS {""}]]
+        }
+    }
+    dict set bm $room $b
+    set bmNode 1
+    say "our other device bookmarks $room: $b (was: $old)"
+    set wasOn [expr {[llength $old] && [dict get $old autojoin]}]
+    if {[dict get $b autojoin]} { unset -nocomplain leaveExp($room) }
+    # Asks for a join unless a write of ours is out, which supersedes it.
+    if {[dict get $b autojoin] && !$wasOn && [clientState $room] ne "in"
+            && ![bmWritesOut]} { unblock $room }
+    if {![dict get $b autojoin] && $wasOn && [inOrJoining $room] && [clientHasBm $room]} { set leaveExp($room) 1 }
+    bmNotify [list [list item $room]]
+}
+
+proc sim::devBmRetract {} {
+    variable bm; variable leaveExp
+    if {![dict size $bm]} return
+    set room [pick [dict keys $bm]]
+    dict unset bm $room
+    say "our other device removes the bookmark of $room"
+    if {[inOrJoining $room] && [clientHasBm $room]} { set leaveExp($room) 1 }
+    bmNotify [list [list retract $room]]
+}
+
+proc sim::devBmPurge {} {
+    variable bm; variable leaveExp
+    if {![dict size $bm]} return
+    say "our other device purges the bookmarks"
+    foreach room [dict keys $bm] { if {[inOrJoining $room] && [clientHasBm $room]} { set leaveExp($room) 1 } }
+    set bm {}
+    bmNotify [list purge]
+}
+
+proc sim::userBmAdd {} {
+    set room [pick $::ROOMS]
+    set auto [chance 0.6]
+    set nick [pick $::OURNICKS]
+    say "user bookmarks $room (autojoin $auto, nick $nick; client: [clientState $room])"
+    # Autojoin turned on asks for a join only of a room the client is not
+    # in: one it thinks it is in may have put us out unseen, for good.
+    if {$auto && [clientState $room] ne "in"} { unblock $room; userJoined $room }
+    if {[catch {cl bookmarks item -jid $room -autojoin $auto -nick $nick -onerror sim::bmRefused} e]} { fail error "bookmarks item: $e" }
+}
+
+proc sim::userBmAutojoin {} {
+    set have [lmap r [cl bookmarks get] { dict get $r jid }]
+    if {![llength $have]} return
+    set room [pick $have]
+    set auto [chance 0.5]
+    say "user turns autojoin of $room to $auto (client: [clientState $room])"
+    # Autojoin turned on asks for a join only of a room the client is not
+    # in: one it thinks it is in may have put us out unseen, for good.
+    if {$auto && [clientState $room] ne "in"} { unblock $room; userJoined $room }
+    if {[catch {cl bookmarks item -jid $room -autojoin $auto -onerror sim::bmRefused} e]} { fail error "bookmarks item: $e" }
+}
+
+proc sim::userBmRemove {} {
+    set room [pick $::ROOMS]
+    set leave [chance 0.7]
+    say "user removes the bookmark of $room (leave $leave; client: [clientState $room])"
+    if {$leave} { block $room user }
+    if {[catch {cl bookmarks remove -jid $room -leave $leave -onerror sim::bmRefused} e]} { fail error "bookmarks remove: $e" }
+}
+
+proc sim::userBmLeave {} {
+    set room [pick $::ROOMS]
+    say "user leaves $room through its bookmark (client: [clientState $room])"
+    block $room user
+    if {[catch {cl bookmarks leave -jid $room} e]} { fail error "bookmarks leave: $e" }
+}
+
+proc sim::userBmNick {} {
+    set room [pick $::ROOMS]
+    set nick [pick $::OURNICKS]
+    say "user renames us in $room through its bookmark to $nick (client: [clientState $room])"
+    if {[catch {cl bookmarks nick -jid $room -nick $nick} e]} { fail error "bookmarks nick: $e" }
+}
+
+proc sim::bmRefused {msg} { say "  bookmarks call answered: $msg" }
+
+# A join the user asked for: allowed beside the bookmarks' own.
+proc sim::userJoined {room} {
+    variable userJoins
+    dict incr userJoins $room
+}
+
+# What the client writes, for the bookmarks' expectations: a join presence
+# counted; one leaving a room it is not in gives a join up (a timeout's).
+proc sim::bmWatchWrite {s} {
+    variable joins; variable userJoins
+    if {[dict get $s tag] ne "presence"} return
+    set to [attr $s to]
+    if {$to eq "" || ![jid valid $to]} return
+    set room [jid norm [jid bare $to]]
+    if {$room ni $::ROOMS} return
+    if {[attr $s type] eq "" && [kid $s x $::NS_MUC] ne ""} {
+        dict incr joins $room
+        set n [expr {[dict get $joins $room] - [dict getdef $userJoins $room 0]}]
+        if {$n == 9} { fail join-storm "$room: $n join presences on one stream beyond the user's" }
+    }
+    if {[attr $s type] eq "unavailable" && ![cl muc is_joined -jid $room]
+            && ![cl muc IsKnown $room]} {
+        block $room gaveup
+    }
+}
+
+# What reaching the client says of a room: refused a join (its id).
+proc sim::bmWatchDeliver {s} {
+    if {[dict get $s tag] ne "presence" || [attr $s type] ne "error"} return
+    if {![string match mj* [attr $s id]]} return
+    set from [attr $s from]
+    if {$from eq "" || ![jid valid $from]} return
+    block [jid norm [jid bare $from]] refused
+}
+
+# A new session: every autojoin bookmark is to be joined (XEP-0402 3.2).
+proc sim::bmNewSession {} {
+    variable bm; variable joins; variable userJoins; variable leaveExp
+    set joins {}
+    set userJoins {}
+    # A notification the old session lost is not acted on; the new one
+    # starts out of every room, and its fetch only syncs the list.
+    array unset leaveExp *
+    dict for {room b} $bm { if {[dict get $b autojoin]} { unblock $room } }
+}
+
+# Bookmarks' own writes not yet answered for good: on the wire (Busy,
+# Next) or noted for the next stream (Pending).
+proc sim::bmWritesOut {} {
+    set o [cl bookmarks info vars Busy]
+    set busy [set [lindex $o 0]]
+    set next [set [lindex [cl bookmarks info vars Next] 0]]
+    expr {[dict size $busy] || [dict size $next] || [dict size [cl bookmarks PendingAll]]}
+}
+
+proc sim::bmCheck {where} {
+    variable bm; variable srv; variable leaveExp
+    set mine {}
+    foreach r [cl bookmarks get] {
+        lappend mine [list [dict get $r jid] [dict get $r autojoin] [dict get $r nick] [dict get $r name]]
+    }
+    set theirs {}
+    dict for {room b} $bm {
+        lappend theirs [list $room [dict get $b autojoin] [dict get $b nick] [dict get $b name]]
+    }
+    if {[lsort $mine] ne [lsort $theirs] && ($where eq "settled" || ![bmWritesOut])} {
+        fail bm-list "$where: client {[lsort $mine]}, server {[lsort $theirs]}"
+    }
+    foreach room $::ROOMS {
+        if {[info exists leaveExp($room)] && [dict get $srv($room) us] ne ""
+                && ($where eq "settled" || ![bmWritesOut])} {
+            fail kept-after-unbookmark "$where $room: unbookmarked (or autojoin off) by another device, still in as [dict get $srv($room) us]"
+        }
+    }
+}
+
+# At the end: every autojoin room nothing said no to, joined.
+proc sim::bmCheckEnd {} {
+    variable bm; variable srv; variable blocked
+    dict for {room b} $bm {
+        if {![dict get $b autojoin]} continue
+        set why [expr {[info exists blocked($room)] ? $blocked($room) : ""}]
+        if {$why ne ""} continue
+        set r $srv($room)
+        if {![dict get $r exists] || [dict get $r banned]} continue
+        if {[dict get $r membersOnly] && [ourAffil $room] in {none outcast}} continue
+        if {[dict get $r us] eq ""} {
+            fail autojoin-missing "$room: an autojoin bookmark, nothing refused or put us out for good, and we are not in (client: [clientState $room])"
+        }
+    }
 }
 
 # --- the stream ---------------------------------------------------------------
@@ -971,6 +1335,7 @@ proc sim::fresh {} {
     set hold {}
     set mode live
     say "stream fresh (replay [llength $out], held joins [llength $rejoins])"
+    bmNewSession
     cl conn set_rejoins [lmap e $rejoins { lindex $e 0 }]
     cl conn configure -bound-jid $::FULL
     cl conn fire_ready 0
@@ -993,6 +1358,7 @@ proc sim::reconnect {} {
     if {$mode ne "closed"} return
     set mode live
     say "stream connected afresh"
+    bmNewSession
     cl conn configure -bound-jid $::FULL
     cl conn fire_ready 0
 }
@@ -1006,7 +1372,7 @@ proc sim::tick {} {
 # --- moving stanzas ---------------------------------------------------------
 
 proc sim::collect {} {
-    variable cursor; variable c2s; variable hold; variable mode
+    variable cursor; variable c2s; variable hold; variable mode; variable opts
     set w [cl conn get_written]
     for {} {$cursor < [llength $w]} {incr cursor} {
         set s [lindex $w $cursor]
@@ -1014,6 +1380,7 @@ proc sim::collect {} {
             say "  client writes ($mode): [brief $s]"
         }
         watchWrite $s
+        if {[dict get $opts -bookmarks]} { bmWatchWrite $s }
         switch -- $mode {
             live { lappend c2s $s }
             interrupted { lappend hold $s }
@@ -1064,6 +1431,8 @@ proc sim::deliver {s} {
     set na [expr {[dict get $s tag] eq "iq" && [dict exists $pingNA [attr $s id]]}]
     set before [expr {$na && [cl muc is_joined -jid $room]}]
     if {$na} { dict unset pingNA [attr $s id] }
+    variable opts
+    if {[dict get $opts -bookmarks]} { bmWatchDeliver $s }
     feed $s
     if {$before} {
         update
@@ -1094,6 +1463,7 @@ proc sim::pump {{p 1}} {
             set s [lindex $s2c 0]
             set s2c [lrange $s2c 1 end]
             if {[dict get $s tag] eq "presence"} { say "  to client: [brief $s]" }
+            if {[dict get $s tag] eq "message"} { say "  to client: PEP notification" }
             deliver $s
             set did 1
         }
@@ -1210,6 +1580,8 @@ proc sim::check {where} {
     }
     set rooms [lsort [cl muc rooms]]
     if {$rooms ne [lsort $joinedRooms]} { fail rooms "$where: rooms {$rooms}, is_joined {[lsort $joinedRooms]}" }
+    variable opts
+    if {[dict get $opts -bookmarks]} { bmCheck $where }
 }
 
 # --- a run ----------------------------------------------------------------------
@@ -1244,12 +1616,25 @@ set ::sim::events {
      6 tick
 }
 
+set ::sim::bmEvents {
+     4 userBmAdd
+     2 userBmAutojoin
+     2 userBmRemove
+     2 userBmLeave
+     2 userBmNick
+     4 devBmPublish
+     2 devBmRetract
+     1 devBmPurge
+}
+
 proc sim::nextEvent {} {
-    variable events
+    variable events; variable opts; variable bmEvents
+    set all $events
+    if {[dict get $opts -bookmarks]} { set all [concat $events $bmEvents] }
     set total 0
-    foreach {w e} $events { incr total $w }
+    foreach {w e} $all { incr total $w }
     set r [expr {[rnd] % $total}]
-    foreach {w e} $events {
+    foreach {w e} $all {
         if {$r < $w} { return $e }
         incr r -$w
     }
@@ -1335,6 +1720,23 @@ proc sim::reset {seed} {
             occupants $occs us "" role none silentGone 0 unseen 0 dev $dev]
         if {![dict get $srv($room) exists]} { dict set srv($room) dev "" }
     }
+    variable bm {}
+    variable bmNode 0
+    variable blocked; array unset blocked *
+    variable leaveExp; array unset leaveExp *
+    variable joins {}
+    variable userJoins {}
+    if {[dict get $::sim::opts -bookmarks]} {
+        foreach room $::ROOMS {
+            if {[chance 0.5]} {
+                dict set bm $room [dict create autojoin [chance 0.7] \
+                    nick [pick [concat $::OURNICKS {""}]] name "" password ""]
+            }
+        }
+        set bmNode [chance 0.9]
+        if {!$bmNode} { set bm {} }
+        say "  bookmarks on the server: $bm"
+    }
     say "seed $seed profile $profile gc10 $gc10 devLeave $devLeave intoDevNotice $intoDevNotice rejoin [expr {$rejoinFull ? "full" : "self-only(not compliant)"}] msnShare $msnShare msnNick $msnNick refuse $refuse kickNo110 $kickNo110 rewrite $rewrite swallow $swallow auto $autoAnswer"
     foreach room $::ROOMS { say "  $room $srv($room)" }
 }
@@ -1373,6 +1775,7 @@ proc sim::run {seed nEvents} {
         settle
     }
     check settled
+    if {[dict get $::sim::opts -bookmarks]} { bmCheckEnd }
     foreach room $::ROOMS {
         if {[dict get $srv($room) silentGone] && [cl muc is_joined -jid $room]} {
             fail never-noticed "$room: the service dropped us and the client still says joined"
@@ -1385,7 +1788,7 @@ proc sim::run {seed nEvents} {
 
 # One seed in a fresh environment: its findings, each {category message}.
 proc sim::seed {seed nEvents {opts {}}} {
-    set ::sim::opts [dict merge {-rejoin 1 -nickout 1 -profile mixed} $opts]
+    set ::sim::opts [dict merge {-rejoin 1 -nickout 1 -profile mixed -bookmarks 0} $opts]
     set tenv [tacky_env -mock conn -account $::ACC]
     uplevel #0 [dict get $tenv -setup]
     set ::sim::virtual 1
@@ -1400,6 +1803,13 @@ proc sim::seed {seed nEvents {opts {}}} {
 }
 
 interp bgerror {} [list apply {{msg opts} {
+    # A bookmark's save refused (or its iq timed out) reaches a host as a
+    # background error when its call took no -onerror (bookmarks leave,
+    # nick): told, not a finding.
+    if {[string match "Could not save bookmark*" $msg] || [string match "Could not remove bookmark*" $msg]} {
+        sim::say "  bookmarks error told the host: $msg"
+        return
+    }
     sim::fail error "bg: $msg"
     if {$::sim::verbose} { puts "BGERROR [dict get $opts -errorinfo]" }
 }}]
@@ -1413,7 +1823,7 @@ set byCat [dict create]
 set byFirst [dict create]
 set bad 0
 foreach seed $seeds {
-    set found [sim::seed $seed [dict get $opts -events] [dict filter $opts key -rejoin -nickout -profile]]
+    set found [sim::seed $seed [dict get $opts -events] [dict filter $opts key -rejoin -nickout -profile -bookmarks]]
     if {[llength $found]} {
         incr bad
         set cats [lsort -unique [lmap f $found { lindex $f 0 }]]
