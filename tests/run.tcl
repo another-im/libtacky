@@ -357,7 +357,7 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
 "]
 
 # The suites of an end-to-end encryption protocol this build leaves out
-# (deps.mk's WITH_*, since 1.3.0): a suite names what it needs in a header
+# (protocols.mk's WITH_*, since 1.3.0): a suite names what it needs in a header
 # line `# protocols: otr` (several, space-separated, each needed); one
 # whose protocol has no binding among the extensions above (a build
 # without it removes its _build/ext/ directory) is not run, and is reported

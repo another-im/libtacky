@@ -65,7 +65,7 @@ JOBS           ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n
 # see an empty root and land under /.
 TACKY_DIR    ?= .
 # The protocols the archive carries (WITH_OMEMO and the rest).
-include $(TACKY_DIR)/protocols.mk
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 NDK_TC  := $(ANDROID_NDK)/toolchains/llvm/prebuilt/linux-x86_64
 NDK_BIN := $(NDK_TC)/bin
 

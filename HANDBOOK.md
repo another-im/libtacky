@@ -2878,7 +2878,7 @@ Internal, the modules' own plumbing rather than an API: `accept`, `cancel`, `dec
 
 ## library
 
-Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's deps.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT \<protocol\>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.
+Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT \<protocol\>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.
 
     library version {}                                          -> LibraryVersion
 
@@ -5166,7 +5166,7 @@ Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::clear_slot`, 
 
 ## tacky::core::build (tacky/core)
 
-build.tcl - the package `tacky::core::build`: what this build of libtacky carries, as the modules ask it and `library version` answers it (since 1.3.0). The end-to-end encryption protocols are build options (deps.mk's WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left out has no crate and no binding in the build, and the modules over it answer as a client without it would.
+build.tcl - the package `tacky::core::build`: what this build of libtacky carries, as the modules ask it and `library version` answers it (since 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left out has no crate and no binding in the build, and the modules over it answer as a client without it would.
 
 ```
   ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc}, every

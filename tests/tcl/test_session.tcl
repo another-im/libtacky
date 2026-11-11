@@ -295,7 +295,7 @@ close $silent
 # the assertion is that the dict recovered on the far side is the one the
 # ratchet exported, byte for byte.
 
-# Only where OMEMO is built (deps.mk WITH_OMEMO): without the ratchet there
+# Only where OMEMO is built (protocols.mk WITH_OMEMO): without the ratchet there
 # is no bundle to carry.
 if {[catch {package require tacky::omemo 0.2}]} {
     puts "skip the bundle's trip: no tacky::omemo in this build (WITH_OMEMO=0)"

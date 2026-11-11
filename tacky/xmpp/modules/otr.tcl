@@ -126,7 +126,7 @@
 #      fingerprint (either value) or an SMP run with it succeeds. Our own
 #      rows carry in sender_fp the fingerprint they were encrypted to, as
 #      the peer's carry the one they came from.
-#   5. OTR is a build option (deps.mk WITH_OTR, since 1.3.0). A build
+#   5. OTR is a build option (protocols.mk WITH_OTR, since 1.3.0). A build
 #      without it has no engine (tacky::xmpp::otr over tacky::otr is not
 #      loaded): the module stays, for the message path calls it, and is
 #      off whatever otr_enabled says (Enabled): nothing advertised, an OTR

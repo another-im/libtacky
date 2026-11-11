@@ -434,7 +434,7 @@ static int bad_requests(void) {
 
 /* The protocols built in (since 1.3.0): tacky_protocols() and the wire's
  * `library version` say the same set, and it is the set the archive was
- * built with (TACKY_EXPECT_PROTOCOLS, the Makefile's: deps.mk's WITH_*). */
+ * built with (TACKY_EXPECT_PROTOCOLS, the Makefile's: protocols.mk's WITH_*). */
 static int protocols(void) {
     static const struct { unsigned int bit; const char *name; } known[] = {
         {TACKY_PROTOCOL_OMEMO, "omemo"}, {TACKY_PROTOCOL_OLM, "olm"}, {TACKY_PROTOCOL_OTR, "otr"},

@@ -4879,7 +4879,7 @@ snit::type tacky_omemo {
         # send).
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         set encNode [$self FindEncrypted $stanza]
-        # No ratchet (a build without OMEMO, deps.mk WITH_OMEMO=0, since
+        # No ratchet (a build without OMEMO, protocols.mk WITH_OMEMO=0, since
         # 1.3.0): an OMEMO message is what a client without OMEMO makes of
         # it, the foreign-encryption notice, and nothing of it is read.
         if {$encNode ne "" && !$HaveExtension} {

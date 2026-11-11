@@ -82,7 +82,7 @@ IOS_OUT ?= $(TACKY_DIR)/_build/ios
 # see an empty root and land under /.
 TACKY_DIR    ?= .
 # The protocols the slices carry (WITH_OMEMO and the rest).
-include $(TACKY_DIR)/protocols.mk
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 I_OUT   := $(abspath $(IOS_OUT))
 # Where ios-lib leaves each slice's libtacky-<sdk>.a; dist/ in the checkout by
 # default, elsewhere for a host that builds the nested checkout read-only.

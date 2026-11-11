@@ -1419,7 +1419,7 @@ snit::type tacky_type {
     delegate method * using {%s _routeToClient %m}
 
     # The wire modules of an end-to-end encryption protocol, which a build
-    # may leave out (deps.mk's WITH_*, tacky::core::build): every method of
+    # may leave out (protocols.mk's WITH_*, tacky::core::build): every method of
     # one whose protocol is not built is refused with errorcode {TACKY
     # NOT_BUILT <protocol>} before any account is looked at (since 1.3.0).
     typevariable PROTOCOL_MODULES {

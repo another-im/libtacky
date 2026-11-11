@@ -8,7 +8,7 @@
 #         disco.tcl's SoftwareVersion), protocols (the end-to-end encryption
 #         protocols built in, a list in known's order: omemo, olm, otr,
 #         mtproto, matrixrtc), known (every protocol a build may carry, the
-#         ones not in protocols left out by the build: deps.mk's WITH_*
+#         ones not in protocols left out by the build: protocols.mk's WITH_*
 #         knobs). The same set as tacky_protocols() (embed/tacky.h) answers.
 
 snit::type tacky_library {

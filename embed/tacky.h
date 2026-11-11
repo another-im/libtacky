@@ -71,7 +71,7 @@ void tacky_destroy(tacky *t);
 void tacky_destroy_wait(tacky *t, unsigned int max_ms);
 
 /* The end-to-end encryption protocols this library was built with, one bit
- * each (since 1.3.0): each is a build option (libtacky's deps.mk, WITH_OMEMO
+ * each (since 1.3.0): each is a build option (libtacky's protocols.mk, WITH_OMEMO
  * and the rest), and one left out is not in the library at all -- its
  * methods answer an error with errorcode {TACKY NOT_BUILT <name>} and
  * nothing of it goes on the wire. The same set as the wire's `library

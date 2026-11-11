@@ -21,7 +21,7 @@ namespace eval ::tacky_test_dsa {
     variable Next 0
     variable Size 8
 }
-# Only where OTR is built (deps.mk WITH_OTR): a build without it has no keys
+# Only where OTR is built (protocols.mk WITH_OTR): a build without it has no keys
 # to make.
 if {![catch {package require tacky::otr}]} {
     rename ::tacky::otr::dsa_generate ::tacky_test_dsa::generate
@@ -80,7 +80,7 @@ if {[tacky_native_backend] eq "webrtc"} {
 }
 ::tcltest::testConstraint nativeMedia [expr {[tacky_native_backend] ne ""}]
 
-# The end-to-end encryption protocols this build carries (deps.mk's WITH_*,
+# The end-to-end encryption protocols this build carries (protocols.mk's WITH_*,
 # tacky::core::build): <protocol>Built for a test that holds only where the
 # protocol is built, <protocol>Off for one only where it is not. A suite
 # that needs one throughout says so in a `# protocols:` header line instead,

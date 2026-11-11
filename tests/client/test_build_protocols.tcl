@@ -1,4 +1,4 @@
-# The end-to-end encryption protocols as build options (deps.mk's WITH_OMEMO,
+# The end-to-end encryption protocols as build options (protocols.mk's WITH_OMEMO,
 # WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; tacky/core/build.tcl,
 # since 1.3.0). Runs in every build: what the library reports is the set
 # make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
@@ -37,7 +37,7 @@ proc ::bp::features {cl} {
 set ::bp::plain [tacky_env -mock none]
 
 test build-the-reported-set-is-what-make-built \
-    {library version's protocols are the WITH_* set deps.mk built with, in known's order} \
+    {library version's protocols are the WITH_* set make built with, in known's order} \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]

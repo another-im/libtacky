@@ -75,7 +75,7 @@ JOBS        ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 
 # see an empty root and land under /.
 TACKY_DIR    ?= .
 # The protocols the archive carries (WITH_OMEMO and the rest).
-include $(TACKY_DIR)/protocols.mk
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 W_CC      := $(WIN_TRIPLE)-gcc
 W_CXX     := $(WIN_TRIPLE)-g++
 W_AR      := $(WIN_TRIPLE)-ar

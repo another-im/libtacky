@@ -82,7 +82,7 @@
 TACKY_DIR ?= .
 # The protocols the browser build carries (WITH_OMEMO and the rest), less
 # what it never has: Olm (its module is inert in the worker) and MatrixRTC.
-include $(TACKY_DIR)/protocols.mk
+include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 WASM_PROTOCOLS := $(filter omemo otr mtproto,$(PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
 

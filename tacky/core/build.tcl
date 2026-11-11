@@ -1,6 +1,6 @@
 # build.tcl - the package `tacky::core::build`: what this build of libtacky
 # carries, as the modules ask it and `library version` answers it (since
-# 1.3.0). The end-to-end encryption protocols are build options (deps.mk's
+# 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's
 # WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left
 # out has no crate and no binding in the build, and the modules over it
 # answer as a client without it would.

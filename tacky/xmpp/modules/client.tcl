@@ -804,7 +804,7 @@ snit::type tacky_client {
         if {![catch {$options(-owner) cget -transfer} transfer] && $transfer eq "memory"} {
             set _modules [lsearch -all -inline -not -exact $_modules mtproto]
         }
-        # A build without MTProto (deps.mk WITH_MTPROTO, since 1.3.0) gets
+        # A build without MTProto (protocols.mk WITH_MTPROTO, since 1.3.0) gets
         # none either: nothing advertised, the gateway's relaying answered
         # as by a client that has never heard of it, and the host's methods
         # refused {TACKY NOT_BUILT mtproto} (client.tcl _routeToClient).

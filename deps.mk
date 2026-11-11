@@ -107,7 +107,8 @@ MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 # The end-to-end encryption protocols this build carries (WITH_OMEMO,
 # WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; all on by default):
 # protocols.mk, which platforms/*.mk include too.
-include $(TACKY_DIR)/protocols.mk
+# Beside this file, wherever TACKY_DIR points (a scratch tree of test-build's).
+include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
 
 # Every build tree below is overridable, and that is what lets a containerised
 # build run over this same checkout without meeting a host-native build in it:
