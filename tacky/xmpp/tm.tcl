@@ -19,12 +19,14 @@
 #                                       owner with no key
 #   ::tacky::tm::parse NODE          -> {usage U encryption E owners OWNERS} of
 #                                       a <trust-message/> (the node itself or
-#                                       the first one among its descendants),
-#                                       {} when there is none; an error
-#                                       (errorcode {TACKY TM MALFORMED}) for one
-#                                       the schema of §9 refuses (no usage, no
-#                                       encryption, no owner, an owner with no
-#                                       jid or no key, a key not in base64)
+#                                       the one among its children, or its
+#                                       <content/>'s), {} when there is none;
+#                                       an error (errorcode {TACKY TM
+#                                       MALFORMED}) for more than one (§4:
+#                                       exactly one) and for one the schema of
+#                                       §9 refuses (no usage, no encryption,
+#                                       no owner, an owner with no jid or no
+#                                       key, a key not in base64)
 #   ::tacky::tm::uri OWNER ENCRYPTION
 #                                    -> xmpp:JID?trust-message;encryption=E;trust=HEX;..;distrust=HEX;..
 #   ::tacky::tm::parse_uri URI       -> {encryption E owner OWNER}; an error for
@@ -73,12 +75,14 @@ proc ::tacky::tm::parse {node} {
     if {[dict get $node tag] eq "trust-message" && [dict get $node ns] eq $NS} {
         set tm $node
     } else {
-        set tm [lindex [xsearch $node trust-message -ns $NS] 0]
-        if {$tm eq ""} {
-            # Inside an SCE envelope's <content/>, one level further down.
-            set tm [lindex [xsearch $node content trust-message -ns $NS] 0]
-        }
-        if {$tm eq ""} { return {} }
+        # Beside the message's other children, or inside an SCE envelope's
+        # <content/>, one level further down. XEP-0434 §4 allows exactly one:
+        # a node with more is refused whole.
+        set tms [concat [xsearch $node trust-message -ns $NS] \
+            [xsearch $node content trust-message -ns $NS]]
+        if {![llength $tms]} { return {} }
+        if {[llength $tms] > 1} { Malformed "[llength $tms] trust messages in one message" }
+        set tm [lindex $tms 0]
     }
     set usage [xsearch $tm -get @usage]
     set encryption [xsearch $tm -get @encryption]
