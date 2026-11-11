@@ -12952,9 +12952,20 @@ snit::type tacky_message {
     # rendered, and a message from the archive is not worth an IQ to a
     # resource long gone. The row is found again by the message's ids and
     # author once the answer comes. The cid never reaches the row.
+    #
+    # Never for a message that came inside encryption (OMEMO, Matrix, or
+    # one sealed or unreadable here): XEP-0231 has no encrypted form, so
+    # the IQ would put in clear, for the server to read, a cid only the
+    # ciphertext named -- a hash of the picture and the fact that we drew
+    # it (interop #29, batch 7d). The host derives a thumbnail from the
+    # bytes once the file is downloaded, as for a share with none.
     method FetchThumbnails {chatJid msgNode parseArgs attachments} {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
+        set inside 0
+        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
+            if {[dict exists $msgNode $key]} { set inside 1 }
+        }
         set idx 0
         foreach att $attachments {
             if {[dict exists $att thumb_cid]} {
@@ -12964,7 +12975,7 @@ snit::type tacky_message {
                 dict unset att thumb_cid_type
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
-                if {$targetId ne ""} {
+                if {$targetId ne "" && !$inside} {
                     set author [NormalizeAuthorJid $chatJid $rawFrom]
                     if {[$self HoldsForArchived $chatJid]} {
                         lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
