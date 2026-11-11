@@ -690,6 +690,39 @@ test media-pending-candidates-drain {candidates buffered before the pc are appli
             [dict exists [calls_state] tk-m4 pending_remote_candidates]
     } -result {1 {{-candidate {candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} -mid audio}} 0}
 
+test media-transport-info-for-an-unknown-content-is-refused \
+    {a transport-info naming a content the session lacks, or one of its contents under the other creator, is bad-request, and its candidate reaches no agent and no buffer (interop #29 B7-3)} \
+    {*}$media_env -body {
+        media_callee tk-m4u
+        set out {}
+        foreach map {{audio video} {initiator responder}} {
+            c.conn clear
+            c.conn feed [string map $map [media_transport_info tk-m4u $::MEDIA_PEER]]
+            set w [calls_last_written]
+            lappend out [xsearch $w -get @type] [media_error_condition $w]
+        }
+        c.conn clear
+        c.conn feed [media_transport_info tk-m4u $::MEDIA_PEER]
+        lappend out [xsearch [calls_last_written] -get @type] \
+            [lmap c [mockrtc::calls add-remote-candidate] {lindex $c end}] \
+            [dict exists [calls_state] tk-m4u pending_remote_candidates]
+    } -result {error bad-request error bad-request result audio 0}
+
+test media-held-candidate-for-an-unknown-content-is-dropped \
+    {a candidate held before the session for a content its initiate does not have is dropped when the held ones are applied (interop #29 B7-3)} \
+    {*}$media_env -body {
+        c.conn feed [calls_jmi_in propose tk-m4d $::MEDIA_PEER]
+        c.calls accept -sid tk-m4d
+        set iq [media_transport_info tk-m4d $::MEDIA_PEER]
+        c.conn feed [string map {audio video 192.0.2.7 192.0.2.9} $iq]
+        c.conn feed $iq
+        set buffered [llength [dict get [calls_state] tk-m4d pending_remote_candidates]]
+        c.conn feed [media_session_initiate tk-m4d $::MEDIA_PEER]
+        media_answer_extdisco
+        list $buffered \
+            [lmap c [mockrtc::calls add-remote-candidate] {lrange $c 1 end}]
+    } -result {2 {{-candidate {candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} -mid audio}}}
+
 # -- Device switching --
 
 test media-setdevices-warns-on-failure {a mic that will not reopen warns and keeps the call} \

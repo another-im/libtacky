@@ -3494,6 +3494,10 @@ snit::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         foreach entry [dict get $Calls $sid pending_remote_candidates] {
             lassign $entry name full
+            if {![dict exists $Calls $sid contents $name]} {
+                jlog debug "call $sid: a held candidate for content '$name', not the session's, dropped"
+                continue
+            }
             ::tacky::media addRemoteCandidate $pc \
                 -candidate $full -mid $name
         }
@@ -3608,6 +3612,22 @@ snit::type tacky_calls {
     # the call is warned and lives or dies on the old path. A caller whose
     # backend can starts one itself when the path breaks (RestartIce).
     method HandleTransportInfo {stanza jingle sid from} {
+        # Once the session is on the wire every content named has to be
+        # one of its own, the creator too when given, as for content-modify
+        # and content-remove: a candidate for a content never negotiated
+        # has no m-section to go to, and is refused before anything is
+        # applied. Before that (a Matrix peer's candidates ahead of its
+        # offer) they are held, and DrainRemoteCandidates drops the ones
+        # the session turns out not to have.
+        foreach c [dict get $jingle children] {
+            if {![dict get $Calls $sid jingle]} break
+            if {[dict get $c tag] ne "content"} continue
+            if {[$self KnownContent $sid $c] eq ""} {
+                jlog debug "transport-info from $from (sid=$sid): content '[xsearch $c -get @name]' is not the session's"
+                $self IqError $stanza bad-request
+                return
+            }
+        }
         if {[calls_first_fingerprint $jingle] ne ""
                 || [xsearch $jingle content transport fingerprint \
                         -ns $NS_OMEMO_DTLS -get node] ne ""} {
