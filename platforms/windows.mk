@@ -47,6 +47,8 @@
 #   tacky-crypto      libtacky_crypto.a                   cargo --target x86_64-pc-windows-gnu
 #   OMEMO ratchet     libtacky_omemo.a                  the same, its own workspace (with tacky-crypto)
 #   Olm and Megolm    libtacky_olm.a                    the same, its own workspace (vodozemac)
+#   OTR               libtacky_otr.a                    the same, its own workspace (with tacky-crypto)
+#   MTProto           libtacky_mtproto.a                the same, its own workspace (with tacky-crypto)
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22) takes every path below the way `android-lib`
@@ -122,6 +124,8 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
+TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -164,11 +168,15 @@ W_OMEMO := $(W_OMEMO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), its own workspace, always
 # release, in the same target tree.
 W_OLM := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_olm.a
+# OTR and MTProto (tacky-otr, tacky-mtproto, each with tacky-crypto by
+# path), workspaces of their own, always release, in the same target tree.
+W_OTR := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_otr.a
+W_MTPROTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_mtproto.a
 
-WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO) $(W_OLM)
+WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO) $(W_OLM) $(W_OTR) $(W_MTPROTO)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win omemo-win olm-win libtacky-win
+        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -180,7 +188,7 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  omemo-win         omemo-win, olm-win"
+	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -309,7 +317,7 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 # tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so the linker is all it needs.
 W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
-$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs $(W_TACKY_CRYPTO_DIR)/src/*/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
+$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(W_TACKY_CRYPTO_DIR)/Cargo.toml \
@@ -333,6 +341,25 @@ $(W_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TA
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
+# OTR and MTProto: tacky-otr and tacky-mtproto with tacky-crypto by path,
+# pure Rust.
+otr-win: $(W_OTR)
+mtproto-win: $(W_MTPROTO)
+
+$(W_OTR): $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+            $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OTR_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
+$(W_MTPROTO): $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                $(TACKY_MTPROTO_DIR)/Cargo.toml $(TACKY_MTPROTO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
@@ -372,6 +399,8 @@ libtacky-win: windows-deps
 	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
 	    WIN_OMEMO_A=$(W_OMEMO) \
 	    WIN_OLM_A=$(W_OLM) \
+	    WIN_OTR_A=$(W_OTR) \
+	    WIN_MTPROTO_A=$(W_MTPROTO) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

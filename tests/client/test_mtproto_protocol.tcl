@@ -9,6 +9,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto
+package require tacky::mtproto
 package require tacky::xmpp::mtproto
 fconfigure stdout -encoding utf-8
 fconfigure stderr -encoding utf-8
@@ -136,7 +137,7 @@ proc ::t::env {side body} {
     binary scan $data w fp
     set key [expr {$fp == [dict get $st fp] ? [dict get $st key] : [dict get $st prev_key]}]
     set x [expr {[dict get $st role] eq "creator" ? 0 : 8}]
-    ::tacky::xmpp::mtproto::tl::decode [::tacky::crypto::mtproto::open $key $x \
+    ::tacky::xmpp::mtproto::tl::decode [::tacky::mtproto::open $key $x \
         [string range $data 8 23] [string range $data 24 end]]
 }
 
@@ -147,7 +148,7 @@ proc ::t::forge {side in out msg {layer 144}} {
     set x [expr {[dict get $st role] eq "creator" ? 0 : 8}]
     set tl [::tacky::xmpp::mtproto::tl::encode [dict create _ decryptedMessageLayer \
         random_bytes [::tacky::crypto::random 15] layer $layer in_seq_no $in out_seq_no $out message $msg]]
-    dict create data [binary format w [dict get $st fp]][::tacky::crypto::mtproto::seal [dict get $st key] $x $tl] \
+    dict create data [binary format w [dict get $st fp]][::tacky::mtproto::seal [dict get $st key] $x $tl] \
         random_id [dict get $msg random_id] seq_out $out service 0
 }
 
@@ -411,7 +412,7 @@ proc ::t::forgeRaw {side in out msg map {randomBytes 15}} {
     set x [expr {[dict get $st role] eq "creator" ? 0 : 8}]
     set tl [string map $map [::tacky::xmpp::mtproto::tl::encode [dict create _ decryptedMessageLayer \
         random_bytes [::tacky::crypto::random $randomBytes] layer 144 in_seq_no $in out_seq_no $out message $msg]]]
-    dict create data [binary format w [dict get $st fp]][::tacky::crypto::mtproto::seal [dict get $st key] $x $tl] \
+    dict create data [binary format w [dict get $st fp]][::tacky::mtproto::seal [dict get $st key] $x $tl] \
         random_id [dict get $msg random_id] seq_out $out service 0
 }
 
@@ -606,7 +607,7 @@ test mtproto-protocol-a-wrong-accept-fingerprint-aborts-the-second-time \
     foreach round {1 2} {
         lassign [::tacky::xmpp::mtproto::rekey $::t::S(a)] ::t::S(a) da
         set id [::t::d a exchange]
-        lassign [::tacky::crypto::mtproto::dh_keypair $::t::P 3 [string repeat \x00 256]] x gx
+        lassign [::tacky::mtproto::dh_keypair $::t::P 3 [string repeat \x00 256]] x gx
         set acc [::t::service b [dict create _ decryptedMessageActionAcceptKey exchange_id $id g_b $gx key_fingerprint 1]]
         lassign [::tacky::xmpp::mtproto::receive $::t::S(a) [dict get $acc data] $::t::NOW] ::t::S(a) items
         lappend out [lmap i $items {dict get $i kind}] [llength [dict get [lindex $items 0] send]] [::t::d a exchange]
@@ -750,9 +751,9 @@ test mtproto-protocol-a-peer-announcing-a-lower-layer-is-kept \
 test mtproto-protocol-telegramcore-recipient-sequence-is-read \
     {a creator engine against a scripted TelegramCore recipient: the NotifyLayer 46, the NotifyLayer 144 and a text are three items, the chat ready throughout, the layer written 46 then 144, and our own NotifyLayer opens under the recipient's rules (x 0, in_seq_no 0, out_seq_no 1)} -body {
     set a [::tacky::xmpp::mtproto::create -role creator -p $::t::P -g $::t::G -random [::tacky::crypto::random 256]]
-    lassign [::tacky::crypto::mtproto::dh_keypair $::t::P $::t::G [::tacky::crypto::random 256]] b gb
-    set key [::tacky::crypto::mtproto::dh_agree $::t::P $b [dict get $a g_a]]
-    set fp [::tacky::crypto::mtproto::key_fingerprint $key]
+    lassign [::tacky::mtproto::dh_keypair $::t::P $::t::G [::tacky::crypto::random 256]] b gb
+    set key [::tacky::mtproto::dh_agree $::t::P $b [dict get $a g_a]]
+    set fp [::tacky::mtproto::key_fingerprint $key]
     lassign [::tacky::xmpp::mtproto::established $a $gb $fp $::t::NOW] a ours
     set peer [list $key $fp]
     set recipient {{peer topReceived index msg {layer 73}} {
@@ -760,7 +761,7 @@ test mtproto-protocol-telegramcore-recipient-sequence-is-read \
         set tl [::tacky::xmpp::mtproto::tl::encode [dict create _ decryptedMessageLayer \
             random_bytes [::tacky::crypto::random 15] layer $layer \
             in_seq_no [expr {($topReceived + 1) * 2 + 1}] out_seq_no [expr {$index * 2}] message $msg]]
-        return [binary format w $fp][::tacky::crypto::mtproto::seal $key 8 $tl]
+        return [binary format w $fp][::tacky::mtproto::seal $key 8 $tl]
     }}
     set kinds {}
     set layers {}
@@ -776,11 +777,11 @@ test mtproto-protocol-telegramcore-recipient-sequence-is-read \
         }
         lassign [::tacky::xmpp::mtproto::send $a {_ decryptedMessage message ours}] a data
         binary scan $data w fp2
-        lappend layers [dict get [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::crypto::mtproto::open $key 0 \
+        lappend layers [dict get [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::mtproto::open $key 0 \
             [string range $data 8 23] [string range $data 24 end]]] layer]
     }
     set first [dict get [lindex $ours 0] data]
-    set first_env [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::crypto::mtproto::open $key 0 \
+    set first_env [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::mtproto::open $key 0 \
         [string range $first 8 23] [string range $first 24 end]]]
     list $kinds [dict get $a state] [dict get $a reason] $layers \
         [dict get $first_env in_seq_no] [dict get $first_env out_seq_no] [dict get $first_env message action layer] \
@@ -1070,13 +1071,13 @@ test mtproto-protocol-vectors-sealed-messages-open \
         set key [::t::hx $v key]
         set x [dict get $v x]
         set o [::t::hx $v out]
-        set tl [::tacky::crypto::mtproto::open $key $x [string range $o 0 15] [string range $o 16 end]]
+        set tl [::tacky::mtproto::open $key $x [string range $o 0 15] [string range $o 16 end]]
         set ok [expr {$tl eq [::t::hx $v tl]}]
         if {![catch {::tacky::xmpp::mtproto::tl::decode $tl} e] && [dict get $e _] eq "decryptedMessageLayer"} {
             # a chat whose peer sealed it: the peer's x is the vector's
             set st [::tacky::xmpp::mtproto::create -role [expr {$x == 0 ? "recipient" : "creator"}] -p $::t::P -g 3]
             dict set st key $key
-            dict set st fp [::tacky::crypto::mtproto::key_fingerprint $key]
+            dict set st fp [::tacky::mtproto::key_fingerprint $key]
             dict set st state ready
             dict set st seq_in_expected [dict get $e out_seq_no]
             dict set st seq_out_next [expr {[dict get $e in_seq_no] + 2}]
@@ -1093,7 +1094,7 @@ test mtproto-protocol-vectors-forged-framing \
     set bad {}
     foreach v [::t::vectors forged] {
         set o [::t::hx $v out]
-        set r [catch {::tacky::crypto::mtproto::open [::t::hx $v key] [dict get $v x] [string range $o 0 15] [string range $o 16 end]}]
+        set r [catch {::tacky::mtproto::open [::t::hx $v key] [dict get $v x] [string range $o 0 15] [string range $o 16 end]}]
         if {($r ? "invalid" : "ok") ne [dict get $v verdict]} { lappend bad [dict get $v name] }
     }
     list $bad [llength [::t::vectors forged]]
@@ -1103,22 +1104,22 @@ test mtproto-protocol-vectors-fingerprints-and-ige \
     {key_fingerprint, file_fingerprint and IGE (in one call and block by block) give the vectors' values} -constraints mtprotoVectors -body {
     set bad {}
     foreach v [::t::vectors keyfp] {
-        if {[::tacky::crypto::mtproto::key_fingerprint [::t::hx $v key]] != [dict get $v fp]} { lappend bad keyfp/[dict get $v name] }
+        if {[::tacky::mtproto::key_fingerprint [::t::hx $v key]] != [dict get $v fp]} { lappend bad keyfp/[dict get $v name] }
     }
     foreach v [::t::vectors filefp] {
-        if {[::tacky::crypto::mtproto::file_fingerprint [::t::hx $v key] [::t::hx $v iv]] != [dict get $v fp]} { lappend bad filefp/[dict get $v name] }
+        if {[::tacky::mtproto::file_fingerprint [::t::hx $v key] [::t::hx $v iv]] != [dict get $v fp]} { lappend bad filefp/[dict get $v name] }
     }
     foreach v [::t::vectors ige] {
-        set h [::tacky::crypto::mtproto::ige_new [::t::hx $v key] [::t::hx $v iv] encrypt]
+        set h [::tacky::mtproto::ige_new [::t::hx $v key] [::t::hx $v iv] encrypt]
         set plain [::t::hx $v plain]
         set c {}
         for {set i 0} {$i < [string length $plain]} {incr i 16} {
-            append c [::tacky::crypto::mtproto::ige_update $h [string range $plain $i $i+15]]
+            append c [::tacky::mtproto::ige_update $h [string range $plain $i $i+15]]
         }
-        ::tacky::crypto::mtproto::ige_free $h
-        set h [::tacky::crypto::mtproto::ige_new [::t::hx $v key] [::t::hx $v iv] decrypt]
-        set p [::tacky::crypto::mtproto::ige_update $h [::t::hx $v cipher]]
-        ::tacky::crypto::mtproto::ige_free $h
+        ::tacky::mtproto::ige_free $h
+        set h [::tacky::mtproto::ige_new [::t::hx $v key] [::t::hx $v iv] decrypt]
+        set p [::tacky::mtproto::ige_update $h [::t::hx $v cipher]]
+        ::tacky::mtproto::ige_free $h
         if {$c ne [::t::hx $v cipher] || $p ne $plain} { lappend bad ige/[dict get $v name] }
     }
     set bad

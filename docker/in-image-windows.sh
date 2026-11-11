@@ -3,7 +3,8 @@
 # docker-windows`, which runs it through docker/run.sh windows):
 #
 #   1. platforms/windows.mk libtacky-win: LibreSSL and the tacky-core,
-#      tacky-omemo and tacky-olm staticlibs cross-built with MinGW-w64, then the
+#      tacky-crypto, tacky-omemo, tacky-olm, tacky-otr and tacky-mtproto
+#      staticlibs cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (Windows is webrtc-only
 #      since 2026-10-05; the archive carries the binding tacky::media::rtc,
 #      which opens the DLL of step 2 by path)

@@ -1,15 +1,15 @@
 # tacky::xmpp::otr: Off-the-Record Messaging, protocol version 3, with the
 # Socialist Millionaires' Protocol -- the protocol only, in Tcl, over
-# tacky::crypto's OTR objects, which hold every key and secret (the private
+# tacky::otr's objects, which hold every key and secret (the private
 # exponents, the session keys, the commitment's r, SMP's exponents and the
-# hashed secret: tacky-crypto's src/otr). No XMPP, no I/O, no clock but the
+# hashed secret: the crate tacky-otr, tacky-crypto's src/otr until 1.3). No XMPP, no I/O, no clock but the
 # heartbeat's, no persistence: a caller feeds received bodies in and sends
 # the bodies it gets back. The client's module (modules/otr.tcl) puts them in
 # <message/> stanzas as XEP-0364 says. Section names in quotes are the OTR v3
 # specification's ("Off-the-Record Messaging Protocol version 3").
 #
 #   ::tacky::xmpp::otr::new -key DSAHANDLE ?-tag N? ?-max N? ?-accept 0|1?
-#       -> a session (otrsN). -key is a tacky::crypto::otr::dsa_* handle, the
+#       -> a session (otrsN). -key is a tacky::otr::dsa_* handle, the
 #          caller's: the session uses it and never frees it. -tag our instance
 #          tag (0x100 or more; 0, the default, draws one). -max the longest
 #          body handed back (0: never fragment; else at least 64). -accept 0
@@ -87,6 +87,7 @@
 # ...}; `receive` never raises on what the peer sent.
 
 package require tacky::crypto
+package require tacky::otr
 package provide tacky::xmpp::otr 0.1
 
 namespace eval ::tacky::xmpp::otr {
@@ -113,7 +114,7 @@ namespace eval ::tacky::xmpp::otr {
     variable WS_V2 "  \t\t  \t "
     variable WS_V3 "  \t\t  \t\t"
 
-    namespace path ::tacky::crypto::otr
+    namespace path ::tacky::otr
 }
 
 # ---------------------------------------------------------------------------

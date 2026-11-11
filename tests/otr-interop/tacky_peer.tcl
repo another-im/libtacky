@@ -1,4 +1,4 @@
-# Our OTR v3 engine (tacky::xmpp::otr over tacky::crypto) as one side of
+# Our OTR v3 engine (tacky::xmpp::otr over tacky::otr) as one side of
 # tests/otr-interop/interop.py: the line protocol its header describes,
 # commands on stdin, events on stdout, every payload hex ("-" for none).
 #
@@ -14,9 +14,9 @@ proc unhex {h} { expr {$h eq "-" ? "" : [binary decode hex $h]} }
 proc ev {args} { puts [join $args " "] }
 proc outs {bodies} { foreach b $bodies { ev out [hex $b] } }
 
-set key [::tacky::crypto::otr::dsa_generate]
+set key [::tacky::otr::dsa_generate]
 set s [::tacky::xmpp::otr::new -key $key]
-ev fp [::tacky::xmpp::otr::hex [::tacky::crypto::otr::dsa_fingerprint $key]]
+ev fp [::tacky::xmpp::otr::hex [::tacky::otr::dsa_fingerprint $key]]
 ev ok
 
 while {[gets stdin line] >= 0} {

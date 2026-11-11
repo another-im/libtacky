@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OTR v3 interop: our engine (tacky::xmpp::otr over tacky-crypto, run by
+"""OTR v3 interop: our engine (tacky::xmpp::otr over tacky::otr and tacky-otr, run by
 tacky_peer.tcl) against independent implementations, each a process
 speaking one line protocol on stdin and stdout (libotr_peer.c's header):
 

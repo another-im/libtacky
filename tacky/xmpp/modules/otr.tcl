@@ -227,7 +227,7 @@ snit::type tacky_otr {
     variable client
     variable store
     variable accountId
-    # The DSA key's handle (tacky::crypto::otr), made or loaded on first use.
+    # The DSA key's handle (tacky::otr), made or loaded on first use.
     variable Key ""
     variable InstanceTag 0
     # full JID -> {s SESSION pending 0|1 awaiting 0|1 ended ""|us|peer fp HEX
@@ -281,7 +281,7 @@ snit::type tacky_otr {
         dict for {jid c} $Chats {
             if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
         }
-        if {$Key ne ""} { catch {::tacky::crypto::otr::dsa_free $Key} }
+        if {$Key ne ""} { catch {::tacky::otr::dsa_free $Key} }
     }
 
     # =====================================================================
@@ -427,12 +427,12 @@ snit::type tacky_otr {
         # long-term identity, which its peers have verified).
         set row [$store otr_key $accountId]
         if {$row ne "" && [dict get $row dsa_private] ne ""
-                && ![catch {::tacky::crypto::otr::dsa_import [dict get $row dsa_private]} h]} {
+                && ![catch {::tacky::otr::dsa_import [dict get $row dsa_private]} h]} {
             set Key $h
         } else {
-            set Key [::tacky::crypto::otr::dsa_generate]
+            set Key [::tacky::otr::dsa_generate]
             $store commit [list [::tacky::core::storage::op_otr_key_put $accountId \
-                [::tacky::crypto::otr::dsa_export $Key] [clock seconds]]]
+                [::tacky::otr::dsa_export $Key] [clock seconds]]]
             jlog debug "OTR: made this device's long-term key"
         }
         set tag ""
@@ -1319,7 +1319,7 @@ snit::type tacky_otr {
         }
         $self EnsureKey
         return [::tacky::xmpp::client::otr::format_fingerprint \
-            [::tacky::xmpp::otr::hex [::tacky::crypto::otr::dsa_fingerprint $Key]]]
+            [::tacky::xmpp::otr::hex [::tacky::otr::dsa_fingerprint $Key]]]
     }
 
     tackymethod verify {args} {

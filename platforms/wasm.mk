@@ -19,7 +19,8 @@
 #                                   tacky::core::net: the core here
 #                                   has no TLS and no sockets of
 #                                   its own),
-#                                   omemo, crypto (ext/crypto),
+#                                   omemo, crypto (ext/crypto), otr
+#                                   (ext/otr), mtproto (ext/mtproto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: see "The sqlite3
@@ -30,6 +31,14 @@
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what crypto calls,
 #                                   -C panic=abort, WASM_PROFILE
+#   WASM_OUT/lib/libtacky_otr.a     tacky-otr (with tacky-crypto), what otr
+#                                   calls, -C panic=abort, WASM_PROFILE
+#   WASM_OUT/lib/libtacky_mtproto.a tacky-mtproto (with tacky-crypto), what
+#                                   mtproto calls, -C panic=abort, WASM_PROFILE
+#                                   (both tacky-crypto's until 1.3: a host
+#                                   that registers Tackycrypto_Init registers
+#                                   Tackyotr_Init and Tackymtproto_Init too
+#                                   and links these two archives)
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
 #                                   the page's WebSocket (src/stream/browser)
 #                                   and the keyring, -C panic=abort,
@@ -112,6 +121,8 @@ RUST_TGT        := wasm32-unknown-emscripten
 RUST_A          := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_core.a
 TACKY_OMEMO_A       := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_omemo.a
 CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypto.a
+TACKY_OTR_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_otr.a
+TACKY_MTPROTO_A := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_mtproto.a
 
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON_H := $(EXT)/common.h
@@ -120,12 +131,18 @@ KEYRING   := $(TACKY_DIR)/tacky-keyring
 TACKY_OMEMO   := $(TACKY_DIR)/tacky-omemo
 TACKYCRYPTO := $(TACKY_DIR)/ext/crypto
 CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
+TACKY_OTR := $(TACKY_DIR)/tacky-otr
+TACKY_MTPROTO := $(TACKY_DIR)/tacky-mtproto
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(KEYRING)/Cargo.toml \
              $(FFI)/Cargo.lock
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO)/Cargo.toml $(TACKY_OMEMO)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
+                $(TACKY_OTR)/Cargo.toml $(TACKY_OTR)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
+TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
+                $(TACKY_MTPROTO)/Cargo.toml $(TACKY_MTPROTO)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
 
 # Tcl, from the tarball tcl.mk downloads, extracted and configured here:
 # that tree carries the native build's objects, and a second architecture's
@@ -166,11 +183,12 @@ INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT)/core
 
 PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
-            $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
+            $(OBJ)/tackycrypto.o $(OBJ)/tackyotr.o $(OBJ)/tackymtproto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
 OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_OUT)/lib/libtacky_omemo.a \
-            $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
+            $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a \
+            $(WASM_OUT)/lib/libtacky_otr.a $(WASM_OUT)/lib/libtacky_mtproto.a
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
 STAGED_SRCS := $(shell find $(TACKY_DIR)/tacky -type f 2>/dev/null)
@@ -207,7 +225,8 @@ endif
 help:
 	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
 	@echo
-	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, the Rust core, tacky-crypto),"
+	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, the Rust core, tacky-crypto,"
+	@echo "                  tacky-otr, tacky-mtproto),"
 	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
 	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
 	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"
@@ -301,6 +320,14 @@ $(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/crypto.c $(CRYPTO_RS)/include/tacky_crypto.
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(CRYPTO_RS)/include -c $< -o $@
 
+$(OBJ)/tackyotr.o: $(EXT)/otr/otr.c $(TACKY_OTR)/include/tacky_otr.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OTR)/include -c $< -o $@
+
+$(OBJ)/tackymtproto.o: $(EXT)/mtproto/mtproto.c $(TACKY_MTPROTO)/include/tacky_mtproto.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_MTPROTO)/include -c $< -o $@
+
 $(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) -w -c $< -o $@
@@ -362,6 +389,20 @@ $(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(EM_READY)
 	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO)/Cargo.toml --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release)
 
+# OTR and MTProto, workspaces of their own with tacky-crypto beside them by
+# path, as the ratchet is, into the same shared target tree.
+$(TACKY_OTR_A): $(TACKY_OTR_SRCS) | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OTR)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release)
+
+$(TACKY_MTPROTO_A): $(TACKY_MTPROTO_SRCS) | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MTPROTO)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release)
+
 # ---------------------------------------------------------------------------
 # What a host takes.
 $(WASM_OUT)/lib/libtacky-wasm.a: $(PKG_OBJS)
@@ -379,6 +420,12 @@ $(WASM_OUT)/lib/libtacky_core.a: $(RUST_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_crypto.a: $(CRYPTO_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_otr.a: $(TACKY_OTR_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_mtproto.a: $(TACKY_MTPROTO_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 

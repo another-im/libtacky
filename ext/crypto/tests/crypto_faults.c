@@ -7,8 +7,8 @@
  * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
  * and -Wl,--wrap for the calls no input makes fail -- the generator
  * (tacky_crypto_random), the key derivation, GCM both ways, AES-CTR, the digest (in one
- * call and streamed), HMAC and PBKDF2, and a few OTR and MTProto calls
- * answering a caught panic or no randomness -- and each wrapper answers a tacky-crypto error code while the
+ * call and streamed), HMAC and PBKDF2 -- and each wrapper answers a
+ * tacky-crypto error code while the
  * environment variable TACKYCRYPTO_FAULT names its function (a space-separated
  * list; Tcl's env array is the process environment), and otherwise calls
  * the real one. tacky-crypto's own tests prove the codes; this proves the
@@ -81,17 +81,6 @@ WRAP(tacky_crypto_pbkdf2, TACKY_CRYPTO_E_INVALID,
      (int hash, const uint8_t *password, size_t password_len, const uint8_t *salt, size_t salt_len,
       uint32_t rounds, uint8_t *out, size_t out_len),
      (hash, password, password_len, salt, salt_len, rounds, out, out_len))
-
-/* OTR and MTProto calls answering what no input makes them answer: a panic
- * tacky-crypto caught (E_INTERNAL), and no randomness for a key. */
-WRAP(tacky_otr_dh_new, TACKY_CRYPTO_E_INTERNAL, (tacky_otr_dh_t **out), (out))
-WRAP(tacky_otr_dsa_generate, TACKY_CRYPTO_E_RANDOM, (tacky_otr_dsa_t **out), (out))
-WRAP(tacky_mtproto_dh_check, TACKY_CRYPTO_E_INTERNAL,
-     (const uint8_t p[256], int32_t g, const uint8_t *peer, size_t peer_len), (p, g, peer, peer_len))
-WRAP(tacky_mtproto_open, TACKY_CRYPTO_E_INTERNAL,
-     (const uint8_t key[256], int32_t x, const uint8_t msg_key[16], const uint8_t *ct, size_t ct_len,
-      uint8_t *out, size_t out_cap, size_t *out_len),
-     (key, x, msg_key, ct, ct_len, out, out_cap, out_len))
 
 /* The streamed digest digest_file runs: no context, or a finish that fails
  * (the context is freed all the same, as the real finish frees it). */

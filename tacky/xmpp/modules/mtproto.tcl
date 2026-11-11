@@ -1374,7 +1374,7 @@ snit::type tacky_mtproto {
             # A direct chat's file: kept under the message's random_id, its
             # ciphertext at the peer's url, the key checked against the
             # fingerprint the peer named beside the seal.
-            if {$external || [catch {::tacky::crypto::mtproto::file_fingerprint \
+            if {$external || [catch {::tacky::mtproto::file_fingerprint \
                     [dict getdef $media key ""] [dict getdef $media iv ""]} fp]
                     || $fp != [dict get $ref key_fingerprint]} {
                 return [list {} 0 "unsupported attachment" 0]
@@ -1953,7 +1953,7 @@ snit::type tacky_mtproto {
         }
         dict set Chats $jid engine [dict get $r state]
         set rid [dict get $r random_id]
-        set fp [::tacky::crypto::mtproto::file_fingerprint [dict get $job key] [dict get $job iv]]
+        set fp [::tacky::mtproto::file_fingerprint [dict get $job key] [dict get $job iv]]
         set fileEl [dict create url $url size [dict get $job size] key_fingerprint $fp \
             mime [dict get $att mime]]
         dict set Chats $jid pending $rid [dict create kind send data [binary encode base64 [dict get $r data]] \
@@ -2059,7 +2059,7 @@ snit::type tacky_mtproto {
         set tmp [file join [$client cget -cache-dir] attachments upload \
             "[clock microseconds][::tacky::xmpp::client::mtproto::rand32].bin"]
         file mkdir [file dirname $tmp]
-        set h [::tacky::crypto::mtproto::ige_new $key $iv encrypt]
+        set h [::tacky::mtproto::ige_new $key $iv encrypt]
         set in [open $path rb]
         set out [open $tmp wb]
         try {
@@ -2072,16 +2072,16 @@ snit::type tacky_mtproto {
                     set pad [expr {(16 - $n % 16) % 16}]
                     if {$pad} { append chunk [::tacky::crypto::random $pad] }
                     if {[string length $chunk]} {
-                        puts -nonewline $out [::tacky::crypto::mtproto::ige_update $h $chunk]
+                        puts -nonewline $out [::tacky::mtproto::ige_update $h $chunk]
                     }
                     break
                 }
-                puts -nonewline $out [::tacky::crypto::mtproto::ige_update $h $chunk]
+                puts -nonewline $out [::tacky::mtproto::ige_update $h $chunk]
             }
         } finally {
             close $in
             close $out
-            ::tacky::crypto::mtproto::ige_free $h
+            ::tacky::mtproto::ige_free $h
         }
         list $tmp $key $iv [file size $tmp]
     }
@@ -2104,7 +2104,7 @@ snit::type tacky_mtproto {
             return
         }
         set encrypted [expr {[dict get $f kind] eq "encrypted"}]
-        if {$encrypted && [catch {::tacky::crypto::mtproto::file_fingerprint \
+        if {$encrypted && [catch {::tacky::mtproto::file_fingerprint \
                 [dict get $f key] [dict get $f iv]} fp] || ($encrypted && $fp != [dict get $f key_fingerprint])} {
             {*}$cmd error "the file's key does not match its fingerprint"
             return
@@ -2159,11 +2159,11 @@ snit::type tacky_mtproto {
             error "the ciphertext is not a multiple of 16 bytes"
         }
         if {[string length $ct] < $size} { error "the file is shorter than its size" }
-        set h [::tacky::crypto::mtproto::ige_new $key $iv decrypt]
+        set h [::tacky::mtproto::ige_new $key $iv decrypt]
         try {
-            set plain [::tacky::crypto::mtproto::ige_update $h $ct]
+            set plain [::tacky::mtproto::ige_update $h $ct]
         } finally {
-            ::tacky::crypto::mtproto::ige_free $h
+            ::tacky::mtproto::ige_free $h
         }
         string range $plain 0 [expr {$size - 1}]
     }
@@ -2658,7 +2658,7 @@ snit::type tacky_mtproto {
         set ga [xsearch $child -get @g_a]
         if {$ga eq "" || [catch {::tacky::xmpp::client::mtproto::unb64 $ga} gaBytes]
                 || [string length $gaBytes] != 256
-                || [catch {::tacky::crypto::mtproto::dh_check $::tacky::xmpp::client::mtproto::DIRECT_P \
+                || [catch {::tacky::mtproto::dh_check $::tacky::xmpp::client::mtproto::DIRECT_P \
                     $::tacky::xmpp::client::mtproto::DIRECT_G $gaBytes}]} {
             FailD bad-request
         }

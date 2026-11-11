@@ -792,7 +792,7 @@ test otr-a-fragmented-commit-on-an-ended-chat-is-a-request \
         c otr end -jid $::otrt::RFULL
         ::otrt::pump
         set ::_emitted {}
-        set k [::tacky::crypto::otr::dsa_generate]
+        set k [::tacky::otr::dsa_generate]
         set m [::tacky::xmpp::otr::new -key $k -max 100]
         set frags [::tacky::xmpp::otr::start $m]
         c conn clear
@@ -804,7 +804,7 @@ test otr-a-fragmented-commit-on-an-ended-chat-is-a-request \
         c otr accept -jid $::otrt::RFULL
         lappend out [string range [xsearch [lindex [c conn get_written] 0] body -get body] 0 8]
         ::tacky::xmpp::otr::close $m
-        ::tacky::crypto::otr::dsa_free $k
+        ::tacky::otr::dsa_free $k
         set out
     } -result {1 ?OTR| pending romeo@montague.lit/garden 0 ?OTR:AAMK}
 
@@ -837,7 +837,7 @@ test otr-verify-marks-only-the-fingerprint-compared \
 # -> {session key}, the caller's to free.
 proc ::otrt::mitm {{from ""}} {
     if {$from eq ""} { set from $::otrt::RFULL }
-    set k [::tacky::crypto::otr::dsa_generate]
+    set k [::tacky::otr::dsa_generate]
     set m [::tacky::xmpp::otr::new -key $k]
     set out [::tacky::xmpp::otr::start $m]
     for {set i 0} {$i < 10 && [llength $out]} {incr i} {
@@ -880,7 +880,7 @@ test otr-a-changed-fingerprint-holds-the-chat-until-seen \
         lappend out [dict get $row body] [expr {[dict get $row sender_fp] eq [string map {" " ""} $newFp]}] \
             [llength [c conn get_written]]
         ::tacky::xmpp::otr::close $m
-        ::tacky::crypto::otr::dsa_free $k
+        ::tacky::otr::dsa_free $k
         set out
     } -result {1 1 1 encrypted 1 {OTR FINGERPRINT_CHANGED} failed otr_fingerprint_changed {OTR FINGERPRINT_CHANGED} 0 0 after 1 1}
 
@@ -902,7 +902,7 @@ test otr-a-changed-fingerprint-holds-after-a-restart \
         c otr verify -jid $::otrt::RFULL -fingerprint [c otr fingerprint -jid $::otrt::RFULL] -value 0
         lappend out [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed]
         ::tacky::xmpp::otr::close $m
-        ::tacky::crypto::otr::dsa_free $k
+        ::tacky::otr::dsa_free $k
         set out
     } -result {encrypted 1 {OTR FINGERPRINT_CHANGED} 0}
 
@@ -919,7 +919,7 @@ test otr-a-changed-fingerprint-holds-after-a-restart-untrusted-too \
         lappend out [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed] \
             [::otrt::code {c message send -chat $::otrt::RFULL -body "held"}]
         ::tacky::xmpp::otr::close $m
-        ::tacky::crypto::otr::dsa_free $k
+        ::tacky::otr::dsa_free $k
         set out
     } -result {encrypted 1 1 {OTR FINGERPRINT_CHANGED}}
 
@@ -935,7 +935,7 @@ test otr-a-changed-fingerprint-holds-at-another-resource \
             [dict get [c otr state -jid $other] fingerprint_changed] \
             [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed]]
         ::tacky::xmpp::otr::close $m
-        ::tacky::crypto::otr::dsa_free $k
+        ::tacky::otr::dsa_free $k
         set out
     } -result {encrypted 1 0}
 

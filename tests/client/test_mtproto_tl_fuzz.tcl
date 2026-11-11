@@ -8,6 +8,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto
+package require tacky::mtproto
 package require tacky::xmpp::mtproto
 
 namespace eval ::f {
@@ -145,9 +146,9 @@ test mtproto-tl-fuzz-receive-never-raises \
     for {set i 0} {$i < 400} {incr i} {
         set st $b
         if {$i % 2} {
-            set data $fp[::tacky::crypto::mtproto::seal $key 0 [::f::mutate [lindex $layers [::f::rand 5]]]]
+            set data $fp[::tacky::mtproto::seal $key 0 [::f::mutate [lindex $layers [::f::rand 5]]]]
         } else {
-            set data [::f::mutate $fp[::tacky::crypto::mtproto::seal $key 0 [lindex $layers [::f::rand 5]]]]
+            set data [::f::mutate $fp[::tacky::mtproto::seal $key 0 [lindex $layers [::f::rand 5]]]]
         }
         if {[catch {::tacky::xmpp::mtproto::receive $st $data 2} r opts]} {
             lappend errors $i $r

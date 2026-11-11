@@ -58,6 +58,8 @@ coverage-all-build: $(LIBRESSL_LIB)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
 	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
 	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
+	$(call cov-rust-crate,$(TACKY_OTR_DIR),)
+	$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),)
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
@@ -89,7 +91,11 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	$(TCLSH9) $(abspath $(EXT_SRC))/omemo/tests/test_omemo.tcl $(COV_DIR)/ext/omemo && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/omemo/tests/test_omemo_faults.tcl $(COV_DIR)/ext/omemo && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/olm/tests/test_olm.tcl $(COV_DIR)/ext/olm $(abspath $(TACKY_DIR))/tests/client/fixtures/matrix && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/olm/tests/test_olm_faults.tcl $(COV_DIR)/ext/olm
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/olm/tests/test_olm_faults.tcl $(COV_DIR)/ext/olm && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/otr/tests/test_otr.tcl $(COV_DIR)/ext/otr && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/otr/tests/test_otr_faults.tcl $(COV_DIR)/ext/otr && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto.tcl $(COV_DIR)/ext/mtproto && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/mtproto/tests/test_mtproto_faults.tcl $(COV_DIR)/ext/mtproto
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).

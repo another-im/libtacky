@@ -21,15 +21,16 @@ namespace eval ::tacky_test_dsa {
     variable Next 0
     variable Size 8
 }
-rename ::tacky::crypto::otr::dsa_generate ::tacky_test_dsa::generate
-proc ::tacky::crypto::otr::dsa_generate {} {
+package require tacky::otr
+rename ::tacky::otr::dsa_generate ::tacky_test_dsa::generate
+proc ::tacky::otr::dsa_generate {} {
     namespace upvar ::tacky_test_dsa Pool Pool Next Next Size Size
     if {[llength $Pool] < $Size} {
         set k [::tacky_test_dsa::generate]
-        lappend Pool [::tacky::crypto::otr::dsa_export $k]
+        lappend Pool [::tacky::otr::dsa_export $k]
         return $k
     }
-    set k [::tacky::crypto::otr::dsa_import [lindex $Pool $Next]]
+    set k [::tacky::otr::dsa_import [lindex $Pool $Next]]
     set Next [expr {($Next + 1) % $Size}]
     return $k
 }

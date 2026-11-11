@@ -18,6 +18,11 @@
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/omemo)
  *   X(Tackyolm)      the package tacky::olm, Olm and Megolm (Matrix's end-to-end
  *                    encryption) over tacky-olm (ext/olm)
+ *   X(Tackyotr)      the package tacky::otr, OTR version 3's cryptography over
+ *                    tacky-otr (ext/otr)
+ *   X(Tackymtproto)  the package tacky::mtproto, MTProto 2.0's end-to-end
+ *                    encryption (Telegram's secret chats) over tacky-mtproto
+ *                    (ext/mtproto)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -37,5 +42,7 @@
     X(Tackycore)            \
     X(Tackyomemo)           \
     X(Tackyolm)             \
+    X(Tackyotr)             \
+    X(Tackymtproto)         \
     X(Tackycrypto)            \
     TACKY_EXTENSIONS_AV(X)

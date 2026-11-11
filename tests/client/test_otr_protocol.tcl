@@ -12,8 +12,8 @@ fconfigure stdout -encoding utf-8
 fconfigure stderr -encoding utf-8
 
 namespace eval ::t {
-    variable KA [::tacky::crypto::otr::dsa_generate]
-    variable KB [::tacky::crypto::otr::dsa_generate]
+    variable KA [::tacky::otr::dsa_generate]
+    variable KB [::tacky::otr::dsa_generate]
     variable log {}
 }
 
@@ -91,8 +91,8 @@ test otr-protocol-query-ake-goes-encrypted-on-both-sides \
     set res [::t::pump $a $b [list $q]]
     set da [::tacky::xmpp::otr::describe $a]
     set db [::tacky::xmpp::otr::describe $b]
-    set fa [::tacky::xmpp::otr::hex [::tacky::crypto::otr::dsa_fingerprint $::t::KA]]
-    set fb [::tacky::xmpp::otr::hex [::tacky::crypto::otr::dsa_fingerprint $::t::KB]]
+    set fa [::tacky::xmpp::otr::hex [::tacky::otr::dsa_fingerprint $::t::KA]]
+    set fb [::tacky::xmpp::otr::hex [::tacky::otr::dsa_fingerprint $::t::KB]]
     set out [list $q [dict get $da state] [dict get $db state] \
         [expr {[dict get $da fingerprint] eq $fb}] [expr {[dict get $db fingerprint] eq $fa}] \
         [expr {[dict get $da ssid] eq [dict get $db ssid] && [string length [dict get $da ssid]] == 16}] \
@@ -509,7 +509,7 @@ test otr-protocol-a-fixed-tag-is-kept \
 
 test otr-protocol-close-frees-every-handle \
     {after an AKE, data and an SMP run, close leaves no OTR handle behind in the binding} -body {
-    set before [llength [info commands ::tacky::crypto::otr::*]]
+    set before [llength [info commands ::tacky::otr::*]]
     lassign [::t::encrypted] a b
     ::t::pump $a $b [::tacky::xmpp::otr::send $a x]
     ::t::pump $a $b [::tacky::xmpp::otr::smp_start $a s]

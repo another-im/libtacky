@@ -46,6 +46,8 @@
 #   tacky-crypto      libtacky_crypto.a         cargo --target aarch64-apple-ios[-sim]
 #   OMEMO ratchet     libtacky_omemo.a        cargo, its own workspace (with tacky-crypto)
 #   Olm and Megolm    libtacky_olm.a          cargo, its own workspace (vodozemac)
+#   OTR               libtacky_otr.a          cargo, its own workspace (with tacky-crypto)
+#   MTProto           libtacky_mtproto.a      cargo, its own workspace (with tacky-crypto)
 #
 # The store is none of these: it is the sqlite3 Tcl package (deps.mk's
 # sqlite3), SQLCipher over tacky-crypto, which the Makefile's ios-lib
@@ -92,6 +94,8 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
+TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -130,6 +134,8 @@ rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
 tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
 omemo_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_omemo.a
 olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
+otr_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_otr.a
+mtproto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mtproto.a
 
 # cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
 # CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
@@ -145,7 +151,8 @@ openssl_flags = -DOPENSSL_ROOT_DIR=$(call prefix_of,$(1)) -DOPENSSL_USE_STATIC_L
     -DOPENSSL_SSL_LIBRARY=$(call prefix_of,$(1))/lib/libssl.a
 
 ALL_ARCHIVES := $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))/lib/libssl.a \
-    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call omemo_of,$(s)) $(call olm_of,$(s)))
+    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call omemo_of,$(s)) $(call olm_of,$(s)) \
+    $(call otr_of,$(s)) $(call mtproto_of,$(s)))
 
 .PHONY: help check-xcode ios-deps libtacky-ios xcframework ios-check clean-ios FORCE
 FORCE:
@@ -245,10 +252,22 @@ $(call olm_of,$(1)): $(TACKY_OLM_SRCS)
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
+# OTR and MTProto for the slice: pure Rust, with tacky-crypto by path.
+$(call otr_of,$(1)): $(TACKY_OTR_SRCS)
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
+	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OTR_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+
+$(call mtproto_of,$(1)): $(TACKY_MTPROTO_SRCS)
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
+	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
-$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(call olm_of,$(1)) $(SQLCIPHER_AMALG) FORCE
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(call olm_of,$(1)) \
+        $(call otr_of,$(1)) $(call mtproto_of,$(1)) $(SQLCIPHER_AMALG) FORCE
 	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
 	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
 	    IOS_PREFIX=$(call prefix_of,$(1)) \
@@ -256,6 +275,8 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    IOS_CRYPTO_A=$(call tacky_crypto_of,$(1)) \
 	    IOS_OMEMO_A=$(call omemo_of,$(1)) \
 	    IOS_OLM_A=$(call olm_of,$(1)) \
+	    IOS_OTR_A=$(call otr_of,$(1)) \
+	    IOS_MTPROTO_A=$(call mtproto_of,$(1)) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef
@@ -263,11 +284,15 @@ endef
 RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                  -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/tacky-core/Cargo.lock
-CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*/*.rs) \
+CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_DIR)/tacky-crypto/Cargo.lock
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 TACKY_OLM_SRCS := $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
+TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                $(TACKY_MTPROTO_DIR)/Cargo.toml $(TACKY_MTPROTO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 

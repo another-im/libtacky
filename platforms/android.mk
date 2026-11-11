@@ -30,8 +30,9 @@
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
 # Rust FFI archive (tacky-core: the keyring and the stream core), tacky-crypto's
 # (what the tacky::crypto package and SQLCipher's provider call) and the OMEMO
-# ratchet's (tacky-omemo with its own tacky-crypto), and Olm and Megolm's
-# (tacky-olm, over vodozemac). The store itself is the
+# ratchet's (tacky-omemo with its own tacky-crypto), Olm and Megolm's
+# (tacky-olm, over vodozemac), and OTR's and MTProto's (tacky-otr and
+# tacky-mtproto, each with its own tacky-crypto). The store itself is the
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
 # shared amalgamation (see SQLCIPHER_BUILD below).
 #
@@ -102,6 +103,8 @@ A_PREFIX    := $(A_OUT)/prefix
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
+TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -143,8 +146,12 @@ A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), a workspace of its own too,
 # always release, in the same target tree.
 A_OLM := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_olm.a
+# OTR and MTProto (tacky-otr, tacky-mtproto, each with tacky-crypto),
+# workspaces of their own, always release, in the same target tree.
+A_OTR := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_otr.a
+A_MTPROTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mtproto.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM) $(A_OTR) $(A_MTPROTO)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -238,7 +245,7 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 # tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so nothing but the linker is needed.
 A_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
-$(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs $(A_TACKY_CRYPTO_DIR)/src/*/*.rs) $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(A_TACKY_CRYPTO_DIR)/Cargo.lock
+$(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(A_TACKY_CRYPTO_DIR)/Cargo.lock
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml \
 	    --release --lib --target $(ANDROID_TRIPLE)
 
@@ -250,6 +257,16 @@ $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 $(A_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
+$(A_OTR): $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+            $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OTR_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
+$(A_MTPROTO): $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                $(TACKY_MTPROTO_DIR)/Cargo.toml $(TACKY_MTPROTO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
@@ -275,6 +292,8 @@ libtacky-android: android-deps
 	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
 	    ANDROID_OMEMO_A=$(A_OMEMO) \
 	    ANDROID_OLM_A=$(A_OLM) \
+	    ANDROID_OTR_A=$(A_OTR) \
+	    ANDROID_MTPROTO_A=$(A_MTPROTO) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

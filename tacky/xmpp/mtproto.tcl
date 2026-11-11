@@ -1,6 +1,6 @@
 # tacky::xmpp::mtproto: the end-to-end protocol of Telegram's secret chats
 # (MTProto 2.0, core.telegram.org/api/end-to-end), the protocol only, in Tcl,
-# over tacky::crypto's mtproto commands (the Diffie-Hellman checks and
+# over tacky::mtproto's commands (tacky-mtproto: the Diffie-Hellman checks and
 # agreement, the key fingerprint, seal and open). No XMPP, no I/O, no clock
 # but the NOW a caller passes, no persistence of its own: one chat's state
 # is a dict the caller stores and hands back to every call, since a chat
@@ -146,6 +146,7 @@
 # function, so the five emoji match what the peer's app shows.
 
 package require tacky::crypto
+package require tacky::mtproto
 package provide tacky::xmpp::mtproto 0.1
 
 namespace eval ::tacky::xmpp::mtproto {
@@ -685,14 +686,14 @@ proc ::tacky::xmpp::mtproto::create {args} {
     set peer [dict get $o -peer_value]
     if {[catch {
         if {$role eq "recipient" && $peer ne ""} {
-            ::tacky::crypto::mtproto::dh_check $p $g $peer
+            ::tacky::mtproto::dh_check $p $g $peer
         } else {
-            ::tacky::crypto::mtproto::dh_check $p $g
+            ::tacky::mtproto::dh_check $p $g
         }
     } err]} {
         Fail DH "the DH config or the peer's value is refused: $err"
     }
-    lassign [::tacky::crypto::mtproto::dh_keypair $p $g $random] a ga
+    lassign [::tacky::mtproto::dh_keypair $p $g $random] a ga
     set xout [expr {$role eq "creator" ? 1 : 0}]
     return [dict create v $::tacky::xmpp::mtproto::STATE_VERSION \
         role $role state [expr {$role eq "creator" ? "requested" : "offered"}] \
@@ -748,7 +749,7 @@ proc ::tacky::xmpp::mtproto::restore {st} {
 proc ::tacky::xmpp::mtproto::Establish {st key now} {
     variable LAYER
     dict set st key $key
-    dict set st fp [::tacky::crypto::mtproto::key_fingerprint $key]
+    dict set st fp [::tacky::mtproto::key_fingerprint $key]
     dict set st key_hash [key_hash $key]
     dict set st key_created $now
     dict set st state ready
@@ -762,7 +763,7 @@ proc ::tacky::xmpp::mtproto::accept {st ga {now ""}} {
     if {[dict get $st role] ne "recipient" || [dict get $st state] ne "offered"} {
         Fail STATE "accept needs an offered chat"
     }
-    if {[catch {::tacky::crypto::mtproto::dh_agree [dict get $st p] [dict get $st a] $ga} key]} {
+    if {[catch {::tacky::mtproto::dh_agree [dict get $st p] [dict get $st a] $ga} key]} {
         Fail DH "the peer's g_a is refused: $key"
     }
     dict set st peer_value $ga
@@ -774,10 +775,10 @@ proc ::tacky::xmpp::mtproto::established {st gb fp {now ""}} {
     if {[dict get $st role] ne "creator" || [dict get $st state] ne "requested"} {
         Fail STATE "established needs a requested chat"
     }
-    if {[catch {::tacky::crypto::mtproto::dh_agree [dict get $st p] [dict get $st a] $gb} key]} {
+    if {[catch {::tacky::mtproto::dh_agree [dict get $st p] [dict get $st a] $gb} key]} {
         Fail DH "the peer's g_b is refused: $key"
     }
-    if {[::tacky::crypto::mtproto::key_fingerprint $key] != [Signed64 $fp]} {
+    if {[::tacky::mtproto::key_fingerprint $key] != [Signed64 $fp]} {
         Fail FINGERPRINT "the key's fingerprint is not the one announced"
     }
     dict set st peer_value $gb
@@ -882,7 +883,7 @@ proc ::tacky::xmpp::mtproto::Seal {st msg} {
 }
 
 proc ::tacky::xmpp::mtproto::SealTl {st tl} {
-    set sealed [::tacky::crypto::mtproto::seal [dict get $st key] [MyX $st] $tl]
+    set sealed [::tacky::mtproto::seal [dict get $st key] [MyX $st] $tl]
     return [binary format w [dict get $st fp]]$sealed
 }
 
@@ -993,7 +994,7 @@ proc ::tacky::xmpp::mtproto::ForgetExchange {st} {
 }
 
 proc ::tacky::xmpp::mtproto::StartRekey {st} {
-    lassign [::tacky::crypto::mtproto::dh_keypair [dict get $st p] [dict get $st g] \
+    lassign [::tacky::mtproto::dh_keypair [dict get $st p] [dict get $st g] \
         [::tacky::crypto::random 256]] a ga
     set id [RandomLong]
     dict set st exchange_id $id
@@ -1066,13 +1067,13 @@ proc ::tacky::xmpp::mtproto::OnKeyAction {st a now} {
             if {$reuse ne ""} {
                 lassign $reuse b gb
             } else {
-                lassign [::tacky::crypto::mtproto::dh_keypair [dict get $st p] [dict get $st g] \
+                lassign [::tacky::mtproto::dh_keypair [dict get $st p] [dict get $st g] \
                     [::tacky::crypto::random 256]] b gb
             }
-            if {[catch {::tacky::crypto::mtproto::dh_agree [dict get $st p] $b [dict get $a g_a]} key]} {
+            if {[catch {::tacky::mtproto::dh_agree [dict get $st p] $b [dict get $a g_a]} key]} {
                 return [Refuse $st $id dh]
             }
-            set fp [::tacky::crypto::mtproto::key_fingerprint $key]
+            set fp [::tacky::mtproto::key_fingerprint $key]
             dict set st exchange_id $id
             dict set st exchange_role accepter
             dict set st future_key $key
@@ -1085,11 +1086,11 @@ proc ::tacky::xmpp::mtproto::OnKeyAction {st a now} {
             if {$ours == 0 || $id != $ours || [dict get $st exchange_role] ne "requester"} {
                 return [list $st {} ""]
             }
-            if {[catch {::tacky::crypto::mtproto::dh_agree [dict get $st p] \
+            if {[catch {::tacky::mtproto::dh_agree [dict get $st p] \
                     [dict get $st exchange_a] [dict get $a g_b]} key]} {
                 return [Refuse $st $id dh]
             }
-            set fp [::tacky::crypto::mtproto::key_fingerprint $key]
+            set fp [::tacky::mtproto::key_fingerprint $key]
             if {$fp != [dict get $a key_fingerprint]} {
                 return [Refuse $st $id fingerprint]
             }
@@ -1157,7 +1158,7 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
     } else {
         return [list $st [list [dict create kind dropped reason key send {}]]]
     }
-    if {[catch {::tacky::crypto::mtproto::open $key [PeerX $st] \
+    if {[catch {::tacky::mtproto::open $key [PeerX $st] \
             [string range $data 8 23] [string range $data 24 end]} tl]} {
         return [list $st [list [dict create kind dropped reason crypto send {}]]]
     }

@@ -4,8 +4,9 @@
  *
  * The core extension calls the FFI through the one shared
  * libtacky_core.so beside it (deps.mk: tackycore.so's RUNPATH), tackyomemo calls the
- * ratchet's ABI it links in and exports, tackyolm likewise tacky-olm's, and
- * the profile lock calls libc's
+ * ratchet's ABI it links in and exports, tackyolm likewise tacky-olm's,
+ * tackyotr tacky-otr's and tackymtproto tacky-mtproto's, and the profile
+ * lock calls libc's
  * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the
  * real function (dlsym RTLD_NEXT) unless the environment variable
@@ -44,6 +45,8 @@
 #include "../../tacky-core/include/tacky_ffi.h"
 #include "../../tacky-omemo/include/tacky_omemo.h"
 #include "../../tacky-olm/include/tacky_olm.h"
+#include "../../tacky-otr/include/tacky_otr.h"
+#include "../../tacky-mtproto/include/tacky_mtproto.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int
@@ -63,13 +66,14 @@ fault(const char *name, int *code)
 }
 
 /* The real function: libc's are next in the global scope, the FFI's are in
- * libtacky_core.so, the ratchet's in tackyomemo.so and Olm's in tackyolm.so,
- * which Tcl's `load` brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
+ * libtacky_core.so, the ratchet's in tackyomemo.so, Olm's in tackyolm.so,
+ * OTR's in tackyotr.so and MTProto's in tackymtproto.so, which Tcl's `load`
+ * brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
  * by their sonames. */
 static void *
 real_fn(const char *name)
 {
-    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so", "tackyolm.so"};
+    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so", "tackyolm.so", "tackyotr.so", "tackymtproto.so"};
     void *f = dlsym(RTLD_NEXT, name);
     size_t i;
     for (i = 0; f == NULL && i < sizeof libs / sizeof libs[0]; i++) {
@@ -385,4 +389,41 @@ tacky_olm_keypair_new(tacky_olm_keypair_t **out)
     REAL(tacky_olm_keypair_new);
     if (fault(__func__, &code)) return code;
     return real(out);
+}
+
+int
+tacky_otr_dh_new(tacky_otr_dh_t **out)
+{
+    int code;
+    REAL(tacky_otr_dh_new);
+    if (fault(__func__, &code)) return code;
+    return real(out);
+}
+
+int
+tacky_otr_dsa_generate(tacky_otr_dsa_t **out)
+{
+    int code;
+    REAL(tacky_otr_dsa_generate);
+    if (fault(__func__, &code)) return code;
+    return real(out);
+}
+
+int
+tacky_mtproto_dh_check(const uint8_t p[256], int32_t g, const uint8_t *peer, size_t peer_len)
+{
+    int code;
+    REAL(tacky_mtproto_dh_check);
+    if (fault(__func__, &code)) return code;
+    return real(p, g, peer, peer_len);
+}
+
+int
+tacky_mtproto_open(const uint8_t key[256], int32_t x, const uint8_t msg_key[16], const uint8_t *ct,
+                   size_t ct_len, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    int code;
+    REAL(tacky_mtproto_open);
+    if (fault(__func__, &code)) return code;
+    return real(key, x, msg_key, ct, ct_len, out, out_cap, out_len);
 }
