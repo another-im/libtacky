@@ -152,6 +152,10 @@ snit::type tacky_muc {
     # live traffic takes over while we are joined (the service stops the
     # events then).
     variable SubRooms -array {}
+    # room -> 1 while the disco#info SubRoom asked of it is unanswered, and
+    # room -> the commands held for its answer (HoldForSubRoomInfo).
+    variable SubInfoPending -array {}
+    variable SubHeld -array {}
 
     # roomJid -> the {command onerror} pairs of a pending join, one per
     # `join` asked of the room while it was pending; answered together,
@@ -168,6 +172,9 @@ snit::type tacky_muc {
 
     # How long a room has to answer a join.
     typevariable JoinTimeoutMs 60000
+    # The most of a subscribed room's messages held for its disco#info
+    # (HoldForSubRoomInfo); past it they are read at once.
+    typevariable SUB_HELD_MAX 500
 
     # The clock a pending join's wait runs on, as iq.tcl's requests' do
     # (`iq live`): live while a stream is up, when the room has
@@ -382,6 +389,9 @@ snit::type tacky_muc {
         # A subscribed room's subject outlives the stream (the service tells
         # it again only on a change); who is in it and what it does are
         # asked again.
+        # What waited for a room's answer goes now, read by what is known.
+        foreach room [array names SubHeld] { $self ReleaseSubHeld $room }
+        array unset SubInfoPending *
         foreach room [array names SubRooms] {
             dict set SubRooms($room) occupants {}
             dict set SubRooms($room) members {}
@@ -4433,22 +4443,55 @@ snit::type tacky_muc {
         }
         if {[dict get $SubRooms($room) asked]} return
         dict set SubRooms($room) asked 1
+        set SubInfoPending($room) 1
         $client iq request -type get -to $room \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
             -command [mymethod OnSubRoomInfo $room]
     }
 
     method OnSubRoomInfo {room stanza} {
-        if {![info exists SubRooms($room)]} return
-        set info [$self ParseRoomInfo $room $stanza]
-        if {$info eq ""} return
-        dict set SubRooms($room) info $info
-        $self LearnKind $room $info
-        $self LearnName $room $info
-        # A joined room's own answer has been told already.
-        if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
-        $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
-        $self NoteRoomFeatures $room
+        unset -nocomplain SubInfoPending($room)
+        try {
+            if {![info exists SubRooms($room)]} return
+            set info [$self ParseRoomInfo $room $stanza]
+            if {$info eq ""} return
+            dict set SubRooms($room) info $info
+            $self LearnKind $room $info
+            $self LearnName $room $info
+            # A joined room's own answer has been told already.
+            if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
+            $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
+            $self NoteRoomFeatures $room
+        } finally {
+            $self ReleaseSubHeld $room
+        }
+    }
+
+    # A subscribed room's message that came before the room's disco#info
+    # answered waits for it: until then the room vouches for no occupant
+    # id (TrustsOccupantId), and the first message after a subscription
+    # was filed with none, so its author's correction, reaction or
+    # retraction under the id the next one carried matched nobody (interop
+    # #29 B7-8). $cmd runs once the answer is in, whatever it says (or the
+    # stream is gone); 1 when held, 0 when there is nothing to wait for.
+    method HoldForSubRoomInfo {room cmd} {
+        if {![info exists SubInfoPending($room)]} { return 0 }
+        if {[info exists SubHeld($room)] && [llength $SubHeld($room)] >= $SUB_HELD_MAX} {
+            return 0
+        }
+        lappend SubHeld($room) $cmd
+        return 1
+    }
+
+    method ReleaseSubHeld {room} {
+        if {![info exists SubHeld($room)]} return
+        set held $SubHeld($room)
+        unset SubHeld($room)
+        foreach cmd $held {
+            if {[catch {uplevel #0 $cmd} err]} {
+                jlog warn "muc: a held message of $room: $err"
+            }
+        }
     }
 
     # Our occupant id in a subscribed room, off the echo of a send of ours

@@ -3496,7 +3496,7 @@ snit::type tacky_message {
     # missing, so what is ours is told by our send's origin-id (SubscribedOwnId).
     # A room we are joined to meanwhile sends its live traffic, and a copy
     # that still comes this way goes the live way.
-    method OnSubscribedRoomMessage {room stanza} {
+    method OnSubscribedRoomMessage {room stanza {released 0}} {
         if {[catch {jid norm [jid bare $room]} room]} return
         set from [xsearch $stanza -get @from]
         if {![jid valid $from] || [jid norm [jid bare $from]] ne $room} {
@@ -3517,6 +3517,12 @@ snit::type tacky_message {
         # What the room vouches for (occupant ids, stanza-ids) is asked of
         # it once, as a join asks it.
         catch {$client muc SubRoom $room}
+        # And what it says is waited for: before it the room vouches for no
+        # occupant id, and a message read then keeps none for good.
+        if {!$released && ![catch {$client muc HoldForSubRoomInfo $room \
+                [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
+            return
+        }
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         set ownId [$self SubscribedOwnId $room $stanza]
