@@ -898,7 +898,7 @@ namespace eval ::tacky::core::wire {
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict timestamp int}
         message/thread_id {timestamp int}
-        message/upload_slot {size int}
+        message/upload_slot {at int size int}
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}

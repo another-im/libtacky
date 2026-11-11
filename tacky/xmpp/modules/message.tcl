@@ -7167,8 +7167,13 @@ snit::type tacky_message {
     # longer -- XEP-0454 is AES-256-GCM and the tag rides with the ciphertext
     # -- and the slot is asked for that, since the server enforces the size it
     # was told against the body it receives.
+    #
+    # `-at` (since 1.2.11) says the file is for a scheduled send (send_file
+    # -url -at): such a file never goes to the chat's gateway, which would
+    # have to keep it until it goes (as `file upload -peer` is never told
+    # for a scheduled file); the account's own service as for any chat.
     method upload_slot {args} {
-        array set opts {-chat "" -name "" -size 0 -mime "" \
+        array set opts {-chat "" -name "" -size 0 -mime "" -at "" \
             -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_slot \
@@ -7188,6 +7193,7 @@ snit::type tacky_message {
         # file in the clear (UploadPeer, since 1.2.11); the account's own
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
+        if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
         if {[$client file AtGateway $peer]} {
             $client file GatewayService $peer [mymethod OnGatewayForSlot \
                 $chatJid $encMode $opts(-name) $opts(-size) $mime $opts(-command) $opts(-onerror)]

@@ -1171,7 +1171,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                          timestamp?: timestamp_us}   -> string
     message thread_id {acc: jid, chat: jid, id?: string, timestamp?: timestamp_us} -> MessageThreadAnchor
     message threads {acc: jid, chat: jid}                       -> [ThreadRow]
-    message upload_slot {acc: jid, chat: jid, name: string, size: int, mime?: string} -> UploadSlot
+    message upload_slot {acc: jid, chat: jid, name: string, size: int, at?: timestamp_us,
+                         mime?: string}   -> UploadSlot
     message uploaded {acc: jid, chat: jid, url: string, id?: string, timestamp?: timestamp_us} -> string
 
     GotoResult = {anchor: timestamp_us, bounded_after: bool, bounded_before: bool,
@@ -1230,7 +1231,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `set_caption`: Since 1.1.5. Set, change or remove the caption of one of our own media rows (a file or an album): with no caption attached it sends a new caption message attached to the row (XEP-0367), with one it corrects that message (XEP-0308), and an empty caption retracts it (XEP-0424; kept as history under preserve_history). The row comes again as `message <Edited>`. Answers the caption row's stamp, "" once removed.
 - `thread_id`: The thread a client opens from a message: the id that names it and the thread the message is itself in.
 - `threads`: A chat's XEP-0201 threads, newest activity first.
-- `upload_slot`: An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service.
+- `upload_slot`: An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service. A scheduled file's (`at`) never goes to the gateway.
 - `uploaded`: A host that PUT the bytes itself after \<UploadNeeded\> finishes the row with the URL. A secret chat's row (OTR, MTProto) is its module's own upload and is refused with errorcode {OTR REFUSED secret} or {MTPROTO REFUSED file} (since 1.1.3): nothing of it is sent in clear.
 
 Internal, the modules' own plumbing rather than an API: `call_history`, `insert_p2p_offer`, `log_call`, `mark_p2p_received`, `mark_p2p_state`, `max_timestamp`.

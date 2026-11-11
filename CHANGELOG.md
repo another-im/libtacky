@@ -15,7 +15,8 @@ Host-visible
   nothing of the file is stored on the account's server.
   `message send_file`, a forward's re-upload and `message upload_slot`
   (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
-  scheduled file keep to the account's own service. A peer that lists
+  scheduled file keep to the account's own service (`message
+  upload_slot` takes `at` for a host's scheduled file). A peer that lists
   no uploads, or gives no slot, leaves the file to the account's own
   service as before. `file upload` takes `peer` (the chat) for it. No
   setting.

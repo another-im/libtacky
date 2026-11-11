@@ -7202,10 +7202,11 @@
         },
         "upload_slot": {
           "kind": "request",
-          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service.",
+          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service. A scheduled file's (`at`) never goes to the gateway.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.2.11. The file is for a scheduled send (`send_file` with `url` and `at`): its slot is never the chat's gateway's, which would have to keep the file until it goes; the account's own service, encrypted as the chat's rules say. Absent or 0: an ordinary send."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": true, "doc": "The file name."},
