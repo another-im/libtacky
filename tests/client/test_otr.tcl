@@ -1464,3 +1464,55 @@ test otr-an-answer-after-giving-up-is-a-request \
         }
         list $gaveUp $asked [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
     } -result {plaintext pending encrypted encrypted}
+
+# The user's ruling, 2026-11-11: a secret chat holds OTR's rows and nothing
+# else. A row of another encryption for its full JID is not stored; rows a
+# 0.8.1 store filed there from the archive leave its page, preview and
+# counts for the archive table (never deleted), when the chat's history is
+# read and when the module starts.
+proc ::otrt::foreign {ts body} {
+    c message messagestore store [list [dict create \
+        timestamp $ts chat_jid $::otrt::RFULL from_jid $::otrt::RFULL body $body \
+        encryption omemo server_id sid$ts own_id "" origin_id o$ts]]
+}
+
+test otr-a-secret-chat-stores-no-row-of-another-encryption \
+    {an OMEMO row for a secret chat's full JID is not stored; an OTR one is} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        ::otrt::foreign 1000 "omemo from the archive"
+        c message messagestore store [list [dict create \
+            timestamp 2000 chat_jid $::otrt::RFULL from_jid $::otrt::RFULL body "otr text" \
+            encryption otr server_id "" own_id "" origin_id x2000]]
+        ::otrt::bodies c $::otrt::RFULL
+    } -result {{otr text}}
+
+test otr-rows-a-0.8.1-store-filed-leave-the-secret-chat-on-history \
+    {rows filed under the full JID before it was a secret chat: history shows none, the row has no preview, the archive table keeps them} \
+    {*}$::otrt::common -body {
+        ::otrt::foreign 1000 "omemo one"
+        ::otrt::foreign 2000 "omemo two"
+        c otr start -jid $::otrt::RFULL
+        set ::otrt::page ""
+        c message history -chat $::otrt::RFULL -limit 50 \
+            -command [list apply {{msgs} { set ::otrt::page $msgs }}]
+        update
+        set e [::otrt::entry c $::otrt::RFULL]
+        list [llength $::otrt::page] [llength [::otrt::bodies c $::otrt::RFULL]] \
+            [dict exists $e last_message] \
+            [lmap r [c message messagestore archived $::otrt::RFULL] {dict get $r body}]
+    } -result {0 0 0 {{omemo one} {omemo two}}}
+
+test otr-rows-a-0.8.1-store-filed-leave-the-secret-chat-at-start \
+    {a fresh otr module (a restart) moves a known secret chat's non-OTR rows to the archive table once the store is up} \
+    {*}$::otrt::common -body {
+        ::otrt::foreign 1000 "omemo one"
+        c otr start -jid $::otrt::RFULL
+        set before [llength [::otrt::bodies c $::otrt::RFULL]]
+        set fresh [tacky_otr %AUTO% -client c]
+        update
+        set out [list $before [llength [::otrt::bodies c $::otrt::RFULL]] \
+            [llength [c message messagestore archived $::otrt::RFULL]]]
+        $fresh destroy
+        set out
+    } -result {1 0 1}

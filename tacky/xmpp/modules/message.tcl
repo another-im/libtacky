@@ -9731,6 +9731,13 @@ snit::type tacky_message {
 
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
+        # An OTR secret chat shows OTR's rows alone: any other a 0.8.1
+        # store filed under its full JID leaves the page for the archive
+        # table first (messagestore archiveForeign), never deleted.
+        if {[$client privateChat $chatJid] eq "otr"
+                && [$messagestore archiveForeign $chatJid]} {
+            catch {$client chatlist EmitEntry $chatJid}
+        }
         set local [$self GetLocal $chatJid $before $after $limit $scope]
         set localMessages [dict get $local messages]
         set bounded [dict get $local bounded]

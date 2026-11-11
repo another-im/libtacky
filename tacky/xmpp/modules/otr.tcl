@@ -273,6 +273,8 @@ snit::type tacky_otr {
     variable Seq 0
     # The `after` of the next ExpireRequests, "" while none is due.
     variable ExpireTimer ""
+    # The `after idle` of SweepForeign, "" once run.
+    variable SweepTimer ""
     # full JID -> the `after` of its AwaitExpired, while one is due.
     variable AwaitTimers -array {}
     # When this module was made (clock microseconds): a pending row of ours
@@ -291,6 +293,9 @@ snit::type tacky_otr {
         set Started [clock microseconds]
         set Tagged [dict create]
         $self LoadChats
+        # The rows a 0.8.1 store filed in a secret chat that are not OTR's
+        # leave it once the store is up (SweepForeign).
+        if {[dict size $Chats]} { set SweepTimer [after idle [mymethod SweepForeign]] }
         if {[$self Enabled]} {
             $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
         }
@@ -299,6 +304,7 @@ snit::type tacky_otr {
     destructor {
         if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
         foreach t [array names AwaitTimers] { after cancel $AwaitTimers($t) }
+        if {$SweepTimer ne ""} { after cancel $SweepTimer }
         dict for {jid c} $Chats {
             if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
         }
@@ -331,6 +337,19 @@ snit::type tacky_otr {
                 dict set c fpchanged [expr {$changed eq "1"}]
             }
             dict set Chats $jid $c
+        }
+    }
+
+    # Every known secret chat's non-OTR rows moved to the archive table
+    # (messagestore archiveForeign: hidden from its page, preview and
+    # counts, nothing deleted); a row that changed is said again.
+    method SweepForeign {} {
+        set SweepTimer ""
+        dict for {jid c} $Chats {
+            if {![catch {$client message messagestore archiveForeign $jid} n] && $n > 0} {
+                jlog info "OTR: $n rows that were not OTR's left the secret chat $jid"
+                catch {$client chatlist EmitEntry $jid}
+            }
         }
     }
 
