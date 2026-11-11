@@ -373,6 +373,17 @@ snit::type tacky_messagestore {
     method store {messages} {
         if {[llength $messages] == 0} { return {} }
         set jid [dict get [lindex $messages 0] chat_jid]
+        # An OTR secret chat holds OTR's rows and nothing else (the user,
+        # 2026-11-11): a row of any other encryption for its full JID (an
+        # archive page, a carbon, an OMEMO message from that device) is
+        # not stored in it.
+        if {[$self OtrOnly $jid]} {
+            set messages [lmap m $messages {
+                if {[dict getdef $m encryption ""] ne "otr"} continue
+                set m
+            }]
+            if {![llength $messages]} { return {} }
+        }
         set confirmed {}
         set inserted {}
         $db transaction {
@@ -3401,6 +3412,50 @@ snit::type tacky_messagestore {
         if {$id eq ""} { return 0 }
         $db exists {SELECT 1 FROM message_deleted
             WHERE account_id=$account AND chat_jid=$chatJid AND wire_id=$id}
+    }
+
+    # Whether $chatJid is an OTR secret chat, whose rows are OTR's alone.
+    method OtrOnly {chatJid} {
+        set client $options(-client)
+        if {$client eq "" || [string first / $chatJid] < 0} { return 0 }
+        expr {![catch {$client privateChat $chatJid} p] && $p eq "otr"}
+    }
+
+    # An OTR secret chat's rows that are not OTR's -- what a 0.8.1 store
+    # filed under the device's full JID from the archive (OMEMO the device
+    # could not read) -- moved to message_archive as clearChat moves a
+    # chat's rows: out of the page, the preview and the counts, nothing
+    # deleted. Its unreadable bookkeeping goes with them (OTR keeps none).
+    # Returns how many rows left the chat.
+    method archiveForeign {chatJid} {
+        set now [clock microseconds]
+        set n 0
+        $db transaction {
+            set stamps {}
+            $db eval {SELECT * FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND kind='message' AND encryption != 'otr'} r {
+                set row {}
+                foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+                set rowTs $r(timestamp)
+                $db eval {INSERT OR REPLACE INTO message_archive
+                    (account_id, chat_jid, timestamp, archived_at, row)
+                    VALUES ($account, $chatJid, $rowTs, $now, $row)}
+                lappend stamps $rowTs
+            }
+            foreach ts $stamps {
+                $db eval {DELETE FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND timestamp=$ts}
+                incr n [$db changes]
+            }
+            if {$n} {
+                $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid}
+                $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
+                    AND chat_jid=$chatJid}
+                set Marks [dict remove $Marks $chatJid]
+            }
+        }
+        return $n
     }
 
     # The rows clearChat moved out of $chatJid (every chat's with ""), as
