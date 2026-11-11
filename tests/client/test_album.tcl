@@ -252,6 +252,47 @@ test album-never-plain-goes-file-by-file-encrypted \
         }
     } -result {2 {1 1} 2 1 1 0 0 0}
 
+test album-file-by-file-caption-follows-every-file \
+    {sent file by file, the caption goes after every file's message, not only the last's: a first file whose upload ends last still goes before it (interop #29 wave 3, hint-2), and one that fails lets it go} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set dir [file join /tmp album_cap_[pid]]
+        file mkdir $dir
+        foreach n {one.jpg two.jpg three.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
+        set k [string repeat 11 44]
+        set out {}
+        album_stub_uploads
+        try {
+            # The second file is up first, the first after; then the
+            # first's upload fails in a second album.
+            foreach failFirst {0 1} {
+                $::_client conn clear
+                set ::uploads {}
+                tacky message send_album -acc $acc -chat bob@example.com -caption "the trip" \
+                    -files [list [dict create path $dir/one.jpg] [dict create path $dir/two.jpg]]
+                lassign $::uploads first second
+                {*}[dict get $second -command] aesgcm://up.example/two.jpg#$k
+                update
+                set early [lmap m [album_messages] { xsearch $m body -get body }]
+                if {$failFirst} {
+                    {*}[dict get $first -onerror] "upload refused"
+                } else {
+                    {*}[dict get $first -command] aesgcm://up.example/one.jpg#$k
+                }
+                update
+                lappend out $early [lmap m [album_messages] {
+                    set b [xsearch $m body -get body]
+                    expr {[string match aesgcm://* $b] ? [file tail [lindex [split $b #] 0]] : $b}
+                }]
+            }
+        } finally {
+            album_unstub_uploads
+            file delete -force $dir
+        }
+        set out
+    } -result [list [list aesgcm://up.example/two.jpg#[string repeat 11 44]] {two.jpg one.jpg {the trip}} \
+        [list aesgcm://up.example/two.jpg#[string repeat 11 44]] {two.jpg {the trip}}]
+
 test album-failed-file-retries-from-where-it-stopped \
     {a failed upload fails the row; retry_upload goes on with the file still without a url} \
     {*}$common -body {

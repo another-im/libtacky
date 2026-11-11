@@ -2529,6 +2529,33 @@ snit::type tacky_jinglefile {
         unset -nocomplain Fd($sid)
         dict set Sessions $sid state flushing
         dict set Sessions $sid done_timer [after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
+        if {[dict get $Sessions $sid transport] eq "socks5"
+                && [dict get $Sessions $sid s5b_chan] ne ""} {
+            $self S5bHalfClose $sid [dict get $Sessions $sid s5b_chan]
+        }
+    }
+
+    # The file is all written on the SOCKS5 stream: once the channel's
+    # buffer is on the wire, our end of it is shut for writing, the end of
+    # the bytestream a proxy relays on (since 1.2.10). Prosody's
+    # mod_proxy65 kept the last bytes it read in its relay until the
+    # sender's side closed, and we closed only after DONE_GRACE_MS without
+    # the receiver's word, which never came (interop #29 wave 3, 0065-1).
+    # The receiver reads the bytes ahead of the end, and an end after the
+    # last byte is no failure on either side (S5bReadable); the session
+    # still waits for the receiver's word.
+    method S5bHalfClose {sid chan} {
+        if {![dict exists $Sessions $sid] || [dict get $Sessions $sid s5b_chan] ne $chan
+                || [dict get $Sessions $sid state] ne "flushing"} return
+        if {[catch {chan pending output $chan} n]} return
+        if {$n > 0} {
+            fileevent $chan writable [mymethod S5bHalfClose $sid $chan]
+            return
+        }
+        catch {fileevent $chan writable {}}
+        if {[catch {close $chan write} err]} {
+            jlog debug "jinglefile $sid: the SOCKS5 stream's write side not shut: $err"
+        }
     }
 
     # No word from the receiver within the grace: the transfer fails
@@ -3288,7 +3315,7 @@ snit::type tacky_jinglefile {
         }
         dict set Sessions $sid s5b_chan $chan
         dict set Sessions $sid s5b_dialed ""
-        fconfigure $chan -blocking 0 -translation binary -buffering full -buffersize 65536
+        fconfigure $chan -blocking 0 -translation binary -buffering full -buffersize $S5B_WRITE
         dict set Sessions $sid state active
         $self ArmStallTimer $sid
         fileevent $chan readable [mymethod S5bReadable $sid $chan]
@@ -3302,8 +3329,15 @@ snit::type tacky_jinglefile {
     }
 
     # One chunk per writable event, with no more than S5B_BUFFERED waiting
-    # in the channel's own buffer.
+    # in the channel's own buffer, which hands the socket S5B_WRITE bytes a
+    # write (since 1.2.10; the whole chunk before): Prosody's mod_proxy65
+    # reads a relayed stream 4096 bytes at a time (interop #29 wave 3,
+    # 0065-1 on Prosody, run 20261111-041442: one 7000-byte write stalled
+    # in its relay, 1000-byte ones crossed). What fixed the stall is the
+    # end of the stream after the last byte (S5bHalfClose); the smaller
+    # writes are the relay's own size.
     typevariable S5B_CHUNK 65536
+    typevariable S5B_WRITE 4096
     typevariable S5B_BUFFERED 262144
     method S5bPump {sid chan} {
         if {![dict exists $Sessions $sid] || ![info exists Fd($sid)]

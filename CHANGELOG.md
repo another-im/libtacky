@@ -1,5 +1,61 @@
 # Changes
 
+## 1.2.10 — 2026-11-11
+
+Built on 1.2.9 (862ed8ad). A patch of the 1.2 line: the interop VM
+runs' wave 3 (issue 29) and the MUC fuzzer's next findings, bookmarks
+against the rooms among them.
+
+Host-visible
+- XEP-0470 attachments: an item is taken only when the service stamped
+  it with its publisher, or, unstamped, when the service says it checks
+  ids itself (urn:xmpp:pubsub-attachments:1 in its disco#info, asked once
+  a session); other unstamped items are left out of `microblog
+  attachments` and their reactions. `MicroblogAttachment.verified` says
+  so. Our attachments nodes ask the service to stamp items
+  (pubsub#itemreply publisher). A service that does neither, MongooseIM
+  6.10's among them, shows no reactions.
+- `muc join` on a roster contact's JID is refused before anything is
+  written, unless a bookmark names it as a room; a join whose disco#info
+  answers for a user account is given up, its presence taken back.
+  Either fails with "This is a contact, not a group chat" and `<Error>`
+  not-acceptable, and the JID stays a contact for the session.
+- `file keep` takes the storage service's answer only as an https URL on
+  a host within the storage service's, the upload service's or the
+  account's domain; otherwise the call fails (docs/protocol/storage-0.md).
+- Tcl hosts and modules: new `$client pubsub keeps NODE` (a module that
+  keeps a node's current item in the store; mood, activity, tune and
+  geoloc do) and `$client readyAdopted` (whether the last `<Ready>` was
+  an adopted stream's).
+
+Fixes
+- A contact's mood, activity, tune or location node deleted, purged or
+  emptied while we were signed out is learnt after the next sign-in:
+  30 s after a fresh `<Ready>` each kept publisher no event came from is
+  asked for the node's newest item.
+- SOCKS5 file transfer: our end is shut for writing after the last byte
+  and the socket takes 4 KiB a write, so a relay that holds the tail
+  until a side closes (Prosody's mod_proxy65) passes it on; the
+  integration test runs on Prosody again.
+- An album sent file by file sends its caption after every file's
+  message, not only after the last file's.
+- MUC (fuzzer): no self-ping and no presence of ours between a nick
+  change and the room's answer; a join left before any answer is not
+  asked again; joins given up are remembered and a late answer to one
+  leaves the room; an earlier stay's 110 removal or a pre-existing
+  session's unavailable no longer ends a pending join.
+- Bookmarks (fuzzer): no event of a room is acted on while our own write
+  of it is out, so the echo of an earlier publish no longer rejoins a
+  room just left; a room that removed us is rejoined at most once per
+  60 s, never dropped.
+
+Build
+- audit.toml lets through the four hickory-proto 0.24.4 advisories
+  published on 2026-11-11 (RUSTSEC-2026-0487, -0489, -0490: zone-text
+  parsing tacky-core never does; -0491: a transient allocation of up to
+  about 18 MB per hostile DNS answer), fixed only in 0.26.2; the hickory
+  0.26 port stays the follow-up.
+
 ## 1.2.9 — 2026-11-11
 
 Built on 1.2.8 (dfeb738e). A patch of the 1.2 line: files are never

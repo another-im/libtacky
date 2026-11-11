@@ -656,6 +656,38 @@ test file-keep-of-an-aesgcm-url-refuses-a-plain-http-answer {XEP-0454: a kept ae
     list $::_kept $::_why
 } -result {NONE {keep answered with a url that is not https}}
 
+# The answer to a keep the last written command asked, naming $url.
+proc file_keep_answer {url} {
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from storage.test.example.com {
+        j command -ns http://jabber.org/protocol/commands -node keep -status completed {
+            j x -ns jabber:x:data -type result {
+                j field -var url { j value -body $url }
+            }
+        }
+    }]
+}
+
+test file-keep-refuses-another-hosts-url {a keep answer naming a host outside the storage service's, the upload service's and the account's domains is refused, an aesgcm key never put on it, and a plain http answer for a plain file too (interop #29 wave 3, storage-2)} {*}$file_env -body {
+    file_seed_two_services
+    set frag [string repeat "0a" 12][string repeat "ab" 32]
+    set out {}
+    foreach {sent answer} [list \
+            "aesgcm://dl.test.example.com:5446/upload/s1/pic.png#$frag" https://evil.example.net/kept/pic.png \
+            https://dl.test.example.com:5446/upload/s1/a.txt https://test.example.com.evil.net/a.txt \
+            https://dl.test.example.com:5446/upload/s1/a.txt http://dl.test.example.com:5280/storage/a.txt \
+            https://dl.test.example.com:5446/upload/s1/a.txt https://share.test.example.com/u/a.txt] {
+        set ::_kept NONE
+        set ::_why NONE
+        $::_client conn clear
+        $::_client file keep -url $sent \
+            -command [list apply {{u} {set ::_kept $u}}] -onerror [list apply {{w} {set ::_why $w}}]
+        file_keep_answer $answer
+        lappend out [list $::_kept $::_why]
+    }
+    set out
+} -result {{NONE {keep answered with a url on another host}} {NONE {keep answered with a url on another host}} {NONE {keep answered with a url that is not https}} {https://share.test.example.com/u/a.txt NONE}}
+
 test file-keep-without-storage-fails {keep against a server with no storage service reports it} {*}$file_env -body {
     $::_client conn clear
     $::_client file DiscoverService [list apply {{s} {}}]

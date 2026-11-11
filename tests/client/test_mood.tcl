@@ -560,3 +560,25 @@ test mood-clear-ends-the-pending-expiry {a clear published before the expiry dro
         mood_answer [mood_last_publish] result
         list $pending [c setting get -key mood_expiry_pending]
     } -result {1 {}}
+
+test mood-node-deleted-while-away-is-forgotten {after a sign-in a kept mood whose node is gone (item-not-found) is forgotten (interop #29 wave 3, 0107-1); the mood node is among the kept ones (pubsub keeps)} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push alice@example.com happy "kept from before"]
+        set ::tacky_pubsub::RecheckDelayMs 0
+        try {
+            c bus publish <Ready>
+            update
+        } finally {
+            set ::tacky_pubsub::RecheckDelayMs 30000
+        }
+        set iq ""
+        foreach w [lreverse [c.conn get_written]] {
+            if {[xsearch $w pubsub items -get @node] eq "http://jabber.org/protocol/mood"
+                    && [xsearch $w -get @to] eq "alice@example.com"} { set iq $w; break }
+        }
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from alice@example.com {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list [expr {$iq ne ""}] [dict get [c mood get -jid alice@example.com] mood]
+    } -result {1 {}}

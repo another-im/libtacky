@@ -384,6 +384,10 @@ snit::type tacky_client {
     # 1 while the adopted stream is not ready yet: its next ready, a
     # resume, is the modules' first (AdoptedReady).
     variable ModulesFresh 0
+    # 1 while the <Ready> said is an adopted stream's (AdoptedReady): the
+    # server's pushes of the session start went to the call tier
+    # (readyAdopted, pubsub.tcl's recheck of kept items skips it).
+    variable ReadyAdopted 0
     # The handover's stanzas the conn delivered between the two clients.
     variable AdoptHeld {}
     # Set once this client's conn was handed over (HandOver).
@@ -526,8 +530,11 @@ snit::type tacky_client {
     # The modules' first ready on an adopted stream (see above). AckHeld is
     # the stream's, not this client's: it stays as the handover said until
     # a new connection's ready (OnReady), whose Connected rewound the count.
+    method readyAdopted {} { return $ReadyAdopted }
+
     method AdoptedReady {} {
         set ModulesFresh 0
+        set ReadyAdopted 1
         set options(-jid) [$self BoundJid]
         catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
@@ -1145,6 +1152,7 @@ snit::type tacky_client {
             # A fresh session: the server says everything again, the
             # ledger starts over.
             set ModulesFresh 0
+            set ReadyAdopted 0
             set Ledger {}
             set LedgerSubs {}
             set WireCaps ""

@@ -86,14 +86,19 @@ tungstenite = { version = "0.30.0", optional = true, features = ["rustls-tls-nat
 # A certificate's fingerprint and tls-server-end-point (src/stream/certtrust.rs).
 sha2 = { version = "0.10", optional = true }
 # RFC 6120 §3.2.1 / XEP-0368 SRV lookups (src/stream/srv.rs), with the
-# system's resolver configuration. Only the synchronous `Resolver` is used,
-# so the runtime it brings up is a current-thread one that lives for one
-# lookup. No DNS-over-anything: the stub resolver is what the machine
-# already trusts.
+# system's resolver configuration: hickory's async resolver, driven by a
+# current-thread tokio runtime that lives for one lookup (tokio's `rt`,
+# `net` and `time`, all already hickory's). No DNS-over-anything: the stub
+# resolver is what the machine already trusts. hickory's own reading of the
+# configuration (`system-config`) only on Windows (the registry, through
+# ipconfig); elsewhere srv.rs reads /etc/resolv.conf with resolv-conf, as
+# hickory 0.24 did, rather than 0.26's JNI call on Android (ndk-context,
+# which an embedded library cannot count on) and SystemConfiguration on Apple.
 # A Unicode domain's A-label for TLS (src/stream/certtrust.rs): rustls takes
 # ASCII names only. Already in the tree through hickory's own IDN handling.
 idna = { version = "1.1", optional = true }
-hickory-resolver = { version = "0.24", optional = true, default-features = false, features = ["system-config", "tokio-runtime"] }
+hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio"] }
+tokio = { version = "1.54", optional = true, default-features = false, features = ["rt", "net", "time"] }
 
 # The I/O thread's wakeup and wait (src/stream/wakeup.rs) and the dial's
 # connect (src/stream/transport.rs) are the places the crate touches the
@@ -104,8 +109,12 @@ hickory-resolver = { version = "0.24", optional = true, default-features = false
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
 
+[target.'cfg(not(windows))'.dependencies]
+resolv-conf = { version = "0.7.6", optional = true, features = ["system"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking_WinSock"] }
+hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["system-config", "tokio"] }
 
 [dev-dependencies]
 # Certificates for the TLS tests, generated in the test rather than checked
@@ -128,7 +137,7 @@ default = ["net"]
 ## socket for a host's own protocol). Off, the ffi module is the keyring
 ## and the fragment parser, and with `browser` the stream over the page's
 ## WebSocket (the page has no sockets: no connect in that build).
-net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver", "dep:idna"]
+net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver", "dep:tokio", "dep:resolv-conf", "dep:idna"]
 ## The stream core over the page's WebSocket and timers instead
 ## (wasm32-unknown-emscripten). It pulls in no dependencies: the browser is
 ## the dependency.
