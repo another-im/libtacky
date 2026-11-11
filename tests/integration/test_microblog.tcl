@@ -81,9 +81,13 @@ namespace eval ::test::microblog_int {
     # no <node>+notify feature, no message), explicit XEP-0060 subscribers
     # included, so romeo, subscribed to his post's attachments node
     # (answered subscription='subscribed'), never hears juliet's reaction.
+    # notMongoose since 1.2.10: an attachments item is taken only when the
+    # service stamps its publisher or says it checks ids itself
+    # (urn:xmpp:pubsub-attachments:1); MongooseIM 6.10.0 does neither (see
+    # the header), so juliet's reaction is dropped there, by design.
     test microblog-int-a-contacts-post-commented-reacted-and-retracted \
         {romeo's post reaches juliet by +notify; she reads it, comments and reacts, which romeo hears; he retracts it and she is told} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
             server_befriend $ROMEO $JULIET
             # Our caps (with +notify) are the server's to read once the
             # subscription stands; give the presence a moment.
@@ -129,9 +133,13 @@ namespace eval ::test::microblog_int {
     # Interop C10: Prosody's default node keeps one item, and the
     # attachments node was made without max_items, so romeo's own reaction
     # went when juliet's came.
+    # notMongoose since 1.2.10: an attachments item is taken only when the
+    # service stamps its publisher or says it checks ids itself
+    # (urn:xmpp:pubsub-attachments:1); MongooseIM 6.10.0 does neither (see
+    # the header), so juliet's reaction is dropped there, by design.
     test microblog-int-the-attachments-node-keeps-every-reactor \
         {romeo's reaction to his own post and juliet's are both on its attachments node, one item per JID (XEP-0470)} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
             server_befriend $ROMEO $JULIET
             set pub [call microblog publish -acc $ROMEO -title {Two reactions} -comments 0]
             set id [lindex $pub 1]
