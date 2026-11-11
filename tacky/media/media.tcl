@@ -119,6 +119,9 @@
 #                 track of ours and is answered recvonly, without an error;
 #                 audio lines renegotiate as video ones do (webrtc)
 #   sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
+#                 The host app and the page declare these three as they
+#                 announce them (opened with -sfu-caps naming them, since
+#                 1.3.0); unsaid, 0
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
 #                 function and its context, tacky-media's frame transform
@@ -172,7 +175,9 @@
 #   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
 #     ;# further options reach the backend as they are, for what its
 #     ;# events need beyond the API (see media_remote.tcl); one ignores
-#     ;# what it does not know
+#     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
+#     ;# names an SFU call's leg for the host and the page (createPeer's
+#     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
 #   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?

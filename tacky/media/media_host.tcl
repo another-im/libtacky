@@ -121,6 +121,13 @@ namespace eval ::tacky::media::host {
     variable FrameE2ee {}
     variable FRAME_MODES {transform cryptor}
 
+    # What the app's pcs do for an SFU call (since 1.3.0): `open -sfu-caps
+    # {multiReceive recvonlyOffer sendonly}` names the ones it has
+    # (tacky::media's capabilities of those names); an app that never said
+    # has none of them.
+    variable SfuCaps {}
+    variable SFU_CAPS {multiReceive recvonlyOffer sendonly}
+
     # A candidate with no mid means the audio m-line: the one a caller cannot
     # name for itself, and the only m-line a call is guaranteed to have.
     variable DEFAULT_MID audio
@@ -156,6 +163,8 @@ proc ::tacky::media::host::Open {args} {
     variable IceRestart
     variable FrameE2ee
     variable FRAME_MODES
+    variable SfuCaps
+    variable SFU_CAPS
     if {[dict exists $args -emit]} {
         set Emit [dict get $args -emit]
     }
@@ -173,6 +182,15 @@ proc ::tacky::media::host::Open {args} {
             }
         }
         set FrameE2ee [lsort -unique $modes]
+    }
+    if {[dict exists $args -sfu-caps]} {
+        set caps [dict get $args -sfu-caps]
+        foreach cap $caps {
+            if {$cap ni $SFU_CAPS} {
+                error "host media backend: -sfu-caps takes [join $SFU_CAPS {, }], not $cap"
+            }
+        }
+        set SfuCaps [lsort -unique $caps]
     }
     return
 }
@@ -195,9 +213,13 @@ proc ::tacky::media::host::Capabilities {} {
     variable DataChannel
     variable IceRestart
     variable FrameE2ee
+    variable SfuCaps
     return [dict create \
         frameTransform [expr {"transform" in $FrameE2ee}] \
         frameCryptor [expr {"cryptor" in $FrameE2ee}] \
+        multiReceive [expr {"multiReceive" in $SfuCaps}] \
+        recvonlyOffer [expr {"recvonlyOffer" in $SfuCaps}] \
+        sendonly [expr {"sendonly" in $SfuCaps}] \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 1 \
         autoAnswer 0 sdpSanitize 0 trickleIce 1 sharedCapture 1 \
         audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel \
@@ -222,14 +244,17 @@ proc ::tacky::media::host::PayloadTypes {} {
 
 # A pc may name a room and participant (`-room` and `-participant`), so the
 # app can file it under the room's call view; a 1:1 call's createPeer has
-# neither key.
+# neither key. A leg of an SFU call says which (`-sfu publisher` sends our
+# tracks only, `-sfu subscriber` takes the server's offers of everyone
+# else's and sends nothing; since 1.3.0); any other pc has no `sfu` key.
 proc ::tacky::media::host::CreatePeer {h args} {
-    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0} $args]
+    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu ""} $args]
     set who {}
     if {[dict get $opts -room] ne ""} {
         lappend who -room [dict get $opts -room] -participant [dict get $opts -participant]
     }
     if {[dict get $opts -data]} { lappend who -data 1 }
+    if {[dict get $opts -sfu] in {publisher subscriber}} { lappend who -sfu [dict get $opts -sfu] }
     Command createPeer -pc $h -iceServers [dict get $opts -ice-servers] {*}$who
     return
 }

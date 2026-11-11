@@ -157,4 +157,108 @@ test matrixrtc-frames-released-after-clearing \
         removeDirectory mf-rel
     } -result {1 0 0}
 
+# The publisher as matrixrtc.tcl makes it (its Publish: our microphone and
+# camera on two sendonly tracks), on tacky::media's webrtc backend, its
+# frames through our cryptor (own ring, key KEY); the far side b, a pc of
+# the same backend standing in for the SFU and a subscriber, takes the
+# offer, binds each track it gets in its own cryptor (video to alice, keyed
+# KEY; audio to AUDIO_OWNER, keyed KEY_C) and plays the video. Returns
+# {ca cb ctxa ctxb}.
+namespace eval ::mf::pub { variable Ev {} }
+proc ::mf::pub::ev {pc args} {
+    set args [lindex $args 0]
+    lappend ::mf::pub::Ev [list $pc {*}$args]
+    set other [expr {$pc eq "pub" ? "b" : "pub"}]
+    switch -- [dict get $args type] {
+        localDescription {
+            ::tacky::media setRemoteDescription $other -sdp [dict get $args sdp] -type [dict get $args sdpType]
+            if {$other eq "b"} { ::tacky::media setLocalDescription b -type answer }
+        }
+        iceCandidate {
+            ::tacky::media addRemoteCandidate $other -candidate [dict get $args candidate] -mid [dict get $args mid]
+        }
+    }
+}
+proc ::mf::pub::of {pc type} {
+    set out {}
+    foreach e $::mf::pub::Ev {
+        lassign $e p
+        set d [lrange $e 1 end]
+        if {$p eq $pc && [dict get $d type] eq $type} { lappend out $d }
+    }
+    return $out
+}
+proc ::mf::pub::call {key keyC audioOwner dir} {
+    set ::mf::pub::Ev {}
+    ::tacky::media::native::RegisterWebrtc
+    ::tacky::media open webrtc -lib $::tacky_webrtc_lib -frame-dir $dir
+    ::tacky::media createPeer pub -command [list ::mf::pub::ev pub] -sfu publisher
+    ::tacky::media createPeer b -command [list ::mf::pub::ev b]
+    set ca [::mf::cr new]
+    set cb [::mf::cr new]
+    ::mf::cr set_key $ca "" 0 $key
+    ::mf::cr use $ca 0
+    ::mf::cr set_key $cb alice 0 $key
+    ::mf::cr set_key $cb carol 0 $keyC
+    lassign [::mf::cr transform $ca] fna ctxa
+    lassign [::mf::cr transform $cb] fnb ctxb
+    ::tacky::media setFrameTransform pub -fn $fna -ctx $ctxa
+    ::tacky::media setFrameTransform b -fn $fnb -ctx $ctxb
+    ::tacky::media setCodecPreference pub -kind video -codecs {vp8}
+    ::tacky_matrixrtc::Publish ::tacky::media pub 1 1 {} test
+    ::tacky::media setLocalDescription pub -type offer
+    ::mf::waitFor {[llength [::mf::pub::of b track]] >= 2
+        && {state connected} in [lmap e [::mf::pub::of b connectionState] { dict filter $e key state }]}
+    foreach t [::mf::pub::of b track] {
+        set owner [expr {[dict get $t kind] eq "video" ? "alice" : $audioOwner}]
+        ::mf::cr bind_track $cb [dict get $t track] $owner
+        if {[dict get $t kind] eq "video"} { ::tacky::media attachVideoReceiver b [dict get $t track] }
+    }
+    list $ca $cb $ctxa $ctxb
+}
+proc ::mf::pub::hangup {ca cb ctxa ctxb} {
+    catch {::tacky::media setFrameTransform pub -fn 0}
+    catch {::tacky::media setFrameTransform b -fn 0}
+    ::mf::cr release $ctxa
+    ::mf::cr release $ctxb
+    ::mf::cr free $ca
+    ::mf::cr free $cb
+    ::tacky::media close
+}
+proc ::mf::pub::incoming {} {
+    dict get [::tacky::media::rtc::test-streams $::tacky::media::native::B b] incoming
+}
+
+test matrixrtc-frames-the-publisher-sends-our-audio-and-video \
+    {matrixrtc.tcl's publisher (Publish: addTrack sendonly and the capture attached) on the webrtc backend sends our camera and our microphone through our cryptor: the far side's video, bound to alice under our key, decodes; its audio, bound to carol under another key, reaches the hook encrypted and is reported undecryptable} \
+    -constraints webrtcFrames -setup {
+        set key [string repeat K 32]
+        lassign [::mf::pub::call $key [string repeat C 32] carol [makeDirectory mf-pub]] ca cb ctxa ctxb
+    } -body {
+        ::mf::waitFor {[::mf::pub::incoming] >= 10}
+        set seen {}
+        ::mf::waitFor {[llength [set seen [concat $seen [::mf::cr events $cb]]]] > 0} 5000
+        list [expr {[::mf::pub::incoming] >= 10}] \
+            [lmap e $seen { list [dict get $e type] [dict get $e participant] }] \
+            [lsort [lmap t [::mf::pub::of b track] { dict get $t kind }]] \
+            [llength [::mf::pub::of pub error]] [llength [::mf::pub::of b error]]
+    } -cleanup {
+        ::mf::pub::hangup $ca $cb $ctxa $ctxb
+        removeDirectory mf-pub
+    } -result {1 {{undecryptable carol}} {audio video} 0 0}
+
+test matrixrtc-frames-the-publishers-audio-decodes-under-our-key \
+    {the same publisher's audio, bound to alice under our key on the far side, decodes: nothing reported undecryptable while the video plays} \
+    -constraints webrtcFrames -setup {
+        set key [string repeat K 32]
+        lassign [::mf::pub::call $key [string repeat C 32] alice [makeDirectory mf-pub2]] ca cb ctxa ctxb
+    } -body {
+        ::mf::waitFor {[::mf::pub::incoming] >= 30}
+        list [expr {[::mf::pub::incoming] >= 30}] [::mf::cr events $cb] \
+            [llength [::mf::pub::of pub error]] [llength [::mf::pub::of b error]]
+    } -cleanup {
+        ::mf::pub::hangup $ca $cb $ctxa $ctxb
+        removeDirectory mf-pub2
+    } -result {1 {} 0 0}
+
 cleanupTests

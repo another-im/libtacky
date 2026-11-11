@@ -2231,7 +2231,7 @@ Events:
                               key_derivation?: string, key_ring_size?: int, ratchet_salt?: string,
                               ratchet_window?: int}   dynamic
     calls <MediaOpen> {acc: jid, data?: bool, ice_servers?: [IceServer], participant?: jid,
-                       room?: jid, video?: bool}   dynamic
+                       room?: jid, sfu?: string, video?: bool}   dynamic
     calls <MediaPreviewClose> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaPreviewOpen> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaSifTrailer> {acc: jid, ring: string, trailer: string} dynamic
@@ -2350,6 +2350,13 @@ A host that names neither cannot join an encrypted SFU call; Tacky warns
 instead of sending clear frames. The verbs and events are in the handbook
 (`media <HostCommand>`, `calls <MediaFrameKey>` and the rest).
 
+An SFU call runs two peer connections, one that only sends and one that
+only receives. Tacky names the leg when it asks for each (`sfu publisher`
+or `sfu subscriber`), and the host can say what its connections handle
+with `-media-sfu-caps`: `multiReceive` (many incoming tracks on one
+connection), `recvonlyOffer` (the server's offers of receive-only lines)
+and `sendonly`.
+
 ## groupcall
 
 Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's \<invite/\>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a \<Warning\>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries urn:tacky:matrix-rtc:0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.5); without them `start` and `join` refuse.
@@ -2467,7 +2474,7 @@ Events:
 
     media <HostCommand> {enabled?: bool, failureTolerance?: int, iceServers?: [string], index?: int,
                          inputVolume?: double, keyRingSize?: int, on?: bool, outputVolume?: double,
-                         ratchetWindowSize?: int, sharedKey?: bool, volume?: double}
+                         ratchetWindowSize?: int, sfu?: string, sharedKey?: bool, volume?: double}
 
 - `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.
 
@@ -5349,6 +5356,9 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 track of ours and is answered recvonly, without an error;
                 audio lines renegotiate as video ones do (webrtc)
   sendonly      addTrack -direction sendonly|recvonly is the line's (webrtc)
+                The host app and the page declare these three as they
+                announce them (opened with -sfu-caps naming them, since
+                1.3.0); unsaid, 0
   frameTransform  every encoded frame of a pc passes through a transform
                 the caller sets (setFrameTransform, since 1.3.0): a C
                 function and its context, tacky-media's frame transform
@@ -5404,7 +5414,9 @@ Commands:
   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
     ;# further options reach the backend as they are, for what its
     ;# events need beyond the API (see media_remote.tcl); one ignores
-    ;# what it does not know
+    ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
+    ;# names an SFU call's leg for the host and the page (createPeer's
+    ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
   tacky::media closePeer  <pc>
   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
@@ -5630,9 +5642,14 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
 ```
   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
                          -ice_servers {{urls u username n credential c} ...}
+                         ?-sfu publisher|subscriber?
     -> role offer:  build a pc, add the local media, make an offer and
                     report it with `calls local_description`
     -> role answer: build a pc, add the local media, wait for <MediaRemote>
+    -> -sfu (since 1.3.0): the pc is one leg of an SFU call. publisher:
+       add the local media send-only and nothing comes back; subscriber:
+       add no local media and receive every track the server's offers
+       bring (a recvonly line each, renegotiated as they come)
   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
     -> apply it; for an offer, make the answer and report it. Mid-call
        (since 1.2.0) an offer is the peer adding or removing a

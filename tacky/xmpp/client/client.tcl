@@ -402,6 +402,11 @@ snit::type tacky_type {
     # (tacky/media/media.tcl: frameTransform, frameCryptor); none says an
     # encrypted SFU call cannot run there.
     option -media-frame-e2ee -readonly yes -default {}
+    # On the host and remote backends (since 1.3.0): what the app's or
+    # page's pcs do for an SFU call, any of `multiReceive`, `recvonlyOffer`
+    # and `sendonly` (tacky/media/media.tcl's capabilities of those names);
+    # unsaid, none.
+    option -media-sfu-caps -readonly yes -default {}
     # The browser client's older spelling of the same thing: `-media remote`
     # is `-media-backend remote` (the page holds the peer connection and
     # exchanges SDP over the JSON pipe); `native` says nothing and leaves
@@ -622,7 +627,7 @@ snit::type tacky_type {
         install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
             -ice-restart $options(-media-ice-restart) -frame-dir $frameDir \
-            -frame-e2ee $options(-media-frame-e2ee)
+            -frame-e2ee $options(-media-frame-e2ee) -sfu-caps $options(-media-sfu-caps)
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
         install register using tacky_register ${selfns}::register -owner $self

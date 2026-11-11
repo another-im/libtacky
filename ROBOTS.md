@@ -1378,6 +1378,21 @@ worker (Apache-2.0, fed raw keys without a Room; RTCRtpScriptTransform in
 Chromium 141, Firefox 117, Safari 15.4; WebKitGTK has no WebRTC at all).
 `transform` on the page waits for the wasm build of tacky-matrixrtc.
 Unit suite `tests/client/test_media_frame_e2ee.tcl`.
+SFU legs (lane F13, 2026-11-11): `createPeer -sfu publisher|subscriber`
+reaches the app as createPeer's `sfu` and the page as `<MediaOpen> -sfu`
+(the publisher sends our media only, the subscriber adds none and only
+receives); the native backends ignore it. The app and the page announce `multiReceive`, `recvonlyOffer`
+and `sendonly` with tacky_type's `-media-sfu-caps` (`-sfu-caps` to the
+backend's open); unsaid they are 0 as before. matrixrtc.tcl's publisher
+attaches the microphone and camera (its `Publish`, as calls.tcl's
+AttachMedia/AttachVideoSender: preferred devices, the camera off at once
+when set_video said so while joining), set_video also mutes our video
+track at the SFU once TrackPublished gave its sid, the subscriber's
+`videoChannel` fills `participants[].stream` (the publisher's preview fills
+`preview`), and the JoinResponse's RTCIceServer dicts become the
+stun:/turn: URLs every backend takes (credentials percent-encoded into a
+TURN URL; media_remote.tcl splits them out again for the page). Before
+that a non-empty `ice_servers` failed createPeer on every backend.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader

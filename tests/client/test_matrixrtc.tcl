@@ -382,6 +382,13 @@ proc ::mxr::joined {{video 0}} {
     ::mxg::pump
 }
 
+# The subscriber's tracks played on the speakers (the publisher's
+# microphone is attached too, on track `audio`).
+proc ::mxr::played {} {
+    set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+    llength [lmap c [mockmedia::calls AttachAudio] { if {[lindex $c 0] ne $sub} continue; set c }]
+}
+
 namespace eval ::mxr {
     variable env [::mxg::makeEnv {} {
         mockmedia::reset
@@ -827,7 +834,7 @@ test matrixrtc-a-track-of-nobody-is-not-played \
         ::mxg::pump
         mockmedia::drive remoteTrack $sub audio
         ::mxg::pump
-        list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]
+        list [llength [::mxr::lk::calls cryptor bind_track]] [::mxr::played]
     } -result {0 0}
 
 test matrixrtc-a-pages-report-finds-the-pc-by-its-sid \
@@ -1020,9 +1027,9 @@ test matrixrtc-a-track-before-its-participant-is-held-then-played \
     {*}$::mxr::env -body {
         ::mxr::joined
         ::mxr::subTrack PA_bob2 7 audio
-        set out [list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]]
+        set out [list [llength [::mxr::lk::calls cryptor bind_track]] [::mxr::played]]
         ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA"]]]
-        lappend out [lmap c [::mxr::lk::calls cryptor bind_track] { lrange $c 1 end }] [llength [mockmedia::calls AttachAudio]]
+        lappend out [lmap c [::mxr::lk::calls cryptor bind_track] { lrange $c 1 end }] [::mxr::played]
     } -result [list 0 0 [list [list tr7 "$::mxg::BOB:BOBPHONEAA"]] 1]
 
 test matrixrtc-a-held-track-of-nobody-is-dropped-when-its-time-is-up \
@@ -1033,7 +1040,7 @@ test matrixrtc-a-held-track-of-nobody-is-dropped-when-its-time-is-up \
         ::mxr::subTrack PA_x 8 audio
         ::mxr::tick
         ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_x identity "$::mxg::BOB:BOBPHONEAA"]]]
-        list [llength [::mxr::lk::calls cryptor bind_track]] [llength [mockmedia::calls AttachAudio]]
+        list [llength [::mxr::lk::calls cryptor bind_track]] [::mxr::played]
     } -result {0 0}
 
 test matrixrtc-a-member-the-sfu-named-first-is-subscribed-once-their-membership-comes \
@@ -1126,3 +1133,82 @@ test matrixrtc-with-a-proxy-nothing-goes-around-it \
             [expr {[dict getdef [dict get [lindex $::mxr::ws::Conns end] opts] -proxy ""] eq $route}]
     } -result {1 0 1 1 1 1 0 1}
 
+
+# ---- our media, the SFU legs, the participants' streams -------------------------
+
+test matrixrtc-our-mic-and-camera-go-on-the-publisher \
+    {at the JoinResponse of a video call our microphone (the preferred devices) and camera (the preferred camera) are attached to the publisher's two sendonly tracks, as a 1:1 call's are, and the camera's self-view is the state's preview; the subscriber carries nothing of ours} \
+    {*}$::mxr::env -body {
+        ::mxr::joined 1
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set out [list [lmap c [mockmedia::calls AddTrack] { lrange $c 0 1 }] \
+            [lmap c [mockmedia::calls AttachAudio] { lrange $c 0 1 }] \
+            [lmap c [mockmedia::calls AttachVideoSender] { lrange $c 0 1 }] \
+            [mockmedia::calls SetVideoEnabled] \
+            [lmap c [::mxr::lk::calls session add_track] { lrange $c 1 end }]]
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        lappend out [string match /tmp/tv-mock*.sock [dict getdef [dict get $st preview] name ""]]
+        string map [list $sub SUB $pub PUB] $out
+    } -result {{{PUB audio} {PUB video}} {{PUB audio}} {{PUB video}} {} {{-cid audio -kind audio -source microphone} {-cid video -kind video -source camera -muted 0}} 1}
+
+test matrixrtc-a-camera-turned-off-before-the-call-came-up-starts-off \
+    {set_video -on 0 while joining: the camera is attached and at once disabled, and its track published muted} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 1
+        ::mxg::pump
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers {} participants {}]
+        ::mxg::pump
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        string map [list $pub PUB] [list [mockmedia::calls SetVideoEnabled] \
+            [lindex [::mxr::lk::calls session add_track] end end]]
+    } -result {{{PUB -on 0}} 1}
+
+test matrixrtc-set-video-mutes-the-camera-and-tells-the-sfu \
+    {set_video turns the publisher's camera off and on and, once the SFU published our video track, mutes and unmutes that track at the SFU} \
+    {*}$::mxr::env -body {
+        ::mxr::joined 1
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        ::mxr::sfu [dict create type TrackPublished cid video track [dict create sid TR_v kind video]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::mxg::pump
+        string map [list $pub PUB] [list [mockmedia::calls SetVideoEnabled] \
+            [lmap c [::mxr::lk::calls session mute] { lrange $c 1 end }]]
+    } -result {{{PUB -on 0} {PUB -on 1}} {{TR_v 1} {TR_v 0}}}
+
+test matrixrtc-the-pcs-are-named-sfu-legs-and-take-livekits-ice-servers-as-urls \
+    {each pc says which SFU leg it is (-sfu publisher|subscriber), and the JoinResponse's RTCIceServer dicts reach createPeer as stun:/turn: URLs, a TURN server's credentials percent-encoded into each of its URLs; another scheme is left out} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers [list \
+                [dict create urls {turn:turn.example.org:3478?transport=udp turns:turn.example.org:443?transport=tcp} \
+                    username "1700000000:u/1" credential "p+w=="] \
+                [dict create urls {stun:stun.example.org:3478 https://x.example.org} username "" credential ""]] \
+            participants {}]
+        ::mxg::pump
+        lmap c [mockmedia::calls CreatePeer] {
+            list [dict get [lrange $c 1 end] -sfu] [dict get [lrange $c 1 end] -ice-servers]
+        }
+    } -result {{subscriber {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}} {publisher {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}}}
+
+test matrixrtc-a-participants-video-is-their-stream-in-the-state \
+    {a live member's subscribed video track, once played, names its frame channel as that participant's stream in the state, and the stream goes when they leave} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::subTrack PA_bob 5 video
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        set out [list [string match /tmp/tv-mock*.sock [dict get [lindex [dict get $st participants] 0] stream]]]
+        ::mxr::bobLeaves $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [dict size [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID streams]]
+    } -result {1 0}
