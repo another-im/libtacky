@@ -33,8 +33,15 @@ if 0 {
     or a feed we subscribed to (pubsub's -allowed and its kept
     subscriptions); a comments or attachments node only when we follow it.
     A post's author is the publisher's word unless the service stamps the
-    item (MicroblogPost.verified); an attachment item whose id is not the
-    publisher's bare JID the service stamps is dropped (XEP-0470 §5.3).
+    item (MicroblogPost.verified); an attachment item is taken only when
+    its id is its publisher's bare JID (XEP-0470 §4.1.1): as the service
+    stamps it (`publisher`, which our attachments nodes ask for with
+    pubsub#itemreply publisher), or, unstamped, from a service that says
+    it checks that itself (urn:xmpp:pubsub-attachments:1 in its
+    disco#info, §4.4-4.5); any other is dropped with a debug line (since
+    1.2.10: before, an unstamped item was the publisher's word, and on
+    Prosody another JID's item under our id was listed as ours, interop
+    #29 wave 3).
 
     Tacky API (since 1.2.0; FEED is ?-jid S? ?-node N?):
         microblog publish -acc A FEED -title T ?-content C? ?-id I?
@@ -729,16 +736,21 @@ snit::type tacky_microblog {
         $self MakeAttachments $service $anode $uri $access
     }
 
+    # The node asks the service to stamp each item with its publisher
+    # (pubsub#itemreply publisher, since 1.2.10), which is how a reader
+    # tells an item's id is its publisher's (AttachmentView); a service
+    # that refuses the field makes the node without it.
     method MakeAttachments {service anode uri access} {
         $self MakeNode $service $anode \
             [list pubsub#access_model $access pubsub#publish_model open \
-                pubsub#persist_items true pubsub#max_items max] \
+                pubsub#persist_items true pubsub#max_items max \
+                pubsub#itemreply publisher] \
             [list apply {{self service anode uri made} {
                 $self Follow $service $anode [list attachments $uri]
             }} $self $service $anode $uri] \
             [list apply {{uri msg} {
                 jlog inform "microblog: no attachments node for $uri ($msg)"
-            }} $uri]
+            }} $uri] {pubsub#itemreply pubsub#max_items}
     }
 
     method retract {args} {
@@ -968,6 +980,9 @@ snit::type tacky_microblog {
         set old {}
         foreach i [dict get $page items] {
             if {[dict get $i id] ne $me || [dict get $i payload] eq ""} continue
+            # Another JID's item under our id is not ours to carry on.
+            set by [dict get $i publisher]
+            if {$by ne "" && ([catch {jid norm [jid bare $by]} by] || $by ne $me)} continue
             set p [::tacky::core::xml::parse [dict get $i payload]]
             if {[dict get $p tag] eq "attachments"
                     && [dict getdef $p ns ""] eq $NS_ATTACH} { set old [dict get $p children] }
@@ -1021,16 +1036,20 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog attachments \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        $self Checks $service [mymethod FetchAttachments $service $node $id $command $onerror]
+    }
+
+    method FetchAttachments {service node id command onerror checks} {
         $client pubsub Items $service [AttachmentsNode $service $node $id] {} {} \
-            [list apply {{command page} {
+            [list apply {{command checks page} {
                 set out {}
                 foreach i [dict get $page items] {
                     set v [::tacky_microblog::AttachmentView [dict get $i id] \
-                        [dict get $i publisher] [dict get $i payload]]
+                        [dict get $i publisher] [dict get $i payload] $checks]
                     if {$v ne ""} { lappend out $v }
                 }
                 ::tacky_microblog::Answer $command $out
-            }} $command] \
+            }} $command $checks] \
             [list apply {{command onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
                     ::tacky_microblog::Answer $command {}
@@ -1040,17 +1059,38 @@ snit::type tacky_microblog {
             }} $command $onerror]
     }
 
+    # Whether $service checks an attachment item's id itself (XEP-0470
+    # §4.4: urn:xmpp:pubsub-attachments:1 in its disco#info, a
+    # fully-compliant service, which refuses an item under another JID's
+    # id, §4.5): {*}$cmd 1|0. The answer is kept for the session (disco
+    # ask), so the events after the first wait for nothing and keep their
+    # order.
+    method Checks {service cmd} {
+        ::tacky::disco::ask $client $service [list apply {{cmd stanza} {
+            set ok [expr {[xsearch $stanza -get @type] eq "result"
+                && "urn:xmpp:pubsub-attachments:1" in [xsearch $stanza query feature -gather @var]}]
+            {*}$cmd $ok
+        }} $cmd]
+    }
+
     # A MicroblogAttachment of one JID's item: "" for an item whose id is
-    # no bare JID, or that the service stamps with another publisher (§5.3:
-    # the id is the publisher's bare JID); verified when it is stamped.
-    proc AttachmentView {id publisher payload} {
+    # no bare JID, or is not its publisher's (§4.1.1): one the service
+    # stamps with another publisher, or an unstamped one from a service
+    # that does not check ($checks 0, Checks), whose id is the publisher's
+    # word alone (since 1.2.10). verified is then always 1.
+    proc AttachmentView {id publisher payload {checks 0}} {
         if {$id eq "" || ![jid valid $id] || [jid resource $id] ne ""} { return "" }
         set who [jid norm $id]
-        set verified 0
         if {$publisher ne ""} {
-            if {[catch {jid norm [jid bare $publisher]} p] || $p ne $who} { return "" }
-            set verified 1
+            if {[catch {jid norm [jid bare $publisher]} p] || $p ne $who} {
+                jlog debug "microblog: an attachments item under '$who' published by '$publisher'; dropped"
+                return ""
+            }
+        } elseif {!$checks} {
+            jlog debug "microblog: an attachments item under '$who' the service neither stamps nor checks; dropped"
+            return ""
         }
+        set verified 1
         set noticed 0
         set noticedAt 0
         set reactions {}
@@ -1278,23 +1318,29 @@ snit::type tacky_microblog {
 
     method OnAttachmentsEvent {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        if {![llength [xsearch $stanza event items]]} return
+        $self Checks $from [mymethod AttachmentsEvent $from $stanza]
+    }
+
+    method AttachmentsEvent {from stanza checks} {
         set items [lindex [xsearch $stanza event items] 0]
-        if {$items eq ""} return
         set anode [xsearch $items -get @node]
         set post [$self KindPost $from $anode]
         if {$post eq ""} return
         set pjid [dict get $post jid]
         set pnode [dict get $post node]
         set pid [dict get $post item]
+        # A retraction is the item's publisher's or the node's owner's
+        # (XEP-0060 §7.2.3.1): that JID's attachments are gone.
         foreach i [dict get $items children] {
             set id [xsearch $i -get @id]
             switch -- [dict get $i tag] {
                 item {
                     set payload ""
                     foreach c [dict get $i children] { set payload [::tacky::core::xml::write $c]; break }
-                    set v [AttachmentView $id [xsearch $i -get @publisher] $payload]
+                    set v [AttachmentView $id [xsearch $i -get @publisher] $payload $checks]
                 }
-                retract { set v [AttachmentView $id "" ""] }
+                retract { set v [AttachmentView $id "" "" 1] }
                 default { continue }
             }
             if {$v ne ""} {
