@@ -31,12 +31,13 @@
 # none, turns it back on. An event is taken from our own account or a
 # roster contact (pubsub.tcl -contacts), its newest item only; an empty
 # <tune/>, one with none of the fields below, a retraction, a purge or a
-# deletion say there is none now. Read: artist, length (0..65535 seconds,
-# else 0), rating (1..10, else 0), source, title, track and uri, each text
-# trimmed and cut at MaxText characters; the other elements of version
-# 1.3 (composer, date, genre, ...) are not read. The last tune per bare JID
-# is kept in the account's store (pep_items), and <Changed> goes out only
-# when it changes.
+# deletion say there is none now (one done while we were away is learnt
+# after the next sign-in: pubsub.tcl keeps, since 1.2.10). Read: artist,
+# length (0..65535 seconds, else 0), rating (1..10, else 0), source, title,
+# track and uri, each text trimmed and cut at MaxText characters; the other
+# elements of version 1.3 (composer, date, genre, ...) are not read. The
+# last tune per bare JID is kept in the account's store (pep_items), and
+# <Changed> goes out only when it changes.
 
 snit::type tacky_tune {
     typevariable NS http://jabber.org/protocol/tune
@@ -60,6 +61,7 @@ snit::type tacky_tune {
         $self configurelist $args
         set client $options(-client)
         $client pubsub handler $NS -contacts [mymethod OnNotification]
+        $client pubsub keeps $NS
         if {[$self Notify]} { $client caps addFeature $NS+notify }
         $client bus subscribe $self setting:<Changed> [mymethod OnSetting]
     }

@@ -31,14 +31,15 @@
 # contacts' moods and our own from our other devices. An event is taken
 # from our own account or a roster contact (pubsub.tcl, -contacts), its
 # newest item only; an empty <mood/>, a retraction, a purge or a deletion of
-# the node all say there is no mood now. A value the list does not name is
-# read as `undefined`, its text kept; the text is trimmed and cut at
-# MaxText characters; a specific mood that is not one child element of
-# another namespace inside the value, or whose name or namespace is past
-# MaxName, is left out. The last mood per bare JID is kept in the account's
-# store (pep_items), so it survives a restart, and <Changed> goes out only
-# when it changes: our own publish and the server's echo of it to this
-# device are one event.
+# the node all say there is no mood now (one done while we were away is
+# learnt after the next sign-in: pubsub.tcl keeps, since 1.2.10). A value
+# the list does not name is read as `undefined`, its text kept; the text is
+# trimmed and cut at MaxText characters; a specific mood that is not one
+# child element of another namespace inside the value, or whose name or
+# namespace is past MaxName, is left out. The last mood per bare JID is kept
+# in the account's store (pep_items), so it survives a restart, and
+# <Changed> goes out only when it changes: our own publish and the server's
+# echo of it to this device are one event.
 #
 # Expiry (pepexpiry.tcl): a mood carrying <expires/> in the past is no
 # mood; one kept reads as none once past, and <Changed> says so at that
@@ -85,6 +86,7 @@ snit::type tacky_mood {
         $self configurelist $args
         set client $options(-client)
         $client pubsub handler $NS -contacts [mymethod OnNotification]
+        $client pubsub keeps $NS
         $client caps addFeature $NS+notify
         install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
             -ns $NS -name mood -onexpire [mymethod OnExpired] \

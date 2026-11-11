@@ -45,6 +45,21 @@
 # `event items item`, `event purge` or `event delete` exactly as before and
 # never sees another node's items.
 #
+# A contact's node deleted, purged or emptied while we were signed out
+# sends us no event, and the server's last-item push at our next initial
+# presence has nothing to send for it: what a module kept from it would
+# stay for good (interop #29 wave 3, 0107-1 / 0108-1 on ejabberd: an
+# activity text from a run before). A module that keeps the `current` item
+# of a node in the store (pep_items) says so,
+#     $client pubsub keeps $node
+# and RecheckDelayMs after a fresh <Ready> (not an adopted stream's, whose
+# pushes the call tier had) every publisher of a kept row from whom no
+# event of that node came since is asked for the node's newest item; the
+# answer reaches the handler as an event would (pubsub-tier checks
+# included): the item as <items/>, an empty node as <purge/>, an
+# item-not-found as <delete/>. Any other refusal leaves what is kept (since
+# 1.2.10).
+#
 # Sits in the client.tcl message dispatch chain between muc and message:
 # returns 1 if the stanza was a PubSub event with a registered handler
 # (claiming the stanza), 0 otherwise.
@@ -172,6 +187,14 @@ snit::type tacky_pubsub {
     variable Held {}
     typevariable MaxHeld 256
 
+    # The nodes whose kept rows are asked again after a fresh <Ready>
+    # (keeps), node,publisher -> 1 for an event dispatched since, and the
+    # pending timer.
+    variable Kept {}
+    variable Seen -array {}
+    variable RecheckTimer ""
+    typevariable RecheckDelayMs 30000
+
     constructor {args} {
         $self configurelist $args
         set client $options(-client)
@@ -189,6 +212,7 @@ snit::type tacky_pubsub {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {after cancel $RecheckTimer}
     }
 
     method OnMessage {stanza} {
@@ -276,6 +300,7 @@ snit::type tacky_pubsub {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
+            set Seen($node,[jid norm [jid bare $from]]) 1
             {*}$PubSubHandlers($node) $out
         }
         foreach {node event} $generic {
@@ -328,6 +353,7 @@ snit::type tacky_pubsub {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
+            set Seen($node,[jid norm [jid bare $from]]) 1
             {*}$PubSubHandlers($node) $out
         }
     }
@@ -349,7 +375,12 @@ snit::type tacky_pubsub {
         set OwnOnly($node) $from
     }
 
+    method keeps {node} {
+        if {$node ni $Kept} { lappend Kept $node }
+    }
+
     method unhandler {node} {
+        set Kept [lsearch -all -inline -exact -not $Kept $node]
         unset -nocomplain PubSubHandlers($node)
         unset -nocomplain OwnOnly($node)
         unset -nocomplain Allowed($node)
@@ -362,9 +393,61 @@ snit::type tacky_pubsub {
         set OwnFeatures {}
         set OwnKnown 0
         ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
+        $self StopRecheck
+        if {[$client kind] eq "client" && [llength $Kept]
+                && !([catch {$client readyAdopted} adopted] == 0 && $adopted)} {
+            set RecheckTimer [after $RecheckDelayMs [mymethod Recheck]]
+        }
+    }
+
+    method StopRecheck {} {
+        catch {after cancel $RecheckTimer}
+        set RecheckTimer ""
+        array unset Seen
+    }
+
+    # -- kept rows asked again (keeps) --------------------------------------
+
+    method Recheck {} {
+        set RecheckTimer ""
+        foreach node $Kept {
+            if {![info exists PubSubHandlers($node)]} continue
+            if {[catch {[$client store] pep_node_items [$client account_id] $node current} rows]} continue
+            foreach {pub payload at} $rows {
+                if {[info exists Seen($node,$pub)]} continue
+                $client iq request -type get -to $pub \
+                    -payload [j pubsub -ns $NS [list j items -node $node -max_items 1]] \
+                    -command [mymethod OnRechecked $node $pub]
+            }
+        }
+    }
+
+    method OnRechecked {node pub stanza} {
+        # An event that came while the question was out says it better.
+        if {[info exists Seen($node,$pub)] || ![info exists PubSubHandlers($node)]} return
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set condition [dict get [stanza_error $stanza] condition]
+            if {$condition ne "item-not-found"} {
+                jlog debug "pubsub $node: '$pub' kept, its node not readable ($condition)"
+                return
+            }
+            set child [j delete -node $node]
+        } else {
+            set item [lindex [xsearch $stanza pubsub items item] end]
+            if {$item eq ""} {
+                set child [j purge -node $node]
+            } else {
+                set child [j items -node $node { j #as-is $item }]
+            }
+        }
+        jlog debug "pubsub $node: '$pub' asked again after the sign-in"
+        $self OnMessage [j message -from $pub {
+            j event -ns $NS_EVENT { j #as-is $child }
+        }]
     }
 
     method OnDisconnect {args} {
+        $self StopRecheck
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
