@@ -12,7 +12,8 @@
 # the message carries the plain https GET URL whose bytes are the file's,
 # file_never_plain notwithstanding. A file to Juliet, a contact on the
 # server, goes to the server's service, encrypted (aesgcm://), and the
-# gateway is never asked.
+# gateway is never asked. A gateway slot whose PUT the HTTP side refuses
+# sends the file once more through the server's service, encrypted.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -34,6 +35,10 @@ namespace eval ::test::gwup_int {
     variable Slots {}
     # Every message a user behind the gateway got, {to body}.
     variable Messages {}
+    # 1: the gateway's slots carry a PUT URL the server refuses (a path on
+    # its origin that no upload service serves), as a front before the
+    # gateway that takes no body would.
+    variable BreakPut 0
 
     ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
 
@@ -63,8 +68,14 @@ namespace eval ::test::gwup_int {
         [tacky client $JULIET] file slot -name $name -size $size \
             -mime [attr $r content-type] -personal 0 \
             -command [list apply {{h req d} {
+                set put [dict get $d put_url]
+                if {$::test::gwup_int::BreakPut} {
+                    # The same origin, a path no upload service serves.
+                    regexp {^https://[^/]+} $put origin
+                    set put $origin/refused-by-the-front/slot
+                }
                 tacky::xmpp::component reply $h $req [j slot -ns urn:xmpp:http:upload:0 {
-                    j put -url [dict get $d put_url] {
+                    j put -url $put {
                         foreach {n v} [dict get $d headers] { j header -name $n -body $v }
                     }
                     j get -url [dict get $d get_url]
@@ -148,8 +159,10 @@ namespace eval ::test::gwup_int {
         variable JULIET
         variable Slots
         variable Messages
+        variable BreakPut
         set Slots {}
         set Messages {}
+        set BreakPut 0
         componentUp
         server_tacky
         tacky setting set -key tls_ca_file -value [server_tls_ca]
@@ -258,6 +271,28 @@ namespace eval ::test::gwup_int {
         }]} { error "juliet got no file" }
         list [llength $Slots] [string match aesgcm://* $url] [expr {[fetch $url] eq $bytes}]
     } -result {0 1 1}
+
+    # M18 of the tackygram 0.5 review: a PUT to the gateway's slot that the
+    # HTTP side refuses goes once more through the account's own service,
+    # encrypted as file_never_plain (unset: 1) says, and the message carries
+    # that aesgcm:// URL.
+    test gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service-encrypted \
+        {a gateway slot whose PUT the server refuses is followed by the account's own slot, the file encrypted, and the message carries its aesgcm:// URL} \
+        {*}$common -body {
+        variable Slots
+        variable Messages
+        variable ROMEO
+        variable BreakPut
+        set BreakPut 1
+        set bytes [string repeat "refused at the front " 200]
+        set path [writeFile front.bin $bytes]
+        set to 4242@[gw]
+        [tacky client $ROMEO] message send_file -chat $to -path $path
+        if {![until { expr {[llength $Messages] > 0} }]} { error "no message reached the gateway: $Slots" }
+        lassign [lindex $Messages 0] mto body
+        list [llength $Slots] [lindex [lindex $Slots 0] 1] $mto [string match aesgcm://* $body] \
+            [expr {[fetch $body] eq $bytes}]
+    } -result {1 4242@component.example.local 4242@component.example.local 1 1}
 
     cleanupTests
 }
