@@ -7997,7 +7997,7 @@ test message-incoming-otr-whitespace-tag-is-cut \
     } -result [list hello [string length "a \t  \t\t\t\t \t \t \t   and more"]]
 
 test message-edit-and-retract-refuse-a-peer-row \
-    {edit and retract of a message the peer wrote send nothing and leave the row as it was} \
+    {edit and retract of a message the peer wrote send nothing and leave the row as it was; the retract says why} \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid alice@example.com -value 0
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
@@ -8007,10 +8007,10 @@ test message-edit-and-retract-refuse-a-peer-row \
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         $::_client conn clear
         tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "rewritten"
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set e [catch {tacky message retract -acc $acc -chat alice@example.com -timestamp $ts} err]
         set m [lindex [msg_store_latest alice@example.com] 0]
-        list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted]
-    } -result {0 theirs 0 0}
+        list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted] $e $err
+    } -result {0 theirs 0 0 1 {Not our message: only its author retracts it}}
 
 # Helper: store an incoming room message and return its timestamp. Enters via
 # ingestLive, the same door the MUC module uses for groupchat.

@@ -4267,7 +4267,7 @@ test muc-own-retract-before-the-echo-names-the-origin-id \
     } -result {1 1}
 
 test muc-retract-of-anothers-message-sends-nothing \
-    {retract of another occupant's room message sends nothing: that is moderation} \
+    {retract of another occupant's room message sends nothing and says why: that is moderation (anotherim-js#99: never a quiet nothing)} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me
@@ -4278,9 +4278,75 @@ test muc-retract-of-anothers-message-sends-nothing \
             j body -body "theirs"
         }]
         set n [llength [c.conn get_written]]
-        c message retract -chat room@muc.example.com?join -timestamp [dict get [lindex [muc_msgs] 0] timestamp]
-        list [expr {[llength [c.conn get_written]] - $n}] [dict get [lindex [muc_msgs] 0] retracted]
-    } -result {0 0}
+        set e [catch {c message retract -chat room@muc.example.com?join -timestamp [dict get [lindex [muc_msgs] 0] timestamp]} err opts]
+        list $e $err [dict get $opts -errorcode] \
+            [expr {[llength [c.conn get_written]] - $n}] [dict get [lindex [muc_msgs] 0] retracted]
+    } -result {1 {Not our message: another's is deleted by moderation} {TACKY_MESSAGE RETRACT NOT_OURS} 0 0}
+
+test muc-retract-of-no-message-says-so \
+    {retract naming a stamp no message is at sends nothing and says so} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set n [llength [c.conn get_written]]
+        set e [catch {c message retract -chat room@muc.example.com?join -timestamp 12345} err opts]
+        list $e $err [dict get $opts -errorcode] [expr {[llength [c.conn get_written]] - $n}]
+    } -result {1 {No such message to retract} {TACKY_MESSAGE RETRACT NO_MESSAGE} 0}
+
+# A Telegram channel bridged by tackygram (anotherim-js#99, tackygram#11):
+# our post, reflected with our origin-id and the Telegram id as its
+# stanza-id, its correction refused by the gateway, and then retracted by
+# us -- by that stanza-id -- or deleted on Telegram, which the gateway tells
+# as the room's moderated retraction of the stanza-id.
+proc muc_gateway_post {} {
+    muc_join room@muc.example.com me -occupant occ-me
+    c message send -chat room@muc.example.com?join -body "the post"
+    set oid [dict get [lindex [muc_msgs] 0] own_id]
+    c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+        j origin-id -ns urn:xmpp:sid:0 -id $oid
+        j stanza-id -ns urn:xmpp:sid:0 -id 2847 -by room@muc.example.com
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        j body -body "the post"
+    }]
+    set id [dict get [lindex [muc_msgs] 0] id]
+    c message edit -chat room@muc.example.com?join -id $id -body "the post!"
+    set cid [xsearch [lindex [c.conn get_written] end] -get @id]
+    c.conn feed [j message -type error -id $cid -from room@muc.example.com {
+        j error -type cancel {
+            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Telegram has no such message of yours to be corrected."
+        }
+    }]
+    return $id
+}
+
+test muc-gateway-post-retract-after-a-refused-correction \
+    {our post in a gateway's room, its correction refused, is still retracted by its stanza-id} \
+    {*}$muc_common \
+    -body {
+        set id [muc_gateway_post]
+        c.conn clear
+        c message retract -chat room@muc.example.com?join -id $id
+        set out [lindex [c.conn get_written] end]
+        list [llength [c.conn get_written]] [xsearch $out -get @type] \
+            [xsearch $out retract -ns urn:xmpp:message-retract:1 -get @id] \
+            [dict get [lindex [muc_msgs] 0] retracted]
+    } -result {1 groupchat 2847 1}
+
+test muc-gateway-post-deleted-on-telegram-tombstones-our-row \
+    {the room's moderated retraction of our post's stanza-id tombstones our own row} \
+    {*}$muc_common \
+    -body {
+        muc_gateway_post
+        c.conn feed [j message -type groupchat -id tg-chan-2847-x -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id 2847 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com
+            }
+            j body -body "This message was deleted in Telegram."
+        }]
+        set rows [muc_msgs]
+        list [llength $rows] [dict get [lindex $rows 0] retracted] [dict get [lindex $rows 0] is_outgoing]
+    } -result {1 1 1}
 
 test muc-moderate-sends-iq \
     {moderate sends a XEP-0425 moderate IQ to the room referencing the stanza-id} \

@@ -9098,9 +9098,23 @@ snit::type tacky_message {
         # ReferenceId does not fall back to), and the room's other members
         # check it against our occupant-id. A PM (room/nick) is retracted as
         # a 1:1 message is, by its origin-id.
+        #
+        # Nothing to send is an error, never a quiet nothing (anotherim-js
+        # #99: a delete that sent nothing and said nothing): no message
+        # there, another's (moderation's in a room), or one with no id to
+        # name it by.
+        set row [$self MessageRowAt $chatJid $opts(-timestamp)]
+        if {$row eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE RETRACT NO_MESSAGE} \
+                "No such message to retract"
+        }
+        if {[dict get $row own_id] eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE RETRACT NOT_OURS} \
+                [expr {[IsRoomChatJid $chatJid]
+                    ? "Not our message: another's is deleted by moderation"
+                    : "Not our message: only its author retracts it"}]
+        }
         if {[IsRoomChatJid $chatJid]} {
-            set row [$self MessageRowAt $chatJid $opts(-timestamp)]
-            if {$row eq "" || [dict get $row own_id] eq ""} return
             set targetId [$self ReferenceId $chatJid $opts(-timestamp)]
             if {$targetId eq ""} {
                 set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
@@ -9108,7 +9122,10 @@ snit::type tacky_message {
         } else {
             set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         }
-        if {$targetId eq ""} return
+        if {$targetId eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE RETRACT NO_ID} \
+                "The message has no id to retract it by"
+        }
         $self SendRetraction $chatJid $targetId
         # An album or a captioned file of ours (XEP-0367, the user's answer
         # of 2026-10-26, Q5): its caption's message and each of its source
