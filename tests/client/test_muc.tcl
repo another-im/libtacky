@@ -7452,3 +7452,78 @@ test muc-error-removal-within-the-spacing-rejoins-when-it-is-up \
             set ::tacky_bookmarks::RejoinSpacingMs $old
         }
     } -result {0 1}
+
+# -- a contact is no room (interop #29 wave 3, 0158/0463; since 1.2.10) ---------
+
+test muc-join-refuses-a-roster-contact {joining a roster contact's bare JID is refused before anything is written; the contact's messages stay in its own chat} \
+    {*}$muc_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c roster StoreItem [j item -jid bob@example.com -subscription both]
+        set ::err {}
+        set ::errev {}
+        tacky listen muc <Error> {apply {{ev} { set ::errev [dict get $ev -error] }}}
+        c.conn clear
+        c muc join -jid bob@example.com -nick me -onerror {apply {{t} { set ::err $t }}}
+        set wrote [llength [c.conn get_written]]
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type chat -id m1 -from bob@example.com/phone { j body -body hi }]
+        list $wrote $::err $::errev [c muc is_joined -jid bob@example.com] [dict get $got -jid]
+    } -result {0 {This is a contact, not a group chat} not-acceptable 0 bob@example.com}
+
+test muc-join-of-a-bookmarked-contact-goes-out {a roster JID bookmarked as a room is joined} \
+    {*}$muc_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c roster StoreItem [j item -jid team@example.com -subscription both]
+        c bookmarks Put [dict create jid team@example.com name Team autojoin 0 nick me \
+            password "" extensions ""]
+        c.conn clear
+        c muc join -jid team@example.com -nick me
+        expr {[lsearch -exact [lmap st [c.conn get_written] { dict get $st tag }] presence] >= 0}
+    } -result 1
+
+test muc-join-whose-info-is-an-account-is-given-up {a join whose disco#info names an account (no conference identity) is given up: the presence taken back, the JID no room, and a later "room" presence from it and its messages are the contact's} \
+    {*}$muc_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        set ::err {}
+        set ::errev {}
+        tacky listen muc <Error> {apply {{ev} { set ::errev [dict get $ev -error] }}}
+        c muc join -jid carol@example.com -nick me -onerror {apply {{t} { set ::err $t }}}
+        set q [muc_info_query carol@example.com]
+        c.conn clear
+        c.conn feed [j iq -type result -from carol@example.com -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category account -type registered
+                j identity -category pubsub -type pep
+                j feature -var http://jabber.org/protocol/disco#info
+            }
+        }]
+        set back [lmap st [c.conn get_written] {
+            list [dict get $st tag] [xsearch $st -get @to] [xsearch $st -get @type]
+        }]
+        c.conn feed [muc_presence from carol@example.com/me self 1]
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type chat -id m2 -from carol@example.com/laptop { j body -body hey }]
+        list $back $::err $::errev [c muc is_joined -jid carol@example.com] \
+            [lsearch -exact [c muc rooms] carol@example.com] [dict get $got -jid]
+    } -result {{{presence carol@example.com/me unavailable}} {This is a contact, not a group chat} not-acceptable 0 -1 carol@example.com}
+
+test muc-join-of-a-room-with-pep-is-not-refused {a room whose disco#info has a conference identity is a room, whatever else it names} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set q [muc_info_query room@muc.example.com]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j identity -category pubsub -type pep
+                j feature -var http://jabber.org/protocol/muc
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
