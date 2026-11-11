@@ -4617,3 +4617,35 @@ test file-a-plain-p2p-file-lands-without-being-read-whole \
         list [expr {[dict get $out url] eq "p2p:[binary encode hex [::tacky::omemo::sha256 $bytes]]/plain.bin"}] \
             [expr {[up_readb [dict get $out localpath]] eq $bytes}]
     } -result {1 1}
+
+test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 or a word leaves the size unknown; 0 and 2^63-1 are kept (interop #29 B7-14)} -body {
+    set out {}
+    foreach size {-1 18446744073709551616 big 0 9223372036854775807 " 42 "} {
+        set m [j message -from bob@example.com -type chat {
+            j body -body https://dl.example/GET/f.bin
+            j reference -ns urn:xmpp:reference:0 -type data {
+                j media-sharing -ns urn:xmpp:sims:1 {
+                    j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
+                        j name -body f.bin
+                        j size -body $size
+                    }
+                    j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://dl.example/GET/f.bin }
+                }
+            }
+        }]
+        set f [j message -from bob@example.com -type chat {
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j name -body f.bin
+                    j size -body $size
+                }
+                j sources -ns urn:xmpp:sfs:0 {
+                    j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/f.bin
+                }
+            }
+        }]
+        lappend out [dict get [lindex [ExtractSimsAttachments $m https://dl.example/GET/f.bin] 0] size] \
+            [dict get [lindex [ExtractSfsAttachments $f] 0] size]
+    }
+    set out
+} -result {{} {} {} {} {} {} 0 0 9223372036854775807 9223372036854775807 42 42}

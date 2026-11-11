@@ -14108,8 +14108,8 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                 dict set att type image
             }
         }
-        set size [xsearch $fs file size -get body]
-        if {[string is entier -strict $size]} { dict set att size $size }
+        set size [attachment_size [xsearch $fs file size -get body]]
+        if {$size ne ""} { dict set att size $size }
         set att [MergeFileMetadata $att [xsearch $fs file -get node]]
         set sfsId [xsearch $fs -get @id]
         if {$sfsId ne ""} { dict set att sfs_id $sfsId }
@@ -14212,8 +14212,8 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
                 dict set att type image
             }
         }
-        set size [xsearch $ms file size -get body]
-        if {[string is entier -strict $size]} { dict set att size $size }
+        set size [attachment_size [xsearch $ms file size -get body]]
+        if {$size ne ""} { dict set att size $size }
         set att [MergeFileMetadata $att [xsearch $ms file -get node]]
         set hashes [hash_nodes [xsearch $ms file -get node]]
         if {[llength $hashes]} { dict set att hashes $hashes }
@@ -14383,6 +14383,16 @@ proc attachment_dict {url} {
         name $name size "" mime [attachment_mime $name] \
         thumb "" thumb_width 0 thumb_height 0 kind "" duration 0 \
         date 0 desc "" width 0 height 0
+}
+
+# A stated file <size/> (XEP-0234's, under SIMS or SFS) as a byte count the
+# store's 64-bit column holds: plain digits, at most 2^63-1, else "" (the
+# size not known). -1, 2^64 or a word are no size; XEP-0446 types it
+# xs:unsignedLong, and a negative one is nothing a sender can mean.
+proc attachment_size {v} {
+    set v [string trim $v]
+    if {![regexp {^[0-9]{1,19}$} $v] || $v > 9223372036854775807} { return "" }
+    return [scan $v %lld]
 }
 
 # Display text for a message with attachments: the body, emptied when it is
