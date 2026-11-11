@@ -15,3 +15,6 @@ package ifneeded tacky::core::keyring 0.2 [list source [file join $dir keyring.t
 # 2026-10-08 this index also registered a Tcl package of that name
 # (net/net.tcl and net/http.tcl, the HTTP engine), now the library
 # tacky/http (`tacky::http`, its own pkgIndex.tcl).
+# What this build carries (build.tcl): the end-to-end encryption protocols
+# built in, since 1.3.0.
+package ifneeded tacky::core::build 0.1 [list source [file join $dir build.tcl]]

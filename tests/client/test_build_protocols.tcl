@@ -1,0 +1,206 @@
+# The end-to-end encryption protocols as build options (deps.mk's WITH_OMEMO,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; tacky/core/build.tcl,
+# since 1.3.0). Runs in every build: what the library reports is the set
+# make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
+# and every test of a protocol's absence holds where it is left out, its
+# presence where it is built.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::core::wire
+
+namespace eval ::bp {
+    variable JBARE juliet@capulet.lit
+    variable JFULL juliet@capulet.lit/balcony
+    variable RBARE romeo@montague.lit
+    variable RFULL romeo@montague.lit/garden
+    # A method of each protocol's wire module, with arguments it takes.
+    variable METHOD {
+        omemo     {omemo device_id}
+        olm       {matrix own_keys}
+        otr       {otr resources -jid romeo@montague.lit}
+        mtproto   {mtproto chats}
+    }
+}
+
+::tcltest::testConstraint expectGiven [expr {[info exists ::env(TACKY_EXPECT_PROTOCOLS)]}]
+
+proc ::bp::built {p} { ::tacky::core::build::has $p }
+
+# The features this client advertises (caps addFeature's list).
+proc ::bp::features {cl} {
+    set [$cl caps info vars features]
+}
+
+# ---- what the library says it carries ---------------------------------------
+
+set ::bp::plain [tacky_env -mock none]
+
+test build-the-reported-set-is-what-make-built \
+    {library version's protocols are the WITH_* set deps.mk built with, in known's order} \
+    -constraints expectGiven {*}$::bp::plain -body {
+        set v [tacky library version]
+        list [dict get $v protocols] [dict get $v known]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc}]
+
+test build-library-version-names-the-release \
+    {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
+    {*}$::bp::plain -body {
+        set v [tacky library version]
+        list [expr {[dict get $v version] eq $::tacky::LibraryVersion}] \
+            [expr {[dict get $v protocols] eq [::tacky::core::build::protocols]}] \
+            [expr {[lsort [dict keys $v]] eq {known protocols version}}]
+    } -result {1 1 1}
+
+test build-matrixrtc-is-absent-until-its-crate-is-in \
+    {MatrixRTC is known and, with no tacky-matrixrtc in the tree, never reported built} \
+    {*}$::bp::plain -body {
+        list [expr {"matrixrtc" in [::tacky::core::build::known]}] [::tacky::core::build::has matrixrtc]
+    } -result {1 0}
+
+test build-an-unknown-protocol-is-an-error \
+    {has and refuse name the known protocols for a word that is none} \
+    -body {
+        list [catch {::tacky::core::build::has signal} m] $m
+    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc)}}
+
+# ---- a method of a protocol not built ---------------------------------------
+
+foreach {p call} $::bp::METHOD {
+    test build-$p-method-answers-not-built-or-goes-on \
+        "a method of $p's module answers {TACKY NOT_BUILT $p} where $p is not built, and is routed on where it is" \
+        {*}$::bp::plain -body {
+            set code [catch {tacky {*}$call -acc nobody@example.org} msg opts]
+            set ec [dict getdef $opts -errorcode {}]
+            if {[::bp::built $p]} {
+                list $code [expr {[lrange $ec 0 1] ne {TACKY NOT_BUILT}}]
+            } else {
+                list $code $ec [string match "[lrange $call 0 1]: this build has no *WITH_[string toupper $p]=0*" $msg]
+            }
+        } -result [expr {[::bp::built $p] ? {1 1} : [list 1 [list TACKY NOT_BUILT $p] 1]}]
+}
+
+test build-a-notify-to-a-protocol-not-built-is-dropped \
+    {over the wire a tokenless frame for a protocol left out is dropped with a log line, not raised} \
+    {*}$::bp::plain -body {
+        if {[info commands ::tacky::backend] eq ""} { interp alias {} ::tacky::backend {} tacky }
+        set out {}
+        try {
+            foreach p [::tacky::core::build::known] {
+                if {[::bp::built $p] || $p eq "matrixrtc"} continue
+                set call [dict get $::bp::METHOD $p]
+                set members [list acc [::tacky::core::json::string nobody@example.org]]
+                foreach {k v} [lrange $call 2 end] {
+                    lappend members [string range $k 1 end] [::tacky::core::json::string $v]
+                }
+                set frame [::tacky::core::json::array [::tacky::core::json::string [lindex $call 0]] \
+                    [::tacky::core::json::string [lindex $call 1]] [::tacky::core::json::object {*}$members]]
+                lappend out [catch {::tacky::core::wire::dispatch $frame}]
+            }
+        } finally {
+            interp alias {} ::tacky::backend {}
+        }
+        expr {[llength $out] == 0 || [lsort -unique $out] eq "0" ? 1 : $out}
+    } -result 1
+
+# ---- nothing of a protocol not built on the wire ----------------------------
+
+set ::bp::client [tacky_env -mock conn -capture-emit 1 \
+    -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony} \
+    -extra-setup {
+        if {[info commands ::tacky::backend] eq ""} { interp alias {} ::tacky::backend {} tacky }
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] $::bp::RBARE \
+            -subscription both -name Romeo]]
+        c conn configure -bound-jid $::bp::JFULL
+    } -extra-cleanup {
+        foreach k {otr_enabled mtproto_enabled matrix_e2e_enabled} {
+            catch {[c cget -owner] setting set -key $k -value ""}
+        }
+        catch {interp alias {} ::tacky::backend {}}
+    }]
+
+test build-advertised-features-follow-the-build \
+    {OMEMO's +notify, OTR's and MTProto's features are advertised only where the protocol is built} \
+    {*}$::bp::client -body {
+        set f [::bp::features c]
+        list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
+             [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
+             [expr {"urn:tacky:otr:0" in $f}] \
+             [expr {"urn:tacky:mtproto-e2e:0" in $f}] \
+             [c has mtproto]
+    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto]]
+
+test build-a-setting-does-not-turn-on-a-protocol-not-built \
+    {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \
+    {*}$::bp::client -body {
+        foreach k {otr_enabled mtproto_enabled matrix_e2e_enabled} {
+            [c cget -owner] setting set -key $k -value 1
+        }
+        set f [::bp::features c]
+        list [expr {[::bp::built otr] || "urn:tacky:otr:0" ni $f}] \
+             [expr {[::bp::built mtproto] || "urn:tacky:mtproto-e2e:0" ni $f}] \
+             [expr {[::bp::built olm] || ![c matrix Enabled]}]
+    } -result {1 1 1}
+
+test build-no-omemo-node-is-asked-or-published-without-omemo \
+    {a build without OMEMO neither fetches nor publishes a device list or a bundle when the session is ready} \
+    -constraints omemoOff {*}$::bp::client -body {
+        c conn fire_ready 0
+        update
+        set hits 0
+        foreach s [c conn get_written] {
+            if {[regexp {axolotl|urn:xmpp:omemo:} $s]} { incr hits }
+        }
+        set hits
+    } -result 0
+
+test build-an-omemo-message-without-omemo-is-the-notice \
+    {where OMEMO is not built an OMEMO message is the foreign-encryption notice, nothing of it read} \
+    -constraints omemoOff {*}$::bp::client -body {
+        c conn fire_ready 0
+        c conn feed [j message -from $::bp::RFULL -to $::bp::JFULL -type chat -id om1 {
+            j encrypted -ns eu.siacs.conversations.axolotl {
+                j header -sid 1234 {
+                    j key -rid 99 -body [binary encode base64 [string repeat x 40]]
+                    j iv -body [binary encode base64 [string repeat y 12]]
+                }
+                j payload -body [binary encode base64 secret]
+            }
+            j body -body {I sent you an OMEMO encrypted message but your client doesn't seem to support that.}
+        }]
+        update
+        set row [lindex [c message messagestore rows $::bp::RBARE] 0]
+        list [dict get $row encryption] [string match {*encrypted with OMEMO*} [dict get $row body]]
+    } -result {unreadable:eu.siacs.conversations.axolotl 1}
+
+test build-an-otr-message-without-otr-is-the-notice \
+    {where OTR is not built an OTR data message is the foreign-encryption notice and a query opens nothing} \
+    -constraints otrOff {*}$::bp::client -body {
+        c conn fire_ready 0
+        c conn feed [j message -from $::bp::RFULL -to $::bp::JFULL -type chat -id o1 { j body -body ?OTRv3? }]
+        c conn feed [j message -from $::bp::RFULL -to $::bp::JFULL -type chat -id o2 {
+            j body -body "?OTR:AAMDcGxhaW4=."
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:otr:0 -name OTR
+        }]
+        update
+        set rows [c message messagestore rows $::bp::RBARE]
+        set requests [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {otr <Request>}} continue
+            set e
+        }]
+        list [c otr isSecretChat $::bp::RFULL] [llength $requests] \
+            [lsort [lmap r $rows { dict get $r encryption }]]
+    } -result {0 0 {{} unreadable:urn:xmpp:otr:0}}
+
+test build-an-mtproto-direct-iq-without-mtproto-is-not-understood \
+    {where MTProto is not built a direct secret chat's iq is answered as by a client that never heard of it} \
+    -constraints mtprotoOff {*}$::bp::client -body {
+        c conn fire_ready 0
+        c conn clear
+        c conn feed [j iq -from $::bp::RFULL -to $::bp::JFULL -type set -id mt1 {
+            j e2e -ns urn:tacky:mtproto-direct:0 -chat 7 { j request }
+        }]
+        update
+        set iq [lindex [c conn get_written] end]
+        list [xsearch $iq -get @type] [xsearch $iq -get @id] [c has mtproto]
+    } -result {error mt1 0}

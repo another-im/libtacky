@@ -523,6 +523,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
+        library/version         {dict {known list protocols list}}
         setting/get_many        {map string}
         vcard/nick              string
         vcard/get               {dict {fetched bool updated int email list tel list urls list impp list}}
@@ -1124,12 +1125,14 @@ proc dispatch {msg} {
     # for a module the account's client was built without (errorcode TACKY
     # TIER: the call tier's client, while the main tier is closed), which a
     # notify the page sends as the tier switches under it meets: what it
-    # asked of the module is the full client's, which starts afresh.
+    # asked of the module is the full client's, which starts afresh. And
+    # a notify to a protocol this build leaves out (errorcode TACKY
+    # NOT_BUILT, since 1.3.0): logged and dropped, as it would do nothing.
     if {$token ne ""} {
         return [tacky_call ::tacky::backend $module $method {*}$args]
     }
     set code [catch {tacky_call ::tacky::backend $module $method {*}$args} result opts]
-    if {$code == 1 && [lrange [dict getdef $opts -errorcode {}] 0 1] eq {TACKY TIER}} {
+    if {$code == 1 && [lrange [dict getdef $opts -errorcode {}] 0 1] in {{TACKY TIER} {TACKY NOT_BUILT}}} {
         ::jlog debug "tacky::core::wire: $module $method dropped: $result"
         return
     }
