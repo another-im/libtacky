@@ -865,6 +865,32 @@ test message-live-the-flush-copy-moves-a-row-read-at-a-wake \
             [llength [$::_client message messagestore rows]]
     } -result {1 1 1}
 
+test message-live-backdated-by-its-sender-leaves-no-hole \
+    {a live message our other device backdates with a <delay/> from our bare JID is filed at its stamp with no hole above it, so the chat's newest page still shows it; one our server held (a <delay/> from our domain) still gets its hole (interop #29 B7-9)} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -id b1 -from user@test.example.com/other \
+                -to user@test.example.com/res {
+            j body -body "backdated"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd1 -by $acc
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp [msg_recent_stamp 10800]
+        }]
+        $::_client conn feed [j message -type chat -id b2 -from user@test.example.com/other \
+                -to user@test.example.com/res {
+            j body -body "now"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd2 -by $acc
+        }]
+        $::_client conn feed [j message -type chat -id b3 -from alice@example.com/phone {
+            j body -body "held"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd3 -by $acc
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 60]
+        }]
+        list [lmap m [msg_history -chat user@test.example.com -limit 300] {dict get $m content body}] \
+            [llength [$::_client message messagestore hole list user@test.example.com]] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {{backdated now} 0 1}
+
 test message-live-resumed-queue-keeps-our-account-stamp \
     {a peer's message the server queued while the link was down and resent on resume keeps the stamp Prosody writes with our bare JID} \
     {*}$msg_common \

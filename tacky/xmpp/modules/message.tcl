@@ -3462,13 +3462,17 @@ snit::type tacky_message {
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed [expr {$trusted ne ""}]
         $self DispatchLive $chatJid $verdict
-        # A message the server held for us (its offline store; any
-        # <delay/>, whatever stamp it carries) is from the past: what the
-        # archive took in after it, sent while another of our devices was
-        # online, is unknown until a catch-up or a page reaches past it.
-        # A hole above it says so; the next stored row bounds it.
+        # A message the server held for us (its offline store: a <delay/>
+        # from our domain, whatever stamp it carries) is from the past:
+        # what the archive took in after it, sent while another of our
+        # devices was online, is unknown until a catch-up or a page reaches
+        # past it. A hole above it says so; the next stored row bounds it.
+        # A <delay/> anyone else wrote -- a sender's own, our other
+        # device's from our bare JID -- says nothing of the archive: the
+        # message came live, and a hole above a row it backdated cut every
+        # row below off the chat's newest page (interop #29 B7-9).
         if {[dict get $verdict verdict] eq "new" && $held
-                && ![IsRoomChatJid $chatJid]} {
+                && ![IsRoomChatJid $chatJid] && [$self ServerHeld $stanza]} {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
             if {$sid ne ""} {
                 set at [$messagestore serverIdTs $chatJid $sid]
@@ -3483,6 +3487,18 @@ snit::type tacky_message {
                 }
             }
         }
+    }
+
+    # Whether a <delay/> on the stanza is our server's (from our domain):
+    # the mark of its offline store (XEP-0160) on what it held for us.
+    method ServerHeld {stanza} {
+        set myJid [$client cget -jid]
+        if {$myJid eq ""} { return 0 }
+        set domain [string tolower [jid domain $myJid]]
+        foreach by [xsearch $stanza delay -ns urn:xmpp:delay -gather @from] {
+            if {[jid valid $by] && [string tolower $by] eq $domain} { return 1 }
+        }
+        return 0
     }
 
     # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a message of a room we are
