@@ -4796,6 +4796,11 @@ snit::type tacky_muc {
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
+        # A correction of ours refused (a gateway that cannot apply it, a
+        # room that will not take it): the row back to what it said before
+        # it (message RevertEdit), no row failed.
+        if {![catch {$client message RevertEdit $chat $id $condition \
+                [dict get $serr text]} reverted] && $reverted} return
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
             jlog debug "$roomJid: a refused send not marked: $err"

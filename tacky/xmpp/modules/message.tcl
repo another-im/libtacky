@@ -455,6 +455,10 @@ snit::type tacky_message {
     # sent at}, the newest ReactionSendsMax of them.
     variable ReactionSends {}
     typevariable ReactionSendsMax 64
+    # Our corrections a bounce may still name (edit, RevertEdit): stanza
+    # id -> {chat target_ts edit_ts before at}, the newest EditSendsMax.
+    variable EditSends {}
+    typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
 
@@ -2767,6 +2771,8 @@ snit::type tacky_message {
                 if {[$client has chats]} { catch {$client chats SharedPinBounced $id [xsearch $stanza -get @from]} }
                 # A reaction of ours refused: no row to fail, the set reverted.
                 if {[$self RevertReaction $chatJid $id]} return
+                # A correction of ours refused: the row back as it was.
+                if {[$self RevertEdit $chatJid $id $condition [dict get $serr text]]} return
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -8605,6 +8611,12 @@ snit::type tacky_message {
     # <replace id=original> + the new body, then optimistically swap the
     # stored body and <Edited>. The MUC echo / 1:1 carbon re-applies
     # idempotently. Build first so an OMEMO failure aborts before we mutate.
+    #
+    # A correction that cannot go is an error, never a quiet nothing (as
+    # retract's, anotherim-js #99): no message there, another's, none of
+    # its ids to name it by, or no encryption for it. One that goes and
+    # comes back refused (a bounce naming its id) puts the row back as it
+    # was before it (RevertEdit).
     tackymethod edit {args} {
         set args [$self RowArgs $args]
         array set opts $args
@@ -8613,8 +8625,20 @@ snit::type tacky_message {
         if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
+        set row [$self MessageRowAt $chatJid $opts(-timestamp)]
+        if {$row eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
+                "No such message to edit"
+        }
+        if {[dict get $row own_id] eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE EDIT NOT_OURS} \
+                "Not our message: only its author edits it"
+        }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
-        if {$targetId eq ""} return
+        if {$targetId eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE EDIT NO_ID} \
+                "The message has no id to edit it by"
+        }
         set newBody [XmlText $opts(-body)]
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -8633,25 +8657,66 @@ snit::type tacky_message {
                 $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             jlog debug "edit $chatJid: OMEMO not ready ($emsg), aborting edit"
-            return
+            return -code error -errorcode {TACKY_MESSAGE EDIT ENCRYPTION} \
+                "The correction could not be encrypted: $emsg"
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "edit $chatJid: OMEMO terminal ($emsg), aborting edit"
-            return
+            return -code error -errorcode {TACKY_MESSAGE EDIT ENCRYPTION} \
+                "The correction could not be encrypted: $emsg"
         }
         $client write $stanza
         set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
             $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
+        # The row as it is before the correction, for a bounce to put back
+        # (RevertEdit).
+        set before [$messagestore editStateAt $chatJid $opts(-timestamp)]
+        set editTs [clock microseconds]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
         set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
-            $newBody $readable [clock microseconds] \
+            $newBody $readable $editTs \
             [dict create encryption $encMode sender_fp "" \
                 omemo_profiles [StanzaProfiles $stanza] \
                 columns [dict getdef $contentOpt columns {}] \
                 norevision [expr {$contentOpt ne ""}]] local]
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
-        if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
+        if {$targetTs ne ""} {
+            dict set EditSends $oid [dict create chat $chatJid target_ts $targetTs \
+                edit_ts $editTs before $before at [clock microseconds]]
+            if {[dict size $EditSends] > $EditSendsMax} {
+                set EditSends [dict remove $EditSends [lindex [dict keys $EditSends] 0]]
+            }
+            $self EmitMessagePatch $chatJid $targetTs
+        }
+    }
+
+    # A bounce of our correction $id (an error naming the correction's id,
+    # from the chat it went to: the peer's server, a gateway that cannot
+    # apply it, a room that refuses it): the row goes back to what it said
+    # before it, told as <Edited>, and the refusal as <EditRefused> with
+    # its condition and words. Not when a newer correction of ours has
+    # replaced it since (the row's edit is no longer this one), nor past
+    # BounceWindowUs. What the correction said stays in the row's
+    # revisions with what was put back after it (preserve_history: nothing
+    # is deleted), and its id stays an alias of the row, so its copy in our
+    # own archive is not applied again. Our other devices had it as a
+    # carbon (or from the archive) and keep it: nothing undoes that, and
+    # nothing more is sent. 1 when $id was such a send (handled), else 0.
+    method RevertEdit {chatJid id condition text} {
+        if {![dict exists $EditSends $id]} { return 0 }
+        set e [dict get $EditSends $id]
+        if {[string tolower [dict get $e chat]] ne [string tolower $chatJid]} { return 0 }
+        dict unset EditSends $id
+        if {[dict get $e at] < [clock microseconds] - $BounceWindowUs} { return 1 }
+        set ts [$messagestore revertEditAt $chatJid [dict get $e target_ts] \
+            [dict get $e edit_ts] [dict get $e before] [clock microseconds]]
+        if {$ts eq ""} { return 1 }
+        jlog inform "correction $id in $chatJid refused ($condition): the message back to what it said"
+        $self EmitMessagePatch $chatJid $ts
+        $client emit message <EditRefused> -jid $chatJid -timestamp $ts \
+            -condition $condition -error [expr {$text ne "" ? $text : $condition}]
+        return 1
     }
 
     # retract -chat $chatJid -timestamp $targetTs

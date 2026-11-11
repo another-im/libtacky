@@ -6692,7 +6692,7 @@
         },
         "edit": {
           "kind": "request",
-          "doc": "Correct our own message (XEP-0308).",
+          "doc": "Correct our own message (XEP-0308). Since 1.2.9 a correction that cannot go is an error, never a quiet nothing: no message there (errorcode TACKY_MESSAGE EDIT NO_MESSAGE), another's (NOT_OURS), none of its ids to name it by (NO_ID), or no encryption for it (ENCRYPTION). One refused after it went (an error naming the correction's id, from the peer's server, a gateway or the room) puts the row back as it was before it, told as <Edited> and <EditRefused>, unless a newer correction of ours replaced it since; the refused form stays in its revisions with the one put back after it. Our other devices got the correction already (a carbon, our archive) and keep it: nothing undoes that.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7279,6 +7279,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "ids": {"type": "list<string>", "required": true, "doc": "The ids (Message.id) of the rows that went: those named, then the captions folded into them."},
             "jid": {"type": "jid", "required": true, "doc": "The chat."}
+          }
+        },
+        "EditRefused": {
+          "doc": "Since 1.2.9. A correction of ours (`message edit`) came back refused, and the row is back to what it said before it (told as <Edited> first). A host says so: the edit was not sent.",
+          "since": "1.2.9",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "doc": "The error's condition (RFC 6120 §8.3.3), `delivery` when it named none."},
+            "error": {"type": "string", "doc": "Why, in the words of whatever refused it, else the condition."},
+            "id": {"type": "string", "doc": "The message's id (Message.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp."}
           }
         },
         "Edited": {

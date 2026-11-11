@@ -4320,6 +4320,32 @@ proc muc_gateway_post {} {
     return $id
 }
 
+test muc-gateway-post-refused-correction-rolls-back \
+    {the gateway room's refusal of our correction puts our post's text back and says why} \
+    {*}$muc_common \
+    -body {
+        set ::ev {}
+        tacky listen message <EditRefused> {apply {{ev} { lappend ::ev [dict get $ev -condition] [dict get $ev -error] }}}
+        muc_gateway_post
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [dict get $m server_status] $::ev
+    } -result {{the post} 0 {} {item-not-found {Telegram has no such message of yours to be corrected.}}}
+
+test muc-edit-refused-by-an-occupant-changes-nothing \
+    {an occupant echoing our correction's id in an error is not the room: the correction stays} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "a"
+        set id [dict get [lindex [muc_msgs] 0] id]
+        c message edit -chat room@muc.example.com?join -id $id -body "b"
+        set cid [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [j message -type error -id $cid -from room@muc.example.com/someone {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        dict get [lindex [muc_msgs] 0] content body
+    } -result b
+
 test muc-gateway-post-retract-after-a-refused-correction \
     {our post in a gateway's room, its correction refused, is still retracted by its stanza-id} \
     {*}$muc_common \

@@ -2265,6 +2265,62 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # The columns a correction of ours changes, as the row at $targetTs
+    # holds them now (message.tcl edit keeps them for RevertEdit); "" when
+    # no such message.
+    method editStateAt {chatJid targetTs} {
+        set targetTs [Int $targetTs]
+        set out ""
+        $db eval {SELECT body, raw_xml, edited_ts, edited_clock, edited_after,
+                encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick
+            FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
+              AND timestamp=$targetTs AND kind='message'} r {
+            set out [dict create]
+            foreach c {body raw_xml edited_ts edited_clock edited_after encryption
+                    sender_fp omemo_profiles location contact poll spans quick} {
+                dict set out $c $r($c)
+            }
+        }
+        return $out
+    }
+
+    # Put back the columns $before (editStateAt) on the row at $targetTs,
+    # whose correction of ours stamped $editTs was refused: only while
+    # that correction is still the row's (not retracted, no newer edit
+    # since). With `preserve_history` on, the refused form stays among the
+    # revisions and the form put back is kept after it, at $ts, so the
+    # history reads as it went. Answers $targetTs, or "" when nothing
+    # changed.
+    method revertEditAt {chatJid targetTs editTs before ts} {
+        set targetTs [Int $targetTs]
+        set editTs [Int $editTs]
+        set ts [Int $ts]
+        if {$before eq ""} { return "" }
+        set out ""
+        $db transaction {
+            set held [$db eval {SELECT edited_ts, edited_clock, retracted FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message'}]
+            if {![llength $held]} { return "" }
+            lassign $held heldTs heldClock retracted
+            if {$retracted != 0 || $heldTs != $editTs || $heldClock ne "local"} { return "" }
+            if {[$self preserving] && [$self HasRevisions $chatJid $targetTs]} {
+                $self KeepRevision $chatJid $targetTs edit $ts [dict get $before body] "" \
+                    [dict get $before encryption]
+            }
+            foreach c [dict keys $before] { set v($c) [dict get $before $c] }
+            $db eval {UPDATE chat_message SET body=$v(body), raw_xml=$v(raw_xml),
+                    edited_ts=$v(edited_ts), edited_clock=$v(edited_clock),
+                    edited_after=$v(edited_after), encryption=$v(encryption),
+                    sender_fp=$v(sender_fp), omemo_profiles=$v(omemo_profiles),
+                    location=$v(location), contact=$v(contact), poll=$v(poll),
+                    spans=$v(spans), quick=$v(quick)
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            set out $targetTs
+        }
+        return $out
+    }
+
     # A correction that changes only the XEP-0439 actions and responses of
     # the row at $targetTs (a bot editing its keyboard, the words as they
     # were: message.tcl ApplyEditVerdict): the row's `quick` replaced, no

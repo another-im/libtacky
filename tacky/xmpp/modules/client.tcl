@@ -1054,6 +1054,7 @@ snit::type tacky_client {
         message/<Confirmed>     {-newtimestamp -id -jid}
         message/<Reactions>     {-timestamp -id -jid}
         message/<Retracted>     {-timestamp -id -jid}
+        message/<EditRefused>   {-timestamp -id -jid}
         message/<Removed>       {-timestamp -id -jid}
         message/<Expired>       {-timestamp -message_id -jid}
         message/<OwnRead>       {-timestamp -id -jid}
