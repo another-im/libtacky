@@ -1406,18 +1406,21 @@ test otr-a-start-nobody-answers-gives-up-with-an-error \
 test otr-a-key-exchange-that-finishes-in-time-is-not-given-up \
     {an AKE done before AWAIT_TTL_MS: the timer that fires later leaves the encrypted session alone, no <Error>} \
     {*}$::otrt::common -body {
-        set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
-        set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 60
-        try {
-            ::otrt::ake
-        } finally {
-            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+        # The AKE runs under the usual AWAIT_TTL_MS, however slow the
+        # machine, and the wait timers it left are then fired by hand.
+        ::otrt::ake
+        set fired 0
+        foreach id [after info] {
+            set script [lindex [after info $id] 0]
+            if {[string match *AwaitExpired* $script]} {
+                after cancel $id
+                uplevel #0 $script
+                incr fired
+            }
         }
-        after 150 {set ::otrt::tick 1}
-        vwait ::otrt::tick
-        list [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL] \
+        list $fired [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL] \
             [llength [::otrt::events $::otrt::JBARE otr <Error>]] [llength [::otrt::events $::otrt::RBARE otr <Error>]]
-    } -result {encrypted encrypted 0 0}
+    } -result {2 encrypted encrypted 0 0}
 
 # The device the query went to is gone: the server bounces it. Said at
 # once, the wait over; a bounce of the ordinary chat's text is not ours.
