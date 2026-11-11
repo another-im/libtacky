@@ -39,6 +39,10 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             in (default tacky::core::net::tls::import)
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
+   ├── tacky::otr ─ tacky-otr (Rust): OTR version 3's keys, DSA and SMP;
+   │             the protocol is tacky/xmpp/otr.tcl's
+   ├── tacky::mtproto ─ tacky-mtproto (Rust): MTProto 2.0's end-to-end
+   │             encryption; the secret chats' protocol is tacky/xmpp/mtproto.tcl's
    ├── tacky::olm ─ tacky-olm (Rust, over vodozemac): Olm, Megolm, the SAS
    │             and Ed25519 for Matrix chats through a gateway
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -183,13 +187,16 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   client), the element view, the C ABI (`ffi/`, headers
   `include/tacky_core.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
-  X25519) the tacky::crypto package, SQLCipher and the ratchet run on, and
-  OTR's keys, DSA and SMP (`src/otr/`) the secret chats run on.
+  X25519) the tacky::crypto package, SQLCipher, the ratchet, OTR and MTProto
+  run on; primitives only since 1.3. `tacky-otr`: OTR version 3's keys, DSA
+  and SMP the OTR secret chats run on. `tacky-mtproto`: MTProto 2.0's
+  end-to-end encryption, Telegram's secret chats. Both were tacky-crypto's
+  modules (`src/otr/`, `src/mtproto.rs`) until 1.3.
   `tacky-omemo`: OMEMO 0.3's and OMEMO 2's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
-- `ext/*`: five stubs-linked Tcl extensions over one shared header layer
+- `ext/*`: seven stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
   and nothing prebuilt is dropped there -- what does not build from source
@@ -203,11 +210,14 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `media/` | `tacky::media::rtc` (and `::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI: on `datachannel`, linked against libtackymedia; on `webrtc`, opened by path at `dist/libtackymedia_webrtc.so` (built with `-DTACKYMEDIA_NO_LINKED`; the Android and Windows archives carry it so too, Windows opening the DLL through `media.c`'s LoadLibraryW shim and polling from a timer, since 2026-10-24); `media.c` is the binding, `view.c` the Tk viewer of a frame stream |
   | `omemo/` | `tacky::omemo` | `make omemo` | the OMEMO ratchet of `tacky-omemo`, one command per ABI function |
   | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (not in the browser build) |
+  | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
+  | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
   `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
   `_build/ext/sqlite3/`). `tacky::xmpp::client` requires `sqlite3`,
-  `tacky::core`, `tacky::omemo` and `tacky::crypto` at load time, and the
+  `tacky::core`, `tacky::omemo`, `tacky::crypto` and `tacky::otr` at load
+  time (`tacky::mtproto` when the mtproto module starts), and the
   Tcl library `tacky::http`; `tacky::media::rtc` loads only when a native
   media backend is built (a build with neither has no `_build/ext/media/`
   at all). The extensions build under `_build/ext/` rather than into
@@ -309,7 +319,8 @@ all in `tacky/xmpp/modules/message.tcl`, and their tests are in
 
 **The shape (2026-10-05 to 10-07).** The Rust crates and C libraries sit at
 the repository's root, one directory per part (`tacky-core`, `tacky-crypto`,
-`tacky-keyring`, `tacky-media`, `tacky-omemo`, `tacky-olm`), each its own standalone
+`tacky-keyring`, `tacky-media`, `tacky-omemo`, `tacky-olm`, `tacky-otr`,
+`tacky-mtproto`), each its own standalone
 crate with its own `Cargo.toml` and `Cargo.lock` and no workspace tying them
 together, building into one shared target tree; none of them knows Tcl, not
 even in comments (`make check-native-neutral` enforces it, today's
@@ -323,7 +334,23 @@ become their own repositories. Build outputs land only under `_build/` and
 `dist/`. Candidates to split out once their ABIs settle: `tacky-crypto` and
 `tacky-omemo`.
 
-**The crate mirrors (2026-10-07).** The five crates are published as
+**Primitives and protocols (2026-11-11, 1.3).** The user: "split otr and
+mtproto out in 1.3". tacky-crypto holds primitives only, thin faces over
+RustCrypto; every whole protocol is a crate of its own over it, as
+tacky-omemo and tacky-olm are: OTR's `src/otr/` became `tacky-otr` and
+`src/mtproto.rs` `tacky-mtproto`, the same code and vectors, each with its
+header (`tacky_otr.h`, `tacky_mtproto.h`: the function names unchanged, the
+status codes `TACKY_OTR_E_*` and `TACKY_MTPROTO_E_*` with the old values),
+its binding (`ext/otr`, `ext/mtproto`: the packages `tacky::otr` and
+`tacky::mtproto`, the commands `tacky::crypto::otr::*` and
+`tacky::crypto::mtproto::*` renamed to `tacky::otr::*` and
+`tacky::mtproto::*`, errorcodes `{TACKY tacky::otr ...}` and
+`{TACKY tacky::mtproto ...}`), its fuzz target (`otr`, `mtproto`) and its
+archive in every link set. New crypto still goes on tacky-crypto when it is
+a primitive; a protocol gets a crate.
+
+**The crate mirrors (2026-10-07).** The crates (seven with tacky-otr and
+tacky-mtproto since 1.3) are published as
 standalone repositories, ssh://git@dev.another.im:3022/another-im/<crate>.git,
 by `tools/subtree.sh` (`make subtree-push`, on the host, from a clean tree):
 `git subtree split --prefix=<crate> -b split/<crate>`, pushed as the
@@ -857,13 +884,13 @@ never on libcrypto calls. The bar for crypto code is 100 % line coverage.
 separate features ... we start OTRv3 secret chat with verification with SMP
 protocol and this chat is truly off the record and won't sync between
 devices"; "rewrite OTR in TCL using crypto primitives in rust". Three layers:
-`tacky-crypto/src/otr/` holds every key and secret behind four objects
+`tacky-crypto/src/otr/` (the crate `tacky-otr` since 1.3) holds every key and secret behind four objects
 (`tacky_otr_dsa_t`: DSA-1024, domain parameters by crypto-primes, signatures
 over a MAC taken mod q with RFC 6979's nonce; `tacky_otr_dh_t`: a 1536-bit
 MODP pair with the AKE's commitment r and derived keys used by name;
 `tacky_otr_keys_t`: a data-phase pairing; `tacky_otr_smp_t`: SMP's four
 steps), all on crypto-bigint's constant-time arithmetic and wiped on drop,
-`tacky::crypto::otr::*` binding them; `tacky/xmpp/otr.tcl`
+`tacky::crypto::otr::*` binding them (`tacky::otr::*`, `ext/otr`, since 1.3); `tacky/xmpp/otr.tcl`
 (`tacky::xmpp::otr`) speaks the protocol (AKE, data messages, re-keying,
 MAC reveal, fragments, TLVs, SMP's state machine, heartbeat, instance tags;
 version 3 only) with no XMPP, so the interop harness drives it bare; and
@@ -889,7 +916,8 @@ converts at that seam.
 implement telegram secret chats"; then "typing notifications do at first
 phase also", stickers and GIFs in the first phase, incoming files fetched
 lazily, the offline nudge kept, the gateway's queue unlimited by default.
-Three layers again: `tacky-crypto/src/mtproto.rs` (`tacky::crypto::mtproto::*`:
+Three layers again: `tacky-crypto/src/mtproto.rs` (the crate `tacky-mtproto`
+since 1.3; `tacky::crypto::mtproto::*`, `tacky::mtproto::*` since 1.3:
 the DH checks and agreement, the KDF, seal and open, streaming AES-IGE, the
 file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
 layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
@@ -1939,7 +1967,8 @@ the media backend and the shared extensions under `_build/ext/`
 (`sqlite3`, `tackycore` as the package `tacky::core` 0.1 (one `Init`,
 `Tackycore_Init`) with the keyring's commands,
 `tackycrypto` as the package `tacky::crypto`, `tackyomemo` as the package `tacky::omemo` with the ratchet
-linked in). The archive also carries LibreSSL's libssl and libcrypto for
+linked in, `tackyolm`, `tackyotr` and `tackymtproto` as `tacky::olm`,
+`tacky::otr` and `tacky::mtproto`). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by
 checksum into `_build/webrtc/<release>`; the datachannel one builds from the
 submodule `tacky-media/third_party/libdatachannel`. A suite whose

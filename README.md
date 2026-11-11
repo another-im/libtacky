@@ -16,7 +16,7 @@ Version 1.2.8. Licence GPL-3.0.
   the OTR, MTProto and Matrix protocol layers.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
-  tacky-omemo, tacky-olm, tacky-media.
+  tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 72 modules, 638
 methods, 204 events, 198 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
@@ -80,6 +80,8 @@ status. Our own extensions (`urn:tacky:*`) are specified under
    ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
    ├── tacky::olm           tacky-olm (Rust, vodozemac): Olm and Megolm
+   ├── tacky::otr           tacky-otr (Rust): OTR v3's keys and SMP
+   ├── tacky::mtproto       tacky-mtproto (Rust): MTProto 2.0 end-to-end
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
@@ -101,16 +103,20 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,906 | 1,814 | 99.1 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,031 | 3,552 | 98.8 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 13,182 | 8,159 | 98.8 % lines |
-| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,444 | 790 | 99.4 % lines |
-|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.9 % lines |
+| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 581 | 512 | 99.4 % lines |
+|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 618 | 1,379 | 99.9 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,068 | 2,199 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,009 | 1,906 | 97.8 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,949 | 10,651 | -- |
 |  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 4,979 | 342 | -- |
+| **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | -- |
+|  | Rust | `tacky-mtproto`: MTProto 2.0's end-to-end encryption (Telegram's secret chats), with a C ABI | 538 | 669 | -- |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,042 | 375 | 99.8 % lines |
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 979 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
+| **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | -- |
+|  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | -- |
 | **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 90,421 | 162,141 | 99.0 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,204 | 5,923 | -- |
 | **total** (without *everything else*) | Tcl 95,404 · C/C++ 22,424 · Rust 18,632 | | **136,460** | **200,327** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
@@ -179,10 +185,12 @@ yet. That is why no feature is DONE.
 | Tacky integration suites (tests/integration, need a server) | 86 | 493 |
 | Rust: tacky-core | 53 | 462 |
 | Rust: tacky-keyring | 6 | 54 |
-| Rust: tacky-crypto | 21 | 134 |
+| Rust: tacky-crypto | 10 | 64 |
 | Rust: tacky-omemo | 15 | 181 |
 | Rust: tacky-olm | 5 | 24 |
-| Tcl extensions (ext/*) | 21 | 1344 |
+| Rust: tacky-otr | 11 | 44 |
+| Rust: tacky-mtproto | 5 | 34 |
+| Tcl extensions (ext/*) | 25 | 1346 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
 | **total** | **519** | **11072** |

@@ -3,8 +3,8 @@
 Status: Implemented, **experimental** (since 1.2.0). Code:
 `tacky/xmpp/modules/mtproto.tcl` (the device, beside the gateway mode of
 [mtproto-e2e-0.md](mtproto-e2e-0.md)), `tacky/xmpp/mtproto.tcl` (the
-end-to-end protocol, unchanged), `tacky::crypto::mtproto::*` (the
-primitives).
+end-to-end protocol, unchanged), `tacky::mtproto::*` (the
+cryptography, tacky-mtproto).
 
 Telegram's secret chat protocol (MTProto 2.0 end-to-end,
 core.telegram.org/api/end-to-end) run between two XMPP devices with no
@@ -87,7 +87,7 @@ Fixed, so that no DH config has to be fetched or trusted: p is Telegram's
 2048-bit safe prime (core.telegram.org/api/end-to-end, "Security
 guidelines": the prime Telegram's servers hand out in
 `messages.getDhConfig`), g = 3. Both ends check it once with
-`tacky::crypto::mtproto::dh_check` and check every g_a and g_b (between 2^1984 and p - 2^1984, Telegram's
+`tacky::mtproto::dh_check` and check every g_a and g_b (between 2^1984 and p - 2^1984, Telegram's
 security guidelines) as Telegram's apps do. The
 exponent is drawn from the device's own randomness (the engine's
 `-random`, which on Telegram mixes the server's 256 bytes, is the device's

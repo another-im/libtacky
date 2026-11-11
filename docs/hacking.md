@@ -44,8 +44,8 @@ Never edit these by hand; `make docs` rewrites them all.
 
 ## The crate repositories
 
-`tacky-core`, `tacky-crypto`, `tacky-keyring`, `tacky-omemo` and
-`tacky-media` are also published as repositories of their own. They are
+`tacky-core`, `tacky-crypto`, `tacky-keyring`, `tacky-omemo`, `tacky-otr`,
+`tacky-mtproto` and `tacky-media` are also published as repositories of their own. They are
 mirrors made from this one, not places to commit: change a crate here, and
 the next publish carries the change over.
 

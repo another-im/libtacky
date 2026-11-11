@@ -2,7 +2,7 @@
 
 Status: Implemented (since 1.1.3). Code: `tacky/xmpp/modules/mtproto.tcl`
 (the device), `tacky/xmpp/mtproto.tcl` (the end-to-end protocol, no XMPP),
-`tacky::crypto::mtproto::*` (the primitives). A gateway that relays this
+`tacky::mtproto::*` (the cryptography, tacky-mtproto). A gateway that relays this
 extension is any XEP-0100 transport to Telegram; libtacky names none.
 
 A Telegram secret chat (MTProto 2.0 end-to-end encryption,

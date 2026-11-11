@@ -260,6 +260,11 @@ COMPONENTS = [
              'with audio (Opus) and video (VP8) engines',
         'C++': '`tacky-media/webrtc`: the same C API over libwebrtc',
     }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
+    ('mtproto', {
+        'C': '`ext/mtproto`: the `tacky::mtproto` binding; the secret chats\' protocol is tacky/xmpp\'s',
+        'Rust': '`tacky-mtproto`: MTProto 2.0\'s end-to-end encryption (Telegram\'s secret chats), '
+                'with a C ABI',
+    }, ('ext/mtproto/', 'tacky-mtproto/')),
     ('olm', {
         'C': "`ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's",
         'Rust': '`tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix\'s end-to-end '
@@ -269,6 +274,10 @@ COMPONENTS = [
         'C': '`ext/omemo`: the `tacky::omemo` binding',
         'Rust': '`tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2',
     }, ('ext/omemo/', 'tacky-omemo/')),
+    ('otr', {
+        'C': '`ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp\'s',
+        'Rust': '`tacky-otr`: OTR version 3\'s DSA keys, AKE keys, data keys and SMP, with a C ABI',
+    }, ('ext/otr/', 'tacky-otr/')),
     ('xmpp', {
         'Tcl': '`tacky/xmpp`: the session, the client modules, the XEP-0114 component, '
                'the in-process test driver',
@@ -506,6 +515,8 @@ FAMILIES = [
     ('Rust: tacky-crypto', re.compile(r'^tacky-crypto/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-omemo', re.compile(r'^tacky-omemo/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-olm', re.compile(r'^tacky-olm/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-otr', re.compile(r'^tacky-otr/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-mtproto', re.compile(r'^tacky-mtproto/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
      TCL_CASE),
@@ -556,6 +567,8 @@ CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-crypto', 'tacky-crypto/src/'),
     ('tacky-omemo', 'tacky-omemo/src/'),
     ('tacky-olm', 'tacky-olm/src/'),
+    ('tacky-otr', 'tacky-otr/src/'),
+    ('tacky-mtproto', 'tacky-mtproto/src/'),
 ]
 
 

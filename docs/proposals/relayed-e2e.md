@@ -14,7 +14,7 @@ it costs.
 
 The engine is cleanly apart already: `tacky::xmpp::mtproto`
 (tacky/xmpp/mtproto.tcl, 1,421 lines: the TL codec, the layer, sequence
-numbers and Resend, re-keying, TTL actions) over `tacky::crypto::mtproto`
+numbers and Resend, re-keying, TTL actions) over `tacky::mtproto`
 (tacky-mtproto/src/lib.rs: DH checks, AES-IGE, the KDF). It knows no
 XMPP. The coupling is everywhere else:
 

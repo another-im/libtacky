@@ -106,6 +106,8 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::driver (tests/driver)](#tackydriver-testsdriver)
   - [tacky::core (ext/core)](#tackycore-extcore)
   - [tacky::crypto (ext/crypto)](#tackycrypto-extcrypto)
+  - [tacky::otr (ext/otr)](#tackyotr-extotr)
+  - [tacky::mtproto (ext/mtproto)](#tackymtproto-extmtproto)
   - [tacky::omemo (ext/omemo)](#tackyomemo-extomemo)
   - [tacky::media::rtc (ext/media)](#tackymediartc-extmedia)
   - [tacky::media::view (ext/media)](#tackymediaview-extmedia)
@@ -4060,11 +4062,11 @@ Commands: `tacky::xmpp::sce::parse`, `tacky::xmpp::sce::serialize`, `tacky::xmpp
 
 ## tacky::xmpp::otr (tacky/xmpp)
 
-tacky::xmpp::otr: Off-the-Record Messaging, protocol version 3, with the Socialist Millionaires' Protocol -- the protocol only, in Tcl, over tacky::crypto's OTR objects, which hold every key and secret (the private exponents, the session keys, the commitment's r, SMP's exponents and the hashed secret: tacky-crypto's src/otr). No XMPP, no I/O, no clock but the heartbeat's, no persistence: a caller feeds received bodies in and sends the bodies it gets back. The client's module (modules/otr.tcl) puts them in \<message/\> stanzas as XEP-0364 says. Section names in quotes are the OTR v3 specification's ("Off-the-Record Messaging Protocol version 3").
+tacky::xmpp::otr: Off-the-Record Messaging, protocol version 3, with the Socialist Millionaires' Protocol -- the protocol only, in Tcl, over tacky::otr's objects, which hold every key and secret (the private exponents, the session keys, the commitment's r, SMP's exponents and the hashed secret: the crate tacky-otr, tacky-crypto's src/otr until 1.3). No XMPP, no I/O, no clock but the heartbeat's, no persistence: a caller feeds received bodies in and sends the bodies it gets back. The client's module (modules/otr.tcl) puts them in \<message/\> stanzas as XEP-0364 says. Section names in quotes are the OTR v3 specification's ("Off-the-Record Messaging Protocol version 3").
 
 ```
   ::tacky::xmpp::otr::new -key DSAHANDLE ?-tag N? ?-max N? ?-accept 0|1?
-      -> a session (otrsN). -key is a tacky::crypto::otr::dsa_* handle, the
+      -> a session (otrsN). -key is a tacky::otr::dsa_* handle, the
          caller's: the session uses it and never frees it. -tag our instance
          tag (0x100 or more; 0, the default, draws one). -max the longest
          body handed back (0: never fragment; else at least 64). -accept 0
@@ -4133,7 +4135,7 @@ Commands: `tacky::xmpp::otr::accept`, `tacky::xmpp::otr::close`, `tacky::xmpp::o
 
 ## tacky::xmpp::mtproto (tacky/xmpp)
 
-tacky::xmpp::mtproto: the end-to-end protocol of Telegram's secret chats (MTProto 2.0, core.telegram.org/api/end-to-end), the protocol only, in Tcl, over tacky::crypto's mtproto commands (the Diffie-Hellman checks and agreement, the key fingerprint, seal and open). No XMPP, no I/O, no clock but the NOW a caller passes, no persistence of its own: one chat's state is a dict the caller stores and hands back to every call, since a chat outlives the process. The client's module (modules/mtproto.tcl) relays the sealed `data` to the entity that serves the contact. Section names in quotes are Telegram's documentation's ("Sequence numbers", "Perfect Forward Secrecy").
+tacky::xmpp::mtproto: the end-to-end protocol of Telegram's secret chats (MTProto 2.0, core.telegram.org/api/end-to-end), the protocol only, in Tcl, over tacky::mtproto's commands (tacky-mtproto: the Diffie-Hellman checks and agreement, the key fingerprint, seal and open). No XMPP, no I/O, no clock but the NOW a caller passes, no persistence of its own: one chat's state is a dict the caller stores and hands back to every call, since a chat outlives the process. The client's module (modules/mtproto.tcl) relays the sealed `data` to the entity that serves the contact. Section names in quotes are Telegram's documentation's ("Sequence numbers", "Perfect Forward Secrecy").
 
 ```
   ::tacky::xmpp::mtproto::create -role creator|recipient -p P -g G
@@ -5848,74 +5850,92 @@ crypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto, include/tacky_crypto
       lengths alone: for comparing a MAC or a server signature.
 ```
 
-OTR version 3 (tacky_crypto.h's last section), the protocol's every key and secret behind a handle, public bytes in and out (the protocol itself is the Tcl package tacky::otr):
+No state and no JSON: the Tcl byte array is the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG (1), CRYPTO (2) and NOTFOUND (3). An AEAD failure never says which check failed. INTERNAL (4) was the OTR and MTProto commands' until 1.3, when they left for the packages tacky::otr (ext/otr) and tacky::mtproto (ext/mtproto) with their crates, tacky-otr and tacky-mtproto.
+
+Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackycrypto_Init.
+
+Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_seal`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hmac`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`
+
+## tacky::otr (ext/otr)
+
+otr.c - the Tcl 9 binding of tacky-otr (tacky-otr, include/tacky_otr.h), the package `tacky::otr`: OTR version 3's cryptography, the protocol's every key and secret behind a handle, public bytes in and out; the protocol itself is the Tcl package tacky::xmpp::otr. Until 1.3 these were the commands ::tacky::crypto::otr::\* of the package tacky::crypto (ext/crypto), the same commands under the same names but the namespace, when OTR was tacky-crypto's module.
 
 ```
-  tacky::crypto::otr::dsa_generate | dsa_import PRIV   -> otrdsaN
-  tacky::crypto::otr::dsa_export H                     -> the private format
+  tacky::otr::dsa_generate | dsa_import PRIV   -> otrdsaN
+  tacky::otr::dsa_export H                     -> the private format
       (BYTE 1, MPIs p q g y x: to store, sealed in the account's store)
-  tacky::crypto::otr::dsa_public H                     -> PUBKEY
-  tacky::crypto::otr::dsa_fingerprint H                -> 20 bytes
-  tacky::crypto::otr::dsa_sign H MAC32                 -> r || s (40 bytes)
-  tacky::crypto::otr::dsa_verify PUBKEY MAC32 SIG      -> 1 or 0 (0 too for
+  tacky::otr::dsa_public H                     -> PUBKEY
+  tacky::otr::dsa_fingerprint H                -> 20 bytes
+  tacky::otr::dsa_sign H MAC32                 -> r || s (40 bytes)
+  tacky::otr::dsa_verify PUBKEY MAC32 SIG      -> 1 or 0 (0 too for
       a key no OTR client makes)
-  tacky::crypto::otr::fingerprint PUBKEY               -> 20 bytes
-  tacky::crypto::otr::dh_new                           -> otrdhN
-  tacky::crypto::otr::dh_public H                      -> MPI(g^x)
-  tacky::crypto::otr::dh_commit H                      -> {AES_r(MPI(g^x)) SHA256(MPI(g^x))}
-  tacky::crypto::otr::dh_reveal H                      -> r
-  tacky::crypto::otr::dh_agree H MPI                   -> ssid (8 bytes)
-  tacky::crypto::otr::dh_mac H m1|m2|m1p|m2p DATA      -> HMAC-SHA256 (32)
-  tacky::crypto::otr::dh_verify H m1|m2|m1p|m2p DATA MAC -> 1 or 0
-  tacky::crypto::otr::dh_crypt H c|cp DATA             -> AES128-CTR, zero IV
-  tacky::crypto::otr::open_commit R ENC HASH           -> their MPI(g^x), or CRYPTO
+  tacky::otr::fingerprint PUBKEY               -> 20 bytes
+  tacky::otr::dh_new                           -> otrdhN
+  tacky::otr::dh_public H                      -> MPI(g^x)
+  tacky::otr::dh_commit H                      -> {AES_r(MPI(g^x)) SHA256(MPI(g^x))}
+  tacky::otr::dh_reveal H                      -> r
+  tacky::otr::dh_agree H MPI                   -> ssid (8 bytes)
+  tacky::otr::dh_mac H m1|m2|m1p|m2p DATA      -> HMAC-SHA256 (32)
+  tacky::otr::dh_verify H m1|m2|m1p|m2p DATA MAC -> 1 or 0
+  tacky::otr::dh_crypt H c|cp DATA             -> AES128-CTR, zero IV
+  tacky::otr::open_commit R ENC HASH           -> their MPI(g^x), or CRYPTO
       when ENC under R does not hash to HASH
-  tacky::crypto::otr::dh_forget H                      (r and the AKE keys go)
-  tacky::crypto::otr::dh_check MPI                     -> 1 for a legal D-H key
-  tacky::crypto::otr::keys_new DH MPI                  -> otrkeysN
-  tacky::crypto::otr::keys_encrypt|keys_decrypt K CTR8 DATA -> bytes
-  tacky::crypto::otr::keys_mac K DATA                  -> HMAC-SHA1 (20)
-  tacky::crypto::otr::keys_verify K DATA MAC           -> 1 or 0
-  tacky::crypto::otr::keys_reveal K                    -> the receiving MAC key
-  tacky::crypto::otr::smp_new                          -> otrsmpN
-  tacky::crypto::otr::smp_step1|smp_step2b S OURFP THEIRFP SSID SECRET -> payload
-  tacky::crypto::otr::smp_step2a S PAYLOAD
-  tacky::crypto::otr::smp_step3 S PAYLOAD              -> payload
-  tacky::crypto::otr::smp_step4 S PAYLOAD              -> {payload match}
-  tacky::crypto::otr::smp_step5 S PAYLOAD              -> match
-  tacky::crypto::otr::dsa_free|dh_free|keys_free|smp_free H
+  tacky::otr::dh_forget H                      (r and the AKE keys go)
+  tacky::otr::dh_check MPI                     -> 1 for a legal D-H key
+  tacky::otr::keys_new DH MPI                  -> otrkeysN
+  tacky::otr::keys_encrypt|keys_decrypt K CTR8 DATA -> bytes
+  tacky::otr::keys_mac K DATA                  -> HMAC-SHA1 (20)
+  tacky::otr::keys_verify K DATA MAC           -> 1 or 0
+  tacky::otr::keys_reveal K                    -> the receiving MAC key
+  tacky::otr::smp_new                          -> otrsmpN
+  tacky::otr::smp_step1|smp_step2b S OURFP THEIRFP SSID SECRET -> payload
+  tacky::otr::smp_step2a S PAYLOAD
+  tacky::otr::smp_step3 S PAYLOAD              -> payload
+  tacky::otr::smp_step4 S PAYLOAD              -> {payload match}
+  tacky::otr::smp_step5 S PAYLOAD              -> match
+  tacky::otr::dsa_free|dh_free|keys_free|smp_free H
 ```
 
 A handle is this interpreter's; a key, proof or step the object refuses is a CRYPTO error, a wrong length an ARG one, an unknown handle BAD_HANDLE.
 
-MTProto 2.0 end-to-end encryption (Telegram's secret chats; tacky_crypto.h's MTProto section): p, a, every D-H value and the key are 256 bytes big-endian; X is 0 for what the chat's creator sends, 8 for the other side's (the SENDER's for open); fingerprints are decimal integers.
+Errors raise with -errorcode {TACKY tacky::otr \<code\> \<NAME\>}, NAME one of ARG (1), CRYPTO (2) and INTERNAL (4), the codes tacky::crypto used. INTERNAL is no verdict on the input: tacky-otr caught a panic of its own or was handed a NULL (a bug on this side, never the peer's forgery).
+
+Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_otr.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackyotr_Init.
+
+Commands: `tacky::otr::dh_agree`, `tacky::otr::dh_check`, `tacky::otr::dh_commit`, `tacky::otr::dh_crypt`, `tacky::otr::dh_forget`, `tacky::otr::dh_free`, `tacky::otr::dh_mac`, `tacky::otr::dh_new`, `tacky::otr::dh_public`, `tacky::otr::dh_reveal`, `tacky::otr::dh_verify`, `tacky::otr::dsa_export`, `tacky::otr::dsa_fingerprint`, `tacky::otr::dsa_free`, `tacky::otr::dsa_generate`, `tacky::otr::dsa_import`, `tacky::otr::dsa_public`, `tacky::otr::dsa_sign`, `tacky::otr::dsa_verify`, `tacky::otr::fingerprint`, `tacky::otr::keys_decrypt`, `tacky::otr::keys_encrypt`, `tacky::otr::keys_free`, `tacky::otr::keys_mac`, `tacky::otr::keys_new`, `tacky::otr::keys_reveal`, `tacky::otr::keys_verify`, `tacky::otr::open_commit`, `tacky::otr::smp_free`, `tacky::otr::smp_new`, `tacky::otr::smp_step1`, `tacky::otr::smp_step2a`, `tacky::otr::smp_step2b`, `tacky::otr::smp_step3`, `tacky::otr::smp_step4`, `tacky::otr::smp_step5`
+
+## tacky::mtproto (ext/mtproto)
+
+mtproto.c - the Tcl 9 binding of tacky-mtproto (tacky-mtproto, include/tacky_mtproto.h), the package `tacky::mtproto`: MTProto 2.0's end-to-end encryption, Telegram's secret chats, bytes in and bytes out; the protocol itself is the Tcl package tacky::xmpp::mtproto. Until 1.3 these were the commands ::tacky::crypto::mtproto::\* of the package tacky::crypto (ext/crypto), the same commands under the same names but the namespace, when MTProto was tacky-crypto's module.
+
+p, a, every D-H value and the key are 256 bytes big-endian; X is 0 for what the chat's creator sends, 8 for the other side's (the SENDER's for open); fingerprints are decimal integers.
 
 ```
-  tacky::crypto::mtproto::dh_check P G ?PEER?      -> 1, or CRYPTO "p is not a
+  tacky::mtproto::dh_check P G ?PEER?      -> 1, or CRYPTO "p is not a
       safe prime" | "g N is not one of 2 to 7" | "g 5 needs p mod 5 in {1,4}"
       (each g's condition so) | "peer value out of range"
-  tacky::crypto::mtproto::dh_keypair P G RANDOM    -> {A GA}, A = 256 OS bytes
+  tacky::mtproto::dh_keypair P G RANDOM    -> {A GA}, A = 256 OS bytes
       XOR RANDOM (messages.dhConfig's), GA = g^A mod p; P and G as dh_check
-  tacky::crypto::mtproto::dh_agree P A PEER        -> KEY, PEER^A mod p
-  tacky::crypto::mtproto::key_fingerprint KEY      -> int64, the last 8 bytes
+  tacky::mtproto::dh_agree P A PEER        -> KEY, PEER^A mod p
+  tacky::mtproto::key_fingerprint KEY      -> int64, the last 8 bytes
       of SHA-1(KEY) little-endian
-  tacky::crypto::mtproto::seal KEY X TL            -> MSGKEY(16) || CT
-  tacky::crypto::mtproto::open KEY X MSGKEY CT     -> TL, or CRYPTO "message
+  tacky::mtproto::seal KEY X TL            -> MSGKEY(16) || CT
+  tacky::mtproto::open KEY X MSGKEY CT     -> TL, or CRYPTO "message
       key mismatch", one text for every failure
-  tacky::crypto::mtproto::ige_new KEY IV encrypt|decrypt -> igeN (AES-256-IGE,
+  tacky::mtproto::ige_new KEY IV encrypt|decrypt -> igeN (AES-256-IGE,
       IV 32 bytes c_0 || p_0)
-  tacky::crypto::mtproto::ige_update H BYTES       -> BYTES (whole blocks, the
+  tacky::mtproto::ige_update H BYTES       -> BYTES (whole blocks, the
       chain continuing across calls)
-  tacky::crypto::mtproto::ige_free H
-  tacky::crypto::mtproto::file_fingerprint KEY IV  -> int32, md5(KEY || IV)
+  tacky::mtproto::ige_free H
+  tacky::mtproto::file_fingerprint KEY IV  -> int32, md5(KEY || IV)
       bytes 0..4 XOR 4..8 little-endian
 ```
 
-Apart from OTR's handles, no state and no JSON: the Tcl byte array is the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG, CRYPTO, NOTFOUND, INTERNAL. An AEAD failure never says which check failed. INTERNAL is no verdict on the input: tacky-crypto caught a panic of its own or was handed a NULL (a bug on this side, never the peer's forgery), from the OTR and MTProto commands.
+No state but the IGE handles (igeN, this interpreter's) and no JSON. Errors raise with -errorcode {TACKY tacky::mtproto \<code\> \<NAME\>}, NAME one of ARG (1), CRYPTO (2) and INTERNAL (4), the codes tacky::crypto used. INTERNAL is no verdict on the input: tacky-mtproto caught a panic of its own or was handed a NULL (a bug on this side, never the peer's forgery).
 
-Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackycrypto_Init.
+Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_mtproto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackymtproto_Init.
 
-Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_seal`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hmac`, `tacky::crypto::mtproto::dh_agree`, `tacky::crypto::mtproto::dh_check`, `tacky::crypto::mtproto::dh_keypair`, `tacky::crypto::mtproto::file_fingerprint`, `tacky::crypto::mtproto::ige_free`, `tacky::crypto::mtproto::ige_new`, `tacky::crypto::mtproto::ige_update`, `tacky::crypto::mtproto::key_fingerprint`, `tacky::crypto::mtproto::open`, `tacky::crypto::mtproto::seal`, `tacky::crypto::otr::dh_agree`, `tacky::crypto::otr::dh_check`, `tacky::crypto::otr::dh_commit`, `tacky::crypto::otr::dh_crypt`, `tacky::crypto::otr::dh_forget`, `tacky::crypto::otr::dh_free`, `tacky::crypto::otr::dh_mac`, `tacky::crypto::otr::dh_new`, `tacky::crypto::otr::dh_public`, `tacky::crypto::otr::dh_reveal`, `tacky::crypto::otr::dh_verify`, `tacky::crypto::otr::dsa_export`, `tacky::crypto::otr::dsa_fingerprint`, `tacky::crypto::otr::dsa_free`, `tacky::crypto::otr::dsa_generate`, `tacky::crypto::otr::dsa_import`, `tacky::crypto::otr::dsa_public`, `tacky::crypto::otr::dsa_sign`, `tacky::crypto::otr::dsa_verify`, `tacky::crypto::otr::fingerprint`, `tacky::crypto::otr::keys_decrypt`, `tacky::crypto::otr::keys_encrypt`, `tacky::crypto::otr::keys_free`, `tacky::crypto::otr::keys_mac`, `tacky::crypto::otr::keys_new`, `tacky::crypto::otr::keys_reveal`, `tacky::crypto::otr::keys_verify`, `tacky::crypto::otr::open_commit`, `tacky::crypto::otr::smp_free`, `tacky::crypto::otr::smp_new`, `tacky::crypto::otr::smp_step1`, `tacky::crypto::otr::smp_step2a`, `tacky::crypto::otr::smp_step2b`, `tacky::crypto::otr::smp_step3`, `tacky::crypto::otr::smp_step4`, `tacky::crypto::otr::smp_step5`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`
+Commands: `tacky::mtproto::dh_agree`, `tacky::mtproto::dh_check`, `tacky::mtproto::dh_keypair`, `tacky::mtproto::file_fingerprint`, `tacky::mtproto::ige_free`, `tacky::mtproto::ige_new`, `tacky::mtproto::ige_update`, `tacky::mtproto::key_fingerprint`, `tacky::mtproto::open`, `tacky::mtproto::seal`
 
 ## tacky::omemo (ext/omemo)
 
@@ -6165,7 +6185,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0358 | **Publishing Available Jingle Sessions.** `<jinglepub/>` as XEP-0447's Jingle source: a direct file's announcement names its session (`from` the initiating full JID, `id` the sid, a XEP-0234 `<description/>`); under the legacy OMEMO profile the bare element stands beside the ciphertext, naming nothing but the session. Read: a share's source from its own author only, merged onto the row the session made only from the device that offered it. Missing: `<start/>` is neither sent nor served: a direct file is served again only to the full JID it went to (XEP-0234's row, "Asking again"), and serving it to the recipient's other devices on their `<start/>` is a policy decision left open, not a protocol gap. | 🟡 WIP |
 | XEP-0359 | **Stanza IDs.** `origin-id` on everything we send; `stanza-id` trusted only when `by` is our account or the room and that archive advertises `urn:xmpp:sid:0` or MAM. A 1:1 message we sent, confirmed by the stream management ack, gets its archive id when the archive's copy of it comes back, so replies, retractions and markers naming that id find it. Since 1.2.0, of two by our account the last is taken (a server may keep a sender's forged one ahead of its own), a live 1:1 message naming another stored message's id is stored without it, and the archive's result id wins over the one a row took from its live copy. | 🔵 MOSTLY |
 | XEP-0363 | **HTTP File Upload.** https-only slots, PUT header allow-list, max-file-size read from the upload form only; empty files refused, since 1.2.0 by `file slot` and `message upload_slot` too. | 🔵 MOSTLY |
-| XEP-0364 | **OTR.** OTR v3 secret chats with SMP (since 1.1.0-beta1): the protocol in Tcl (`tacky::xmpp::otr`), every key and secret in tacky-crypto behind handles (DSA-1024 with RFC 6979 nonces, the 1536-bit MODP group, SMP, all constant time). `otr start` (a full JID, or a bare one for its best resource), `accept`, `decline`, `end`, `forget` (end and wipe), `state`, `fingerprint`, `verify`, `smp_start`, `smp_respond`, `smp_abort`, `resources`, `pull`; events `<Request>`, `<State>`, `<Smp>`, `<Error>`. A secret chat is a chat of its own (`ChatEntry.kind` `secret`, keyed by the peer's full JID) beside the ordinary one; an OTR query, whitespace tag or D-H Commit from a contact is a pending request the user accepts, never started on its own; a stranger's is dropped. Every stanza `type=chat` to the full JID with the no-copy, no-store and no-permanent-store hints, `<private/>`, the XEP-0380 hint and `<no-push kind='otr'/>` (push-hint-0.md); never OMEMO-wrapped; no receipts, markers, chat states or XEP-0490 read point. Checked on the wire and in the server's archive on both sides against ejabberd and Prosody (tests/integration/test_otr.tcl). `otr state` and `<State>` say where SMP stands (`smp`, `smp_question`) for a host that missed `<Smp>`; the chat-list row carries `otr_state`, `otr_trust` and `otr_fingerprint_changed`. Text, corrections and retractions go through `message send`/`edit`/`retract`; a message's own id and the id a correction or retraction is for ride inside OTR as TLVs of libtacky's own (0x7400 id, 0x7401 correction, 0x7402 retraction; OTR clients skip types they do not know), and a `<replace/>` or `<retract/>` beside an OTR body is neither sent nor heeded; files, reactions and forwards are refused. History on this device only: out of backups, the chat sync, the archive catch-up, the search index and notification text ("Secret message"). Trust per fingerprint: untrusted, smp, manual (smp over manual). Only version 3 is spoken. Interop (`make test-otr-interop`): libotr 4.1.1 and python3-otr 2.1 both ways (AKE, data, re-keys, fragments, SMP with and without a question, failure, abort, ending); python-potr (v2 only) refused both ways. Setting `otr_enabled` 0: an OTR message is the foreign-encryption notice as before. | 🔵 MOSTLY |
+| XEP-0364 | **OTR.** OTR v3 secret chats with SMP (since 1.1.0-beta1): the protocol in Tcl (`tacky::xmpp::otr`), every key and secret in tacky-otr (`tacky::otr`) behind handles (DSA-1024 with RFC 6979 nonces, the 1536-bit MODP group, SMP, all constant time). `otr start` (a full JID, or a bare one for its best resource), `accept`, `decline`, `end`, `forget` (end and wipe), `state`, `fingerprint`, `verify`, `smp_start`, `smp_respond`, `smp_abort`, `resources`, `pull`; events `<Request>`, `<State>`, `<Smp>`, `<Error>`. A secret chat is a chat of its own (`ChatEntry.kind` `secret`, keyed by the peer's full JID) beside the ordinary one; an OTR query, whitespace tag or D-H Commit from a contact is a pending request the user accepts, never started on its own; a stranger's is dropped. Every stanza `type=chat` to the full JID with the no-copy, no-store and no-permanent-store hints, `<private/>`, the XEP-0380 hint and `<no-push kind='otr'/>` (push-hint-0.md); never OMEMO-wrapped; no receipts, markers, chat states or XEP-0490 read point. Checked on the wire and in the server's archive on both sides against ejabberd and Prosody (tests/integration/test_otr.tcl). `otr state` and `<State>` say where SMP stands (`smp`, `smp_question`) for a host that missed `<Smp>`; the chat-list row carries `otr_state`, `otr_trust` and `otr_fingerprint_changed`. Text, corrections and retractions go through `message send`/`edit`/`retract`; a message's own id and the id a correction or retraction is for ride inside OTR as TLVs of libtacky's own (0x7400 id, 0x7401 correction, 0x7402 retraction; OTR clients skip types they do not know), and a `<replace/>` or `<retract/>` beside an OTR body is neither sent nor heeded; files, reactions and forwards are refused. History on this device only: out of backups, the chat sync, the archive catch-up, the search index and notification text ("Secret message"). Trust per fingerprint: untrusted, smp, manual (smp over manual). Only version 3 is spoken. Interop (`make test-otr-interop`): libotr 4.1.1 and python3-otr 2.1 both ways (AKE, data, re-keys, fragments, SMP with and without a question, failure, abort, ending); python-potr (v2 only) refused both ways. Setting `otr_enabled` 0: an OTR message is the foreign-encryption notice as before. | 🔵 MOSTLY |
 | XEP-0367 | **Message Attaching.** Since 1.1.5 in anotherim-desktop's two uses. Captions: `send_file -caption`, `set_caption` and an album's caption go as a message of their own with <attach-to/> and the whole-body sfs fallback, after the file's message (in a room after its reflection, naming its stanza-id; under OMEMO inside the envelope and beside a legacy one); a received caption from the file's author (same occupant id in a room, the nick where the room vouches for none; same encryption and device) is folded into the media row (`caption_ts`, hidden from history, counts and the chat list; its edits, retraction, reactions and replies land on the media row), one before its file folded when the file comes. Late sources (XEP-0447 §4.2): an album's per-file source messages, sent and read, one before its share waiting in message_patch. | 🔵 MOSTLY |
 | XEP-0368 | **SRV for Direct TLS.** `_xmpps-client` and `_xmpp-client` merged, direct TLS with ALPN, fallback. | 🔵 MOSTLY |
 | XEP-0369 | **MIX-CORE.** Version 0.14.6 (Experimental). Group chat as channels of pubsub nodes (participants, information, messages) on a MIX service. Skeleton since 1.1.6: the namespaces, element builders and parsers for join, leave, update-subscription, setnick, create, destroy, the participants and information nodes, a message's `<mix/>` sender and the participant proxy JID (`tacky/xmpp/modules/mix/core.tcl`), and the module `mix` on the wire (`mix create`, `destroy`, `info`, `participants`, `messages`, `set_nick`, the types MixChannel and MixParticipant), every method answering "not implemented"; not implemented: any of it on the wire, no stanza sent and no `urn:xmpp:mix:core:1` advertised. | 🔴 TODO |
@@ -6256,7 +6276,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | urn:tacky:jingle:jet-omemo:2 | **JET-OMEMO 2, a XEP-0391 envelope of ours.** XEP-0396 needs an OMEMO 0.3 key-transport message, which OMEMO 2 has not (its payload-less message is the empty one, and its header no `<iv/>`): the transport secret (key and IV) goes as `<secret xmlns='urn:tacky:jingle:jet-omemo:2' sid name cipher>` in the XEP-0420 envelope of a full OMEMO 2 message, bound to the Jingle session, the content and the cipher, the envelope's `<from/>`/`<to/>` checked; `<security type='urn:tacky:jingle:jet-omemo:2'>`; advertised only when the omemo module speaks OMEMO 2 with XEP-0420; used when the chat writes OMEMO 2 and the device advertises it, AES-256-GCM when it advertises that cipher. Written up as a proposal for the XSF: docs/proposals/jet-omemo-2.md. Missing: no other implementation. Specification: `docs/protocol/jingle-jet-omemo-2.md`. | 🔵 MOSTLY |
 | urn:tacky:jingle:dtls-omemo:0 | **Sealed DTLS fingerprints for direct file transfers, no XEP.** A data-channel session's DTLS fingerprints sealed with OMEMO as a one-to-one call's are (the `http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification` element), with the device advertising this feature: whatever the chat's OMEMO switch and under JET too; OMEMO 2 to a device advertising JET-OMEMO 2 in a chat that writes it, else OMEMO 0.3; a sealed fingerprint from anyone opened and answered sealed; a seal that will not open, one from a device the user declined, a plain fingerprint (or one both plain and sealed) from a device advertising the feature end the session security-error, and a send goes by upload. Not advertised by Conversations or older libtacky, which get plain fingerprints. Specification: `docs/protocol/jingle-dtls-omemo-0.md`. | 🔵 MOSTLY |
 | urn:tacky:pep-expiry:0 | **A status that ends by itself, no XEP.** `<expires xmlns='urn:tacky:pep-expiry:0' at='DateTime'/>` inside a XEP-0107 `<mood/>` or XEP-0108 `<activity/>` (`mood set -expires`, `activity set -expires`): our readers take a status past its `at` as none (one arriving expired is none, one kept reads as none after it, and `<Changed>` says so at that moment, also after a restart); the publishing device clears its node at the expiry when online, else at its next sign-in, and only when the item there is still the one it published. Other clients ignore the element and see a normal status until the next publish. Specification: `docs/protocol/pep-expiry-0.md`. | 🔵 MOSTLY |
-| urn:tacky:mtproto-e2e:0 | **Telegram secret chats over a gateway, no XEP.** Telegram-style MTProto 2.0 end-to-end chats over a gateway (since 1.1.3, `urn:tacky:mtproto-e2e:0`, docs/protocol/mtproto-e2e-0.md): the key agreed and kept on the owning device only, the gateway relaying DH halves and ciphertext by iq (nothing archived or carbon-copied). The protocol in Tcl (`tacky::xmpp::mtproto`: TL layer 144, peers from layer 46, sequence numbers with resend, re-keying, TTL), the primitives in tacky-crypto (`tacky::crypto::mtproto`: DH checks, AES-IGE, the KDF). `mtproto start`, `accept`, `decline`, `end`, `forget`, `clear_history`, `set_ttl`, `state`, `fingerprint` (Telegram's picture, hex and emoji), `chats`, `pull`; events `<Request>`, `<State>`, `<Error>`, `<Typing>`, `<Nudge>`, `<Screenshot>`. A chat is a row of its own (`ChatEntry.kind` `mtproto`, jid `<peer>@D/e2e-<id>`); text, replies, files, stickers and GIFs through `message send`/`send_file`/`stickers send`, deletion both ways, reads and typing; edits, reactions, forwards and locations refused. Incoming files fetched only when opened. History on this device only: out of backups, the chat sync, the search index and notification text. Setting `mtproto_enabled` 0: not advertised. Not in the browser build. | 🔵 MOSTLY |
+| urn:tacky:mtproto-e2e:0 | **Telegram secret chats over a gateway, no XEP.** Telegram-style MTProto 2.0 end-to-end chats over a gateway (since 1.1.3, `urn:tacky:mtproto-e2e:0`, docs/protocol/mtproto-e2e-0.md): the key agreed and kept on the owning device only, the gateway relaying DH halves and ciphertext by iq (nothing archived or carbon-copied). The protocol in Tcl (`tacky::xmpp::mtproto`: TL layer 144, peers from layer 46, sequence numbers with resend, re-keying, TTL), the cryptography in tacky-mtproto (`tacky::mtproto`: DH checks, AES-IGE, the KDF). `mtproto start`, `accept`, `decline`, `end`, `forget`, `clear_history`, `set_ttl`, `state`, `fingerprint` (Telegram's picture, hex and emoji), `chats`, `pull`; events `<Request>`, `<State>`, `<Error>`, `<Typing>`, `<Nudge>`, `<Screenshot>`. A chat is a row of its own (`ChatEntry.kind` `mtproto`, jid `<peer>@D/e2e-<id>`); text, replies, files, stickers and GIFs through `message send`/`send_file`/`stickers send`, deletion both ways, reads and typing; edits, reactions, forwards and locations refused. Incoming files fetched only when opened. History on this device only: out of backups, the chat sync, the search index and notification text. Setting `mtproto_enabled` 0: not advertised. Not in the browser build. | 🔵 MOSTLY |
 | urn:tacky:mtproto-direct:0 | **Telegram-style secret chats between two XMPP devices, EXPERIMENTAL, no XEP.** Since 1.2.0 (`urn:tacky:mtproto-direct:0`, docs/protocol/mtproto-direct-0.md): the same MTProto 2.0 engine and rows as the gateway's secret chats, run directly between two contacts' devices, for testing the engine end to end and as an alternative to OTR. `mtproto start` on an ordinary contact (a full JID, or a bare JID with one capable device; `mtproto devices` lists them), the request accepted or declined by the user; every stanza an iq between the two full JIDs (never archived, carbon-copied, stored offline or pushed); the DH group fixed (Telegram's prime, g 3), re-keying (PFS) after 100 messages or a week and Resend as Telegram does; messages wait on the sender while the peer's device is offline. Verification by Telegram's key picture, hex and emoji (`mtproto fingerprint`), recorded with `mtproto verify` (both modes). A row of its own (`ChatEntry.kind` `mtproto`, `mtproto_direct`, jid `<contact>/mtproto-<n>`), out of backups, sync, search and notification text. Files, stickers and GIFs as in the gateway mode, AES-256-IGE ciphertext on the sender's own XEP-0363 service, its url, size and key fingerprint beside the seal, fetched only when opened and checked against the sealed key. Checked on ejabberd and Prosody (tests/integration/test_mtproto_direct.tcl). Missing: offline delivery (both devices must be online, as with OTR). | 🔵 MOSTLY |
 | urn:tacky:signal-e2e:0 | **Signal chats through a gateway, end to end on the device, no XEP.** Since 1.2.0 (docs/protocol/signal-e2e-0.md; the user, 2026-11-02: "Add Signal E2E", then "keep signal e2e but make it wip and add only stubs"): as Matrix's and Telegram's layers, the gateway a key-less courier holding a linked device's Signal service credentials, the device the account's identity keys, pre-keys and sessions. Done: the design (linking, uploads, bundles, sends, envelopes, sealed sender, safety numbers) and the API stubs, the module `signal` (status, link, unlink, devices, fingerprint, verify; <State>, <IdentityChanged>), whose methods answer "not implemented" and which advertises nothing (tests/client/test_signal.tcl). Missing: the session layer (X3DH and the Double Ratchet over tacky::omemo's ratchet, the Content protobuf, padding, safety numbers, the XML), then PQXDH and SPQR, sealed sender's seal, the provisioning envelope, a ratchet store that takes the account's identity, the module (storage, rows, retries), groups, attachments, profiles, and a gateway. | 🟡 WIP |
 | urn:tacky:silent:0 | **Silent messages, no XEP.** `<silent xmlns='urn:tacky:silent:0'/>` beside the payload, outside any encryption (since 1.1.4, docs/protocol/silent-0.md): `message send`, `send_file`, `send_album`, `send_location` and `stickers send` take `-silent`; the row keeps it (`Message.silent`) and a retry sends it again; a received marker, or XEP-0334's proposed `<no-notify/>`, makes the row silent and its `notify <Notify>` (and `<Sealed>`) say `silent`, for the host to post it with no sound or banner. A mention stays a mention, a muted chat stays muted. Telegram secret chats map it to their own flag both ways, OTR secret chats carry it beside the body. | 🔵 MOSTLY |
@@ -6437,8 +6457,8 @@ Never edit these by hand; `make docs` rewrites them all.
 
 ## The crate repositories
 
-`tacky-core`, `tacky-crypto`, `tacky-keyring`, `tacky-omemo` and
-`tacky-media` are also published as repositories of their own. They are
+`tacky-core`, `tacky-crypto`, `tacky-keyring`, `tacky-omemo`, `tacky-otr`,
+`tacky-mtproto` and `tacky-media` are also published as repositories of their own. They are
 mirrors made from this one, not places to commit: change a crate here, and
 the next publish carries the change over.
 
