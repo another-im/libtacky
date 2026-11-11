@@ -1,0 +1,2163 @@
+# tacky_matrixrtc - MatrixRTC calls (MSC4143: Element Call, Element X) in
+# the chats with Matrix users and rooms through a gateway that speaks
+# urn:tacky:matrix-rtc:0 (docs/protocol/matrix-rtc-0.md) beside
+# urn:tacky:matrix-e2e:0 (matrix.tcl). A MatrixRTC call is a group call to
+# the host: `groupcall start|join|leave|decline|set_video|status|
+# participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
+# routes them by RtcRoute), and the groupcall events carry `-kind
+# matrixrtc` and the call's `-focus`. The call's id (`-jid`) is the chat's
+# bare JID: the peer's u%srv@G for a DM, the room's !id%srv@G for a room.
+#
+# Who does what. Each participant publishes a membership event in the
+# Matrix room, learns the others' and their SFU (the "focus"), gets a
+# LiveKit token, talks to the SFU over one WebSocket and two
+# PeerConnections, and encrypts every media frame with a key of its own,
+# handed to the others over Olm to-device messages. This module does the
+# Matrix half: the membership (both generations, read and written), the
+# focus, the token, the ring, the key policy's actions, the rows and the
+# host's events. The native half is tacky::matrixrtc (ext/matrixrtc, the
+# crate tacky-matrixrtc): the LiveKit signalling codec and state machine
+# (`session`), the frame cryptor and key ring (`cryptor`) and the key
+# policy (`policy`), driven from here; the SFU's WebSocket is
+# tacky::core::net::ws, the PeerConnections tacky::media's, with the
+# cryptor's frame function set on them (`setFrameTransform`, media ABI 1.5).
+# Every call into those three goes through one method each (Lk, WsConnect,
+# Media), the seam the native lanes meet.
+#
+# Session states, one session per chat (the room's `m.call` slot):
+#   joining    the room's call state read, the focus chosen, our delayed
+#              leave and membership sent, the token fetched
+#   connecting the SFU's WebSocket open, waiting for its JoinResponse
+#   joined     in the call
+#   resuming   the WebSocket dropped; reconnecting with the session's sid
+#              (RESUME_TRIES times, then leaving)
+#   leaving    our leave sent, everything closed
+#
+# Membership (MembersOf). Generation A (org.matrix.msc3401.call.member,
+# state, state key _<mxid>_<device>) is live until created_ts + expires;
+# generation B (m.rtc.member, sticky) while its stickiness lasts and its
+# slot is open. Both are merged on (user, device), the newer event
+# winning. A <state/> whose owner check fails (OwnerOk: the state key's
+# user, or member.user_id, is not the sender; sticky_key is not member.id)
+# is dropped, and so is one whose sender is not the chat's gateway.
+#
+# Keys (RunKeyActions, OnKey). The policy (tacky::matrixrtc policy) says
+# when to make a key, whom to send which, and when to use it; this module
+# draws the key (tacky::crypto random 32), sets it in the cryptor and
+# sends it Olm-encrypted through the matrix module (SendOlm) to every
+# device of every live member, a blocked one left out. A key is taken only
+# from an Olm message (matrix.tcl's OnOlm hands it here: one in the clear
+# never reaches us), for a room we are in a call in, from a live member,
+# claiming the Olm-authenticated device. Keys are in memory only.
+#
+# Ring (OnNotification). A ring from a live member while we are not in the
+# call is the chat's call-invite row (XEP-0482's shape: kind call, room
+# the chat's bare JID, id <room_id>#m.call) and groupcall <Invited>; its
+# lifetime running out makes it missed, the call ending (no live member
+# left) ended, our joining joined, our decline declined.
+#
+# Storage: module_state rows (module `matrixrtc`) `rtc/<room>/<slot>` =
+# {member_id delay_id key_index joined_ts} while in a call, so the next
+# start fires the delayed leave a crash left behind (OnReady). No secret is
+# stored; keys and tokens live in memory for the call.
+#
+# Settings (installation): `matrix_rtc_private_focus` 1 lets a focus and
+# the JWT service be on a private or loopback address (a test rig); unset
+# is 0.
+#
+# Internal (client.tcl's message chain, matrix.tcl, groupcall.tcl):
+#   OnMessage STANZA       1 for the gateway's <state/> message, taken
+#   OnKey SENDER DEV C     an Olm io.element.call.encryption_keys
+#   OnRoomEvent CHAT ROOM F TYPE CONTENT CTX   a ring or a decline opened
+#                          out of Megolm by matrix.tcl
+#   Handles JID            1 when groupcall's verbs on JID are ours
+#   Liveness JID           whether anyone is in the chat's call
+#   OnSetting KEY VALUE    matrix_e2e_enabled
+#   Start JoinVerb LeaveVerb Decline SetVideo Status Participants List
+#   InCall Get             groupcall's start, join, leave, decline,
+#                          set_video, status, participants, list, in_call
+#                          and get for a Matrix chat
+#
+# Inert without tacky::matrixrtc (no feature advertised, `start` and `join`
+# refuse); without tacky::core::net::ws a join fails with <Left>.
+
+namespace eval ::tacky::xmpp::client::matrixrtc {
+    variable NS urn:tacky:matrix-rtc:0
+    variable MODULE matrixrtc
+    variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    variable T_MEMBER_A org.matrix.msc3401.call.member
+    variable T_MEMBER_B {org.matrix.msc4143.rtc.member m.rtc.member}
+    variable T_SLOT {org.matrix.msc4143.rtc.slot m.rtc.slot}
+    variable T_NOTIFY {org.matrix.msc4075.rtc.notification m.rtc.notification
+                       org.matrix.msc4075.call.notify m.call.notify}
+    variable T_DECLINE org.matrix.msc4310.rtc.decline
+    # What we write: the unstable names Element reads today.
+    variable W_MEMBER_B org.matrix.msc4143.rtc.member
+    variable W_SLOT org.matrix.msc4143.rtc.slot
+    variable W_NOTIFY org.matrix.msc4075.rtc.notification
+    variable W_KEY io.element.call.encryption_keys
+    variable KEY_TYPES {io.element.call.encryption_keys m.rtc.encryption_key}
+    variable APP m.call
+    # Generation B's slot id of the room-wide call.
+    variable SLOT m.call#ROOM
+    # Generation A: a membership's life when it names none (js-sdk's
+    # DEFAULT_EXPIRE_DURATION), and how long before its end ours is sent
+    # again when there is no delayed leave.
+    variable EXPIRES_MS 14400000
+    variable REFRESH_HEADROOM_MS 5000
+    # The delayed leave (js-sdk's defaults): its delay, and how often it is
+    # pushed back.
+    variable DELAY_MS 8000
+    variable RESTART_MS 5000
+    # Generation B: the stickiness asked (MSC4354 clamps to an hour).
+    variable STICKY_MS 3600000
+    # Our ring's lifetime, and the clock slack a ring's deadline gets.
+    variable RING_LIFETIME_MS 30000
+    variable RING_SLACK_MS 20000
+    # A ring without a lifetime rings this long.
+    variable RING_DEFAULT_MS 30000
+    # The JWT service: deadline and answer size.
+    variable HTTP_TIMEOUT_MS 10000
+    variable HTTP_MAX 16384
+    # The SFU: how long a WebSocket may take, how often a drop is resumed.
+    variable WS_TIMEOUT_MS 10000
+    variable RESUME_TRIES 3
+    # Our own echo, when the room id of a new DM is only learnt from it.
+    variable ECHO_WAIT_MS 10000
+    # The tick: the session's pings and the policy's use-delay.
+    variable TICK_MS 1000
+    variable PROTOCOL 17
+    variable HttpHandle ""
+}
+
+snit::type tacky_matrixrtc {
+    option -client -readonly yes
+
+    variable client
+    variable store
+    variable accountId
+    # 1 when tacky::matrixrtc loaded.
+    variable Native 0
+    # chat jid (bare) -> event key -> event dict {type id room sender ts
+    # state_key sticky_ms content recv}: the RTC state events of the room,
+    # as the gateway forwarded or answered them; slot events likewise.
+    variable Ev
+    variable Slots
+    # chat jid -> session dict (see the header).
+    variable Sess
+    # gateway domain -> {format F transports {T ...}} once asked.
+    variable Gw
+    # The ids of the notifications already rung, and the rows' lifetimes.
+    variable Rung {}
+    # chat jid -> the last <State> sent, and the flush due.
+    variable Sent
+    variable Dirty
+    # module_state rows.
+    variable St
+    variable Seq 0
+    # Counted for the audit log: keys refused, states dropped.
+    variable Refused 0
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set store [$client store]
+        set accountId [$client account_id]
+        set Ev [dict create]
+        set Slots [dict create]
+        set Sess [dict create]
+        set Gw [dict create]
+        set Sent [dict create]
+        set Dirty [dict create]
+        set St [dict create]
+        set Native [expr {![catch {package require tacky::matrixrtc}]}]
+        catch {
+            foreach {k v} [$store module_prefix $accountId $::tacky::xmpp::client::matrixrtc::MODULE] {
+                if {![catch {encoding convertfrom utf-8 $v} text]} { dict set St $k $text }
+            }
+        }
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <Closing> [mymethod OnClosing]
+        if {[$self Enabled]} { $client caps addFeature $::tacky::xmpp::client::matrixrtc::NS }
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        dict for {jid s} $Sess { catch {$self Teardown $jid} }
+        cancel_instance_timers $selfns
+    }
+
+    proc J {cmd args} { tailcall ::tacky::xmpp::matrix::$cmd {*}$args }
+    proc V {name} { set ::tacky::xmpp::client::matrixrtc::$name }
+
+    # =====================================================================
+    # Predicates and settings
+    # =====================================================================
+
+    # The matrix module's instance (tacky_client installs it as
+    # <client>.matrix), "" on a client without one.
+    method Matrix {} {
+        if {![$client has matrix]} { return "" }
+        return $client.matrix
+    }
+
+    # On while the matrix module is (matrix_e2e_enabled) and the native
+    # part is here.
+    method Enabled {} {
+        if {!$Native} { return 0 }
+        set m [$self Matrix]
+        expr {$m ne "" && [$m Enabled]}
+    }
+
+    method OnSetting {key value} {
+        if {$key ne "matrix_e2e_enabled"} return
+        if {[$self Enabled]} {
+            $client caps addFeature $::tacky::xmpp::client::matrixrtc::NS
+        } else {
+            $client caps removeFeature $::tacky::xmpp::client::matrixrtc::NS
+        }
+    }
+
+    method PrivateFocus {} {
+        set v ""
+        catch {set v [tacky_setting_get $client matrix_rtc_private_focus 0]}
+        expr {$v eq "1"}
+    }
+
+    proc Bare {chat} {
+        regsub {\?join$} $chat {} chat
+        return [jid norm [jid bare $chat]]
+    }
+
+    proc RoomShaped {bare} { expr {[string index $bare 0] in {! #}} }
+
+    # The chat the rows of a call live in: room?join for a room.
+    method ChatOf {jid} {
+        if {[RoomShaped $jid]} { return $jid?join }
+        return $jid
+    }
+
+    # Whether groupcall's verbs on JID (a chat, bare or ?join) are ours: a
+    # chat through a Matrix gateway.
+    method Handles {jid} {
+        if {$jid eq "" || [catch {Bare $jid} b]} { return 0 }
+        set m [$self Matrix]
+        expr {$m ne "" && ![catch {$m IsMatrix $b} is] && $is}
+    }
+
+    # Whether the gateway of JID does MatrixRTC.
+    method GwRtc {jid} {
+        set m [$self Matrix]
+        if {$m eq ""} { return 0 }
+        expr {[$m GatewayHas [jid domain $jid] $::tacky::xmpp::client::matrixrtc::NS]}
+    }
+
+    # The account's own Matrix user and device.
+    method Me {} { list [[$self Matrix] OwnMxid] [[$self Matrix] OwnDevice] }
+
+    # =====================================================================
+    # The seam: tacky::matrixrtc, tacky::core::net::ws, tacky::media
+    # =====================================================================
+
+    method Lk {args} { ::tacky::matrixrtc {*}$args }
+
+    method WsConnect {url cmd ev} {
+        ::tacky::core::net::ws::connect $url \
+            -timeout $::tacky::xmpp::client::matrixrtc::WS_TIMEOUT_MS -command $cmd -event $ev
+    }
+
+    method Media {args} { ::tacky::media {*}$args }
+
+    # Whether the media backend hands us its frames (media ABI 1.5's
+    # frameTransform capability; a backend before it has no such word).
+    method FrameCapable {} {
+        expr {![catch {::tacky::media capability frameTransform} c] && $c eq "1"}
+    }
+
+    # =====================================================================
+    # Pure: membership, hashes, focus, contents
+    # =====================================================================
+
+    # Generation A's state key for MXID's DEVICE (the room's call: no slot
+    # suffix).
+    proc StateKeyA {mxid device} { return "_${mxid}_$device" }
+
+    # The user and device a generation A state key names, {} for none.
+    proc ParseStateKeyA {key} {
+        if {![regexp {^_(@[^:]+:[^_]+)_([^_]+)(?:_.*)?$} $key -> user dev]} { return {} }
+        list $user $dev
+    }
+
+    # Whether EV (a <state/>'s dict) is its sender's own: the state key's
+    # user (generation A), member.user_id and sticky_key (generation B).
+    proc OwnerOk {ev} {
+        set type [dict get $ev type]
+        set sender [dict get $ev sender]
+        if {$type eq [V T_MEMBER_A]} {
+            set p [ParseStateKeyA [dict get $ev state_key]]
+            return [expr {[llength $p] && [lindex $p 0] eq $sender}]
+        }
+        if {$type in [V T_MEMBER_B]} {
+            set c [dict get $ev content]
+            set user [J jval $c member user_id]
+            set id [J jval $c member id]
+            return [expr {$user eq $sender && $id ne "" && [J jval $c sticky_key] eq $id}]
+        }
+        return 1
+    }
+
+    # A generation A membership as a member dict, "" when it is none of
+    # the room's call. A leave (empty content) is a member with left 1.
+    proc MemberOfA {ev now} {
+        set c [dict get $ev content]
+        set p [ParseStateKeyA [dict get $ev state_key]]
+        if {![llength $p]} { return "" }
+        lassign $p user dev
+        set m [dict create gen A user $user device $dev id "" ts [dict get $ev ts] \
+            event [dict get $ev id] left 1 live 0 created 0 expires_at 0 foci {} \
+            selection "" alias "" intent audio transports {}]
+        if {$c eq "" || ![llength [J jkeys $c]]} { return $m }
+        if {[J jval $c application] ni {"" m.call} || [J jval $c call_id] ne ""
+                || [J jval $c scope] ni {"" m.room}} { return "" }
+        set d [J jval $c device_id]
+        if {$d ne "" && $d ne $dev} { return "" }
+        set created [J jval $c created_ts]
+        if {![string is wide -strict $created]} { set created [dict get $ev ts] }
+        set exp [J jval $c expires]
+        if {![string is wide -strict $exp] || $exp <= 0} { set exp [V EXPIRES_MS] }
+        set foci {}
+        foreach f [J jlist [J jget $c foci_preferred]] {
+            if {[J jval $f type] ne "livekit"} continue
+            lappend foci [dict create type livekit livekit_service_url [J jval $f livekit_service_url] \
+                alias [J jval $f livekit_alias]]
+        }
+        set intent [J jval $c m.call.intent]
+        dict set m left 0
+        dict set m id [J jval $c membershipID]
+        dict set m created $created
+        dict set m expires_at [expr {$created + $exp}]
+        dict set m live [expr {$now < $created + $exp}]
+        dict set m foci $foci
+        dict set m selection [J jval $c focus_active focus_selection]
+        dict set m intent [expr {$intent eq "video" ? "video" : "audio"}]
+        return $m
+    }
+
+    # A generation B membership (sticky) as a member dict, "" when none of
+    # the room's call. SLOTOPEN: whether its slot is open.
+    proc MemberOfB {ev now slotOpen} {
+        set c [dict get $ev content]
+        if {$c eq ""} { return "" }
+        set user [J jval $c member user_id]
+        set dev [J jval $c member device_id]
+        if {$user eq "" || $dev eq ""} { return "" }
+        if {[J jval $c slot_id] ne [V SLOT] || [J jval $c application type] ni {"" m.call}} { return "" }
+        set sticky [dict get $ev sticky_ms]
+        if {![string is wide -strict $sticky]} { set sticky 0 }
+        set until [expr {[dict get $ev recv] + $sticky}]
+        set join [expr {[J jval $c member membership] eq "join"}]
+        set transports {}
+        foreach t [J jlist [J jget $c transports published]] {
+            lappend transports [dict create type [J jval $t type] url [J jval $t url] \
+                server_name [J jval $t server_name]]
+        }
+        set intent [J jval $c application intent]
+        dict create gen B user $user device $dev id [J jval $c member id] \
+            ts [dict get $ev ts] event [dict get $ev id] left [expr {!$join}] \
+            live [expr {$join && $slotOpen && $now < $until}] created [dict get $ev ts] \
+            expires_at $until foci {} selection "" alias "" \
+            intent [expr {$intent eq "video" ? "video" : "audio"}] transports $transports \
+            can_subscribe [J jplain [J jget $c transports can_subscribe]]
+    }
+
+    # Every member of the chat's call from its events: user|device ->
+    # member, the newer event winning.
+    method MembersOf {jid {now ""}} {
+        if {$now eq ""} { set now [clock milliseconds] }
+        set encrypted [$self RoomEncrypted $jid]
+        set open 0
+        dict for {k ev} [dict getdef $Slots $jid {}] {
+            if {[dict get $ev state_key] ne [V SLOT]} continue
+            set c [dict get $ev content]
+            if {$c eq "" || ![llength [J jkeys $c]]} { set open 0; continue }
+            set open 1
+            if {$encrypted && [J jval $c encryption type] ni {m.per_member org.matrix.msc4143.per_member}} {
+                set open 0
+            }
+        }
+        set out [dict create]
+        dict for {k ev} [dict getdef $Ev $jid {}] {
+            if {[dict get $ev type] eq [V T_MEMBER_A]} {
+                set m [MemberOfA $ev $now]
+            } else {
+                set m [MemberOfB $ev $now $open]
+            }
+            if {$m eq ""} continue
+            set key [dict get $m user]|[dict get $m device]
+            if {[dict exists $out $key] && [dict get $out $key ts] > [dict get $m ts]} continue
+            dict set out $key $m
+        }
+        return $out
+    }
+
+    # The live members, oldest first.
+    method Live {jid {now ""}} {
+        set out {}
+        dict for {k m} [$self MembersOf $jid $now] {
+            if {[dict get $m live]} { lappend out $k $m }
+        }
+        set sorted {}
+        foreach {k m} $out { lappend sorted [list [dict get $m created] $k $m] }
+        set res {}
+        foreach e [lsort -integer -index 0 $sorted] { lappend res [lindex $e 1] [lindex $e 2] }
+        return $res
+    }
+
+    method RoomEncrypted {jid} {
+        set m [$self Matrix]
+        if {$m eq "" || [catch {$m entryOf $jid} e] || $e eq ""} { return 0 }
+        dict get $e encrypted
+    }
+
+    # LiveKit's room name for generation B (MSC4195): unpadded base64 of
+    # the SHA-256 of canonical JSON [room_id, slot_id].
+    proc LivekitRoom {room slot} {
+        J b64 [::tacky::crypto::digest sha-256 [encoding convertto utf-8 \
+            [J jtext [J jarr [J jstr $room] [J jstr $slot]]]]]
+    }
+
+    # A generation B participant's LiveKit identity: [sender, member.id]
+    # hashed the same way (js-sdk computeRtcIdentityRaw).
+    proc RtcIdentity {sender memberId} {
+        J b64 [::tacky::crypto::digest sha-256 [encoding convertto utf-8 \
+            [J jtext [J jarr [J jstr $sender] [J jstr $memberId]]]]]
+    }
+
+    # A member's LiveKit identity.
+    proc IdentityOf {m} {
+        if {[dict get $m gen] eq "B"} { return [RtcIdentity [dict get $m user] [dict get $m id]] }
+        return "[dict get $m user]:[dict get $m device]"
+    }
+
+    # Whether URL may be a focus or a JWT service: SCHEME, no credentials,
+    # a host that is no address of this machine or a private network's
+    # unless PRIVATE.
+    proc UrlOk {url schemes private} {
+        if {![regexp -nocase {^([a-z]+)://([^/?#]*)} $url -> scheme auth]} { return 0 }
+        if {[string tolower $scheme] ni $schemes} { return 0 }
+        if {[string first @ $auth] >= 0 || $auth eq ""} { return 0 }
+        if {$private} { return 1 }
+        set host [string tolower $auth]
+        if {[regexp {^\[([^\]]*)\]} $host -> h6]} {
+            set host $h6
+        } else {
+            regsub {:[0-9]+$} $host {} host
+        }
+        if {$host in {localhost ip6-localhost} || [string match *.localhost $host]
+                || [string match *.local $host] || [string match *.internal $host]} { return 0 }
+        if {[regexp {^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$} $host -> a b]} {
+            if {$a in {0 10 127} || $a >= 224} { return 0 }
+            if {$a == 169 && $b == 254} { return 0 }
+            if {$a == 172 && $b >= 16 && $b <= 31} { return 0 }
+            if {$a == 192 && $b == 168} { return 0 }
+            if {$a == 100 && $b >= 64 && $b <= 127} { return 0 }
+            return 1
+        }
+        if {[string first : $host] >= 0} {
+            if {$host in {::1 ::}} { return 0 }
+            if {[regexp -nocase {^(fc|fd|fe8|fe9|fea|feb|ff)} $host]} { return 0 }
+            if {[string match -nocase ::ffff:* $host]} { return 0 }
+        }
+        return 1
+    }
+
+    # The focus for a call in a room whose live members are LIVE (oldest
+    # first, {key member ...}), given the gateway's TRANSPORTS: {gen A
+    # type livekit livekit_service_url U alias A} or {gen B type m.livekit
+    # url U server_name S}, "" for none.
+    proc ChooseFocus {live transports} {
+        if {[llength $live]} {
+            set oldest [lindex $live 1]
+            if {[dict get $oldest gen] eq "A"} {
+                if {[dict get $oldest selection] in {"" oldest_membership}} {
+                    set f [lindex [dict get $oldest foci] 0]
+                    if {$f ne "" && [dict get $f livekit_service_url] ne ""} {
+                        return [dict merge {gen A} $f]
+                    }
+                }
+            } else {
+                foreach t [dict get $oldest transports] {
+                    if {[dict get $t type] in {m.livekit livekit} && [dict get $t url] ne ""} {
+                        return [dict create gen B type m.livekit url [dict get $t url] \
+                            server_name [dict get $t server_name]]
+                    }
+                }
+            }
+        }
+        # Ours: generation A's when the oldest member writes A or there is
+        # none, B's when it writes B.
+        set want [expr {[llength $live] && [dict get [lindex $live 1] gen] eq "B" ? "B" : "A"}]
+        foreach pass [list $want [expr {$want eq "A" ? "B" : "A"}]] {
+            foreach t $transports {
+                if {$pass eq "A" && [dict get $t type] eq "livekit" && [dict getdef $t livekit_service_url ""] ne ""} {
+                    return [dict create gen A type livekit livekit_service_url \
+                        [dict get $t livekit_service_url] alias ""]
+                }
+                if {$pass eq "B" && [dict get $t type] eq "m.livekit" && [dict getdef $t url ""] ne ""} {
+                    return [dict create gen B type m.livekit url [dict get $t url] \
+                        server_name [dict getdef $t server_name ""]]
+                }
+            }
+        }
+        return ""
+    }
+
+    # Which generation we write: the live members' (the oldest's), else
+    # the gateway's format (sticky: B), else A.
+    proc WriteGen {live format} {
+        if {[llength $live]} { return [dict get [lindex $live 1] gen] }
+        expr {$format eq "sticky" ? "B" : "A"}
+    }
+
+    # Our generation A membership content.
+    proc ContentA {mxid dev memberId created focus video} {
+        set foci [J jarr]
+        if {$focus ne "" && [dict get $focus gen] eq "A"} {
+            set f [J jobj type [J jstr livekit] livekit_service_url [J jstr [dict get $focus livekit_service_url]]]
+            if {[dict getdef $focus alias ""] ne ""} {
+                set f [J jput $f livekit_alias [J jstr [dict get $focus alias]]]
+            }
+            set foci [J jarr $f]
+        }
+        J jobj application [J jstr m.call] call_id [J jstr ""] scope [J jstr m.room] \
+            device_id [J jstr $dev] membershipID [J jstr $memberId] \
+            created_ts [J jint $created] expires [J jint [V EXPIRES_MS]] \
+            focus_active [J jobj type [J jstr livekit] focus_selection [J jstr oldest_membership]] \
+            foci_preferred $foci m.call.intent [J jstr [expr {$video ? "video" : "audio"}]]
+    }
+
+    # Our generation B membership content; MEMBERSHIP join or leave.
+    proc ContentB {mxid dev memberId focus video membership} {
+        set pub [J jarr]
+        if {$focus ne "" && [dict get $focus gen] eq "B"} {
+            set pub [J jarr [J jobj type [J jstr m.livekit] url [J jstr [dict get $focus url]] \
+                server_name [J jstr [dict get $focus server_name]]]]
+        }
+        J jobj slot_id [J jstr [V SLOT]] \
+            member [J jobj user_id [J jstr $mxid] device_id [J jstr $dev] id [J jstr $memberId] \
+                membership [J jstr $membership]] \
+            application [J jobj type [J jstr m.call] intent [J jstr [expr {$video ? "video" : "audio"}]]] \
+            transports [J jobj published $pub can_subscribe [J jarr [J jstr m.livekit] [J jstr livekit]]] \
+            sticky_key [J jstr $memberId]
+    }
+
+    # Our ring (MSC4075).
+    proc RingContent {peer memberEvent video now} {
+        set mentions [expr {$peer eq "" ? [J jobj room [J jbool 1]]
+            : [J jobj user_ids [J jarr [J jstr $peer]]]}]
+        set c [J jobj notification_type [J jstr ring] lifetime [J jint [V RING_LIFETIME_MS]] \
+            sender_ts [J jint $now] m.mentions $mentions \
+            call_intent [J jstr [expr {$video ? "video" : "audio"}]]]
+        if {$memberEvent ne ""} {
+            set c [J jput $c m.relates_to [J jobj rel_type [J jstr m.reference] event_id [J jstr $memberEvent]]]
+        }
+        return $c
+    }
+
+    # The to-device content handing our key INDEX (32 bytes) of ROOM out.
+    proc KeyContent {room dev memberId gen index key now} {
+        set k [J jobj index [J jint $index] key [J jstr [J b64 $key]]]
+        set c [J jobj room_id [J jstr $room] media_key $k keys [J jarr $k] \
+            member [J jobj claimed_device_id [J jstr $dev] id [J jstr $memberId]] \
+            call_id [J jstr ""] device_id [J jstr $dev] sent_ts [J jint $now]]
+        if {$gen eq "B"} { set c [J jput $c member_id [J jstr $memberId]] }
+        return $c
+    }
+
+    # A ring's facts: {ring 0|1 deadline MS video 0|1 relates EVID}.
+    proc RingOf {content ts} {
+        set type [J jval $content notification_type]
+        set sent [J jval $content sender_ts]
+        set start $ts
+        if {[string is wide -strict $sent] && $sent > 0 && $sent < $start} { set start $sent }
+        set life [J jval $content lifetime]
+        if {![string is wide -strict $life] || $life <= 0} { set life [V RING_DEFAULT_MS] }
+        set intent [J jval $content call_intent]
+        if {$intent eq ""} { set intent [J jval $content m.call.intent] }
+        dict create ring [expr {$type eq "ring"}] deadline [expr {$start + $life}] \
+            video [expr {$intent eq "video"}] relates [J jval $content m.relates_to event_id]
+    }
+
+    # @user:server -> the gateway user's JID (the localpart XEP-0106
+    # escaped, % before the server): matrix.tcl JidMxid's inverse.
+    proc MxidJid {mxid gw} {
+        if {![regexp {^@([^:]+):(.+)$} $mxid -> user server]} { return "" }
+        set esc [string map {\\ {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
+        return [jid norm "$esc%$server@$gw"]
+    }
+
+    # 32 random bytes in a fresh id's alphabet.
+    proc NewId {} {
+        set out ""
+        set chars ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
+        while {[string length $out] < 16} {
+            foreach b [split [::tacky::crypto::random 32] ""] {
+                scan $b %c v
+                if {$v >= 248} continue
+                append out [string index $chars [expr {$v % 62}]]
+                if {[string length $out] == 16} break
+            }
+        }
+        return $out
+    }
+
+    # =====================================================================
+    # The wire: iqs to the gateway
+    # =====================================================================
+
+    # An iq; CMD hears {ok STANZA} or {error {cond app text}}.
+    method Iq {kind to payload cmd} {
+        $client iq request -type $kind -to $to -payload $payload \
+            -command [mymethod OnIqAnswer $cmd]
+    }
+
+    method OnIqAnswer {cmd stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            {*}$cmd ok $stanza
+            return
+        }
+        set cond unknown
+        set app ""
+        set err [xsearch $stanza error -get node]
+        if {$err ne ""} {
+            foreach ch [dict getdef $err children {}] {
+                set ns [dict getdef $ch ns ""]
+                if {$ns eq $::tacky::xmpp::client::matrixrtc::NS_STANZAS && [dict get $ch tag] ne "text"} {
+                    set cond [dict get $ch tag]
+                } elseif {$ns eq $::tacky::xmpp::client::matrixrtc::NS} {
+                    set app [dict get $ch tag]
+                }
+            }
+        }
+        {*}$cmd error [list $cond $app]
+    }
+
+    proc Ignore {args} {}
+
+    # <send/> of TYPE with CONTENT (typed JSON) to the chat; OPTS
+    # state_key, sticky_ms, delay_ms. CMD hears ok {event E delay_id D}
+    # or error {cond app}.
+    method Send {jid etype content opts cmd} {
+        set attrs [list -type $etype -txn [NewId]]
+        foreach k {state_key sticky_ms delay_ms} {
+            if {[dict exists $opts $k]} { lappend attrs -$k [dict get $opts $k] }
+        }
+        $self Iq set $jid [j send -ns $::tacky::xmpp::client::matrixrtc::NS {*}$attrs \
+            -body [J jtext $content]] [mymethod OnSent $cmd]
+    }
+
+    method OnSent {cmd verdict answer} {
+        if {$verdict ne "ok"} { {*}$cmd error $answer; return }
+        set s [xsearch $answer sent -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
+        {*}$cmd ok [dict create event [xsearch $s -get @event] delay_id [xsearch $s -get @delay_id]]
+    }
+
+    method Gateway {jid} { jid domain $jid }
+
+    # The gateway's foci and format, asked once per session of the stream.
+    method Transports {jid cmd} {
+        set gw [$self Gateway $jid]
+        if {[dict exists $Gw $gw]} { {*}$cmd [dict get $Gw $gw]; return }
+        $self Iq get $gw [j transports -ns $::tacky::xmpp::client::matrixrtc::NS] \
+            [mymethod OnTransports $gw $cmd]
+    }
+
+    method OnTransports {gw cmd verdict answer} {
+        set r [dict create format auto transports {}]
+        if {$verdict eq "ok"} {
+            set t [xsearch $answer transports -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
+            set f [xsearch $t -get @format]
+            if {$f in {legacy sticky auto}} { dict set r format $f }
+            set list {}
+            xsearch $t transport -script n {
+                lappend list [dict create type [xsearch $n -get @type] \
+                    livekit_service_url [xsearch $n -get @livekit_service_url] \
+                    url [xsearch $n -get @url] server_name [xsearch $n -get @server_name]]
+            }
+            dict set r transports $list
+            dict set Gw $gw $r
+        }
+        {*}$cmd $r
+    }
+
+    # =====================================================================
+    # Connection
+    # =====================================================================
+
+    method OnReady {args} {
+        set Gw [dict create]
+        if {![$self Enabled]} return
+        # A call a crash or a kill left: its delayed leave fired now, so
+        # the room sees us gone at once rather than after its delay.
+        foreach k [lsort [dict keys $St rtc/*]] {
+            set row [dict get $St $k]
+            set gw [dict getdef $row gw ""]
+            set d [dict getdef $row delay_id ""]
+            if {$gw ne "" && $d ne ""} {
+                $self Iq set $gw [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS -id $d -action send] \
+                    [myproc Ignore]
+            }
+            $self DelRow $k
+        }
+        # Every chat's call state is read again when it is next needed.
+        set Ev [dict create]
+        set Slots [dict create]
+    }
+
+    method OnDisconnect {args} {
+        set Gw [dict create]
+        # The SFU's WebSocket is no stream of ours and may well stay up;
+        # the membership is the gateway's, whose delayed leave runs on.
+    }
+
+    method OnClosing {args} {
+        foreach jid [dict keys $Sess] { catch {$self Leave $jid closing} }
+    }
+
+    # =====================================================================
+    # Storage
+    # =====================================================================
+
+    method PutRow {key value} {
+        dict set St $key $value
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            $::tacky::xmpp::client::matrixrtc::MODULE $key $value]]
+    }
+
+    method DelRow {key} {
+        if {![dict exists $St $key]} return
+        dict unset St $key
+        catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId \
+            $::tacky::xmpp::client::matrixrtc::MODULE $key]]}
+    }
+
+    method RowKey {jid} {
+        set s [dict get $Sess $jid]
+        set room [dict get $s room]
+        if {$room eq ""} { set room $jid }
+        return rtc/$room/[V APP]
+    }
+
+    method SaveRow {jid} {
+        if {![dict exists $Sess $jid]} return
+        set s [dict get $Sess $jid]
+        foreach k [dict keys $St rtc/*] {
+            if {[dict getdef [dict get $St $k] jid ""] eq $jid} { $self DelRow $k }
+        }
+        $self PutRow [$self RowKey $jid] [dict create jid $jid gw [$self Gateway $jid] \
+            member_id [dict get $s member_id] delay_id [dict get $s delay_id] \
+            key_index [dict get $s key_index] joined_ts [dict get $s since]]
+    }
+
+    method ForgetRow {jid} {
+        foreach k [dict keys $St rtc/*] {
+            if {[dict getdef [dict get $St $k] jid ""] eq $jid} { $self DelRow $k }
+        }
+    }
+
+    # =====================================================================
+    # Receiving: the gateway's <state/>
+    # =====================================================================
+
+    proc StateNode {stanza} {
+        lindex [xsearch $stanza state -ns $::tacky::xmpp::client::matrixrtc::NS] 0
+    }
+
+    # From the message chain: 1 when the stanza is the gateway's <state/>
+    # (taken, or dropped as no gateway's).
+    method OnMessage {stanza} {
+        set st [StateNode $stanza]
+        if {$st eq ""} { return 0 }
+        if {[xsearch $stanza -get @type] eq "error"} { return 1 }
+        set from [xsearch $stanza -get @from]
+        if {[catch {Bare $from} jid] || ![$self Handles $jid] || ![$self GwRtc $jid]} {
+            jlog inform "matrixrtc: a call state from $from, no Matrix gateway's, dropped"
+            incr Refused
+            return 1
+        }
+        if {![$self Enabled]} { return 1 }
+        set ev [dict create type [xsearch $st -get @type] id [xsearch $st -get @id] \
+            room [xsearch $st -get @room] sender [xsearch $st -get @sender] \
+            ts [xsearch $st -get @ts] state_key [xsearch $st -get @state_key] \
+            sticky_ms [xsearch $st -get @sticky_ms] recv [clock milliseconds] content ""]
+        if {[dict get $ev room] eq ""} { dict set ev room [xsearch $stanza x -ns p1:matrix -get @room_id] }
+        if {![string is wide -strict [dict get $ev ts]]} { dict set ev ts [clock milliseconds] }
+        set text [string trim [xsearch $st -get body]]
+        if {$text ne "" && [catch {J jparse $text} c]} {
+            jlog inform "matrixrtc: a call state with no JSON dropped"
+            return 1
+        }
+        if {$text ne ""} { dict set ev content $c }
+        if {[catch {$self TakeEvent $jid $ev live} err]} {
+            jlog warn "matrixrtc: a call state from $jid not taken: $err"
+        }
+        return 1
+    }
+
+    # One RTC event of the chat JID (a <state/>, an answer of
+    # <room-state/>, or a ring opened out of Megolm). CTX live|state.
+    method TakeEvent {jid ev ctx} {
+        set type [dict get $ev type]
+        if {![OwnerOk $ev]} {
+            jlog inform "matrixrtc: a membership in $jid not its sender's ([dict get $ev sender]), dropped"
+            incr Refused
+            return
+        }
+        if {[dict get $ev room] ne "" && [dict exists $Sess $jid] && [dict get $Sess $jid room] eq ""} {
+            dict set Sess $jid room [dict get $ev room]
+            # The token waited for the room (WaitRoom): on with it now.
+            if {[dict getdef [dict get $Sess $jid] awaiting_room 0]} {
+                dict set Sess $jid awaiting_room 0
+                after 0 [mymethod FetchToken $jid]
+            }
+        }
+        if {$type eq [V T_MEMBER_A] || $type in [V T_MEMBER_B]} {
+            if {$type eq [V T_MEMBER_A]} {
+                set key A|[dict get $ev state_key]
+            } else {
+                set key B|[dict get $ev sender]|[J jval [dict get $ev content] sticky_key]
+            }
+            set before [$self LiveKeys $jid]
+            dict set Ev $jid $key $ev
+            $self OwnEcho $jid $ev
+            $self MembersMoved $jid $before
+        } elseif {$type in [V T_SLOT]} {
+            dict set Slots $jid [dict get $ev state_key] $ev
+            $self MembersMoved $jid {}
+        } elseif {$type in [V T_NOTIFY]} {
+            if {$ctx eq "live"} { $self OnNotification $jid $ev }
+        } elseif {$type eq [V T_DECLINE]} {
+            if {$ctx eq "live"} { $self OnDecline $jid $ev }
+        }
+    }
+
+    method LiveKeys {jid} { dict keys [dict create {*}[$self Live $jid]] }
+
+    # A matrix-e2e event matrix.tcl opened that is ours (a ring or a
+    # decline inside Megolm).
+    method OnRoomEvent {chat room f etype content ctx} {
+        if {$ctx in {archive inplace} || ![$self Enabled]} return
+        set jid [Bare $chat]
+        set ev [dict create type $etype id [dict get $f id] room $room \
+            sender [dict get $f sender] ts [clock milliseconds] state_key "" sticky_ms "" \
+            recv [clock milliseconds] content $content]
+        $self TakeEvent $jid $ev live
+    }
+
+    # Our own membership as the room has it: its event id, the room, and a
+    # leave we did not send (the gateway fired our delayed leave: we are
+    # still in the call, so the membership goes out again).
+    method OwnEcho {jid ev} {
+        if {![dict exists $Sess $jid]} return
+        lassign [$self Me] me dev
+        if {[dict get $ev sender] ne $me} return
+        set s [dict get $Sess $jid]
+        set mine 0
+        if {[dict get $ev type] eq [V T_MEMBER_A]} {
+            set mine [expr {[dict get $ev state_key] eq [StateKeyA $me $dev]}]
+        } else {
+            set mine [expr {[J jval [dict get $ev content] member device_id] eq $dev}]
+        }
+        if {!$mine} return
+        set left [expr {[dict get $ev content] eq "" || ![llength [J jkeys [dict get $ev content]]]
+            || [J jval [dict get $ev content] member membership] eq "leave"}]
+        if {!$left} {
+            if {[dict get $s event_id] eq ""} { dict set Sess $jid event_id [dict get $ev id] }
+            return
+        }
+        if {[dict get $s state] in {connecting joined resuming} && ![dict get $s left_sent]} {
+            jlog inform "matrixrtc: our membership in $jid was ended by the room; sent again"
+            dict set Sess $jid delay_id ""
+            $self SendMembership $jid
+        }
+    }
+
+    # Members came or went: keys, peers, rows, the host's state.
+    method MembersMoved {jid before} {
+        set now [clock milliseconds]
+        set live [$self Live $jid $now]
+        set after [dict keys [dict create {*}$live]]
+        lassign [$self Me] me dev
+        set own $me|$dev
+        if {[dict exists $Sess $jid]} {
+            set s [dict get $Sess $jid]
+            if {[dict get $s state] in {connecting joined resuming}} {
+                foreach k $after {
+                    if {$k ne $own && $k ni $before} { $self PeerJoined $jid $k [dict get [dict create {*}$live] $k] }
+                }
+                foreach k $before {
+                    if {$k ne $own && $k ni $after} { $self PeerLeft $jid $k "left the call" }
+                }
+                if {[dict get $s state] eq "joined"} { $self PolicyMembership $jid }
+            }
+        } else {
+            # Out of the call: a call with nobody left in it is over.
+            set others [lsearch -all -inline -not -exact $after $own]
+            if {![llength $others]} { $self SettleRows $jid ended }
+        }
+        if {$before ne $after} {
+            set others [lsearch -all -inline -not -exact $after $own]
+            $client emit groupcall <Changed> -jid $jid -chat [$self ChatOf $jid] \
+                -active [expr {[llength $after] > 0}] -count [llength $after] \
+                -joined [dict exists $Sess $jid] -kind matrixrtc
+        }
+        $self Touch $jid
+    }
+
+    # =====================================================================
+    # Ringing and the invite rows
+    # =====================================================================
+
+    method OnNotification {jid ev} {
+        set evid [dict get $ev id]
+        if {$evid ne "" && $evid in $Rung} return
+        lassign [$self Me] me
+        if {[dict get $ev sender] eq $me} return
+        set c [dict get $ev content]
+        if {$c eq ""} return
+        set r [RingOf $c [dict get $ev ts]]
+        if {![dict get $r ring]} return
+        if {[dict exists $Sess $jid]} return
+        # Only from someone in the call: a ring with no membership behind
+        # it rings nobody (MSC4075).
+        set from ""
+        foreach {k m} [$self Live $jid] {
+            if {[dict get $m user] eq [dict get $ev sender]} { set from $m; break }
+        }
+        if {$from eq ""} {
+            jlog inform "matrixrtc: a ring in $jid from [dict get $ev sender], who is in no call, ignored"
+            return
+        }
+        lappend Rung $evid
+        if {[llength $Rung] > 256} { set Rung [lrange $Rung end-255 end] }
+        set now [clock milliseconds]
+        set late [expr {$now > [dict get $r deadline] + [V RING_SLACK_MS]}]
+        set ts [$self InviteRow $jid [dict get $ev sender] [dict get $r video] [expr {$late ? "missed" : ""}] $evid]
+        if {$ts eq "" || $late} return
+        $client emit groupcall <Invited> -jid $jid -from [MxidJid [dict get $ev sender] [$self Gateway $jid]] \
+            -chat [$self ChatOf $jid] -timestamp $ts -video [dict get $r video] -kind matrixrtc
+        set wait [expr {max(0, [dict get $r deadline] + [V RING_SLACK_MS] - $now)}]
+        after $wait [mymethod RingOver $jid $ts]
+    }
+
+    # The ring's lifetime is over: a row still pending was missed.
+    method RingOver {jid ts} {
+        set chat [$self ChatOf $jid]
+        set at [$client message messagestore inviteAt $chat $ts]
+        if {$at eq "" || [dict get $at state] ne ""} return
+        $client message messagestore setInviteState $chat $ts missed
+        $client message EmitMessagePatch $chat $ts
+    }
+
+    method Ms {args} { $client message messagestore {*}$args }
+
+    method InviteId {jid} {
+        set room [$self RoomId $jid]
+        if {$room eq ""} { set room $jid }
+        return "$room#[V APP]"
+    }
+
+    method RoomId {jid} {
+        if {[dict exists $Sess $jid] && [dict get $Sess $jid room] ne ""} { return [dict get $Sess $jid room] }
+        set m [$self Matrix]
+        set room ""
+        catch {set room [$m RoomOf $jid]}
+        if {$room ne ""} { return $room }
+        dict for {k ev} [dict getdef $Ev $jid {}] {
+            if {[dict get $ev room] ne ""} { return [dict get $ev room] }
+        }
+        return ""
+    }
+
+    # The call-invite row of a ring (event EVID) from SENDER: its
+    # timestamp, "" when not written.
+    method InviteRow {jid sender video state evid} {
+        if {![$client has message]} { return "" }
+        set chat [$self ChatOf $jid]
+        set gw [$self Gateway $jid]
+        set inviter [MxidJid $sender $gw]
+        set from [expr {[RoomShaped $jid] ? "$jid/[string range $sender 1 end]" : $inviter}]
+        set invite [dict create kind call room $jid id [$self InviteId $jid] video $video \
+            inviter $inviter matrixrtc 1]
+        set ts [clock microseconds]
+        set msg [dict create timestamp $ts chat_jid $chat from_jid $from \
+            body [expr {$video ? "Group video call" : "Group call"}] server_status "" \
+            invite $invite invite_state $state]
+        # The ring's event id tells two rings of one call apart (two rows
+        # with no id within a second would be taken for one).
+        if {$evid ne ""} { dict set msg origin_id $evid }
+        set inserted [dict get [$self Ms store [list $msg]] inserted]
+        if {![llength $inserted]} { return "" }
+        set row [lindex [$self Ms get ids $chat $inserted] 0]
+        $client emit message <New> -jid $chat -message $row
+        catch {$client message EmitTail $chat}
+        dict get $row timestamp
+    }
+
+    # Every pending row of the chat's call becomes STATE.
+    method SettleRows {jid state} {
+        if {![$client has message]} return
+        set chat [$self ChatOf $jid]
+        foreach row [$self Ms invitesById $chat [$self InviteId $jid]] {
+            lassign $row ts st
+            if {$st ne ""} continue
+            $self Ms setInviteState $chat $ts $state
+            $client message EmitMessagePatch $chat $ts
+        }
+    }
+
+    # A decline (MSC4310): our own other device's settles our ring.
+    method OnDecline {jid ev} {
+        lassign [$self Me] me
+        if {[dict get $ev sender] ne $me} return
+        $self SettleRows $jid declined
+    }
+
+    # =====================================================================
+    # Joining
+    # =====================================================================
+
+    method Refuse {verb why} {
+        return -code error -errorcode [list TACKY GROUPCALL MATRIXRTC] "$verb: $why"
+    }
+
+    # groupcall start on a Matrix chat.
+    method Start {args} {
+        array set opts {-chat "" -video 0}
+        array set opts $args
+        if {$opts(-chat) eq ""} { error "start: -chat required" }
+        $self Join [Bare $opts(-chat)] [expr {$opts(-video) ? 1 : 0}] 1 start
+        return
+    }
+
+    # groupcall join on a Matrix chat (-jid, or the invite row's -chat).
+    method JoinVerb {args} {
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
+        array set opts $args
+        set jid [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        if {$jid eq ""} { error "join: -jid required" }
+        $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join
+        return
+    }
+
+    method Join {jid video ours verb} {
+        if {[dict exists $Sess $jid]} return
+        if {!$Native} { $self Refuse $verb "this build has no MatrixRTC" }
+        if {![$self Enabled]} { $self Refuse $verb "Matrix is off (matrix_e2e_enabled)" }
+        if {![$self GwRtc $jid]} { $self Refuse $verb "the chat's gateway does not carry MatrixRTC calls" }
+        if {[$client has calls] && [set why [$client calls Blocked]] ne ""} { $self Refuse $verb $why }
+        calls_require_media $verb
+        if {![$client iq IsLive]} { error "not connected" }
+        lassign [$self Me] me dev
+        if {$me eq "" || $dev eq ""} { $self Refuse $verb "this device is not registered with the gateway yet" }
+        dict set Sess $jid [dict create jid $jid chat [$self ChatOf $jid] room [$self RoomId $jid] \
+            state joining gen A video $video ours $ours focus "" jwt "" sfu "" \
+            member_id [NewId] delay_id "" event_id "" created [clock milliseconds] \
+            since 0 lk "" ws "" pcs {} cryptor "" policy "" key_index -1 keys {} \
+            participants {} identities {} tracks {} sub_sdp "" tries 0 restart "" refresh "" \
+            tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
+            camera $video got_keys {}]
+        $self Touch $jid
+        if {![$self FrameCapable]} {
+            # Element encrypts every call's frames; a backend that cannot
+            # hand us its frames cannot take part (media ABI 1.5).
+            $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
+            return
+        }
+        set n [dict get $Sess $jid gen_n]
+        set types [list [V T_MEMBER_A] {*}[V T_MEMBER_B] {*}[V T_SLOT]]
+        $self Iq get $jid [j room-state -ns $::tacky::xmpp::client::matrixrtc::NS {
+            foreach t $types { j type -body $t }
+        }] [mymethod OnRoomState $jid $n]
+    }
+
+    # The session JID still the one generation N started (a callback for
+    # an earlier one is dropped).
+    method Current {jid n} {
+        expr {[dict exists $Sess $jid] && [dict get $Sess $jid gen_n] == $n}
+    }
+
+    method OnRoomState {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict eq "ok"} {
+            set rs [xsearch $answer room-state -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
+            set now [clock milliseconds]
+            xsearch $rs state -script st {
+                set ev [dict create type [xsearch $st -get @type] id [xsearch $st -get @id] \
+                    room [xsearch $st -get @room] sender [xsearch $st -get @sender] \
+                    ts [xsearch $st -get @ts] state_key [xsearch $st -get @state_key] \
+                    sticky_ms [xsearch $st -get @sticky_ms] recv $now content ""]
+                if {![string is wide -strict [dict get $ev ts]]} { dict set ev ts $now }
+                set text [string trim [xsearch $st -get body]]
+                if {$text ne "" && ![catch {J jparse $text} c]} { dict set ev content $c }
+                $self TakeEvent $jid $ev state
+            }
+        } elseif {[lindex $answer 0] ne "item-not-found"} {
+            $self Fail $jid "" "the gateway did not answer the call's state ([lindex $answer 0])"
+            return
+        }
+        $self Transports $jid [mymethod OnFocusTransports $jid $n]
+    }
+
+    method OnFocusTransports {jid n tr} {
+        if {![$self Current $jid $n]} return
+        set live [$self Live $jid]
+        lassign [$self Me] me dev
+        set others {}
+        foreach {k m} $live { if {$k ne "$me|$dev"} { lappend others $k $m } }
+        set focus [ChooseFocus $others [dict get $tr transports]]
+        set gen [WriteGen $others [dict get $tr format]]
+        if {$focus eq ""} {
+            $self Fail $jid no-focus "no server to hold the call: the gateway names none and nobody is in the call"
+            return
+        }
+        set private [$self PrivateFocus]
+        set url [expr {[dict get $focus gen] eq "A" ? [dict get $focus livekit_service_url] : [dict get $focus url]}]
+        set schemes [expr {[dict get $focus gen] eq "A" ? {https} : {wss}}]
+        if {$private} { lappend schemes http ws }
+        if {![UrlOk $url $schemes $private]} {
+            $self Fail $jid focus-untrusted "the call's server is not one this device dials: $url"
+            return
+        }
+        # A member's generation B focus needs B's token; ours is the
+        # format's generation.
+        if {[dict get $focus gen] eq "B"} { set gen B }
+        dict set Sess $jid focus $focus
+        dict set Sess $jid gen $gen
+        jlog inform "matrixrtc: $jid's call on $url (generation [dict get $focus gen], writing $gen)"
+        if {[dict get $Sess $jid ours]} {
+            $client emit groupcall <Started> -jid $jid -chat [$self ChatOf $jid] \
+                -kind matrixrtc -focus [$self FocusView $jid]
+        }
+        $self Touch $jid
+        if {$gen eq "B" && ![$self SlotOpen $jid]} {
+            $self Send $jid [V W_SLOT] [J jobj application [J jobj type [J jstr m.call]] \
+                slot_id [J jstr [V SLOT]] \
+                {*}[expr {[$self RoomEncrypted $jid] ? [list encryption [J jobj type [J jstr org.matrix.msc4143.per_member]]] : {}}]] \
+                [dict create state_key [V SLOT]] [mymethod OnSlotSent $jid $n]
+            return
+        }
+        $self SendDelayedLeave $jid
+    }
+
+    method SlotOpen {jid} {
+        dict for {k ev} [dict getdef $Slots $jid {}] {
+            if {$k eq [V SLOT] && [dict get $ev content] ne "" && [llength [J jkeys [dict get $ev content]]]} { return 1 }
+        }
+        return 0
+    }
+
+    # No power to open the slot: generation A then, as MSC4143's rooms
+    # without one are written.
+    method OnSlotSent {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict ne "ok"} {
+            if {[dict get $Sess $jid focus gen] eq "B"} {
+                $self Fail $jid "" "the room's call slot could not be opened ([lindex $answer 0])"
+                return
+            }
+            dict set Sess $jid gen A
+        }
+        $self SendDelayedLeave $jid
+    }
+
+    # Our leave, as the gateway sends it when we stop restarting it (the
+    # dead man's switch, MSC4140).
+    method LeaveContent {jid} {
+        set s [dict get $Sess $jid]
+        lassign [$self Me] me dev
+        if {[dict get $s gen] eq "A"} { return [list [J jobj] [dict create state_key [StateKeyA $me $dev]]] }
+        list [ContentB $me $dev [dict get $s member_id] [dict get $s focus] [dict get $s video] leave] \
+            [dict create sticky_ms [V STICKY_MS]]
+    }
+
+    method MemberType {jid} {
+        expr {[dict get $Sess $jid gen] eq "A" ? [V T_MEMBER_A] : [V W_MEMBER_B]}
+    }
+
+    method SendDelayedLeave {jid} {
+        set n [dict get $Sess $jid gen_n]
+        lassign [$self LeaveContent $jid] content opts
+        dict set opts delay_ms [V DELAY_MS]
+        $self Send $jid [$self MemberType $jid] $content $opts [mymethod OnDelayedSent $jid $n]
+    }
+
+    method OnDelayedSent {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict eq "ok" && [dict get $answer delay_id] ne ""} {
+            dict set Sess $jid delay_id [dict get $answer delay_id]
+        } else {
+            # No delayed events at this gateway: our membership is sent
+            # again before it expires instead (js-sdk's fallback).
+            jlog inform "matrixrtc: no delayed leave in $jid ([lindex $answer 0]); the membership is refreshed instead"
+        }
+        $self SendMembership $jid
+    }
+
+    method SendMembership {jid} {
+        set s [dict get $Sess $jid]
+        set n [dict get $s gen_n]
+        lassign [$self Me] me dev
+        if {[dict get $s gen] eq "A"} {
+            set content [ContentA $me $dev "$me:$dev" [dict get $s created] [dict get $s focus] [dict get $s video]]
+            set opts [dict create state_key [StateKeyA $me $dev]]
+        } else {
+            set content [ContentB $me $dev [dict get $s member_id] [dict get $s focus] [dict get $s video] join]
+            set opts [dict create sticky_ms [V STICKY_MS]]
+        }
+        dict set Sess $jid left_sent 0
+        $self Send $jid [$self MemberType $jid] $content $opts [mymethod OnMemberSent $jid $n]
+    }
+
+    method OnMemberSent {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict ne "ok"} {
+            lassign $answer cond app
+            set why [expr {$app eq "power-level" ? "the room does not let you join its calls"
+                : "the gateway refused our membership ($cond)"}]
+            $self Fail $jid "" $why
+            return
+        }
+        if {[dict get $answer event] ne ""} { dict set Sess $jid event_id [dict get $answer event] }
+        $self SaveRow $jid
+        $self ArmRestart $jid
+        if {[dict get $Sess $jid state] ne "joining"} return
+        if {[dict get $Sess $jid ours] && ![dict exists $Sess $jid rang]} {
+            dict set Sess $jid rang 1
+            set peer [expr {[RoomShaped $jid] ? "" : [[$self Matrix] PeerMxid $jid]}]
+            $self Send $jid [V W_NOTIFY] [RingContent $peer [dict get $Sess $jid event_id] \
+                [dict get $Sess $jid video] [clock milliseconds]] {} [myproc Ignore]
+        }
+        $self WaitRoom $jid $n 0
+    }
+
+    # The room id, needed for the token and the keys: a DM made by our
+    # first send names it only in our membership's echo.
+    method WaitRoom {jid n waited} {
+        if {![$self Current $jid $n]} return
+        if {$waited && ![dict getdef [dict get $Sess $jid] awaiting_room 0]} return
+        if {[dict get $Sess $jid room] eq ""} {
+            set room [$self RoomId $jid]
+            if {$room ne ""} { dict set Sess $jid room $room }
+        }
+        if {[dict get $Sess $jid room] ne ""} {
+            dict set Sess $jid awaiting_room 0
+            $self FetchToken $jid
+            return
+        }
+        dict set Sess $jid awaiting_room 1
+        if {$waited >= [V ECHO_WAIT_MS]} {
+            $self Fail $jid "" "the gateway never told the call's room"
+            return
+        }
+        after 100 [mymethod WaitRoom $jid $n [expr {$waited + 100}]]
+    }
+
+    # The delayed leave pushed back every RESTART_MS; with none, the
+    # membership sent again before it expires.
+    method ArmRestart {jid} {
+        set s [dict get $Sess $jid]
+        foreach t {restart refresh} {
+            if {[dict get $s $t] ne ""} { after cancel [dict get $s $t]; dict set Sess $jid $t "" }
+        }
+        if {[dict get $s delay_id] ne ""} {
+            dict set Sess $jid restart [after [V RESTART_MS] [mymethod Restart $jid [dict get $s gen_n]]]
+        } elseif {[dict get $s gen] eq "A"} {
+            dict set Sess $jid refresh [after [expr {[V EXPIRES_MS] - [V REFRESH_HEADROOM_MS]}] \
+                [mymethod Refresh $jid [dict get $s gen_n]]]
+        }
+    }
+
+    method Restart {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid restart [after [V RESTART_MS] [mymethod Restart $jid $n]]
+        $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
+            -id [dict get $Sess $jid delay_id] -action restart] [mymethod OnRestarted $jid $n]
+    }
+
+    # A delayed leave the gateway no longer has (it fired): a new one, and
+    # our membership again.
+    method OnRestarted {jid n verdict answer} {
+        if {![$self Current $jid $n] || $verdict eq "ok"} return
+        if {[lindex $answer 0] ne "item-not-found"} return
+        if {[dict get $Sess $jid state] ni {connecting joined resuming}} return
+        set t [dict get $Sess $jid restart]
+        if {$t ne ""} { after cancel $t; dict set Sess $jid restart "" }
+        dict set Sess $jid delay_id ""
+        $self SendDelayedLeave $jid
+    }
+
+    method Refresh {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid created [clock milliseconds]
+        $self SendMembership $jid
+    }
+
+    # =====================================================================
+    # The token
+    # =====================================================================
+
+    method FetchToken {jid} {
+        set s [dict get $Sess $jid]
+        set n [dict get $s gen_n]
+        set focus [dict get $s focus]
+        if {[dict get $focus gen] eq "B"} {
+            lassign [$self Me] me dev
+            $self Iq get [$self Gateway $jid] [j livekit-token -ns $::tacky::xmpp::client::matrixrtc::NS \
+                -room [dict get $s room] -slot_id [V SLOT] -member_id [dict get $s member_id] \
+                -server_name [dict get $focus server_name] -url [dict get $focus url]] \
+                [mymethod OnLivekitToken $jid $n]
+            return
+        }
+        $self Iq get [$self Gateway $jid] [j openid -ns $::tacky::xmpp::client::matrixrtc::NS] \
+            [mymethod OnOpenid $jid $n]
+    }
+
+    method OnLivekitToken {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict ne "ok"} {
+            $self Fail $jid "" "no token for the call's server ([lindex $answer 0])"
+            return
+        }
+        set jwt [xsearch $answer livekit-token -ns $::tacky::xmpp::client::matrixrtc::NS -get @jwt]
+        if {$jwt eq ""} { $self Fail $jid "" "no token for the call's server"; return }
+        $self Connect $jid [dict get $Sess $jid focus url] $jwt
+    }
+
+    method OnOpenid {jid n verdict answer} {
+        if {![$self Current $jid $n]} return
+        if {$verdict ne "ok"} {
+            $self Fail $jid "" "the gateway gave no OpenID token ([lindex $answer 0])"
+            return
+        }
+        set o [xsearch $answer openid -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
+        set exp [xsearch $o -get @expires_in]
+        set tok [J jobj access_token [J jstr [xsearch $o -get @access_token]] \
+            token_type [J jstr [xsearch $o -get @token_type]] \
+            matrix_server_name [J jstr [xsearch $o -get @matrix_server_name]] \
+            expires_in [J jint [expr {[string is wide -strict $exp] ? $exp : 3600}]]]
+        set s [dict get $Sess $jid]
+        set focus [dict get $s focus]
+        set lkRoom [dict get $focus alias]
+        if {$lkRoom eq ""} { set lkRoom [dict get $s room] }
+        lassign [$self Me] me dev
+        set body [J jtext [J jobj room [J jstr $lkRoom] openid_token $tok device_id [J jstr $dev]]]
+        set url [string trimright [dict get $focus livekit_service_url] /]/sfu/get
+        jlog inform "matrixrtc: a token for $jid's call asked of $url"
+        {*}$::tacky::xmpp::client::matrixrtc::HttpPost $url $body [$self PrivateFocus] \
+            [mymethod OnSfuGet $jid $n]
+    }
+
+    # lk-jwt-service's answer {url, jwt}.
+    method OnSfuGet {jid n done} {
+        if {![$self Current $jid $n]} return
+        set status [dict getdef $done status 0]
+        if {$status != 200} {
+            set why [dict getdef $done error ""]
+            if {$why eq ""} { set why "HTTP $status" }
+            $self Fail $jid "" "the call's server gave no token ($why)"
+            return
+        }
+        if {[catch {J jparse [dict get $done body]} r]} {
+            $self Fail $jid "" "the call's server answered no JSON"
+            return
+        }
+        set url [J jval $r url]
+        set jwt [J jval $r jwt]
+        set private [$self PrivateFocus]
+        set schemes [expr {$private ? {wss ws} : {wss}}]
+        if {$jwt eq "" || ![UrlOk $url $schemes $private]} {
+            $self Fail $jid focus-untrusted "the call's server named no usable SFU: $url"
+            return
+        }
+        $self Connect $jid $url $jwt
+    }
+
+    # =====================================================================
+    # The SFU: WebSocket and signalling
+    # =====================================================================
+
+    method Connect {jid url jwt {reconnect 0}} {
+        set s [dict get $Sess $jid]
+        set n [dict get $s gen_n]
+        dict set Sess $jid jwt $jwt
+        dict set Sess $jid sfu $url
+        if {[dict get $s lk] eq ""} {
+            dict set Sess $jid lk [$self Lk session new -protocol [V PROTOCOL] -sdk tacky \
+                -version [package present tacky::xmpp::client] -auto-subscribe 1]
+        }
+        set lk [dict get $Sess $jid lk]
+        set opts {}
+        if {$reconnect} { lappend opts -reconnect 1 -sid [dict get $s sid] }
+        set wsUrl [$self Lk session connect_url $lk $url $jwt {*}$opts]
+        if {[dict get $s state] eq "joining"} { dict set Sess $jid state connecting }
+        $self Touch $jid
+        if {[info commands ::tacky::core::net::ws::connect] eq ""} {
+            $self Fail $jid "" "this build has no WebSocket client"
+            return
+        }
+        if {[catch {$self WsConnect $wsUrl [mymethod OnWsOpen $jid $n] [mymethod OnWsEvent $jid $n]} h]} {
+            $self Fail $jid "" "the call's server could not be reached: $h"
+            return
+        }
+        dict set Sess $jid ws $h
+    }
+
+    method OnWsOpen {jid n r} {
+        if {![$self Current $jid $n]} return
+        if {![dict getdef $r ok 0]} {
+            $self WsLost $jid [dict getdef $r error "no connection"]
+            return
+        }
+        if {[dict exists $r handle]} { dict set Sess $jid ws [dict get $r handle] }
+        $self Flush $jid
+        $self ArmTick $jid
+    }
+
+    method OnWsEvent {jid n ev} {
+        if {![$self Current $jid $n]} return
+        switch -- [dict get $ev type] {
+            binary {
+                set events [$self Lk session feed [dict get $Sess $jid lk] [dict get $ev data]]
+                foreach e $events { $self OnLk $jid $e }
+                if {[dict exists $Sess $jid]} { $self Flush $jid }
+            }
+            close - error {
+                $self WsLost $jid [dict getdef $ev reason [dict getdef $ev error closed]]
+            }
+        }
+    }
+
+    # The session's queued frames to the SFU.
+    method Flush {jid} {
+        set s [dict get $Sess $jid]
+        if {[dict get $s lk] eq "" || [dict get $s ws] eq ""} return
+        foreach frame [$self Lk session out [dict get $s lk]] {
+            if {[catch {[dict get $s ws] send -binary $frame} err]} {
+                jlog inform "matrixrtc: a frame to $jid's SFU not sent: $err"
+            }
+        }
+    }
+
+    method ArmTick {jid} {
+        set t [dict get $Sess $jid tick]
+        if {$t ne ""} { after cancel $t }
+        dict set Sess $jid tick [after [V TICK_MS] [mymethod Tick $jid [dict get $Sess $jid gen_n]]]
+    }
+
+    method Tick {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid tick ""
+        set now [clock milliseconds]
+        set s [dict get $Sess $jid]
+        if {[dict get $s lk] ne ""} {
+            foreach e [$self Lk session tick [dict get $s lk] $now] { $self OnLk $jid $e }
+        }
+        if {![dict exists $Sess $jid]} return
+        if {[dict get $Sess $jid policy] ne ""} {
+            $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
+        }
+        $self Flush $jid
+        $self ArmTick $jid
+    }
+
+    # A WebSocket gone: resumed with the session's sid, RESUME_TRIES times.
+    method WsLost {jid why} {
+        set s [dict get $Sess $jid]
+        dict set Sess $jid ws ""
+        if {[dict get $s state] eq "leaving"} return
+        if {[dict get $s state] eq "connecting" && [dict get $s sid] eq ""} {
+            $self Fail $jid "" "the call's server dropped us ($why)"
+            return
+        }
+        if {[dict get $s tries] >= [V RESUME_TRIES]} {
+            $self Fail $jid "" "the call's server could not be reached again ($why)"
+            return
+        }
+        dict set Sess $jid tries [expr {[dict get $Sess $jid tries] + 1}]
+        dict set Sess $jid state resuming
+        $self Touch $jid
+        jlog inform "matrixrtc: $jid's SFU connection lost ($why); resuming"
+        $self Connect $jid [dict get $s sfu] [dict get $s jwt] 1
+    }
+
+    # One event of the LiveKit session.
+    method OnLk {jid e} {
+        if {![dict exists $Sess $jid]} return
+        switch -- [dict get $e type] {
+            Joined           { $self OnJoined $jid $e }
+            Reconnected      {
+                dict set Sess $jid state joined
+                dict set Sess $jid tries 0
+                $self Touch $jid
+            }
+            SubscriberOffer  { $self OnSubscriberOffer $jid [dict get $e sdp] }
+            PublisherAnswer  {
+                $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
+            }
+            Trickle          { $self OnTrickle $jid $e }
+            ParticipantUpdate { $self OnParticipants $jid [dict getdef $e participants [list $e]] }
+            TrackPublished - TrackUnpublished - Speakers - Quality - Pong {}
+            RefreshToken     { dict set Sess $jid jwt [dict get $e jwt] }
+            Leave {
+                switch -- [dict getdef $e action DISCONNECT] {
+                    RESUME    { $self WsLost $jid "the server asked us to resume" }
+                    RECONNECT {
+                        # A full rejoin: a new token, a new session.
+                        $self Teardown $jid 1
+                        dict set Sess $jid state joining
+                        dict set Sess $jid sid ""
+                        $self FetchToken $jid
+                    }
+                    default { $self Leave $jid "the call's server ended the call" }
+                }
+            }
+            Timeout { $self WsLost $jid "the call's server stopped answering" }
+            default { jlog debug "matrixrtc: LiveKit [dict get $e type] ignored" }
+        }
+    }
+
+    method Pc {jid which} { dict getdef [dict get $Sess $jid pcs] $which "" }
+
+    method MediaCatch {jid args} {
+        if {[catch {$self Media {*}$args} err]} {
+            jlog warn "matrixrtc: $jid: tacky::media [lindex $args 0]: $err"
+            return 0
+        }
+        return 1
+    }
+
+    # In the call: the two PeerConnections, our tracks, the frame
+    # function, and the keys.
+    method OnJoined {jid e} {
+        set s [dict get $Sess $jid]
+        dict set Sess $jid sid [dict getdef $e sid ""]
+        dict set Sess $jid self_identity [dict getdef $e identity ""]
+        set ice [dict getdef $e ice_servers {}]
+        dict set Sess $jid cryptor [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
+        dict set Sess $jid policy [$self Lk policy new [clock milliseconds]]
+        set pcs {}
+        foreach which {sub pub} {
+            set pc $self/[string map {/ _ @ _} $jid]/$which
+            if {![$self MediaCatch $jid createPeer $pc -command [mymethod OnMedia $jid $which] \
+                    -ice-servers $ice -sid "$jid#$which" -video [dict get $s video]]} {
+                $self Fail $jid "" "the call's media could not start"
+                return
+            }
+            dict set pcs $which $pc
+            lassign [$self Lk cryptor transform [dict get $Sess $jid cryptor]] fn ctx
+            $self MediaCatch $jid setFrameTransform $pc -fn $fn -ctx $ctx
+        }
+        dict set Sess $jid pcs $pcs
+        set pub [dict get $pcs pub]
+        $self MediaCatch $jid addTrack $pub audio -kind audio -direction sendonly
+        $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone
+        if {[dict get $s video]} {
+            $self MediaCatch $jid addTrack $pub video -kind video -direction sendonly
+            $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera
+        }
+        $self MediaCatch $jid setLocalDescription $pub -type offer
+        dict set Sess $jid state joined
+        dict set Sess $jid tries 0
+        dict set Sess $jid since [clock microseconds]
+        $self SaveRow $jid
+        $self SettleRows $jid joined
+        $self OnParticipants $jid [dict getdef $e participants {}]
+        $client emit groupcall <Joined> -jid $jid -chat [$self ChatOf $jid] -kind matrixrtc \
+            -focus [$self FocusView $jid]
+        # The members already in: peers, and the keys.
+        set live [$self Live $jid]
+        lassign [$self Me] me dev
+        foreach {k m} $live {
+            if {$k ne "$me|$dev"} { $self PeerJoined $jid $k $m }
+        }
+        $self PolicyMembership $jid
+        $self Touch $jid
+    }
+
+    method OnSubscriberOffer {jid sdp} {
+        dict set Sess $jid sub_sdp $sdp
+        set pc [$self Pc $jid sub]
+        if {$pc eq ""} return
+        if {[$self MediaCatch $jid setRemoteDescription $pc -sdp $sdp -type offer]} {
+            $self MediaCatch $jid setLocalDescription $pc -type answer
+        }
+    }
+
+    method OnTrickle {jid e} {
+        set which [expr {[dict get $e target] == 1 ? "sub" : "pub"}]
+        set pc [$self Pc $jid $which]
+        if {$pc eq "" || [catch {J jparse [dict get $e candidate]} c]} return
+        set cand [J jval $c candidate]
+        if {$cand eq ""} return
+        $self MediaCatch $jid addRemoteCandidate $pc -candidate $cand -mid [J jval $c sdpMid]
+    }
+
+    # tacky::media's events of our two pcs.
+    method OnMedia {jid which ev} {
+        if {![dict exists $Sess $jid]} return
+        set lk [dict get $Sess $jid lk]
+        switch -- [dict get $ev type] {
+            localDescription {
+                if {$which eq "pub"} {
+                    $self Lk session offer $lk [dict get $ev sdp]
+                } else {
+                    $self Lk session answer $lk [dict get $ev sdp]
+                }
+            }
+            iceCandidate {
+                set c [J jtext [J jobj candidate [J jstr [dict get $ev candidate]] \
+                    sdpMid [J jstr [dict get $ev mid]]]]
+                $self Lk session trickle $lk [expr {$which eq "sub" ? 1 : 0}] $c
+            }
+            track {
+                if {$which eq "sub"} { $self OnTrack $jid $ev }
+            }
+            connectionState {
+                if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
+            }
+        }
+        $self Flush $jid
+    }
+
+    # A participant's track on the subscriber pc: the speakers or a video
+    # channel, and the cryptor told whose frames these are (the offer's
+    # msid names LiveKit's participant sid|track sid).
+    method OnTrack {jid ev} {
+        set pc [$self Pc $jid sub]
+        set track [dict get $ev track]
+        set mid [dict getdef $ev mid ""]
+        set psid [MsidParticipant [dict get $Sess $jid sub_sdp] $mid]
+        set identity [dict getdef [dict get $Sess $jid identities] $psid ""]
+        if {$identity ne "" && ![$self IdentityLive $jid $identity]} {
+            # Someone in the SFU's room with no membership in the Matrix
+            # room: never played, never keyed (§8).
+            jlog inform "matrixrtc: a track of $identity, who is not in $jid's call, not played"
+            return
+        }
+        if {$identity ne ""} {
+            $self Lk cryptor bind_track [dict get $Sess $jid cryptor] $track $identity
+        }
+        if {[dict get $ev kind] eq "audio"} {
+            $self MediaCatch $jid attachAudio $pc $track
+        } else {
+            $self MediaCatch $jid attachVideoReceiver $pc $track
+        }
+    }
+
+    # The participant sid the subscriber offer's m-line MID names in its
+    # a=msid (LiveKit's stream id is "<participant sid>|<track sid>").
+    proc MsidParticipant {sdp mid} {
+        set cur ""
+        foreach line [split [string map {"\r" ""} $sdp] "\n"] {
+            if {[string match m=* $line]} { set cur ""; continue }
+            if {[regexp {^a=mid:(.*)$} $line -> m]} { set cur $m; continue }
+            if {$cur eq $mid && [regexp {^a=msid:([^ ]+)} $line -> stream]} {
+                return [lindex [split $stream |] 0]
+            }
+        }
+        return ""
+    }
+
+    # The SFU's participants: sid -> identity, and who among them has no
+    # Matrix membership (not subscribed, no key).
+    method OnParticipants {jid list} {
+        foreach p $list {
+            set sid [dict getdef $p sid ""]
+            set identity [dict getdef $p identity ""]
+            if {$sid eq "" || $identity eq ""} continue
+            if {[dict getdef $p state ""] eq "DISCONNECTED"} {
+                dict unset Sess $jid identities $sid
+                continue
+            }
+            dict set Sess $jid identities $sid $identity
+            if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
+                set sids {}
+                foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
+                if {[llength $sids]} { $self Lk session subscribe [dict get $Sess $jid lk] $sids 0 }
+                jlog inform "matrixrtc: $identity is in $jid's SFU room with no membership; not subscribed"
+            }
+        }
+        $self Touch $jid
+    }
+
+    method IdentityLive {jid identity} {
+        foreach {k m} [$self Live $jid] {
+            if {[IdentityOf $m] eq $identity} { return 1 }
+        }
+        return 0
+    }
+
+    method PeerJoined {jid key m} {
+        if {[dict exists [dict get $Sess $jid peers] $key]} return
+        dict set Sess $jid peers $key 1
+        $client emit groupcall <PeerJoined> -jid $jid -nick [dict get $m user] \
+            -peer [MxidJid [dict get $m user] [$self Gateway $jid]] -sid [IdentityOf $m] \
+            -video [expr {[dict get $m intent] eq "video"}] -kind matrixrtc
+    }
+
+    method PeerLeft {jid key reason} {
+        if {![dict exists [dict get $Sess $jid peers] $key]} return
+        dict unset Sess $jid peers $key
+        lassign [split $key |] user dev
+        set m [dict getdef [$self MembersOf $jid] $key ""]
+        set identity [expr {$m eq "" ? "$user:$dev" : [IdentityOf $m]}]
+        if {[dict get $Sess $jid cryptor] ne ""} {
+            catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
+        }
+        dict unset Sess $jid got_keys $identity
+        $client emit groupcall <PeerLeft> -jid $jid -nick $user \
+            -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
+    }
+
+    # =====================================================================
+    # Keys
+    # =====================================================================
+
+    # The policy told who is in the call now.
+    method PolicyMembership {jid} {
+        set s [dict get $Sess $jid]
+        if {[dict get $s policy] eq ""} return
+        lassign [$self Me] me dev
+        set who {}
+        foreach {k m} [$self Live $jid] {
+            if {$k ne "$me|$dev"} { lappend who $k }
+        }
+        $self RunKeyActions $jid [$self Lk policy membership [dict get $s policy] [clock milliseconds] $who]
+    }
+
+    # The policy's actions: a new key drawn and set, a key sent to a
+    # member's device, the encryptor switched to an index.
+    method RunKeyActions {jid actions} {
+        foreach a $actions {
+            if {![dict exists $Sess $jid]} return
+            set s [dict get $Sess $jid]
+            switch -- [dict get $a type] {
+                new_key {
+                    set i [dict get $a index]
+                    set key [::tacky::crypto::random 32]
+                    dict set Sess $jid keys $i $key
+                    $self Lk cryptor set_key [dict get $s cryptor] [dict getdef $s self_identity ""] $i $key
+                }
+                send {
+                    $self SendKey $jid [dict get $a to] [dict get $a index]
+                }
+                use {
+                    dict set Sess $jid key_index [dict get $a index]
+                    $self Lk cryptor use [dict get $s cryptor] [dict get $a index]
+                    $self SaveRow $jid
+                }
+            }
+        }
+    }
+
+    # Key INDEX to the member TO (user|device), Olm-encrypted; a device we
+    # have no keys of is asked for first, a blocked one gets nothing.
+    method SendKey {jid to index} {
+        set s [dict get $Sess $jid]
+        if {![dict exists [dict get $s keys] $index]} return
+        lassign [split $to |] user dev
+        set m [$self Matrix]
+        set d [dict getdef [dict create {*}[$m DevicesOf $user]] $dev ""]
+        if {$d eq ""} {
+            $m Query [list $user] [mymethod SendKeyQueried $jid [dict get $s gen_n] $to $index]
+            return
+        }
+        if {[dict getdef $d trust ""] eq "blocked"} {
+            jlog inform "matrixrtc: no call key to $user's blocked device $dev"
+            return
+        }
+        lassign [$self Me] me mydev
+        set member [expr {[dict get $s gen] eq "A" ? "$me:$mydev" : [dict get $s member_id]}]
+        set c [KeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
+            [dict get $s keys $index] [clock milliseconds]]
+        $m SendOlm [list $user $dev] [V W_KEY] $c [mymethod KeySent $jid $to]
+    }
+
+    method SendKeyQueried {jid n to index ok} {
+        if {![$self Current $jid $n]} return
+        lassign [split $to |] user dev
+        if {[dict getdef [dict create {*}[[$self Matrix] DevicesOf $user]] $dev ""] eq ""} {
+            jlog inform "matrixrtc: no keys of $user's device $dev; no call key sent"
+            return
+        }
+        $self SendKey $jid $to $index
+    }
+
+    method KeySent {jid to unreached} {
+        if {[llength $unreached]} { jlog inform "matrixrtc: the call key did not reach $to" }
+    }
+
+    # An Olm-sealed call key from SENDER's device DEV (matrix.tcl OpenOlm:
+    # the device the Olm session authenticated).
+    method OnKey {sender dev c} {
+        set room [J jval $c room_id]
+        set jid ""
+        dict for {j s} $Sess {
+            if {[dict get $s room] eq $room && $room ne ""} { set jid $j }
+        }
+        if {$jid eq "" || [dict get $Sess $jid state] ni {connecting joined resuming}} {
+            jlog inform "matrixrtc: a call key for $room, a call we are not in, dropped"
+            incr Refused
+            return
+        }
+        set claimed [J jval $c member claimed_device_id]
+        if {$claimed eq ""} { set claimed [J jval $c device_id] }
+        if {$claimed eq "" || $claimed ne $dev} {
+            jlog inform "matrixrtc: a call key from $sender claiming device $claimed over $dev's session dropped"
+            incr Refused
+            return
+        }
+        set m [dict getdef [dict create {*}[$self Live $jid]] $sender|$dev ""]
+        if {$m eq ""} {
+            jlog inform "matrixrtc: a call key from $sender $dev, who is not in $jid's call, dropped"
+            incr Refused
+            return
+        }
+        set k [J jget $c media_key]
+        if {$k eq ""} { set k [lindex [J jlist [J jget $c keys]] 0] }
+        set index [J jval $k index]
+        if {![string is integer -strict $index] || $index < 0 || $index > 255
+                || [catch {J unb64 [J jval $k key]} key] || [string length $key] != 32} {
+            jlog inform "matrixrtc: a malformed call key from $sender $dev dropped"
+            incr Refused
+            return
+        }
+        set identity [IdentityOf $m]
+        $self Lk cryptor set_key [dict get $Sess $jid cryptor] $identity $index $key
+        dict set Sess $jid got_keys $identity 1
+        jlog inform "matrixrtc: call key $index of $sender $dev taken for $jid"
+        $self Touch $jid
+    }
+
+    # =====================================================================
+    # Leaving
+    # =====================================================================
+
+    # groupcall leave.
+    method LeaveVerb {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        $self Leave [Bare $opts(-jid)] left
+        return
+    }
+
+    # A join or a call that cannot go on: a <Warning> (CODE the warning's
+    # code, "" for none), then out.
+    method Fail {jid code why} {
+        if {![dict exists $Sess $jid]} return
+        jlog inform "matrixrtc: $jid: $why"
+        dict set Sess $jid warning $why
+        $client emit groupcall <Warning> -jid $jid -reason $why -kind matrixrtc \
+            {*}[expr {$code eq "" ? {} : [list -code $code]}]
+        if {[dict get $Sess $jid ours] && [dict get $Sess $jid state] eq "joining"} {
+            $client emit groupcall <StartFailed> -chat [$self ChatOf $jid] -reason $why -kind matrixrtc
+        }
+        $self Leave $jid $why
+    }
+
+    method Leave {jid reason} {
+        if {![dict exists $Sess $jid]} return
+        set s [dict get $Sess $jid]
+        if {[dict get $s state] eq "leaving"} return
+        dict set Sess $jid state leaving
+        set sent [expr {[dict get $s event_id] ne ""}]
+        if {$sent || [dict get $s delay_id] ne ""} {
+            lassign [$self LeaveContent $jid] content opts
+            dict set Sess $jid left_sent 1
+            $self Send $jid [$self MemberType $jid] $content $opts [myproc Ignore]
+        }
+        if {[dict get $s delay_id] ne ""} {
+            $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
+                -id [dict get $s delay_id] -action cancel] [myproc Ignore]
+        }
+        if {[dict get $s lk] ne ""} {
+            catch {$self Lk session leave [dict get $s lk]}
+            catch {$self Flush $jid}
+        }
+        foreach k [dict keys [dict get $s peers]] { $self PeerLeft $jid $k "session ended" }
+        $self Teardown $jid
+        set since [dict get $s since]
+        if {$since > 0 && [$client has message]} {
+            set call [dict create state ended direction [expr {[dict get $s ours] ? "out" : "in"}] \
+                duration_ms [expr {([clock microseconds] - $since) / 1000}] \
+                video [dict get $s video] sid [$self InviteId $jid] reason ""]
+            catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
+        }
+        $self ForgetRow $jid
+        set st [$self StateOf $jid]
+        dict set st phase ended
+        dict set st reason [expr {$reason eq "left" ? "" : $reason}]
+        dict set st participants {}
+        dict unset Sess $jid
+        $self SendState $st
+        dict set Sent $jid ended
+        $client emit groupcall <Left> -jid $jid -chat [$self ChatOf $jid] -reason $reason -kind matrixrtc
+        $self Touch $jid
+    }
+
+    # Everything native of the session closed: the SFU's socket, the
+    # pcs, the session, the cryptor and the policy, the keys and the
+    # token. REJOIN (a full reconnect the SFU asked for) keeps the delayed
+    # leave's restart and the membership's refresh running.
+    method Teardown {jid {rejoin 0}} {
+        set s [dict get $Sess $jid]
+        set timers [expr {$rejoin ? {tick} : {restart refresh tick}}]
+        foreach t $timers {
+            if {[dict get $s $t] ne ""} { after cancel [dict get $s $t] }
+            dict set Sess $jid $t ""
+        }
+        if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
+        dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
+        foreach {kind h} [list session [dict get $s lk] cryptor [dict get $s cryptor] policy [dict get $s policy]] {
+            if {$h ne ""} { catch {$self Lk $kind free $h} }
+        }
+        foreach k {ws lk cryptor policy} { dict set Sess $jid $k "" }
+        dict set Sess $jid pcs {}
+        dict set Sess $jid keys {}
+        dict set Sess $jid jwt ""
+        dict set Sess $jid identities {}
+        dict set Sess $jid got_keys {}
+    }
+
+    # groupcall decline of a Matrix ring: the row declined (the MSC4310
+    # decline event is for 1.3.x).
+    method Decline {args} {
+        array set opts {-chat "" -timestamp ""}
+        array set opts $args
+        set at [$self Ms inviteAt $opts(-chat) $opts(-timestamp)]
+        if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"
+                || [dict get $at state] ne ""} return
+        $self Ms setInviteState $opts(-chat) $opts(-timestamp) declined
+        $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        return
+    }
+
+    # groupcall set_video: our camera on or off.
+    method SetVideo {args} {
+        array set opts {-jid "" -on 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} return
+        set on [expr {$opts(-on) ? 1 : 0}]
+        dict set Sess $jid camera $on
+        set pc [$self Pc $jid pub]
+        if {$pc ne ""} { $self MediaCatch $jid setVideoEnabled $pc -on $on }
+        $self Touch $jid
+        return
+    }
+
+    # =====================================================================
+    # The host's view
+    # =====================================================================
+
+    method InCall {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || [catch {Bare $opts(-jid)} jid]} { return 0 }
+        dict exists $Sess $jid
+    }
+
+    # Whether anyone is in the chat's call ("" while we do not know).
+    method Liveness {jid {chat ""}} {
+        set jid [Bare $jid]
+        if {[dict exists $Sess $jid]} { return 1 }
+        if {![dict exists $Ev $jid]} { return "" }
+        expr {[llength [$self Live $jid]] > 0}
+    }
+
+    method Status {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        set count [expr {[llength [$self Live $jid]] / 2}]
+        dict create active [expr {$count > 0}] \
+            joined [expr {[dict exists $Sess $jid] && [dict get $Sess $jid state] eq "joined"}] \
+            count $count mode sfu kind matrixrtc
+    }
+
+    method Participants {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        lassign [$self Me] me dev
+        set out {}
+        foreach {k m} [$self Live $jid] {
+            if {$k eq "$me|$dev"} continue
+            set in [expr {[dict exists $Sess $jid] && [dict exists [dict get $Sess $jid peers] $k]}]
+            lappend out [dict create nick [dict get $m user] \
+                jid [MxidJid [dict get $m user] [$self Gateway $jid]] sid [IdentityOf $m] \
+                state [expr {$in ? "active" : "none"}] audio 1 \
+                video [expr {[dict get $m intent] eq "video"}] preparing 0]
+        }
+        return $out
+    }
+
+    method List {args} {
+        set out {}
+        foreach jid [lsort [dict keys $Sess]] {
+            set s [dict get $Sess $jid]
+            if {[dict get $s state] ne "joined"} continue
+            lappend out [dict create jid $jid chat [$self ChatOf $jid] hosted 0 \
+                count [expr {[llength [$self Live $jid]] / 2}] video [dict get $s video] \
+                mode sfu preview {} kind matrixrtc focus [$self FocusView $jid]]
+        }
+        return $out
+    }
+
+    method Get {args} {
+        array set opts {-jid "" -chat ""}
+        array set opts $args
+        if {$opts(-jid) ne ""} {
+            set jids [list [Bare $opts(-jid)]]
+        } else {
+            set jids [lsort -unique [concat [dict keys $Sess] [dict keys $Ev] [dict keys $Sent]]]
+        }
+        set out {}
+        foreach jid $jids {
+            if {$opts(-chat) ne "" && [Bare $opts(-chat)] ne $jid} continue
+            set st [$self StateOf $jid]
+            if {$st eq ""} continue
+            lappend out $st
+        }
+        return $out
+    }
+
+    # The focus as the host sees it: {type T url U}, "" before it is chosen.
+    method FocusView {jid} {
+        if {![dict exists $Sess $jid]} { return "" }
+        set f [dict get $Sess $jid focus]
+        if {$f eq ""} { return "" }
+        if {[dict get $f gen] eq "A"} {
+            set url [dict get $Sess $jid sfu]
+            if {$url eq ""} { set url [dict get $f livekit_service_url] }
+            return [dict create type livekit url $url]
+        }
+        dict create type m.livekit url [dict get $f url] server_name [dict get $f server_name]
+    }
+
+    # The chat's call in one snapshot (GroupcallState), "" when nothing
+    # is to be shown.
+    method StateOf {jid} {
+        lassign [$self Me] me dev
+        set live [$self Live $jid]
+        set count [expr {[llength $live] / 2}]
+        set in [dict exists $Sess $jid]
+        if {!$in && !$count} { return "" }
+        set people {}
+        foreach {k m} $live {
+            if {$k eq "$me|$dev"} continue
+            set identity [IdentityOf $m]
+            set leg expected
+            set enc 0
+            if {$in} {
+                set s [dict get $Sess $jid]
+                if {[dict exists [dict get $s peers] $k]} { set leg connecting }
+                if {$identity in [dict values [dict get $s identities]]} { set leg active }
+                set enc [dict exists [dict get $s got_keys] $identity]
+            }
+            lappend people [dict create nick [dict get $m user] \
+                jid [MxidJid [dict get $m user] [$self Gateway $jid]] joined 1 \
+                video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
+                stream "" encrypted $enc]
+        }
+        set phase idle
+        set video 0
+        set camera 0
+        set since 0
+        set warning ""
+        if {$in} {
+            set s [dict get $Sess $jid]
+            set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
+            set video [dict get $s video]
+            set camera [dict get $s camera]
+            set since [dict get $s since]
+            set warning [dict get $s warning]
+        }
+        dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
+            warning $warning since $since video $video camera $camera preview {} \
+            count $count participants $people kind matrixrtc focus [$self FocusView $jid]
+    }
+
+    method Touch {jid} {
+        if {[dict exists $Dirty $jid]} return
+        dict set Dirty $jid [after idle [mymethod FlushState $jid]]
+    }
+
+    method FlushState {jid} {
+        dict unset Dirty $jid
+        set st [$self StateOf $jid]
+        if {$st eq ""} {
+            if {![dict exists $Sent $jid]} return
+            dict unset Sent $jid
+            return
+        }
+        if {[dict exists $Sent $jid] && [dict get $Sent $jid] eq $st} return
+        dict set Sent $jid $st
+        $self SendState $st
+    }
+
+    method SendState {st} {
+        set flags {}
+        dict for {k v} $st { lappend flags -$k $v }
+        $client emit groupcall <State> {*}$flags
+    }
+}
+
+# The JWT service's POST (tacky::http, its own handle): JSON, a deadline,
+# a size bound, no redirect, and only public addresses unless PRIVATE.
+# CMD hears tacky::http's done dict. A test replaces the variable HttpPost.
+proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private cmd} {
+    variable HttpHandle
+    variable HttpCmds
+    package require tacky::http
+    if {$HttpHandle eq ""} {
+        set HttpHandle [::tacky::http::open -command ::tacky::xmpp::client::matrixrtc::HttpEvents]
+    }
+    set id mxrtc[incr ::tacky::xmpp::client::matrixrtc::HttpSeq]
+    set HttpCmds($id) $cmd
+    set spec [dict create id $id method POST url $url body $body type application/json \
+        timeout_ms $::tacky::xmpp::client::matrixrtc::HTTP_TIMEOUT_MS \
+        max_bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX \
+        redirect_allowed ::tacky::xmpp::client::matrixrtc::NoRedirect]
+    if {!$private} { dict set spec public 1 }
+    if {[catch {::tacky::http::start $HttpHandle $spec} err]} {
+        unset HttpCmds($id)
+        after idle [list {*}$cmd [dict create status 0 error $err body ""]]
+    }
+}
+
+proc ::tacky::xmpp::client::matrixrtc::NoRedirect {args} { return false }
+
+proc ::tacky::xmpp::client::matrixrtc::HttpEvents {handle events} {
+    variable HttpCmds
+    foreach e $events {
+        if {[dict get $e type] ne "done"} continue
+        set id [dict get $e id]
+        if {![info exists HttpCmds($id)]} continue
+        set cmd $HttpCmds($id)
+        unset HttpCmds($id)
+        if {[catch {{*}$cmd $e} msg opts]} {
+            catch {{*}[interp bgerror {}] $msg $opts}
+        }
+    }
+}
+
+namespace eval ::tacky::xmpp::client::matrixrtc {
+    variable HttpSeq 0
+    variable HttpCmds
+    array set HttpCmds {}
+    variable HttpPost ::tacky::xmpp::client::matrixrtc::HttpPostReal
+}

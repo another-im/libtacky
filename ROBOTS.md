@@ -1078,6 +1078,31 @@ client replays the call inbox. Unit suite
 `tacky::mockmedia`; the rig scenario in
 `tests/integration/test_matrix_gateway.tcl`.
 
+**MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
+`matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
+*group call* to the host: groupcall.tcl's verbs on a Matrix chat go to
+`tacky/xmpp/modules/matrixrtc.tcl` (`RtcRoute` -> `matrixrtc Handles`; the
+module's own methods are capitalised, `Start`, `JoinVerb`, `Get`, ... so
+check-api reads no wire verb in it), and its events carry `-kind
+matrixrtc`, which groupcall's `<State>` builder skips. The wire is
+`urn:tacky:matrix-rtc:0` (docs/protocol/matrix-rtc-0.md), the gateway
+named by `matrix GatewayHas`; the gateway's `<state/>` messages are taken
+in the message chain before muc (a room's comes as a bodiless groupchat).
+Membership is held in memory per chat (events from `<state/>` and
+`<room-state/>`, both generations), never stored; module_state rows
+`rtc/<room>/m.call` keep only the delayed leave's id, fired at the next
+`<Ready>`. Keys: matrix.tcl's `OpenOlm` hands
+`io.element.call.encryption_keys` to `matrixrtc OnKey` (so a key in the
+clear never arrives), a Megolm ring or decline goes to `OnRoomEvent`. The
+native seam is three methods: `Lk` (`tacky::matrixrtc session|cryptor|
+policy ...`, lane X), `WsConnect` (`tacky::core::net::ws::connect URL
+-timeout -command -event`, lane WS) and `Media` (`tacky::media`, with
+media ABI 1.5's `capability frameTransform` and `setFrameTransform PC -fn
+F -ctx C`, lane M1); the JWT POST is the namespace variable `HttpPost`.
+tests/client/test_matrixrtc.tcl stubs all four (its header lists the
+shapes) over the matrix fixture, whose gateway it extends with this
+extension's iqs.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

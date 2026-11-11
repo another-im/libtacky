@@ -253,7 +253,7 @@ does not do this yet answers `feature-not-implemented`.
 What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
 `method` names are its own):
 
-- **Membership** (`Members`, `MemberOfA`, `MemberOfB`): both generations
+- **Membership** (`MembersOf`, `MemberOfA`, `MemberOfB`): both generations
   are read and merged on `(user, device)`, the newer event winning. A
   generation A member is live until `created_ts + expires` (4 hours when
   `expires` is absent; `created_ts` the event's `ts` when absent); a
@@ -280,13 +280,16 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   over `tacky::http` (10 s, a 16 KiB answer at most, no redirect),
   answering `{url, jwt}`; generation B `<livekit-token/>`. The JWT is kept
   in memory only.
-- **Join** (`Join`): `<room-state/>` for the member and slot types, the
-  focus, the token; then the delayed leave (`<send … delay_ms='8000'>{}`,
-  restarted every 5 s with `<delayed action='restart'/>`), then our
-  membership event (`application m.call`, `call_id ""`, `scope m.room`,
+- **Join** (`Join`): `<room-state/>` for the member and slot types,
+  `<transports/>`, the focus; then (generation B with no open slot) the
+  slot; then the delayed leave (`<send … delay_ms='8000'>{}`, restarted
+  every 5 s with `<delayed action='restart'/>`, made again when the gateway
+  answers `item-not-found`), then our membership event (`application m.call`, `call_id ""`, `scope m.room`,
   `device_id`, `membershipID`, `created_ts`, `expires` 14 400 000,
   `focus_active {type livekit focus_selection oldest_membership}`,
-  `foci_preferred` the focus we use, `m.call.intent`), then the SFU. A
+  `foci_preferred` the focus we use, `m.call.intent`), then the token (for
+  a DM the gateway creates with that send, once the echo names its room),
+  then the SFU. A
   gateway that answers `<send delay_ms/>` with an error gets no delayed
   leave, and our membership is sent again before `expires` runs out. The
   write format is `<transports/>`'s, or the live members' under `auto`.
@@ -308,8 +311,8 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   blocked devices left out; a joiner gets the current key, a leave makes a
   new one (index + 1 mod 256), used 5 s after it goes out. A key is taken
   only from an Olm message (one in the clear is dropped), for a room we
-  are in a call in, from a live member, whose `claimed_device_id` is the
-  Olm-authenticated device or the member event's device. Keys are never
+  are in a call in, whose `claimed_device_id` is the Olm-authenticated
+  device, that device being a live member of the call. Keys are never
   stored.
 
 ## Not here

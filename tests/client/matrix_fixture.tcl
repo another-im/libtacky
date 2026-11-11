@@ -61,6 +61,9 @@ proc ::mxg::reset {} {
     set ::mxg::FailPut 0
     set ::mxg::NextBlob 0
     set ::mxg::Calls 1
+    # More features the gateway advertises (test_matrixrtc.tcl's
+    # urn:tacky:matrix-rtc:0).
+    set ::mxg::ExtraFeatures {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -237,6 +240,7 @@ proc ::mxg::iq {cl s} {
             j feature -var http://jabber.org/protocol/disco#info
             if {$::mxg::Features} { j feature -var $::mxg::NS }
             if {$::mxg::Features && $::mxg::Calls} { j feature -var $::mxg::NS#calls }
+            foreach f $::mxg::ExtraFeatures { j feature -var $f }
         }]
         return
     }
