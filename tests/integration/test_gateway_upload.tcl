@@ -1,12 +1,14 @@
 # A gateway's own upload service (XEP-0363, since 1.2.11) against a real
 # server: a gateway in the test itself serves on the rig's component
-# listener (helpers.tcl: server_component), identity gateway/telegram and
-# urn:xmpp:http:upload:0, as tackygram 0.5 does. Its slots stand for the
+# listener (helpers.tcl: server_component), identity gateway/telegram, with
+# urn:xmpp:http:upload:0 on its users' JIDs only and never on its own
+# domain, as tackygram 0.5 does, so the server's upload service is still the
+# one every account finds among the domain's items. Its slots stand for the
 # gateway's own: for each request it takes, it asks the server's upload
 # service for a slot through Juliet's account and hands those URLs back,
 # so the PUT lands somewhere this test can read. Romeo's device, subscribed
 # to the gateway as a transport's user would be, sends a file to a user
-# behind it: the slot is asked of the gateway, for the file's own size, and
+# behind it: the slot is asked of that user's JID, for the file's own size, and
 # the message carries the plain https GET URL whose bytes are the file's,
 # file_never_plain notwithstanding. A file to Juliet, a contact on the
 # server, goes to the server's service, encrypted (aesgcm://), and the
@@ -28,7 +30,7 @@ namespace eval ::test::gwup_int {
     variable C ""
     variable Events {}
     variable _n 0
-    # Every slot request the gateway took, {from filename size}.
+    # Every slot request the gateway took, {from to filename size}.
     variable Slots {}
     # Every message a user behind the gateway got, {to body}.
     variable Messages {}
@@ -57,7 +59,7 @@ namespace eval ::test::gwup_int {
         set r [xsearch $req request -ns $NS -get node]
         set name [attr $r filename]
         set size [attr $r size]
-        lappend Slots [list [bare [attr $req from]] $name $size]
+        lappend Slots [list [bare [attr $req from]] [attr $req to] $name $size]
         [tacky client $JULIET] file slot -name $name -size $size \
             -mime [attr $r content-type] -personal 0 \
             -command [list apply {{h req d} {
@@ -80,6 +82,13 @@ namespace eval ::test::gwup_int {
         if {$body eq ""} return
         lappend Messages [list [bare [attr $node to]] $body]
         set [namespace current]::tick 1
+    }
+
+    # A user's JID behind the gateway: an account that takes uploads.
+    proc onUserDisco {h kind to node from} {
+        variable NS
+        if {$kind ne "info"} { return {} }
+        dict create identities {{category account type registered}} features [list $NS]
     }
 
     proc onPresence {h node} {
@@ -105,7 +114,7 @@ namespace eval ::test::gwup_int {
                 -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
                 -name Telegram -backoff {500} -command [namespace current]::onEvent]
             tacky::xmpp::component disco $C identity gateway telegram -name Telegram
-            tacky::xmpp::component disco $C feature $NS
+            tacky::xmpp::component disco $C entity [namespace current]::onUserDisco
             tacky::xmpp::component handle $C iq get $NS [namespace current]::onSlot
             tacky::xmpp::component handle $C message [namespace current]::onMessage
             tacky::xmpp::component handle $C presence [namespace current]::onPresence
@@ -212,7 +221,7 @@ namespace eval ::test::gwup_int {
     }
 
     test gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear \
-        {a file for a user behind a registered gateway that serves uploads is asked of the gateway for its own size, and the message carries the plain https URL of the file's bytes} \
+        {a file for a user behind a registered gateway whose JID lists uploads is asked of that user's JID for its own size, and the message carries the plain https URL of the file's bytes} \
         {*}$common -body {
         variable Slots
         variable Messages
@@ -225,7 +234,7 @@ namespace eval ::test::gwup_int {
         lassign [lindex $Messages 0] mto body
         list [llength $Slots] [lindex $Slots 0] $mto [string match https://* $body] \
             [expr {[fetch $body] eq $bytes}]
-    } -result [list 1 [list romeo@example.local pic.bin 4200] 4242@component.example.local 1 1]
+    } -result [list 1 [list romeo@example.local 4242@component.example.local pic.bin 4200] 4242@component.example.local 1 1]
 
     test gwupload-int-a-contacts-file-goes-to-the-server-encrypted \
         {a file for a contact on the server goes to the server's own service as aesgcm://, the gateway never asked} \

@@ -146,10 +146,10 @@ catch {package require tacky::crypto}
 # A gateway's own upload service (since 1.2.11). `upload -peer CHAT` names
 # the chat the file is for; when CHAT is a user or a room behind a gateway
 # the account is registered with (AtGateway: its domain a roster item
-# subscribed to) and that gateway says it is one and serves XEP-0363 itself
-# (GatewayService: disco#info identity category gateway, feature
-# urn:xmpp:http:upload:0, its max-file-size the limit), the slot is the
-# gateway's and the file goes up in the clear, -encrypt notwithstanding:
+# subscribed to) and CHAT's own bare JID lists XEP-0363 in its disco#info
+# (GatewayService: the gateway advertises uploads on its users' and rooms'
+# JIDs, never on its domain; its max-file-size the limit), the slot is
+# asked of that JID and the file goes up in the clear, -encrypt notwithstanding:
 # the gateway is the recipient's side (tackygram hands the bytes straight
 # to Telegram) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
@@ -2236,7 +2236,7 @@ snit::type tacky_file {
         if {![$self Current $id $serial]} return
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
-            jlog inform "upload $id: the gateway $service gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
+            jlog inform "upload $id: $service at its gateway gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
             dict unset Transfers($id) gateway
             $self UploadOwn $id $path $name $mime $encrypt $personal
             return
@@ -2259,36 +2259,34 @@ snit::type tacky_file {
         expr {$sub in {to both}}
     }
 
-    # The upload service of $peer's gateway, as {*}$cmd JID MAX: the
-    # gateway's domain when it says it is a gateway (an identity of
-    # category gateway) and serves XEP-0363 itself, and its
-    # max-file-size (0 for none said); "" 0 when not, or $peer is at no
-    # gateway we are registered with (AtGateway). Its disco#info is the
-    # session's shared answer (disco ask), asked once.
+    # The upload service of $peer behind its gateway, as {*}$cmd JID MAX:
+    # the peer's own bare JID (a room's JID for a room or its occupant)
+    # when its disco#info lists XEP-0363, and its max-file-size (0 for
+    # none said); "" 0 when it does not, or $peer is at no gateway we are
+    # registered with (AtGateway). The gateway advertises uploads on its
+    # users' and rooms' JIDs only, never on its own domain, so a client
+    # looking for the server's upload service among the domain's items
+    # never takes the gateway for it (tackygram from 0.5). The disco#info
+    # is the session's shared answer (disco ask), asked once.
     method GatewayService {peer cmd} {
         if {![$self AtGateway $peer]} {
             {*}$cmd "" 0
             return
         }
-        set dom [jid domain $peer]
-        if {[catch {::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom $cmd]} err]} {
-            jlog debug "upload: the gateway $dom not asked: $err"
+        set bare [jid bare $peer]
+        if {[catch {::tacky::disco::ask $client $bare [mymethod OnGatewayInfo $bare $cmd]} err]} {
+            jlog debug "upload: $bare not asked: $err"
             {*}$cmd "" 0
         }
     }
 
-    method OnGatewayInfo {dom cmd stanza} {
-        set ok 0
-        if {[xsearch $stanza -get @type] eq "result"
-                && "gateway" in [xsearch $stanza query identity -gather @category]
-                && [llength [xsearch $stanza query feature @var $NS]] > 0} {
-            set ok 1
-        }
-        if {!$ok} {
+    method OnGatewayInfo {bare cmd stanza} {
+        if {[xsearch $stanza -get @type] ne "result"
+                || [llength [xsearch $stanza query feature @var $NS]] == 0} {
             {*}$cmd "" 0
             return
         }
-        {*}$cmd $dom [$self ReadMaxFileSize $stanza]
+        {*}$cmd $bare [$self ReadMaxFileSize $stanza]
     }
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
@@ -2749,9 +2747,10 @@ snit::type tacky_file {
     }
 
     # A gateway (identity category gateway) is never the account's own
-    # service, whatever it advertises: one that serves XEP-0363 (tackygram
-    # from 0.5) takes uploads for its own users' chats only, and the
-    # server lists it among its items like any component (since 1.2.11).
+    # service, whatever it advertises: one that serves XEP-0363 takes
+    # uploads for its own users' chats only, and the server lists it among
+    # its items like any component (since 1.2.11; tackygram 0.5 advertises
+    # uploads on its users' JIDs, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
         if {[llength [xsearch $stanza query feature @var $NS]] > 0
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {

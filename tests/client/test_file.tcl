@@ -2725,9 +2725,9 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
 # keeps to the account's own service, encrypted.
 proc slot_gw_answer_info {} {
     set iq [lindex [$::_client conn get_written] end]
-    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org {
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
         j query -ns http://jabber.org/protocol/disco#info {
-            j identity -category gateway -type telegram -name Telegram
+            j identity -category account -type registered
             j feature -var urn:xmpp:http:upload:0
         }
     }]
@@ -2735,7 +2735,7 @@ proc slot_gw_answer_info {} {
 }
 
 test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
-    {a plaintext chat at a registered gateway that serves uploads asks the gateway for a slot of the file's size and says encrypt 0} \
+    {a plaintext chat with a user behind a registered gateway whose JID lists uploads asks that JID for a slot of the file's size and says encrypt 0} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
@@ -2746,7 +2746,7 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
         -command [list apply {{d} {set ::_got $d}}]
     set asked [slot_gw_answer_info]
     set req [lindex [$::_client conn get_written] end]
-    $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from tg.example.org {
+    $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from 42@tg.example.org {
         j slot -ns urn:xmpp:http:upload:0 {
             j put -url "https://up.example/tg/u/pic.png"
             j get -url "https://dl.example/GET/pic.png"
@@ -2754,7 +2754,7 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
     }]
     list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
         [dict get $::_got encrypt] [dict get $::_got get_url]
-} -result {tg.example.org tg.example.org 2048 0 https://dl.example/GET/pic.png}
+} -result {42@tg.example.org 42@tg.example.org 2048 0 https://dl.example/GET/pic.png}
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
@@ -2773,7 +2773,7 @@ test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
 } -result {1 upload.test.example.com 2064 1}
 
 test message-uploadslot-gateway-without-uploads-is-ours \
-    {a gateway that serves no uploads leaves the slot to the account's own service, encrypted under file_never_plain} \
+    {a gateway user whose JID lists no uploads leaves the slot to the account's own service, encrypted under file_never_plain} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
@@ -2783,9 +2783,9 @@ test message-uploadslot-gateway-without-uploads-is-ours \
     $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
         -command [list apply {{d} {set ::_got $d}}]
     set iq [lindex [$::_client conn get_written] end]
-    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from tg.example.org {
+    $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
         j query -ns http://jabber.org/protocol/disco#info {
-            j identity -category gateway -type telegram -name Telegram
+            j identity -category account -type registered
         }
     }]
     set req [lindex [$::_client conn get_written] end]
@@ -2805,7 +2805,7 @@ test message-uploadslot-gateway-refusing-is-ours \
         -command [list apply {{d} {set ::_got $d}}]
     slot_gw_answer_info
     set iq [lindex [$::_client conn get_written] end]
-    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from tg.example.org {
+    $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from 42@tg.example.org {
         j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
     }]
     set req [lindex [$::_client conn get_written] end]

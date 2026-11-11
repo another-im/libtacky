@@ -5,14 +5,18 @@
 Host-visible
 - A file sent to a user or a room behind a gateway the account is
   registered with goes to the gateway's own XEP-0363 service when the
-  gateway advertises one (tackygram from 0.5), in the clear over TLS
-  whatever `file_never_plain` says: the gateway is the recipient's
-  side, and nothing of the file is stored on the account's server.
+  peer's bare JID (a room's JID for a room) lists
+  `urn:xmpp:http:upload:0` in its disco#info, as tackygram from 0.5
+  advertises it on its users' and rooms' JIDs and never on its domain;
+  the slot is asked of that JID, in the clear over TLS whatever
+  `file_never_plain` says: the gateway is the recipient's side, and
+  nothing of the file is stored on the account's server.
   `message send_file`, a forward's re-upload and `message upload_slot`
   (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
-  scheduled file keep to the account's own service. A gateway that
-  gives no slot leaves the file to the account's own service as
-  before. `file upload` takes `peer` (the chat) for it. No setting.
+  scheduled file keep to the account's own service. A peer that lists
+  no uploads, or gives no slot, leaves the file to the account's own
+  service as before. `file upload` takes `peer` (the chat) for it. No
+  setting.
 - `stickers catalogue` reads a service that pages its items (XEP-0059
   inside `<pubsub/>`) page by page, 20 a page after the first and 25
   pages at most, so a gateway listing its user's Telegram sticker sets

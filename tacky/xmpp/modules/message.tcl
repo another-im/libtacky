@@ -7184,7 +7184,7 @@ snit::type tacky_message {
         }
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $opts(-name)] }
-        # A chat at a gateway that serves uploads itself: its slot, the
+        # A chat at a gateway whose JID takes uploads itself: its slot, the
         # file in the clear (UploadPeer, since 1.2.11); the account's own
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
@@ -7215,7 +7215,7 @@ snit::type tacky_message {
             {*}$ecb $why
             return
         }
-        jlog inform "upload slot: the gateway $service gave none ($why); the account's own service instead"
+        jlog inform "upload slot: $service at its gateway gave none ($why); the account's own service instead"
         $self OwnUploadSlot $chatJid $encMode $name $size $mime $cmd $ecb
     }
 

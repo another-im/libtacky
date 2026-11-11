@@ -537,10 +537,11 @@ test file-upload-unanswered-discovery-is-not-kept \
 
 # -- a gateway's own upload service (since 1.2.11) ---------------------------------
 #
-# A file for a user behind a gateway the account is registered with (its
-# domain a roster item subscribed to) goes to the gateway's own XEP-0363
-# service when the gateway's disco#info says it is a gateway and serves
-# uploads, in the clear: the gateway is the recipient's side.
+# A file for a user or room behind a gateway the account is registered
+# with (its domain a roster item subscribed to) goes to the gateway's own
+# XEP-0363 service when the peer's bare JID lists it in its disco#info (the
+# gateway advertises uploads on its users' and rooms' JIDs, never on its
+# domain), in the clear: the gateway is the recipient's side.
 
 set UPF_GW tg.example.org
 set UPF_GWUSER 12345@tg.example.org
@@ -551,14 +552,16 @@ proc upf_gw_roster {{sub both}} {
     $::_client roster StoreItem [j item -jid $::UPF_GW -subscription $sub]
 }
 
-# The gateway's disco#info: identity $category, the upload feature when
-# $upload, and $max as its max-file-size.
-proc upf_gw_info {{category gateway} {upload 1} {max 0}} {
+# The disco#info of the peer $who (by default the gateway's user) behind
+# the gateway: the upload feature when $upload, and $max as its
+# max-file-size.
+proc upf_gw_info {{upload 1} {max 0} {who ""}} {
+    if {$who eq ""} { set who $::UPF_GWUSER }
     set iq [upf_request http://jabber.org/protocol/disco#info]
-    if {[xsearch $iq -get @to] ne $::UPF_GW} { error "disco#info went to [xsearch $iq -get @to]" }
+    if {[xsearch $iq -get @to] ne $who} { error "disco#info went to [xsearch $iq -get @to]" }
     upf_answer $iq result [format {
         j query -ns http://jabber.org/protocol/disco#info {
-            j identity -category %1$s -type telegram -name Telegram
+            j identity -category %1$s -type registered
             if {%2$d} { j feature -var urn:xmpp:http:upload:0 }
             if {%3$d > 0} {
                 j x -ns jabber:x:data -type result {
@@ -567,7 +570,7 @@ proc upf_gw_info {{category gateway} {upload 1} {max 0}} {
                 }
             }
         }
-    } $category $upload $max]
+    } account $upload $max]
 }
 
 proc upf_gw_slot {} {
@@ -580,7 +583,7 @@ proc upf_gw_slot {} {
 }
 
 test file-upload-to-a-gateway-user-uses-the-gateways-service-in-the-clear \
-    {a file for a registered gateway's user asks the gateway for the slot, of the file's own size, and PUTs the file itself even with -encrypt 1} \
+    {a file for a registered gateway's user asks the user's JID at the gateway for the slot, of the file's own size, and PUTs the file itself even with -encrypt 1} \
     {*}$upf_env -body {
         upf_gw_roster
         set path [upf_file pic.png 2048]
@@ -593,46 +596,53 @@ test file-upload-to-a-gateway-user-uses-the-gateways-service-in-the-clear \
         list [xsearch $req -get @to] [xsearch $req request -get @size] \
             [expr {[dict get $t -path] eq $path}] [dict get $t -url] [upf_last] $::upf_res \
             [catch {upf_request http://jabber.org/protocol/disco#items}]
-    } -result [list tg.example.org 2048 1 $UPF_GWPUT {done {}} $UPF_GWGET 1]
+    } -result [list 12345@tg.example.org 2048 1 $UPF_GWPUT {done {}} $UPF_GWGET 1]
 
 test file-upload-to-a-gateway-room-uses-the-gateways-service \
-    {a room at the gateway's domain is the gateway's as a user is} \
+    {a room at the gateway's domain is asked by its JID, as a user is; an occupant's chat by the room's} \
     {*}$upf_env -body {
         upf_gw_roster to
-        upf_upload [upf_file pic.png 64] -peer -1001234@tg.example.org
-        upf_gw_info
+        upf_upload [upf_file pic.png 64] -peer -1001234@tg.example.org/Ann
+        upf_gw_info 1 0 -1001234@tg.example.org
         xsearch [upf_request urn:xmpp:http:upload:0] -get @to
-    } -result tg.example.org
+    } -result -1001234@tg.example.org
 
 test file-upload-over-the-gateways-limit-fails \
     {a file larger than the gateway's max-file-size fails before any slot is asked} \
     {*}$upf_env -body {
         upf_gw_roster
         upf_upload [upf_file big.png 4096] -peer $UPF_GWUSER
-        upf_gw_info gateway 1 100
+        upf_gw_info 1 100
         list [upf_last] [catch {upf_request urn:xmpp:http:upload:0}]
     } -result {{failed {file exceeds gateway limit (4096 > 100)}} 1}
 
 test file-upload-gateway-without-uploads-uses-our-service-encrypted \
-    {a gateway that serves no uploads leaves the file to the account's own service, encrypted as -encrypt says} \
+    {a peer whose JID lists no uploads leaves the file to the account's own service, encrypted as -encrypt says} \
     {*}$upf_env -body {
         upf_gw_roster
         upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
-        upf_gw_info gateway 0
+        upf_gw_info 0
         upf_serve_disco
         set req [upf_request urn:xmpp:http:upload:0]
         list [xsearch $req -get @to] [xsearch $req request -get @size]
     } -result {upload.test.example.com 2064}
 
-test file-upload-a-service-that-is-no-gateway-is-not-asked-for-a-slot \
-    {a subscribed domain whose identity is not a gateway's is no gateway, its upload feature notwithstanding} \
+test file-upload-the-gateway-domain-itself-is-never-asked \
+    {the peer's JID is asked, never the gateway's domain: an error answer from it leaves the file to the account's own service} \
     {*}$upf_env -body {
         upf_gw_roster
         upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
-        upf_gw_info conference 1
+        set iq [upf_request http://jabber.org/protocol/disco#info]
+        upf_answer $iq error {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
         upf_serve_disco
-        xsearch [upf_request urn:xmpp:http:upload:0] -get @to
-    } -result upload.test.example.com
+        set toDomain 0
+        foreach w [$::_client conn get_written] {
+            if {[xsearch $w -get @to] eq $UPF_GW} { incr toDomain }
+        }
+        list [xsearch $iq -get @to] $toDomain [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
+    } -result {12345@tg.example.org 0 upload.test.example.com}
 
 test file-upload-gateway-refusing-the-slot-falls-back-to-our-service \
     {a gateway that refuses the slot leaves the file to the account's own service} \
@@ -663,7 +673,7 @@ test file-upload-gateway-not-registered-is-not-asked \
             if {$sub eq ""} { upf_serve_disco }
             set toGw 0
             foreach w [$::_client conn get_written] {
-                if {[xsearch $w -get @to] eq $UPF_GW} { incr toGw }
+                if {[string match *tg.example.org [xsearch $w -get @to]]} { incr toGw }
             }
             lappend out $toGw [xsearch [upf_request urn:xmpp:http:upload:0] -get @to]
             $::_client file cancel -id 7700
