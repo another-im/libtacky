@@ -1715,6 +1715,25 @@ test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelo
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
     } -result {{[OMEMO] Message refused: written for another conversation} sce}
 
+test omemo-muc-v2-archived-envelope-without-to-is-told {an archived :2 room message whose envelope names no <to/> is the sce placeholder and told as <DecryptFailed> with the room, as a live one is (interop#29 B7-4)} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+            j content { j body -ns jabber:client -body "no room named" }
+            j rpad -body abc
+            j from -jid $::t::ROMEO
+        }]]
+        set r [$h encrypt v2 [list $::t::JBARE] [encoding convertto utf-8 $pt]]
+        set out [c omemo decryptForwarded [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gy {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+        }] [clock microseconds]]
+        set e [lindex [::t::events <DecryptFailed>] end]
+        list [xsearch $out body -get body] [dict get $e -reason] [dict get $e -jid] [dict get $e -room]
+    } -result [list {[OMEMO] Message refused: written for another conversation} sce $::t::ROMEO $::t::ROOM]
+
 # -- Each member's keys, and the room's people (tacky a937890) ----------------
 
 # {jid keys trusted undecided untrusted attention reason} of each member, in

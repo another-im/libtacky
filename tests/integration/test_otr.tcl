@@ -147,6 +147,65 @@ namespace eval ::test::otr_int {
         return $out
     }
 
+    # `message history` of CHAT on ACC, waited for: the page's rows.
+    proc history {acc chat} {
+        variable TIMEOUT
+        set var [namespace current]::_hist[incr [namespace current]::N]
+        set $var ""
+        [tacky client $acc] message history -chat $chat -limit 200 \
+            -command [list apply {{var msgs} { set $var [list ok $msgs] }} $var] \
+            -onerror [list apply {{var err} { set $var [list error $err] }} $var]
+        wait_var $var $TIMEOUT
+        lassign [set $var] how page
+        if {$how ne "ok"} { error "history of $chat refused: $page" }
+        return $page
+    }
+
+    # The rows of a page that could not be read here.
+    proc unreadable {page} {
+        llength [lmap m $page { expr {[dict getdef $m unreadable ""] ne "" ? 1 : [continue]} }]
+    }
+
+    # The MAM queries ACC wrote whose `with` is WITH (its console).
+    proc mamQueries {acc with} {
+        set n 0
+        foreach e [[tacky client $acc] conn console 1] {
+            if {![string match out* [dict get $e dir]]} continue
+            set xml [dict get $e xml]
+            if {[string match *urn:xmpp:mam:2* $xml] && [string match *<iq* $xml]
+                    && [string match "*<value>$with</value>*" $xml]} { incr n }
+        }
+        return $n
+    }
+
+    # The chat-list row of JID on ACC, "" for none.
+    proc row {acc jid} {
+        foreach e [[tacky client $acc] chatlist get] {
+            if {[dict get $e jid] eq $jid} { return $e }
+        }
+        return ""
+    }
+
+    # A few OMEMO messages each way between juliet and romeo, archived by
+    # the server: the history a secret chat must never show.
+    proc omemoHistory {} {
+        variable ROMEO
+        variable JULIET
+        foreach {acc peer} [list $JULIET $ROMEO $ROMEO $JULIET] {
+            [tacky client $acc] omemo set_enabled -jid $peer -value 1
+        }
+        foreach i {1 2 3} {
+            foreach {from to} [list $JULIET $ROMEO $ROMEO $JULIET] {
+                set got [await message <New> [list -acc $to -jid $from] {
+                    tacky message send -acc $from -chat $to -body "omemo $i from $from"
+                }]
+                if {[dict get $got -message encryption] ne "omemo"} {
+                    error "not OMEMO: [dict get $got -message]"
+                }
+            }
+        }
+    }
+
     # juliet asks romeo's device; romeo accepts; both encrypted.
     proc ake {} {
         variable ROMEO
@@ -335,4 +394,67 @@ namespace eval ::test::otr_int {
             list [expr {"urn:tacky:otr:0" in [dict get $info features]}] $before \
                 [[tacky client $JULIET] otr tagged $ROMEO] [dict get $entry otr_tagged]
         } -result {1 0 1 1}
+
+    # The user, 2026-11-11, two 0.8.1 desktops with OMEMO history: the
+    # secret chat was in neither list, its window showed the contacts'
+    # archived OMEMO as day after day of "could not be decrypted", and it
+    # waited for the other device for good. With OMEMO history archived:
+    # both rows listed among the newest, the secret chat's page empty with
+    # no archive query for it, the ordinary chat's page as it was, and the
+    # handshake done once romeo accepts.
+    test otr-int-secret-chat-beside-omemo-history \
+        {after OMEMO both ways: both secret rows newest, its history empty and never asked of MAM, the plain chat unchanged, then encrypted on accept} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set rfull [full $ROMEO]
+            set jfull [full $JULIET]
+            omemoHistory
+            set plainBefore [history $JULIET $ROMEO]
+            [tacky client $JULIET] conn console_backlog 4000
+            set req [await otr <Request> [list -acc $ROMEO -jid $jfull] {
+                tacky otr start -acc $JULIET -jid $rfull
+            }]
+            set page [history $JULIET $rfull]
+            set plainAfter [history $JULIET $ROMEO]
+            set newest [dict get [row $JULIET $ROMEO] last_activity]
+            set mine [row $JULIET $rfull]
+            set theirs [row $ROMEO $jfull]
+            set listed [list [dict get $mine kind] [dict get $mine otr_state] \
+                [expr {[dict get $mine last_activity] > $newest}] \
+                [dict get $theirs kind] [dict get $theirs otr_state] \
+                [expr {[dict get $theirs last_activity] > [dict get [row $ROMEO $JULIET] last_activity]}]]
+            await otr <State> [list -acc $JULIET -jid $rfull -state encrypted] {
+                await otr <State> [list -acc $ROMEO -jid $jfull -state encrypted] {
+                    tacky otr accept -acc $ROMEO -jid $jfull
+                }
+            }
+            list $listed [llength $page] [mamQueries $JULIET $rfull] \
+                [expr {[llength $plainAfter] == [llength $plainBefore]}] \
+                [unreadable $plainAfter] [unreadable $plainBefore] \
+                [llength [[tacky client $JULIET] message messagestore rows $rfull]] \
+                [dict get [tacky otr state -acc $ROMEO -jid $jfull] state]
+        } -result {{secret awaiting 1 secret pending 1} 0 0 1 0 0 0 encrypted}
+
+    # Nobody answers: romeo's device holds the request and nobody accepts.
+    # juliet gives up after AWAIT_TTL_MS with an error, not "waiting" for
+    # good.
+    test otr-int-unanswered-start-gives-up \
+        {romeo never accepts: juliet's start ends in otr <Error> "no answer from the device" and state plaintext} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set rfull [full $ROMEO]
+            set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
+            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 3000
+            try {
+                set err [await otr <Error> [list -acc $JULIET -jid $rfull] {
+                    tacky otr start -acc $JULIET -jid $rfull
+                }]
+            } finally {
+                set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+            }
+            list [dict get $err -text] [dict get [tacky otr state -acc $JULIET -jid $rfull] state] \
+                [dict get [tacky otr state -acc $ROMEO -jid [full $JULIET]] state]
+        } -result {{no answer from the device} plaintext pending}
 }

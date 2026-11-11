@@ -447,6 +447,123 @@ test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the f
         [dict get $status -fail_reason] [dict getdef $status -error -]
 } -result {failed upload {file exceeds server limit (11534336 > 10485760)} upload {file exceeds server limit (11534336 > 10485760)}}
 
+# ---- a failed upload and the direct path (since 1.2.9) -------------------
+
+proc ::ftt::slot_asked {who} {
+    foreach s [$who conn get_written] {
+        if {[llength [xsearch $s request -ns urn:xmpp:http:upload:0]] > 0} { return 1 }
+    }
+    return 0
+}
+
+test jinglefile-upload-any-failure-goes-direct {with file_direct_fallback unset (on), an upload that fails for any reason -- a full disk here -- goes direct to a capable contact, the same row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file q.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    set before [llength [::ftt::sids c]]
+    c file Abort $ts failed "HTTP 507"
+    update
+    list $before [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status] \
+        [llength [::ftt::events c message <Status>]]
+} -result {0 1 uploading 0}
+
+test jinglefile-upload-failure-asks-with-the-fallback-off {with file_direct_fallback 0 a failed upload fails its row, the <Status> saying send_direct can send it; send_direct then sends the same row direct} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    tacky setting set -key file_direct_fallback -value 0
+    try {
+        set path [::ftt::write_file r.bin 1000]
+        set ts [c message send_file -chat $::ftt::RBARE -path $path]
+        c file Abort $ts failed "HTTP 413"
+        update
+        set failed [lindex [::ftt::events c message <Status>] end]
+        set sids [llength [::ftt::sids c]]
+        set again [c message send_direct -chat $::ftt::RBARE -timestamp $ts]
+        update
+        set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+        list [dict get $failed -server_status] [dict get $failed -error] [dict get $failed -direct] \
+            $sids [expr {$again == $ts}] [dict get $row server_status] [llength [::ftt::sids c]]
+    } finally {
+        tacky setting set -key file_direct_fallback -value ""
+    }
+} -result {failed {HTTP 413} 1 0 1 uploading 1}
+
+test jinglefile-upload-failure-no-device-says-so {a failed upload to a contact with no capable device online says -direct 0, and send_direct refuses it; whatever the fallback says} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    set out {}
+    foreach fb {"" 0} {
+        tacky setting set -key file_direct_fallback -value $fb
+        set path [::ftt::write_file s$fb.bin 1000]
+        set ts [c message send_file -chat $::ftt::RBARE -path $path]
+        c file Abort $ts failed "HTTP 500"
+        update
+        set st [lindex [::ftt::events c message <Status>] end]
+        lappend out [dict get $st -direct] \
+            [catch {c message send_direct -chat $::ftt::RBARE -timestamp $ts} err] $err
+    }
+    tacky setting set -key file_direct_fallback -value ""
+    set out
+} -result {0 1 {send_direct: no device of romeo@montague.lit can take the file directly now} 0 1 {send_direct: no device of romeo@montague.lit can take the file directly now}}
+
+test jinglefile-upload-failure-no-offer-in-a-room-or-to-a-gateway {a room's failed upload and a gateway user's carry no -direct: no direct path there is offered} \
+    {*}$::ftt::common -body {
+    tacky setting set -key file_transfer_p2p -value 0
+    tacky setting set -key file_direct_fallback -value 0
+    try {
+        c roster StoreItem [j item -jid telegram.capulet.lit -subscription both]
+        c roster StoreItem [j item -jid 12345@telegram.capulet.lit -subscription both]
+        set out {}
+        foreach chat {12345@telegram.capulet.lit} {
+            set path [::ftt::write_file gw.bin 1000]
+            set ts [c message send_file -chat $chat -path $path]
+            c file Abort $ts failed "HTTP 500"
+            update
+            set st [lindex [::ftt::events c message <Status>] end]
+            lappend out [dict get $st -server_status] [dict exists $st -direct] \
+                [catch {c message send_direct -chat $chat -timestamp $ts}]
+        }
+        lappend out [c message DirectOffer room@conference.capulet.lit 1000] \
+            [c message DirectOffer stranger@montague.lit 1000] \
+            [c message DirectOffer $::ftt::JBARE 1000]
+    } finally {
+        tacky setting set -key file_direct_fallback -value ""
+    }
+} -result {failed 0 1 {} {} {}}
+
+test jinglefile-known-over-the-limit-is-not-tried {a file over the server's known limit is not uploaded: with the fallback off it fails at once, -direct 1, in the file module's words; on, it goes direct} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 500 storage "" storage_max 0 discovered 1}
+    tacky setting set -key file_direct_fallback -value 0
+    try {
+        c conn clear
+        set path [::ftt::write_file t.bin 1000]
+        set ts [c message send_file -chat $::ftt::RBARE -path $path]
+        update
+        set st [lindex [::ftt::events c message <Status>] end]
+        set off [list [::ftt::slot_asked c] [dict get $st -server_status] [dict get $st -direct] \
+            [dict get $st -error] [llength [::ftt::sids c]]]
+        tacky setting set -key file_direct_fallback -value ""
+        set ts2 [c message send_file -chat $::ftt::RBARE -path $path]
+        update
+        set on [list [::ftt::slot_asked c] [dict get [lindex [c message messagestore get ids $::ftt::RBARE [list $ts2]] 0] server_status] \
+            [llength [::ftt::sids c]]]
+        list $off $on
+    } finally {
+        tacky setting set -key file_direct_fallback -value ""
+        set ::tacky_message::UploadServicesForTest ""
+    }
+} -result {{0 failed 1 {file exceeds server limit (1016 > 500)} 0} {0 uploading 1}}
+
 test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} -constraints omemoBuilt \
     {*}$::ftt::common -body {
     ::ftt::contacts

@@ -105,7 +105,7 @@ test message-forward-copy-gone-file-fails-the-row {a copy path that no longer na
         dict get [row_of bob@example.com $ts] server_status
     } -result failed
 
-test message-forward-copy-uploads-in-the-clear {with the plaintext copy in hand the bytes go up unencrypted, under the share's name, and the row stays uploading} \
+test message-forward-copy-uploads-again {with the plaintext copy in hand the bytes go up again under the share's name, encrypted afresh while file_never_plain is unset (on, since 1.2.9), and the row stays uploading} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [forward_row] oid ts att
@@ -135,7 +135,7 @@ test message-forward-copy-uploads-in-the-clear {with the plaintext copy in hand 
         list [llength $::uploads] \
             [expr {[dict get $u -path] eq "$dir/forward-$oid/pic.png"}] $there [dict get $u -encrypt] \
             [expr {[dict get $u -id] == $ts}] [dict get [row_of bob@example.com $ts] server_status]
-    } -result {2 1 1 0 1 uploading}
+    } -result {2 1 1 1 1 uploading}
 
 # -- pending_uploads ---------------------------------------------------------------
 

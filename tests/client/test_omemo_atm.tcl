@@ -250,6 +250,33 @@ test atm-a-trust-message-is-keyed-for-authenticated-devices-alone {XEP-0450 4: v
         ::test::atm::keyed
     } -result {{romeo@montague.lit 4242}}
 
+# XEP-0450 §4.2.1.1, its Example 3: a newly authenticated device of our own
+# is made known to every contact whose key we authenticated (interop#29
+# B7-12).
+test atm-verifying-our-device-tells-verified-contacts-its-key {verifying our phone with auto trust on sends romeo, whose 4242 we verified, a trust message with the phone's key alone, keyed for 4242 and our phone (authenticated devices alone); with only a blind-trusted device of romeo's nothing goes to him; a start sends nothing} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
+        c clear
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set blindOnly [::test::atm::sent [dict create $::test::atm::ROMEO $::R2]]
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state undecided
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c clear
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set toRomeo [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
+        set keyed [lmap k [::test::atm::keyed] { if {[lindex $k 0] ne $::test::atm::ROMEO} continue; set k }]
+        c clear
+        c disconnect
+        c ready
+        ::test::atm::settle
+        list $blindOnly \
+            [expr {$toRomeo eq [list [list $::test::atm::ROMEO 0 1 \
+                [list [list $::test::atm::JBARE [list [::test::atm::hex $::J2]] {}]]]]}] \
+            $keyed [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
+    } -result {{} 1 {{romeo@montague.lit {999 4242}}} {}}
+
 # -- receiving ----------------------------------------------------------------------
 
 test atm-our-verified-device-speaks-for-anyone {a trust message from our verified phone trusting romeo's 5151 and distrusting his 4242 is applied (5151 verified, 4242 refused), told as <TrustSynced>, and nothing reaches the chat} \
@@ -303,6 +330,30 @@ test atm-a-key-not-seen-yet-is-trusted-when-it-comes {a trust from our phone for
         c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
         list $before [::test::atm::row $::test::atm::ROMEO 6161] [::test::atm::synced]
     } -result {{} {trusted 1} {{romeo@montague.lit 6161}}}
+
+# XEP-0434 §4: a message carries exactly one <trust-message/>. One with two,
+# even two the same, is refused whole (interop#29 B7-10).
+test atm-two-trust-messages-in-one-envelope-apply-none {an envelope from our verified phone holding two trust messages, each trusting romeo's 5151, changes nothing and tells nothing; one alone is applied} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c clear
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $tm $tm] \
+            -to $::test::atm::JBARE -from $::test::atm::JBARE]]
+        set r [$::J2 encrypt v2 [list $::test::atm::JBARE] $envb]
+        c feed [j message -from $::test::atm::JBARE/phone -to $::test::atm::JULIET -type chat -id twice {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+        }]
+        set two [list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced] \
+            [catch {::tacky::tm::parse [j content { j #as-is $tm; j #as-is $tm }]} e o] \
+            [dict get $o -errorcode]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
+        list $two [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
+    } -result {{{undecided 0} {} 1 {TACKY TM MALFORMED}} {trusted 1} {{romeo@montague.lit 5151}}}
 
 test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {

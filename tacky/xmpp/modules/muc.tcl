@@ -152,6 +152,10 @@ snit::type tacky_muc {
     # live traffic takes over while we are joined (the service stops the
     # events then).
     variable SubRooms -array {}
+    # room -> 1 while the disco#info SubRoom asked of it is unanswered, and
+    # room -> the commands held for its answer (HoldForSubRoomInfo).
+    variable SubInfoPending -array {}
+    variable SubHeld -array {}
 
     # roomJid -> the {command onerror} pairs of a pending join, one per
     # `join` asked of the room while it was pending; answered together,
@@ -168,6 +172,9 @@ snit::type tacky_muc {
 
     # How long a room has to answer a join.
     typevariable JoinTimeoutMs 60000
+    # The most of a subscribed room's messages held for its disco#info
+    # (HoldForSubRoomInfo); past it they are read at once.
+    typevariable SUB_HELD_MAX 500
 
     # The clock a pending join's wait runs on, as iq.tcl's requests' do
     # (`iq live`): live while a stream is up, when the room has
@@ -230,6 +237,10 @@ snit::type tacky_muc {
     # Numbers each join presence's id (Rooms joinId): a refusal carrying
     # another id answers some other presence of ours, not the join.
     variable JoinIdSeq 0
+    # The ids of the joins given up on this stream without a leave of ours
+    # (superseded, refused, the room's state dropped), by room: a room that
+    # answers one of them late has us, and is left (AbandonedJoinAnswered).
+    variable Abandoned -array {}
 
     # A `members` call's three lists as they come in, by tag.
     variable MembersPending -array {}
@@ -361,6 +372,7 @@ snit::type tacky_muc {
 
     method OnDisconnect {args} {
         incr StreamSerial
+        array unset Abandoned *
         after cancel $RejoinTimer
         set RejoinTimer ""
         $self CancelPingTimer
@@ -382,6 +394,9 @@ snit::type tacky_muc {
         # A subscribed room's subject outlives the stream (the service tells
         # it again only on a change); who is in it and what it does are
         # asked again.
+        # What waited for a room's answer goes now, read by what is known.
+        foreach room [array names SubHeld] { $self ReleaseSubHeld $room }
+        array unset SubInfoPending *
         foreach room [array names SubRooms] {
             dict set SubRooms($room) occupants {}
             dict set SubRooms($room) members {}
@@ -429,6 +444,17 @@ snit::type tacky_muc {
     # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
+        array unset Abandoned *
+        # What a pending join heard of the room was the old session's (the
+        # occupants shown it, a stay of ours it saw): the join's answer on
+        # this one brings its own (since 1.2.10).
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined]} continue
+            $self TellFailedJoin $roomJid
+            dict set Rooms($roomJid) occupants [dict create]
+            dict set Rooms($roomJid) told 0
+            dict set Rooms($roomJid) stray ""
+        }
         $self SetJoinClock live
         array unset ReservedNick *
         array unset ReservedAsked *
@@ -627,6 +653,14 @@ snit::type tacky_muc {
     # (interop issue 1, M10).
     method OnResumed {args} {
         $self SetJoinClock live
+        # A nick change written while the link was down has only now
+        # reached the room: the self-ping's wait for its answer starts now.
+        set now [clock milliseconds]
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) nickTo] ne ""} {
+                dict set Rooms($roomJid) nickSince $now
+            }
+        }
         after cancel $ResumePings
         set ResumePings [after idle [mymethod PingAfterResume]]
     }
@@ -685,14 +719,50 @@ snit::type tacky_muc {
         if {$any} { $self EnsurePingTimer }
     }
 
+    # XEP-0410 3.1: no self-ping between a nick change and the room's answer
+    # to it -- it would ask after a nick that is ours, or not, depending on
+    # which the room reads first. The ping waits for the answer
+    # (PingOwed), or, a change the room never answers, PingRetryMs.
     method SelfPing {roomJid} {
         if {[dict get $Rooms($roomJid) pinging]} return
+        set since [dict get $Rooms($roomJid) nickSince]
+        if {[dict get $Rooms($roomJid) nickTo] ne ""
+                && [clock milliseconds] - $since < $PingRetryMs} {
+            jlog debug "$roomJid: self-ping waits for our nick change"
+            dict set Rooms($roomJid) pingOwed 1
+            set due [expr {$since + $PingRetryMs}]
+            if {[dict get $Rooms($roomJid) nextPing] > $due} {
+                dict set Rooms($roomJid) nextPing $due
+            }
+            $self EnsurePingTimer
+            return
+        }
+        dict set Rooms($roomJid) pingOwed 0
         dict set Rooms($roomJid) pinging 1
         set nick [dict get $Rooms($roomJid) nick]
         $client iq request -type get -to ${roomJid}/${nick} \
             -payload [j ping -ns urn:xmpp:ping] \
             -command [mymethod OnSelfPingResult $roomJid \
                 [dict get $Rooms($roomJid) serial]]
+    }
+
+    # Our nick change answered: what it held back goes now -- our
+    # presence (SendOwn), the self-ping.
+    method NickSettled {roomJid} {
+        if {![info exists Rooms($roomJid)]} return
+        if {![dict get $Rooms($roomJid) joined]
+                || [dict get $Rooms($roomJid) leaving]} {
+            dict set Rooms($roomJid) pingOwed 0
+            dict set Rooms($roomJid) owed 0
+            return
+        }
+        if {[dict get $Rooms($roomJid) owed]} {
+            dict set Rooms($roomJid) owed 0
+            $client write [$self OwnStanza $roomJid]
+        }
+        if {[dict get $Rooms($roomJid) pingOwed]} {
+            $self SelfPing $roomJid
+        }
     }
 
     method OnSelfPingResult {roomJid serial stanza} {
@@ -1502,7 +1572,18 @@ snit::type tacky_muc {
                 -involuntary [expr {![dict get $Rooms($opts(-jid)) leaving]}] -codes {}
         }
 
-        # Initialize room tracking state
+        # Initialize room tracking state. The occupants a pending join
+        # replaced has heard of stay: the room sends them only ahead of
+        # taking us in, and should it take that join, it reads this one,
+        # from an occupant, as a nick change, which brings no roster
+        # (since 1.2.10). A stale stay's end drops them (OnUnavailable).
+        set kept [dict create]
+        set keptTold 0
+        if {[info exists Rooms($opts(-jid))] && ![dict get $Rooms($opts(-jid)) joined]} {
+            set kept [dict get $Rooms($opts(-jid)) occupants]
+            set keptTold [dict get $Rooms($opts(-jid)) told]
+        }
+        $self Abandon $opts(-jid)
         unset -nocomplain DestroyTold($opts(-jid))
         $self CancelJoinTimer $opts(-jid)
         if {$JoiningHidden} {
@@ -1521,7 +1602,9 @@ snit::type tacky_muc {
             infoPending 0 created 0 show "" status "" ext {} \
             mav [$self MavStart $opts(-jid)] \
             members {} memberList none memberSerial 0 \
-            joinId "" joinIds {} wantNick "" nickTo "" owed 0 retried 0 told 0]
+            joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
+            pingOwed 0 owed 0 retried 0 told $keptTold stray ""]
+        dict set Rooms($opts(-jid)) occupants $kept
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
             lappend JoinCallbacks($opts(-jid)) \
@@ -1868,6 +1951,18 @@ snit::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) joined]} return
         set nick [dict get $Rooms($roomJid) nick]
+        # Left before the room answered: a room that never had us does not
+        # echo the leave (XEP-0045: it ignores an unavailable from a
+        # non-occupant), so the join's wait is what ends it -- quietly, as
+        # the leave asked, never with the join asked again (since 1.2.10).
+        if {[dict get $Rooms($roomJid) leaving]} {
+            jlog inform "$roomJid: left while joining, and no answer to either; done"
+            $self FailJoin $roomJid "Left the room"
+            $self TellFailedJoin $roomJid
+            $self CleanupRoom $roomJid
+            $self ForgetHidden $roomJid
+            return
+        }
         # Asked once more before giving up (since 1.2.8): a room may drop a
         # join outright -- ejabberd's temporary room, its last occupant just
         # gone, loses one queued for it (the rigs, test_muc_server_joins) --
@@ -1881,6 +1976,9 @@ snit::type tacky_muc {
         }
         jlog inform "$roomJid: no answer to the join ($JoinClock clock)"
         $client write [j presence -to $roomJid/$nick -type unavailable -id ml[incr JoinIdSeq]]
+        # That leave takes back whichever of our joins the room has.
+        dict set Rooms($roomJid) joinIds {}
+        dict set Rooms($roomJid) stray ""
         $self TellFailedJoin $roomJid
         $self JoinResult $roomJid [dict create error remote-server-timeout]
         $self FailJoin $roomJid "The room did not answer"
@@ -1963,6 +2061,7 @@ snit::type tacky_muc {
         }
         if {$opts(-nick) ne [dict get $Rooms($opts(-jid)) nick]} {
             dict set Rooms($opts(-jid)) nickTo $opts(-nick)
+            dict set Rooms($opts(-jid)) nickSince [clock milliseconds]
         }
         $client write [$self OwnStanza $opts(-jid) $opts(-nick)]
     }
@@ -1982,13 +2081,25 @@ snit::type tacky_muc {
             dict set Rooms($opts(-jid)) owed 1
             return
         }
-        $client write [$self OwnStanza $opts(-jid)]
+        $self SendOwn $opts(-jid)
     }
 
     # Our available presence to a room: the show and status `status` last
     # set and every module's extension elements, with our caps when there
     # are any (a room's rebroadcast is the only presence of ours its
     # occupants see, and what the extension says may need our features).
+    # Our presence to a room we are in, as it stands. One whose nick change
+    # the room has not answered yet waits for the answer (NickSettled):
+    # sent to the old nick, the room would read it as a change back to it;
+    # to the new one, as that change asked again (since 1.2.10).
+    method SendOwn {roomJid} {
+        if {[dict get $Rooms($roomJid) nickTo] ne ""} {
+            dict set Rooms($roomJid) owed 1
+            return
+        }
+        $client write [$self OwnStanza $roomJid]
+    }
+
     method OwnStanza {roomJid {nick ""}} {
         set r $Rooms($roomJid)
         if {$nick eq ""} { set nick [dict get $r nick] }
@@ -2026,7 +2137,7 @@ snit::type tacky_muc {
             dict unset Rooms($roomJid) ext $key
         }
         if {$send && [dict get $Rooms($roomJid) joined]} {
-            $client write [$self OwnStanza $roomJid]
+            $self SendOwn $roomJid
         }
     }
 
@@ -3226,7 +3337,10 @@ snit::type tacky_muc {
         set nick [jid resource $from]
 
         # Only process if we're tracking this room
-        if {![info exists Rooms($roomJid)]} return
+        if {![info exists Rooms($roomJid)]} {
+            $self AbandonedJoinAnswered $roomJid $nick $stanza
+            return
+        }
         $self Touch $roomJid
 
         set type_ [xsearch $stanza -get @type]
@@ -3300,6 +3414,7 @@ snit::type tacky_muc {
         if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
                 && $nick ne "" && $nick eq [dict get $Rooms($roomJid) nickTo]} {
             dict set Rooms($roomJid) nickTo ""
+            $self NickSettled $roomJid
             set text [dict get [stanza_error $stanza] text]
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not change the nickname"
@@ -3328,6 +3443,7 @@ snit::type tacky_muc {
         # Clean up room tracking if we never joined
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
             $self TellFailedJoin $roomJid
+            $self Abandon $roomJid
             unset Rooms($roomJid)
         }
 
@@ -3351,6 +3467,12 @@ snit::type tacky_muc {
                     : ($nick ne [dict get $Rooms($roomJid) nick] && 210 ni $codes)} {
                 jlog debug "$roomJid: a self-presence under $nick (id $sid) while joining as\
                     [dict get $Rooms($roomJid) nick]: an earlier join's, dropped"
+                # The room has us under that nick: the join pending is
+                # read as a nick change from it, and the room is left
+                # should that fail (DropStray).
+                if {$sid ne "" && $sid in [$self AbandonedIds $roomJid]} {
+                    dict set Rooms($roomJid) stray $nick
+                }
                 return
             }
         }
@@ -3385,6 +3507,7 @@ snit::type tacky_muc {
         if {![dict get $Rooms($roomJid) joined]} {
             # First self-presence = join complete
             dict set Rooms($roomJid) joined 1
+            dict set Rooms($roomJid) stray ""
             dict set Rooms($roomJid) stream $StreamSerial
             # Status 201: the service made the room for us, locked until
             # configured; recorded before the join's caller hears of it.
@@ -3408,6 +3531,7 @@ snit::type tacky_muc {
                 dict set Rooms($roomJid) wantNick ""
                 if {$want ne "" && $want ne $nick} {
                     dict set Rooms($roomJid) nickTo $want
+                    dict set Rooms($roomJid) nickSince [clock milliseconds]
                     $client write [$self OwnStanza $roomJid $want]
                 } else {
                     $client write [$self OwnStanza $roomJid]
@@ -3433,10 +3557,13 @@ snit::type tacky_muc {
         }
 
         # A nick change of ours through, and a `join` under that nick
-        # answered with it.
-        if {[dict get $Rooms($roomJid) nickTo] eq $nick} {
+        # answered with it -- under another nick, should the room have
+        # rewritten it (210).
+        if {[dict get $Rooms($roomJid) nickTo] eq $nick
+                || ([dict get $Rooms($roomJid) nickTo] ne "" && 210 in $codes)} {
             dict set Rooms($roomJid) nickTo ""
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
+            $self NickSettled $roomJid
         }
 
         if {![info exists Hidden($roomJid)]} {
@@ -3494,13 +3621,56 @@ snit::type tacky_muc {
         set codes [$self ParseStatusCodes $mucX]
         # 110 marks presence about us, but some servers leave it off a
         # removal (MongooseIM's kick carries only 307). A room's nick is
-        # one occupant's, so unavailable from our own nick is about us.
+        # one occupant's, so unavailable from our own nick is about us --
+        # once the room has us under it: while a join is pending, one with
+        # no status code is the occupant there before us (Prosody 13's "you
+        # are joining pre-existing session", our other device's nick), not
+        # us (since 1.2.10).
         set isSelf [expr {110 in $codes
-            || $nick eq [dict get $Rooms($roomJid) nick]}]
+            || ($nick eq [dict get $Rooms($roomJid) nick]
+                && ([dict get $Rooms($roomJid) joined] || [llength $codes]))}]
         set occupant [$self ParseItem $mucX $nick $stanza]
 
         set actor [xsearch $mucX item actor -get @nick]
         set reason [xsearch $mucX item reason -get body]
+
+        # About us under another nick than a pending join's, or the echo of
+        # a leave of ours (its id): an earlier join's or stay's end, come
+        # late (since 1.2.8). The join stands -- also on the room's destruction
+        # told to that nick: the room ended the stay before it read the join
+        # (else the join, from an occupant, renames it), and answers the
+        # join on its own: a room made anew, or a refusal.
+        # So too the end of a stay an abandoned join's late answer showed
+        # (stray), under the pending join's own nick: the room ends it
+        # before reading the join, whose answer comes behind.
+        # Under the join's own nick too, unless a leave of ours is out (the
+        # room's answer to it), or the room is destroyed or its service
+        # shutting down (332), which answer no join behind them: a room
+        # answers a join with the roster and our presence in one go, and
+        # refuses one with an error, so a removal of us before that answer
+        # (a kick, a ban, membership revoked) ends an earlier stay (since
+        # 1.2.10).
+        if {110 in $codes && ![dict get $Rooms($roomJid) joined]
+                && ($nick ne [dict get $Rooms($roomJid) nick]
+                    || [string match ml* [xsearch $stanza -get @id]]
+                    || $nick eq [dict get $Rooms($roomJid) stray]
+                    || (![dict get $Rooms($roomJid) leaving] && 332 ni $codes
+                        && ![llength [xsearch $mucX destroy]]))} {
+            dict set Rooms($roomJid) stray ""
+            jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
+                [dict get $Rooms($roomJid) nick] stands"
+            set occs [dict get $Rooms($roomJid) occupants]
+            dict unset occs $nick
+            dict set Rooms($roomJid) occupants $occs
+            # Out of that stay, not renamed in it: the occupants it showed
+            # are no roster of ours, and the join's own come after.
+            if {303 ni $codes} {
+                $self TellFailedJoin $roomJid
+                dict set Rooms($roomJid) occupants [dict create]
+                dict set Rooms($roomJid) told 0
+            }
+            return
+        }
 
         # Room destroyed
         set destroyNode [xsearch $mucX destroy]
@@ -3510,20 +3680,6 @@ snit::type tacky_muc {
             set destroyReason [xsearch $destroyNode reason -get body]
 
             $self RoomDestroyed $roomJid $altRoom $destroyReason
-            return
-        }
-
-        # About us under another nick than a pending join's, or the echo of
-        # a leave of ours (its id): an earlier join's or stay's end, come
-        # late (since 1.2.8). The join stands.
-        if {110 in $codes && ![dict get $Rooms($roomJid) joined]
-                && ($nick ne [dict get $Rooms($roomJid) nick]
-                    || [string match ml* [xsearch $stanza -get @id]])} {
-            jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
-                [dict get $Rooms($roomJid) nick] stands"
-            set occs [dict get $Rooms($roomJid) occupants]
-            dict unset occs $nick
-            dict set Rooms($roomJid) occupants $occs
             return
         }
 
@@ -4433,22 +4589,55 @@ snit::type tacky_muc {
         }
         if {[dict get $SubRooms($room) asked]} return
         dict set SubRooms($room) asked 1
+        set SubInfoPending($room) 1
         $client iq request -type get -to $room \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
             -command [mymethod OnSubRoomInfo $room]
     }
 
     method OnSubRoomInfo {room stanza} {
-        if {![info exists SubRooms($room)]} return
-        set info [$self ParseRoomInfo $room $stanza]
-        if {$info eq ""} return
-        dict set SubRooms($room) info $info
-        $self LearnKind $room $info
-        $self LearnName $room $info
-        # A joined room's own answer has been told already.
-        if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
-        $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
-        $self NoteRoomFeatures $room
+        unset -nocomplain SubInfoPending($room)
+        try {
+            if {![info exists SubRooms($room)]} return
+            set info [$self ParseRoomInfo $room $stanza]
+            if {$info eq ""} return
+            dict set SubRooms($room) info $info
+            $self LearnKind $room $info
+            $self LearnName $room $info
+            # A joined room's own answer has been told already.
+            if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
+            $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
+            $self NoteRoomFeatures $room
+        } finally {
+            $self ReleaseSubHeld $room
+        }
+    }
+
+    # A subscribed room's message that came before the room's disco#info
+    # answered waits for it: until then the room vouches for no occupant
+    # id (TrustsOccupantId), and the first message after a subscription
+    # was filed with none, so its author's correction, reaction or
+    # retraction under the id the next one carried matched nobody (interop
+    # #29 B7-8). $cmd runs once the answer is in, whatever it says (or the
+    # stream is gone); 1 when held, 0 when there is nothing to wait for.
+    method HoldForSubRoomInfo {room cmd} {
+        if {![info exists SubInfoPending($room)]} { return 0 }
+        if {[info exists SubHeld($room)] && [llength $SubHeld($room)] >= $SUB_HELD_MAX} {
+            return 0
+        }
+        lappend SubHeld($room) $cmd
+        return 1
+    }
+
+    method ReleaseSubHeld {room} {
+        if {![info exists SubHeld($room)]} return
+        set held $SubHeld($room)
+        unset SubHeld($room)
+        foreach cmd $held {
+            if {[catch {uplevel #0 $cmd} err]} {
+                jlog warn "muc: a held message of $room: $err"
+            }
+        }
     }
 
     # Our occupant id in a subscribed room, off the echo of a send of ours
@@ -4472,14 +4661,33 @@ snit::type tacky_muc {
     }
 
     # The config node: the room's status codes (XEP-0045 10.2.1), told as
-    # <ConfigChanged>, and what the room is asked again.
+    # <ConfigChanged>, and what the room is asked again. ejabberd sends the
+    # room's <destroy/> presence on this node too (not on presence, which
+    # a subscription by default leaves out), and it ends the room here as
+    # it does there.
     method OnSubscribedConfig {room stanza} {
         if {[catch {jid norm [jid bare $room]} room]} return
         if {![$self FromSubscribed $room $stanza]} return
         set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
         if {$mucX eq ""} return
         $self SubRoom $room
+        if {[$self SubscribedDestroy $room $mucX]} return
         $self ConfigChanged $room [$self ParseStatusCodes $mucX]
+    }
+
+    # A <destroy/> in an event's muc#user <x/>: the room is gone, told once
+    # (<Destroyed>) though it may come on more than one node, and the
+    # subscription ends with it (RoomGone). 1 when there was one.
+    method SubscribedDestroy {room mucX} {
+        set destroy [lindex [xsearch $mucX destroy] 0]
+        if {$destroy eq ""} { return 0 }
+        if {[info exists DestroyTold($room)] && ![$self Subscribed $room]} { return 1 }
+        set altRoom [xsearch $destroy -get @jid]
+        set destroyReason [xsearch $destroy reason -get body]
+        set DestroyTold($room) 1
+        $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
+        $self RoomGone $room destroyed
+        return 1
     }
 
     # The presence and affiliations nodes: an occupant's presence (from
@@ -4506,15 +4714,7 @@ snit::type tacky_muc {
         set actor [xsearch $mucX item actor -get @nick]
         set reason [xsearch $mucX item reason -get body]
 
-        set destroy [lindex [xsearch $mucX destroy] 0]
-        if {$destroy ne ""} {
-            set altRoom [xsearch $destroy -get @jid]
-            set destroyReason [xsearch $destroy reason -get body]
-            set DestroyTold($room) 1
-            $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
-            $self RoomGone $room destroyed
-            return
-        }
+        if {[$self SubscribedDestroy $room $mucX]} return
 
         # Ours by 110, or by the item's JID: a ban or an affiliation is the
         # bare JID's, but a kick is one occupant's, and another device of
@@ -4796,6 +4996,11 @@ snit::type tacky_muc {
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
+        # A correction of ours refused (a gateway that cannot apply it, a
+        # room that will not take it): the row back to what it said before
+        # it (message RevertEdit), no row failed.
+        if {![catch {$client message RevertEdit $chat $id $condition \
+                [dict get $serr text]} reverted] && $reverted} return
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
             jlog debug "$roomJid: a refused send not marked: $err"
@@ -4809,6 +5014,48 @@ snit::type tacky_muc {
     # occupants (<Presence>): <Left> -failed 1 says they are gone with it,
     # so a host that keeps a roster from the events drops them (since
     # 1.2.8). Not a removal: bookmarks does not rejoin on it.
+    # A pending join given up: its ids kept for the room's late answer;
+    # a room that has us under an earlier join's nick meanwhile (stray) is
+    # left now, its join failed. Not while a leave of ours is out: that
+    # leave takes back whatever join the room has.
+    #
+    # A stay ended by the room keeps them too: a join presence repeated
+    # (JoinTimedOut's retry) can reach the room after it put us out, and
+    # take us in again.
+    method Abandon {roomJid} {
+        if {![info exists Rooms($roomJid)]} return
+        set stray [dict getdef $Rooms($roomJid) stray ""]
+        if {$stray ne "" && ![dict get $Rooms($roomJid) joined]
+                && ![dict get $Rooms($roomJid) leaving]} {
+            jlog inform "$roomJid: the room has us as $stray from a join given up; leaving"
+            $client write [j presence -to $roomJid/$stray -type unavailable \
+                -id ml[incr JoinIdSeq]]
+            return
+        }
+        if {[dict get $Rooms($roomJid) leaving]} return
+        lappend Abandoned($roomJid) {*}[dict get $Rooms($roomJid) joinIds]
+        set Abandoned($roomJid) [lrange $Abandoned($roomJid) end-15 end]
+    }
+
+    method AbandonedIds {roomJid} {
+        if {![info exists Abandoned($roomJid)]} { return {} }
+        return $Abandoned($roomJid)
+    }
+
+    # A room we are not in answering a join of ours given up (its id, 110,
+    # available): it has us, unknown to the host -- a ghost the room's
+    # messages and its occupants' presences would keep reaching. Left.
+    method AbandonedJoinAnswered {roomJid nick stanza} {
+        if {[xsearch $stanza -get @type] ne ""} return
+        set sid [xsearch $stanza -get @id]
+        if {$sid eq "" || $sid ni [$self AbandonedIds $roomJid]} return
+        set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
+        if {$mucX eq "" || 110 ni [$self ParseStatusCodes $mucX]} return
+        set Abandoned($roomJid) [lsearch -all -inline -not -exact $Abandoned($roomJid) $sid]
+        jlog inform "$roomJid: the room took a join of ours given up (as $nick); leaving"
+        $client write [j presence -to $roomJid/$nick -type unavailable -id ml[incr JoinIdSeq]]
+    }
+
     method TellFailedJoin {roomJid} {
         if {![info exists Rooms($roomJid)] || [dict get $Rooms($roomJid) joined]
                 || ![dict get $Rooms($roomJid) told]} return
@@ -4841,6 +5088,7 @@ snit::type tacky_muc {
     # so no path out of a room leaves a host's token unanswered).
     method CleanupRoom {roomJid} {
         $self FailJoin $roomJid "The join was given up"
+        $self Abandon $roomJid
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain HereSince($roomJid)
         unset -nocomplain JoinResults($roomJid)

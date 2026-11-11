@@ -865,6 +865,32 @@ test message-live-the-flush-copy-moves-a-row-read-at-a-wake \
             [llength [$::_client message messagestore rows]]
     } -result {1 1 1}
 
+test message-live-backdated-by-its-sender-leaves-no-hole \
+    {a live message our other device backdates with a <delay/> from our bare JID is filed at its stamp with no hole above it, so the chat's newest page still shows it; one our server held (a <delay/> from our domain) still gets its hole (interop #29 B7-9)} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -id b1 -from user@test.example.com/other \
+                -to user@test.example.com/res {
+            j body -body "backdated"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd1 -by $acc
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp [msg_recent_stamp 10800]
+        }]
+        $::_client conn feed [j message -type chat -id b2 -from user@test.example.com/other \
+                -to user@test.example.com/res {
+            j body -body "now"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd2 -by $acc
+        }]
+        $::_client conn feed [j message -type chat -id b3 -from alice@example.com/phone {
+            j body -body "held"
+            j stanza-id -ns urn:xmpp:sid:0 -id bd3 -by $acc
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 60]
+        }]
+        list [lmap m [msg_history -chat user@test.example.com -limit 300] {dict get $m content body}] \
+            [llength [$::_client message messagestore hole list user@test.example.com]] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {{backdated now} 0 1}
+
 test message-live-resumed-queue-keeps-our-account-stamp \
     {a peer's message the server queued while the link was down and resent on resume keeps the stamp Prosody writes with our bare JID} \
     {*}$msg_common \
@@ -7997,7 +8023,7 @@ test message-incoming-otr-whitespace-tag-is-cut \
     } -result [list hello [string length "a \t  \t\t\t\t \t \t \t   and more"]]
 
 test message-edit-and-retract-refuse-a-peer-row \
-    {edit and retract of a message the peer wrote send nothing and leave the row as it was} \
+    {edit and retract of a message the peer wrote send nothing and leave the row as it was; the retract says why} \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid alice@example.com -value 0
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
@@ -8006,11 +8032,120 @@ test message-edit-and-retract-refuse-a-peer-row \
         }]
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         $::_client conn clear
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "rewritten"
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set ee [catch {tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "rewritten"} eerr eopts]
+        set e [catch {tacky message retract -acc $acc -chat alice@example.com -timestamp $ts} err]
         set m [lindex [msg_store_latest alice@example.com] 0]
-        list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted]
-    } -result {0 theirs 0 0}
+        list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted] $e $err \
+            $ee $eerr [dict get $eopts -errorcode]
+    } -result {0 theirs 0 0 1 {Not our message: only its author retracts it} 1 {Not our message: only its author edits it} {TACKY_MESSAGE EDIT NOT_OURS}}
+
+test message-edit-of-no-message-says-so \
+    {an edit at a stamp no message is at is an error, NO_MESSAGE, and sends nothing} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        $::_client conn clear
+        set e [catch {$::_client message edit -chat alice@example.com -timestamp [expr {$ts + 1}] -body x} err opts]
+        list $e $err [dict get $opts -errorcode] [msg_written_messages]
+    } -result {1 {No such message to edit} {TACKY_MESSAGE EDIT NO_MESSAGE} 0}
+
+# A correction refused after it went (an error naming the correction's id:
+# the peer's server, a gateway that cannot apply it) puts our row back as it
+# was before it, told as <Edited> and <EditRefused>; it stays in the
+# revisions with the form put back after it (preserve_history).
+proc msg_refuse_edit {cid {from alice@example.com} {text ""}} {
+    $::_client conn feed [j message -type error -id $cid -from $from {
+        j error -type cancel {
+            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+        }
+    }]
+}
+
+test message-edit-refused-rolls-back \
+    {a bounce of our correction puts the old text back, with <Edited> and <EditRefused>, keeps the refused form in the history, fails nothing} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        set ::ev {}
+        tacky listen message <Edited> {apply {{ev} { lappend ::ev Edited [dict get [dict get $ev -message] content body] }}}
+        tacky listen message <EditRefused> {apply {{ev} {
+            lappend ::ev EditRefused [expr {[dict get $ev -timestamp] == $::_ts}] \
+                [expr {[dict get $ev -id] ne ""}] [dict get $ev -condition] [dict get $ev -error]
+        }}}
+        set ::_ts $ts
+        msg_refuse_edit $cid alice@example.com "No such message"
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited] [dict get $m server_status] $::ev \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {helo 0 pending {Edited helo EditRefused 1 1 item-not-found {No such message}} {{original helo} {edit hello} {edit helo}}}
+
+test message-edit-refused-after-a-newer-one-keeps-it \
+    {a bounce of an older correction leaves a newer correction of ours alone} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "a"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        after 2
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "c"
+        set ::ev 0
+        tacky listen message <EditRefused> {apply {{ev} { incr ::ev }}}
+        msg_refuse_edit $cid
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited] $::ev
+    } -result {c 1 0}
+
+test message-edit-refused-twice-edited-goes-back-to-the-first-edit \
+    {a bounce of the second correction puts back the first one, still marked edited} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "a"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        after 2
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "c"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        msg_refuse_edit $cid
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {b 1}
+
+test message-edit-refused-by-another-chat-or-unnamed-changes-nothing \
+    {an error from another JID with the correction's id, or one naming no correction, rolls nothing back} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        msg_refuse_edit $cid mallory@example.com
+        msg_refuse_edit not-$cid
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {hello 1}
+
+test message-edit-refused-history-off-keeps-nothing \
+    {with preserve_history off a refused correction puts the text back and keeps no revision} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 0
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        msg_refuse_edit $cid
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited] \
+            [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+    } -result {helo 0 0}
 
 # Helper: store an incoming room message and return its timestamp. Enters via
 # ingestLive, the same door the MUC module uses for groupchat.
@@ -9957,10 +10092,11 @@ proc fwd_plain_scratch {} {
 # our own view showed the key as text over the picture. A received XEP-0454
 # share's row has that url as its body, as here.
 test message-forward-omemo-file-into-plain-room-carries-no-key \
-    {an OMEMO file forwarded into a plain room goes up again and nothing of its aesgcm:// url is on the wire or the row} \
+    {with file_never_plain 0, an OMEMO file forwarded into a plain room goes up again in the clear and nothing of its aesgcm:// url is on the wire or the row} \
     {*}$msg_common -body {
         msg_muc_join room@muc.example.com me
         $::_client omemo set_enabled -jid room@muc.example.com -value 0
+        tacky setting set -key file_never_plain -value 0
         set plain [fwd_plain_scratch]
         msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
             attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
@@ -9989,6 +10125,7 @@ test message-forward-omemo-file-into-plain-room-carries-no-key \
             [file exists [file join [file dirname $plain] forward-[dict get $row own_id]]] \
             [dict get $row forward_from]]
         file delete -force [file dirname $plain]
+        tacky setting set -key file_never_plain -value ""
         set res
     } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 alice@example.com}
 

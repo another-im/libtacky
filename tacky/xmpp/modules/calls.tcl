@@ -3509,6 +3509,10 @@ snit::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         foreach entry [dict get $Calls $sid pending_remote_candidates] {
             lassign $entry name full
+            if {![dict exists $Calls $sid contents $name]} {
+                jlog debug "call $sid: a held candidate for content '$name', not the session's, dropped"
+                continue
+            }
             ::tacky::media addRemoteCandidate $pc \
                 -candidate $full -mid $name
         }
@@ -3623,6 +3627,22 @@ snit::type tacky_calls {
     # the call is warned and lives or dies on the old path. A caller whose
     # backend can starts one itself when the path breaks (RestartIce).
     method HandleTransportInfo {stanza jingle sid from} {
+        # Once the session is on the wire every content named has to be
+        # one of its own, the creator too when given, as for content-modify
+        # and content-remove: a candidate for a content never negotiated
+        # has no m-section to go to, and is refused before anything is
+        # applied. Before that (a Matrix peer's candidates ahead of its
+        # offer) they are held, and DrainRemoteCandidates drops the ones
+        # the session turns out not to have.
+        foreach c [dict get $jingle children] {
+            if {![dict get $Calls $sid jingle]} break
+            if {[dict get $c tag] ne "content"} continue
+            if {[$self KnownContent $sid $c] eq ""} {
+                jlog debug "transport-info from $from (sid=$sid): content '[xsearch $c -get @name]' is not the session's"
+                $self IqError $stanza bad-request
+                return
+            }
+        }
         if {[calls_first_fingerprint $jingle] ne ""
                 || [xsearch $jingle content transport fingerprint \
                         -ns $NS_OMEMO_DTLS -get node] ne ""} {
@@ -4804,9 +4824,16 @@ proc calls_features {caps} {
         lappend out urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio \
             urn:xmpp:jingle-message:0
         if {[{*}$has videoCalls]} { lappend out urn:xmpp:jingle:apps:rtp:video }
+        # What jinglesdp maps both ways on every RTP description, each a
+        # MUST to advertise when supported: rtcp-fb and trr-int (XEP-0293
+        # §4), rtp-hdrext (XEP-0294 §4), ssrc and ssrc-group (XEP-0339 §3).
+        lappend out urn:xmpp:jingle:apps:rtp:rtcp-fb:0 \
+            urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 urn:ietf:rfc:5576
     }
     if {[{*}$has audioCalls] || [{*}$has dataChannel]} {
-        lappend out urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1
+        # <group/> (XEP-0338 §3) rides on a data channel's session as well.
+        lappend out urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1 \
+            urn:ietf:rfc:5888
     }
     return $out
 }

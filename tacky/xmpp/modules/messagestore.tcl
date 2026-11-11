@@ -373,6 +373,17 @@ snit::type tacky_messagestore {
     method store {messages} {
         if {[llength $messages] == 0} { return {} }
         set jid [dict get [lindex $messages 0] chat_jid]
+        # An OTR secret chat holds OTR's rows and nothing else (the user,
+        # 2026-11-11): a row of any other encryption for its full JID (an
+        # archive page, a carbon, an OMEMO message from that device) is
+        # not stored in it.
+        if {[$self OtrOnly $jid]} {
+            set messages [lmap m $messages {
+                if {[dict getdef $m encryption ""] ne "otr"} continue
+                set m
+            }]
+            if {![llength $messages]} { return {} }
+        }
         set confirmed {}
         set inserted {}
         $db transaction {
@@ -2265,6 +2276,62 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # The columns a correction of ours changes, as the row at $targetTs
+    # holds them now (message.tcl edit keeps them for RevertEdit); "" when
+    # no such message.
+    method editStateAt {chatJid targetTs} {
+        set targetTs [Int $targetTs]
+        set out ""
+        $db eval {SELECT body, raw_xml, edited_ts, edited_clock, edited_after,
+                encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick
+            FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
+              AND timestamp=$targetTs AND kind='message'} r {
+            set out [dict create]
+            foreach c {body raw_xml edited_ts edited_clock edited_after encryption
+                    sender_fp omemo_profiles location contact poll spans quick} {
+                dict set out $c $r($c)
+            }
+        }
+        return $out
+    }
+
+    # Put back the columns $before (editStateAt) on the row at $targetTs,
+    # whose correction of ours stamped $editTs was refused: only while
+    # that correction is still the row's (not retracted, no newer edit
+    # since). With `preserve_history` on, the refused form stays among the
+    # revisions and the form put back is kept after it, at $ts, so the
+    # history reads as it went. Answers $targetTs, or "" when nothing
+    # changed.
+    method revertEditAt {chatJid targetTs editTs before ts} {
+        set targetTs [Int $targetTs]
+        set editTs [Int $editTs]
+        set ts [Int $ts]
+        if {$before eq ""} { return "" }
+        set out ""
+        $db transaction {
+            set held [$db eval {SELECT edited_ts, edited_clock, retracted FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message'}]
+            if {![llength $held]} { return "" }
+            lassign $held heldTs heldClock retracted
+            if {$retracted != 0 || $heldTs != $editTs || $heldClock ne "local"} { return "" }
+            if {[$self preserving] && [$self HasRevisions $chatJid $targetTs]} {
+                $self KeepRevision $chatJid $targetTs edit $ts [dict get $before body] "" \
+                    [dict get $before encryption]
+            }
+            foreach c [dict keys $before] { set v($c) [dict get $before $c] }
+            $db eval {UPDATE chat_message SET body=$v(body), raw_xml=$v(raw_xml),
+                    edited_ts=$v(edited_ts), edited_clock=$v(edited_clock),
+                    edited_after=$v(edited_after), encryption=$v(encryption),
+                    sender_fp=$v(sender_fp), omemo_profiles=$v(omemo_profiles),
+                    location=$v(location), contact=$v(contact), poll=$v(poll),
+                    spans=$v(spans), quick=$v(quick)
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            set out $targetTs
+        }
+        return $out
+    }
+
     # A correction that changes only the XEP-0439 actions and responses of
     # the row at $targetTs (a bot editing its keyboard, the words as they
     # were: message.tcl ApplyEditVerdict): the row's `quick` replaced, no
@@ -3401,6 +3468,50 @@ snit::type tacky_messagestore {
         if {$id eq ""} { return 0 }
         $db exists {SELECT 1 FROM message_deleted
             WHERE account_id=$account AND chat_jid=$chatJid AND wire_id=$id}
+    }
+
+    # Whether $chatJid is an OTR secret chat, whose rows are OTR's alone.
+    method OtrOnly {chatJid} {
+        set client $options(-client)
+        if {$client eq "" || [string first / $chatJid] < 0} { return 0 }
+        expr {![catch {$client privateChat $chatJid} p] && $p eq "otr"}
+    }
+
+    # An OTR secret chat's rows that are not OTR's -- what a 0.8.1 store
+    # filed under the device's full JID from the archive (OMEMO the device
+    # could not read) -- moved to message_archive as clearChat moves a
+    # chat's rows: out of the page, the preview and the counts, nothing
+    # deleted. Its unreadable bookkeeping goes with them (OTR keeps none).
+    # Returns how many rows left the chat.
+    method archiveForeign {chatJid} {
+        set now [clock microseconds]
+        set n 0
+        $db transaction {
+            set stamps {}
+            $db eval {SELECT * FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND kind='message' AND encryption != 'otr'} r {
+                set row {}
+                foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+                set rowTs $r(timestamp)
+                $db eval {INSERT OR REPLACE INTO message_archive
+                    (account_id, chat_jid, timestamp, archived_at, row)
+                    VALUES ($account, $chatJid, $rowTs, $now, $row)}
+                lappend stamps $rowTs
+            }
+            foreach ts $stamps {
+                $db eval {DELETE FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND timestamp=$ts}
+                incr n [$db changes]
+            }
+            if {$n} {
+                $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid}
+                $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
+                    AND chat_jid=$chatJid}
+                set Marks [dict remove $Marks $chatJid]
+            }
+        }
+        return $n
     }
 
     # The rows clearChat moved out of $chatJid (every chat's with ""), as

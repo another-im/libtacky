@@ -224,6 +224,18 @@ namespace eval ::tacky::xmpp::client::otr {
     variable REQUESTS_PER_PEER 3
     variable REQUESTS_MAX 32
     variable REQUEST_TTL_MS 600000
+    # How long `start` or `accept` waits for the key exchange to finish
+    # before it gives up (AwaitExpired): the session goes, the chat is left
+    # with none (plaintext) and otr <Error> says AWAIT_TEXT. A device that
+    # does not take the query (secret chats turned off there, an older
+    # client, a request nobody looked at) never answers at all, and the chat
+    # said "waiting for their device" for good (the user, 2026-11-11). An
+    # answer that comes later is an offer again: a request here.
+    variable AWAIT_TTL_MS 60000
+    variable AWAIT_TEXT "no answer from the device"
+    # otr <Error>'s text when the server bounced our OTR message (a
+    # <message type='error'/> from the chat's device): the device is gone.
+    variable BOUNCE_TEXT "the device could not be reached"
 
     # The order in which `start` picks a bare JID's resource.
     variable SHOW_RANK {chat 0 available 1 away 2 xa 3 dnd 4}
@@ -256,6 +268,12 @@ snit::type tacky_otr {
     #            and becomes a request, judged on the reassembled message
     #   asked    when a pending request came (clock milliseconds), for the
     #            caps and the expiry (ExpireRequests)
+    #   since    when the chat was last started, accepted or asked for
+    #            (clock microseconds; 0 for one loaded from the store): a
+    #            row with no message yet is listed by it (last_activity),
+    #            not at the foot of the list
+    #   waitgen  counts the waits for a key exchange (AwaitExpired), so a
+    #            timer of an earlier one does nothing
     #   fpchanged a key exchange brought another fingerprint than `fp`: the
     #            chat holds every send until the user acknowledges it
     #            (`verify` of the new one, or an SMP success)
@@ -263,6 +281,10 @@ snit::type tacky_otr {
     variable Seq 0
     # The `after` of the next ExpireRequests, "" while none is due.
     variable ExpireTimer ""
+    # The `after idle` of SweepForeign, "" once run.
+    variable SweepTimer ""
+    # full JID -> the `after` of its AwaitExpired, while one is due.
+    variable AwaitTimers -array {}
     # When this module was made (clock microseconds): a pending row of ours
     # stamped before it is a previous run's (Resend).
     variable Started 0
@@ -279,6 +301,9 @@ snit::type tacky_otr {
         set Started [clock microseconds]
         set Tagged [dict create]
         $self LoadChats
+        # The rows a 0.8.1 store filed in a secret chat that are not OTR's
+        # leave it once the store is up (SweepForeign).
+        if {[dict size $Chats]} { set SweepTimer [after idle [mymethod SweepForeign]] }
         if {[$self Enabled]} {
             $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
         }
@@ -286,6 +311,8 @@ snit::type tacky_otr {
 
     destructor {
         if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
+        foreach t [array names AwaitTimers] { after cancel $AwaitTimers($t) }
+        if {$SweepTimer ne ""} { after cancel $SweepTimer }
         dict for {jid c} $Chats {
             if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
         }
@@ -297,7 +324,8 @@ snit::type tacky_otr {
     # =====================================================================
 
     method Fresh {} {
-        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0 fpchanged 0 asked 0
+        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0 fpchanged 0 asked 0 \
+            since 0 waitgen 0
     }
 
     method LoadChats {} {
@@ -317,6 +345,19 @@ snit::type tacky_otr {
                 dict set c fpchanged [expr {$changed eq "1"}]
             }
             dict set Chats $jid $c
+        }
+    }
+
+    # Every known secret chat's non-OTR rows moved to the archive table
+    # (messagestore archiveForeign: hidden from its page, preview and
+    # counts, nothing deleted); a row that changed is said again.
+    method SweepForeign {} {
+        set SweepTimer ""
+        dict for {jid c} $Chats {
+            if {![catch {$client message messagestore archiveForeign $jid} n] && $n > 0} {
+                jlog info "OTR: $n rows that were not OTR's left the secret chat $jid"
+                catch {$client chatlist EmitEntry $jid}
+            }
         }
     }
 
@@ -600,7 +641,8 @@ snit::type tacky_otr {
         set fp [$self PeerFp $jid]
         dict create state [$self StateOf $jid] trust [$self TrustOf $jid $fp] \
             peer [jid bare $jid] resource [jid resource $jid] \
-            fingerprint_changed [$self FpChanged $jid]
+            fingerprint_changed [$self FpChanged $jid] \
+            since [expr {[dict exists $Chats $jid] ? [dict get $Chats $jid since] : 0}]
     }
 
     method isSecretChat {jid} {
@@ -673,7 +715,21 @@ snit::type tacky_otr {
     method OnMessage {stanza} {
         if {[dict get $stanza tag] ne "message"} { return 0 }
         if {![$self Enabled]} { return 0 }
+        # The server's bounce of what we sent a device whose key exchange
+        # we await (our query or our key, echoed, or with no body at all):
+        # the device is gone, said and the wait over, rather than "waiting
+        # for their device" for good (the user, 2026-11-11). A bounce
+        # echoing other text is the ordinary chat's.
         set body [xsearch $stanza body -get body]
+        if {[xsearch $stanza -get @type] eq "error"
+                && ($body eq "" || [::tacky::xmpp::client::otr::is_otr_body $body])} {
+            set from [xsearch $stanza -get @from]
+            if {$from ne "" && [dict exists $Chats $from]
+                    && [$self StateOf $from] eq "awaiting"} {
+                $self Unanswered $from $::tacky::xmpp::client::otr::BOUNCE_TEXT
+                return 1
+            }
+        }
         if {![::tacky::xmpp::client::otr::is_otr_body $body]} {
             $self WhitespaceOffer $stanza $body
             return 0
@@ -745,6 +801,7 @@ snit::type tacky_otr {
         }
         dict set Chats $jid pending 1
         dict set Chats $jid asked [clock milliseconds]
+        dict set Chats $jid since [clock microseconds]
         if {$ExpireTimer eq ""} {
             set ExpireTimer [after $::tacky::xmpp::client::otr::REQUEST_TTL_MS [mymethod ExpireRequests]]
         }
@@ -1248,8 +1305,10 @@ snit::type tacky_otr {
         dict set Chats $jid awaiting 1
         dict set Chats $jid known 1
         dict set Chats $jid armed 1
+        dict set Chats $jid since [clock microseconds]
         $self SaveChats
         $self Wire $jid [::tacky::xmpp::otr::query [$self Session $jid]]
+        $self AwaitAnswer $jid
         $self EmitState $jid
         return $jid
     }
@@ -1265,10 +1324,46 @@ snit::type tacky_otr {
         dict set Chats $jid ended ""
         dict set Chats $jid known 1
         dict set Chats $jid armed 1
+        dict set Chats $jid since [clock microseconds]
         $self SaveChats
         $self WireAll $jid [::tacky::xmpp::otr::accept [$self Session $jid]]
+        $self AwaitAnswer $jid
         $self EmitState $jid
         return $jid
+    }
+
+    # The key exchange `start` or `accept` began is given AWAIT_TTL_MS to
+    # finish (AwaitExpired); a later start or accept waits afresh.
+    method AwaitAnswer {jid} {
+        if {[info exists AwaitTimers($jid)]} { after cancel $AwaitTimers($jid) }
+        set gen [expr {[dict get $Chats $jid waitgen] + 1}]
+        dict set Chats $jid waitgen $gen
+        set AwaitTimers($jid) [after $::tacky::xmpp::client::otr::AWAIT_TTL_MS \
+            [mymethod AwaitExpired $jid $gen]]
+    }
+
+    # No answer: a chat still awaiting the wait GEN began gives up (Unanswered).
+    method AwaitExpired {jid gen} {
+        unset -nocomplain AwaitTimers($jid)
+        if {![dict exists $Chats $jid] || [dict get $Chats $jid waitgen] != $gen} return
+        if {[$self StateOf $jid] ne "awaiting"} return
+        $self Unanswered $jid $::tacky::xmpp::client::otr::AWAIT_TEXT
+    }
+
+    # A key exchange that will not finish: its session goes and nothing is
+    # armed (a late answer is a request, rule 2), the chat is left with no
+    # session, and otr <Error> says why before the <State>.
+    method Unanswered {jid text} {
+        if {[info exists AwaitTimers($jid)]} {
+            after cancel $AwaitTimers($jid)
+            unset AwaitTimers($jid)
+        }
+        $self DropSession $jid
+        dict set Chats $jid awaiting 0
+        dict set Chats $jid armed 0
+        $self FailPending $jid
+        $client emit otr <Error> -jid $jid -text $text
+        $self EmitState $jid
     }
 
     tackymethod decline {args} {

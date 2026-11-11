@@ -106,9 +106,16 @@ snit::type tacky_bookmarks {
     variable mucStatus {}
     variable mucReason {}
 
-    # Rooms already re-entered after being put out, this stream. One attempt
-    # per stream bounds a server that keeps removing us.
+    # Rooms re-entered after being put out: room -> when (clock
+    # milliseconds). One attempt per RejoinSpacingMs bounds a server that
+    # keeps removing us; a removal sooner than that is re-entered once the
+    # spacing is up (RejoinLater: room -> its timer), never dropped. It was
+    # one per stream until 1.2.10, which the fresh stream's own rejoin of
+    # the old session's rooms used up: a room restarted later in that
+    # session (332) was never re-entered.
     variable mucRejoined {}
+    variable RejoinLater {}
+    typevariable RejoinSpacingMs 60000
 
     # Fields `item` accepts from a caller. jid is excluded: it is the key and
     # is canonicalized separately, so a caller's raw ?join form must not
@@ -136,6 +143,7 @@ snit::type tacky_bookmarks {
     destructor {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
+        dict for {jid t} $RejoinLater { after cancel $t }
     }
 
     # PEP last time: fetched now. Otherwise once the account's disco#info
@@ -144,6 +152,7 @@ snit::type tacky_bookmarks {
         # A fresh stream under -autoreconnect follows no <Disconnect>: a room
         # rejoined once in the last session may be rejoined in this one.
         set mucRejoined {}
+        $self CancelRejoins
         set AwaitInfo 1
         set FetchedFrom ""
         if {[$self Storage] eq "pep"} {
@@ -702,9 +711,28 @@ snit::type tacky_bookmarks {
         foreach code {301 307 321 322} {
             if {$code in $codes} return
         }
-        if {[dict exists $mucRejoined $jid]} return
-        dict set mucRejoined $jid 1
+        set now [clock milliseconds]
+        if {[dict exists $mucRejoined $jid]
+                && $now - [dict get $mucRejoined $jid] < $RejoinSpacingMs} {
+            if {[dict exists $RejoinLater $jid]} return
+            set wait [expr {$RejoinSpacingMs - ($now - [dict get $mucRejoined $jid])}]
+            jlog inform "$jid: put out again within [expr {$RejoinSpacingMs / 1000}] s of re-entering; re-entering in [expr {$wait / 1000}] s"
+            dict set RejoinLater $jid [after $wait [mymethod RejoinNow $jid]]
+            return
+        }
+        dict set mucRejoined $jid $now
         $self AutojoinOne $jid
+    }
+
+    method RejoinNow {jid} {
+        dict unset RejoinLater $jid
+        dict set mucRejoined $jid [clock milliseconds]
+        $self AutojoinOne $jid
+    }
+
+    method CancelRejoins {} {
+        dict for {jid t} $RejoinLater { after cancel $t }
+        set RejoinLater {}
     }
 
     method EmitRoomState {jid} {
@@ -717,6 +745,7 @@ snit::type tacky_bookmarks {
         set mucStatus {}
         set mucReason {}
         set mucRejoined {}
+        $self CancelRejoins
         set AwaitInfo 0
         # The next session fetches private XML again before writing it;
         # changes made meanwhile wait for that fetch (WriteLegacy).
@@ -926,13 +955,17 @@ snit::type tacky_bookmarks {
             return
         }
 
-        # Handle item publications. A room with a write of ours waiting
-        # (Next) keeps its local row: that write is newer than any event
-        # of the room, our own earlier writes' coming back included, and
-        # puts the server right.
+        # Handle item publications. A room with a write of ours on the wire
+        # (Busy) or waiting (Next) keeps its local row: that write is newer
+        # than any event of the room that reaches us before its answer,
+        # our own earlier writes' coming back included, and puts the server
+        # right. Waiting only on Next (until 1.2.10), the echo of our
+        # earlier publish -- autojoin on -- landing while the next one
+        # (autojoin off, `leave`) was on the wire read as another device
+        # turning autojoin on, and joined the room the user had just left.
         xsearch $eventNode items item -script itemNode {
             set jid [ItemJid $itemNode]
-            if {$jid eq "" || [dict exists $Next $jid]} continue
+            if {$jid eq "" || [$self Writing $jid]} continue
 
             set old [$self Row $jid]
             $self StoreItem $jid $itemNode
@@ -959,13 +992,18 @@ snit::type tacky_bookmarks {
         # and its echo leaves nothing -- `remove -leave 0` stays.
         xsearch $eventNode items retract -script retractNode {
             set jid [ItemJid $retractNode]
-            if {$jid eq "" || [dict exists $Next $jid]} continue
+            if {$jid eq "" || [$self Writing $jid]} continue
             if {[$self Row $jid] eq ""} continue
 
             $self Delete $jid
             $client emit bookmarks <Changed> -action remove -jid $jid
             $self LeaveIfJoined $jid
         }
+    }
+
+    # A write of ours of $jid is on the wire or waiting behind one.
+    method Writing {jid} {
+        expr {[dict exists $Busy $jid] || [dict exists $Next $jid]}
     }
 
     # Another device of ours changed our nick in a room through its

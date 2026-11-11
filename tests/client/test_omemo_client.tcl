@@ -328,28 +328,48 @@ test omemo-client-openpgp-message-is-a-notice {an OpenPGP for XMPP message is st
             [j openpgp -ns urn:xmpp:openpgp:0 -body aGVsbG8=] \
             [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0] \
             [j body -body "This message is encrypted with OpenPGP for XMPP"]]
-    } -result {{[OpenPGP for XMPP] This message is encrypted with OpenPGP for XMPP, which this client cannot read.} unreadable:urn:xmpp:openpgp:0}
+    } -result {{[OpenPGP for XMPP] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:openpgp:0}
 
 test omemo-client-unknown-method-is-named-by-its-hint {an unknown method is named by the hint's name, or else its namespace} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::unreadableRow [list \
             [j encryption -ns urn:xmpp:eme:0 -namespace urn:example:crypto:0 -name Example] \
             [j body -body "encrypted, sorry"]]
-    } -result {{[Example] This message is encrypted with Example, which this client cannot read.} unreadable:urn:example:crypto:0}
+    } -result {{[Example] This message is encrypted in a way this client cannot read.} unreadable:urn:example:crypto:0}
+
+test omemo-client-hint-name-is-cleaned-and-cut {a hint's name loses its bidi and other invisible format characters and its controls, is shown once, and a long one (or a long namespace standing in for it) is cut at EME_NAME_MAX characters (interop#29 B7-6)} \
+    {*}$::test::omemoclient::common -body {
+        set bidi [::test::omemoclient::unreadableRow [list \
+            [j encryption -ns urn:xmpp:eme:0 -namespace urn:example:crypto:0 \
+                -name "Ex\u202eelpma\u202c\u2066x\u2069\u202d\x07am"] \
+            [j body -body "encrypted, sorry"]]]
+        set long [::test::omemoclient::unreadableRow [list \
+            [j encryption -ns urn:xmpp:eme:0 -namespace urn:example:[string repeat n 5000]] \
+            [j body -body "encrypted, sorry"]]]
+        set onlyBidi [::test::omemoclient::unreadableRow [list \
+            [j encryption -ns urn:xmpp:eme:0 -namespace urn:example:crypto:1 -name "\u202e\u2066"] \
+            [j body -body "encrypted, sorry"]]]
+        set body [lindex $long 0]
+        list [lindex $bidi 0] [string length $body] \
+            [expr {[string range $body 0 15] eq {[urn:example:nnn} && [string range $body 64 65] eq "\u2026\]"}] \
+            [lindex $onlyBidi 0]
+    } -result [list {[Exelpmax am] This message is encrypted in a way this client cannot read.} \
+        [expr {64 + 2 + [string length { This message is encrypted in a way this client cannot read.}]}] 1 \
+        {[urn:example:crypto:1] This message is encrypted in a way this client cannot read.}]
 
 test omemo-client-legacy-pgp-without-a-hint-is-a-notice {a XEP-0027 payload is recognised without a hint} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::unreadableRow [list \
             [j x -ns jabber:x:encrypted -body hQEMA] \
             [j body -body "This message is encrypted."]]
-    } -result {{[Legacy OpenPGP] This message is encrypted with Legacy OpenPGP, which this client cannot read.} unreadable:jabber:x:encrypted}
+    } -result {{[Legacy OpenPGP] This message is encrypted in a way this client cannot read.} unreadable:jabber:x:encrypted}
 
 test omemo-client-omemo-hint-without-ciphertext-is-a-notice {an OMEMO hint whose <encrypted/> is missing is no cleartext message either} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::unreadableRow [list \
             [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO] \
             [j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."]]
-    } -result {{[OMEMO 2] This message is encrypted with OMEMO 2, which this client cannot read.} unreadable:urn:xmpp:omemo:2}
+    } -result {{[OMEMO 2] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:omemo:2}
 
 # OTR is one more method this client cannot read (it was removed on
 # 2026-10-01): with its hint, and without one by the "?OTR:" a data message
@@ -359,13 +379,13 @@ test omemo-client-otr-message-is-a-notice {an OTR message with its hint is store
         ::test::omemoclient::unreadableRow [list \
             [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:otr:0] \
             [j body -body "?OTR:AAMDAAAAAAEAAAAB"]]
-    } -result {{[OTR] This message is encrypted with OTR, which this client cannot read.} unreadable:urn:xmpp:otr:0}
+    } -result {{[OTR] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:otr:0}
 
 test omemo-client-otr-data-without-a-hint-is-a-notice {an OTR data message or fragment is recognised by its body without a hint} \
     {*}$::test::omemoclient::common -body {
         list {*}[::test::omemoclient::unreadableRow [list [j body -body "?OTR:AAMDAAAAAAEAAAAB"]]] \
             {*}[::test::omemoclient::unreadableRow [list [j body -body "?OTR,1,3,?OTR:AAMD,"]]]
-    } -result {{[OTR] This message is encrypted with OTR, which this client cannot read.} unreadable:urn:xmpp:otr:0 {[OTR] This message is encrypted with OTR, which this client cannot read.} unreadable:urn:xmpp:otr:0}
+    } -result {{[OTR] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:otr:0 {[OTR] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:otr:0}
 
 # decryptForwarded takes a message with no part of an encryption (no
 # <encrypted/>, hint, payload or OTR body) as its own plaintext without

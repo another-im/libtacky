@@ -636,6 +636,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<Reactions>     {dict {timestamp int reactions {map {dict {reactors list mine bool}}}}}
         message/<Edited>        {dict {message message}}
         message/<Retracted>     {dict {timestamp int}}
+        message/<EditRefused>   {dict {timestamp int}}
         message/<Removed>       {dict {timestamp int}}
         message/<Deleted>       {dict {ids list}}
         message/<Expired>       {dict {timestamp int}}

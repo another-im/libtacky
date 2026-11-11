@@ -1339,3 +1339,181 @@ test otr-a-whitespace-tag-marks-the-contact-tagged-for-good \
         $fresh destroy
         set out
     } -result {0 {} 1 romeo@montague.lit 1 0 0}
+
+# The user, 2026-11-11 (two 0.8.1 desktops): a secret chat opened before its
+# first message showed the contact's OMEMO history, day after day of
+# "messages could not be decrypted": `message history` found nothing stored
+# under the full JID and asked the server's archive for it (with = that
+# device), whose results were filed in the secret chat. Off the record means
+# no archive at all: the page is what this device stored, and no query
+# leaves, whether the history asks with or without a cursor.
+test otr-history-of-a-secret-chat-never-asks-the-archive \
+    {message history on a secret chat with nothing stored, with and without a cursor: an empty page, no MAM query written, nothing filed under the full JID} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        c conn clear
+        set ::otrt::pages {}
+        foreach opt [list {} [list -before [clock milliseconds]]] {
+            c message history -chat $::otrt::RFULL -limit 50 {*}$opt \
+                -command [list apply {{msgs} { lappend ::otrt::pages [llength $msgs] }}] \
+                -onerror [list apply {{err} { lappend ::otrt::pages error:$err }}]
+        }
+        update
+        set mam 0
+        foreach s [c conn get_written] {
+            if {[xsearch $s query -ns urn:xmpp:mam:2 -get node] ne ""} { incr mam }
+        }
+        list $::otrt::pages $mam [llength [c message messagestore rows $::otrt::RFULL]]
+    } -result {{0 0} 0 0}
+
+# The same report: neither side found the secret chat in a long list. A row
+# with nothing said yet was dated 0 and sorted below every chat with a
+# message; it is dated by its start (ours) and its request (theirs).
+test otr-a-new-secret-chat-is-dated-by-its-start-and-its-request \
+    {start: our awaiting row's last_activity is the start's stamp; the peer's pending row's is the request's} \
+    {*}$::otrt::common -body {
+        set t0 [clock microseconds]
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        set t1 [clock microseconds]
+        set mine [dict get [::otrt::entry c $::otrt::RFULL] last_activity]
+        set theirs [dict get [::otrt::entry d $::otrt::JFULL] last_activity]
+        list [expr {$mine >= $t0 && $mine <= $t1}] [expr {$theirs >= $t0 && $theirs <= $t1}] \
+            [dict get [::otrt::entry d $::otrt::JFULL] otr_state]
+    } -result {1 1 pending}
+
+# A device that never answers (secret chats off there, a request nobody
+# accepts): after AWAIT_TTL_MS the wait is over, said in otr <Error>, the
+# chat left with no session; a send then fails as on any chat with none.
+test otr-a-start-nobody-answers-gives-up-with-an-error \
+    {no answer within AWAIT_TTL_MS: otr <Error> "no answer from the device", then <State> plaintext; the row says plaintext} \
+    {*}$::otrt::common -body {
+        set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
+        set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 30
+        try {
+            c otr start -jid $::otrt::RFULL
+        } finally {
+            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+        }
+        set before [::otrt::state c $::otrt::RFULL]
+        after 120 {set ::otrt::tick 1}
+        vwait ::otrt::tick
+        set err [::otrt::last $::otrt::JBARE otr <Error>]
+        set st [::otrt::last $::otrt::JBARE otr <State>]
+        list $before [dict get $err -jid] [dict get $err -text] [dict get $st -state] \
+            [::otrt::state c $::otrt::RFULL] [dict get [::otrt::entry c $::otrt::RFULL] otr_state]
+    } -result {awaiting romeo@montague.lit/garden {no answer from the device} plaintext plaintext plaintext}
+
+test otr-a-key-exchange-that-finishes-in-time-is-not-given-up \
+    {an AKE done before AWAIT_TTL_MS: the timer that fires later leaves the encrypted session alone, no <Error>} \
+    {*}$::otrt::common -body {
+        set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
+        set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 60
+        try {
+            ::otrt::ake
+        } finally {
+            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+        }
+        after 150 {set ::otrt::tick 1}
+        vwait ::otrt::tick
+        list [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL] \
+            [llength [::otrt::events $::otrt::JBARE otr <Error>]] [llength [::otrt::events $::otrt::RBARE otr <Error>]]
+    } -result {encrypted encrypted 0 0}
+
+# The device the query went to is gone: the server bounces it. Said at
+# once, the wait over; a bounce of the ordinary chat's text is not ours.
+test otr-a-bounced-query-ends-the-wait \
+    {a <message type='error'/> from the awaited device echoing ?OTRv3?: otr <Error> "the device could not be reached", state plaintext; one echoing other text changes nothing} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        c conn feed [j message -from $::otrt::RFULL -to $::otrt::JFULL -type error -id x1 {
+            j body -body "hello there"
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set other [list [::otrt::state c $::otrt::RFULL] [llength [::otrt::events $::otrt::JBARE otr <Error>]]]
+        c conn feed [j message -from $::otrt::RFULL -to $::otrt::JFULL -type error -id x2 {
+            j body -body "?OTRv3?"
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set err [::otrt::last $::otrt::JBARE otr <Error>]
+        list $other [dict get $err -text] [::otrt::state c $::otrt::RFULL]
+    } -result {{awaiting 0} {the device could not be reached} plaintext}
+
+# After the wait was given up, the peer's late accept is an offer again: a
+# request here, never answered on its own (rule 2).
+test otr-an-answer-after-giving-up-is-a-request \
+    {romeo accepts after juliet gave up: juliet's chat turns pending (otr <Request>), and accepting it encrypts both} \
+    {*}$::otrt::common -body {
+        set was $::tacky::xmpp::client::otr::AWAIT_TTL_MS
+        set ::tacky::xmpp::client::otr::AWAIT_TTL_MS 30
+        try {
+            c otr start -jid $::otrt::RFULL
+            ::otrt::pump
+            after 120 {set ::otrt::tick 1}
+            vwait ::otrt::tick
+            set gaveUp [::otrt::state c $::otrt::RFULL]
+            d otr accept -jid $::otrt::JFULL
+            ::otrt::pump
+            set asked [::otrt::state c $::otrt::RFULL]
+            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+            c otr accept -jid $::otrt::RFULL
+            ::otrt::pump
+        } finally {
+            set ::tacky::xmpp::client::otr::AWAIT_TTL_MS $was
+        }
+        list $gaveUp $asked [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
+    } -result {plaintext pending encrypted encrypted}
+
+# The user's ruling, 2026-11-11: a secret chat holds OTR's rows and nothing
+# else. A row of another encryption for its full JID is not stored; rows a
+# 0.8.1 store filed there from the archive leave its page, preview and
+# counts for the archive table (never deleted), when the chat's history is
+# read and when the module starts.
+proc ::otrt::foreign {ts body} {
+    c message messagestore store [list [dict create \
+        timestamp $ts chat_jid $::otrt::RFULL from_jid $::otrt::RFULL body $body \
+        encryption omemo server_id sid$ts own_id "" origin_id o$ts]]
+}
+
+test otr-a-secret-chat-stores-no-row-of-another-encryption \
+    {an OMEMO row for a secret chat's full JID is not stored; an OTR one is} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        ::otrt::foreign 1000 "omemo from the archive"
+        c message messagestore store [list [dict create \
+            timestamp 2000 chat_jid $::otrt::RFULL from_jid $::otrt::RFULL body "otr text" \
+            encryption otr server_id "" own_id "" origin_id x2000]]
+        ::otrt::bodies c $::otrt::RFULL
+    } -result {{otr text}}
+
+test otr-rows-a-0.8.1-store-filed-leave-the-secret-chat-on-history \
+    {rows filed under the full JID before it was a secret chat: history shows none, the row has no preview, the archive table keeps them} \
+    {*}$::otrt::common -body {
+        ::otrt::foreign 1000 "omemo one"
+        ::otrt::foreign 2000 "omemo two"
+        c otr start -jid $::otrt::RFULL
+        set ::otrt::page ""
+        c message history -chat $::otrt::RFULL -limit 50 \
+            -command [list apply {{msgs} { set ::otrt::page $msgs }}]
+        update
+        set e [::otrt::entry c $::otrt::RFULL]
+        list [llength $::otrt::page] [llength [::otrt::bodies c $::otrt::RFULL]] \
+            [dict exists $e last_message] \
+            [lmap r [c message messagestore archived $::otrt::RFULL] {dict get $r body}]
+    } -result {0 0 0 {{omemo one} {omemo two}}}
+
+test otr-rows-a-0.8.1-store-filed-leave-the-secret-chat-at-start \
+    {a fresh otr module (a restart) moves a known secret chat's non-OTR rows to the archive table once the store is up} \
+    {*}$::otrt::common -body {
+        ::otrt::foreign 1000 "omemo one"
+        c otr start -jid $::otrt::RFULL
+        set before [llength [::otrt::bodies c $::otrt::RFULL]]
+        set fresh [tacky_otr %AUTO% -client c]
+        update
+        set out [list $before [llength [::otrt::bodies c $::otrt::RFULL]] \
+            [llength [c message messagestore archived $::otrt::RFULL]]]
+        $fresh destroy
+        set out
+    } -result {1 0 1}

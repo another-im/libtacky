@@ -172,7 +172,7 @@ proc jinglesdp::to_sdp {jingleStanza args} {
                 lappend mediaAttrs rtcp-fb [jinglesdp::FbToSdp $id $fb]
             }
             xsearch $pt rtcp-fb-trr-int -script fb {
-                lappend mediaAttrs rtcp-fb "$id trr-int [xsearch $fb -get @value]"
+                lappend mediaAttrs rtcp-fb "$id trr-int [jinglesdp::TrrIntValue $fb]"
             }
         }
         # An m= line with no format is not an offer of anything.
@@ -196,7 +196,7 @@ proc jinglesdp::to_sdp {jingleStanza args} {
             lappend mediaAttrs rtcp-fb [jinglesdp::FbToSdp "*" $fb]
         }
         xsearch $description rtcp-fb-trr-int -script fb {
-            lappend mediaAttrs rtcp-fb "* trr-int [xsearch $fb -get @value]"
+            lappend mediaAttrs rtcp-fb "* trr-int [jinglesdp::TrrIntValue $fb]"
         }
 
         xsearch $description rtp-hdrext -script ext {
@@ -643,6 +643,15 @@ proc jinglesdp::CandidateToSdp {cand} {
 }
 
 # A decimal number from 0 to $max, digits only (no sign, space or 0x).
+# The value of an <rtcp-fb-trr-int/> (XEP-0293 Table 2: milliseconds,
+# 0..MAXUINT), an error for anything else, so a word in it never reaches
+# the a=rtcp-fb line.
+proc jinglesdp::TrrIntValue {fb} {
+    set v [xsearch $fb -get @value]
+    if {![IsUint $v 4294967295]} { error "rtcp-fb-trr-int value is not a number" }
+    return $v
+}
+
 proc jinglesdp::IsUint {v max} {
     expr {[regexp {^[0-9]{1,10}$} $v] && $v <= $max}
 }

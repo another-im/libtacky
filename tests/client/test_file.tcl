@@ -405,6 +405,27 @@ test file-maxfilesize-only-from-the-upload-form {a max-file-size in a form of an
     set out
 } -result {0 0 1000}
 
+test file-maxfilesize-form-type-must-be-hidden {an upload form whose FORM_TYPE field is not type='hidden' (text-single, or no type) sets no limit, XEP-0068 §4.3 (interop #29 B7-11)} {*}$file_env -body {
+    set out {}
+    foreach type {text-single "" hidden} {
+        set iq [j iq -type result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j feature -var urn:xmpp:http:upload:0
+                j x -ns jabber:x:data -type result {
+                    if {$type eq ""} {
+                        j field -var FORM_TYPE { j value -body urn:xmpp:http:upload:0 }
+                    } else {
+                        j field -var FORM_TYPE -type $type { j value -body urn:xmpp:http:upload:0 }
+                    }
+                    j field -var max-file-size { j value -body 1000 }
+                }
+            }
+        }]
+        lappend out [$::_client file ReadMaxFileSize $iq]
+    }
+    set out
+} -result {0 0 1000}
+
 test file-discoinfo-match {OnDiscoInfo selects a component advertising the upload feature} {*}$file_env -body {
     set iq [j iq -type result -from upload.test.example.com {
         j query -ns http://jabber.org/protocol/disco#info {
@@ -2593,7 +2614,29 @@ test file-slot-empty-is-refused {a slot for 0 bytes is refused before any <reque
 
 # --- message upload_slot ----------------------------------------------------
 
-test message-uploadslot-plaintext {a plaintext chat asks for the file's own size and type} \
+test message-uploadslot-plaintext {with file_never_plain 0 a plaintext chat asks for the file's own size and type} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    tacky setting set -key file_never_plain -value 0
+    try {
+        $::_client conn clear
+        set ::_got NONE
+        $::_client message upload_slot -chat bob@example.com -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+        set req [xsearch [lindex [$::_client conn get_written] end] \
+            request -ns urn:xmpp:http:upload:0 -get node]
+        slot_answer
+    } finally {
+        tacky setting set -key file_never_plain -value ""
+    }
+    list [xsearch $req -get @size] [xsearch $req -get @content-type] \
+         [dict get $::_got encrypt]
+} -result {2048 image/png 0}
+
+# file_never_plain (since 1.2.9), unset: a plaintext chat's host encrypts
+# into the slot too, asked for the ciphertext's size.
+test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) a plaintext chat's slot is the ciphertext's and says encrypt} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 0
@@ -2606,7 +2649,7 @@ test message-uploadslot-plaintext {a plaintext chat asks for the file's own size
     slot_answer
     list [xsearch $req -get @size] [xsearch $req -get @content-type] \
          [dict get $::_got encrypt]
-} -result {2048 image/png 0}
+} -result {2064 image/png 1}
 
 # XEP-0454 is AES-256-GCM and the tag rides with the ciphertext, so what goes
 # up is 16 bytes longer than the file. The server enforces the size it was
@@ -4596,3 +4639,35 @@ test file-a-plain-p2p-file-lands-without-being-read-whole \
         list [expr {[dict get $out url] eq "p2p:[binary encode hex [::tacky::omemo::sha256 $bytes]]/plain.bin"}] \
             [expr {[up_readb [dict get $out localpath]] eq $bytes}]
     } -result {1 1}
+
+test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 or a word leaves the size unknown; 0 and 2^63-1 are kept (interop #29 B7-14)} -body {
+    set out {}
+    foreach size {-1 18446744073709551616 big 0 9223372036854775807 " 42 "} {
+        set m [j message -from bob@example.com -type chat {
+            j body -body https://dl.example/GET/f.bin
+            j reference -ns urn:xmpp:reference:0 -type data {
+                j media-sharing -ns urn:xmpp:sims:1 {
+                    j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
+                        j name -body f.bin
+                        j size -body $size
+                    }
+                    j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://dl.example/GET/f.bin }
+                }
+            }
+        }]
+        set f [j message -from bob@example.com -type chat {
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j name -body f.bin
+                    j size -body $size
+                }
+                j sources -ns urn:xmpp:sfs:0 {
+                    j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/f.bin
+                }
+            }
+        }]
+        lappend out [dict get [lindex [ExtractSimsAttachments $m https://dl.example/GET/f.bin] 0] size] \
+            [dict get [lindex [ExtractSfsAttachments $f] 0] size]
+    }
+    set out
+} -result {{} {} {} {} {} {} 0 0 9223372036854775807 9223372036854775807 42 42}

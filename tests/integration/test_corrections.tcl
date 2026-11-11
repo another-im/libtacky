@@ -236,6 +236,34 @@ namespace eval ::test::corrections_int {
                 [llength [rowsOf $A $B "as corra wrote it"]]
         } -result {0 {as corra wrote it} 1}
 
+    # A correction the server refuses (here: to an address with no account,
+    # which bounces every message with an error naming its id) puts our row
+    # back to what it said before it and says so (<EditRefused>), since
+    # 1.2.9; until then the refused text stayed on the row as sent.
+    # Not on Openfire (`notOpenfire`): 5.1.2 answers nothing for a local
+    # address with no account, so no message bounces and nothing is refused
+    # (the 1.2.9 release gate, alone too).
+    test corrections-int-a-refused-correction-is-rolled-back \
+        {a bounced correction leaves our row as it was before it and is told as EditRefused} \
+        {*}$common -constraints {withServer notOpenfire} \
+        -body {
+            variable A
+            variable HOST
+            set nobody nobody[clock milliseconds]@$HOST
+            [tacky client $A] omemo set_enabled -jid $nobody -value 0
+            awaitEvent message <Status> -acc $A -jid $nobody -server_status failed {
+                tacky message send -acc $A -chat $nobody -body "before the fix"
+            }
+            set id [dict get [row $A $nobody "before the fix"] id]
+            set refused [awaitEvent message <EditRefused> -acc $A -jid $nobody {
+                tacky message edit -acc $A -chat $nobody -id $id -body "the fix"
+            }]
+            set mine [row $A $nobody "before the fix"]
+            list [expr {[dict get $refused -id] eq $id}] [expr {[dict get $refused -condition] ne ""}] \
+                [dict get $mine edited] [llength [rowsOf $A $nobody "the fix"]] \
+                [revs $A $nobody $id]
+        } -result {1 1 0 0 {{original {before the fix}} {edit {the fix}} {edit {before the fix}}}}
+
     # The same in a room: corrb sees one row, corrected twice, the
     # earlier forms kept; the room's echo of each correction does not
     # make corra a second row either.

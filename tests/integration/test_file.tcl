@@ -171,6 +171,45 @@ namespace eval ::test::file_int {
             list [set $var] [dict get [$acc file describe -url $aurl] downloaded]
         } -result {{hash mismatch} 0}
 
+    # Since 1.2.9 (file_never_plain, unset is on): a file sent in a chat
+    # without OMEMO goes up encrypted, its aesgcm:// url in the clear; the
+    # other side downloads it over https and the GCM tag holds, so the
+    # server's copy was the ciphertext.
+    test file-int-plain-chat-file-goes-up-encrypted \
+        {in a plain chat romeo's file reaches juliet as an aesgcm:// share, no thumbnail or hash beside it, and her download opens to the same bytes} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [file join [::tcltest::temporaryDirectory] file-int-np-[pid]]
+            file mkdir $dir
+            set plain [string repeat "never in the clear " 400]
+            set p [file join $dir np.png]
+            set f [open $p wb]; puts -nonewline $f $plain; close $f
+            set var [namespace current]::arrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            [tacky client $ROMEO] message send_file -chat $JULIET -path $p
+            wait_var $var $::test::file_int::TIMEOUT
+            tacky unlisten $tag
+            set m [set $var]
+            set aurl [dict get [lindex [dict get $m content attachments] 0] url]
+            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -timestamp [dict get $m timestamp]]
+            set var [namespace current]::landed
+            set $var ""
+            set acc [tacky client $JULIET]
+            $acc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            set back [$acc file read -url $aurl]
+            list [string match aesgcm://127.0.0.1:*/* $aurl] [dict get $m encryption] \
+                [string first urn:xmpp:thumbs:1 $raw] [string first urn:xmpp:hashes:2 $raw] \
+                [set $var] [expr {$back eq $plain}]
+        } -result {1 {} -1 -1 ok 1}
+
     test file-int-share-in-an-unknown-cipher-is-not-its-oob-url \
         {a XEP-0448 share in a cipher Tacky does not read reaches juliet as that share, unreadable, with no url: never the OOB url beside it} \
         {*}$common -body {
