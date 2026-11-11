@@ -78,7 +78,7 @@ fn a_session_through_the_abi() {
         assert_eq!(tacky_matrixrtc_session_feed(s, join.as_ptr(), join.len(), 1000), 0);
         assert_eq!(tacky_matrixrtc_session_state(s), 2);
         let ev = record(|o, cap, l| tacky_matrixrtc_session_next_event(s, o, cap, l)).unwrap();
-        assert_eq!((kind(&ev), ev.get("sid").and_then(Value::as_str)), ("joined", Some("PA_me")));
+        assert_eq!((kind(&ev), ev.get("sid").and_then(Value::as_str)), ("Joined", Some("PA_me")));
         assert_eq!(record(|o, cap, l| tacky_matrixrtc_session_next_event(s, o, cap, l)), None);
 
         // Every request, read back off the frame queue.

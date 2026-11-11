@@ -122,6 +122,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_MATRIXRTC_DIR := $(TACKY_DIR)/tacky-matrixrtc
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -164,11 +165,13 @@ W_OMEMO := $(W_OMEMO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), its own workspace, always
 # release, in the same target tree.
 W_OLM := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_olm.a
+# MatrixRTC's media side (tacky-matrixrtc, over tacky-crypto), the same way.
+W_MATRIXRTC := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_matrixrtc.a
 
-WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO) $(W_OLM)
+WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO) $(W_OLM) $(W_MATRIXRTC)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win omemo-win olm-win libtacky-win
+        libressl-win rust-ffi-win omemo-win olm-win matrixrtc-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -180,7 +183,7 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  omemo-win         omemo-win, olm-win"
+	@echo "  omemo-win         omemo-win, olm-win, matrixrtc-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -334,6 +337,15 @@ $(W_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TA
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
+# MatrixRTC's media side: tacky-matrixrtc over tacky-crypto, pure Rust.
+matrixrtc-win: $(W_MATRIXRTC)
+
+$(W_MATRIXRTC): $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(TACKY_MATRIXRTC_DIR)/Cargo.lock | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
@@ -372,6 +384,7 @@ libtacky-win: windows-deps
 	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
 	    WIN_OMEMO_A=$(W_OMEMO) \
 	    WIN_OLM_A=$(W_OLM) \
+	    WIN_MATRIXRTC_A=$(W_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

@@ -86,7 +86,7 @@ fn join_and_subscriber_offer() {
     assert_eq!((sif_trailer.as_slice(), codecs.as_slice()), (&[1u8, 2, 3][..], &["video/VP8".to_string()][..]));
     assert_eq!((*ping_interval_ms, *ping_timeout_ms, *subscriber_primary), (5000, 15000, true));
     let r = ev[0].to_record();
-    assert_eq!(r.get("type").and_then(Value::as_str), Some("joined"));
+    assert_eq!(r.get("type").and_then(Value::as_str), Some("Joined"));
     assert_eq!(r.get("room").and_then(Value::as_str), Some("!room:example.org"));
     let p = &r.get("participants").and_then(Value::as_list).unwrap()[0];
     let t = &p.get("tracks").and_then(Value::as_list).unwrap()[0];
@@ -198,12 +198,20 @@ fn server_events_become_records() {
     }
     let records: Vec<Value> = events(&mut s).iter().map(Event::to_record).collect();
     let types: Vec<&str> = records.iter().map(|r| r.get("type").and_then(Value::as_str).unwrap()).collect();
-    assert_eq!(types, ["participants", "track_subscribed", "mute", "refresh_token", "speakers", "quality"]);
+    assert_eq!(types, ["ParticipantUpdate", "TrackSubscribed", "Mute", "RefreshToken", "Speakers", "Quality"]);
     let speaker = &records[4].get("speakers").and_then(Value::as_list).unwrap()[0];
     assert_eq!(speaker.get("level").and_then(Value::as_int), Some(250));
     let q = &records[5].get("quality").and_then(Value::as_list).unwrap()[0];
     assert_eq!(q.get("score").and_then(Value::as_int), Some(4500));
-    assert_eq!(records[3].get("token").and_then(Value::as_str), Some("new.jwt"));
+    assert_eq!(records[3].get("jwt").and_then(Value::as_str), Some("new.jwt"));
+    let gone = &records[0].get("participants").and_then(Value::as_list).unwrap()[0];
+    assert_eq!(gone.get("state").and_then(Value::as_str), Some("DISCONNECTED"));
+    let t = Event::Trickle { subscriber: true, candidate: "{}".into(), last: false }.to_record();
+    assert_eq!((t.get("type").and_then(Value::as_str), t.get("target").and_then(Value::as_int)), (Some("Trickle"), Some(1)));
+    for (state, name) in [(0, "JOINING"), (1, "JOINED"), (2, "ACTIVE"), (9, "UNKNOWN")] {
+        let p = Event::Participants(vec![ParticipantInfo { state, ..Default::default() }]).to_record();
+        assert_eq!(p.get("participants").and_then(Value::as_list).unwrap()[0].get("state").and_then(Value::as_str), Some(name));
+    }
 }
 
 #[test]
@@ -227,7 +235,7 @@ fn pings_pongs_and_the_timeout() {
     s.tick(26_011);
     s.tick(30_000);
     assert_eq!(events(&mut s), [Event::Timeout]);
-    assert_eq!(Event::Timeout.to_record().get("type").and_then(Value::as_str), Some("timeout"));
+    assert_eq!(Event::Timeout.to_record().get("type").and_then(Value::as_str), Some("Timeout"));
     // A server that names no interval gets the default of 30 s.
     let mut d = Session::new(Options::default());
     d.connect_url("wss://h", "t", false).unwrap();
@@ -275,7 +283,7 @@ fn resume_and_sync_state() {
     let ev = events(&mut s);
     assert!(matches!(ev.last(), Some(Event::Reconnect { .. })));
     let leave = ev.iter().find(|e| matches!(e, Event::Leave { .. })).unwrap().to_record();
-    assert_eq!(leave.get("action").and_then(Value::as_str), Some("resume"));
+    assert_eq!(leave.get("action").and_then(Value::as_str), Some("RESUME"));
     s.sync_state().unwrap();
     let frames: [SignalRequest; 1] = sent(&mut s).try_into().unwrap();
     let [SignalRequest::SyncState(sync)] = frames else { panic!() };
@@ -301,7 +309,7 @@ fn leaving_and_being_told_to_leave() {
     assert_eq!(s.state(), SessionState::Closed);
     assert_eq!(s.leave(), Err(Error::State));
     assert_eq!(s.feed(&join_response().encode(), 0), Err(Error::State));
-    for (action, name) in [(leave_action::DISCONNECT, "disconnect"), (leave_action::RECONNECT, "reconnect")] {
+    for (action, name) in [(leave_action::DISCONNECT, "DISCONNECT"), (leave_action::RECONNECT, "RECONNECT")] {
         let mut s = joined();
         events(&mut s);
         s.feed(&SignalResponse::Leave(LeaveRequest { can_reconnect: false, reason: 4, action }).encode(), 0).unwrap();

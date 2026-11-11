@@ -7,7 +7,8 @@ Each target's corpus is <home>/fuzz/corpus/<target>/, its home the crate or
 library the target is in (fuzz.mk's fuzz-home). The seeds come from the
 test fixtures where there are some (tacky-omemo/tests/fixtures: the OMEMO
 0.3 and OMEMO 2 stores, sessions and messages; tacky-olm/tests/fixtures:
-libolm's Olm and Megolm messages, keys and signatures, and the pickles) and are written out here
+libolm's Olm and Megolm messages, keys and signatures, and the pickles;
+tacky-matrixrtc/tests/vectors: LiveKit's own encrypted frames) and are written out here
 where there are none (streams, SDP, RTP, frames), each in the input format
 its target's harness documents. keyring_file's seeds are the library's
 own files, written by the ignored `seeds` test of tacky-keyring/fuzz
@@ -357,12 +358,66 @@ def olm():
         + bytes.fromhex(signed["json"]) + b"\x00" + signed["signature"].encode())
 
 
+# ---- tacky-matrixrtc (tacky-matrixrtc/fuzz/src/lib.rs) ----------------------
+
+def pb_varint(v):
+    out = b""
+    while v >= 0x80:
+        out += bytes([(v & 0x7F) | 0x80])
+        v >>= 7
+    return out + bytes([v])
+
+
+def pb_len(field, data):
+    if isinstance(data, str):
+        data = data.encode()
+    return pb_varint(field << 3 | 2) + pb_varint(len(data)) + data
+
+
+def pb_int(field, v):
+    return pb_varint(field << 3) + pb_varint(v)
+
+
+def matrixrtc():
+    """matrixrtc_signal: one SignalResponse a LiveKit server sends, as livekit_rtc.proto
+    numbers it. matrixrtc_frame: LiveKit's own encrypted frames of
+    tacky-matrixrtc/tests/vectors/livekit-e2ee.json behind their selector byte
+    (codec in the low three bits, the key frame flag in bit 3)."""
+    import json
+    home, t = "tacky-matrixrtc", "matrixrtc_signal"
+    track = pb_len(1, "TR_b") + pb_int(2, 1) + pb_len(11, "video/VP8") + pb_len(12, "1") + pb_int(16, 1)
+    bob = pb_len(1, "PA_bob") + pb_len(2, "@bob:b.test:BOB") + pb_int(3, 2) + pb_len(4, track)
+    ice = pb_len(1, "turn:turn.example:3478") + pb_len(2, "u") + pb_len(3, "c")
+    put(home, t, "join", pb_len(1, pb_len(1, pb_len(2, "!r:e")) + pb_len(2, pb_len(1, "PA_me")) + pb_len(3, bob)
+                         + pb_len(5, ice) + pb_int(6, 1) + pb_int(10, 15) + pb_int(11, 5) + pb_len(13, b"\xc0\xff")))
+    sd = pb_len(1, "offer") + pb_len(2, "v=0\r\n") + pb_int(3, 4) + pb_len(4, pb_len(1, "0") + pb_len(2, "TR_b"))
+    put(home, t, "offer", pb_len(3, sd))
+    put(home, t, "answer", pb_len(2, sd))
+    put(home, t, "trickle", pb_len(4, pb_len(1, '{"candidate":"c"}') + pb_int(2, 1)))
+    put(home, t, "update", pb_len(5, pb_len(1, bob)))
+    put(home, t, "published", pb_len(6, pb_len(1, "mic") + pb_len(2, track)))
+    put(home, t, "leave-resume", pb_len(8, pb_int(1, 1) + pb_int(3, 1)))
+    put(home, t, "speakers", pb_len(10, pb_len(1, pb_len(1, "PA_bob") + b"\x15\x00\x00\x80\x3e" + pb_int(3, 1))))
+    put(home, t, "refresh", pb_len(16, "a.b.c"))
+    put(home, t, "reconnect", pb_len(19, pb_len(1, ice)))
+    put(home, t, "pong", pb_len(20, pb_int(1, 1000) + pb_int(2, 2000)))
+    t = "matrixrtc_frame"
+    codecs = {"opus": 1, "vp8": 2, "vp9": 3, "h264": 4}
+    with open(os.path.join(ROOT, home, "tests", "vectors", "livekit-e2ee.json")) as f:
+        v = json.load(f)
+    for fr in v["frames"]:
+        sel = codecs[fr["codec"]] | (8 if fr["keyframe"] else 0)
+        put(home, t, fr["name"], bytes([sel]) + bytes.fromhex(fr["encrypted"]))
+    put(home, t, "sif-silence", b"\x01" + bytes.fromhex(v["sif"]["silence_in"])[:-6] + b"\xc0\xff")
+
+
 def main():
     omemo()
     core()
     keyring_crypto()
     olm()
     media()
+    matrixrtc()
     return 0
 
 

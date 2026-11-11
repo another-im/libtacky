@@ -164,6 +164,7 @@ RUST_FFI_A   ?= $(RUST_TARGET)/libtacky_core.a
 CRYPTO_A     ?= $(TACKY_CRYPTO_A)
 TACKY_OMEMO_LIB_A ?= $(TACKY_OMEMO_A)
 TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
+TACKY_MATRIXRTC_LIB_A ?= $(TACKY_MATRIXRTC_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
@@ -223,6 +224,13 @@ $(EXT_STATIC_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/t
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyolm.o
 
+# matrixrtc: MatrixRTC's media side (tacky::matrixrtc), over
+# tacky-matrixrtc's own archive, merged below beside Olm's.
+$(EXT_STATIC_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY_MATRIXRTC_DIR)/include/tacky_matrixrtc.h $(EXT_COMMON_H) $(TCLSH)
+	mkdir -p $(@D)
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackymatrixrtc.o
+
 $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
@@ -230,7 +238,8 @@ $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DI
 
 EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a \
                    $(EXT_STATIC_DIR)/libtackycore.a $(EXT_STATIC_DIR)/libtackyomemo.a \
-                   $(EXT_STATIC_DIR)/libtackyolm.a $(EXT_STATIC_DIR)/libtackycrypto.a
+                   $(EXT_STATIC_DIR)/libtackyolm.a $(EXT_STATIC_DIR)/libtackycrypto.a \
+                   $(EXT_STATIC_DIR)/libtackymatrixrtc.a
 
 # ---------------------------------------------------------------------------
 # The media binding in the archive: on a webrtc build, ext/media
@@ -272,7 +281,7 @@ FORCE:
 # takes it through EXTRA_LIBS.
 TACKY_STATIC_LIBS := $(abspath $(EXT_STATIC_LIBS)) \
                   $(abspath $(RUST_FFI_A)) $(abspath $(CRYPTO_A)) $(abspath $(TACKY_OMEMO_LIB_A)) \
-                  $(abspath $(TACKY_OLM_LIB_A)) \
+                  $(abspath $(TACKY_OLM_LIB_A)) $(abspath $(TACKY_MATRIXRTC_LIB_A)) \
                   $(abspath $(SYSLIB_DIR))/libssl.a $(abspath $(SYSLIB_DIR))/libcrypto.a
 
 EXTRA_LIBS := $(TACKY_STATIC_LIBS)
@@ -551,6 +560,7 @@ ANDROID_RUST_FFI   ?= $(abspath _build/android/deps/target/aarch64-linux-android
 ANDROID_CRYPTO_A   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_crypto.a)
 ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_omemo.a)
 ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_olm.a)
+ANDROID_MATRIXRTC_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_matrixrtc.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -560,7 +570,7 @@ A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a $(A_EXT_DIR)/libtackyolm.a \
-              $(A_EXT_DIR)/libtackycrypto.a $(A_EXT_DIR)/libtackymedia_ext.a
+              $(A_EXT_DIR)/libtackycrypto.a $(A_EXT_DIR)/libtackymedia_ext.a $(A_EXT_DIR)/libtackymatrixrtc.a
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -594,6 +604,11 @@ $(A_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyolm.o
 
+$(A_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+	mkdir -p $(@D)
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymatrixrtc.o
+
 $(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
@@ -615,7 +630,7 @@ android-ext-libs: $(A_EXT_LIBS)
 # from the cross-built copies. llvm-ar's MRI merge takes any number of input
 # archives.
 ANDROID_STATIC_LIBS := $(A_EXT_LIBS) \
-                       $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_OMEMO_A) $(ANDROID_OLM_A) \
+                       $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_OMEMO_A) $(ANDROID_OLM_A) $(ANDROID_MATRIXRTC_A) \
                        $(ANDROID_PREFIX)/lib/libssl.a $(ANDROID_PREFIX)/lib/libcrypto.a
 
 # The arguments both recursive passes share.
@@ -641,7 +656,7 @@ android-lib:
 	@test -x "$(A_CC)" || { \
 	  echo "libtacky: no NDK compiler at $(A_CC)"; \
 	  echo "  build it in the android image: docker/android.sh"; exit 1; }
-	@for a in $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_OMEMO_A) $(ANDROID_OLM_A); do \
+	@for a in $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_OMEMO_A) $(ANDROID_OLM_A) $(ANDROID_MATRIXRTC_A); do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \
 	    echo "  the dependencies come from the workspace's android.mk:"; \
@@ -706,6 +721,7 @@ IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IO
 IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_crypto.a)
 IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_omemo.a)
 IOS_OLM_A    ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_olm.a)
+IOS_MATRIXRTC_A ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_matrixrtc.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -714,7 +730,7 @@ I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
 I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a $(I_EXT_DIR)/libtackyolm.a \
-              $(I_EXT_DIR)/libtackycrypto.a
+              $(I_EXT_DIR)/libtackycrypto.a $(I_EXT_DIR)/libtackymatrixrtc.a
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -748,6 +764,11 @@ $(I_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyolm.o
 
+$(I_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+	mkdir -p $(@D)
+	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackymatrixrtc.o
+
 $(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
@@ -758,7 +779,7 @@ ios-ext-libs: $(I_EXT_LIBS)
 
 # What the slice's archive merges: the desktop list without the a/v stack.
 IOS_STATIC_LIBS := $(I_EXT_LIBS) \
-                   $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_OMEMO_A) $(IOS_OLM_A) \
+                   $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_OMEMO_A) $(IOS_OLM_A) $(IOS_MATRIXRTC_A) \
                    $(IOS_PREFIX)/lib/libssl.a $(IOS_PREFIX)/lib/libcrypto.a
 
 IOS_TCL_ARGS := \
@@ -779,7 +800,7 @@ ios-lib:
 	@test -n "$(IOS_SDKROOT)" || { \
 	  echo "libtacky: xcrun found no $(IOS_SDK) SDK"; \
 	  echo "  this target runs on a Mac with Xcode; the workspace's Makefile has mac-* targets"; exit 1; }
-	@for a in $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_OMEMO_A) $(IOS_OLM_A) \
+	@for a in $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_OMEMO_A) $(IOS_OLM_A) $(IOS_MATRIXRTC_A) \
 	          $(IOS_PREFIX)/lib/libssl.a $(IOS_PREFIX)/lib/libcrypto.a; do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \
@@ -875,6 +896,7 @@ WIN_RUST_FFI     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtack
 WIN_CRYPTO_A     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_crypto.a
 WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_omemo.a
 WIN_OLM_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_olm.a
+WIN_MATRIXRTC_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_matrixrtc.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and
@@ -884,7 +906,7 @@ W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
                 -O2 -fvisibility=hidden -Wall -Wextra
 
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a $(W_EXT_DIR)/libtackyolm.a \
-              $(W_EXT_DIR)/libtackycrypto.a $(W_EXT_DIR)/libtackymedia_ext.a
+              $(W_EXT_DIR)/libtackycrypto.a $(W_EXT_DIR)/libtackymedia_ext.a $(W_EXT_DIR)/libtackymatrixrtc.a
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -918,6 +940,11 @@ $(W_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyolm.o
 
+$(W_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+	mkdir -p $(@D)
+	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymatrixrtc.o
+
 $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
@@ -940,7 +967,7 @@ win-ext-libs: $(W_EXT_LIBS)
 # copies. Whether the Rust archive carries the stream core or only the
 # keyring is platforms/windows.mk's business; what it hands over is merged.
 WINDOWS_STATIC_LIBS := $(W_EXT_LIBS) \
-                       $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_OMEMO_A) $(WIN_OLM_A) \
+                       $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_OMEMO_A) $(WIN_OLM_A) $(WIN_MATRIXRTC_A) \
                        $(WIN_PREFIX)/lib/libssl.a $(WIN_PREFIX)/lib/libcrypto.a
 
 # The arguments both recursive passes share; see ANDROID_TCL_ARGS.
@@ -963,7 +990,7 @@ win-lib:
 	  echo "libtacky: no MinGW compiler ($(W_CC)) on PATH"; \
 	  echo "  libtacky's Windows image carries it: make docker-windows"; \
 	  exit 1; }
-	@for a in $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_OMEMO_A) $(WIN_OLM_A) \
+	@for a in $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_OMEMO_A) $(WIN_OLM_A) $(WIN_MATRIXRTC_A) \
 	          $(WIN_PREFIX)/lib/libssl.a $(WIN_PREFIX)/lib/libcrypto.a; do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \

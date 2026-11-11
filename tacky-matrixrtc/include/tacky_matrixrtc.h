@@ -115,30 +115,31 @@ extern "C" {
 /* ---- the session --------------------------------------------------------
  *
  * Events (tacky_matrixrtc_session_next_event), by "type", with their keys:
- *   joined       sid identity room room_sid server_version participants
+ *   Joined       sid identity room room_sid server_version participants
  *                ice_servers subscriber_primary sif_trailer(bytes)
  *                codecs(list of MIME types) ping_interval_ms ping_timeout_ms
- *   offer        sdp id mids     the server offers the subscriber connection
- *                                (mids: a dictionary mid -> track sid)
- *   answer       sdp id mids     the server answers our publisher offer
- *   trickle      target(publisher|subscriber) candidate(JSON) final
- *   track_published    cid track       one of ours is published
- *   track_unpublished  sid
- *   track_subscribed   sid
- *   participants participants    joined, changed or left (state 3)
- *   mute         sid muted       the server mutes one of ours
- *   leave        reason action(disconnect|resume|reconnect) can_reconnect
- *   reconnect    ice_servers     a resume worked
- *   refresh_token token          the token for the next reconnect
- *   pong         rtt_ms
- *   speakers     speakers: {sid level(per mille) active}...
- *   quality      quality: {sid quality score(per mille)}...
- *   timeout                      no pong for the ping timeout
- * A participant is {sid identity name state kind metadata publisher
- * tracks}; a track {sid kind(audio|video) name muted source mime mid width
- * height encrypted}; an ICE server {urls username credential}.
+ *   SubscriberOffer  sdp id mids    the server offers the subscriber
+ *                                   connection (mids: mid -> track sid)
+ *   PublisherAnswer  sdp id mids    the server answers our publisher offer
+ *   Trickle      target(0 publisher, 1 subscriber) candidate(JSON) final
+ *   TrackPublished    cid track     one of ours is published
+ *   TrackUnpublished  sid
+ *   TrackSubscribed   sid
+ *   ParticipantUpdate participants  joined, changed or left
+ *   Mute         sid muted          the server mutes one of ours
+ *   Leave        reason action(DISCONNECT|RESUME|RECONNECT) can_reconnect
+ *   Reconnected  ice_servers        a resume worked
+ *   RefreshToken jwt                the token for the next reconnect
+ *   Pong         rtt_ms
+ *   Speakers     speakers: {sid level(per mille) active}...
+ *   Quality      quality: {sid quality score(per mille)}...
+ *   Timeout                         no pong for the ping timeout
+ * A participant is {sid identity name state(JOINING|JOINED|ACTIVE|
+ * DISCONNECTED) kind metadata publisher tracks}; a track {sid
+ * kind(audio|video) name muted source mime mid width height encrypted}; an
+ * ICE server {urls username credential}.
  *
- * The order LiveKit wants: after "joined" the server offers the subscriber
+ * The order LiveKit wants: after Joined the server offers the subscriber
  * connection, the caller answers and trickles. To publish: add_track for
  * each track, then the publisher offer, which the session holds until
  * every pending add_track is published. tick sends the pings. A resume
@@ -175,8 +176,8 @@ int tacky_matrixrtc_session_next_event(tacky_matrixrtc_session_t *session, uint8
 /* The next frame to send (binary): 1, or 0 when there is none. */
 int tacky_matrixrtc_session_next_frame(tacky_matrixrtc_session_t *session, uint8_t *out, size_t out_cap,
                                        size_t *out_len);
-/* A track we will publish: `cid` our id for it until "track_published"
- * names its sid, `video` non-zero for video (one layer of width x height,
+/* A track we will publish: `cid` our id for it until TrackPublished names
+ * its sid, `video` non-zero for video (one layer of width x height,
  * no simulcast), `source` LiveKit's TrackSource (camera 1, microphone 2,
  * screen 3, screen audio 4), `stereo` and `disable_dtx` for audio,
  * `encrypted` non-zero for GCM, this library's frame encryption. */
@@ -204,7 +205,7 @@ int tacky_matrixrtc_session_leave(tacky_matrixrtc_session_t *session);
 /* After a resume: the subscriber connection's last offer and answer, the
  * subscriptions asked for, our tracks and those we paused. */
 int tacky_matrixrtc_session_sync_state(tacky_matrixrtc_session_t *session);
-/* The clock: a ping when the interval is up, and one "timeout" event when
+/* The clock: a ping when the interval is up, and one Timeout event when
  * no pong came for the timeout (the server's, else 30 s and 60 s). */
 int tacky_matrixrtc_session_tick(tacky_matrixrtc_session_t *session, int64_t now_ms);
 /* Idle 0, connecting 1, joined 2, resuming 3, closed 4. */
@@ -249,7 +250,7 @@ int tacky_matrixrtc_cryptor_remove_participant(tacky_matrixrtc_cryptor_t *crypto
 int tacky_matrixrtc_cryptor_bind_track(tacky_matrixrtc_cryptor_t *cryptor, const char *track,
                                        const char *participant);
 int tacky_matrixrtc_cryptor_unbind_track(tacky_matrixrtc_cryptor_t *cryptor, const char *track);
-/* The SFU's trailer of injected frames ("joined"'s sif_trailer). */
+/* The SFU's trailer of injected frames (Joined's sif_trailer). */
 int tacky_matrixrtc_cryptor_set_sif_trailer(tacky_matrixrtc_cryptor_t *cryptor, const uint8_t *trailer,
                                             size_t len);
 /* Encrypts one of our frames under our current key: 0, or PASS for an empty

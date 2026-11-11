@@ -18,6 +18,9 @@
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/omemo)
  *   X(Tackyolm)      the package tacky::olm, Olm and Megolm (Matrix's end-to-end
  *                    encryption) over tacky-olm (ext/olm)
+ *   X(Tackymatrixrtc) the package tacky::matrixrtc, MatrixRTC's media side
+ *                    (LiveKit signalling, frame encryption, key policy) over
+ *                    tacky-matrixrtc (ext/matrixrtc)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -37,5 +40,6 @@
     X(Tackycore)            \
     X(Tackyomemo)           \
     X(Tackyolm)             \
+    X(Tackymatrixrtc)       \
     X(Tackycrypto)            \
     TACKY_EXTENSIONS_AV(X)

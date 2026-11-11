@@ -205,6 +205,17 @@ fn track_value(t: &TrackInfo) -> Value {
     ])
 }
 
+/// `ParticipantInfo.State` by name.
+fn state_name(state: i32) -> &'static str {
+    match state {
+        0 => "JOINING",
+        1 => "JOINED",
+        2 => "ACTIVE",
+        3 => "DISCONNECTED",
+        _ => "UNKNOWN",
+    }
+}
+
 fn participants_value(ps: &[ParticipantInfo]) -> Value {
     Value::List(
         ps.iter()
@@ -213,7 +224,7 @@ fn participants_value(ps: &[ParticipantInfo]) -> Value {
                     ("sid".into(), Value::str(p.sid.clone())),
                     ("identity".into(), Value::str(p.identity.clone())),
                     ("name".into(), Value::str(p.name.clone())),
-                    ("state".into(), Value::Int(i64::from(p.state))),
+                    ("state".into(), Value::str(state_name(p.state))),
                     ("kind".into(), Value::Int(i64::from(p.kind))),
                     ("metadata".into(), Value::str(p.metadata.clone())),
                     ("publisher".into(), Value::bool(p.is_publisher)),
@@ -237,10 +248,11 @@ fn sdp_fields(sd: &SessionDescription) -> Vec<(&'static str, Value)> {
 
 impl Event {
     /// The event as a record ([`crate::record`]): a dictionary whose `type`
-    /// is `joined`, `offer`, `answer`, `trickle`, `track_published`,
-    /// `track_unpublished`, `track_subscribed`, `participants`, `mute`,
-    /// `leave`, `reconnect`, `refresh_token`, `pong`, `speakers`, `quality`
-    /// or `timeout`; include/tacky_matrixrtc.h lists each one's keys.
+    /// is `Joined`, `SubscriberOffer`, `PublisherAnswer`, `Trickle`,
+    /// `TrackPublished`, `TrackUnpublished`, `TrackSubscribed`,
+    /// `ParticipantUpdate`, `Mute`, `Leave`, `Reconnected`, `RefreshToken`,
+    /// `Pong`, `Speakers`, `Quality` or `Timeout` (the design's names);
+    /// include/tacky_matrixrtc.h lists each one's keys.
     pub fn to_record(&self) -> Value {
         match self {
             Event::Joined {
@@ -257,7 +269,7 @@ impl Event {
                 ping_interval_ms,
                 ping_timeout_ms,
             } => record(
-                "joined",
+                "Joined",
                 vec![
                     ("sid", Value::str(sid.clone())),
                     ("identity", Value::str(identity.clone())),
@@ -273,45 +285,45 @@ impl Event {
                     ("ping_timeout_ms", Value::Int(*ping_timeout_ms)),
                 ],
             ),
-            Event::Offer(sd) => record("offer", sdp_fields(sd)),
-            Event::Answer(sd) => record("answer", sdp_fields(sd)),
+            Event::Offer(sd) => record("SubscriberOffer", sdp_fields(sd)),
+            Event::Answer(sd) => record("PublisherAnswer", sdp_fields(sd)),
             Event::Trickle { subscriber, candidate, last } => record(
-                "trickle",
+                "Trickle",
                 vec![
-                    ("target", Value::str(if *subscriber { "subscriber" } else { "publisher" })),
+                    ("target", Value::Int(i64::from(*subscriber))),
                     ("candidate", Value::str(candidate.clone())),
                     ("final", Value::bool(*last)),
                 ],
             ),
             Event::TrackPublished { cid, track } => {
-                record("track_published", vec![("cid", Value::str(cid.clone())), ("track", track_value(track))])
+                record("TrackPublished", vec![("cid", Value::str(cid.clone())), ("track", track_value(track))])
             }
-            Event::TrackUnpublished { sid } => record("track_unpublished", vec![("sid", Value::str(sid.clone()))]),
-            Event::TrackSubscribed { sid } => record("track_subscribed", vec![("sid", Value::str(sid.clone()))]),
-            Event::Participants(ps) => record("participants", vec![("participants", participants_value(ps))]),
+            Event::TrackUnpublished { sid } => record("TrackUnpublished", vec![("sid", Value::str(sid.clone()))]),
+            Event::TrackSubscribed { sid } => record("TrackSubscribed", vec![("sid", Value::str(sid.clone()))]),
+            Event::Participants(ps) => record("ParticipantUpdate", vec![("participants", participants_value(ps))]),
             Event::Mute { sid, muted } => {
-                record("mute", vec![("sid", Value::str(sid.clone())), ("muted", Value::bool(*muted))])
+                record("Mute", vec![("sid", Value::str(sid.clone())), ("muted", Value::bool(*muted))])
             }
             Event::Leave { reason, action, can_reconnect } => record(
-                "leave",
+                "Leave",
                 vec![
                     ("reason", Value::Int(i64::from(*reason))),
                     (
                         "action",
                         Value::str(match *action {
-                            leave_action::RESUME => "resume",
-                            leave_action::RECONNECT => "reconnect",
-                            _ => "disconnect",
+                            leave_action::RESUME => "RESUME",
+                            leave_action::RECONNECT => "RECONNECT",
+                            _ => "DISCONNECT",
                         }),
                     ),
                     ("can_reconnect", Value::bool(*can_reconnect)),
                 ],
             ),
-            Event::Reconnect { ice_servers } => record("reconnect", vec![("ice_servers", ice_value(ice_servers))]),
-            Event::RefreshToken(t) => record("refresh_token", vec![("token", Value::str(t.clone()))]),
-            Event::Pong { rtt_ms } => record("pong", vec![("rtt_ms", Value::Int(*rtt_ms))]),
+            Event::Reconnect { ice_servers } => record("Reconnected", vec![("ice_servers", ice_value(ice_servers))]),
+            Event::RefreshToken(t) => record("RefreshToken", vec![("jwt", Value::str(t.clone()))]),
+            Event::Pong { rtt_ms } => record("Pong", vec![("rtt_ms", Value::Int(*rtt_ms))]),
             Event::Speakers(list) => record(
-                "speakers",
+                "Speakers",
                 vec![(
                     "speakers",
                     Value::List(
@@ -329,7 +341,7 @@ impl Event {
                 )],
             ),
             Event::Quality(list) => record(
-                "quality",
+                "Quality",
                 vec![(
                     "quality",
                     Value::List(
@@ -345,7 +357,7 @@ impl Event {
                     ),
                 )],
             ),
-            Event::Timeout => record("timeout", vec![]),
+            Event::Timeout => record("Timeout", vec![]),
         }
     }
 }

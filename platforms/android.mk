@@ -102,6 +102,7 @@ A_PREFIX    := $(A_OUT)/prefix
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_MATRIXRTC_DIR := $(TACKY_DIR)/tacky-matrixrtc
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -143,8 +144,10 @@ A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), a workspace of its own too,
 # always release, in the same target tree.
 A_OLM := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_olm.a
+# MatrixRTC's media side (tacky-matrixrtc, over tacky-crypto), the same way.
+A_MATRIXRTC := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_matrixrtc.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM) $(A_MATRIXRTC)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -251,6 +254,10 @@ $(A_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TA
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
+$(A_MATRIXRTC): $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(TACKY_MATRIXRTC_DIR)/Cargo.lock
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
 # ANDROID_DOCKER=0 because we are already inside the image that carries the NDK.
@@ -275,6 +282,7 @@ libtacky-android: android-deps
 	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
 	    ANDROID_OMEMO_A=$(A_OMEMO) \
 	    ANDROID_OLM_A=$(A_OLM) \
+	    ANDROID_MATRIXRTC_A=$(A_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)
