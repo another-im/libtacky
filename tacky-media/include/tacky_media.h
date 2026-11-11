@@ -740,6 +740,12 @@ typedef enum { TACKY_MEDIA_FRAME_SEND = 0, TACKY_MEDIA_FRAME_RECV = 1 } tacky_me
  * only. */
 #define TACKY_MEDIA_FRAME_ABI 1
 #define TACKY_MEDIA_FRAME_SLACK 64
+/* The frame and the transform's type are guarded by
+ * TACKY_MEDIA_FRAME_TRANSFORM_ABI: a frame cipher's header that repeats them
+ * (tacky_matrixrtc.h) uses the same guard, so both headers meet in one
+ * translation unit. */
+#ifndef TACKY_MEDIA_FRAME_TRANSFORM_ABI
+#define TACKY_MEDIA_FRAME_TRANSFORM_ABI 1
 typedef struct tacky_media_frame {
     uint32_t       abi;            /* TACKY_MEDIA_FRAME_ABI                    */
     int            kind;           /* TACKY_MEDIA_AUDIO or TACKY_MEDIA_VIDEO   */
@@ -764,6 +770,7 @@ typedef struct tacky_media_frame {
  * tacky-media. An out_len past out_cap drops the frame. */
 typedef int (*tacky_media_frame_transform_fn)(void *ctx, int direction, const char *track,
                                                tacky_media_frame *frame);
+#endif
 
 /* Put every encoded frame of the pc, both ways, through `fn` (with `ctx`
  * its first argument), from now on; NULL fn: none any more. Once it

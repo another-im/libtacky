@@ -279,7 +279,8 @@ void tacky_matrixrtc_transform_ctx_release(void *ctx);
 /* ---- the frame transform -------------------------------------------------
  *
  * tacky-media's frame transform hook (tacky_media.h, ABI 1.5), repeated
- * here verbatim so neither library includes the other's header. */
+ * here verbatim so neither library includes the other's header, behind
+ * the guard tacky_media.h puts on them as well. */
 #ifndef TACKY_MEDIA_FRAME_TRANSFORM_ABI
 #define TACKY_MEDIA_FRAME_TRANSFORM_ABI 1
 typedef struct tacky_media_frame {

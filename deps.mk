@@ -473,7 +473,9 @@ headers: check-cbindgen
 ##   build conditions (tacky_net_socket_* declared natively, not under
 ##   __EMSCRIPTEN__, the browser build that does not define it). embed/tacky.h is C over C
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
-##   so its compiler is its check.
+##   so its compiler is its check. tacky_matrixrtc.h is held to its crate the
+##   same way, and compiled with tacky_media.h in one unit both ways round
+##   (the frame transform's struct and type are in both, behind one guard).
 check-headers: check-cbindgen
 	@$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output .ffi-header.tmp $(FFI_DIR) 2>/dev/null; \
 	if cmp -s .ffi-header.tmp $(FFI_HEADER); then rm -f .ffi-header.tmp; echo "$(FFI_HEADER) is up to date"; \
@@ -493,6 +495,12 @@ check-headers: check-cbindgen
 	@printf '#include "tacky_matrixrtc.h"\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_MATRIXRTC_DIR)/include -x c - && \
 	 echo "tacky_matrixrtc.h compiles as C11 with -Werror"
+	@for order in 'tacky_media.h tacky_matrixrtc.h' 'tacky_matrixrtc.h tacky_media.h'; do \
+	   set -- $$order; \
+	   printf '#include "%s"\n#include "%s"\nstatic tacky_media_frame_transform_fn f = tacky_matrixrtc_frame_transform;\nint g(void) { return f != 0 && TACKY_MEDIA_FRAME_SLACK == 64 && TACKY_MEDIA_CODEC_AV1 == 5; }\n' $$1 $$2 | \
+	   $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_MATRIXRTC_DIR)/include \
+	     -I$(TACKY_DIR)/tacky-media/include -x c - || exit 1; done && \
+	 echo "tacky_media.h and tacky_matrixrtc.h compile together, either first, one frame transform type"
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
