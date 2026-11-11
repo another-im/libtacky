@@ -1393,6 +1393,29 @@ test backup-format-a-foreign-ephemeral-message-past-its-end-is-not-restored \
         }
     } -result {new 3600 1}
 
+test backup-format-a-row-stored-at-the-epoch-restores \
+    {a row an older build stored at time zero (before 1.2.9 our own device's <delay stamp='0000-...'/> was filed at the epoch, interop #29 B7-13 and B7-16) is exported with ts='0', and its own export restores, the row at zero beside the others, rather than the whole restore refused as a <row/> without a stamp} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw0]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id)
+                VALUES (1, 'juliet@capulet.lit', 0, 'juliet@capulet.lit', 'at the epoch', 'e-0'),
+                    (1, 'juliet@capulet.lit', 1000, 'juliet@capulet.lit', 'later', 'e-1')}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            $db eval {SELECT timestamp, body FROM chat_message WHERE server_id LIKE 'e-%' ORDER BY timestamp}
+        }
+    } -result {0 {at the epoch} 1000 later}
+
 test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {
         lassign [bf_dirs] root cfg data
