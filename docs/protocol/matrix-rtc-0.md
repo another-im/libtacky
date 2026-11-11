@@ -273,7 +273,8 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   type we subscribe to, else ours. A focus URL must be `https` (`wss` for
   generation B), carry no credentials, and name no private or loopback
   address unless the installation setting `matrix_rtc_private_focus` is
-  `1`. No focus: `groupcall <Warning>` `no-focus` and no join.
+  `1` (which allows private addresses, never plain `http` or `ws`). The
+  SFU URL the JWT service answers must be `wss` under the same rule. No focus: `groupcall <Warning>` `no-focus` and no join.
 - **Token** (`FetchToken`): generation A `<openid/>`, then `POST
   {livekit_service_url}/sfu/get` with `{"room", "openid_token":
   {access_token, token_type, matrix_server_name, expires_in}, "device_id"}`

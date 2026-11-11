@@ -67,8 +67,9 @@
 # stored; keys and tokens live in memory for the call.
 #
 # Settings (installation): `matrix_rtc_private_focus` 1 lets a focus and
-# the JWT service be on a private or loopback address (a test rig); unset
-# is 0.
+# the JWT service be on a private or loopback address (a test rig), still
+# over https and wss (tacky::http has no plain http off this machine);
+# unset is 0.
 #
 # Internal (client.tcl's message chain, matrix.tcl, groupcall.tcl):
 #   OnMessage STANZA       1 for the gateway's <state/> message, taken
@@ -1228,7 +1229,6 @@ snit::type tacky_matrixrtc {
         set private [$self PrivateFocus]
         set url [expr {[dict get $focus gen] eq "A" ? [dict get $focus livekit_service_url] : [dict get $focus url]}]
         set schemes [expr {[dict get $focus gen] eq "A" ? {https} : {wss}}]
-        if {$private} { lappend schemes http ws }
         if {![UrlOk $url $schemes $private]} {
             $self Fail $jid focus-untrusted "the call's server is not one this device dials: $url"
             return
@@ -1488,8 +1488,7 @@ snit::type tacky_matrixrtc {
         set url [J jval $r url]
         set jwt [J jval $r jwt]
         set private [$self PrivateFocus]
-        set schemes [expr {$private ? {wss ws} : {wss}}]
-        if {$jwt eq "" || ![UrlOk $url $schemes $private]} {
+        if {$jwt eq "" || ![UrlOk $url {wss} $private]} {
             $self Fail $jid focus-untrusted "the call's server named no usable SFU: $url"
             return
         }

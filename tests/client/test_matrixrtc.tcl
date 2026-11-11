@@ -669,7 +669,7 @@ test matrixrtc-no-focus-fails-the-start-with-a-warning \
     } -result {no-focus 1 matrixrtc 0 0}
 
 test matrixrtc-a-focus-on-a-private-address-is-refused \
-    {a member's focus on a private address is refused (focus-untrusted) unless matrix_rtc_private_focus is 1, which also lets the JWT service's answer name a ws:// SFU} \
+    {a member's focus on a private address is refused (focus-untrusted) unless matrix_rtc_private_focus is 1, which also lets the JWT service's answer name a wss:// SFU on one; TLS is wanted either way: a plain http focus or a ws:// SFU is focus-untrusted with the setting at 1 too} \
     {*}$::mxr::env -body {
         ::mxr::up
         ::mxr::bobJoins $::mxg::BOBJID 1000 https://10.0.0.5/jwt
@@ -677,12 +677,25 @@ test matrixrtc-a-focus-on-a-private-address-is-refused \
         ::mxg::pump
         set out [list [lmap e [::mxr::ev <Warning>] { dict get $e -code }]]
         [c cget -owner] setting set -key matrix_rtc_private_focus -value 1
+        set ::mxr::http::Answer [dict create status 200 error "" body {{"url":"wss://10.0.0.6:7880","jwt":"J"}}]
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [lindex $::mxr::http::Asked end 2] [dict get [lindex $::mxr::ws::Conns end] url]
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        set conns [llength $::mxr::ws::Conns]
         set ::mxr::http::Answer [dict create status 200 error "" body {{"url":"ws://10.0.0.6:7880","jwt":"J"}}]
         c groupcall join -jid $::mxg::BOBJID
         ::mxg::pump
+        lappend out [expr {[llength $::mxr::ws::Conns] - $conns}] [lindex [lmap e [::mxr::ev <Warning>] { dict get $e -code }] end]
+        ::mxr::bobLeaves $::mxg::BOBJID
+        ::mxr::bobJoins $::mxg::BOBJID 1000 http://10.0.0.5/jwt
+        set asked [llength $::mxr::http::Asked]
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
         [c cget -owner] setting set -key matrix_rtc_private_focus -value ""
-        lappend out [lindex $::mxr::http::Asked end 2] [dict get [lindex $::mxr::ws::Conns end] url]
-    } -result {focus-untrusted 1 ws://10.0.0.6:7880/rtc?access_token=J&protocol=17}
+        lappend out [expr {[llength $::mxr::http::Asked] - $asked}] [lindex [lmap e [::mxr::ev <Warning>] { dict get $e -code }] end]
+    } -result {focus-untrusted 1 wss://10.0.0.6:7880/rtc?access_token=J&protocol=17 0 focus-untrusted 0 focus-untrusted}
 
 test matrixrtc-a-media-backend-without-frame-access-cannot-join \
     {without media ABI 1.5's frameTransform the join is refused with <Warning> -code no-e2ee and <Left>: Element encrypts every call's frames} \
