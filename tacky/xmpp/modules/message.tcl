@@ -6177,11 +6177,18 @@ snit::type tacky_message {
         # encrypted (an aesgcm:// url). An album's announcement is the
         # files' thumbnails and hashes in the clear, which an encrypted
         # file keeps to itself.
+        # Not a file we upload for a chat behind a registered gateway
+        # (R1-24 of the tackygram 0.5 review): it goes to the gateway's
+        # own service in the clear when it has one (AlbumNext passes the
+        # chat), so the album keeps its form; one the gateway does not
+        # take goes to our service encrypted (AlbumNext's -encrypt) and
+        # the announcement is the gateway's to read anyway.
         set sealed [expr {$encMode ne ""}]
         if {!$sealed && [$self NeverPlainFiles]} {
+            set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
             foreach f $files {
                 set u [dict getdef $f url ""]
-                if {$u eq "" || [is_media_key_url $u]} { set sealed 1 }
+                if {($u eq "" && !$atGateway) || [is_media_key_url $u]} { set sealed 1 }
             }
         }
         if {$at eq "" && ($sealed || $hashless || !$referable
@@ -6294,7 +6301,14 @@ snit::type tacky_message {
         set i 0
         foreach att $atts {
             if {[dict getdef $att url ""] eq ""} {
-                $client file upload -id $ts -path [dict getdef $att path ""] -encrypt 0 \
+                # The chat's gateway's own service when it has one (R1-24 of
+                # the tackygram 0.5 review: the album's files went to our
+                # server in the clear); else ours, encrypted only under
+                # file_never_plain, which keeps an album in the clear only
+                # for a chat at a gateway (send_album's `sealed`).
+                $client file upload -id $ts -path [dict getdef $att path ""] \
+                    -encrypt [$self NeverPlainFiles] \
+                    -peer [$self UploadPeer $chatJid ""] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
                     -onerror [mymethod OnAlbumUploadError $chatJid $oid $ts $i]

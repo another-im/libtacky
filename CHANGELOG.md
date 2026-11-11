@@ -13,8 +13,9 @@ Host-visible
   the slot is asked of that JID, in the clear over TLS whatever
   `file_never_plain` says: the gateway is the recipient's side, and
   nothing of the file is stored on the account's server.
-  `message send_file`, a forward's re-upload and `message upload_slot`
-  (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
+  `message send_file`, `send_album` (whose files then keep the album's
+  one-row form under `file_never_plain` too), a forward's re-upload and
+  `message upload_slot` (whose answer then says `encrypt` 0) do so; an OMEMO chat and a
   scheduled file keep to the account's own service (`message
   upload_slot` takes `at` for a host's scheduled file). A peer that lists
   no uploads, or gives no slot, leaves the file to the account's own
