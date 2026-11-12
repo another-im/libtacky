@@ -100,6 +100,40 @@ test storage-open-waits-for-a-lock-held-elsewhere {a store opened while another 
         list $held $ok [expr {$ok ? $err : [[::_busystore db] onecolumn {SELECT count(*) FROM t}]}]
     } -result {1 0 2}
 
+# The open's migration of an existing file reads the schema, then writes
+# (FillMessageIds' UPDATE, the FTS settings). As a deferred transaction, a
+# commit by another connection in between -- the live account's, beside an
+# export opening the same file -- made the write fail at once with "database
+# is locked" (SQLITE_BUSY_SNAPSHOT, which no busy_timeout waits out;
+# interop #34 batch 8, a sealed `storage export` right after a plain one on a
+# fresh store). The migration now takes the write lock first.
+test storage-open-migration-survives-a-commit-in-between {a store opened while another connection commits between the open's schema reads and its first write opens; the other writer waits for it rather than the open failing "database is locked"} \
+    -setup {
+        set dir [file tempdir tacky-storage-snap]
+        set path [file join $dir snap.aps]
+        tacky_store ::_snapstore -path $path
+        [::_snapstore db] eval {INSERT INTO app_state (module, key, value) VALUES ('t', 'k', CAST('0' AS BLOB))}
+        ::_snapstore destroy
+        sqlite3 ::_other $path
+        ::_other eval {PRAGMA busy_timeout = 100}
+        set ::_otherSaid ""
+        rename ::tacky::core::storage::FillMessageIds ::tacky::core::storage::FillMessageIds.real
+        proc ::tacky::core::storage::FillMessageIds {db} {
+            set ::_otherSaid [expr {[catch {::_other eval {UPDATE app_state SET value = CAST('1' AS BLOB)
+                WHERE module = 't' AND key = 'k'}} e] ? "waited" : "committed"}]
+            ::tacky::core::storage::FillMessageIds.real $db
+        }
+    } -cleanup {
+        rename ::tacky::core::storage::FillMessageIds {}
+        rename ::tacky::core::storage::FillMessageIds.real ::tacky::core::storage::FillMessageIds
+        catch {::_snapstore destroy}
+        catch {::_other close}
+        file delete -force -- $dir
+    } -body {
+        set ok [catch {tacky_store ::_snapstore -path $path} err]
+        list $ok [expr {$ok ? $err : "open"}] $::_otherSaid
+    } -result {0 open waited}
+
 # -- bursts: one commit for a run of writes ---------------------------------
 # Each case's database in a directory of its own (file tempdir, unique per
 # call): two runners of the suite on one checkout -- two gate lanes -- never

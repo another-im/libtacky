@@ -114,6 +114,44 @@ test storage-backup-import-restores-the-custom-tags-at-once \
         list [expr {"Work" in $before}] [expr {"Work" in [lmap g [t2 tags list] { dict get $g name }]}]
     } -result {0 1}
 
+# interop #34 batch 8: a sealed `storage export` right after a plain one on
+# a fresh store, the account live, failed once "Error in constructor:
+# database is locked": each export opens the account's file beside the live
+# connection, whose commit between the open's schema reads and its first
+# write broke the open's deferred migration (SQLITE_BUSY_SNAPSHOT). The live
+# connection's write is made to land there on every open.
+test storage-backup-plain-then-sealed-beside-a-live-writer \
+    {a plain export and at once a sealed one, the live account's connection committing in the middle of each export's open of its file, both succeed; the live writer waits for the open} \
+    -setup {
+        backuptest_stub_tacky
+        lassign [backuptest_newdirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        backuptest_populate ::t $data
+        sqlite3 ::_live [file join $data foo@example.com.aps]
+        ::_live eval {PRAGMA busy_timeout = 100}
+        set ::_liveSaid {}
+        rename ::tacky::core::storage::FillMessageIds ::tacky::core::storage::FillMessageIds.real
+        proc ::tacky::core::storage::FillMessageIds {db} {
+            if {[string match *foo@example.com.aps \
+                    [$db onecolumn {SELECT file FROM pragma_database_list WHERE name = 'main'}]]} {
+                lappend ::_liveSaid [expr {[catch {::_live eval {INSERT OR REPLACE INTO app_state
+                    (module, key, value) VALUES ('live', 'tick', randomblob(8))}}] ? "waited" : "committed"}]
+            }
+            ::tacky::core::storage::FillMessageIds.real $db
+        }
+    } -cleanup {
+        rename ::tacky::core::storage::FillMessageIds {}
+        rename ::tacky::core::storage::FillMessageIds.real ::tacky::core::storage::FillMessageIds
+        catch {::_live close}
+        catch {t destroy}
+        backuptest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set plain [catch {t storage export -path [file join $cfg me.xml] -format plain} e1]
+        set sealed [catch {t storage export -path [file join $cfg me.aimbak] -passphrase "correct horse"} e2]
+        list $plain [expr {$plain ? $e1 : "ok"}] $sealed [expr {$sealed ? $e2 : "ok"}] $::_liveSaid
+    } -result {0 ok 0 ok {waited waited}}
+
 test storage-backup-round-trip \
     {a plaintext install exports, the file inspects without its passphrase, and a fresh install imports it encrypted with the same accounts and a new device's OMEMO state} \
     -setup {
