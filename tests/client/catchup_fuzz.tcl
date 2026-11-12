@@ -844,6 +844,12 @@ proc sim::seed {seed nEvents {force {}}} {
             set lost [sim::check]
             set inv [sim::inversions]
         }
+        # A fault (messagestore Fault) is a finding of its own, each one
+        # the seed met; the run went on past it, as a user's would.
+        foreach f [tacky_messagestore TakeFaults] {
+            lappend lost [list FAULT [dict get $f what] [dict get $f error]]
+            if {$::sim::verbose} { puts "FAULT [dict get $f trace]" }
+        }
         uplevel #0 [dict get $tenv -cleanup]
     } finally {
         sim::useClock 0

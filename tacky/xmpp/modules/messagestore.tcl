@@ -116,6 +116,15 @@ snit::type tacky_messagestore {
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
     typevariable RearchiveWindowUs 900000000
+    # The faults met (Fault), every store's, oldest first, each a dict
+    # {what W error E trace T}, FaultsMax at most (the oldest go): what a
+    # harness reads and clears (TakeFaults) -- tacky_env fails the test
+    # that met one, the fuzzers report each. Nothing in the library reads it.
+    typevariable Faults {}
+    typevariable FaultsMax 64
+    # The faults logged already, once each per store: a broken row is read
+    # again by every page and chat-list update it is on.
+    variable FaultsSaid {}
 
     constructor args {
         $self configurelist $args
@@ -4119,7 +4128,87 @@ snit::type tacky_messagestore {
     # Single enrichment point for stored rows -> message dicts. All get methods
     # funnel through here; event emitters read back via `get ids` so live
     # messages are enriched too.
+    #
+    # A row that cannot be read in full is a bug in the reading, not in the
+    # row (2f4d273b: one reply with no to= failed every history page and
+    # chat-list update it was on, the whole chat unreadable): it is read as
+    # FaultRow has it, in its place, and logged (Fault). The row is kept as
+    # stored, so the version that fixes the bug reads it in full.
     method RowToDict {row} {
+        if {[catch {$self RowToDictFull $row} d opts]} {
+            $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
+                $d $opts
+            return [FaultRow $row]
+        }
+        return $d
+    }
+
+    # A fault met at $what (RowToDict, message.tcl CatchupPage): logged,
+    # with the trace jlog redacts, and kept in Faults, once per $what for
+    # this store. The caller goes on as a user's library does; whether a
+    # fault fails anything is the harness's word (TakeFaults).
+    method Fault {what msg opts} {
+        if {[dict exists $FaultsSaid $what]} return
+        if {[dict size $FaultsSaid] >= 256} { set FaultsSaid {} }
+        dict set FaultsSaid $what 1
+        set trace [dict getdef $opts -errorinfo ""]
+        catch {jlog error "fault: $what: $msg\n$trace" -obj $self}
+        lappend Faults [dict create what $what error $msg trace $trace]
+        if {[llength $Faults] > $FaultsMax} { set Faults [lrange $Faults end-[expr {$FaultsMax - 1}] end] }
+        return
+    }
+
+    # The faults met since the last call (Faults), and forgotten.
+    typemethod TakeFaults {} {
+        set out $Faults
+        set Faults {}
+        return $out
+    }
+
+    # The Message a row RowToDict could not read is drawn as: `fault` read,
+    # and only what the row holds as plain columns -- its ids, chat, sender,
+    # stamps and state -- none of what is derived from them (the reply's
+    # quote, the reactions, the thread's root, the styling). Its text is the
+    # body as stored when the row is a plain text message; anything else (a
+    # file, whose body may be an aesgcm:// URL with its key, a call, a
+    # notice, an invitation, a poll, a card, a place, an OMEMO placeholder)
+    # is FaultText. A tombstone stays one. A host that knows no `fault`
+    # still draws the text.
+    proc FaultRow {row} {
+        set d {}
+        foreach k {id timestamp chat_jid from_jid from_resource server_id own_id
+                   origin_id occupant_id edited_ts reply_id reply_to raw_xml
+                   server_status remote_status encryption sender_fp fail_reason
+                   thread thread_parent} {
+            if {[dict exists $row $k]} { dict set d $k [dict get $row $k] }
+        }
+        set ts [dict getdef $row timestamp 0]
+        dict set d timestamp [expr {[string is entier -strict $ts] ? $ts : 0}]
+        set ets [dict getdef $row edited_ts 0]
+        dict set d edited_ts [expr {[string is entier -strict $ets] ? $ets : 0}]
+        dict set d edited [expr {[dict get $d edited_ts] != 0}]
+        set retracted [expr {[string is true -strict [dict getdef $row retracted 0]]}]
+        dict set d retracted $retracted
+        dict set d is_outgoing [expr {[dict getdef $row own_id ""] ne ""}]
+        dict set d mentions_me 0
+        dict set d sticker 0
+        dict set d fault read
+        if {$retracted} { return $d }
+        set plain [expr {[dict getdef $row kind message] eq "message"}]
+        foreach k {attachments call invite notice poll contact location attach
+                   unreadable unreadable_run} {
+            if {[dict getdef $row $k ""] ne ""} { set plain 0 }
+        }
+        set body [dict getdef $row body ""]
+        if {!$plain || $body eq ""} { set body [FaultText] }
+        dict set d content [dict create type text body $body]
+        return $d
+    }
+
+    # The text a fault row (FaultRow) shows when it has none of its own to.
+    proc FaultText {} { return "This message could not be displayed." }
+
+    method RowToDictFull {row} {
         # `body` is the text as it was sent, directives and all: XEP-0393 §8
         # says the directives stay on screen, and the search's match offsets
         # index this same string. The tree the clients draw (`styled`,

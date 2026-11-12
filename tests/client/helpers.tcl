@@ -342,7 +342,12 @@ $clientRef.conn fire_ready 0" {}]
         lappend layers [list $opts(-extra-setup) {}]
     }
 
-    set setupBody "set ::_tacky_env_stack {}\n"
+    # A fault (messagestore Fault: a row RowToDict could not read, an
+    # archive result CatchupPage could not file) is met as a user's library
+    # meets it, and fails the test that met it here, at cleanup, with its
+    # trace. The record starts empty; a test that means to meet one takes
+    # it itself (tacky_messagestore TakeFaults).
+    set setupBody "tacky_messagestore TakeFaults\nset ::_tacky_env_stack {}\n"
     foreach layer $layers {
         lassign $layer do undo
         append setupBody $do \n
@@ -371,6 +376,10 @@ $clientRef.conn fire_ready 0" {}]
                 unset -nocomplain _u _e
             }
         }
+        foreach _f [tacky_messagestore TakeFaults] {
+            lappend _errs "fault at [dict get $_f what]: [dict get $_f error]\n[dict get $_f trace]"
+        }
+        unset -nocomplain _f
         if {[llength $_errs]} {
             set _msg "tacky_env cleanup: [join $_errs {; }]"
             unset _errs

@@ -1801,6 +1801,12 @@ proc sim::seed {seed nEvents {opts {}}} {
     if {[catch {sim::run $seed $nEvents} err]} {
         sim::fail error "run: $err [string range $::errorInfo 0 600]"
     }
+    # A fault (messagestore Fault) is a finding of its own, each one the
+    # seed met; the run went on past it, as a user's would.
+    foreach f [tacky_messagestore TakeFaults] {
+        sim::fail fault "[dict get $f what]: [dict get $f error]"
+        if {$::sim::verbose} { puts "FAULT [dict get $f trace]" }
+    }
     catch {$::_client bus unsubscribe ::sim}
     set ::sim::virtual 0
     set ::sim::timers {}

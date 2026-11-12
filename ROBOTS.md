@@ -643,6 +643,29 @@ old session's directed presence (sm.tcl FreshReplay) -- a room status or
 nick change -- to rooms it is not in, which ejabberd takes for a join (most
 of the fuzzer's ejabberd ghosts).
 
+**A fault stays with its message (2026-11-11, since 1.2.14).** A live
+stanza whose handling raises was already its own: session.tcl Deliver
+reports it through bgerror and goes on, connection.tcl acks it either way.
+What was not is a batch: one stored row RowToDict could not read failed
+every history page and chat-list update it was on (2f4d273b, a whole chat
+unreadable), and one archive result CatchupPage could not file took its
+whole page back. Now such a row is read as messagestore FaultRow has it, in
+its place: `fault` read, its plain columns only, its body as stored when it
+is a plain text message (never a file's, which may be an aesgcm:// URL with
+its key), else "This message could not be displayed." The row is kept as
+stored, so the fix reads it in full. Each archive result is its own
+savepoint, and one that raises takes back its own writes alone. Both are
+logged and recorded once per row (messagestore Fault). They are a net for
+users, not a fix, and there is one mode: the suites and fuzzers run what a
+user's library runs and read the record (`tacky_messagestore TakeFaults`).
+tacky_env's cleanup fails a test that left a fault in it, with its trace
+(a test that meets one on purpose takes it itself, as
+test_messagestore_fault.tcl does); catchup_fuzz.tcl and muc_fuzz.tcl report
+each fault a seed met as a finding and go on. Not done: a live stanza that raises before it is stored is acked and lost
+to the view (a fault row there would freeze half-done state, and its ids
+would make the archive's copy a duplicate); a quarantine of such stanzas,
+replayed by the version that fixes them, is the follow-up.
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite

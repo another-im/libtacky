@@ -2394,217 +2394,232 @@ snit::type tacky_message {
         try {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
-                set ownRow 0
-                set roomCopy 0
-                set resultSid [xsearch $resultNode -get @id]
-                if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
-                if {$fixedChatJid ne ""} {
-                    set chatJid $fixedChatJid
-                } else {
-                    set fwdNode [lindex [xsearch $resultNode forwarded \
-                                            -ns urn:xmpp:forward:0] 0]
-                    set msgNode [$client ingressAddresses \
-                        [lindex [xsearch $fwdNode message] 0]]
-                    if {$msgNode eq ""} {
-                        jlog warn "MAM: skipping result with unroutable address" \
-                            -stanza $resultNode
-                        continue
-                    }
-
-                    set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
-
-                    # A PM in the account archive goes to its room/nick chat,
-                    # as it does live (PeerChat).
-                    if {[string equal -nocase $fromBare $myBareJid]} {
-                        set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
-                        set ownRow 1
-                    } else {
-                        set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
-                        # A room-relayed invite goes to the room's chat, as live,
-                        # and only where live would have taken it: from a room
-                        # we know or the stranger rule admits (muc's
-                        # RoomKnownOrAdmitted). One live would have asked the
-                        # room about (VetInvite) is not asked now, and dropped.
-                        # Since 1.2.6 one live would have asked the room about
-                        # is asked now too (muc ArchivedInvite), filed once the
-                        # room answers as a conference (FileVettedInvites).
-                        set inviteChat [$self InviteChat $msgNode]
-                        if {$inviteChat ne ""} {
-                            set iFrom [xsearch $msgNode -get @from]
-                            if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
-                                    && ![$client muc ArchiveVetted $iFrom]} {
-                                if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
-                                    jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
-                                } else {
-                                    jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
-                                }
+                # One savepoint a result (messagestore transaction nests):
+                # a result that fails to be filed is a bug in the filing,
+                # and takes back its own writes only, logged (messagestore
+                # Fault), the rest of the page filed and committed; it used
+                # to take the whole page back with it.
+                set code [catch {$messagestore transaction {
+                    # One pass: a `continue` below ends the result here, inside
+                    # the savepoint (out of the method it would be an error).
+                    foreach _ once {
+                        set ownRow 0
+                        set roomCopy 0
+                        set resultSid [xsearch $resultNode -get @id]
+                        if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
+                        if {$fixedChatJid ne ""} {
+                            set chatJid $fixedChatJid
+                        } else {
+                            set fwdNode [lindex [xsearch $resultNode forwarded \
+                                                    -ns urn:xmpp:forward:0] 0]
+                            set msgNode [$client ingressAddresses \
+                                [lindex [xsearch $fwdNode message] 0]]
+                            if {$msgNode eq ""} {
+                                jlog warn "MAM: skipping result with unroutable address" \
+                                    -stanza $resultNode
                                 continue
                             }
-                            set chatJid $inviteChat
-                        }
-                    }
-                    # MUC/Sub: the service archives a subscribed room's messages
-                    # under our JID too, so this archive holds them beside the
-                    # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
-                    # A groupchat from such a room (or ours to it) is filed in
-                    # the room's chat, as the room's own archive would file it.
-                    # ejabberd keeps the event itself there: the room's
-                    # pubsub#event wrapper, from its bare JID, round the
-                    # groupchat (MucsubArchived), filed as the groupchat is.
-                    if {[$self MucsubArchived $msgNode] ne ""} {
-                        set chatJid [jid norm [xsearch $msgNode -get @from]]?join
-                        set roomCopy 1
-                    } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
-                        set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
-                        if {[jid valid $peer]} {
-                            set room [jid norm [jid bare $peer]]
-                            if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
-                                set chatJid ${room}?join
+
+                            set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
+
+                            # A PM in the account archive goes to its room/nick chat,
+                            # as it does live (PeerChat).
+                            if {[string equal -nocase $fromBare $myBareJid]} {
+                                set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
+                                set ownRow 1
+                            } else {
+                                set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
+                                # A room-relayed invite goes to the room's chat, as live,
+                                # and only where live would have taken it: from a room
+                                # we know or the stranger rule admits (muc's
+                                # RoomKnownOrAdmitted). One live would have asked the
+                                # room about (VetInvite) is not asked now, and dropped.
+                                # Since 1.2.6 one live would have asked the room about
+                                # is asked now too (muc ArchivedInvite), filed once the
+                                # room answers as a conference (FileVettedInvites).
+                                set inviteChat [$self InviteChat $msgNode]
+                                if {$inviteChat ne ""} {
+                                    set iFrom [xsearch $msgNode -get @from]
+                                    if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
+                                            && ![$client muc ArchiveVetted $iFrom]} {
+                                        if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
+                                            jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
+                                        } else {
+                                            jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
+                                        }
+                                        continue
+                                    }
+                                    set chatJid $inviteChat
+                                }
+                            }
+                            # MUC/Sub: the service archives a subscribed room's messages
+                            # under our JID too, so this archive holds them beside the
+                            # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
+                            # A groupchat from such a room (or ours to it) is filed in
+                            # the room's chat, as the room's own archive would file it.
+                            # ejabberd keeps the event itself there: the room's
+                            # pubsub#event wrapper, from its bare JID, round the
+                            # groupchat (MucsubArchived), filed as the groupchat is.
+                            if {[$self MucsubArchived $msgNode] ne ""} {
+                                set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
+                            } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
+                                set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
+                                if {[jid valid $peer]} {
+                                    set room [jid norm [jid bare $peer]]
+                                    if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
+                                        set chatJid ${room}?join
+                                        set roomCopy 1
+                                    }
+                                }
+                            }
+                        }
+
+                        # A JID the account blocks (XEP-0191): live, the server
+                        # keeps its messages from us (§3.6), but the archive may
+                        # hold some, kept before the block or archived ahead of the
+                        # check, and a catch-up or a first walk on a new device
+                        # brought them back, stored and alerted on. Not stored, as
+                        # a stranger's is not.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                                && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
+                                && $blocked} {
+                            jlog debug "MAM: message from $fromBare dropped: the account blocks it"
+                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
+                        # The stranger rule (OnMessage) holds for what the archive kept
+                        # while we were away as much as for what arrives live: a
+                        # stranger's message is not stored, not alerted on and, sealed,
+                        # never opened (no pre-key spent, no heartbeat or heal sent
+                        # back, which would tell the stranger this account reads).
+                        # Our own copies, a subscribed room's, an invite the rule
+                        # already judged (RoomKnownOrAdmitted) and a PM from a room we
+                        # know pass, as they do live. It still bounds the page.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                                && ![dict exists $pageWrote $fromBare]
+                                && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
+                            jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                            # A page further down this run may hold our message to
+                            # them (a walk newest-first): kept until the run ends.
+                            if {!$replay} { $self HoldStranger $fromBare $resultNode }
+                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
+                        set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
+                        set verdict [dict get $r verdict]
+                        if {[dict exists $r timestamp]} {
+                            set rts [dict get $r timestamp]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                        }
+                        # A reaction/edit/retract updates a stored message's display; it
+                        # isn't a citizen and doesn't bound a hole (like drop).
+                        if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
+                        # drop = displayless new stanza; doesn't bound a hole (as before).
+                        if {$verdict eq "drop"} continue
+
+                        set msgTs [dict get $r timestamp]
+                        # Our archive holds a room's messages only while we were not
+                        # joined to it, so it speaks for no span of the room's chat: a
+                        # copy neither sweeps the chat's holes nor places one.
+                        if {$roomCopy} {
+                            dict set roomCopies $chatJid 1
+                        } else {
+                            if {![dict exists $perChatMin $chatJid]
+                                || $msgTs < [dict get $perChatMin $chatJid]} {
+                                dict set perChatMin $chatJid $msgTs
+                            }
+                            if {![dict exists $perChatMax $chatJid]
+                                || $msgTs > [dict get $perChatMax $chatJid]} {
+                                dict set perChatMax $chatJid $msgTs
+                            }
+                        }
+                        if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
+                            || $msgTs > [dict get $perChatOwnMax $chatJid])} {
+                            dict set perChatOwnMax $chatJid $msgTs
+                        }
+
+                        switch $verdict {
+                            confirmed {
+                                # pending->"" echo; not an overlap proof
+                                $self HandleConfirmation $chatJid \
+                                    [list [dict get $r reconciled]]
+                            }
+                            new {
+                                # XEP-0172 §4.3, as live (OnMessage): the archive's
+                                # copy of the peer's own message names them too.
+                                if {!$ownRow && !$roomCopy} {
+                                    set cMsg [lindex [xsearch [lindex [xsearch $resultNode forwarded \
+                                        -ns urn:xmpp:forward:0] 0] message] 0]
+                                    if {$cMsg ne "" && ![catch {jid norm [jid bare [xsearch $cMsg -get @from]]} cFrom]} {
+                                        set cNick [$self CarriedNick $chatJid $cFrom $cMsg]
+                                        if {$cNick ne ""} { lappend carriedNicks $cFrom $cNick $msgTs }
+                                    }
+                                }
+                                # A direct file's announcement read here rather than
+                                # live goes onto the row its session made, as live.
+                                set newMsg [dict get $r msg]
+                                if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
+                                if {$peekFloor ne "" && $msgTs >= $peekFloor} {
+                                    set at [$messagestore rowAt $chatJid $msgTs]
+                                    if {$at ne "" && [dict getdef $at server_id ""] ne ""
+                                            && ![dict exists $seenSids [dict get $at server_id]]} {
+                                        dict set newMsg before_stored 1
+                                    }
+                                }
+                                set result [$messagestore store [list $newMsg]]
+                                # A row kept sealed for the walk to open in order
+                                # (the peek's, verdict `sealed`) is no arrival yet.
+                                if {[llength [dict get $result inserted]] > 0
+                                        && ![dict getdef $r sealed 0]} {
+                                    dict incr perChatCount $chatJid
+                                    if {!$ownRow} { incr peerRows }
+                                }
+                            }
+                            unreadable {
+                                # Counted in its day's run, not in the chat's
+                                # catch-up count: nothing to alert about.
+                                if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                            }
+                            duplicate {
+                                if {!$ownRow && ![dict getdef $r sealed 0]} { incr peerRows }
+                                if {[dict getdef $r clock server] eq "server"} {
+                                    $self Relocate $chatJid $r
+                                }
+                            }
+                            opened {
+                                # The walk's copy of a row the peek kept sealed,
+                                # opened in order: patched in place, and an
+                                # arrival of this page when it reads as a message
+                                # (the peek counted the placeholder for nothing).
+                                if {[$self ApplyOpened $chatJid $r]} {
+                                    dict incr perChatCount $chatJid
+                                    if {!$ownRow} { incr peerRows }
+                                }
                             }
                         }
                     }
-                }
-
-                # A JID the account blocks (XEP-0191): live, the server
-                # keeps its messages from us (§3.6), but the archive may
-                # hold some, kept before the block or archived ahead of the
-                # check, and a catch-up or a first walk on a new device
-                # brought them back, stored and alerted on. Not stored, as
-                # a stranger's is not.
-                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
-                        && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
-                        && $blocked} {
-                    jlog debug "MAM: message from $fromBare dropped: the account blocks it"
-                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                    continue
-                }
-                # The stranger rule (OnMessage) holds for what the archive kept
-                # while we were away as much as for what arrives live: a
-                # stranger's message is not stored, not alerted on and, sealed,
-                # never opened (no pre-key spent, no heartbeat or heal sent
-                # back, which would tell the stranger this account reads).
-                # Our own copies, a subscribed room's, an invite the rule
-                # already judged (RoomKnownOrAdmitted) and a PM from a room we
-                # know pass, as they do live. It still bounds the page.
-                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
-                        && ![dict exists $pageWrote $fromBare]
-                        && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
-                    jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
-                    # A page further down this run may hold our message to
-                    # them (a walk newest-first): kept until the run ends.
-                    if {!$replay} { $self HoldStranger $fromBare $resultNode }
-                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                    continue
-                }
-                set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
-                set verdict [dict get $r verdict]
-                if {[dict exists $r timestamp]} {
-                    set rts [dict get $r timestamp]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                }
-                # A reaction/edit/retract updates a stored message's display; it
-                # isn't a citizen and doesn't bound a hole (like drop).
-                if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
-                # drop = displayless new stanza; doesn't bound a hole (as before).
-                if {$verdict eq "drop"} continue
-
-                set msgTs [dict get $r timestamp]
-                # Our archive holds a room's messages only while we were not
-                # joined to it, so it speaks for no span of the room's chat: a
-                # copy neither sweeps the chat's holes nor places one.
-                if {$roomCopy} {
-                    dict set roomCopies $chatJid 1
-                } else {
-                    if {![dict exists $perChatMin $chatJid]
-                        || $msgTs < [dict get $perChatMin $chatJid]} {
-                        dict set perChatMin $chatJid $msgTs
-                    }
-                    if {![dict exists $perChatMax $chatJid]
-                        || $msgTs > [dict get $perChatMax $chatJid]} {
-                        dict set perChatMax $chatJid $msgTs
-                    }
-                }
-                if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
-                    || $msgTs > [dict get $perChatOwnMax $chatJid])} {
-                    dict set perChatOwnMax $chatJid $msgTs
-                }
-
-                switch $verdict {
-                    confirmed {
-                        # pending->"" echo; not an overlap proof
-                        $self HandleConfirmation $chatJid \
-                            [list [dict get $r reconciled]]
-                    }
-                    new {
-                        # XEP-0172 §4.3, as live (OnMessage): the archive's
-                        # copy of the peer's own message names them too.
-                        if {!$ownRow && !$roomCopy} {
-                            set cMsg [lindex [xsearch [lindex [xsearch $resultNode forwarded \
-                                -ns urn:xmpp:forward:0] 0] message] 0]
-                            if {$cMsg ne "" && ![catch {jid norm [jid bare [xsearch $cMsg -get @from]]} cFrom]} {
-                                set cNick [$self CarriedNick $chatJid $cFrom $cMsg]
-                                if {$cNick ne ""} { lappend carriedNicks $cFrom $cNick $msgTs }
-                            }
-                        }
-                        # A direct file's announcement read here rather than
-                        # live goes onto the row its session made, as live.
-                        set newMsg [dict get $r msg]
-                        if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
-                        if {$peekFloor ne "" && $msgTs >= $peekFloor} {
-                            set at [$messagestore rowAt $chatJid $msgTs]
-                            if {$at ne "" && [dict getdef $at server_id ""] ne ""
-                                    && ![dict exists $seenSids [dict get $at server_id]]} {
-                                dict set newMsg before_stored 1
-                            }
-                        }
-                        set result [$messagestore store [list $newMsg]]
-                        # A row kept sealed for the walk to open in order
-                        # (the peek's, verdict `sealed`) is no arrival yet.
-                        if {[llength [dict get $result inserted]] > 0
-                                && ![dict getdef $r sealed 0]} {
-                            dict incr perChatCount $chatJid
-                            if {!$ownRow} { incr peerRows }
-                        }
-                    }
-                    unreadable {
-                        # Counted in its day's run, not in the chat's
-                        # catch-up count: nothing to alert about.
-                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
-                    }
-                    duplicate {
-                        if {!$ownRow && ![dict getdef $r sealed 0]} { incr peerRows }
-                        if {[dict getdef $r clock server] eq "server"} {
-                            $self Relocate $chatJid $r
-                        }
-                    }
-                    opened {
-                        # The walk's copy of a row the peek kept sealed,
-                        # opened in order: patched in place, and an
-                        # arrival of this page when it reads as a message
-                        # (the peek counted the placeholder for nothing).
-                        if {[$self ApplyOpened $chatJid $r]} {
-                            dict incr perChatCount $chatJid
-                            if {!$ownRow} { incr peerRows }
-                        }
-                    }
+                }} err opts]
+                if {$code == 1} {
+                    if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
+                    $messagestore Fault "archive result $sid" $err $opts
                 }
             }
 
