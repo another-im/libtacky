@@ -663,3 +663,37 @@ test strangers-call-propose-from-a-room-occupant-is-dropped \
         st_propose friend@example.org/pc st-r3
         lappend out [st_ringing_sent] [st_events <Incoming>]
     } -result {0 0 0 {} 1 1}
+
+# Someone the rule dropped messages from, a contact later (the user
+# accepted their subscription request, here or on another device): their
+# chat's newest archive page is asked for once, on a live stream, so what
+# they wrote while a stranger shows (message.tcl StrangerDropped,
+# OnRosterAdmit). Until 1.2.14 nothing asked again, and the chat stayed
+# empty with no word that they had written (the MAM fuzzer's
+# r_stranger_then_added).
+test strangers-admitted-later-fetches-what-was-dropped \
+    {a stranger dropped from the archive and live, then pushed into the roster at both, has their chat's archive asked for once; a contact never dropped is not asked for} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam a1 carol@example.org/pc "hi, it's Carol"]]]
+        st_feed dave@example.org/pc {j body -body "dave here"}
+        set held [lsort [$::_client message StrangerDropped list]]
+        set [$::_client message info vars Live] 1
+        set before [llength [$::_client conn get_written]]
+        foreach who {carol@example.org erin@example.org carol@example.org} {
+            $::_client conn feed [j iq -type set -id push-$who {
+                j query -ns jabber:iq:roster { j item -jid $who -subscription both }
+            }]
+        }
+        set asked {}
+        foreach stanza [lrange [$::_client conn get_written] $before end] {
+            set q [lindex [xsearch $stanza query -ns urn:xmpp:mam:2] 0]
+            if {$q eq ""} continue
+            foreach f [xsearch $q x field] {
+                if {[xsearch $f -get @var] eq "with"} { lappend asked [xsearch $f value -get body] }
+            }
+        }
+        list $held $asked [$::_client message StrangerDropped list]
+    } -result {{carol@example.org dave@example.org} carol@example.org dave@example.org}

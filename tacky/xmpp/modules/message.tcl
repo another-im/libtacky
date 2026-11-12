@@ -197,6 +197,8 @@ snit::type tacky_message {
     # newest-first, this many pages of 50 at most, `older` holes bounding
     # what it did not reach so each chat pages back on demand.
     typevariable MaxCatchupPages 20
+    # How many JIDs StrangerDropped keeps.
+    typevariable StrangerDroppedMax 256
     typevariable PeekPageMax 250
     typevariable PeekPagesMax 3
     # The forward walk's end is the server's `complete` -- and, against a
@@ -532,6 +534,9 @@ snit::type tacky_message {
         # The first walk of a new account waits for this (§5).
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarksChanged]
         $client bus subscribe $self bookmarks:<Fetched> [mymethod OnBookmarksFetched]
+        # A stranger the rule dropped messages from, now a contact: their
+        # chat's newest archive page (StrangerAdmitted).
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterAdmit]
         # XEP-0490: our other devices' read points arrive as PEP events on
         # this node, and ours go out from mark_displayed.
         $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
@@ -2594,7 +2599,10 @@ snit::type tacky_message {
                             jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
                             # A page further down this run may hold our message to
                             # them (a walk newest-first): kept until the run ends.
-                            if {!$replay} { $self HoldStranger $fromBare $resultNode }
+                            if {!$replay} {
+                                $self HoldStranger $fromBare $resultNode
+                                $self StrangerDropped add $fromBare
+                            }
                             set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                                 set archiveFloor $rts
@@ -2901,6 +2909,7 @@ snit::type tacky_message {
         # not, so the stranger is told exactly once and exactly so.
         if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
+            $self StrangerDropped add $fromBare
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
@@ -3067,6 +3076,58 @@ snit::type tacky_message {
         if {[IsRoomChatJid $chatJid]} { return 0 }
         if {[string match */* $chatJid] && [$self IsKnownRoom $fromBare]} { return 0 }
         $self StrangerBlocked $fromBare $msgNode
+    }
+
+    # The bare JIDs whose messages the stranger rule dropped, live or from
+    # the archive, kept in the store (module_state message/stranger_dropped,
+    # the newest StrangerDroppedMax): what they wrote stays in the archive,
+    # and once one of them is a contact (OnRosterAdmit) their chat's newest
+    # page is asked for. Until 1.2.14 nothing asked: someone who wrote
+    # "hi, it's Carol, please add me" while we were away was a contact the
+    # next day with an empty chat and no word that she had written (the
+    # MAM fuzzer's r_stranger_then_added).
+    #   add J | remove J | has J -> 0/1 | list
+    method StrangerDropped {op {jid ""}} {
+        set acc [$client account_id]
+        if {[catch {[$client store] module_get_text $acc message stranger_dropped} list]} {
+            set list {}
+        }
+        switch $op {
+            list { return $list }
+            has { return [expr {$jid in $list}] }
+            add {
+                if {$jid in $list} return
+                lappend list $jid
+                set list [lrange $list end-[expr {$StrangerDroppedMax - 1}] end]
+            }
+            remove {
+                if {$jid ni $list} return
+                set list [lsearch -all -inline -exact -not $list $jid]
+            }
+        }
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            $acc message stranger_dropped $list]]}
+    }
+
+    # roster <Changed>: a JID StrangerDropped holds, now a contact, has its
+    # chat's newest archive page asked for, as opening the empty chat would
+    # (`history`), so what they wrote while they were a stranger shows. A
+    # whole roster read (`clear`) checks every JID held.
+    method OnRosterAdmit {args} {
+        array set opts {-action "" -jid ""}
+        array set opts $args
+        if {$opts(-action) eq "remove"} return
+        set jids [expr {$opts(-action) eq "clear" || $opts(-jid) eq ""
+            ? [$self StrangerDropped list] : [list [jid norm [jid bare $opts(-jid)]]]}]
+        foreach jid $jids {
+            if {![$self StrangerDropped has $jid]} continue
+            if {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
+            # Asked on a live stream only; held until then.
+            if {!$Live || $AccountArchive eq "0"} continue
+            $self StrangerDropped remove $jid
+            jlog debug "$jid is a contact now: asking the archive for what the stranger rule dropped"
+            $self QueryServer $jid "" "" 50 list list "" 0 0
+        }
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage).
