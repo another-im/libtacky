@@ -2374,6 +2374,18 @@ snit::type tacky_message {
         # the walk did not meet is read in its turn now, and the next join
         # anchors at the room's newest again.
         incr count [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
+        # Read through, the walk proved the room's archive from where it
+        # started to now, as a complete account walk does its chats
+        # (SettleCatchup): a hole above that start is a false positive.
+        # The pages sweep only up to their own newest row, and a kick while
+        # the walk ran (a room's restart, 332) left its bracket just above
+        # the newest row stored then; the rejoin found the walk running and
+        # started none, so until 1.2.14 the bracket stayed, and the room's
+        # page ended there (the MAM fuzzer's r_muc_kicked_mid_catchup).
+        set walkFloor [dict getdef [dict getdef $RoomWalking $roomChatJid {}] sweepFloor ""]
+        if {$walkFloor ne ""} {
+            $messagestore hole removeBetween $roomChatJid $walkFloor 9223372036854775807
+        }
         $self RoomFrontier $roomChatJid clear
         $self CatchupSettled $roomChatJid $count
     }

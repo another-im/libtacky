@@ -5704,6 +5704,42 @@ test message-muc-catchup-tail-page-clears-the-leave-hole \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]]
     } -result {1 1 0}
 
+# A kick (a room's restart, 332) while the room's walk is in flight, then
+# the rejoin: the walk goes on to the room's newest, and the hole the kick
+# left above the rows stored so far goes with it (message.tcl OnMucLeft).
+# Until 1.2.14 it stayed: the page shown ended three rows down, though the
+# walk had stored all 400 below (the MAM fuzzer's r_muc_kicked_mid_catchup).
+test message-muc-catchup-a-kick-mid-walk-leaves-no-hole \
+    {a kick and a rejoin while the room's walk runs: the walk reads to the room's newest and no hole is left} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id r1 body old]]
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        msg_room_peek room@muc.example.com [list \
+            [mam_result id r4 from room@muc.example.com/alice \
+                type groupchat body four stamp 2024-01-01T10:03:00Z]]
+        msg_catchup_finish {}
+        set iq [msg_room_walk_iq room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r2 queryid $qid from room@muc.example.com/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        set next [msg_last_mam_iq]
+        $::_client emit muc <Left> -jid room@muc.example.com -involuntary 1
+        msg_muc_join room@muc.example.com me
+        set qid2 [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id r3 queryid $qid2 from room@muc.example.com/alice \
+                type groupchat body three stamp 2024-01-01T10:01:00Z] \
+            [mam_result id r4 queryid $qid2 from room@muc.example.com/alice \
+                type groupchat body four stamp 2024-01-01T10:03:00Z]] true
+        list [llength [msg_store_latest room@muc.example.com?join]] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {4 0}
+
 # =============================================================================
 # Search
 # =============================================================================
