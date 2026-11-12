@@ -131,6 +131,11 @@ snit::type tacky_message {
     # 1 while a page paged back into (IngestMamBatch) is filed: ahead of
     # its turn too while the account's run is in flight.
     variable HistoryBack 0
+    # The rows a correction landed on while the archive page being filed
+    # was read (CatchupPage, IngestMamBatch): {chat,rowTs 1 ..}. A page's
+    # results come oldest first, so a later correction on it with the same
+    # stamp as one applied before it on the page is the newer (EditTieWins).
+    variable PageEdits {}
     # The account run in flight: chat -> the rows its pages stored so far.
     # A run that ends normally tells each chat its <CatchupDone>
     # (SettleCatchup); one a drop or a resume settles short tells them
@@ -2447,6 +2452,7 @@ snit::type tacky_message {
     # sender: they bound and sweep nothing (their own page did), and are
     # not held again.
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
+        set PageEdits {}
         set myBareJid [jid bare [$client cget -jid]]
         # Who the page shows we wrote to, judged before any of its results
         # is filed (OwnRecipients): the written-to rule (IsStranger) asks
@@ -11183,6 +11189,7 @@ snit::type tacky_message {
     method IngestMamBatch {chatJid mamResult {gateway 0}} {
         set parsed {}
         set toStore {}
+        set PageEdits {}
         set HistoryBack 1
         try {
             foreach resultNode [dict get $mamResult messages] {
@@ -11215,6 +11222,21 @@ snit::type tacky_message {
     # flight (HistoryBack), which the walk reaches in order later. omemo.tcl reads what it may open now
     # from it (decryptForwarded's mode `peek`); what it may not stays a
     # sealed row (Open) until the walk's copy opens it (ApplyOpened).
+    # Whether a correction with the same server stamp as the one the row at
+    # $rowTs holds is the newer of the two: the archive's stamps are whole
+    # seconds on many servers (Prosody's), and two edits in one second --
+    # a bot streaming its answer as corrections, a quick double fix -- tie.
+    # It is when it comes after the other in the archive's order: on the
+    # same page (oldest first), or anywhere in a forward walk; not across
+    # the pages of a walk back (the first walk, paging back), which come
+    # newest first. Until 1.2.14 a tie never won, and the last of such
+    # edits was lost to every catch-up (the MAM fuzzer's
+    # r_corrections_before_original).
+    method EditTieWins {chatJid rowTs} {
+        if {[dict exists $PageEdits $chatJid,$rowTs]} { return 1 }
+        expr {!$FirstWalkLive && !$HistoryBack}
+    }
+
     method DecryptPhase {} {
         expr {$PeekLive || ($HistoryBack && [$self CatchupRun ""] ne "") ? "peek" : "walk"}
     }
@@ -12434,8 +12456,10 @@ snit::type tacky_message {
                 [dict create encryption [dict get $verdict encryption] \
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
-                    columns $columns norevision [dict getdef $verdict norevision 0]] \
+                    columns $columns norevision [dict getdef $verdict norevision 0] \
+                    tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
+            if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
         }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of

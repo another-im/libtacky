@@ -1687,11 +1687,15 @@ snit::type tacky_messagestore {
 
     # Whether a patch at $inTs on $inClock replaces one held at $heldTs
     # ("" or 0: none held) on $heldClock ('' from before the clock was
-    # kept, read as local) with mark $heldAfter.
-    proc PatchWins {inTs inClock heldTs heldClock heldAfter} {
+    # kept, read as local) with mark $heldAfter. Two server stamps that tie
+    # go to the incoming one when $tieWins says it came after the other in
+    # the archive's order (message.tcl EditTieWins).
+    proc PatchWins {inTs inClock heldTs heldClock heldAfter {tieWins 0}} {
         if {$heldTs eq "" || $heldTs == 0} { return 1 }
         if {$inClock ne "server"} { return 1 }
-        if {$heldClock eq "server"} { return [expr {$inTs > $heldTs}] }
+        if {$heldClock eq "server"} {
+            return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
+        }
         expr {$inTs > ($heldAfter eq "" ? 0 : $heldAfter)}
     }
 
@@ -2267,7 +2271,8 @@ snit::type tacky_messagestore {
             if {$preserve && !$norevision && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
-            if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+            if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter \
+                    [dict getdef $stamp tie_wins 0]]} { return "" }
             set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
                     edited_clock=$clock, edited_after=$after,

@@ -3131,6 +3131,39 @@ test message-edit-fallback-whole-body-keeps-it \
             [dict get [lindex $rows 0] edited]
     } -result [list 1 "> hi\nsecond" 1]
 
+# Two corrections of one message whose archive stamps tie (whole seconds,
+# as Prosody writes them: a bot streaming its answer as corrections, a
+# quick double fix): the later in the archive's order is the text, on one
+# page or across a forward walk's pages (message.tcl EditTieWins). Until
+# 1.2.14 a tie never won and the first fix stayed (the MAM fuzzer's
+# r_corrections_before_original).
+proc msg_edit_result {id stamp body {rep ""} {mid ""}} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type chat -from alice@example.com/phone -to $::acc -id $mid {
+                j body -body $body
+                if {$rep ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $rep }
+            }
+        }
+    }
+}
+foreach {how ::_split} {on-one-page 0 across-pages 1} {
+    test message-edit-ties-go-to-the-later-$how \
+        "two corrections stamped in the same second, $how: the later one is the text" \
+        {*}$msg_common -body {
+            set pages [list [list [msg_edit_result s1 2024-01-01T00:00:00Z orig "" o1]] \
+                [list [msg_edit_result s2 2024-01-01T00:01:00Z fix1 o1 c1]] \
+                [list [msg_edit_result s3 2024-01-01T00:01:00Z final o1 c2]]]
+            if {!$::_split} { set pages [list [concat {*}$pages]] }
+            foreach p $pages {
+                $::_client message OnCatchup [dict create counts {} mins {} floor "" mode forward] 1 \
+                    [dict create complete 1 messages $p]
+            }
+            lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+        } -result final
+}
+
 test message-edit-to-empty-body {a correction to an empty <body/> empties the message, not a row of its own} \
     {*}$msg_common -body {
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id ee1 {
