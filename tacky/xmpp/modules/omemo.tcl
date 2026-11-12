@@ -4494,6 +4494,18 @@ snit::type tacky_omemo {
         return 1
     }
 
+    # Whether a device of $peerJid (bare) on record here has an OMEMO 2
+    # key: a chat known to be on OMEMO 2, kept across connections (rows),
+    # while its lists are fetched again. message.tcl's SealedSignal holds a
+    # signal for such a chat rather than send it in the clear.
+    method onV2 {peerJid} {
+        if {$Keys eq ""} { return 0 }
+        dict for {d row} [dict getdef $Devs [jid bare $peerJid] {}] {
+            if {[dict getdef $row key_v2 ""] ne ""} { return 1 }
+        }
+        return 0
+    }
+
     # The trust in a device of a peer, "" for one never seen.
     method trustOf {peerJid dev} {
         if {$Keys eq ""} { return "" }

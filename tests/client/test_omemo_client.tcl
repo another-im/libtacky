@@ -2709,31 +2709,33 @@ proc ::test::omemoclient::signalsUp {ours theirs} {
     ::test::omemoclient::romeoOffers v2
     ::test::omemoclient::sendRomeo "warm"
     c conn clear
-    # The first signals go clear and ask both servers.
+    # The first signals ask romeo's server and wait for its answer (sent
+    # then, sealed or clear as it says), unless ours already said no.
     ::test::omemoclient::sendSignals
     set first [::test::omemoclient::signalsToRomeo]
     ::test::omemoclient::answerDisco montague.lit $theirs
+    set ::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
     c conn clear
     ::test::omemoclient::sendSignals
     return $first
 }
 
-test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming urn:tacky:push:sealed-signals:0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before the answers went in the clear (interop#9 S15)} \
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming urn:tacky:push:sealed-signals:0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 1]
         set sent [lmap s [c conn get_written] {
             if {[dict get $s tag] ne "message"} continue
             set s
         }]
-        list $first [::test::omemoclient::signalsToRomeo] \
+        list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo] \
             [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
-    } -result {{{received received} {displayed store} {origin-id reactions store}} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+    } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
 
-test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before (S15)} \
+test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before, the first ones once it answered (S15)} \
     {*}$::test::omemoclient::common -body {
-        ::test::omemoclient::signalsUp 1 0
-        ::test::omemoclient::signalsToRomeo
-    } -result {{received received} {displayed store} {origin-id reactions store}}
+        set first [::test::omemoclient::signalsUp 1 0]
+        list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
+    } -result {{} {{received received} {displayed store} {origin-id reactions store}} {{received received} {displayed store} {origin-id reactions store}}}
 
 test omemo-client-signals-clear-when-our-server-does-not-say-so {our server not naming the feature: the signals stay in the clear as before (S15)} \
     {*}$::test::omemoclient::common -body {
@@ -2755,7 +2757,7 @@ test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feat
         ::test::omemoclient::signalsToRomeo
     } -result {{received received} {displayed store} {origin-id reactions store}}
 
-test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the first signals go clear and the servers are asked again (S15)} \
+test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the servers are asked again and the first signals wait for their answers, none in the clear; answered, they go sealed (S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::signalsUp 1 1
         # The stream ends and a new one is ready: disco forgets what the
@@ -2765,8 +2767,60 @@ test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last
         c conn clear
         ::test::omemoclient::sendSignals
         update
-        list [::test::omemoclient::signalsToRomeo] \
+        set held [list [::test::omemoclient::signalsToRomeo] \
             [llength [lmap w [c conn get_written] {
                 if {[dict get $w tag] ne "iq" || ![llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} continue
-                set w }]]
-    } -result {{{received received} {displayed store} {origin-id reactions store}} 2}
+                set w }]]]
+        ::test::omemoclient::answerDisco capulet.lit 1
+        set one [::test::omemoclient::signalsToRomeo]
+        ::test::omemoclient::answerDisco montague.lit 1
+        list $held $one [::test::omemoclient::signalsToRomeo]
+    } -result {{{} 2} {} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+
+# interop#34 (S15 note): after every sign-in the peer's device lists are
+# fetched again, and the first receipt went in the clear meanwhile.
+test omemo-client-signals-held-for-keys-then-sealed {both servers naming the feature, a receipt, a marker and a reaction while the chat's keys are not ready are held, nothing in the clear, and go sealed once omemo says the keys came} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::sendSignals
+            update
+            set before [::test::omemoclient::signalsToRomeo]
+            set ::test::omemoclient::sealFails ""
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        list $before [::test::omemoclient::signalsToRomeo]
+    } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+
+test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still waiting for the chat's keys when its hold runs out is not sent at all, never in the clear; one whose servers never answered goes in the clear then, as before} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        set hold $::tacky_message::SignalHoldMs
+        set ::tacky_message::SignalHoldMs 50
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::sendSignals
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+            set keys [::test::omemoclient::signalsToRomeo]
+            set ::test::omemoclient::sealFails ""
+            c disco ForgetAnswers
+            c message OnReady
+            c conn clear
+            ::test::omemoclient::sendSignals
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::SignalHoldMs $hold
+        }
+        list $keys [::test::omemoclient::signalsToRomeo]
+    } -result {{} {{received received} {displayed store} {origin-id reactions store}}}

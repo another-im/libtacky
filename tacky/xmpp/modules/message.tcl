@@ -98,6 +98,12 @@ snit::type tacky_message {
     variable SealedSignalsSeen {}
     typevariable SEALED_SIGNALS_FEATURE urn:tacky:push:sealed-signals:0
     typevariable MaxSealedSignalsSeen 1024
+    # Signals held for a seal (SendSignal): {chatJid content write
+    # deadline-ms} each, and the timer that gives up on them.
+    variable HeldSignals {}
+    variable SignalTimer ""
+    typevariable SignalHoldMs 15000
+    typevariable MaxHeldSignals 256
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -592,6 +598,7 @@ snit::type tacky_message {
         if {$SweepTimer ne ""} { after cancel $SweepTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
+        if {$SignalTimer ne ""} { after cancel $SignalTimer }
         catch {after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -3386,12 +3393,21 @@ snit::type tacky_message {
     # archives receipts by its own policy (Prosody) still does.
     #
     # Sealed in a :2 envelope where SealedSignal says so ($chatJid the
-    # chat), with the origin-id, the XEP-0380 marker and, for `displayed`,
-    # the <store/> hint beside it, as the clear form has.
+    # chat; held while it cannot say yet, SendSignal), with the origin-id,
+    # the XEP-0380 marker and, for `displayed`, the <store/> hint beside it,
+    # as the clear form has.
     method SendMarker {toJid element nss refId {chatJid ""}} {
         set content [lmap ns $nss { j $element -ns $ns -id $refId }]
-        set enc [expr {$chatJid eq "" ? "" : [$self SealedSignal $chatJid $content]}]
-        set rid [clock microseconds]
+        set write [list WriteMarker $toJid $element $content [clock microseconds]]
+        if {$chatJid eq ""} {
+            $self {*}$write ""
+            return
+        }
+        $self SendSignal $chatJid $content $write
+    }
+
+    # The marker stanza SendMarker built, sealed in $enc or, "", clear.
+    method WriteMarker {toJid element content rid enc} {
         $client write [j message -to $toJid -type chat -id $rid {
             if {$enc ne ""} {
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
@@ -7891,6 +7907,7 @@ snit::type tacky_message {
                 "encryption was turned off before it could be sent"
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
@@ -7911,6 +7928,7 @@ snit::type tacky_message {
             $self RetrySend $msg
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Called via bus when omemo's account-level state (store + own
@@ -7926,6 +7944,7 @@ snit::type tacky_message {
             $self RetrySend $msg
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Called via bus when a MUC room is joined - sync its archive; the
@@ -9872,33 +9891,120 @@ snit::type tacky_message {
         return [expr {$v ne "0"}]
     }
 
-    # B (interop#9 S15): the :2 element sealing a bodyless peer signal
-    # ($content: receipts, chat markers, reactions) to $chatJid, or "" to
-    # send it in the clear as before. Sealed only in a 1:1 chat on OMEMO 2
-    # (encrypt_bodiless: no device on 0.3 alone, keys ready) and only when
-    # our server and the peer's both name SEALED_SIGNALS_FEATURE in their
-    # disco#info: a push service that does not counts any OMEMO payload as
-    # a message (anotherim-server's mod_apush did: a push, an unread count
-    # and a "New Message" alert per receipt, and its count reset by our
-    # clear <displayed/>), and the feature is its word that it no longer
-    # does. A room, a room's private message, a domain not yet answered
-    # (asked now, for the next signal), keys not ready: the clear form.
+    # B (interop#9 S15): how a bodyless peer signal ($content: receipts,
+    # chat markers, reactions) to $chatJid goes: {sealed ENC} (ENC the :2
+    # element), {clear} as before, or {wait disco|keys} while that cannot be
+    # told yet. Sealed only in a 1:1 chat on OMEMO 2 (encrypt_bodiless: no
+    # device on 0.3 alone, keys ready) and only when our server and the
+    # peer's both name SEALED_SIGNALS_FEATURE in their disco#info: a push
+    # service that does not counts any OMEMO payload as a message
+    # (anotherim-server's mod_apush did: a push, an unread count and a "New
+    # Message" alert per receipt, and its count reset by our clear
+    # <displayed/>), and the feature is its word that it no longer does. A
+    # room, a room's private message, a server not naming it, a device on
+    # 0.3 alone, a seal that can never be: the clear form. In a chat known
+    # to be on OMEMO 2 (a device of the peer's on record with an OMEMO 2
+    # key, omemo onV2) a domain not answered yet on this stream (asked now)
+    # waits for its answer, and keys not ready (the peer's device lists
+    # fetched again after every sign-in) wait for them: the first receipt
+    # after a sign-in went in the clear (interop#34, S15 note). Any other
+    # chat goes on as before, clear while either is so.
     method SealedSignal {chatJid content} {
-        if {[IsMucChatJid $chatJid]} { return "" }
-        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return "" }
-        set ours [$self SealedSignalsAt [jid domain [$client cget -jid]]]
-        set theirs [$self SealedSignalsAt [jid domain $chatJid]]
-        if {!$ours || !$theirs} { return "" }
-        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc]} {
+        if {[IsMucChatJid $chatJid]} { return clear }
+        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return clear }
+        set ours [$self SealedSignalsState [jid domain [$client cget -jid]]]
+        set theirs [$self SealedSignalsState [jid domain $chatJid]]
+        if {$ours eq "0" || $theirs eq "0"} { return clear }
+        if {[catch {$client omemo onV2 [jid bare $chatJid]} v2]} { set v2 0 }
+        if {$ours eq "" || $theirs eq ""} { return [expr {$v2 ? {wait disco} : "clear"}] }
+        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc opts]} {
+            if {$v2 && [lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} {
+                return {wait keys}
+            }
             jlog debug "message: a signal to $chatJid in the clear: $enc"
-            return ""
+            return clear
         }
-        return $enc
+        if {$enc eq ""} { return clear }
+        return [list sealed $enc]
+    }
+
+    # A signal to $chatJid written by `$self {*}$write ENC` (ENC the :2
+    # element, "" for the clear form) as SealedSignal says, or held until it
+    # can say (FlushHeldSignals, on the omemo events a parked send waits
+    # for and a server's answer). One still waiting at $deadline
+    # (SignalHoldMs on) goes in the clear when the servers never answered,
+    # and is dropped when the keys never came: the chat is on OMEMO 2 and
+    # both servers take sealed signals, so the clear form would tell the
+    # server what the envelope hides. A receipt or a marker lost so is a
+    # tick the peer misses, a reaction the user can send again. Held in
+    # memory, at most MaxHeldSignals (the oldest goes as its deadline
+    # would have it).
+    method SendSignal {chatJid content write {deadline ""}} {
+        if {$deadline eq ""} { set deadline [expr {[clock milliseconds] + $SignalHoldMs}] }
+        set v [$self SealedSignal $chatJid $content]
+        switch -- [lindex $v 0] {
+            sealed { $self {*}$write [lindex $v 1]; return }
+            clear  { $self {*}$write ""; return }
+        }
+        set why [lindex $v 1]
+        if {[clock milliseconds] >= $deadline} {
+            $self GiveUpSignal $chatJid $write $why
+            return
+        }
+        lappend HeldSignals [list $chatJid $content $write $deadline $why]
+        if {[llength $HeldSignals] > $MaxHeldSignals} {
+            lassign [lindex $HeldSignals 0] c - w - y
+            set HeldSignals [lrange $HeldSignals 1 end]
+            $self GiveUpSignal $c $w $y
+        }
+        jlog debug "message: a signal to $chatJid held for the [expr {$why eq "keys" ? "keys" : "servers' answers"}]"
+        $self ArmSignalTimer
+    }
+
+    method GiveUpSignal {chatJid write why} {
+        if {$why eq "disco"} {
+            jlog debug "message: a signal to $chatJid in the clear: the servers did not say whether they take sealed ones"
+            $self {*}$write ""
+            return
+        }
+        set what [expr {[lindex $write 0] eq "WriteReactions" ? "reaction" : "receipt or marker"}]
+        jlog inform "message: a $what to $chatJid not sent: the chat's keys did not come, and it is not sent in the clear"
+    }
+
+    # Try the held signals again: each written, still held, or given up on
+    # as SendSignal says.
+    method FlushHeldSignals {args} {
+        set held $HeldSignals
+        set HeldSignals {}
+        foreach h $held {
+            lassign $h chatJid content write deadline
+            $self SendSignal $chatJid $content $write $deadline
+        }
+        $self ArmSignalTimer
+    }
+
+    # The hold's timer: due at the earliest deadline, while any is held.
+    method ArmSignalTimer {} {
+        if {$SignalTimer ne ""} { after cancel $SignalTimer }
+        set SignalTimer ""
+        if {![llength $HeldSignals]} return
+        set due [tcl::mathfunc::min {*}[lmap h $HeldSignals { lindex $h 3 }]]
+        set wait [expr {max(0, $due - [clock milliseconds])}]
+        set SignalTimer [after $wait [mymethod SignalTimerFired]]
+    }
+    method SignalTimerFired {} {
+        set SignalTimer ""
+        $self FlushHeldSignals
     }
 
     # Whether $domain named SEALED_SIGNALS_FEATURE on this stream; asks it
     # (disco ask, shared with the other modules) the first time.
     method SealedSignalsAt {domain} {
+        expr {[$self SealedSignalsState $domain] eq "1"}
+    }
+
+    # The same, "" while it is asked.
+    method SealedSignalsState {domain} {
         set domain [jid norm $domain]
         if {$domain eq ""} { return 0 }
         if {![dict exists $SealedSignalsSeen $domain]} {
@@ -9913,7 +10019,7 @@ snit::type tacky_message {
                 return 0
             }
         }
-        expr {[dict getdef $SealedSignalsSeen $domain ""] eq "1"}
+        return [dict getdef $SealedSignalsSeen $domain ""]
     }
     method OnSealedSignalsInfo {domain stanza} {
         set ok 0
@@ -9923,6 +10029,7 @@ snit::type tacky_message {
             }
         }
         dict set SealedSignalsSeen $domain $ok
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Try the held retractions again (omemo's <SessionReady>,
@@ -10281,14 +10388,25 @@ snit::type tacky_message {
     # Send our current reaction set for $targetId. An empty set sends an
     # empty <reactions/> (retract all). <store/> asks the server to archive
     # it so the set reconstructs from MAM.
-    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so,
-    # the origin-id, the XEP-0380 marker and <store/> beside it.
+    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so
+    # (held while it cannot say yet, SendSignal), the origin-id, the
+    # XEP-0380 marker and <store/> beside it.
     method SendReactions {toJid msgType targetId emojis} {
         set rid [clock microseconds]
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
         }]
-        set enc [expr {$msgType eq "chat" ? [$self SealedSignal $toJid [list $node]] : ""}]
+        set write [list WriteReactions $toJid $msgType $node $rid]
+        if {$msgType eq "chat"} {
+            $self SendSignal $toJid [list $node] $write
+        } else {
+            $self {*}$write ""
+        }
+        return $rid
+    }
+
+    # The reactions stanza SendReactions built, sealed in $enc or, "", clear.
+    method WriteReactions {toJid msgType node rid enc} {
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
