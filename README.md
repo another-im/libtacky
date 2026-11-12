@@ -101,7 +101,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,907 | 1,814 | 99.1 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,031 | 3,552 | 98.8 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 13,221 | 8,185 | 98.8 % lines |
-| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,444 | 790 | 99.4 % lines |
+| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,444 | 790 | 99.5 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.9 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,084 | 2,206 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,016 | 1,906 | 97.8 % procs |
@@ -111,11 +111,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 979 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 92,063 | 166,770 | 99.0 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 92,063 | 166,770 | 99.1 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,222 | 5,943 | -- |
-| **total** (without *everything else*) | Tcl 97,070 · C/C++ 22,433 · Rust 18,671 | | **138,174** | **205,031** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
+| **total** (without *everything else*) | Tcl 97,070 · C/C++ 22,433 · Rust 18,671 | | **138,174** | **205,031** | Tcl 99.1 % procs · Rust 99.2 % lines · C 98.8 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-07 at commit `f5483b52`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-12 at commit `5efd5be2`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -166,7 +166,7 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-138,174 lines of code, 205,031 lines of tests (23,936 of them integration suites), 11,263 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-07 at commit `f5483b52`).
+138,174 lines of code, 205,031 lines of tests (23,936 of them integration suites), 11,263 test cases. Coverage: Tcl 99.1 % procs · Rust 99.2 % lines · C 98.8 % lines (`make coverage-all` on 2026-11-12 at commit `5efd5be2`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
