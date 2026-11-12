@@ -237,6 +237,11 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # How far below the anchor the forward walk after a peek that did not
+    # reach it goes on from (StartWalk): what a server delivering out of
+    # the archive's order (several processes) may have archived before the
+    # anchor and not delivered yet when the link dropped.
+    typevariable ReorderMarginUs [expr {10 * 1000000}]
     # How many stored ids a walk tries, newest first, when the archive no
     # longer knows the one it continues after (ProbeIds), before it reads
     # from the archive's start.
@@ -1086,6 +1091,27 @@ snit::type tacky_message {
             # anchor's stamp when the server's clock is behind, and a
             # walk after one of those would skip what lies between.
             dict set acc probes [$self ProbeIds [$self AnchorChat $acc] $anchorTs]
+            # The archive's order is not the order the messages reached
+            # us: RFC 6120 orders one sender's stanzas only, and a server
+            # of several processes (ejabberd, MongooseIM) can archive Bob's
+            # message before Alice's and deliver Alice's first. Had the
+            # link dropped between the two, Bob's lay before the anchor in
+            # the archive and after it in time: the peek brings it while
+            # the absence fits its page, and a walk after the anchor never
+            # (the MAM fuzzer's r_out_of_order_then_drop_busy: 5 of 5 lost
+            # with a page more after the drop, until 1.2.14). The peek
+            # still closes the run on the anchor's id; a walk after it
+            # goes on after an older stored row instead (StartWalk), the
+            # newest at least ReorderMarginUs below the anchor, re-reading
+            # what lies between. Not from a walk's frontier
+            # (CatchupAnchor): that is where a walk read to, not a message
+            # that came in.
+            set newestTs [tcl::mathfunc::max 0 {*}[dict values $newest]]
+            lassign [$self StoredCursorBelow [dict keys $newest] \
+                [expr {$anchorTs - $ReorderMarginUs}]] rChat rSid rTs
+            if {$anchorTs == $newestTs && $rSid ne ""} {
+                dict set acc reorder [list $rChat $rSid $rTs]
+            }
         } else {
             set acc [$self CatchupFromStart $acc]
         }
@@ -1202,6 +1228,18 @@ snit::type tacky_message {
     # The walk after the peek: the cursor DoCatchup decided, from page 1.
     method StartWalk {acc} {
         dict set acc mode forward
+        # From a little below the anchor (DoCatchup's `reorder`): what the
+        # server archived before it and delivered after the drop.
+        if {[dict exists $acc reorder] && [dict getdef $acc after ""] eq [dict get $acc anchorSid]} {
+            lassign [dict get $acc reorder] rChat rSid rTs
+            dict set acc after $rSid
+            dict set acc sweepFloor $rTs
+            # Should the archive not know that row (moderated, expired),
+            # the anchor is tried next, as the walk would have started,
+            # then the ids below it.
+            dict set acc probes [concat [list [dict get $acc anchorSid] [dict get $acc anchorTs]] \
+                [dict getdef $acc probes {}]]
+        }
         $self CatchupQuery $acc 1
     }
 

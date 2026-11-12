@@ -5245,6 +5245,30 @@ test message-catchup-forward-from-the-newest-id {with a message in the store the
         list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before] [mam_iq_field $iq start]
     } -result {b2 0 {}}
 
+# A server of several processes can archive Bob's message before Alice's
+# and deliver Alice's first; a drop between the two left Bob's before the
+# anchor in the archive. The peek brings it when the absence fits its page;
+# past that the walk goes on after the newest stored row ReorderMarginUs or
+# more below the anchor, not after the anchor itself (StartWalk). Until 1.2.14 Bob's message was never read (the MAM
+# fuzzer's r_out_of_order_then_drop_busy).
+test message-catchup-walk-reads-again-from-below-the-anchor \
+    {with a stored row an hour below the newest, the walk after a peek that did not reach the anchor goes on after that row and stores what was archived before the anchor} \
+    {*}$msg_common \
+    -body {
+        set t [ParseTimestamp 2024-01-01T10:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [expr {$t - 3600000000}] chat_jid alice@example.com server_id r0 body earlier] \
+            [msg_msg timestamp $t chat_jid alice@example.com server_id b0 body delivered]]
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [list \
+            [mam_result id a0 queryid $qid from bob@example.com/laptop to $::acc \
+                body archived-first stamp 2024-01-01T09:59:59Z]] true
+        list [mam_iq_rsm $walk after] [llength [msg_store_latest bob@example.com]]
+    } -result {r0 1}
+
 test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pages -after the last id until complete, past the first walk's page cap} \
     {*}$msg_common \
     -body {
@@ -12706,13 +12730,15 @@ test message-catchup-short-run-brackets-at-its-top \
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
+        # After a1, below the top's b1 (ReorderMarginUs): what the server
+        # archived before b1 and had not delivered is read again.
         set cursor [mam_iq_rsm [msg_last_mam_iq] after]
         msg_mam_finish [msg_last_mam_iq] {} true
         list [expr {$short eq [list [list [expr {$top + 1}]] [list [expr {$top + 1}]]]}] $cursor \
             [llength [$::_client message messagestore hole list alice@example.com]] \
             [llength [$::_client message messagestore hole list bob@example.com]] \
             [$::_client message WalkFrontier get]
-    } -result {1 b1 0 0 {}}
+    } -result {1 a1 0 0 {}}
 
 test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
     {a frontier left by a drop mid-walk is cleared by the next complete walk even when that run's peek errored; the connect after it anchors at the newest citizen} \
@@ -12741,8 +12767,11 @@ test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
+        # The anchor is the newest citizen, s5; the walk after a peek that
+        # did not reach it goes on from s3, the newest row ReorderMarginUs
+        # below it (StartWalk).
         list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
-    } -result {s2 {} s5}
+    } -result {s2 {} s3}
 
 test message-catchup-refused-frontier-is-rewritten-at-the-start \
     {a stored frontier stamped above every stored row (its rows gone) is refused as the anchor and rewritten as the run's own, so live rows that later rise above it cannot make it the next run's anchor} \
@@ -13015,10 +13044,12 @@ test message-catchup-anchor-gone-walks-after-the-stored-row-before \
         msg_mam_finish $again [list \
             [mam_result id n1 queryid $qid from alice@example.com/phone \
                 to user@test.example.com body one stamp 2024-01-01T09:30:00Z]] true
+        # The walk starts after s0, the newest row ReorderMarginUs below the
+        # anchor (StartWalk); refused, the anchor is tried next.
         list $first [mam_iq_rsm $again after] [mam_iq_field $again start] \
             [expr {[$::_client message CatchupRun ""] ne ""}] \
             [expr {[msg_row {body one}] ne ""}]
-    } -result {gone s0 {} 0 1}
+    } -result {s0 gone {} 0 1}
 
 # The probes are read before the peek stores anything: a server whose clock
 # is behind ours stamps the peek's rows below the anchor's stamp, and a walk
@@ -13037,9 +13068,13 @@ test message-catchup-anchor-gone-skips-the-peeks-rows \
         msg_mam_finish $peek [list \
             [mam_result id p1 queryid $qid from alice@example.com/phone \
                 to user@test.example.com body peeked stamp 2024-01-01T08:58:00Z]] false
+        # After s0 (ReorderMarginUs below the anchor) refused, the anchor
+        # (gone), then the probes: never the peek's p1.
         msg_mam_fail [msg_last_mam_iq] item-not-found
-        mam_iq_rsm [msg_last_mam_iq] after
-    } -result s0
+        set second [mam_iq_rsm [msg_last_mam_iq] after]
+        msg_mam_fail [msg_last_mam_iq] item-not-found
+        list $second [mam_iq_rsm [msg_last_mam_iq] after]
+    } -result {gone s0}
 
 test message-probe-ids-ten-then-a-widening-step-then-the-oldest \
     {the ids tried below a refused one: the ten newest one by one, then a minute, four, sixteen ... below, the chat's oldest last, twenty at most; a retracted row is never one} \
