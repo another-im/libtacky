@@ -261,6 +261,20 @@
 # in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
 #
+# Every content counts (since 1.2.13; interop #29 c1747): each side's
+# fingerprints are those of all its contents -- audio, video, data -- the
+# same digits once (calls_fingerprints, calls_sas_from), where only the
+# first content's counted before, so a fingerprint swapped on a second
+# content passed under the seven. Not versioned, no feature advertised: a
+# side whose contents share one certificate, as libtacky's one peer
+# connection, a browser's and Dino's always do, gives exactly the input
+# it gave before, so a peer before 1.2.13 shows the same seven; the input
+# differs only where a side really used two certificates, and there the
+# older peer's seven covered the first alone, which is the gap closed. A
+# peer fingerprint new to the call once the SAS is fixed (a later
+# description or transport-info) fails the call closed, as one changed
+# on the first content always did.
+#
 # A gateway's SAS. A call to a gateway's user (tackygram, a Telegram user
 # behind <id>@telegram.example/tg) has its DTLS leg end at the gateway, not
 # at the person, who compares the emoji their own network shows for its key
@@ -579,7 +593,7 @@ snit::type tacky_calls {
             vtrack -1 vsend 0 vrecv 0 vsource camera \
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
-            dtls_local "" dtls_remote "" sas {} \
+            dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
             started_ts [clock microseconds] answered_ts "" ring_timer ""]
     }
 
@@ -1556,10 +1570,13 @@ snit::type tacky_calls {
             $self ApplyRestartAnswer $sid
             return
         }
-        # Our half of the SAS, read before the fingerprint is sealed.
-        set ownFp [calls_first_fingerprint $jingle]
-        if {$ownFp ne ""} {
-            dict set Calls $sid dtls_local $ownFp
+        # Our half of the SAS, read before the fingerprint is sealed:
+        # every content's (since 1.2.13), the first also on its own for
+        # <Security>'s -dtls_local.
+        set ownFps [calls_fingerprints $jingle]
+        if {[llength $ownFps]} {
+            dict set Calls $sid dtls_local [lindex $ownFps 0]
+            dict set Calls $sid dtls_local_all $ownFps
             $self UpdateSecurity $sid
         }
 
@@ -1798,12 +1815,15 @@ snit::type tacky_calls {
         # the two gets the backend verifying DTLS against a value the SAS
         # the host shows was not computed from. The same one again is
         # nothing new.
-        set peerFp [calls_first_fingerprint $jingle]
-        if {$peerFp ne "" && [dict exists $Calls $sid]} {
+        set peerFps [calls_fingerprints $jingle]
+        if {[llength $peerFps] && [dict exists $Calls $sid]} {
+            set peerFp [lindex $peerFps 0]
             set known [dict get $Calls $sid dtls_remote]
             if {$known ne "" && [string toupper $peerFp] ne [string toupper $known]} {
                 return [list failed "the peer's DTLS fingerprint in the description differs from the one its transport-info gave"]
             }
+            set why [$self NoteRemoteFingerprints $sid $peerFps]
+            if {$why ne ""} { return [list failed $why] }
             dict set Calls $sid dtls_remote $peerFp
             $self UpdateSecurity $sid
         }
@@ -1822,9 +1842,32 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call dtls_local] eq "" || [dict get $call dtls_remote] eq ""
                 || [llength [dict get $call sas]] > 0} return
-        set sas [calls_sas [dict get $call dtls_local] [dict get $call dtls_remote]]
+        set sas [calls_sas_from [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
         dict set Calls $sid sas $sas
         $self EmitSecurity $sid
+    }
+
+    # The peer's fingerprints $fps (a description's or a transport-info's,
+    # in the clear) joined to the ones the call knows, for the SAS: one
+    # not among them before the SAS is fixed counts, one after it would be
+    # a key the seven on the screen do not cover, and is the reason the
+    # call fails closed ("" when nothing is wrong).
+    method NoteRemoteFingerprints {sid fps} {
+        set all [dict get $Calls $sid dtls_remote_all]
+        set seen [lmap fp $all { calls_fp_normalise $fp }]
+        set grew 0
+        foreach fp $fps {
+            set n [calls_fp_normalise $fp]
+            if {$n eq "" || $n in $seen} continue
+            lappend seen $n
+            lappend all $fp
+            set grew 1
+        }
+        if {$grew && [llength [dict get $Calls $sid sas]] > 0} {
+            return "a DTLS fingerprint came after the SAS was fixed"
+        }
+        dict set Calls $sid dtls_remote_all $all
+        return ""
     }
 
     method EmitSecurity {sid} {
@@ -3856,6 +3899,16 @@ snit::type tacky_calls {
             $self FailCall $sid "the peer's DTLS fingerprint changed in a transport-info" security-error
             return 0
         }
+        # Another content's (since 1.2.13): counted for the SAS while it
+        # is not fixed, a key swapped under it once it is.
+        if {$known ne ""} {
+            set why [$self NoteRemoteFingerprints $sid [calls_fingerprints $plain]]
+            if {$why ne ""} {
+                $self AckIq $stanza
+                $self FailCall $sid "the peer's DTLS fingerprint changed in a transport-info: $why" security-error
+                return 0
+            }
+        }
         if {$known eq ""} {
             set byName {}
             foreach c [dict get $plain children] {
@@ -4939,6 +4992,27 @@ proc calls_merge_fingerprints {jingle byName} {
 
 # The first DTLS fingerprint of a (plaintext) jingle node, as "HASH DIGITS"
 # is read by jinglesdp: the digits alone, or "" when there is none.
+# Every DTLS fingerprint of a jingle node, one per content that carries
+# one, in content order, the same digits twice once (calls_fp_normalise):
+# the SAS's input (since 1.2.13; interop #29 c1747).
+proc calls_fingerprints {jingle} {
+    set out {}
+    set seen {}
+    foreach content [dict get $jingle children] {
+        if {[dict get $content tag] ne "content"} continue
+        foreach t [dict get $content children] {
+            if {[dict get $t tag] ne "transport"} continue
+            set fp [string trim [xsearch $t fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -get body]]
+            if {$fp eq ""} continue
+            set n [calls_fp_normalise $fp]
+            if {[dict exists $seen $n]} continue
+            dict set seen $n 1
+            lappend out $fp
+        }
+    }
+    return $out
+}
+
 proc calls_first_fingerprint {jingle} {
     foreach content [dict get $jingle children] {
         if {[dict get $content tag] ne "content"} continue

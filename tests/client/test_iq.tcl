@@ -463,6 +463,32 @@ test iq-request-refused-by-the-stream-is-answered-policy-violation-once \
             [string match "Not sent: send: the element is 5000 bytes*over the 4096*" [xsearch $a error text -get body]]
     } -result {1 0 1 error peer@example.org modify policy-violation 1}
 
+# The real session's refusal of a stanza over the server's limit carries
+# TOO_LARGE after the ARG (session.tcl send): it is answered the same way,
+# not raised to the requester, whose error branch would otherwise never
+# run (interop #29 c1753, 0048-2: a bookmarks write left pending).
+proc iqTestTooLargeRequest {stanza} {
+    return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} "send: too large"
+}
+
+test iq-request-refused-too-large-is-answered-policy-violation \
+    "a request the stream refuses as ARG TOO_LARGE is answered once, policy-violation, not raised" \
+    -setup {
+        iq .iq -send-command iqTestTooLargeRequest -own-jid-command iqTestOwnJid
+    } -cleanup {
+        .iq destroy
+    } -body {
+        set ::iq_calls {}
+        .iq live 1
+        set raised [catch {.iq request -to peer@example.org -timeout 30 -payload [j query -ns urn:test] \
+            -command {apply {{stanza} {lappend ::iq_calls $stanza}}}} r]
+        set ::iq_idle 0
+        iqTestWait iq_idle 200
+        set a [lindex $::iq_calls 0]
+        list $raised [llength $::iq_calls] [xsearch $a -get @type] \
+            [xsearch $a error * -get tag] [xsearch $a error text -get body]
+    } -result {0 1 error policy-violation {Not sent: send: too large}}
+
 # --- a result the stream refuses to write (XEP-0478) ---
 
 proc iqTestTooLargeError {stanza} {
