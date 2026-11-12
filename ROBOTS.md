@@ -2094,6 +2094,13 @@ there and RVL-TCL M1 (2026-11-07) went unseen; `-wake 1` adds a sleep with
 the link dead under it, a send the link lost, and room trims, and each run
 counts its walks from a stamp (`fromStart`, the sweep's last line). What
 it still does not model: SM, OMEMO, MUC/Sub, two rooms, gateways.
+`tests/client/sm_fuzz.tcl` is stream management's (XEP-0198, sm.tcl):
+a simulated server against one session, links cut with bytes in flight
+either way, resumes granted or refused with or without an h, the host
+handling and making durable at its own pace; `test_sm_fuzz.tcl` replays
+the seeds that once had findings. Open there: answered-never-acked (a
+fresh session drops an answered request from its replay and nothing says
+`acked` for it).
 Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
