@@ -1,5 +1,54 @@
 # Changes
 
+## 1.2.13 — 2026-11-12
+
+Built on 1.2.12 (06250dac). A patch of the 1.2 line: the peer IP
+exposure findings of the network audit (2026-11-12). No contact learns
+this device's address unless the user taps, and a host can keep calls
+and direct files on TURN relays alone. Also two interop ledger fixes:
+the call SAS over every content, and refused bookmarks.
+
+Host-visible
+- A direct (Jingle) file offer is never accepted by itself any more —
+  hosts must show Accept for every offer. Accepting stands up a
+  transport that tells the sender this device's public and LAN
+  addresses, so `file accept` (or `decline`) is the user's tap whoever
+  sent it and whatever `attachment_autofetch` and its cap say. The
+  offer's thumbnail still follows the autofetch policy; an HTTP file's
+  auto-download is unchanged.
+- New installation setting `ice_relay_only` (`0` or `1`, unset `0`): at
+  `1` calls (one-to-one and group-call legs) and data channels use only
+  the TURN services the account's server lists (XEP-0215), with the ICE
+  transport policy relay on every backend; no host or server-reflexive
+  candidate is sent and a relay's raddr is hidden. No TURN service: a
+  call fails `relay-unavailable` (calls `<Failed>`, the peer gets
+  `<failed-transport/>`), a sender's data channel is skipped for the
+  next transport and a receiver's becomes IBB. SOCKS5 then offers no
+  listener and dials only our own server's proxy.
+- The host media protocol: createPeer `relayOnly`, `<MediaOpen>`
+  `relay_only` (the page opens its pc with iceTransportPolicy 'relay').
+- tacky-media ABI 1.5: relay_only (`tacky_media_peer_config.relay_only`),
+  read only from a backend opened at 1.5 or later; the ext binding refuses
+  relay-only on an older backend rather than gather every address.
+
+Security
+- A call's SAS covers every content's DTLS fingerprint, not the first
+  content's alone (interop #29); with one certificate per side it is the
+  same SAS as before, and a fingerprint that changes after the SAS is
+  fixed fails the call closed.
+
+Fixes
+- A bookmark write the server refuses for good is dropped and its row
+  put back as it was (a new room removed), told as `<Changed>` beside
+  the `-onerror`, and never sent again later (interop #29); an iq over
+  the server's XEP-0478 limit (`ARG TOO_LARGE`) is answered to its
+  `-command` as policy-violation instead of raised past it.
+
+Tests
+- The ejabberd rig serves STUN and TURN (ejabberd_stun with use_turn,
+  mod_stun_disco), so its calls and data channels get relay candidates;
+  two rig cases prove relay-only calls and files connecting through it.
+
 ## 1.2.12 — 2026-11-12
 
 Built on 1.2.11 (a9ad459b). A patch of the 1.2 line: the Matrix device

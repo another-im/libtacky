@@ -822,7 +822,11 @@ TURN: a call fails `relay-unavailable`; a file's data channel is skipped
 (NoRelayToOffer) or replaced with IBB (StartAnswer -> ReplaceWithIbb);
 SOCKS5 offers no listener and dials only our own server's proxy
 (S5bDialAll, file OwnService). Tests tap offers through `file accept`
-(tests/client/helpers.tcl tacky_tap_offers); no rig has TURN yet.
+(tests/client/helpers.tcl tacky_tap_offers). The ejabberd rig serves
+STUN/TURN (with_ejabberd.sh: ejabberd_stun use_turn, mod_stun_disco), and
+its cases calls-int-relay-only-connects-through-turn and
+p2p-int-relay-only-crosses-the-turn-relay prove relay-only over a real
+relay; Prosody's rig has none.
 
 **A room member no key reaches is left out (2026-11-02, issue 12).** A
 room message no longer fails closed when one member cannot be encrypted to
