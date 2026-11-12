@@ -2498,6 +2498,52 @@ test omemo-client-reads-sealed-receipt-and-marker {a delivery receipt and a disp
             [llength [::test::omemoclient::romeoRows]]
     } -result {delivered read 1}
 
+# interop#34 (after S15): a sealed signal opened live has no row, and its
+# key is spent; once the ratchet left its chain the archive's copy read
+# again failed the MAC and was counted "could not be decrypted".
+test omemo-client-a-sealed-signal-opened-live-is-not-read-again-from-the-archive {romeo's sealed displayed marker, opened live, then a round trip each way (the ratchet leaves its chain): its archive copy in the catch-up's peek and in the walk is nothing to show, no placeholder, no unreadable row, nothing sealed left} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoSends "hello" v2]
+        ::test::omemoclient::settleClient
+        set out {}
+        foreach text {wherefore again} {
+            set js [::test::omemoclient::sendRomeo $text]
+            set enc [lindex [xsearch $js encrypted -ns urn:xmpp:omemo:2] 0]
+            lappend out [dict get [$::R decrypt $::test::omemoclient::JBARE [::xmpp::client::omemo::encFromNode $enc]] status]
+            if {$text eq "wherefore"} {
+                set oid [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+                set m [::test::omemoclient::romeoSendsBodiless [list [j displayed -ns urn:xmpp:chat-markers:0 -id $oid]]]
+                c conn feed $m
+                ::test::omemoclient::settleClient
+                lappend out [dict get [lindex [::test::omemoclient::romeoRows] end] remote_status]
+            }
+        }
+        c conn feed [::test::omemoclient::romeoSends "reply" v2]
+        ::test::omemoclient::settleClient
+        set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $m
+            }
+        }]
+        foreach peek {1 0} {
+            set [c message info vars PeekLive] $peek
+            set r [c message ParseResultNode $rn $::test::omemoclient::ROMEO]
+            set [c message info vars PeekLive] 0
+            lappend out [dict get $r verdict] [dict getdef $r sealed -] [dict getdef [dict getdef $r msg {}] unreadable -]
+            if {[dict get $r verdict] eq "new"} { c message messagestore store [list [dict get $r msg]] }
+            if {[dict get $r verdict] eq "opened"} { lappend out [dict get $r inner verdict] [dict getdef $r inner reason -]; c message ApplyOpened $::test::omemoclient::ROMEO $r }
+        }
+        lappend out [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
+        c message FlushRuns
+        lappend out [llength [lmap m [::test::omemoclient::romeoRows] {
+            if {[dict getdef $m unreadable ""] eq ""} continue
+            set m }]]
+    } -result {ok read ok drop - - drop - - 0 0}
+
 test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::romeoUpAndSends v2 "mango"]

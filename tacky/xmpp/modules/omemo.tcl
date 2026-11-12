@@ -241,6 +241,13 @@ namespace eval ::xmpp::client::omemo {
     variable ATM_RETRY_MS 3000
     variable ATM_MAX_POSTPONED 32
     variable ATM_MAX_BYKEY 256
+    # The OMEMO 2 messages with no body (sealed receipts, markers, reactions,
+    # a trust message) opened live: "s ID" (the stanza-id our server gave
+    # it) or "o JID OID" (its sender's bare JID and origin-id) -> when, in
+    # microseconds; at most SIGNAL_MAX, the oldest going first
+    # (NoteSignal, SignalSeen).
+    variable SIGNAL_MODULE omemo_signal
+    variable SIGNAL_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (urn:tacky:omemo-trust:0).
     variable DECISION_MODULE omemo_decision
@@ -5029,6 +5036,10 @@ snit::type tacky_omemo {
             return
         }
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
+        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
+                && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
+            $self NoteSignal $stanza $peerJid
+        }
         # XEP-0450: a trust message rides in a :2 envelope; one with no body
         # is nothing for the chat.
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"} {
@@ -5509,11 +5520,86 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
+        # A message with no body opened live (NoteSignal): no row holds it,
+        # and its key is spent. Read again it would fail once the ratchet
+        # left its chain, a run's "could not be decrypted" for a receipt
+        # long applied (interop#34, after S15's sealed signals).
+        if {[$self SignalSeen $msgNode $peerJid]} {
+            return [$self SynthesiseBodyless $msgNode $p]
+        }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
+    }
+
+    # The keys a message is known by among the bodiless ones opened live:
+    # the stanza-id our server stamped (by our bare JID), and the sender's
+    # origin-id with its bare JID (a carbon of our own other device's has no
+    # stanza-id of ours).
+    method SignalKeys {stanza peerJid} {
+        set out {}
+        foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
+            set by [xsearch $sid -get @by]
+            set id [xsearch $sid -get @id]
+            if {$id eq "" || [catch {jid norm $by} by] || $by ne $accountJid} continue
+            lappend out [list s $id]
+        }
+        set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+        if {$oid ne "" && ![catch {jid norm [jid bare $peerJid]} bare]} {
+            lappend out [list o $bare $oid]
+        }
+        return $out
+    }
+
+    method LoadSignals {} {
+        if {$SignalsLoaded} return
+        set SignalsLoaded 1
+        set SignalsSeen {}
+        if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::SIGNAL_MODULE ""} rows]} return
+        foreach {key value} $rows {
+            if {[string is wide -strict $value]} { dict set SignalsSeen $key $value }
+        }
+    }
+
+    # A live OMEMO 2 message with no body was opened: kept by its keys, so
+    # the archive's copy is not opened again (decryptForwarded).
+    method NoteSignal {stanza peerJid} {
+        set keys [$self SignalKeys $stanza $peerJid]
+        if {![llength $keys]} return
+        $self LoadSignals
+        set now [clock microseconds]
+        set ops {}
+        foreach k $keys {
+            dict set SignalsSeen $k $now
+            lappend ops [::tacky::core::storage::op_module_put_text $accountId \
+                $::xmpp::client::omemo::SIGNAL_MODULE $k $now]
+        }
+        set max $::xmpp::client::omemo::SIGNAL_MAX
+        if {[dict size $SignalsSeen] > $max} {
+            # The oldest quarter goes at once, so this sort is rare.
+            set old [lsort -stride 2 -index 1 -integer $SignalsSeen]
+            set drop [expr {[dict size $SignalsSeen] - $max * 3 / 4}]
+            foreach {k _} [lrange $old 0 [expr {2 * $drop - 1}]] {
+                dict unset SignalsSeen $k
+                lappend ops [::tacky::core::storage::op_module_delete $accountId \
+                    $::xmpp::client::omemo::SIGNAL_MODULE $k]
+            }
+        }
+        catch {$store commit $ops}
+    }
+
+    # Whether the archived $msgNode from $peerJid is a bodiless message
+    # opened live (NoteSignal).
+    method SignalSeen {msgNode peerJid} {
+        set keys [$self SignalKeys $msgNode $peerJid]
+        if {![llength $keys]} { return 0 }
+        $self LoadSignals
+        foreach k $keys {
+            if {[dict exists $SignalsSeen $k]} { return 1 }
+        }
+        return 0
     }
 
     # An archived message whose XEP-0420 envelope was
@@ -7766,6 +7852,9 @@ snit::type tacky_omemo {
     # and each would put its list up again at every event of the other's.
     variable Decisions {}
     variable DecisionsLoaded 0
+    # NoteSignal's rows, read at the first use.
+    variable SignalsSeen {}
+    variable SignalsLoaded 0
     # {jid dev} -> 1: waiting decisions to try again at idle.
     variable DecisionRetry {}
     variable DecisionRetryToken ""
