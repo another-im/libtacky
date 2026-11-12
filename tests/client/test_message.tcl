@@ -1445,6 +1445,48 @@ test message-live-forged-stanza-id-of-another-message \
         }]
     } -result {{first s1} {second {}}}
 
+# A message that reuses an id another message from the same sender had --
+# a counter-based client after a restart, a bot numbering its posts from 1
+# again -- is a message of its own when its archive id and its words both
+# differ (messagestore IsDuplicate), live or archived, and the stored one
+# keeps its archive id (adoptArchiveId). Until 1.2.14 it was dropped as a
+# copy, and an archived one moved the earlier row onto its own archive id
+# (the MAM fuzzer's r_repeated_messages). The same words under another
+# archive id stay one message: a live copy's stanza-id the sender forged
+# gives way to the archive's.
+proc msg_reused_id_result {id stamp msgId body} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -from alice@example.com/phone -to $::acc -type chat -id $msgId {
+                j body -body $body
+            }
+        }
+    }
+}
+test message-a-reused-id-with-other-words-is-a-message \
+    {live and archived messages from one sender reusing @id 1 with other words and archive ids are rows of their own, the first keeps its id; a forged live stanza-id still gives way to the archive's} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        foreach {sid body} {s1 "deploy started" s2 "deploy finished"} {
+            $::_client conn feed [j message -type chat -id 1 -from alice@example.com/phone {
+                j body -body $body
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by user@test.example.com
+            }]
+        }
+        $::_client conn feed [j message -type chat -id x -from alice@example.com/phone {
+            j body -body "same words"
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by user@test.example.com
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_reused_id_result s3 [msg_recent_stamp 30] 1 "counter restarted"] \
+            [msg_reused_id_result a9 [msg_recent_stamp 20] x "same words"]]]
+        lsort -index 0 [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }]
+    } -result {{{counter restarted} s3} {{deploy finished} s2} {{deploy started} s1} {{same words} a9}}
+
 test message-live-same-stanza-id-same-message-is-a-duplicate \
     {the same message twice live, one stanza-id, is one row} \
     {*}$msg_common \

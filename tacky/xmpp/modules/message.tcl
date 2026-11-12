@@ -11467,7 +11467,8 @@ snit::type tacky_message {
             if {!$gateway && $known eq "" && $serverId ne "" && [lindex $ids 1] eq ""
                     && ![IsMucChatJid $chatJid]} {
                 set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
-                set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid]
+                set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid \
+                    [xsearch $msgNode body -get body]]
                 if {$moved ne ""} {
                     jlog warn "MAM: $chatJid's row from $fromJid had stanza-id\
                         '[lindex $moved 1]', the archive's is '$serverId'; taking the archive's"

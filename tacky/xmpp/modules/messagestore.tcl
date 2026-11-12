@@ -632,6 +632,13 @@ snit::type tacky_messagestore {
     # was a second row (test_flaky_send.tcl's fresh-session cases there).
     # The body keeps two devices' counter ids ("1" and "1") two messages; in
     # a room the resource is the occupant's nick and stays part of the key.
+    # So does one device's: an origin-id (or @id) that names a row with
+    # another stanza-id by the archive and other words is a second message
+    # that reused the id -- a counter-based client after a restart, a bot
+    # numbering its posts from 1 again -- and until 1.2.14 it was dropped as
+    # a copy (the MAM fuzzer's r_repeated_messages). The same words under
+    # another stanza-id stay a copy: a sender's forged stanza-id on the
+    # live one that the archive's then replaced (adoptArchiveId).
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
@@ -659,6 +666,8 @@ snit::type tacky_messagestore {
                           AND from_jid=$from_jid
                           AND (from_resource=$from_resource
                                OR ($anyResource AND body=$body))
+                          AND (server_id='' OR $server_id='' OR server_id=$server_id
+                               OR body=$body)
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -2168,16 +2177,20 @@ snit::type tacky_messagestore {
     # server that keeps a sender's forged element (Prosody) let through.
     # The archive's result id is its own word, so the row takes it, found
     # as IsDuplicate finds a copy without the id: by the sender's origin-id
-    # (or @id) from the same author. Only a row with no own id (a message
+    # (or @id) from the same author, and the same words $body unless the
+    # row is encrypted (the copy's are ciphertext then): another message
+    # that reused the id is no copy, and took its archive id until 1.2.14
+    # (the MAM fuzzer's r_repeated_messages). Only a row with no own id (a message
     # of ours keeps what the ack and reconcile gave it) and only when no
     # row of the chat has the archive's id already (message.tcl asks after
     # knownArchiveId found none). The row's {timestamp old_id}, or "".
-    method adoptArchiveId {chatJid serverId originId fromJid} {
+    method adoptArchiveId {chatJid serverId originId fromJid {body ""}} {
         if {$serverId eq "" || $originId eq ""} { return "" }
         set hit [$db eval {SELECT timestamp, server_id FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != '' AND server_id != $serverId
+              AND (encryption != '' OR body=$body)
             ORDER BY +timestamp LIMIT 1}]
         if {$hit eq ""} { return "" }
         lassign $hit ts old
