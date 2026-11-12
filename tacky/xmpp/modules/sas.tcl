@@ -2,7 +2,8 @@
 # fingerprints, for anything a user is asked to compare by eye.
 #
 # The caller (2026-09-28): calls.tcl, a DTLS-SRTP call: our DTLS
-# fingerprint and the peer's, so both ends of the call see the same seven
+# fingerprints and the peer's, every content's (calls_sas_from, since
+# 1.2.13), so both ends of the call see the same seven
 # and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl).
 #
 # The derivation: every fingerprint normalised to its hex digits, upper
@@ -49,6 +50,28 @@ proc calls_sas {args} {
         lappend out [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
     }
     return $out
+}
+
+# The SAS of a call from each side's fingerprints, one per content that
+# carries one (calls.tcl, "The SAS"; since 1.2.13): each side's list is
+# deduplicated by its normalised digits first, so a side whose contents
+# share one certificate -- libtacky's one peer connection, a browser's,
+# Dino's -- counts once, and the SAS is the one calls_sas gives over the
+# two first fingerprints, the one peers before 1.2.13 compute. A second
+# certificate on a later content is in it: swapped in the signalling, it
+# changes the seven where it used to pass unseen (interop #29 c1747).
+proc calls_sas_from {local remote} {
+    set fps {}
+    foreach side [list $local $remote] {
+        set seen {}
+        foreach fp $side {
+            set n [calls_fp_normalise $fp]
+            if {$n eq "" || [dict exists $seen $n]} continue
+            dict set seen $n 1
+            lappend fps $n
+        }
+    }
+    return [calls_sas {*}$fps]
 }
 
 proc calls_sas_emoji {sas} {
