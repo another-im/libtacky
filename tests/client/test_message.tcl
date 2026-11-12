@@ -5328,6 +5328,40 @@ test message-first-walk-live-only-while-it-runs \
         list $during [set [$::_client message info vars FirstWalkLive]]
     } -result {1 0}
 
+# A first walk a drop cuts short walks on from where it got to once the
+# next connect's own run has settled (message.tcl FirstWalkCursor,
+# ContinueFirstWalk). Until 1.2.14 that run anchored at the newest row the
+# first walk had stored and walked forward only: what was older than its
+# last page, and every contact who wrote only there, was never asked for
+# (the MAM fuzzer's r_first_sync_interrupted).
+test message-first-walk-cut-short-walks-on-from-its-cursor \
+    {a first walk dropped after its first page asks the page before it once the next connect's walk has settled, then forgets its cursor} \
+    {*}$msg_common -body {
+        msg_ready
+        set first [msg_last_mam_iq]
+        set start [mam_iq_field $first start]
+        set qid [xsearch $first query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $first [list \
+            [mam_result id s3 queryid $qid from alice@example.com/phone to $::acc body three stamp [msg_recent_stamp 300]] \
+            [mam_result id s4 queryid $qid from alice@example.com/phone to $::acc body four stamp [msg_recent_stamp 200]]] false
+        set cursor [$::_client message FirstWalkCursor get]
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready
+        # The next connect's own run: its peek, then the walk from the anchor.
+        msg_peek_empty
+        msg_mam_finish [msg_last_mam_iq] {} true
+        update
+        set cont [msg_last_mam_iq]
+        set qid [xsearch $cont query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $cont [list \
+            [mam_result id s1 queryid $qid from bob@example.com/laptop to $::acc body one stamp [msg_recent_stamp 900]]] true
+        update
+        list [expr {$cursor eq [list s3 $start 1]}] [mam_iq_rsm $cont before] \
+            [expr {[mam_iq_field $cont start] eq $start}] \
+            [llength [msg_store_latest bob@example.com 10]] \
+            [$::_client message FirstWalkCursor get] [msg_mam_query_count]
+    } -result {1 s3 1 1 {} 5}
+
 # The first walk asks at the ready and holds its first page for the
 # bookmarks (2026-10-27: until then the query itself waited, with the
 # initial presence held behind it, and a call proposed meanwhile never

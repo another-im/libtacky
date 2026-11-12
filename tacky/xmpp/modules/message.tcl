@@ -363,6 +363,10 @@ snit::type tacky_message {
     # else, with no session repair (Classify, omemo decryptForwarded's
     # skipUnreadable).
     variable FirstWalkLive 0
+    # The account run that is the first walk or its continuation
+    # (ContinueFirstWalk), "" while none is: its settling never starts
+    # another continuation.
+    variable FirstWalkRun ""
     # 1 while ingestLive classifies a stanza that arrived undelayed (a
     # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
     # a meeting invitation rings then only, meetings.tcl Observe).
@@ -828,6 +832,7 @@ snit::type tacky_message {
     # `complete` (`repeating-last`, `page-cap`); a normal end carries none.
     method CatchupSettled {jid count {reason ""}} {
         if {![dict exists $CatchupInFlight $jid]} return
+        set settledRun [dict get $CatchupInFlight $jid]
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
         if {$jid eq ""} {
@@ -864,6 +869,17 @@ snit::type tacky_message {
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
             dict unset RoomWalking $jid
             $self PumpRoomWalks
+        }
+        # An account run on a live stream that was not the first walk's
+        # own: a first walk a drop cut short walks on now (one that failed
+        # on its own waits for the next connect, never loops).
+        if {$jid eq ""} {
+            set wasFirst [expr {$settledRun eq $FirstWalkRun}]
+            if {$wasFirst} { set FirstWalkRun "" }
+            if {!$wasFirst && $Live && !$Restarting
+                    && [llength [$self FirstWalkCursor get]]} {
+                after idle [mymethod ContinueFirstWalk]
+            }
         }
     }
 
@@ -1459,10 +1475,74 @@ snit::type tacky_message {
         # Settled already (an interruption): the next connect asks.
         if {![dict exists $CatchupInFlight ""]} return
         set FirstWalkLive 1
+        set FirstWalkRun [dict get $CatchupInFlight ""]
         set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
-            start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""]]
+            start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""] firstWalk 1]
+        # Kept until the walk ends (OnCatchup): a drop or a restart before
+        # then leaves it, and a later connect walks on from it.
+        $self FirstWalkCursor set "" [dict get $acc start] 0
         $self CatchupQuery $acc 1 [mymethod OnFirstWalkPage $acc 1]
+    }
+
+    # Where an unfinished first walk got to, kept in the store
+    # (module_state message/first_walk) from its start until it ends:
+    # {before start page}, the RSM cursor of its next page ("" for the
+    # newest), its `start` bound and the pages it has read. The first walk
+    # reads the account's archive newest first, and until 1.2.14 one cut
+    # off by a drop, a second <Ready> or the app's end left nothing behind
+    # it: the next connect anchored at the newest row the walk had stored
+    # and walked forward from there, so everything older than the last
+    # page it read was never asked for, and a contact whose messages were
+    # all on those pages never had a chat (the MAM fuzzer's
+    # r_first_sync_interrupted: 250 of 310 messages, 10 of 30 contacts).
+    #   get        -> {before start page}, or {} for none
+    #   set B S P  writes it
+    #   clear      forgets it
+    method FirstWalkCursor {op args} {
+        set acc [$client account_id]
+        switch $op {
+            get {
+                if {[catch {[$client store] module_get_text $acc message first_walk} text]
+                        || [llength $text] != 3} { return {} }
+                lassign $text before start page
+                if {![string is integer -strict $page]} { return {} }
+                return [list $before $start $page]
+            }
+            set {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    $acc message first_walk $args]]}
+            }
+            clear {
+                if {![llength [$self FirstWalkCursor get]]} return
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                    $acc message first_walk]]}
+            }
+        }
+    }
+
+    # An unfinished first walk, walked on from its cursor: once the run
+    # that follows a connect has settled (CatchupSettled), so what came
+    # since the walk stopped is read first, as any connect reads it. The
+    # same shape as the first walk, its page count carried on, so the two
+    # together read no more pages than one first walk would.
+    method ContinueFirstWalk {} {
+        if {!$Live || [dict exists $CatchupInFlight ""]} return
+        set cursor [$self FirstWalkCursor get]
+        if {![llength $cursor]} return
+        lassign $cursor before start page
+        if {$page >= $MaxCatchupPages} {
+            $self FirstWalkCursor clear
+            return
+        }
+        if {![$self CatchupStart ""]} return
+        set CatchupRetried 0
+        set FirstWalkLive 1
+        set FirstWalkRun [dict get $CatchupInFlight ""]
+        jlog debug "catch-up: the first walk stopped short; walking on before '$before' from page [expr {$page + 1}]"
+        set acc [dict create counts {} mins {} floor "" mode backward \
+            start $start before $before run $FirstWalkRun firstWalk 1]
+        $self CatchupQuery $acc [expr {$page + 1}]
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -1686,10 +1766,16 @@ snit::type tacky_message {
 
         if {![$self CatchupIsLast $mamResult $page]} {
             dict set acc before [dict get $mamResult first]
+            if {[dict getdef $acc firstWalk 0]} {
+                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
+            }
             $self CatchupQuery $acc [expr {$page + 1}]
             return
         }
 
+        # The first walk has ended: complete, or at its page cap, whose
+        # floor holes (SettleCatchup) leave the rest to pagination.
+        if {[dict getdef $acc firstWalk 0]} { $self FirstWalkCursor clear }
         $self SettleCatchup $acc [dict get $mamResult complete]
     }
 
@@ -8571,6 +8657,7 @@ snit::type tacky_message {
         }
         set AccountArchive 0
         dict set acc noArchive 1
+        $self FirstWalkCursor clear
         $self SettleCatchup $acc 0 no-archive
     }
 
