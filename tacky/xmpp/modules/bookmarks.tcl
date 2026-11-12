@@ -275,6 +275,9 @@ snit::type tacky_bookmarks {
     # write goes once that step has its answer, whatever the answer.
     variable Busy {}
     variable Next {}
+    # The row a room had before the publish asked last (room -> {seq row},
+    # row "" for a room that was new): what a refusal puts back (Restore).
+    variable Prior {}
 
     method PendingAll {} {
         if {!$PendingLoaded} {
@@ -309,14 +312,38 @@ snit::type tacky_bookmarks {
     }
 
     # The server answered write $seq of $jid with $stanza.
+    # 1 when that settled the room's noted write.
     method Settled {jid seq stanza} {
         if {[xsearch $stanza -get @type] eq "error"
                 && ([xsearch $stanza error -get @type] eq "wait"
-                    || [$self ErrorCondition $stanza] eq "undefined-condition")} return
+                    || [$self ErrorCondition $stanza] eq "undefined-condition")} { return 0 }
         $self PendingAll
-        if {![dict exists $Pending $jid] || [dict get $Pending $jid seq] ne $seq} return
+        if {![dict exists $Pending $jid] || [dict get $Pending $jid seq] ne $seq} { return 0 }
         dict unset Pending $jid
         $self SavePending
+        return 1
+    }
+
+    # A publish the server refused for good (since 1.2.13; interop #29
+    # c1753, 0048-2): the row goes back to what it was before the write
+    # asked here (`item`'s Prior), none for a room that was new, and the
+    # host hears <Changed> beside the refusal its -onerror gets. Left in
+    # place, the row went out again with the next whole-list write of
+    # private XML storage, refused again, or reached a later server that
+    # took it, a write the user had been told failed. Only the write the
+    # refusal answers, and only when nothing newer of the room waits.
+    method Restore {jid seq} {
+        if {![dict exists $Prior $jid] || [dict get $Prior $jid seq] ne $seq} return
+        set row [dict get $Prior $jid row]
+        dict unset Prior $jid
+        if {$row eq ""} {
+            if {[$self Row $jid] eq ""} return
+            $self Delete $jid
+            $client emit bookmarks <Changed> -action remove -jid $jid
+            return
+        }
+        $self Put $row
+        $client emit bookmarks <Changed> -action update -jid $jid
     }
 
     # A fresh stream on PEP: every write still unanswered goes again, before
@@ -500,7 +527,7 @@ snit::type tacky_bookmarks {
         }
         $self AutojoinOne $bm(jid) 0
         $self Publish bm [dict getdef $args -command ""] [tacky_onerror $client bookmarks item \
-                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]] $row
     }
 
     # Publish one bookmark (the array named $bmVar) as its own item, with the
@@ -511,9 +538,14 @@ snit::type tacky_bookmarks {
     # server without publish-options, and recovers a precondition-not-met
     # (a node configured otherwise, a server that will not take max) by
     # configuring the node, never by publishing bare.
-    method Publish {bmVar {command ""} {onerror ""}} {
+    method Publish {bmVar {command ""} {onerror ""} {prior -}} {
         upvar 1 $bmVar bm
         set seq [$self MarkPending $bm(jid) publish]
+        if {$prior ne "-"} {
+            dict set Prior $bm(jid) [dict create seq $seq row $prior]
+        } else {
+            dict unset Prior $bm(jid)
+        }
         if {[$self Legacy]} {
             $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
             return
@@ -544,16 +576,21 @@ snit::type tacky_bookmarks {
     # through the normal bgerror -> `error <Background>` path (see
     # tacky/xmpp/client/client.tcl's ::tacky_bg), which the frontend already surfaces.
     method OnPublishResult {jid command onerror seq stanza} {
-        if {$seq ne ""} { $self Settled $jid $seq $stanza }
+        set settled 0
+        if {$seq ne ""} { set settled [$self Settled $jid $seq $stanza] }
         # A chain cut short by a newer write of the room: that write is
         # the room's now, and says what became of it.
         set superseded [expr {[dict exists $Busy $jid] && [dict get $Busy $jid] eq $seq
             && [dict exists $Next $jid]}]
         $self Done $jid $seq
         if {$superseded || [xsearch $stanza -get @type] ne "error"} {
+            if {[dict exists $Prior $jid] && [dict get $Prior $jid seq] eq $seq} {
+                dict unset Prior $jid
+            }
             if {$command ne ""} { {*}$command "" }
             return
         }
+        if {$settled} { $self Restore $jid $seq }
         set msg "Could not save bookmark for $jid: [$self ErrorCondition $stanza]"
         if {$onerror ne ""} { {*}$onerror $msg; return }
         error $msg

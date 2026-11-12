@@ -447,3 +447,43 @@ test bookmarks-legacy-write-cut-off-is-written-with-the-next-fetch \
         list [lmap r [bl_rows] { lindex $r 0 }] $written \
             [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {{lobby@muc.example.com new@muc.example.com quiet@muc.example.com} {lobby@muc.example.com new@muc.example.com quiet@muc.example.com} {}}
+
+# -- a write refused for good (interop #29 c1753, 0048-2) ----------------------
+
+test bookmarks-legacy-write-over-the-limit-is-dropped-not-kept-pending \
+    {a private XML write the stream refuses as over the server's limit reaches -onerror, leaves nothing pending, takes the new room back out, and the next session writes nothing of it} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        set ::bl_err {}
+        set ::bl_changed {}
+        tacky listen bookmarks <Changed> {apply {{ev} {
+            lappend ::bl_changed [dict get $ev -action] [dict getdef $ev -jid ""]
+        }}}
+        c.conn set_max_bytes 200
+        set raised [catch {c bookmarks item -jid big@muc.example.com -name Big \
+            -onerror {apply {{m} {lappend ::bl_err $m}}}} msg]
+        update idletasks
+        c.conn set_max_bytes ""
+        set pending [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+        set rows [lmap r [bl_rows] { lindex $r 0 }]
+        c.conn fire_disconnect gone
+        bl_connect 0 {}
+        bl_fetched $bl_store
+        update idletasks
+        list $raised [llength $::bl_err] [string match "*policy-violation*" [lindex $::bl_err 0]] \
+            $pending $rows $::bl_changed [llength [bl_iqs $NS_PRIVATE set]] \
+            [lmap r [bl_rows] { lindex $r 0 }]
+    } -result {0 1 1 {} {lobby@muc.example.com quiet@muc.example.com} {add big@muc.example.com remove big@muc.example.com clear {}} 0 {lobby@muc.example.com quiet@muc.example.com}}
+
+test bookmarks-legacy-update-refused-puts-the-row-back {a refused change of a room puts back the row it had, and says so} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        c.conn set_max_bytes 200
+        c bookmarks item -jid quiet@muc.example.com -name Renamed -onerror {apply {{m} {}}}
+        update idletasks
+        c.conn set_max_bytes ""
+        list [lsearch -inline -index 0 [bl_rows] quiet@muc.example.com] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {{quiet@muc.example.com {} 0 jc {}} {}}

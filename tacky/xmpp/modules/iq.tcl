@@ -476,8 +476,13 @@ snit::type iq {
             # policy-violation XEP-0478 names and the refusal's words, so
             # every caller's error branch reports it and no timeout
             # answers it a second time. Anything else is raised as before.
+            # The session names one over the limit ARG TOO_LARGE (since
+            # 1.2.13 that is answered too: it was raised past the
+            # caller's error branch, so a bookmarks write it refused stayed
+            # pending and went out on a later stream, interop #29 c1753).
             $self Forget $key
-            if {[lindex [dict get $opts_ -errorcode] end] ne "ARG"} {
+            set ec [dict get $opts_ -errorcode]
+            if {[lindex $ec end] ne "ARG" && [lrange $ec end-1 end] ne {ARG TOO_LARGE}} {
                 return -options $opts_ $err
             }
             set to [dict getdef [dict get $_iq attrs] to ""]
