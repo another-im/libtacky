@@ -80,6 +80,24 @@ test sce-wrap-can-leave-time-and-rpad-out {-time 0 and -rpad 0 drop those affixe
     lmap c [dict get $e children] { dict get $c tag }
 } -result {content to from}
 
+test sce-wrap-stamps-milliseconds-and-a-given-time {-time ms writes ..:ss.mmmZ; -at writes that time, not now; unwrap reads it back to the microsecond as exact, a whole-second stamp as not; -time and -at refuse other values} -body {
+    set at 1794454230350123
+    set e [::tacky::xmpp::sce::wrap {} -to $J -from $R -time ms -at $at]
+    set ms [dict get [lindex [dict get $e children] 2] attrs stamp]
+    set e [::tacky::xmpp::sce::wrap {} -to $J -from $R -at $at]
+    set s [dict get [lindex [dict get $e children] 2] attrs stamp]
+    set e [::tacky::xmpp::sce::wrap {} -to $J -from $R -time ms]
+    set now [dict get [lindex [dict get $e children] 2] attrs stamp]
+    set back [lmap t [list $ms $s 2004-01-25T05:05:00.1234567Z] {
+        set u [::tacky::xmpp::sce::unwrap [sce_env time $t] -from $R -to $J]
+        list [dict get $u time] [dict get $u time_us] [dict get $u time_exact]
+    }]
+    list $ms $s [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$} $now] $back \
+        [dict get [::tacky::xmpp::sce::unwrap [sce_env time -] -from $R -to $J] time_us] \
+        [sce_code { ::tacky::xmpp::sce::wrap {} -to $J -from $R -time us }] \
+        [sce_code { ::tacky::xmpp::sce::wrap {} -to $J -from $R -at soon }]
+} -result {2026-11-12T03:30:30.350Z 2026-11-12T03:30:30Z 1 {{1794454230 1794454230350000 1} {1794454230 1794454230000000 0} {1075007100 1075007100123456 1}} {} USAGE USAGE}
+
 test sce-wrap-refuses-a-bad-jid {-to and -from must be JIDs} -body {
     list [sce_code { ::tacky::xmpp::sce::wrap {} -to "" -from $R }] \
         [sce_code { ::tacky::xmpp::sce::wrap {} -to $J -from "a b@c" }] \

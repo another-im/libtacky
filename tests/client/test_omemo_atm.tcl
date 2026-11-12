@@ -82,13 +82,15 @@ proc ::test::atm::up {} {
 proc ::test::atm::hex {peer} { binary encode hex [$peer identity v2] }
 
 # A live message from $peer ($from, a full JID) whose envelope holds the
-# trust message $tm and, when $body is not "", a body.
-proc ::test::atm::sends {peer from tm {body ""}} {
+# trust message $tm and, when $body is not "", a body; its <time/> now, or
+# $at (epoch microseconds) to the millisecond.
+proc ::test::atm::sends {peer from tm {body ""} {at ""}} {
     variable JULIET; variable JBARE
     set content [list $tm]
     if {$body ne ""} { lappend content [j body -ns jabber:client -body $body] }
+    set time [expr {$at eq "" ? [list -time 1] : [list -time ms -at $at]}]
     set env [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap $content \
-        -to $JBARE -from [jid bare $from]]]
+        -to $JBARE -from [jid bare $from] {*}$time]]
     set r [$peer encrypt v2 [list $JBARE] $env]
     return [j message -from $from -to $JULIET -type chat -id a[incr ::test::atm::seq] {
         j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
@@ -353,6 +355,45 @@ test atm-two-trust-messages-in-one-envelope-apply-none {an envelope from our ver
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
         list $two [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
     } -result {{{undecided 0} {} 1 {TACKY TM MALFORMED}} {trusted 1} {{romeo@montague.lit 5151}}}
+
+# interop#34 B8-1: a trust message older than what the user decided since
+# (our other device echoing a decision of ours before it heard the newer
+# one, as a carbon or a copy held for its key) is not applied.
+test atm-an-older-trust-message-never-undoes-a-newer-decision {after the user verifies romeo's 4242 and our phone, then refuses 4242, the phone's trust message for 4242 stamped 300 ms before the refusal changes nothing (4242 stays refused, nothing told); one stamped after it is applied} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set refused [clock microseconds]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state untrusted
+        c clear
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm "" [expr {$refused - 300000}]]
+        set older [list [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::synced] [llength [c events <TrustChanged>]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm "" [expr {$refused + 300000}]]
+        list $older [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::synced]
+    } -result {{{untrusted 0} {} 0} {trusted 1} {{romeo@montague.lit 4242}}}
+
+test atm-trust-messages-apply-in-their-order {from our verified phone: a distrust of romeo's 5151 stamped now, then a trust of it stamped a second earlier (arriving later) is not applied; a held message is ordered by its own time when it is replayed} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set now [clock microseconds]
+        set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
+        set tru [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $dis "" $now]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tru "" [expr {$now - 1000000}]]
+        set a [::test::atm::row $::test::atm::ROMEO 5151]
+        # Romeo's 4242, not verified yet, says 5151 is trusted, stamped
+        # before the distrust: held, and on verifying 4242 still older.
+        set own [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::R $::test::atm::ROMEO/garden $own "" [expr {$now - 2000000}]]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        set b [::test::atm::row $::test::atm::ROMEO 5151]
+        list $a $b
+    } -result {{untrusted 0} {untrusted 0}}
 
 test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {
