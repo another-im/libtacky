@@ -1163,14 +1163,15 @@ LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 /* -- peer connections ---------------------------------------------------- */
 
 /* tacky::media::rtc::create-peer H PC ?-ice-servers L? ?-data B? ?-role R?
- *                                ?-disable-video B? ?-bind-address A? */
+ *                                ?-disable-video B? ?-bind-address A?
+ *                                ?-relay-only B? */
 static int
 CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     static const char *const opts[] = {
-        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", NULL
+        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", "-relay-only", NULL
     };
-    Tcl_Obj *v[5], **servers = NULL;
+    Tcl_Obj *v[6], **servers = NULL;
     const char *urls[64];
     tacky_media_peer_config pcfg;
     tacky_media_pc *pc;
@@ -1187,7 +1188,8 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
      * -ice-servers and as -data) would free with the list. */
     if (Bool(interp, v[1], &pcfg.data) != TCL_OK
         || Enum(interp, v[2], ROLES, "role", 0, TACKY_MEDIA_ROLE_AUTO, &role) != TCL_OK
-        || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK) {
+        || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK
+        || Bool(interp, v[5], &pcfg.relay_only) != TCL_OK) {
         return TCL_ERROR;
     }
     pcfg.role = (tacky_media_role) role;
@@ -1197,6 +1199,10 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     pcfg.ice_servers = urls;
     pcfg.ice_server_count = (size_t) n;
     pcfg.bind_address = Str(v[4]);
+    /* A library speaking an ABI before 1.5 reads no relay_only and would
+     * gather every address: refused rather than leak them. */
+    if (pcfg.relay_only && (be->abi & 0xffffu) < 5)
+        return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: -relay-only needs ABI 1.5");
     rc = be->api->tacky_media_create_peer(be->b, Tcl_GetString(objv[2]), &pcfg, &pc);
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "create-peer");
 }

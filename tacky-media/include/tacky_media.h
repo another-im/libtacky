@@ -148,6 +148,8 @@
  *        m-section by a new offer and answer); TACKY_MEDIA_CAP_SCREEN_CAPTURE
  *        and the video device TACKY_MEDIA_SCREEN_DEVICE (a shared screen as
  *        the sender's source)
+ *   1.5  tacky_media_peer_config.relay_only (ICE over TURN relays alone),
+ *        read only from a backend opened with config.abi 1.5 or later
  */
 
 #ifndef TACKY_MEDIA_H
@@ -173,7 +175,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 4
+#define TACKY_MEDIA_ABI_MINOR 5
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -501,6 +503,14 @@ typedef struct tacky_media_peer_config {
     const char *bind_address;  /* libtackymedia: gather ICE on this local address only
                                   (libjuice's bind address); NULL: every address */
     void       *user;          /* handed back as tacky_media_event.pc_user */
+    int         relay_only;    /* ABI 1.5: 1: the ICE transport policy relay: only
+                                  candidates a TURN server of ice_servers relays are
+                                  gathered, offered and used, never a host or a
+                                  server-reflexive one, so the peer learns no
+                                  address of ours; with no TURN server the pc
+                                  gathers nothing and never connects. Read only
+                                  from a backend whose config.abi names 1.5 or
+                                  later (an older caller's struct ends before it) */
 } tacky_media_peer_config;
 
 /* Create pc `id`; NULL config: the defaults. The

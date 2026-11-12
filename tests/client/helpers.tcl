@@ -384,6 +384,21 @@ $clientRef.conn fire_ready 0" {}]
 
 # The error <MethodError> events $script raised (run in the caller's frame),
 # each its -key value dict: under -capture-emit from ::_emitted, else heard.
+# The user's tap on every direct file offer $who holds (state offered,
+# incoming), through `file accept` as a host does it: since 1.2.13 no offer
+# is accepted by itself. The jinglefile suites' pumps call it while
+# $::tacky_tap_offers is 1 (the default; a test about an offer that waits
+# sets it 0).
+set ::tacky_tap_offers 1
+proc tacky_tap_offers {who} {
+    if {!$::tacky_tap_offers} return
+    if {[catch {$who jinglefile sessions} sessions]} return
+    dict for {sid s} $sessions {
+        if {[dict get $s state] ne "offered" || [dict get $s initiator]} continue
+        catch {$who file accept -id [dict get $s transfer_id]}
+    }
+}
+
 proc method_errors {script} {
     if {[info exists ::_emitted]} {
         set from [llength $::_emitted]

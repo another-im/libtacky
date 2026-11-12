@@ -46,6 +46,8 @@ set ::s5t::common [tacky_env -mock conn -capture-emit 1 \
         -resource balcony -owner ::tacky \
         -data-dir [lindex $::s5t::Dirs(c) 0] -cache-dir [lindex $::s5t::Dirs(c) 1]] \
     -extra-setup {
+        set ::tacky_tap_offers 1
+        catch {tacky setting set -key ice_relay_only -value ""}
         file delete -force -- $::s5t::root
         foreach who {c d} { foreach dir $::s5t::Dirs($who) { file mkdir $dir } }
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
@@ -179,6 +181,8 @@ proc ::s5t::pump {{rounds 20}} {
             }
         }
         update
+        tacky_tap_offers c
+        tacky_tap_offers d
     }
 }
 
@@ -846,7 +850,8 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
 
 test s5b-offer-waiting-dials-nothing {an offer waiting for the user's accept (a stranger's) neither dials nor answers: the sender's listener sees nobody} \
     {*}$::s5t::common -body {
-    # No roster: juliet's offer waits on romeo's side.
+    # No roster and no tap: juliet's offer waits on romeo's side.
+    set ::tacky_tap_offers 0
     c roster StoreItem [j item -jid $::s5t::RBARE -subscription both]
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 3000]
@@ -1109,6 +1114,59 @@ test s5b-handshake-slots-per-address {a listener gives one address two handshake
     }
     set out
 } -result {1 1 1 1}
+
+# ice_relay_only (since 1.2.13): nothing names or reaches this device. No
+# listener and no direct candidate either way; of the peer's candidates
+# only a proxy of our own server is dialled, so with each side's proxy on
+# its own server neither dials the other's and IBB carries the file.
+test s5b-relay-only-offers-and-dials-nothing-but-own-proxies {under ice_relay_only both sides offer their own server's proxy alone and dial neither the peer's address nor the peer's server's proxy: both report candidate-error and IBB carries the file} \
+    {*}$::s5t::common -body {
+    tacky setting set -key ice_relay_only -value 1
+    set ::s5t::ProxyOn 1
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    set path [::s5t::write_file pic.png 20000]
+    c jinglefile send -id 51 -chat $::s5t::RBARE -to $::s5t::RFULL -path $path -encrypt 0
+    ::s5t::until {[::s5t::both_idle]} 20000
+    set init [lindex [::s5t::jingles c session-initiate] 0]
+    set acc [lindex [::s5t::jingles d session-accept] 0]
+    list [lmap c [::s5t::cands $init] {string cat [lindex $c 1] / [jid bare [lindex $c 5]]}] \
+        [lmap c [::s5t::cands $acc] {string cat [lindex $c 1] / [jid bare [lindex $c 5]]}] \
+        [::s5t::reports c] [::s5t::reports d] $::s5t::Activations \
+        [::s5t::delivered $path] [::s5t::ends]
+} -result {proxy/proxy.capulet.lit proxy/proxy.montague.lit candidate-error candidate-error {} 1 {ibb/done ibb/done}}
+
+test s5b-relay-only-dials-our-own-proxy-alone {a responder under ice_relay_only dials of the offer's candidates only the one naming its own server's proxy, never a direct one nor another server's proxy} \
+    {*}$::s5t::common -body {
+    tacky setting set -key ice_relay_only -value 1
+    ::s5t::contacts
+    set ::s5t::dialled {}
+    set t {apply {{cmd op} { lappend ::s5t::dialled [lindex $cmd 5]:[lindex $cmd 6] }}}
+    trace add execution ::tacky_s5b::Snit_methoddial enter $t
+    try {
+        d conn feed [j iq -type set -from $::s5t::JFULL -to $::s5t::RFULL -id ro1 {
+            j jingle -ns $::s5t::NS_JINGLE -action session-initiate -sid ft-ro -initiator $::s5t::JFULL {
+                j content -creator initiator -senders initiator -name file {
+                    j description -ns $::s5t::NS_FT {
+                        j file { j name -body a.bin; j size -body 10 }
+                    }
+                    j transport -ns $::s5t::NS_S5B -sid ro -mode tcp -dstaddr x {
+                        j candidate -cid c1 -host 127.0.0.1 -port 1001 -jid $::s5t::JFULL -priority 8323072 -type direct
+                        j candidate -cid c2 -host 127.0.0.1 -port 1002 -jid proxy.capulet.lit -priority 655360 -type proxy
+                        j candidate -cid c3 -host 127.0.0.1 -port 1003 -jid proxy.montague.lit -priority 655359 -type proxy
+                    }
+                }
+            }
+        }]
+        update
+        d file accept -id [dict get [::s5t::last_update d] -id]
+        ::s5t::settle 500
+    } finally {
+        trace remove execution ::tacky_s5b::Snit_methoddial enter $t
+    }
+    set acc [lindex [::s5t::jingles d session-accept] 0]
+    list [lsort -unique $::s5t::dialled] [lmap c [::s5t::cands $acc] {lindex $c 1}]
+} -result {127.0.0.1:1003 {}}
 
 test s5b-udp-mode-is-not-taken {an offer whose s5b transport is udp is unsupported-transports} \
     {*}$::s5t::common -body {

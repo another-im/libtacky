@@ -148,7 +148,7 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.4 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.5 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
@@ -274,6 +274,26 @@ test tackymedia-create-peer-every-option {create-peer takes every field of the p
         -role offerer -disable-video 1 -bind-address 127.0.0.1
     list [catch {rtc add-track $h p v -kind video} err] $err [dict get [rtc status $h] peers]
 } -cleanup { rtc close $h } -result {1 {add-track: not now} 1}
+
+# ice_relay_only (since 1.2.13): a pc with -relay-only 1 and no TURN server
+# gathers nothing, so no address of ours reaches an offer, where the same pc
+# without it offers its host candidate; a value that is no boolean is refused.
+test tackymedia-create-peer-relay-only {-relay-only 1 gathers no host or server-reflexive candidate: with no TURN server the offer carries none} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h r -bind-address 127.0.0.1 -relay-only 1 -ice-servers {stun:127.0.0.1:3478}
+    rtc add-track $h r a -kind audio
+    rtc create-peer $h p -bind-address 127.0.0.1 -relay-only 0
+    rtc add-track $h p a -kind audio
+} -body {
+    rtc set-local-description $h r -type offer
+    rtc set-local-description $h p -type offer
+    waitFor {{state complete} in [events r gatheringState] && {state complete} in [events p gatheringState]}
+    set sdp [dict get [lindex [events r localDescription] end] sdp]
+    list [llength [events r iceCandidate]] [regexp {a=candidate:} $sdp] \
+        [expr {[llength [events p iceCandidate]] > 0}] \
+        [catch {rtc create-peer $h q -relay-only maybe} e] $e
+} -cleanup { rtc close $h } -result {0 0 1 1 {expected boolean value but got "maybe"}}
 
 test tackymedia-no-such-pc {every pc command refuses an id that is no live pc} -setup {
     set h [rtc open -command ev]

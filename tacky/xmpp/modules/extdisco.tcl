@@ -26,6 +26,63 @@
 # none carries credentials, and not at all when one carries credentials
 # with no expires; a fresh stream drops it. A fetch the cache can answer
 # calls back before it returns.
+#
+# The installation setting `ice_relay_only` (since 1.2.13; "1" on, unset or
+# anything else off): no peer is to learn this device's address, so a pc
+# is built with the ICE transport policy relay over the TURN services alone
+# (relayOnly, extdisco_turn_only), and the calls and file transfers that
+# take one fail or pick another transport where the server lists none.
+#
+#   $client extdisco relayOnly            -> 0|1, read now
+#   extdisco_turn_only $iceServerUrls     -> the turn:/turns: URLs alone
+#   extdisco_relay_candidate $cand        -> a relay's candidate, its related
+#                                            address hidden; "" for any other
+#   extdisco_relay_sdp $sdp               -> the SDP with those alone
+
+# The TURN services of an ICE server list (relay-only pcs: a STUN service
+# would only tell its host our address, which relay never asks for).
+proc extdisco_turn_only {servers} {
+    return [lsearch -all -inline -regexp $servers {^turns?:}]
+}
+
+# A local candidate (SDP attribute form, with or without its "candidate:"
+# prefix) as a relay-only pc may send it: "" for anything but a TURN
+# relay's (`typ relay`), which would give the peer an address of ours; a
+# relay's with its related address made 0.0.0.0 port 0, since an ICE agent
+# names the server-reflexive address it was allocated from there (RFC 8445
+# 5.1.2.1 says it is a choice; a browser hides it the same way).
+proc extdisco_relay_candidate {cand} {
+    set prefix ""
+    if {[string match candidate:* $cand]} {
+        set prefix candidate:
+        set cand [string range $cand 10 end]
+    }
+    set f [regexp -inline -all {\S+} $cand]
+    set i [lsearch -exact $f typ]
+    if {$i < 0 || [lindex $f [expr {$i + 1}]] ne "relay"} { return "" }
+    set i [lsearch -exact $f raddr]
+    if {$i >= 0} { lset f [expr {$i + 1}] 0.0.0.0 }
+    set i [lsearch -exact $f rport]
+    if {$i >= 0} { lset f [expr {$i + 1}] 0 }
+    return $prefix[join $f " "]
+}
+
+# An SDP as a relay-only pc may send it: each a=candidate line through
+# extdisco_relay_candidate, the ones it refuses taken out, should the
+# backend have gathered anything but relays.
+proc extdisco_relay_sdp {sdp} {
+    set out {}
+    foreach line [split $sdp \n] {
+        set l [string trimright $line \r]
+        if {[string match a=candidate:* $l]} {
+            set c [extdisco_relay_candidate [string range $l 2 end]]
+            if {$c eq ""} continue
+            set line a=$c[string range $line [string length $l] end]
+        }
+        lappend out $line
+    }
+    return [join $out \n]
+}
 
 snit::type tacky_extdisco {
     option -client -readonly yes
@@ -63,6 +120,11 @@ snit::type tacky_extdisco {
     # <Resumed>.)
     method OnReady {args} {
         set Cache ""
+    }
+
+    # ice_relay_only, read now (the file header).
+    method relayOnly {} {
+        return [expr {[tacky_setting_get $client ice_relay_only 0] eq "1"}]
     }
 
     method fetch {args} {

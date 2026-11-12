@@ -1469,6 +1469,9 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     cfg.iceServers = (const char **)c->ice_servers;
     cfg.iceServersCount = (int)c->ice_server_count;
     cfg.bindAddress = empty(c->bind_address) ? NULL : c->bind_address;
+    /* relay_only is 1.5's: an older caller's config ends before it. */
+    if ((b->cfg.abi & 0xffffu) >= 5 && c->relay_only)
+        cfg.iceTransportPolicy = RTC_TRANSPORT_POLICY_RELAY;
     ldc_clear();
     pc->pc = rtcCreatePeerConnection(&cfg);
     if (pc->pc < 0) {

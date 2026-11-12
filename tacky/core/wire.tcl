@@ -705,7 +705,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         calls/<Failed>          {dict {duration_ms int video bool}}
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas {list int} sas_emoji list sas_names list}}
-        calls/<MediaOpen>       {dict {video bool data bool ice_servers {list ice_server}}}
+        calls/<MediaOpen>       {dict {video bool data bool relay_only bool ice_servers {list ice_server}}}
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
@@ -728,7 +728,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Invited>     {dict {timestamp int video bool}}
         groupcall/<State>       {dict {hosted bool since int video bool camera bool preview {dict {}} count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list}}}}}
         tags/<Changed>          {dict {tags {list tag}}}
-        media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
+        media/<HostCommand>     {dict {iceServers list on bool relayOnly bool volume double inputVolume double outputVolume double}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
     -argschemas {

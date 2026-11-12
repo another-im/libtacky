@@ -43,6 +43,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     -owner ::tacky -data-dir [file join $::frt::root c data] \
     -cache-dir [file join $::frt::root c cache]] \
     -bound-jid $::frt::JFULL -extra-setup {
+        set ::tacky_tap_offers 1
     file delete -force -- $::frt::root
     foreach who {c c2} { foreach d {data cache} { file mkdir [file join $::frt::root $who $d] } }
     tacky_client c2 -host montague.lit -port 5222 \
@@ -66,7 +67,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     }}}
     catch {tacky setting set -key file_transfer_p2p -value 1}
     catch {tacky setting set -key attachment_autofetch_max -value ""}
-    # Contacts of each other, so an offer is accepted by itself.
+    # Contacts of each other (the pump taps each offer: tacky_tap_offers).
     c roster StoreItem [j item -jid $::frt::RBARE -subscription both]
     c2 roster StoreItem [j item -jid $::frt::JBARE -subscription both]
     # Each learns the other's real caps: the presence carries the hash, the
@@ -157,6 +158,8 @@ proc frt_pump {} {
     frt_relay c2 $::frt::RFULL c  $::frt::JBARE
     after 20 {set ::frt_tick 1}
     vwait ::frt_tick
+    tacky_tap_offers c
+    tacky_tap_offers c2
 }
 
 proc frt_settle {} {
@@ -447,7 +450,8 @@ test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates a
 test jinglefile-rtc-decline {a stranger's offer waits and a decline ends both sides with the word} \
     -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
-        # juliet is no contact of romeo's: the offer waits.
+        # juliet is no contact of romeo's, and nobody taps: the offer waits.
+        set ::tacky_tap_offers 0
         c2 roster StoreItem [j item -jid $::frt::JBARE -subscription none]
         set path [frt_write_file pic.png 5000]
         c message send_file -chat $::frt::RBARE -path $path

@@ -140,6 +140,23 @@ namespace eval ::test::p2p_int {
         }
     }
 
+    # Every offer waits for a tap (since 1.2.13; before, only one over the
+    # receiver's automatic cap): juliet takes it as the user would (file
+    # accept).
+    proc accept_offer {} {
+        variable JULIET
+        waitUntil {[set ::test::p2p_int::_offer [offered $JULIET]] ne ""} 60000
+        [tacky client $JULIET] file accept -id $::test::p2p_int::_offer
+    }
+
+    proc offered {acc} {
+        foreach e $::_emitted {
+            set a [lrange $e 2 end]
+            if {[dict get $a -acc] eq $acc && [dict getdef $a -state ""] eq "offered"} { return [dict get $a -id] }
+        }
+        return ""
+    }
+
     # Send $path from romeo to juliet once romeo's policy names juliet's
     # device, wait for juliet's row to hold the file and for the
     # announcement to land on it. Returns {target romeoRow julietRows}.
@@ -152,6 +169,8 @@ namespace eval ::test::p2p_int {
         waitUntil {[$rc message p2p_target -chat $JULIET -size $size] ne ""}
         set target [$rc message p2p_target -chat $JULIET -size $size]
         $rc message send_file -chat $JULIET -path $path
+        # Since 1.2.13 no offer is accepted by itself: juliet's tap.
+        accept_offer
         waitUntil {[llength [file_rows $JULIET $ROMEO $name]] > 0} 60000
         waitUntil {[llength [file_rows $ROMEO $JULIET $name]] > 0}
         set oid [dict get [lindex [file_rows $ROMEO $JULIET $name] 0] own_id]
@@ -212,22 +231,6 @@ namespace eval ::test::p2p_int {
             if {[dict getdef $ev -server_status ""] eq "failed"} { lappend ::test::p2p_int::_status $ev }
         }}}
         return [$rc message send_file -chat $JULIET -path $path]
-    }
-
-    # The file is over the receiver's automatic cap, so its offer waits
-    # for a tap: juliet takes it as the user would (file accept).
-    proc accept_offer {} {
-        variable JULIET
-        waitUntil {[set ::test::p2p_int::_offer [offered $JULIET]] ne ""} 60000
-        [tacky client $JULIET] file accept -id $::test::p2p_int::_offer
-    }
-
-    proc offered {acc} {
-        foreach e $::_emitted {
-            set a [lrange $e 2 end]
-            if {[dict get $a -acc] eq $acc && [dict getdef $a -state ""] eq "offered"} { return [dict get $a -id] }
-        }
-        return ""
     }
 
     proc received {name} {

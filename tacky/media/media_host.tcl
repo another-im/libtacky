@@ -160,8 +160,10 @@ proc ::tacky::media::host::PayloadTypes {} {
 # app can file it under the room's call view; a 1:1 call's createPeer has
 # neither key.
 proc ::tacky::media::host::CreatePeer {h args} {
-    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0} $args]
+    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -relay-only 0} $args]
     set who {}
+    # ice_relay_only: the app's pc takes the ICE transport policy relay.
+    if {[dict get $opts -relay-only]} { lappend who -relayOnly 1 }
     if {[dict get $opts -room] ne ""} {
         lappend who -room [dict get $opts -room] -participant [dict get $opts -participant]
     }

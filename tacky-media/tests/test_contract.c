@@ -19,6 +19,8 @@
  *             alive for the pc left after another closes
  *   ice       ICE server URLs as libtacky builds them (TURN credentials
  *             percent-encoded, IPv6) accepted, one nobody parses refused
+ *   relay     relay_only (1.5) with a STUN server and no TURN one: no
+ *             candidate gathered, none in the offer
  *   call      audio both ways and video A -> B: offer and answer, trickle
  *             ICE, track and videoChannel events, frames read off B's
  *             stream, the stats
@@ -587,6 +589,37 @@ static void t_ice(void)
     c.ice_server_count = 1;
     EQ(tacky_media_create_peer(A.b, "ice", &c, &pc), TACKY_MEDIA_E_FAILURE);
     CHECK(tacky_media_peer(A.b, "ice") == NULL);
+}
+
+/* relay_only: only a TURN server's relayed candidates, so with none (a STUN
+ * server alone, which relay never asks) nothing is gathered and the offer
+ * names no address. libwebrtc says nothing of a gathering that has nothing
+ * to gather, so the wait is for the offer, then a few seconds of quiet. */
+static int described(int from)
+{
+    return find(&A, g_pc, TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL;
+}
+
+static void t_relay(void)
+{
+    static const char *const stun[] = { "stun:127.0.0.1:3478" };
+    int from = g_nrec;
+    tacky_media_peer_config c = local_cfg(1, TACKY_MEDIA_ROLE_AUTO);
+    c.ice_servers = stun;
+    c.ice_server_count = 1;
+    c.relay_only = 1;
+    tacky_media_pc *pc;
+    EQ(tacky_media_create_peer(A.b, "relay", &c, &pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_open_data_channel(pc, NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(pc, NULL, "offer"), TACKY_MEDIA_OK);
+    g_pc = "relay";
+    CHECK(pump(15.0, described, from));
+    settle(3.0);
+    EQ(count(&A, "relay", TACKY_MEDIA_EV_ICE_CANDIDATE, from), 0);
+    rec *ld = find_last(&A, "relay", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(ld && ld->text);
+    CHECK(strstr(ld->text, "a=candidate:") == NULL);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1513,7 +1546,8 @@ static void t_refused(void)
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
-    { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
+    { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "relay", t_relay },
+    { "call", t_call },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS

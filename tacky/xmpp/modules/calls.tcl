@@ -1362,6 +1362,7 @@ snit::type tacky_calls {
         }
         ::tacky::media createPeer $pc \
             -command [mymethod OnMediaEvent $sid] -ice-servers $iceServers \
+            -relay-only [dict getdef $Calls $sid relay_only 0] \
             -sid $sid -emit [list $client emit calls] \
             -video [dict get $Calls $sid video_local] {*}$group
         dict set Calls $sid pc $pc
@@ -1456,14 +1457,22 @@ snit::type tacky_calls {
         if {[dict get $ev type] ne "localDescription"} {
             jlog debug "media event (sid=$sid): [dict remove $ev pc]"
         }
+        # A relay-only pc's (ice_relay_only): whatever its backend gathered
+        # beside the relays never reaches the peer.
+        set relay [dict getdef $Calls $sid relay_only 0]
         switch -- [dict get $ev type] {
             localDescription {
-                $self OnLocalDescription $sid \
-                    [dict get $ev sdp] [dict get $ev sdpType]
+                set sdp [dict get $ev sdp]
+                if {$relay} { set sdp [extdisco_relay_sdp $sdp] }
+                $self OnLocalDescription $sid $sdp [dict get $ev sdpType]
             }
             iceCandidate {
-                $self OnLocalCandidate $sid \
-                    [dict get $ev candidate] [dict get $ev mid]
+                set cand [dict get $ev candidate]
+                if {$relay && [set cand [extdisco_relay_candidate $cand]] eq ""} {
+                    jlog debug "call $sid: a candidate that is no relay's dropped (ice_relay_only)"
+                    return
+                }
+                $self OnLocalCandidate $sid $cand [dict get $ev mid]
             }
             connectionState { $self OnPcState $sid [dict get $ev state] }
             gatheringState  { $self OnGatheringState $sid [dict get $ev state] }
@@ -2627,9 +2636,28 @@ snit::type tacky_calls {
     # and leave the call to the setup timer, a minute on with no event.
     method StartOutgoingMedia {sid iceServers} {
         if {![dict exists $Calls $sid]} return
+        if {[set iceServers [$self RelayServers $sid $iceServers]] eq "-"} return
         if {[catch {$self SetUpOutgoingMedia $sid $iceServers} err]} {
             $self MediaSetupFailed $sid $err
         }
+    }
+
+    # ice_relay_only (extdisco.tcl): the call's pc is relay-only, over the
+    # TURN services alone. None listed: the call fails relay-unavailable
+    # (the peer told <failed-transport/>) rather than go direct, and "-"
+    # is answered. Else the servers the pc takes: all of them, or the TURN
+    # ones under the setting.
+    method RelayServers {sid iceServers} {
+        dict set Calls $sid relay_only 0
+        if {![$client extdisco relayOnly]} { return $iceServers }
+        set turn [extdisco_turn_only $iceServers]
+        if {[llength $turn] == 0} {
+            jlog inform "call $sid: ice_relay_only, and the server lists no TURN service"
+            $self FailCall $sid relay-unavailable failed-transport
+            return -
+        }
+        dict set Calls $sid relay_only 1
+        return $turn
     }
 
     # A call whose media could not be set up: failed, the peer told.
@@ -3442,6 +3470,7 @@ snit::type tacky_calls {
     # does (StartOutgoingMedia): the initiate is acked already.
     method StartIncomingMedia {sid sdp iceServers} {
         if {![dict exists $Calls $sid]} return
+        if {[set iceServers [$self RelayServers $sid $iceServers]] eq "-"} return
         if {[catch {$self SetUpIncomingMedia $sid $sdp $iceServers} err]} {
             $self MediaSetupFailed $sid $err
         }

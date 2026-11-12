@@ -44,6 +44,7 @@ set fs_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     -owner ::tacky -data-dir [file join $::fs::root c data] \
     -cache-dir [file join $::fs::root c cache]] \
     -bound-jid $::fs::JFULL -extra-setup {
+        set ::tacky_tap_offers 1
     file delete -force -- $::fs::root
     foreach who {c c2} { foreach d {data cache} { file mkdir [file join $::fs::root $who $d] } }
     mockrtc::reset
@@ -137,6 +138,8 @@ proc fs_pump {} {
     fs_relay c  $::fs::JFULL c2 $::fs::RBARE
     fs_relay c2 $::fs::RFULL c  $::fs::JBARE
     update
+    tacky_tap_offers c
+    tacky_tap_offers c2
 }
 
 proc fs_settle {} {
@@ -789,6 +792,7 @@ test jinglefile-jet2-no-xep0396-to-a-device-on-the-v2-list {in a chat that write
 # sealed its key, and is flagged and held as one.
 test jinglefile-jet2-from-an-undecided-device-is-flagged-and-waits {a JET-OMEMO 2 offer from an undecided device that is not usable (blind trust off) makes a row flagged untrusted_sender and is not accepted unasked} \
     {*}$fs_env -body {
+    set ::tacky_tap_offers 0
     c2 omemo set_blind_trust -value 0
     set sid [fs_offer [fs_write_file secret.bin 3000] 1]
     fs_wait {[dict exists [c2 jinglefile sessions] $sid]} 100

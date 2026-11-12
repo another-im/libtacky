@@ -795,13 +795,34 @@ Under `attachment_autofetch` `contacts` a sender must be at subscription
 and http.tcl AutofetchRefusal); to or from alone is refused like a
 stranger. The account itself, a service of its own server and the room
 rules are unchanged. Everything behind AutofetchAllowed follows: `file
-download -auto` and `http download -auto`, a XEP-0234 offer's auto-accept
-and its thumbnail (jinglefile), and a cid thumbnail asked with XEP-0231
+download -auto` and `http download -auto`, a XEP-0234 offer's thumbnail
+(jinglefile; the offer's auto-accept is gone since 1.2.13, see below),
+and a cid thumbnail asked with XEP-0231
 (message.tcl MayFetchThumbnail). `attachment_autofetch_stickers` is its
 own setting and follows the same rule (StickerRefusal, the user: "yes,
 stickers too"); the sticker catalogue on our own server's pubsub service
 still counts as a contact. The stranger rule (`messages_from_strangers`),
 muc.tcl's and pubsub.tcl's IsContact are other procs and unchanged.
+
+**No silent direct file, and relay-only (2026-11-12, since 1.2.13).**
+The network audit (NA-REPORT C4-C7, H4): accepting a XEP-0234 offer
+stands a transport up that tells the sender this device's public and LAN
+addresses and dials the sender's server's proxy, so no offer is accepted
+by itself any more, whatever `attachment_autofetch` says (jinglefile
+HandleSessionInitiate; the thumbnail over BoB still follows the policy).
+The installation setting `ice_relay_only` (extdisco.tcl relayOnly, read
+at each call and transfer) makes every pc relay-only: calls.tcl and
+jinglefile.tcl RelayServers keep the TURN URLs alone and pass
+`-relay-only 1` to `tacky::media createPeer`, which each backend honours
+(native: tacky_media_peer_config.relay_only, ABI 1.5, refused by the
+binding below it; host: createPeer relayOnly; remote: <MediaOpen>
+relay_only); OnMediaEvent drops any candidate that is no relay's and
+hides a relay's raddr (extdisco_relay_candidate, extdisco_relay_sdp). No
+TURN: a call fails `relay-unavailable`; a file's data channel is skipped
+(NoRelayToOffer) or replaced with IBB (StartAnswer -> ReplaceWithIbb);
+SOCKS5 offers no listener and dials only our own server's proxy
+(S5bDialAll, file OwnService). Tests tap offers through `file accept`
+(tests/client/helpers.tcl tacky_tap_offers); no rig has TURN yet.
 
 **A room member no key reaches is left out (2026-11-02, issue 12).** A
 room message no longer fails closed when one member cannot be encrypted to

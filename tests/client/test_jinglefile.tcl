@@ -34,6 +34,9 @@ set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
         -resource balcony -owner ::tacky \
         -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
     -extra-setup {
+        set ::tacky_tap_offers 1
+        array unset ::ftt::Turn
+        catch {tacky setting set -key ice_relay_only -value ""}
         file delete -force -- $::ftt::root
         foreach who {c d} { foreach dir $::ftt::Dirs($who) { file mkdir $dir } }
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
@@ -87,6 +90,8 @@ proc ::ftt::pump {{rounds 40}} {
             }
         }
         update
+        tacky_tap_offers c
+        tacky_tap_offers d
     }
 }
 
@@ -97,9 +102,16 @@ proc ::ftt::answer_server {src st} {
     if {[dict get $child tag] ne "services"} { return 0 }
     set full [$src cget -jid]
     jid explode $full e
+    set turn [expr {[info exists ::ftt::Turn($src)] && $::ftt::Turn($src)}]
     $src conn feed [j iq -type result -from $e(domain) -to $full \
         -id [dict get $st attrs id] {
-        j services -ns urn:xmpp:extdisco:2
+        j services -ns urn:xmpp:extdisco:2 {
+            if {$turn} {
+                j service -type stun -host stun.$e(domain) -port 3478
+                j service -type turn -host turn.$e(domain) -port 3478 \
+                    -transport udp -username u -password p
+            }
+        }
     }]
     return 1
 }
@@ -283,16 +295,26 @@ proc ::ftt::jingles {who action} {
 
 # Start a send from c to romeo (the bare chat, or $chat) and drive it to
 # the point where c's offer is written: answers the extdisco fetch, fires
-# the local offer. Returns the sid.
+# the local offer. Returns the sid; romeo's offer waits for its accept (no
+# tap here: tacky_tap_offers).
 proc ::ftt::start_send {path {chat ""}} {
     if {$chat eq ""} { set chat $::ftt::RBARE }
+    set tap $::tacky_tap_offers
+    set ::tacky_tap_offers 0
     c message send_file -chat $chat -path $path
     ::ftt::pump
     set sid [lindex [::ftt::sids c] 0]
-    if {$sid eq ""} { error "no session started" }
+    if {$sid eq ""} { set ::tacky_tap_offers $tap; error "no session started" }
     mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
+    set ::tacky_tap_offers $tap
     return $sid
+}
+
+# Romeo accepts the offer start_send made, as the user would.
+proc ::ftt::accept_offer {} {
+    d file accept -id [dict get [::ftt::last_update d] -id]
+    ::ftt::pump
 }
 
 # The receiver's half once its pc exists: fire the local answer, hand it a
@@ -634,7 +656,8 @@ test jinglefile-send-and-receive {a file crosses the data channel, both rows hav
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 200000]
     set sid [::ftt::start_send $path]
-    # romeo: the row is there, the offer accepted (a contact, under the cap).
+    ::ftt::accept_offer
+    # romeo: the row is there, the offer accepted (the user's tap).
     set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
     set datt [lindex [dict get $drow attachments] 0]
     set offered [dict get $datt p2p]
@@ -670,6 +693,7 @@ test jinglefile-no-checksum-behind-the-offers-hash {a send whose offer named the
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file late.png 30000]
     set sid [::ftt::start_send $path]
+    ::ftt::accept_offer
     set offered [xsearch [lindex [::ftt::jingles c session-initiate] 0] content description file hash -get @algo]
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
@@ -688,6 +712,7 @@ test jinglefile-sender-row-patched-with-its-url {once a direct send is done the 
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 20000]
     set sid [::ftt::start_send $path]
+    ::ftt::accept_offer
     set before [llength [::ftt::events c message <Edited>]]
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids c]] == 0}
@@ -709,6 +734,7 @@ test jinglefile-announcement-merges {the announcement lands on the receiver's ro
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 20000]
     set sid [::ftt::start_send $path]
+    ::ftt::accept_offer
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids c]] == 0}
     # The announcement crossed with the pump above; romeo has one row with
@@ -726,6 +752,7 @@ proc ::ftt::transferred {} {
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 20000]
     set sid [::ftt::start_send $path]
+    ::ftt::accept_offer
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
     return $sid
@@ -948,6 +975,129 @@ test jinglefile-accept-after-offer {an accepted offer connects and completes} \
         [dict get [::ftt::last_update d] -state] [dict get [::ftt::last_update c] -state]
 } -result {offered p2p: done done}
 
+# Since 1.2.13 no offer is accepted by itself (the accept tells the sender
+# this device's addresses): a mutual contact's offer under the cap waits
+# for the user's tap like a stranger's, with no pc made and no accept sent.
+test jinglefile-contacts-offer-waits-for-the-tap \
+    {a mutual contact's offer under the autofetch cap waits, state offered, with no pc of the receiver's and no session-accept, until the user accepts it} \
+    {*}$::ftt::common -body {
+    set ::tacky_tap_offers 0
+    ::ftt::contacts
+    tacky setting set -key attachment_autofetch -value contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file small.png 2000]
+    set sid [::ftt::start_send $path]
+    ::ftt::pump
+    set waiting [dict get [::ftt::session d $sid] state]
+    set accepts [llength [::ftt::jingles d session-accept]]
+    d file accept -id [dict get [::ftt::last_update d] -id]
+    ::ftt::pump
+    list $waiting $accepts [dict get [::ftt::session d $sid] state] \
+        [llength [::ftt::jingles d session-accept]][expr {[dict get [::ftt::session d $sid] pc] ne ""}]
+} -result {offered 0 connecting 01}
+
+# Every <candidate/> anywhere in a stanza, each its attributes.
+proc ::ftt::candidates_in {node} {
+    set out {}
+    if {[dict get $node tag] eq "candidate"} { lappend out [dict get $node attrs] }
+    foreach k [dict get $node children] {
+        if {[dict exists $k tag]} { lappend out {*}[::ftt::candidates_in $k] }
+    }
+    return $out
+}
+
+# ice_relay_only (since 1.2.13): a data channel goes over TURN alone, its
+# pc relay-only; whatever the backend gathers beside the relays is dropped.
+set ::ftt::HOSTC "candidate:1 1 UDP 2122317823 192.168.1.20 50001 typ host"
+set ::ftt::SRFLX "candidate:2 1 UDP 1686110207 198.51.100.4 50001 typ srflx raddr 192.168.1.20 rport 50001"
+set ::ftt::RELAYC "candidate:3 1 UDP 41885439 203.0.113.9 3479 typ relay raddr 198.51.100.4 rport 50001"
+
+test jinglefile-relay-only-data-channel-over-turn \
+    {under ice_relay_only the sender's data pc is relay-only over the TURN service alone, and neither its offer nor its trickle names a host or server-reflexive candidate} \
+    {*}$::ftt::common -body {
+    tacky setting set -key ice_relay_only -value 1
+    set ::ftt::Turn(c) 1
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file r.png 2000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    ::ftt::pump
+    set sid [lindex [::ftt::sids c] 0]
+    set pc [::ftt::pc c $sid]
+    set create [lsearch -inline -index 0 [mockrtc::calls create-peer] $pc]
+    set opts [lrange $create 1 end]
+    set offer [string map [list "a=mid:0\r\n" "a=mid:0\r\na=$::ftt::HOSTC\r\na=$::ftt::RELAYC\r\n"] [::ftt::sdp offer]]
+    mockrtc::fire $pc localDescription sdp $offer sdpType offer
+    ::ftt::pump
+    set init [lindex [::ftt::jingles c session-initiate] 0]
+    set inCands [xsearch $init content transport transport candidate -gather @type]
+    if {$inCands eq ""} { set inCands [xsearch $init content transport candidate -gather @type] }
+    foreach cand [list $::ftt::HOSTC $::ftt::SRFLX $::ftt::RELAYC] {
+        mockrtc::fire $pc iceCandidate candidate $cand mid 0
+    }
+    # Romeo answers, so whatever was held for the accept goes out too.
+    ::ftt::pump
+    set dsid [lindex [::ftt::sids d] 0]
+    if {$dsid ne ""} {
+        catch {mockrtc::fire [::ftt::pc d $dsid] localDescription sdp [::ftt::sdp answer] sdpType answer}
+        ::ftt::pump
+    }
+    set seen {}
+    foreach st [concat $::ftt::Wire(c) [c conn get_written]] {
+        foreach cand [::ftt::candidates_in $st] {
+            lappend seen [dict get $cand type]/[dict get $cand ip]/[dict getdef $cand rel-addr -]
+        }
+    }
+    list [dict get $opts -relay-only] [dict get $opts -ice-servers] $inCands [lsort -unique $seen]
+} -result {1 turn:u:p@turn.capulet.lit:3478?transport=udp relay relay/203.0.113.9/0.0.0.0}
+
+test jinglefile-relay-only-without-turn-sender-goes-ibb \
+    {under ice_relay_only with no TURN service the sender stands up no pc and offers its next transport, IBB, from the start; the file crosses} \
+    {*}$::ftt::common -body {
+    tacky setting set -key ice_relay_only -value 1
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file r.png 2000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set init [lindex [::ftt::jingles c session-initiate] 0]
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [llength [mockrtc::calls create-peer]] \
+        [expr {[xsearch $init content transport -ns $::ftt::NS_IBB -get @sid] ne ""}] \
+        [llength [xsearch $init content transport -ns $::ftt::NS_DC]] \
+        [dict get [::ftt::last_update c] -state] [dict get [::ftt::last_update c] -transport] \
+        [expr {[d file read -url [dict get $datt url]] eq [::ftt::read_file $path]}]
+} -result {0 1 0 done ibb 1}
+
+test jinglefile-relay-only-without-turn-receiver-asks-for-ibb \
+    {a data-channel offer accepted under ice_relay_only with no TURN service of ours stands up no pc: it asks for IBB with a transport-replace, and the file crosses over IBB} \
+    {*}$::ftt::common -body {
+    set ::ftt::Turn(c) 1
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file doc.pdf 7000]
+    set sid [::ftt::start_send $path]
+    tacky setting set -key ice_relay_only -value 1
+    d file accept -id [dict get [::ftt::last_update d] -id]
+    set actions {}
+    foreach st [d conn get_written] {
+        set jn [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jn ne ""} { lappend actions [xsearch $jn -get @action] }
+    }
+    ::ftt::pump
+    foreach st $::ftt::Wire(d) {
+        set jn [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jn ne ""} { lappend actions [xsearch $jn -get @action] }
+    }
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    # The sender's pc alone; none of the receiver's.
+    set dpcs [llength [mockrtc::calls create-peer]]
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [lindex [lsearch -all -inline $actions transport-replace] 0] $dpcs \
+        [dict get [::ftt::last_update d] -transport] [dict get [::ftt::last_update d] -state] \
+        [expr {[d file read -url [dict get $datt url]] eq [::ftt::read_file $path]}]
+} -result {transport-replace 1 ibb done 1}
+
 set ::ftt::PROXIED {host 127.0.0.1 port 9050 username {} password {}}
 
 test jinglefile-accept-through-a-proxy-asks-for-ibb \
@@ -1091,6 +1241,7 @@ test jinglefile-ibb-after-some-bytes-starts-the-file-over {a transfer replaced b
     try {
         set path [::ftt::write_file pic.png 100000]
         set sid [::ftt::start_send $path]
+        ::ftt::accept_offer
         mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
         ::ftt::pump
         set ddc [::ftt::pc d $sid]
@@ -1328,6 +1479,8 @@ test jinglefile-ibb-responder-caps-the-block-size {an offered block-size above X
         }
     }]
     update
+    tacky_tap_offers d
+    update
     set bs ""
     foreach s [d conn get_written] {
         set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
@@ -1347,7 +1500,8 @@ test jinglefile-ibb-responder-caps-the-block-size {an offered block-size above X
 set ::ftt::NS_IBB_XEP http://jabber.org/protocol/ibb
 
 # Offer romeo $name of $size bytes over IBB as juliet, with $hashes as the
-# <file/>'s {algo base64} pairs. Returns the IBB sid.
+# <file/>'s {algo base64} pairs, and accept it as the user would. Returns
+# the IBB sid.
 proc ::ftt::hand_offer {sid name size hashes} {
     d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
         j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
@@ -1365,6 +1519,9 @@ proc ::ftt::hand_offer {sid name size hashes} {
             }
         }
     }]
+    update
+    # The user's tap (since 1.2.13 nothing is accepted by itself).
+    tacky_tap_offers d
     update
     return ibb-$sid
 }
@@ -1907,6 +2064,9 @@ proc ::ftt::hand_jet_offer {sid size hashes {secName file}
         }
     }]
     update
+    # The user's tap (since 1.2.13 nothing is accepted by itself).
+    tacky_tap_offers d
+    update
     return ibb-$sid
 }
 
@@ -2112,8 +2272,9 @@ test jinglefile-jet-size-cap {a JET file past JET_MAX is not sent direct, and a 
 
 # AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
 # the sender's (or a server's) choice to send it in clear: it waits for
-# the user.
-test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched unasked only while the chat's outgoing mode is plaintext} \
+# the user. Since 1.2.13 every offer does, a mutual contact's in a
+# plaintext chat too.
+test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer waits for the user's accept whether the chat's outgoing mode is plaintext or OMEMO} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::offer_from $::ftt::JFULL ft-pl1 a.bin 100
@@ -2125,7 +2286,7 @@ test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched una
         list [dict get [lindex [dict get $r attachments] 0] name] [dict get $r encryption]
     }] b.bin] 0]
     list $plain $omemo $row
-} -result {connecting offered {b.bin {}}}
+} -result {offered offered {b.bin {}}}
 
 # AUDIT-2026-10-22 item 20: incoming sessions held at once are capped per
 # peer and in all.
@@ -2386,15 +2547,15 @@ proc ::ftt::declined_offer {{n 9000}} {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
     ::ftt::give_caps d $::ftt::JFULL $::ftt::FEATS_IBB
-    # Over the cap, so the offer waits and can be declined.
-    tacky setting set -key attachment_autofetch_max -value 100
+    # Untapped, so the offer waits and can be declined.
+    set ::tacky_tap_offers 0
     set path [::ftt::write_file notes.txt $n]
     c message send_file -chat $::ftt::RBARE -path $path
     ::ftt::pump
     set offered [::ftt::last_update d]
     d file decline -id [dict get $offered -id]
     ::ftt::pump
-    tacky setting set -key attachment_autofetch_max -value ""
+    set ::tacky_tap_offers 1
     return [list $path [dict get $offered -message]]
 }
 
@@ -2723,6 +2884,7 @@ test jinglefile-p2p-url-serves-from-disk {a p2p url is read, described and serve
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 5000]
     set sid [::ftt::start_send $path]
+    ::ftt::accept_offer
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids d]] == 0}
     set url [dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] url]
@@ -2798,6 +2960,7 @@ set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
         -resource balcony -owner ::tacky \
         -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
     -bound-jid $::ftt::JFULL -backend-args {-media remote} -extra-setup {
+        set ::tacky_tap_offers 1
         file delete -force -- $::ftt::root
         foreach dir $::ftt::Dirs(c) { file mkdir $dir }
         c conn clear
@@ -2911,6 +3074,8 @@ test jinglefile-remote-receive {with the page's pc, an offer is accepted and the
     dict set jg attrs sid $sid
     dict set jg attrs initiator $::ftt::RFULL
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id in1 { j #as-is $jg }]
+    # The user's tap (since 1.2.13 nothing is accepted by itself).
+    tacky_tap_offers c
     ::ftt::answer_own_server
     update
     set open [lindex [::ftt::calls_events <MediaOpen>] 0]

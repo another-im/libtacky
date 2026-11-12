@@ -148,7 +148,12 @@
 #   tacky::media redact <text>                 -> text with ICE passwords and ufrags
 #                                              ;# and TURN/STUN credentials as ***
 #
-#   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
+#   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-relay-only 0|1?
+#                           ?-opt v ...?
+#     ;# -relay-only 1 (ice_relay_only): the ICE transport policy relay, only
+#     ;# TURN-relayed candidates gathered and used, on every backend (native:
+#     ;# tacky_media_peer_config.relay_only; host: createPeer's relayOnly;
+#     ;# remote: <MediaOpen>'s relay_only)
 #     ;# further options reach the backend as they are, for what its
 #     ;# events need beyond the API (see media_remote.tcl); one ignores
 #     ;# what it does not know

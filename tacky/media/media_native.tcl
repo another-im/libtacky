@@ -111,6 +111,11 @@ proc ::tacky::media::native::CreatePeer {h args} {
     variable B
     variable BindAddress
     set opts [dict filter $args key -ice-servers -data]
+    # ice_relay_only: asked of the library only when on, which refuses it
+    # below ABI 1.5 rather than gather every address.
+    if {[dict exists $args -relay-only] && [dict get $args -relay-only]} {
+        dict set opts -relay-only 1
+    }
     if {$BindAddress ne ""} { dict set opts -bind-address $BindAddress }
     ::tacky::media::rtc::create-peer $B $h {*}$opts
     return
