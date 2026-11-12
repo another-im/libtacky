@@ -487,3 +487,60 @@ test bookmarks-legacy-update-refused-puts-the-row-back {a refused change of a ro
         list [lsearch -inline -index 0 [bl_rows] quiet@muc.example.com] \
             [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {{quiet@muc.example.com {} 0 jc {}} {}}
+
+# interop #34 batch 8 (0048-2, still open): the write was refused not at
+# the call but when a stream flushed its queue (sm <Refused>: the next
+# stream's limit smaller, or the server ending the stream over it). The iq
+# was answered only by its timeout, a `wait` the bookmark took for "try
+# again": the row stayed and the write stayed pending for every later
+# stream.
+test bookmarks-legacy-write-refused-at-the-flush-is-dropped-and-put-back \
+    {a private XML write the stream drops unsent at its flush reaches -onerror at once, takes the new room back out (the host told), and leaves nothing pending} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        set ::bl_err {}
+        set ::bl_changed {}
+        tacky listen bookmarks <Changed> {apply {{ev} {
+            lappend ::bl_changed [dict get $ev -action] [dict getdef $ev -jid ""]
+        }}}
+        c.conn clear
+        c bookmarks item -jid big@muc.example.com -name Big \
+            -onerror {apply {{m} {lappend ::bl_err $m}}}
+        update idletasks
+        set set [lindex [bl_iqs $NS_PRIVATE set] end]
+        set before [list [llength $::bl_err] [lmap r [bl_rows] { lindex $r 0 }]]
+        c emit sm <Refused> -stanzas [list $set] -too_large 1 \
+            -error "a stanza of 631973 bytes, over the server's 262144" -condition ""
+        update idletasks
+        list $before [llength $::bl_err] [string match "*policy-violation*" [lindex $::bl_err 0]] \
+            [lmap r [bl_rows] { lindex $r 0 }] $::bl_changed \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {{0 {big@muc.example.com lobby@muc.example.com quiet@muc.example.com}} 1 1 {lobby@muc.example.com quiet@muc.example.com} {add big@muc.example.com remove big@muc.example.com} {}}
+
+# The run's own shape (interop #34 0048-2, H1): 5000 conferences in the
+# store and a 5001st added, the whole <storage/> over the 256 KiB a server
+# without XEP-0478 <limits/> is assumed to take, refused at the call.
+test bookmarks-legacy-5001st-over-the-assumed-limit-is-taken-back \
+    {with 5000 conferences read from private XML, adding a 5001st is refused before it is sent (over 256 KiB), reaches -onerror, and the 5001st is no row afterwards; the 5000 stay} \
+    {*}$bl_common \
+    -body {
+        bl_connect 0 {}
+        bl_fetched {
+            for {set i 0} {$i < 5000} {incr i} {
+                j conference -jid m$i@muc.example.com -name m$i -autojoin false { j nick -body n$i }
+            }
+        }
+        update idletasks
+        c.conn clear
+        set ::bl_err {}
+        c.conn set_max_bytes 262144
+        c bookmarks item -jid x5001@muc.example.com -name X -autojoin 0 \
+            -onerror {apply {{m} {lappend ::bl_err $m}}}
+        update idletasks
+        c.conn set_max_bytes ""
+        set rows [lmap r [bl_rows] { lindex $r 0 }]
+        list [llength $rows] [expr {"x5001@muc.example.com" in $rows}] [llength $::bl_err] \
+            [llength [bl_iqs $NS_PRIVATE set]] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {5000 0 1 0 {}}

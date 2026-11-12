@@ -773,6 +773,9 @@ snit::type tacky_client {
         }}]
         # The server's acks, for the removal's footer rule (unregister).
         $bus subscribe $self sm:<Ack> [mymethod OnSmAck]
+        # A request of ours a stream refused when it flushed its queue is
+        # answered as refused now, not by its timeout (iq refused).
+        $bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
 
         # Create modules
         $self InitModules
@@ -1396,6 +1399,13 @@ snit::type tacky_client {
 
     # The server acknowledged stanzas (sm <Ack>): the <remove/> among them
     # makes the footer that may follow the removal's answer (ServerEnded).
+    method OnSmRefused {args} {
+        foreach st [dict getdef $args -stanzas {}] {
+            if {[dict get $st tag] ne "iq"} continue
+            $iq refused $st [dict getdef $args -error ""]
+        }
+    }
+
     method OnSmAck {args} {
         if {$UnregisterId eq "" || $UnregisterAcked} return
         foreach st [dict getdef $args -stanzas {}] {
