@@ -82,7 +82,7 @@ namespace eval ::test::p2p_int {
         catch {tacky unlisten p2p_int}
         server_tacky_destroy
         catch {tacky setting set -key file_direct_fallback -value ""}
-        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin} { file delete -force [file join [temporaryDirectory] $f] }
+        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin p2p-relay.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
     proc file_of {name n} {
@@ -290,4 +290,34 @@ namespace eval ::test::p2p_int {
                 same=[expr {[$jc file read -url [dict get $jatt url]] eq [read_file $path]}] \
                 sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
         } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
+
+    # ice_relay_only (since 1.2.13) on a rig with TURN (ejabberd's
+    # ejabberd_stun, listed by mod_stun_disco): the file still crosses the
+    # data channel, its pcs relay-only, and neither side writes any
+    # candidate but the relay's; the bytes arrive whole.
+    test p2p-int-relay-only-crosses-the-turn-relay \
+        {under ice_relay_only a plain chat's file crosses a data channel through the rig's TURN relay: only relay candidates on the wire, the file whole on the receiver's row} \
+        -constraints {withServer turnRig} \
+        -setup {
+            ::test::p2p_int::setup 0
+            ::test::p2p_int::capture
+            tacky setting set -key ice_relay_only -value 1
+            foreach a [list $::test::p2p_int::ROMEO $::test::p2p_int::JULIET] {
+                [tacky client $a] conn console_backlog 4000
+            }
+        } -cleanup {
+            catch {tacky setting set -key ice_relay_only -value ""}
+            ::test::p2p_int::cleanup
+        } -body {
+            set path [file_of p2p-relay.bin 200000]
+            lassign [transfer $path] target rrow jrows
+            set jatt [lindex [dict get [lindex $jrows 0] attachments] 0]
+            set stored [[tacky client $JULIET] file describe -url [dict get $jatt url]]
+            waitUntil {[dict getdef [last_update $ROMEO] -state ""] eq "done"} 30000
+            set r [server_written_candidates $ROMEO]
+            set j [server_written_candidates $JULIET]
+            list same=[expr {[read_file [dict get $stored localpath]] eq [read_file $path]}] \
+                transport=[dict get [last_update $ROMEO] -transport] \
+                romeo=[lsort -unique [dict keys $r]] juliet=[lsort -unique [dict keys $j]]
+        } -result {same=1 transport=p2p romeo=relay juliet=relay}
 }

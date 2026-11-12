@@ -67,6 +67,29 @@ proc server_media_backend {} {
 }
 ::tcltest::testConstraint realMedia [expr {[server_media_backend] ne "remote"}]
 
+# The rig serves STUN/TURN and lists it by XEP-0215 (with_ejabberd.sh,
+# XMPP_TURN_PORT): the ice_relay_only cases, which connect through it.
+::tcltest::testConstraint turnRig [expr {[info exists ::env(XMPP_TURN_PORT)] && $::env(XMPP_TURN_PORT) ne ""}]
+
+# The type of every ICE candidate in the elements $acc's session wrote
+# since its console backlog was turned on (`conn console_backlog`), each
+# with its ip: {type ip ...}, in the order written. A candidate is a
+# <candidate/> with a type (XEP-0176) inside any element written.
+proc server_written_candidates {acc} {
+    set out {}
+    foreach e [[tacky client $acc] conn console 1] {
+        if {![string match out* [dict get $e dir]]} continue
+        foreach c [regexp -all -inline {<candidate\s[^>]*>} [dict get $e xml]] {
+            if {![regexp {\stype=['"]([^'"]+)['"]} $c -> type]} continue
+            regexp {\sip=['"]([^'"]+)['"]} $c -> ip
+            lappend out $type [expr {[info exists ip] ? $ip : ""}]
+            unset -nocomplain ip
+        }
+    }
+    [tacky client $acc] conn console 0
+    return $out
+}
+
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
 # certificate, with backend's bgerror (tacky_init) so a background error fails a test
