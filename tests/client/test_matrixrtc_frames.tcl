@@ -2,7 +2,7 @@
 # server: two peer connections of the webrtc backend (libtackymedia_webrtc,
 # on libwebrtc's dummy audio and synthetic camera) call each other over the
 # loopback, and each has a tacky-matrixrtc cryptor set on it through the
-# media ABI 1.5 frame hook (tacky::matrixrtc cryptor transform handed to
+# media ABI 1.6 frame hook (tacky::matrixrtc cryptor transform handed to
 # tacky::media::rtc set-frame-transform as two integers, as matrixrtc.tcl
 # does through tacky::media::e2ee). The sender encrypts under its own key
 # ring (participant ""), the receiver decrypts the tracks it bound to the

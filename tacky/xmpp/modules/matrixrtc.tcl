@@ -22,7 +22,7 @@
 # tacky::core::net::ws, the PeerConnections tacky::media's. The frames are
 # encrypted through tacky::media::e2ee (media_e2ee.tcl) on every backend:
 # the cryptor's frame function on the pcs where the backend takes one
-# (`transform`, media ABI 1.5; the cryptor handed in through Cryptor
+# (`transform`, media ABI 1.6; the cryptor handed in through Cryptor
 # below), the backend's own LiveKit-format cryptor fed our keys where it
 # has one instead (`cryptor`: a host app, the page), and no call where it
 # has neither. Every call into the native parts goes through one method
@@ -1192,7 +1192,7 @@ snit::type tacky_matrixrtc {
         $self Touch $jid
         if {![$self FrameCapable]} {
             # Element encrypts every call's frames; a backend that cannot
-            # hand us its frames cannot take part (media ABI 1.5).
+            # hand us its frames cannot take part (media ABI 1.6).
             $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
             return
         }

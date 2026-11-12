@@ -12,7 +12,7 @@
 #   tacky::core::net::ws   connect recording its URL, the socket a command
 #                          (::mxr::ws), its events driven by the test
 #   tacky::media           mockmedia plus the frameTransform capability and
-#                          setFrameTransform of media ABI 1.5
+#                          setFrameTransform of media ABI 1.6
 #   the JWT service        matrixrtc's HttpPost variable (::mxr::http)
 # protocols: olm matrixrtc
 package require tcltest
@@ -163,7 +163,7 @@ proc ::mxr::sfu {args} {
     ::mxr::ws::event [dict create type binary data FRAME]
 }
 
-# media ABI 1.5's word and verb over mockmedia (the original kept in its
+# media ABI 1.6's word and verb over mockmedia (the original kept in its
 # namespace, where its variables are).
 rename ::tacky::media::capability ::tacky::media::MxrCapOrig
 proc ::tacky::media::capability {flag} {
@@ -698,7 +698,7 @@ test matrixrtc-a-focus-on-a-private-address-is-refused \
     } -result {focus-untrusted 1 wss://10.0.0.6:7880/rtc?access_token=J&protocol=17 0 focus-untrusted 0 focus-untrusted}
 
 test matrixrtc-a-media-backend-without-frame-access-cannot-join \
-    {without media ABI 1.5's frameTransform the join is refused with <Warning> -code no-e2ee and <Left>: Element encrypts every call's frames} \
+    {without media ABI 1.6's frameTransform the join is refused with <Warning> -code no-e2ee and <Left>: Element encrypts every call's frames} \
     {*}$::mxr::env -body {
         ::mxr::up
         set ::mxr::FrameCap 0

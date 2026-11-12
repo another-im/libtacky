@@ -1469,6 +1469,9 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     cfg.iceServers = (const char **)c->ice_servers;
     cfg.iceServersCount = (int)c->ice_server_count;
     cfg.bindAddress = empty(c->bind_address) ? NULL : c->bind_address;
+    /* relay_only is 1.5's: an older caller's config ends before it. */
+    if ((b->cfg.abi & 0xffffu) >= 5 && c->relay_only)
+        cfg.iceTransportPolicy = RTC_TRANSPORT_POLICY_RELAY;
     ldc_clear();
     pc->pc = rtcCreatePeerConnection(&cfg);
     if (pc->pc < 0) {
@@ -2255,7 +2258,7 @@ int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-/* ABI 1.5. libdatachannel's media is hand-built RTP over rtc-ma and rtc-mv,
+/* ABI 1.6. libdatachannel's media is hand-built RTP over rtc-ma and rtc-mv,
  * with no frame seam exposed yet and one codec per kind: neither is here. */
 int tacky_media_set_frame_transform(tacky_media_pc *pc, tacky_media_frame_transform_fn fn, void *ctx)
 {

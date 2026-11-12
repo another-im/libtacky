@@ -33,7 +33,7 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.
-- ABI 1.5: `frameTransform` (`src/transform.cc`: a
+- ABI 1.6: `frameTransform` (`src/transform.cc`: a
   `FrameTransformerInterface` on every sender and receiver of a pc once a
   transform is set, each frame through the caller's function under the
   pc's lock, so a clear or a close waits for the call running);

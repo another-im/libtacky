@@ -46,7 +46,7 @@
 #   {op setFrameTransform pc PC fn ADDR ctx ADDR}
 #     -> pass every encoded frame of PC's senders (before packetisation)
 #        and receivers (after reassembly, before the decoder) through the C
-#        function at fn, tacky-media's frame transform ABI 1.5
+#        function at fn, tacky-media's frame transform ABI 1.6
 #        (tacky_media.h: int fn(void *ctx, int direction, const char
 #        *track, tacky_media_frame *f)), on the media thread. ADDR is a
 #        decimal string; fn "0" takes it off. The function returns 0 (use
@@ -258,8 +258,10 @@ proc ::tacky::media::host::PayloadTypes {} {
 # tracks only, `-sfu subscriber` takes the server's offers of everyone
 # else's and sends nothing; since 1.3.0); any other pc has no `sfu` key.
 proc ::tacky::media::host::CreatePeer {h args} {
-    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu ""} $args]
+    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu "" -relay-only 0} $args]
     set who {}
+    # ice_relay_only: the app's pc takes the ICE transport policy relay.
+    if {[dict get $opts -relay-only]} { lappend who -relayOnly 1 }
     if {[dict get $opts -room] ne ""} {
         lappend who -room [dict get $opts -room] -participant [dict get $opts -participant]
     }

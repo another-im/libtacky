@@ -203,7 +203,7 @@ proc mockrtc::Dispatch {name args} {
                 "open-preview: not supported by this backend"
         }
         set-frame-transform - set-codec-preference {
-            # libtackymedia has neither (ABI 1.5's are webrtc's), unless a
+            # libtackymedia has neither (ABI 1.6's are webrtc's), unless a
             # suite plays webrtc with mockrtc::caps.
             variable Caps
             if {$name eq "set-frame-transform" && [dict exists $Caps frameTransform]

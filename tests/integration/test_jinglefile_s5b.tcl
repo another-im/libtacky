@@ -67,11 +67,19 @@ namespace eval ::test::s5b_int {
         await_sole_device $JULIET $ROMEO
         set ::_emitted {}
         tacky listen -tag s5b_int file <Update> {apply {{ev} { lappend ::_emitted [list file <Update> {*}$ev] }}}
+        tacky listen -tag s5b_tap file <Update> ::test::s5b_int::tap
         set ::test::s5b_int::activations 0
         trace add execution ::tacky_jinglefile::Snit_methodS5bActivate enter ::test::s5b_int::activated
     }
 
     proc activated {args} { incr ::test::s5b_int::activations }
+
+    # The user's tap on each direct offer (since 1.2.13 none is accepted
+    # by itself): file accept, once the offer's row is there.
+    proc tap {ev} {
+        if {[dict getdef $ev -state ""] ne "offered" || [dict getdef $ev -direction ""] ne "download"} return
+        after idle [list catch [list [tacky client [dict get $ev -acc]] file accept -id [dict get $ev -id]]]
+    }
 
     proc cleanup {} {
         variable ROMEO
@@ -79,6 +87,7 @@ namespace eval ::test::s5b_int {
         catch {[tacky client $ROMEO] jinglefile set_transports -transports {}}
         catch {tacky setting set -key file_transfer_p2p -value 1}
         catch {tacky unlisten s5b_int}
+        catch {tacky unlisten s5b_tap}
         server_tacky_destroy
         foreach f {s5b-direct.bin s5b-proxy.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }

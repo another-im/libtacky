@@ -111,6 +111,11 @@ proc ::tacky::media::native::CreatePeer {h args} {
     variable B
     variable BindAddress
     set opts [dict filter $args key -ice-servers -data]
+    # ice_relay_only: asked of the library only when on, which refuses it
+    # below ABI 1.5 rather than gather every address.
+    if {[dict exists $args -relay-only] && [dict get $args -relay-only]} {
+        dict set opts -relay-only 1
+    }
     if {$BindAddress ne ""} { dict set opts -bind-address $BindAddress }
     ::tacky::media::rtc::create-peer $B $h {*}$opts
     return
@@ -163,7 +168,7 @@ foreach {verb command} {
 }
 unset verb command
 
-# ABI 1.5: the pair is another native library's (a frame cipher's binding
+# ABI 1.6: the pair is another native library's (a frame cipher's binding
 # hands it to Tcl as two integers); the binding passes it on.
 proc ::tacky::media::native::SetFrameTransform {pc args} {
     variable B
@@ -177,7 +182,7 @@ proc ::tacky::media::native::SetCodecPreference {pc args} {
     return
 }
 
-# tacky::media audioLevel: the pc's stats (ABI 1.5's audio levels; -1 from
+# tacky::media audioLevel: the pc's stats (ABI 1.6's audio levels; -1 from
 # a backend that does not measure them).
 proc ::tacky::media::native::AudioLevel {pc} {
     variable B

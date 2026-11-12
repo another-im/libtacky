@@ -36,6 +36,7 @@ set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
         -resource balcony -owner ::tacky \
         -data-dir [lindex $::fjt::Dirs(c) 0] -cache-dir [lindex $::fjt::Dirs(c) 1]] \
     -extra-setup {
+        set ::tacky_tap_offers 1
         file delete -force -- $::fjt::root
         foreach who {c d} { foreach dir $::fjt::Dirs($who) { file mkdir $dir } }
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
@@ -95,6 +96,8 @@ proc ::fjt::pump {{rounds 40}} {
             }
         }
         update
+        tacky_tap_offers c
+        tacky_tap_offers d
     }
 }
 
@@ -295,6 +298,7 @@ test jinglefile-unanswered-offer-is-declined \
     {an offer the user never answers is declined when its time runs out} \
     {*}$::fjt::common -body {
     set ::tacky_jinglefile::OFFER_TTL_MS 20
+    set ::tacky_tap_offers 0
     d conn feed [::fjt::ibb_offer ft-wait]
     set waited [dict get [::fjt::session d ft-wait] state]
     set gone [::fjt::until {[llength [::fjt::sids d]] == 0}]
@@ -338,6 +342,8 @@ test jinglefile-accepted-offer-with-no-transport-fails \
     # romeo's accept is kept from her and nothing ever opens.
     set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
     d conn feed [::fjt::ibb_offer ft-silent]
+    # The user's tap (since 1.2.13 nothing is accepted by itself).
+    tacky_tap_offers d
     set accepted [dict get [::fjt::session d ft-silent] state]
     set gone [::fjt::until {[llength [::fjt::sids d]] == 0}]
     set term [lindex [::fjt::jingles d session-terminate] 0]

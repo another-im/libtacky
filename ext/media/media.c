@@ -57,11 +57,11 @@
  *   tacky::media::rtc::open-preview H NAME ?-device-id ID?
  *   tacky::media::rtc::close-preview H NAME
  *   tacky::media::rtc::set-frame-transform H PC FN CTX
- *                                   (ABI 1.5) FN and CTX two addresses as
+ *                                   (ABI 1.6) FN and CTX two addresses as
  *                                   integers, a frame transform's function
  *                                   and context, handed over by another
  *                                   native library's binding; FN 0 clears
- *   tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.5)
+ *   tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.6)
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
  *   tacky::media::rtc::test-camera H     -> dict open opens users preview
  *   tacky::media::rtc::test-screen H     -> dict open users
@@ -294,7 +294,7 @@ typedef void (*TestCameraFn)(TestCameraState *);
 typedef void (*TestScreenFn)(int *, int *);
 typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
 
-/* What ABI 1.5 added: resolved by name beside the table, so a library of
+/* What ABI 1.6 added: resolved by name beside the table, so a library of
  * an older minor still loads (NULL there, and the commands refuse with
  * UNSUPPORTED). */
 typedef int (*SetFrameTransformFn)(tacky_media_pc *, tacky_media_frame_transform_fn, void *);
@@ -310,7 +310,7 @@ typedef struct Backend {
     TestCameraFn test_camera; /* the hooks, or NULL */
     TestStreamsFn test_streams;
     TestScreenFn test_screen;
-    SetFrameTransformFn set_frame_transform;    /* ABI 1.5, or NULL */
+    SetFrameTransformFn set_frame_transform;    /* ABI 1.6, or NULL */
     SetCodecPreferenceFn set_codec_preference;
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
@@ -915,7 +915,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     be->abi = cfg.abi;
     /* An older minor's library may have a function of that name; the
      * ABI spoken says whether it is the header's. */
-    if ((be->abi & 0xffffu) < 5) be->set_frame_transform = NULL, be->set_codec_preference = NULL;
+    if ((be->abi & 0xffffu) < 6) be->set_frame_transform = NULL, be->set_codec_preference = NULL;
     cfg.frame_dir = Str(v[2]);
     cfg.on_event = OnEvent;
     cfg.user = be;
@@ -993,7 +993,7 @@ CapCount(uint32_t abi)
 {
     if ((abi & 0xffffu) < 2) return 14;     /* DATA_BACKPRESSURE is 1.2's */
     if ((abi & 0xffffu) < 4) return 15;     /* RENEGOTIATE, SCREEN_CAPTURE are 1.4's */
-    if ((abi & 0xffffu) < 5) return 17;     /* MULTI_RECEIVE .. FRAME_TRANSFORM are 1.5's */
+    if ((abi & 0xffffu) < 6) return 17;     /* MULTI_RECEIVE .. FRAME_TRANSFORM are 1.6's */
     return TACKY_MEDIA_CAP_COUNT;
 }
 
@@ -1187,14 +1187,15 @@ LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 /* -- peer connections ---------------------------------------------------- */
 
 /* tacky::media::rtc::create-peer H PC ?-ice-servers L? ?-data B? ?-role R?
- *                                ?-disable-video B? ?-bind-address A? */
+ *                                ?-disable-video B? ?-bind-address A?
+ *                                ?-relay-only B? */
 static int
 CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     static const char *const opts[] = {
-        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", NULL
+        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", "-relay-only", NULL
     };
-    Tcl_Obj *v[5], **servers = NULL;
+    Tcl_Obj *v[6], **servers = NULL;
     const char *urls[64];
     tacky_media_peer_config pcfg;
     tacky_media_pc *pc;
@@ -1211,7 +1212,8 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
      * -ice-servers and as -data) would free with the list. */
     if (Bool(interp, v[1], &pcfg.data) != TCL_OK
         || Enum(interp, v[2], ROLES, "role", 0, TACKY_MEDIA_ROLE_AUTO, &role) != TCL_OK
-        || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK) {
+        || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK
+        || Bool(interp, v[5], &pcfg.relay_only) != TCL_OK) {
         return TCL_ERROR;
     }
     pcfg.role = (tacky_media_role) role;
@@ -1221,6 +1223,10 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     pcfg.ice_servers = urls;
     pcfg.ice_server_count = (size_t) n;
     pcfg.bind_address = Str(v[4]);
+    /* A library speaking an ABI before 1.5 reads no relay_only and would
+     * gather every address: refused rather than leak them. */
+    if (pcfg.relay_only && (be->abi & 0xffffu) < 5)
+        return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: -relay-only needs ABI 1.5");
     rc = be->api->tacky_media_create_peer(be->b, Tcl_GetString(objv[2]), &pcfg, &pc);
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "create-peer");
 }
@@ -1566,13 +1572,13 @@ ClosePreviewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "close-preview");
 }
 
-/* -- encoded frames (ABI 1.5) ------------------------------------------- */
+/* -- encoded frames (ABI 1.6) ------------------------------------------- */
 
 static int
 NotThere(Tcl_Interp *interp, const char *what)
 {
     char msg[200];
-    snprintf(msg, sizeof msg, "%s: the implementation is older than ABI 1.5", what);
+    snprintf(msg, sizeof msg, "%s: the implementation is older than ABI 1.6", what);
     return atcl_error(interp, PKG, TACKY_MEDIA_E_UNSUPPORTED, "UNSUPPORTED", msg);
 }
 
@@ -1655,10 +1661,10 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
     if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
-    /* A 1.4 library fills no audio level: unmeasured unless it does. */
+    /* A library before 1.6 fills no audio level: unmeasured unless it does. */
     memset(&s, 0, sizeof s);
     s.audio_level_sent = s.audio_level_received = -1;
-    rc = be->api->tacky_media_pc_stats(pc, &s, (be->abi & 0xffffu) >= 5 ? sizeof s
+    rc = be->api->tacky_media_pc_stats(pc, &s, (be->abi & 0xffffu) >= 6 ? sizeof s
                                        : offsetof(tacky_media_stats, audio_level_sent));
     if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "stats");
     d = Tcl_NewListObj(0, NULL);

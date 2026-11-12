@@ -70,6 +70,14 @@ namespace eval ::test::jet2_int {
         tacky setting set -key attachment_autofetch_max -value 100000000
         # Direct transfer is the user's choice since 1.1.0-rc3.
         tacky setting set -key file_transfer_p2p -value 1
+        tacky listen -tag jet2_tap file <Update> ::test::jet2_int::tap
+    }
+
+    # The user's tap on each direct offer (since 1.2.13 none is accepted
+    # by itself): file accept, once the offer's row is there.
+    proc tap {ev} {
+        if {[dict getdef $ev -state ""] ne "offered" || [dict getdef $ev -direction ""] ne "download"} return
+        after idle [list catch [list [tacky client [dict get $ev -acc]] file accept -id [dict get $ev -id]]]
     }
 
     proc NS_SEAL_seen {} {
@@ -81,6 +89,7 @@ namespace eval ::test::jet2_int {
     }
 
     proc cleanup {} {
+        catch {tacky unlisten jet2_tap}
         server_tacky_destroy
     }
 

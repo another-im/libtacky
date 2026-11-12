@@ -125,7 +125,7 @@
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
 #                 function and its context, tacky-media's frame transform
-#                 ABI 1.5, called before packetisation and after reassembly.
+#                 ABI 1.6, called before packetisation and after reassembly.
 #                 The host app and the page declare it when their stack
 #                 lets them call it per frame (opened with -frame-e2ee
 #                 naming transform)
@@ -172,7 +172,12 @@
 #   tacky::media redact <text>                 -> text with ICE passwords and ufrags
 #                                              ;# and TURN/STUN credentials as ***
 #
-#   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
+#   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-relay-only 0|1?
+#                           ?-opt v ...?
+#     ;# -relay-only 1 (ice_relay_only): the ICE transport policy relay, only
+#     ;# TURN-relayed candidates gathered and used, on every backend (native:
+#     ;# tacky_media_peer_config.relay_only, tacky-media ABI 1.5: relay_only;
+#     ;# host: createPeer's relayOnly; remote: <MediaOpen>'s relay_only)
 #     ;# further options reach the backend as they are, for what its
 #     ;# events need beyond the API (see media_remote.tcl); one ignores
 #     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)

@@ -19,18 +19,20 @@
  *             alive for the pc left after another closes
  *   ice       ICE server URLs as libtacky builds them (TURN credentials
  *             percent-encoded, IPv6) accepted, one nobody parses refused
+ *   relay     relay_only (1.5) with a STUN server and no TURN one: no
+ *             candidate gathered, none in the offer
  *   call      audio both ways and video A -> B: offer and answer, trickle
  *             ICE, track and videoChannel events, frames read off B's
  *             stream, the stats
- *   transform (ABI 1.5) a toy frame cipher on both pcs of a call: every
+ *   transform (ABI 1.6) a toy frame cipher on both pcs of a call: every
  *             encoded frame through it both ways, named by its track, the
  *             video decoding only through both; cleared, and closed, it is
  *             never called again; refused where it is not the backend's
- *   multi     (ABI 1.5) an SFU's subscriber offer: one audio and two video
+ *   multi     (ABI 1.6) an SFU's subscriber offer: one audio and two video
  *             lines it only sends on, received on one pc, a stream per
  *             video track; sendonly lines bring nothing back; two more
  *             lines while up (webrtc only: a second video line is a hook)
- *   codecs    (ABI 1.5) a codec named first leads the offer and the
+ *   codecs    (ABI 1.6) a codec named first leads the offer and the
  *             answer, and decodes; none named is the default again on a
  *             line not negotiated yet
  *   glare     both sides open a data channel, before the answer and on
@@ -605,6 +607,37 @@ static void t_ice(void)
     CHECK(tacky_media_peer(A.b, "ice") == NULL);
 }
 
+/* relay_only: only a TURN server's relayed candidates, so with none (a STUN
+ * server alone, which relay never asks) nothing is gathered and the offer
+ * names no address. libwebrtc says nothing of a gathering that has nothing
+ * to gather, so the wait is for the offer, then a few seconds of quiet. */
+static int described(int from)
+{
+    return find(&A, g_pc, TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL;
+}
+
+static void t_relay(void)
+{
+    static const char *const stun[] = { "stun:127.0.0.1:3478" };
+    int from = g_nrec;
+    tacky_media_peer_config c = local_cfg(1, TACKY_MEDIA_ROLE_AUTO);
+    c.ice_servers = stun;
+    c.ice_server_count = 1;
+    c.relay_only = 1;
+    tacky_media_pc *pc;
+    EQ(tacky_media_create_peer(A.b, "relay", &c, &pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_open_data_channel(pc, NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(pc, NULL, "offer"), TACKY_MEDIA_OK);
+    g_pc = "relay";
+    CHECK(pump(15.0, described, from));
+    settle(3.0);
+    EQ(count(&A, "relay", TACKY_MEDIA_EV_ICE_CANDIDATE, from), 0);
+    rec *ld = find_last(&A, "relay", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(ld && ld->text);
+    CHECK(strstr(ld->text, "a=candidate:") == NULL);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+}
+
 /* ------------------------------------------------------------------ */
 /* call                                                                 */
 /* ------------------------------------------------------------------ */
@@ -836,7 +869,7 @@ static int xf_flowing(int from)
            atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_RECV][TACKY_MEDIA_AUDIO]) >= g_xf_want;
 }
 
-/* A call with a frame transform on both pcs (ABI 1.5): every encoded frame
+/* A call with a frame transform on both pcs (ABI 1.6): every encoded frame
  * goes through it both ways, B decodes A's video only because B's transform
  * undoes A's, the tracks are named as the caller and the track events name
  * them, and once cleared (and once the pc is closed) it is never called
@@ -980,7 +1013,7 @@ static int sdp_count(const char *sdp, const char *line)
 }
 #endif
 
-/* What an SFU's subscriber pc is (ABI 1.5): the peer's offer carries several
+/* What an SFU's subscriber pc is (ABI 1.6): the peer's offer carries several
  * lines it only sends on, one audio and two video, all through one pc. B
  * answers each recvonly without sending or complaining (recvonlyOffer),
  * names each a track (multiReceive), gets a stream per video track with its
@@ -1110,7 +1143,7 @@ static void first_codec(const char *sdp, const char *kind, char *name, size_t ca
 
 static int codecs2_offered(int from) { return find(&A, "codecs2", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
 
-/* tacky_media_set_codec_preference (ABI 1.5): VP9 named first leads the
+/* tacky_media_set_codec_preference (ABI 1.6): VP9 named first leads the
  * offer's video line, opus stays the audio's, and a call made so decodes;
  * none named is the backend's own order again. One codec per kind is a
  * refusal. */
@@ -1978,8 +2011,8 @@ static void t_refused(void)
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
-    { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
-    { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
+    { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "relay", t_relay },
+    { "call", t_call }, { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS

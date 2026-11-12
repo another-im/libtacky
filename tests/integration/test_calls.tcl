@@ -133,8 +133,10 @@ namespace eval ::test::calls_int {
 
         server_tacky
 
-        # The rig has no mod_external_services, so the extdisco fetch
-        # comes back empty; ICE converges off host candidates alone.
+        # Prosody's rig has no mod_external_services, so the extdisco
+        # fetch comes back empty and ICE converges off host candidates
+        # alone; ejabberd's lists its STUN/TURN (mod_stun_disco, since
+        # 1.2.13), which a call uses beside them unless ice_relay_only.
 
         tacky account add -acc $ROMEO  -password romeopass \
             -domain $HOST -username romeo
@@ -406,4 +408,47 @@ namespace eval ::test::calls_int {
             list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
                 [callState $ROMEO $sid] [callState $JULIET $sid]
         } -result {quick 0 0 {} {}}
+
+    # --- ice_relay_only: the call connects through the server's TURN ---
+    #
+    # Since 1.2.13. With the setting on, both pcs are relay-only over the
+    # rig's TURN service (ejabberd_stun, mod_stun_disco): only relay
+    # candidates are written by either side, and the call still reaches
+    # active, its media through the relay, both ways.
+    test calls-int-relay-only-connects-through-turn \
+        {under ice_relay_only Romeo calls Juliet and both reach active over the rig's TURN relay, neither writing any candidate but relay ones} \
+        -constraints {withServer realMedia turnRig} \
+        -setup {
+            ::test::calls_int::setup
+            tacky setting set -key ice_relay_only -value 1
+            foreach a [list $::test::calls_int::ROMEO $::test::calls_int::JULIET] {
+                [tacky client $a] conn console_backlog 4000
+            }
+        } -cleanup {
+            catch {tacky setting set -key ice_relay_only -value ""}
+            ::test::calls_int::cleanup
+        } -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            if {[catch {waitUntil {
+                "active" in [set ::test::calls_int::RomeoStates] &&
+                "active" in [set ::test::calls_int::JulietStates]
+            } 40000} err]} {
+                error "$err; Romeo [set ::test::calls_int::RomeoStates],\
+                    Juliet [set ::test::calls_int::JulietStates]"
+            }
+            # The media runs a moment through the relay before the hang-up.
+            set ::test::calls_int::_hold 0
+            after 2000 {set ::test::calls_int::_hold 1}
+            vwait ::test::calls_int::_hold
+            set still [list [callState $ROMEO $sid] [callState $JULIET $sid]]
+            set r [server_written_candidates $ROMEO]
+            set j [server_written_candidates $JULIET]
+            tacky calls hangup -acc $ROMEO -sid $sid
+            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            list $still [lsort -unique [dict keys $r]] [lsort -unique [dict keys $j]] \
+                [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
+                [loggedCalls $ROMEO $JULIET]
+        } -result {{active active} relay relay 0 {{ended out 1}}}
 }

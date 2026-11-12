@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.12. Licence GPL-3.0.
+Version 1.2.13. Licence GPL-3.0.
 
 ## What you get
 
@@ -139,28 +139,27 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.12 (2026-11-12, Prosody and
+Integration results, measured on 1.2.13 (2026-11-12, Prosody and
 ejabberd three rigs each, MongooseIM and Openfire two rigs each, on the
-release tree before its test_gateway_upload fix), the rigs' media
-library present:
+release tree before the call SAS and bookmark fixes, whose suites
+test_calls and test_bookmarks ran again on the tree itself), the rigs'
+media library present, ejabberd's rig serving STUN and TURN:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 476 | 0 | 41 |
-| ejabberd 26.09 | 495 | 0 | 22 |
-| MongooseIM 6.10.0 | 408 | 1 | 108 |
-| Openfire 5.1.2 | 405 | 0 | 112 |
+| Prosody 13 | 476 | 0 | 43 |
+| ejabberd 26.09 | 497 | 0 | 22 |
+| MongooseIM 6.10.0 | 409 | 0 | 110 |
+| Openfire 5.1.2 | 405 | 0 | 114 |
 
-Eight cases failed in the full runs and are counted from runs alone:
-test_gateway_upload's contact case on all four servers (it took the url
-of a file an earlier suite had sent on the same rig, fixed in the
-suite; 3 of 3 after test_file on each), MongooseIM's and Openfire's
-test_otr (7 of 7, and 5 passed 2 skipped) and Openfire's test_muc_invite
-(passed alone). The one left is MongooseIM's
-test_muc_invite members-only-while-away, a test race since 1.2.8:
-MongooseIM sends an invitation of its own when the owner grants
-membership, so room?join holds two pending invitations where the test
-counts one.
+Nine cases failed in the full runs and are counted from runs alone:
+Prosody's test_calls accept-active-hangup, test_message edit-react-retract
+and test_otr, MongooseIM's test_otr and test_chatstates, and Openfire's
+test_otr and two test_catchup_history cases (all whole alone), and
+ejabberd's test_flaky_send ack-lost-resumed, which passed one of three
+runs alone: its reconnect through the suite's fault proxy stalls on
+STARTTLS, as it did once in 1.2.11. The two relay-only cases run on
+ejabberd alone (turnRig), and on the datachannel build too.
 Openfire is built from the release tarball with the OF-3416 backport.
 What MongooseIM and Openfire lack is marked off them by name in the
 suites and said in their launchers' headers. Skips are features a

@@ -832,3 +832,50 @@ test calls-omemo-security-event-callee {the callee's <Security> follows its own 
              [dict get $ev -encryption] [dict get $ev -dtls_local] [dict get $ev -dtls_remote] \
              [expr {[dict get $ev -sas] eq [calls_sas DD:EE:FF AA:BB:CC]}]
     } -result {0 1 omemo DD:EE:FF AA:BB:CC 1}
+
+# -- The SAS over every content (interop #29 c1747) --
+#
+# An audio+video offer whose contents carry two certificates' fingerprints,
+# and a callee's accept with one per content: the SAS is over every
+# distinct fingerprint of each side, so a fingerprint swapped on a second
+# content changes the seven too. One certificate for every content (what
+# libtacky, browsers and Dino send) gives the SAS of the first alone, the
+# one older peers compute.
+set ::test::callsomemo::OFFER2 "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio video\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB:CC\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 44:55:66\r\na=setup:actpass\r\na=mid:video\r\na=sendrecv\r\n"
+
+proc ::test::callsomemo::juliet_calls_video {} {
+    variable ROMEO; variable OFFER2
+    set sid [c.calls start -to $ROMEO -video 1]
+    c conn feed [jmi proceed $sid ""]
+    answerExtdisco
+    mockrtc::fire [pc $sid] localDescription sdp $OFFER2 sdpType offer
+    settle
+    return $sid
+}
+
+test calls-sas-covers-every-content {the SAS covers each side's fingerprint on every content, not the first content's alone} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set sid [::test::callsomemo::juliet_calls_video]
+        c conn feed [::test::callsomemo::session2 session-accept $sid \
+            [list [::test::callsomemo::plainFp DD:EE:FF active]] \
+            [list [::test::callsomemo::plainFp 11:22:33 active]]]
+        ::test::callsomemo::settle
+        set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
+        list [expr {[dict get $ev -sas] eq [calls_sas AA:BB:CC 44:55:66 DD:EE:FF 11:22:33]}] \
+             [expr {[dict get $ev -sas] eq [calls_sas AA:BB:CC DD:EE:FF]}] \
+             [dict get $ev -dtls_local] [dict get $ev -dtls_remote]
+    } -result {1 0 AA:BB:CC DD:EE:FF}
+
+test calls-sas-one-certificate-is-the-first-contents {contents sharing one fingerprint on each side give the SAS older peers compute from the first content alone} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set sid [::test::callsomemo::juliet_calls_video]
+        c conn feed [::test::callsomemo::session2 session-accept $sid \
+            [list [::test::callsomemo::plainFp DD:EE:FF active]] \
+            [list [::test::callsomemo::plainFp dd:ee:ff active]]]
+        ::test::callsomemo::settle
+        set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
+        list [expr {[dict get $ev -sas] eq [calls_sas AA:BB:CC 44:55:66 DD:EE:FF]}] \
+             [expr {[calls_sas_from {AA:BB:CC aa:bb:cc} {DD:EE:FF}] eq [calls_sas AA:BB:CC DD:EE:FF]}]
+    } -result {1 1}

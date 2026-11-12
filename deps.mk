@@ -1296,7 +1296,7 @@ TACKY_MEDIA_TESTNULL_NOFD := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_nofd.so
 # testnull's as for nofd), for the binding's older-minor path.
 TACKY_MEDIA_TESTNULL_OLDABI := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_oldabi.so
 # And a toy frame transform as a Tcl extension (ext/media/tests/toyxform.c),
-# handed to set-frame-transform as two integers (ABI 1.5).
+# handed to set-frame-transform as two integers (ABI 1.6).
 TACKY_MEDIA_TOYXFORM := $(TACKY_MEDIA_BUILD)/testnull/libtoyxform.so
 tacky-media-testnull: tacky-media
 	mkdir -p $(dir $(TACKY_MEDIA_TESTNULL))

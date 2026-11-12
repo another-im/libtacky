@@ -100,6 +100,19 @@ export XMPP_C2S_RATE XMPP_C2S_BURST XMPP_SM_MAX_ACK_QUEUE
 PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
 export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
+# STUN/TURN (since 1.2.13, ice_relay_only's rig cases): ejabberd_stun on
+# the loopback with use_turn, UDP, advertised by mod_stun_disco (XEP-0215)
+# with credentials made from its secret: XMPP_TURN_PORT, else the client
+# port plus 256 (5478 beside 5222), and the relays it hands out on the ten
+# ports from the client port less 32 (5190-5199), which no other offset of
+# a rig block shares at sharded.sh's steps of 1000 or 200. TURN relays to
+# the loopback only because turn_blacklist is emptied: both peers of a rig
+# case are on this host.
+TURN_PORT_HOST="${XMPP_TURN_PORT:-$((PORT_HOST + 256))}"
+TURN_MIN_PORT=$((PORT_HOST - 32))
+TURN_MAX_PORT=$((PORT_HOST - 23))
+export XMPP_TURN_PORT="$TURN_PORT_HOST"
+
 export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
@@ -336,6 +349,20 @@ listen:
       "${COMPONENT_DOMAIN}":
         password: "${XMPP_COMPONENT_SECRET}"
 
+  -
+    # STUN and TURN (see TURN_PORT_HOST above).
+    port: ${TURN_PORT_HOST}
+    ip: "127.0.0.1"
+    transport: udp
+    module: ejabberd_stun
+    use_turn: true
+    turn_ipv4_address: "127.0.0.1"
+    turn_min_port: ${TURN_MIN_PORT}
+    turn_max_port: ${TURN_MAX_PORT}
+    turn_blacklist: []
+    auth_type: user
+    auth_realm: "${DOMAIN}"
+
 s2s_use_starttls: optional
 
 # XEP-0158 on registration (see the header): the proof of work, one hex
@@ -471,6 +498,12 @@ ${CLIENT_ACCESS_YAML}
     docroot: "@HOME@/upload"
     max_size: 10485760
   mod_ping: {}
+  # XEP-0215: the STUN/TURN listener above, its TURN credentials made from
+  # the secret for each asker (restricted services, short-lived).
+  mod_stun_disco:
+    offer_local_services: true
+    secret: "rig-turn-secret"
+    credentials_lifetime: 12h
   mod_private: {}
   # XEP-0065 on proxy.${DOMAIN} (test_jinglefile_s5b.tcl: the proxy
   # candidates of the Jingle SOCKS5 transport, XEP-0260), its streamhost

@@ -28,7 +28,7 @@
 //! sends the keys over Olm and owns the membership events. The C ABI is
 //! [`ffi`] (include/tacky_matrixrtc.h); [`transform`] is the one function a
 //! media engine calls per frame, with the generic signature of the frame
-//! transform hook (tacky-media's ABI 1.5).
+//! transform hook (tacky-media's ABI 1.6).
 
 // Unsafe code is for the C boundary alone: `ffi` and `transform` allow it on
 // themselves, and every raw pointer is checked there before it is used.

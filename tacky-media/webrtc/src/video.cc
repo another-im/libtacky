@@ -537,7 +537,7 @@ struct PeerVideo {
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
-    // The peer's video, one stream per track attached (ABI 1.5,
+    // The peer's video, one stream per track attached (ABI 1.6,
     // TACKY_MEDIA_CAP_MULTI_RECEIVE), keyed by the name it was attached
     // with. The sink is declared after the stream it publishes into, so it
     // goes first.

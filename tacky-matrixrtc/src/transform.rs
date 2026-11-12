@@ -1,5 +1,5 @@
 //! The per-frame function a media engine calls, native to native: the
-//! generic frame transform hook of tacky-media (ABI 1.5,
+//! generic frame transform hook of tacky-media (ABI 1.6,
 //! `tacky_media_set_frame_transform`), which knows nothing of Matrix or
 //! LiveKit. Its frame struct and function type are repeated verbatim in
 //! include/tacky_matrixrtc.h, so the two libraries never include each

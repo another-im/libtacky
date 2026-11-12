@@ -153,7 +153,7 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.5 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.6 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
@@ -279,6 +279,26 @@ test tackymedia-create-peer-every-option {create-peer takes every field of the p
         -role offerer -disable-video 1 -bind-address 127.0.0.1
     list [catch {rtc add-track $h p v -kind video} err] $err [dict get [rtc status $h] peers]
 } -cleanup { rtc close $h } -result {1 {add-track: not now} 1}
+
+# ice_relay_only (since 1.2.13): a pc with -relay-only 1 and no TURN server
+# gathers nothing, so no address of ours reaches an offer, where the same pc
+# without it offers its host candidate; a value that is no boolean is refused.
+test tackymedia-create-peer-relay-only {-relay-only 1 gathers no host or server-reflexive candidate: with no TURN server the offer carries none} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h r -bind-address 127.0.0.1 -relay-only 1 -ice-servers {stun:127.0.0.1:3478}
+    rtc add-track $h r a -kind audio
+    rtc create-peer $h p -bind-address 127.0.0.1 -relay-only 0
+    rtc add-track $h p a -kind audio
+} -body {
+    rtc set-local-description $h r -type offer
+    rtc set-local-description $h p -type offer
+    waitFor {{state complete} in [events r gatheringState] && {state complete} in [events p gatheringState]}
+    set sdp [dict get [lindex [events r localDescription] end] sdp]
+    list [llength [events r iceCandidate]] [regexp {a=candidate:} $sdp] \
+        [expr {[llength [events p iceCandidate]] > 0}] \
+        [catch {rtc create-peer $h q -relay-only maybe} e] $e
+} -cleanup { rtc close $h } -result {0 0 1 1 {expected boolean value but got "maybe"}}
 
 test tackymedia-no-such-pc {every pc command refuses an id that is no live pc} -setup {
     set h [rtc open -command ev]
@@ -726,7 +746,7 @@ test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}
 } -returnCodes error -result {bad level "loud": must be none, fatal, error, warning, info, debug, or verbose}
 
-# -- encoded frames (ABI 1.5) ----------------------------------------------------
+# -- encoded frames (ABI 1.6) ----------------------------------------------------
 
 test tackymedia-frame-transform-args {set-frame-transform takes two addresses as integers} -setup {
     set h [rtc open -command ev]
@@ -753,13 +773,13 @@ test tackymedia-frame-transform-unsupported {datachannel has no frame transform 
     set out
 } -cleanup { rtc close $h } -result {UNSUPPORTED UNSUPPORTED UNSUPPORTED}
 
-test tackymedia-frame-transform-older-minor {an ABI 1.1 library, whatever it exports, is not asked for 1.5's calls} -constraints oldabi -setup {
+test tackymedia-frame-transform-older-minor {an ABI 1.1 library, whatever it exports, is not asked for 1.6's calls} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]
     rtc create-peer $h p
 } -body {
     list [catch {rtc set-frame-transform $h p 0 0} err] $err [lindex $::errorCode 3] \
         [catch {rtc set-codec-preference $h p -codecs vp8} err] $err
-} -cleanup { rtc close $h } -result {1 {set-frame-transform: the implementation is older than ABI 1.5} UNSUPPORTED 1 {set-codec-preference: the implementation is older than ABI 1.5}}
+} -cleanup { rtc close $h } -result {1 {set-frame-transform: the implementation is older than ABI 1.6} UNSUPPORTED 1 {set-codec-preference: the implementation is older than ABI 1.6}}
 
 test tackymedia-codec-preference-args {set-codec-preference: a kind by name, a list of names} -setup {
     set h [rtc open -command ev]
@@ -810,7 +830,7 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
 } -result {1 1 0 1 1 0 0}
 
-test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.5's flags} -constraints webrtcLib -setup {
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.6's flags} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
     set h [rtc open -command ev -lib $::WEBRTC]
 } -body {

@@ -634,6 +634,10 @@ snit::type tacky_jinglefile {
     # offer arrives as a localDescription event (OnMediaEvent).
     method StartOffer {sid iceServers} {
         if {![dict exists $Sessions $sid]} return
+        if {[set iceServers [$self RelayServers $sid $iceServers]] eq "-"} {
+            $self NoRelayToOffer $sid
+            return
+        }
         if {[catch {$self CreatePc $sid $iceServers} err]} {
             $self Fail $sid "media: $err" failed-transport 1
             return
@@ -642,6 +646,52 @@ snit::type tacky_jinglefile {
         ::tacky::media openDataChannel $pc -label file
         if {![dict exists $Sessions $sid]} return
         ::tacky::media setLocalDescription $pc -type offer
+    }
+
+    # ice_relay_only (extdisco.tcl): a data channel goes over TURN alone,
+    # its pc relay-only. None listed: "-", for the caller to go another way;
+    # else the servers the pc takes.
+    method RelayServers {sid iceServers} {
+        dict set Sessions $sid relay_only 0
+        if {![$client extdisco relayOnly]} { return $iceServers }
+        set turn [extdisco_turn_only $iceServers]
+        if {[llength $turn] == 0} { return - }
+        dict set Sessions $sid relay_only 1
+        return $turn
+    }
+
+    # A relay-only data channel with no TURN service to go over, as the
+    # initiator. Nothing sent yet (the first offer): the session starts on
+    # the next transport of its order, SOCKS5 or IBB; none left, the file
+    # goes by upload. A retry or a replace on the way: the next transport
+    # by transport-replace, as when a data channel fails (OnTransportFailed).
+    method NoRelayToOffer {sid} {
+        set s [dict get $Sessions $sid]
+        set why "ice_relay_only and no TURN service for a data channel"
+        dict set Sessions $sid dc_retried 1
+        if {[dict get $s state] ne "offering"} {
+            $self OnTransportFailed $sid $why
+            return
+        }
+        set next [$self NextTransport $sid]
+        if {$next eq ""} {
+            $self Fail $sid $why "" [expr {[dict get $s direction] eq "send"}]
+            return
+        }
+        jlog inform "direct transfer $sid: $why; offering $next"
+        dict set Sessions $sid transport $next
+        dict set Sessions $sid content_name file
+        $client file p2pTransport [dict get $s transfer_id] $next
+        if {$next eq "socks5"} {
+            $self S5bOffer $sid initiate
+            return
+        }
+        dict set Sessions $sid ibb_sid [$self NewSid]
+        if {[dict get $s direction] eq "recv"} {
+            $self IbbStartReceiving $sid
+            if {![dict exists $Sessions $sid]} return
+        }
+        $self ShipInitiate $sid [$self IbbTransportNode $sid]
     }
 
     # The session-initiate: description, JET security, the transport node.
@@ -1083,31 +1133,15 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total $size -sid $sid -message $ts -chat [dict get $s chat]]
         dict set Sessions $sid transfer_id $id
-        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]
-                && [$self MayAutoAccept $s]} {
-            $self Accept $sid
-            return
-        }
+        # Since 1.2.13 no offer is accepted by itself, whoever sent it and
+        # whatever the autofetch policy says: the accept stands a transport
+        # up (a data channel's ICE, SOCKS5 candidates and dials), which
+        # tells the sender this device's addresses, so it is the user's tap
+        # (`file accept`). An HTTP file's auto-download is another path.
         dict set Sessions $sid state offered
         $client file p2pState $id offered
         dict set Sessions $sid offer_timer \
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
-    }
-
-    # Whether an incoming offer that the autofetch policy admits may be
-    # accepted without the user: not a JET file from a device the user does
-    # not trust now (a message from it is flagged untrusted_sender; its file
-    # waits for the user's tap), and not a plain file in a chat that writes
-    # OMEMO (the sender's choice, or a server's edit, to send it in clear;
-    # its row is marked unencrypted and waits likewise).
-    method MayAutoAccept {s} {
-        set bare [jid bare [dict get $s peer]]
-        if {[dict get $s jet]} {
-            if {[catch {$client omemo senderUntrusted $bare [dict get $s omemo_fp]} u]} { return 0 }
-            return [expr {!$u}]
-        }
-        if {[catch {$client omemo IsEnabled $bare} on]} { return 1 }
-        return [expr {!$on}]
     }
 
     # Whether one more incoming session from $from fits under
@@ -1241,12 +1275,12 @@ snit::type tacky_jinglefile {
     # (a sender that takes no replace from its responder) or no IBB here
     # ends the session unsupported-transports, the sender's cue for its
     # own fallback (an upload, for us).
-    method ReplaceWithIbb {sid} {
+    method ReplaceWithIbb {sid {why "no data channel through the proxy"}} {
         if {![$self HaveIbb]} {
-            $self Fail $sid "no data channel through the proxy, and no IBB in this build" unsupported-transports 0
+            $self Fail $sid "$why, and no IBB in this build" unsupported-transports 0
             return
         }
-        jlog inform "direct transfer $sid: no data channel through the proxy; asking for IBB"
+        jlog inform "direct transfer $sid: $why; asking for IBB"
         set s [dict get $Sessions $sid]
         dict set Sessions $sid transport ibb
         dict set Sessions $sid offer ""
@@ -1308,6 +1342,20 @@ snit::type tacky_jinglefile {
         # the flag changed nothing here while it was inverted.
         if {[catch {::jinglesdp::to_sdp [dict get $s offer] -initiator 1} sdp]} {
             $self Fail $sid "malformed session-initiate: $sdp" failed-application 0
+            return
+        }
+        # ice_relay_only with no TURN service: an offer we receive asks for
+        # IBB in its place, as through a proxy (ReplaceWithIbb); any other
+        # answer (a retry, a file asked for again) fails, the sender's cue
+        # for its own fallback.
+        if {[set iceServers [$self RelayServers $sid $iceServers]] eq "-"} {
+            set why "ice_relay_only and no TURN service for a data channel"
+            if {[dict get $s direction] eq "recv" && [dict get $s state] eq "connecting"
+                    && ![dict get $s replacing_dc]} {
+                $self ReplaceWithIbb $sid $why
+            } else {
+                $self Fail $sid $why failed-transport 0
+            }
             return
         }
         if {[catch {$self CreatePc $sid $iceServers} err]} {
@@ -2286,6 +2334,7 @@ snit::type tacky_jinglefile {
         # the calls module under this sid (JINGLE-FT.md §2.3).
         ::tacky::media createPeer $pc -command [mymethod OnMediaEvent $sid] \
             -ice-servers $iceServers -data 1 \
+            -relay-only [dict getdef $Sessions $sid relay_only 0] \
             -sid $sid -emit [list $client emit calls]
         dict set Sessions $sid pc $pc
         return $pc
@@ -2307,12 +2356,19 @@ snit::type tacky_jinglefile {
         if {$type ni {localDescription dataMessage dataLow}} {
             jlog debug "direct transfer $sid media event: [dict remove $ev pc]"
         }
+        # A relay-only pc's (ice_relay_only): whatever its backend gathered
+        # beside the relays never reaches the peer.
+        set relay [dict getdef $Sessions $sid relay_only 0]
         switch -- $type {
             localDescription {
-                $self OnLocalDescription $sid [dict get $ev sdp] [dict get $ev sdpType]
+                set sdp [dict get $ev sdp]
+                if {$relay} { set sdp [extdisco_relay_sdp $sdp] }
+                $self OnLocalDescription $sid $sdp [dict get $ev sdpType]
             }
             iceCandidate {
-                $self OnLocalCandidate $sid [dict get $ev candidate] [dict get $ev mid]
+                set cand [dict get $ev candidate]
+                if {$relay && [set cand [extdisco_relay_candidate $cand]] eq ""} return
+                $self OnLocalCandidate $sid $cand [dict get $ev mid]
             }
             connectionState { $self OnPcState $sid [dict get $ev state] }
             dataChannel {
@@ -2903,7 +2959,14 @@ snit::type tacky_jinglefile {
     # the addresses the host resolves to (`$s5b dial -remote`), so neither
     # `2130706433` nor a name for 127.0.0.1 gets through. Through a proxy
     # the proxy resolves the host: a name it takes to its own loopback
-    # reaches the proxy's host, which is that host's business. With
+    # reaches the proxy's host, which is that host's business.
+    #
+    # Under ice_relay_only (since 1.2.13) nothing names or reaches this
+    # device either: no listener and no direct candidate of ours, and of
+    # the peer's only a proxy candidate of our own server's (file.tcl
+    # OwnService) is dialled -- never the peer's address, nor the peer's
+    # server's proxy, which would learn ours. Our proxy candidate is
+    # offered as ever, so a peer that dials it carries the file. With
     # `file_transfer_p2p` "0" the address is still learnt (for that rule)
     # but no listener is opened and no direct candidate offered. "0" no
     # longer keeps a file from going direct at all: since 1.1.0-rc3 it and
@@ -2963,6 +3026,7 @@ snit::type tacky_jinglefile {
         set route [$self Route]
         set gen [$self S5bNewGen $sid]
         dict set Sessions $sid s5b_route $route
+        dict set Sessions $sid s5b_relay [$client extdisco relayOnly]
         dict set Sessions $sid s5b_local {}
         dict set Sessions $sid s5b_dst_ours [::tacky_s5b::dstaddr $ssid $me $peer]
         dict set Sessions $sid s5b_dst_theirs [::tacky_s5b::dstaddr $ssid $peer $me]
@@ -2998,7 +3062,8 @@ snit::type tacky_jinglefile {
         foreach a $addrs { if {[s5b_ip_is_loopback $a]} { set lo 1 } }
         dict set Sessions $sid s5b_loopback $lo
         set direct {}
-        if {[llength $addrs] && [tacky_setting_get $client file_transfer_p2p 1] ne "0"} {
+        if {[llength $addrs] && [tacky_setting_get $client file_transfer_p2p 1] ne "0"
+                && ![dict getdef $Sessions $sid s5b_relay 0]} {
             set port [$s5b listen $addrs [dict get $Sessions $sid s5b_dst_ours] \
                 [mymethod S5bInbound $sid $gen]]
             if {$port > 0} {
@@ -3102,8 +3167,12 @@ snit::type tacky_jinglefile {
         set route [dict get $s s5b_route]
         set ownLoopback [dict get $s s5b_loopback]
         set queue {}
+        set relay [dict getdef $s s5b_relay 0]
         foreach c [dict get $s s5b_remote] {
             if {$route ne "" && [dict get $c type] ne "proxy"} continue
+            # ice_relay_only: our own server's proxy alone, never the
+            # peer's address nor another server's proxy.
+            if {$relay && ([dict get $c type] ne "proxy" || ![$client file OwnService [dict get $c jid]])} continue
             if {[s5b_ip_is_loopback [dict get $c host]] && !$ownLoopback} continue
             lappend queue $c
         }
@@ -3732,11 +3801,11 @@ snit::type tacky_jinglefile {
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \
             timer "" offer_timer "" done_timer "" term_timer "" peer_ended 0 cmd "" \
-            dc_retried 0 replacing_dc 0 \
+            dc_retried 0 replacing_dc 0 relay_only 0 \
             s5b_sid "" s5b_route "" s5b_local {} s5b_remote {} s5b_dst_ours "" \
             s5b_dst_theirs "" s5b_used "" s5b_peer_used "" s5b_dial "" s5b_queue {} \
             s5b_dialed "" s5b_inbound "" s5b_chan "" s5b_gen 0 s5b_gather "" \
-            s5b_wait "" s5b_decided 0 s5b_loopback 0]
+            s5b_wait "" s5b_decided 0 s5b_loopback 0 s5b_relay 0]
     }
 
     method NewSid {} {

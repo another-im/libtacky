@@ -148,7 +148,9 @@
  *        m-section by a new offer and answer); TACKY_MEDIA_CAP_SCREEN_CAPTURE
  *        and the video device TACKY_MEDIA_SCREEN_DEVICE (a shared screen as
  *        the sender's source)
- *   1.5  MULTI_RECEIVE, RECVONLY_OFFER, SENDONLY, FRAME_TRANSFORM and their
+ *   1.5  tacky_media_peer_config.relay_only (ICE over TURN relays alone),
+ *        read only from a backend opened with config.abi 1.5 or later
+ *   1.6  MULTI_RECEIVE, RECVONLY_OFFER, SENDONLY, FRAME_TRANSFORM and their
  *        functions (below); tacky_media_stats.audio_level_sent and
  *        audio_level_received at its end
  */
@@ -176,7 +178,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 5
+#define TACKY_MEDIA_ABI_MINOR 6
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -296,14 +298,14 @@ typedef enum {
                                             take it. Whether the system can serve it
                                             is known only then: no portal or no
                                             PipeWire is `error op <that op> fatal 0` */,
-    TACKY_MEDIA_CAP_MULTI_RECEIVE  = 1u << 17, /* ABI 1.5: every remote track of a pc
+    TACKY_MEDIA_CAP_MULTI_RECEIVE  = 1u << 17, /* ABI 1.6: every remote track of a pc
                                             is a `track` event (its mid, kind and
                                             the backend's id for it), however many
                                             the pc carries; attach_video_receiver
                                             takes each video one, a stream each,
                                             and every remote audio track plays,
                                             mixed, once attach_audio was called */
-    TACKY_MEDIA_CAP_RECVONLY_OFFER = 1u << 18, /* ABI 1.5: a remote offer's line that
+    TACKY_MEDIA_CAP_RECVONLY_OFFER = 1u << 18, /* ABI 1.6: a remote offer's line that
                                             only sends to us (sendonly, or one of a
                                             kind we send on another line already)
                                             gets no track of ours and is answered
@@ -311,12 +313,12 @@ typedef enum {
                                             is up takes an offer that adds or
                                             removes audio lines as it does video
                                             ones (RENEGOTIATE) */
-    TACKY_MEDIA_CAP_SENDONLY       = 1u << 19, /* ABI 1.5: add_track's direction is
+    TACKY_MEDIA_CAP_SENDONLY       = 1u << 19, /* ABI 1.6: add_track's direction is
                                             the line's: sendonly sends and never
                                             receives (the peer's answer brings no
                                             track), recvonly receives and sends
                                             nothing */
-    TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20 /* ABI 1.5: tacky_media_set_frame_transform
+    TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20 /* ABI 1.6: tacky_media_set_frame_transform
                                             works */
 } tacky_media_cap;
 #define TACKY_MEDIA_CAP_COUNT 21
@@ -526,6 +528,14 @@ typedef struct tacky_media_peer_config {
     const char *bind_address;  /* libtackymedia: gather ICE on this local address only
                                   (libjuice's bind address); NULL: every address */
     void       *user;          /* handed back as tacky_media_event.pc_user */
+    int         relay_only;    /* ABI 1.5: 1: the ICE transport policy relay: only
+                                  candidates a TURN server of ice_servers relays are
+                                  gathered, offered and used, never a host or a
+                                  server-reflexive one, so the peer learns no
+                                  address of ours; with no TURN server the pc
+                                  gathers nothing and never connects. Read only
+                                  from a backend whose config.abi names 1.5 or
+                                  later (an older caller's struct ends before it) */
 } tacky_media_peer_config;
 
 /* Create pc `id`; NULL config: the defaults. The
@@ -679,7 +689,7 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
 
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
  * videoChannel direction incoming, with the line's mid. One per pc; with
- * TACKY_MEDIA_CAP_MULTI_RECEIVE (ABI 1.5) one per remote video track, each
+ * TACKY_MEDIA_CAP_MULTI_RECEIVE (ABI 1.6) one per remote video track, each
  * its own stream, and a track attached again is a no-op. Errors as the
  * sender's. */
 TACKY_MEDIA_API int tacky_media_attach_video_receiver(tacky_media_pc *pc, const char *track);
@@ -724,7 +734,7 @@ TACKY_MEDIA_API int tacky_media_enumerate_audio_devices(tacky_media_backend *b, 
 TACKY_MEDIA_API int tacky_media_enumerate_cameras(tacky_media_backend *b, tacky_media_device **out, size_t *count);
 
 /* ------------------------------------------------------------------ */
-/* Encoded frames (ABI 1.5)                                             */
+/* Encoded frames (ABI 1.6)                                             */
 /* ------------------------------------------------------------------ */
 
 /* The codec of an encoded frame. */
@@ -822,7 +832,7 @@ typedef struct {
     int64_t data_messages_received, data_bytes_received;
     int64_t rtp_packets_sent, rtp_bytes_sent;
     int64_t rtp_packets_received, rtp_bytes_received;
-    /* ABI 1.5: the audio level now, 0 (silence) to 1 (full scale), linear
+    /* ABI 1.6: the audio level now, 0 (silence) to 1 (full scale), linear
      * as WebRTC's audioLevel: of our capture as this pc sends it, and the
      * loudest of the peer's audio tracks this pc receives; -1 when the
      * backend does not measure it (libtackymedia) or no audio flows. A

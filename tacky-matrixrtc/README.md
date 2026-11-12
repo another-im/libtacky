@@ -35,7 +35,7 @@ events (membership, focus, tokens).
 | `src/keys.rs` | `Policy`: the outbound key rules as actions over a clock the caller passes |
 | `src/record.rs` | the self-describing records events and actions cross the C ABI as |
 | `src/ffi.rs`, `include/tacky_matrixrtc.h` | the C ABI: session, cryptor and policy handles, status codes, every result into a caller's buffer |
-| `src/transform.rs` | `tacky_matrixrtc_frame_transform`, with the signature of tacky-media's frame transform hook (ABI 1.5) |
+| `src/transform.rs` | `tacky_matrixrtc_frame_transform`, with the signature of tacky-media's frame transform hook (ABI 1.6) |
 | `tests/vectors.rs`, `tests/vectors/` | LiveKit's own frames: `gen-livekit-e2ee.mjs` runs livekit-client 2.23.0's worker under Node and wrote `livekit-e2ee.json` |
 | `tests/session.rs` | the state machine against a scripted server |
 | `tests/ffi.rs` | the C ABI as C calls it, the transform as a media engine calls it, the header held to the source and compiled |

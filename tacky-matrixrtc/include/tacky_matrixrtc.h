@@ -104,7 +104,7 @@ extern "C" {
 #define TACKY_MATRIXRTC_E_UNSUPPORTED (-9)
 
 /* Codecs, as tacky-media's frame transform hook numbers them
- * (TACKY_MEDIA_CODEC_*, ABI 1.5); H.265 after them. */
+ * (TACKY_MEDIA_CODEC_*, ABI 1.6); H.265 after them. */
 #define TACKY_MATRIXRTC_CODEC_OPUS 1
 #define TACKY_MATRIXRTC_CODEC_VP8  2
 #define TACKY_MATRIXRTC_CODEC_VP9  3
@@ -278,7 +278,7 @@ void tacky_matrixrtc_transform_ctx_release(void *ctx);
 
 /* ---- the frame transform -------------------------------------------------
  *
- * tacky-media's frame transform hook (tacky_media.h, ABI 1.5), repeated
+ * tacky-media's frame transform hook (tacky_media.h, ABI 1.6), repeated
  * here verbatim so neither library includes the other's header, behind
  * the guard tacky_media.h puts on them as well. */
 #ifndef TACKY_MEDIA_FRAME_TRANSFORM_ABI

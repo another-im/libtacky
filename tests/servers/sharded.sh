@@ -15,7 +15,8 @@
 #              ports from PORT_BASE + 1000*i, its client port at +222, HTTP
 #              at +280 and the component listener at +347 (and so, by the
 #              launchers' own offsets, ejabberd's Erlang distribution port at
-#              +210, its uploads at +443 and its XEP-0065 proxy at +777)
+#              +210, its uploads at +443, its XEP-0065 proxy at +777, its
+#              STUN/TURN listener at +478 and its TURN relays at +190..+199)
 #   -step      the ports between two rigs' blocks (default $PORT_STEP, else
 #              1000): 200 fits six rigs in two thousand ports, since no two
 #              of the offsets above differ by a multiple of 200

@@ -1187,6 +1187,10 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     for (size_t i = 0; i < c->ice_server_count; i++) {
         cfg.servers.push_back(ParseIceServer(c->ice_servers[i]));
     }
+    // relay_only is 1.5's: an older caller's config ends before it.
+    if ((b->cfg.abi & 0xffffu) >= 5 && c->relay_only != 0) {
+        cfg.type = PeerConnectionInterface::kRelay;
+    }
     // Registered before the pc exists, so nothing it says is lost.
     RegAdd(pc.get());
     pc->peer = std::make_unique<Peer>(pc->tag, pc->id, pc->data);
@@ -1581,7 +1585,7 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
     });
 }
 
-// ABI 1.5
+// ABI 1.6
 
 int tacky_media_set_frame_transform(tacky_media_pc* pc, tacky_media_frame_transform_fn fn, void* ctx) {
     return OnPc(pc, [&](Peer* peer) {

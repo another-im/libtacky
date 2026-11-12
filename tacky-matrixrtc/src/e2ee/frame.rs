@@ -31,7 +31,7 @@ pub const TAG_LENGTH: usize = 16;
 pub const SALT: &[u8] = b"LKFrameEncryptionKey";
 
 /// A frame's codec, numbered as tacky-media's frame transform hook numbers
-/// them (`tacky_media_frame.codec`, ABI 1.5), H.265 after them.
+/// them (`tacky_media_frame.codec`, ABI 1.6), H.265 after them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Codec {

@@ -114,7 +114,9 @@
 # these events need and the API does not: `-sid` (the call the page knows
 # the pc by), `-emit` (the client's `emit calls`, so the event carries the
 # account) and `-video` (whether local video was asked for; a track added
-# with -kind video says the same). For a pc created with `-room` and
+# with -kind video says the same), and `-relay-only 1` (ice_relay_only:
+# <MediaOpen> then carries `-relay_only 1`, for the page's pc to take
+# iceTransportPolicy 'relay'). For a pc created with `-room` and
 # `-participant`, every one of the four events for that pc then carries
 # `-room ROOM -participant FULLJID` after the `-sid`, so the
 # page files the pc under the room's call view and knows whose tile it is;
@@ -255,7 +257,7 @@ proc ::tacky::media::remote::PayloadTypes {} {
 proc ::tacky::media::remote::CreatePeer {h args} {
     variable Peer
     set opts [dict merge {-ice-servers {} -sid "" -emit "" -video 0
-                          -room "" -participant "" -data 0 -sfu ""} $args]
+                          -room "" -participant "" -data 0 -sfu "" -relay-only 0} $args]
     if {[dict get $opts -sid] eq "" || [dict get $opts -emit] eq ""} {
         error "remote media backend: createPeer needs -sid and -emit"
     }
@@ -268,6 +270,7 @@ proc ::tacky::media::remote::CreatePeer {h args} {
         room        [dict get $opts -room] \
         participant [dict get $opts -participant] \
         sfu         [expr {[dict get $opts -sfu] in {publisher subscriber} ? [dict get $opts -sfu] : ""}] \
+        relay       [expr {[dict get $opts -relay-only] ? 1 : 0}] \
         opened      0 \
         pending     {}]
     return
@@ -611,13 +614,16 @@ proc ::tacky::media::remote::OpenAs {h role} {
     if {[dict get $Peer($h) opened]} return
     dict set Peer($h) opened 1
     set servers [lmap url [dict get $Peer($h) iceServers] {ice_server_dict $url}]
+    # ice_relay_only: the page's pc takes iceTransportPolicy 'relay'.
+    set relay {}
+    if {[dict get $Peer($h) relay]} { set relay {-relay_only 1} }
     if {[dict get $Peer($h) data]} {
-        Event $h <MediaOpen> -role $role -data 1 -ice_servers $servers
+        Event $h <MediaOpen> -role $role -data 1 -ice_servers $servers {*}$relay
     } else {
         set sfu {}
         if {[dict get $Peer($h) sfu] ne ""} { set sfu [list -sfu [dict get $Peer($h) sfu]] }
         Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
-            -ice_servers $servers {*}$sfu
+            -ice_servers $servers {*}$sfu {*}$relay
     }
     set pending [dict get $Peer($h) pending]
     dict set Peer($h) pending {}

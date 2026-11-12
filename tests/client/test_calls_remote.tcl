@@ -428,6 +428,104 @@ test remote-url-decode {percent escapes decode as UTF-8 and brackets stay litera
 
 # -- The JSON face --
 
+# -- ice_relay_only (since 1.2.13): no peer learns this device's address --
+
+set RELAY_CANDIDATE "candidate:9 1 udp 41885439 203.0.113.9 50000 typ relay raddr 198.51.100.4 rport 50001 generation 0"
+set HOST_CANDIDATE "candidate:1 1 udp 2122260223 10.0.0.2 51000 typ host generation 0"
+
+proc remote_relay_only {body} {
+    tacky setting set -key ice_relay_only -value 1
+    try { uplevel 1 $body } finally { tacky setting set -key ice_relay_only -value "" }
+}
+
+test remote-relay-only-opens-with-turn-alone {under ice_relay_only the page is asked for a relay-only pc over the TURN services alone} \
+    {*}$remote_env -body {
+        remote_relay_only {
+            set sid [remote_caller 1 0]
+            set open [dict remove [lrange [lindex [calls_events] end] 1 end] -sid]
+        }
+        list [dict get $open -relay_only] [lmap s [dict get $open -ice_servers] {dict get $s urls}]
+    } -result {1 turn:turn.example.com:3478?transport=udp}
+
+test remote-relay-only-off-says-nothing {without ice_relay_only <MediaOpen> carries no relay_only and every service} \
+    {*}$remote_env -body {
+        set sid [remote_caller 1 0]
+        set open [lrange [lindex [calls_events] end] 1 end]
+        list [dict exists $open -relay_only] [llength [dict get $open -ice_servers]]
+    } -result {0 2}
+
+test remote-relay-only-without-turn-fails {under ice_relay_only a call whose server lists no TURN service fails relay-unavailable, the peer told failed-transport, and no pc is asked for} \
+    {*}$remote_env -body {
+        remote_relay_only {
+            set sid [c.calls start -to peer@example.com]
+            c.conn feed [calls_jmi_in proceed $sid $::REMOTE_PEER]
+            set ::_emitted {}
+            remote_answer_extdisco 0
+        }
+        set names [lmap e [calls_events] {lindex $e 0}]
+        set failed [lsearch -inline -index 0 [calls_events] <Failed>]
+        set term ""
+        foreach w [c.conn get_written] {
+            set jg [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} { set term $jg }
+        }
+        list [expr {"<MediaOpen>" in $names}] [dict get [lrange $failed 1 end] -reason] \
+            [xsearch $term reason * -get tag] [c.calls list]
+    } -result {0 relay-unavailable failed-transport {}}
+
+test remote-relay-only-callee-without-turn-fails {an incoming call accepted under ice_relay_only with no TURN service fails relay-unavailable as well} \
+    {*}$remote_env -body {
+        remote_relay_only {
+            remote_callee tk-relay-in
+            set ::_emitted {}
+            remote_answer_extdisco 0
+        }
+        set failed [lsearch -inline -index 0 [calls_events] <Failed>]
+        list [expr {[lsearch -index 0 [calls_events] <MediaOpen>] >= 0}] \
+            [dict get [lrange $failed 1 end] -reason]
+    } -result {0 relay-unavailable}
+
+test remote-relay-only-sends-relayed-candidates-alone {a relay-only pc's host and server-reflexive candidates never reach the peer, in a trickle or in the offer's SDP; a relay's do, its related (server-reflexive) address hidden} \
+    {*}$remote_env -body {
+        remote_relay_only {
+            set sid [remote_caller 1]
+            set offer [string map [list "a=mid:0\r\n" "a=mid:0\r\na=$::HOST_CANDIDATE\r\na=$::CHROME_CANDIDATE\r\na=$::RELAY_CANDIDATE\r\n"] $::CHROME_OFFER]
+            c.calls local_description -sid $sid -sdp $offer -type offer
+            set init [remote_jingle_sent]
+            c.conn clear
+            c.calls local_candidate -sid $sid -candidate $::HOST_CANDIDATE -mid 0
+            c.calls local_candidate -sid $sid -candidate $::CHROME_CANDIDATE -mid 0
+            set leaked [llength [c.conn get_written]]
+            c.calls local_candidate -sid $sid -candidate $::RELAY_CANDIDATE -mid 0
+            set info [remote_jingle_sent]
+        }
+        list [xsearch $init content transport candidate -gather @type] \
+            [xsearch $init content transport candidate -gather @rel-addr] $leaked \
+            [xsearch $info -get @action] [xsearch $info content transport candidate -get @type] \
+            [xsearch $info content transport candidate -get @rel-addr] \
+            [xsearch $info content transport candidate -get @rel-port]
+    } -result {relay 0.0.0.0 0 transport-info relay 0.0.0.0 0}
+
+test extdisco-relay-candidate-forms {extdisco_relay_candidate keeps a relay's candidate, with or without its prefix, its related address made 0.0.0.0 port 0, and refuses host, srflx, prflx and typeless ones; extdisco_relay_sdp keeps the rest of the SDP; extdisco_turn_only keeps turn: and turns:} -body {
+    list [extdisco_relay_candidate $::RELAY_CANDIDATE] \
+        [extdisco_relay_candidate [string range $::RELAY_CANDIDATE 10 end]] \
+        [extdisco_relay_candidate $::HOST_CANDIDATE] [extdisco_relay_candidate $::CHROME_CANDIDATE] \
+        [extdisco_relay_candidate "candidate:3 1 udp 1 192.0.2.1 9 typ prflx"] \
+        [extdisco_relay_candidate "candidate:3 1 udp 1 192.0.2.1 9"] \
+        [extdisco_relay_sdp "v=0\r\na=$::HOST_CANDIDATE\r\na=mid:0\r\na=$::RELAY_CANDIDATE\r\n"] \
+        [extdisco_turn_only {stun:s:1 turn:u:p@t:2?transport=udp turns:u:p@t:3 stuns:s:4}]
+} -result [list \
+    "candidate:9 1 udp 41885439 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0 generation 0" \
+    "9 1 udp 41885439 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0 generation 0" \
+    {} {} {} {} \
+    "v=0\r\na=mid:0\r\na=candidate:9 1 udp 41885439 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0 generation 0\r\n" \
+    {turn:u:p@t:2?transport=udp turns:u:p@t:3}]
+
+test remote-media-open-json-relay-only {relay_only crosses as a bool} \
+    -setup {package require tacky::core::wire} -body {
+        ::tacky::core::wire::jsonify convert calls/<MediaOpen> {sid tk-1 role offer relay_only 1 ice_servers {}}
+    } -result {{"sid":"tk-1","role":"offer","relay_only":true,"ice_servers":[]}}
+
 test remote-media-open-json {the far side reads typed fields, not strings} \
     -setup {package require tacky::core::wire} -body {
         ::tacky::core::wire::jsonify convert calls/<MediaOpen> {sid tk-1 role offer video 1 \

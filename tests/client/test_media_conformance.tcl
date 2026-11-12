@@ -259,7 +259,7 @@ test media-conformance-catches-bad-payload-type {a payload type without a clock 
     mediaconform::run mock -drive conform_drive_mock
 } -result {{payloadTypes audio: no clockrate in id 111 name opus}}
 
-# -- setFrameTransform / setCodecPreference (tacky-media ABI 1.5) --
+# -- setFrameTransform / setCodecPreference (tacky-media ABI 1.6) --
 
 test media-frame-transform-refused-without-the-capability {setFrameTransform throws on a backend without frameTransform, and nothing reaches it} -setup {
     mockrtc::install
