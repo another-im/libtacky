@@ -14,7 +14,7 @@
 #   mockstream::advance MS
 #       move the virtual clock (and the wall clock the session reads, unless
 #       mockstream::wall says otherwise) and let every session look at its
-#       deadlines, as a timer firing would
+#       deadlines, as a timer firing would, at each one on the way
 #   mockstream::wall MS
 #       move only the session's wall clock, by MS (a process that slept)
 #   mockstream::last                 the most recently made handle
@@ -154,10 +154,24 @@ proc mockstream::Wall {} {
 
 proc mockstream::advance {ms} {
     variable Clock
-    incr Clock $ms
-    if {[info commands ::tacky::xmpp::session::liveness::TickAll] ne ""} {
-        ::tacky::xmpp::session::liveness::TickAll
+    set end [expr {$Clock + $ms}]
+    set live ::tacky::xmpp::session::liveness
+    if {[info commands ${live}::TickAll] eq ""} {
+        set Clock $end
+        return
     }
+    # One long step would read as a process that slept.
+    for {set n 0} {$Clock < $end && $n < 100000} {incr n} {
+        set next $end
+        foreach S [array names ::tacky::xmpp::session::State] {
+            if {[catch {${live}::Soonest $S} at] || $at eq ""} continue
+            if {$at < $next} { set next $at }
+        }
+        set Clock [expr {max($next, $Clock + 1)}]
+        if {$Clock < $end} { ${live}::TickAll }
+    }
+    set Clock $end
+    ${live}::TickAll
 }
 
 proc mockstream::wall {ms} {
