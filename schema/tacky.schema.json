@@ -727,6 +727,17 @@
         "uri": {"type": "string", "required": true, "doc": "What names the hat in its room."}
       }
     },
+    "HistoryTransferDevice": {
+      "doc": "Since 1.2.14. Another device of the account that can hand its history over (`historytransfer devices`).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "form": {"type": "string", "required": true, "doc": "Its client identity's type from its caps (pc, phone, web, ...), \"\" when not known."},
+        "jid": {"type": "jid", "required": true, "doc": "Its full JID."},
+        "name": {"type": "string", "required": true, "doc": "Its client's name from its caps, \"\" when not known."},
+        "resource": {"type": "string", "required": true}
+      }
+    },
     "HttpDownloadReply": {
       "doc": "The answer to `http download`.",
       "kind": "object",
@@ -5703,6 +5714,119 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
             "reason": {"type": "string", "required": true, "doc": "In words for the user: a participant whose JID the room hides (no session can be made with them), a camera that did not open, since 1.2.1 an answer to the call's chat withheld because nothing there can read it encrypted (`the contact's client cannot receive an encrypted call invite, ...`), ..."}
+          }
+        }
+      }
+    },
+    "historytransfer": {
+      "doc": "Since 1.2.14. The account's end-to-end encrypted history handed from one of its devices to another (urn:tacky:history-transfer:0, docs/protocol/history-transfer-0.md). A device that signed in later cannot read what was encrypted before it had a key; a device of ours that read it can hand it over. The device that wants the history calls `request` for another device of the account (`devices` lists the ones online that speak this); that device says <Requested>, this one <Accepted>, both with the same seven emoji when each holds the other's real OMEMO key. The user compares them and each host calls `confirm` (a confirmation is the user's verification of the other device, as `omemo trust`), or `cancel`. The asked device then writes the encrypted messages it read (never a secret chat's: OTR, MTProto) into gzipped parts sealed with AES-256-GCM under a key of the transfer, uploads them (XEP-0363) and sends the key and the URLs in a ticket sealed to the asking device's seal key alone and signed by its own OMEMO identity (urn:tacky:sealed:1). The asking device fetches the parts and keeps every message it does not have, in place of the runs of unreadable messages that counted them; what was handed over counts as read. One request at a time is answered; a request nobody confirms ends after five minutes. A host should ask for the store's own unlock (PIN, passphrase, the platform's prompt) before it calls `confirm` on the device that was asked: whoever holds that device unlocked could otherwise hand the history to a device of their own.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/historytransfer.tcl"],
+      "methods": {
+        "cancel": {
+          "kind": "request",
+          "doc": "End a transfer on either device, at any stage; the other device is told. <Failed> with reason `cancelled` follows on both.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The transfer's id, from `request` or <Requested>."}
+          },
+          "reply": "string",
+          "notes": "\"\"; an id that names no transfer is ignored."
+        },
+        "confirm": {
+          "kind": "request",
+          "doc": "The user compared the code and says yes, on the device that asked (after <Accepted>) or the one that was asked (after <Requested>). The other device becomes verified. On the asked device the export starts; on the asking one the ticket is opened once it is there.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The transfer's id."}
+          },
+          "reply": "string",
+          "notes": "\"\". An error when there is nothing to confirm. A key that changed since the code was shown ends the transfer (<Failed> `key_changed`)."
+        },
+        "devices": {
+          "kind": "request",
+          "doc": "The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps).",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<HistoryTransferDevice>"
+        },
+        "request": {
+          "kind": "request",
+          "doc": "Ask another device of the account for the encrypted history it holds. Answers the transfer's id; <Accepted> or <Failed> follows.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The other device's full JID, from `devices`."}
+          },
+          "reply": "string",
+          "notes": "An error with no OMEMO identity here, while another transfer this device asked for is under way, or for a JID that is not another device of the account."
+        }
+      },
+      "events": {
+        "Accepted": {
+          "doc": "On the device that asked: the other device took the request and is asking its user. Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device's OMEMO device id."},
+            "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "jid": {"type": "jid", "doc": "The other device's full JID."},
+            "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
+            "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
+            "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
+          }
+        },
+        "Done": {
+          "doc": "The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chats": {"type": "list<string>", "doc": "Receiver: the chats that gained messages. Sender: empty."},
+            "count": {"type": "int", "doc": "Receiver: the messages kept. Sender: the messages handed over."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "role": {"type": "string", "doc": "`receiver` (this device asked) or `sender` (this device was asked)."},
+            "skipped": {"type": "int", "doc": "Receiver: the messages it had already, or would not keep (deleted here, not encrypted). Sender: 0."}
+          }
+        },
+        "Failed": {
+          "doc": "The transfer ended without one.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "reason": {"type": "string", "doc": "One word: `cancelled` (here or there), `expired` (nobody confirmed in five minutes, or the transfer took over an hour), `busy` (the other device is answering another request, or was asked too soon after one that was refused), `unsupported` (it has no OMEMO identity or does not speak this), `offline`, `refused`, `unknown_device` (no key pinned for the other device yet; its bundle is asked for, try again), `key_changed`, `no_seal_key` (the asking device has published no seal key yet), `export`, `upload`, `download`, `bad_ticket`, `bad_part`, `import`."},
+            "role": {"type": "string", "doc": "`receiver` or `sender`, as in <Done>."}
+          }
+        },
+        "Progress": {
+          "doc": "How far a confirmed transfer is.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "done": {"type": "int"},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "phase": {"type": "string", "doc": "Sender: `export` (messages written), `upload` (parts uploaded). Receiver: `download` (parts fetched), `import` (messages stored)."},
+            "role": {"type": "string", "doc": "`receiver` or `sender`."},
+            "total": {"type": "int", "doc": "0 while not known."}
+          }
+        },
+        "Requested": {
+          "doc": "On the device that was asked: another device of the account wants the encrypted history. Show which device, the code, and ask the user whether the other screen shows the same; ask for the store's unlock; then `confirm` or `cancel`.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device's OMEMO device id."},
+            "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "jid": {"type": "jid", "doc": "The other device's full JID."},
+            "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
+            "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
+            "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
           }
         }
       }
