@@ -582,7 +582,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/room_status       omemo_room_status
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
-        historytransfer/devices {list {dict {jid string resource string name string form string}}}
+        historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe

@@ -54,6 +54,12 @@
 #
 #   either -> the other  <cancel xmlns=NS sid='S'/>
 #
+# Before any of it a device may ask another which OMEMO device it is, an iq
+# of type get, <info xmlns=NS/> answered <info xmlns=NS device='D'/>: for
+# the list of devices to choose from, where D's own name (its OMEMO 2
+# label, read under the key pinned for D) says more than a resource. It
+# proves nothing; the code does.
+#
 # Nothing is asked twice at once: a device answers one request at a time
 # (resource-constraint), and after a request that was cancelled or ran out
 # the next one is refused for PROMPT_GAP_MS, so a device that keeps asking
@@ -64,13 +70,14 @@
 # key is in the ticket alone.
 #
 # Tacky API (historytransfer):
-#   devices                    -> {jid J resource R name N form F} per own
-#                                 device online that speaks this
+#   devices                    -> {jid J resource R name N form F device D
+#                                 label L} per own device online that speaks
+#                                 this (D and L from its <info/> answer)
 #   request -jid J             -> the transfer's id
 #   confirm -id S              the person confirmed the code here
 #   cancel -id S
-#   <Accepted>  -id -jid -device -fingerprint -verified -sas -sas_names   (receiver)
-#   <Requested> -id -jid -device -fingerprint -verified -sas -sas_names   (sender)
+#   <Accepted>  -id -jid -device -fingerprint -verified -sas -sas_names -label   (receiver)
+#   <Requested> -id -jid -device -fingerprint -verified -sas -sas_names -label   (sender)
 #   <Progress>  -id -role -phase export|upload|download|import -done -total
 #   <Done>      -id -role -count N -skipped N -chats L
 #   <Failed>    -id -role -reason R
@@ -90,6 +97,7 @@ snit::type tacky_historytransfer {
     typevariable PAGE_ROWS 200
     typevariable PART_MAX 67108864
     typevariable PARTS_MAX 4096
+    typevariable INFO_TIMEOUT_MS 5000
 
     variable client
     # The transfer this device asked for, "" for none: {sid S jid J state
@@ -103,16 +111,22 @@ snit::type tacky_historytransfer {
     variable InTimer ""
     # When the last request of another device ended unanswered or refused.
     variable Refused 0
+    # `devices` calls waiting for the devices' answers: token -> {command
+    # C rows L left N}.
+    variable Info -array {}
+    variable InfoSerial 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $client iq handler set $NS [mymethod OnIq]
+        $client iq handler get $NS [mymethod OnInfo]
         $client caps addFeature $NS
     }
 
     destructor {
         catch {$client iq unhandler set $NS}
+        catch {$client iq unhandler get $NS}
         catch {after cancel $OutTimer}
         catch {after cancel $InTimer}
         catch {$self Sweep $Out}
@@ -155,6 +169,14 @@ snit::type tacky_historytransfer {
         set sas [calls_sas [$h own_fingerprint] $fp]
         list [calls_sas_emoji $sas] [calls_sas_names $sas] \
             [expr {[::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev] ? 1 : 0}]
+    }
+
+    # The name our device $dev gave itself (its OMEMO 2 label, taken only
+    # under the key pinned for it), "" for none.
+    method Label {h dev} {
+        if {![::xmpp::client::omemo::isDeviceId $dev]} { return "" }
+        if {[catch {$client omemo device_label -jid [$h account_jid] -device $dev} label]} { return "" }
+        return $label
     }
 
     # The person's yes is their verification of the other device.
@@ -224,7 +246,15 @@ snit::type tacky_historytransfer {
 
     # -- the API -------------------------------------------------------------
 
-    tackymethod devices {args} {
+    # A plain method, not tackymethod: the answer arrives with the other
+    # devices' (clients.tcl list says why). Each device online that
+    # speaks this is asked its OMEMO device id (<info/>), so the list can
+    # carry the name it gave itself; one that does not answer in
+    # INFO_TIMEOUT_MS is listed without. Without -command, the list as the
+    # caps alone give it.
+    method devices {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
         set out {}
         set me [$self Me]
         set mine ""
@@ -234,9 +264,53 @@ snit::type tacky_historytransfer {
             set info [dict getdef $entry client {}]
             if {$info eq "" || $NS ni [dict getdef $info features {}]} continue
             lappend out [dict create jid $me/$res resource $res \
-                name [dict getdef $info name ""] form [dict getdef $entry client_form ""]]
+                name [dict getdef $info name ""] form [dict getdef $entry client_form ""] \
+                device 0 label ""]
         }
-        return $out
+        if {$opts(-command) eq ""} { return $out }
+        if {![llength $out]} {
+            {*}$opts(-command) $out
+            return
+        }
+        set token [incr InfoSerial]
+        set Info($token) [dict create command $opts(-command) rows $out left [llength $out]]
+        set i 0
+        foreach row $out {
+            $client iq request -type get -to [dict get $row jid] -timeout $INFO_TIMEOUT_MS \
+                -payload [j info -ns $NS] -command [mymethod OnInfoAnswer $token $i]
+            incr i
+        }
+        return
+    }
+
+    method OnInfoAnswer {token i stanza} {
+        if {![info exists Info($token)]} return
+        set rows [dict get $Info($token) rows]
+        set row [lindex $rows $i]
+        set h [$self Handle]
+        if {$h ne "" && [xsearch $stanza -get @type] eq "result"
+                && ![catch {jid norm [xsearch $stanza -get @from]} from] && $from eq [dict get $row jid]} {
+            set dev [xsearch $stanza info -ns $NS -get @device]
+            if {[::xmpp::client::omemo::isDeviceId $dev] && $dev != [$h device_id]} {
+                dict set row device $dev
+                dict set row label [$self Label $h $dev]
+                lset rows $i $row
+                dict set Info($token) rows $rows
+            }
+        }
+        dict incr Info($token) left -1
+        if {[dict get $Info($token) left] > 0} return
+        set command [dict get $Info($token) command]
+        unset Info($token)
+        {*}$command $rows
+    }
+
+    # Another device of ours asks which OMEMO device this is, for its list.
+    method OnInfo {stanza} {
+        if {![$self IsOwnDevice [xsearch $stanza -get @from]]} { ::tacky::xmpp::fail forbidden }
+        set h [$self Handle]
+        if {$h eq ""} { ::tacky::xmpp::fail service-unavailable -text "no OMEMO identity" }
+        $client iq respond -for $stanza -payload [j info -ns $NS -device [$h device_id]]
     }
 
     tackymethod request {args} {
@@ -350,7 +424,8 @@ snit::type tacky_historytransfer {
         $client iq respond -for $stanza -payload [j accepted -ns $NS -sid $sid -device [$h device_id]]
         lassign [$self Code $h $dev $fp] emoji names verified
         $client emit historytransfer <Requested> -id $sid -jid $from -device $dev \
-            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names
+            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
+            -label [$self Label $h $dev]
     }
 
     # The receiver: the sender's answer to our request.
@@ -390,7 +465,8 @@ snit::type tacky_historytransfer {
         dict set Out fingerprint $fp
         lassign [$self Code $h $dev $fp] emoji names verified
         $client emit historytransfer <Accepted> -id $sid -jid [dict get $Out jid] -device $dev \
-            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names
+            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
+            -label [$self Label $h $dev]
     }
 
     method OnCancel {stanza from node} {

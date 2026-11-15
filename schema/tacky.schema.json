@@ -732,8 +732,10 @@
       "kind": "object",
       "open": false,
       "fields": {
+        "device": {"type": "int", "required": true, "doc": "Its OMEMO device id, as it answered; 0 when it did not answer."},
         "form": {"type": "string", "required": true, "doc": "Its client identity's type from its caps (pc, phone, web, ...), \"\" when not known."},
         "jid": {"type": "jid", "required": true, "doc": "Its full JID."},
+        "label": {"type": "string", "required": true, "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none or did not answer."},
         "name": {"type": "string", "required": true, "doc": "Its client's name from its caps, \"\" when not known."},
         "resource": {"type": "string", "required": true}
       }
@@ -5747,7 +5749,7 @@
         },
         "devices": {
           "kind": "request",
-          "doc": "The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps).",
+          "doc": "The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps), each asked which OMEMO device it is so the list carries the name it gave itself; a device that does not answer in five seconds is listed without.",
           "since": "1.2.14",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -5776,6 +5778,7 @@
             "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
             "id": {"type": "string", "doc": "The transfer's id."},
             "jid": {"type": "jid", "doc": "The other device's full JID."},
+            "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
             "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
             "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
             "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
@@ -5824,6 +5827,7 @@
             "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
             "id": {"type": "string", "doc": "The transfer's id."},
             "jid": {"type": "jid", "doc": "The other device's full JID."},
+            "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
             "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
             "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
             "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}

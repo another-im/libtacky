@@ -2856,26 +2856,29 @@ Since 1.2.14. The account's end-to-end encrypted history handed from one of its 
     historytransfer devices {acc: jid}                          -> [HistoryTransferDevice]
     historytransfer request {acc: jid, jid: jid}                -> string
 
-    HistoryTransferDevice = {form: string, jid: jid, name: string, resource: string}
+    HistoryTransferDevice = {device: int, form: string, jid: jid, label: string, name: string,
+                             resource: string}
 
 - `cancel`: End a transfer on either device, at any stage; the other device is told. \<Failed\> with reason `cancelled` follows on both. ""; an id that names no transfer is ignored.
 - `confirm`: The user compared the code and says yes, on the device that asked (after \<Accepted\>) or the one that was asked (after \<Requested\>). The other device becomes verified. On the asked device the export starts; on the asking one the ticket is opened once it is there. "". An error when there is nothing to confirm. A key that changed since the code was shown ends the transfer (\<Failed\> `key_changed`).
-- `devices`: The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps).
+- `devices`: The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps), each asked which OMEMO device it is so the list carries the name it gave itself; a device that does not answer in five seconds is listed without.
 - `request`: Ask another device of the account for the encrypted history it holds. Answers the transfer's id; \<Accepted\> or \<Failed\> follows. An error with no OMEMO identity here, while another transfer this device asked for is under way, or for a JID that is not another device of the account.
 
-`HistoryTransferDevice`: Since 1.2.14. Another device of the account that can hand its history over (`historytransfer devices`). `form`: Its client identity's type from its caps (pc, phone, web, ...), "" when not known. `jid`: Its full JID. `name`: Its client's name from its caps, "" when not known.
+`HistoryTransferDevice`: Since 1.2.14. Another device of the account that can hand its history over (`historytransfer devices`). `device`: Its OMEMO device id, as it answered; 0 when it did not answer. `form`: Its client identity's type from its caps (pc, phone, web, ...), "" when not known. `jid`: Its full JID. `label`: The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), "" when it has none or did not answer. `name`: Its client's name from its caps, "" when not known.
 
 Events:
 
     historytransfer <Accepted> {acc: jid, device?: int, fingerprint?: string, id?: string,
-                                jid?: jid, sas?: [string], sas_names?: [string], verified?: bool}
+                                jid?: jid, label?: string, sas?: [string], sas_names?: [string],
+                                verified?: bool}
     historytransfer <Done> {acc: jid, chats?: [string], count?: int, id?: string, role?: string,
                             skipped?: int}
     historytransfer <Failed> {acc: jid, id?: string, reason?: string, role?: string}
     historytransfer <Progress> {acc: jid, done?: int, id?: string, phase?: string, role?: string,
                                 total?: int}
     historytransfer <Requested> {acc: jid, device?: int, fingerprint?: string, id?: string,
-                                 jid?: jid, sas?: [string], sas_names?: [string], verified?: bool}
+                                 jid?: jid, label?: string, sas?: [string], sas_names?: [string],
+                                 verified?: bool}
 
 - `<Accepted>`: On the device that asked: the other device took the request and is asking its user. Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.
 - `<Done>`: The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.

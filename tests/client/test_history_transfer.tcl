@@ -226,6 +226,15 @@ test history-transfer-sender-needs-the-asking-device's-seal-key {a device that p
         list [ht_event <Failed>] [ht_written ticket]
     } -result [list [list -id * -role sender -reason no_seal_key] {}] -match glob
 
+test history-transfer-says-which-device-it-is {another device of ours is told this device's OMEMO id for its list, anyone else is refused} \
+    {*}$ht_env -body {
+        ::drafts_h::up $::_client $acc phone
+        ht_iq get i1 [list j info -ns $NS_HT]
+        ht_iq get i2 [list j info -ns $NS_HT] mallory@example.com/x
+        list [expr {[xsearch [ht_answer i1] info -get @device] == [$::_client omemo device_id]}] \
+            [xsearch [ht_answer i2] error forbidden -get tag] [$::_client historytransfer devices]
+    } -result {1 forbidden {}}
+
 # -- the device that asks ----------------------------------------------------
 
 test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read} \

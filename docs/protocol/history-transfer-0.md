@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<ticket/>`, `<cancel/>` and `<transfer/>` elements) |
+| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<ticket/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
 | **Status** | Implemented. features.md: 🟡 WIP (unit suite only; not tried between two real devices) |
 | **Since** | libtacky v1.2.14 |
 | **Code** | `tacky/xmpp/modules/historytransfer.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferRows`, `adoptTransferred`) |
@@ -138,7 +138,20 @@ A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
 its last one. A chat's read mark moves up to its newest kept message.
 
-### 3.6 Cancel
+### 3.6 Which device
+
+```xml
+<iq type='get' from='a@x/new' to='a@x/old'><info xmlns='urn:tacky:history-transfer:0'/></iq>
+<iq type='result'><info xmlns='urn:tacky:history-transfer:0' device='D'/></iq>
+```
+
+A device may ask another which OMEMO device it is, for the list the user
+picks from (`devices`, `OnInfo`): the asking device then shows the name
+device `D` gave itself, its OMEMO 2 label read under the key pinned for
+`D`. The answer proves nothing and nothing rests on it; a device that
+does not answer in five seconds is listed by its resource.
+
+### 3.7 Cancel
 
 ```xml
 <iq type='set'><cancel xmlns='urn:tacky:history-transfer:0' sid='S'/></iq>
