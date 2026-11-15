@@ -749,6 +749,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         push/decrypt_envelope   {envelope base64}
         muc/set_avatar          {data base64}
         file/set_thumbnail      {data base64}
+        historytransfer/part_fetched {data base64}
         storage/encrypt         {key base64 deviceKey base64}
         webxdc/send_realtime    {data base64}
     }
