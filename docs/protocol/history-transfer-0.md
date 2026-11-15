@@ -99,6 +99,15 @@ AES-256-GCM under one 32-byte key drawn for the transfer and a fresh
 
 the tag appended. Each part is uploaded to the account's XEP-0363 service.
 
+Where the backend moves no files itself (the browser worker, `-transfer
+memory` or `none`), the host moves the parts, and nothing on the wire
+differs: the sender asks for the slot and hands the host the bytes and the
+slot (`historytransfer <Upload>`, answered `part_uploaded`), the receiver
+hands it the URL (`<Download>`, answered `part_fetched` with the bytes);
+`part_failed` ends the transfer (`historytransfer.tcl:HostMoves`). The
+host sees ciphertext only. In a browser the upload service must allow the
+page's origin (CORS), as for any attachment.
+
 ### 3.4 The ticket
 
 ```xml

@@ -4,7 +4,9 @@
 # export into sealed parts and its ticket, the receiver's checks of the
 # ticket and its merge into the store. The other device is played with an
 # omemo_test_peer and a seal keypair (drafts_harness.tcl); the upload and
-# the download are the module's two seams, a directory here.
+# the download are the module's two seams, a directory here; where the
+# backend moves no files (-transfer memory, the browser worker) the host
+# is handed the parts, played here by the test.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -15,11 +17,11 @@ set NS_HT urn:tacky:history-transfer:0
 set NS_S1 urn:tacky:sealed:1
 set ht_peer $acc/laptop
 
-snit::method tacky_historytransfer Upload {id path command onerror} {
+snit::method tacky_historytransfer FileUpload {id path command onerror} {
     file copy -force $path [file join $::ht_dir [file tail $path]]
     after 0 [list {*}$command https://up.example.com/[file tail $path]]
 }
-snit::method tacky_historytransfer Download {id url path command onerror} {
+snit::method tacky_historytransfer FileDownload {id url path command onerror} {
     set src [file join $::ht_dir [file tail $url]]
     if {![file exists $src]} {
         after 0 [list {*}$onerror "not found"]
@@ -234,6 +236,98 @@ test history-transfer-says-which-device-it-is {another device of ours is told th
         list [expr {[xsearch [ht_answer i1] info -get @device] == [$::_client omemo device_id]}] \
             [xsearch [ht_answer i2] error forbidden -get tag] [$::_client historytransfer devices]
     } -result {1 forbidden {}}
+
+# -- a backend that moves no files ------------------------------------------
+
+# The slot, without the disco and the iq: file.tcl's own suites have those.
+snit::method tacky_file slot {args} {
+    after 0 [list {*}[dict get $args -command] [dict create \
+        put_url https://up.example.com/put/[dict get $args -name] \
+        get_url https://up.example.com/[dict get $args -name] headers {Authorization tok} max_file_size 0]]
+}
+
+set ht_mem_env [tacky_env -mock conn -account $acc -backend-args {-transfer memory} -extra-setup {
+    set ::ht_dir [makeDirectory ht]
+    set ::ht_events {}
+    foreach ev {<Accepted> <Requested> <Done> <Failed> <Upload> <Download>} {
+        tacky listen historytransfer $ev [list apply {{name ev} {
+            lappend ::ht_events [list $name {*}[dict remove $ev -acc]]
+        }} $ev]
+    }
+} -extra-cleanup {
+    ::drafts_h::cleanup
+    removeDirectory ht
+    unset -nocomplain ::ht_events ::ht_dir
+}]
+
+test history-transfer-host-uploads-the-parts {where the backend moves no files the sender hands each part to the host with its slot, and the ticket names the slot's GET URL once the host says it is up} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_event <Upload>] ne ""}
+        set up [ht_event <Upload>]
+        set before [ht_written ticket]
+        $::_client historytransfer part_uploaded -id $sid -index 0
+        ht_until {[ht_written ticket] ne ""}
+        set sealed [lindex [xsearch [ht_written ticket] ticket sealed -ns $NS_S1] 0]
+        set doc [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $NS_HT $sid] \
+            [::xmpp::client::pte_seal::stampOf $sealed] $sealed 777 [dict get $other priv]]]
+        set part [lindex [xsearch $doc part] 0]
+        set plain [zlib gunzip [tacky::crypto::aead_open [binary decode base64 [xsearch $doc -get @key]] \
+            [binary decode base64 [xsearch $part -get @iv]] [binary format a*ca*ca* $NS_HT 0 $sid 0 0] [dict get $up -data]]]
+        list [dict get $up -id] [dict get $up -index] [dict get $up -url] [dict get $up -headers] $before \
+            [xsearch $part -get @url] [string match "*secret one*" $plain]
+    } -result [list * 0 https://up.example.com/put/*-0.bin {Authorization tok} {} https://up.example.com/*-0.bin 1] -match glob
+
+test history-transfer-host-upload-that-fails-ends-the-transfer {a part the host could not PUT ends the transfer and no ticket goes} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_event <Upload>] ne ""}
+        $::_client historytransfer part_failed -id $sid -index 0 -reason "403"
+        list [ht_event <Failed>] [ht_written ticket]
+    } -result [list [list -id * -role sender -reason upload] {}] -match glob
+
+test history-transfer-host-fetches-the-parts {where the backend moves no files the receiver asks the host for each part and keeps its rows from the bytes it is given} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Download>] ne ""}
+        set down [ht_event <Download>]
+        set fh [open [file join $::ht_dir $sid-0.bin] rb]
+        set ct [read $fh]
+        close $fh
+        $::_client historytransfer part_fetched -id $sid -index 0 -data $ct
+        ht_until {[ht_event <Done>] ne ""}
+        list [dict get $down -index] [dict get $down -url] [ht_bodies bob@example.com] [dict get [ht_event <Done>] -count]
+    } -result [list 0 https://up.example.com/*-0.bin {{secret one}} 1] -match glob
+
+test history-transfer-host-fetch-that-fails-ends-the-transfer {a part the host could not fetch ends the transfer and nothing is kept} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Download>] ne ""}
+        $::_client historytransfer part_failed -id $sid -index 0 -reason "CORS"
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason download] {}] -match glob
 
 # -- the device that asks ----------------------------------------------------
 

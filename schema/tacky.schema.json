@@ -5756,6 +5756,41 @@
           },
           "reply": "list<HistoryTransferDevice>"
         },
+        "part_failed": {
+          "kind": "request",
+          "doc": "The host could not move a part it was handed by <Upload> or <Download>; the transfer ends (`upload` or `download`).",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
+            "index": {"type": "int", "required": true, "doc": "The part's index."},
+            "reason": {"type": "string", "required": false, "doc": "Why, for the log."}
+          },
+          "reply": "string"
+        },
+        "part_fetched": {
+          "kind": "request",
+          "doc": "The host fetched the part <Download> named: its bytes.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "data": {"type": "base64", "required": true, "doc": "The body of the 2xx answer."},
+            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
+            "index": {"type": "int", "required": true, "doc": "The part's index."}
+          },
+          "reply": "string"
+        },
+        "part_uploaded": {
+          "kind": "request",
+          "doc": "The host PUT the part <Upload> handed it, and the service answered 2xx.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
+            "index": {"type": "int", "required": true, "doc": "The part's index."}
+          },
+          "reply": "string"
+        },
         "request": {
           "kind": "request",
           "doc": "Ask another device of the account for the encrypted history it holds. Answers the transfer's id; <Accepted> or <Failed> follows.",
@@ -5779,6 +5814,7 @@
             "id": {"type": "string", "doc": "The transfer's id."},
             "jid": {"type": "jid", "doc": "The other device's full JID."},
             "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
+            "own_fingerprint": {"type": "string", "doc": "This device's own identity key's fingerprint, for a host that shows both keys beside the code: the other screen's `fingerprint` is this one when nothing is in between."},
             "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
             "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
             "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
@@ -5794,6 +5830,17 @@
             "id": {"type": "string", "doc": "The transfer's id."},
             "role": {"type": "string", "doc": "`receiver` (this device asked) or `sender` (this device was asked)."},
             "skipped": {"type": "int", "doc": "Receiver: the messages it had already, or would not keep (deleted here, not encrypted). Sender: 0."}
+          }
+        },
+        "Download": {
+          "doc": "Only where the backend moves no files (the browser worker, `-transfer memory` or `none`): fetch this part with the host's own HTTP and answer `part_fetched` with its bytes, or `part_failed`.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "index": {"type": "int", "doc": "The part's index."},
+            "max_bytes": {"type": "int", "doc": "The most the part may be."},
+            "url": {"type": "string", "doc": "Where it is, an https URL."}
           }
         },
         "Failed": {
@@ -5828,9 +5875,22 @@
             "id": {"type": "string", "doc": "The transfer's id."},
             "jid": {"type": "jid", "doc": "The other device's full JID."},
             "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
+            "own_fingerprint": {"type": "string", "doc": "This device's own identity key's fingerprint, for a host that shows both keys beside the code: the other screen's `fingerprint` is this one when nothing is in between."},
             "sas": {"type": "list<string>", "doc": "The code to compare: seven emoji from this device's fingerprint and the other's (the call SAS's table and derivation). The other device shows the same seven only when each holds the other's real key."},
             "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
             "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
+          }
+        },
+        "Upload": {
+          "doc": "Only where the backend moves no files (the browser worker): PUT these bytes to the XEP-0363 slot named, with its headers and the content type application/octet-stream, and answer `part_uploaded`, or `part_failed`.",
+          "since": "1.2.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "data": {"type": "base64", "doc": "The part: ciphertext."},
+            "headers": {"type": "map<string>", "doc": "The slot's headers, name to value."},
+            "id": {"type": "string", "doc": "The transfer's id."},
+            "index": {"type": "int", "doc": "The part's index."},
+            "url": {"type": "string", "doc": "The slot's PUT URL."}
           }
         }
       }

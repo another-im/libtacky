@@ -76,9 +76,14 @@
 #   request -jid J             -> the transfer's id
 #   confirm -id S              the person confirmed the code here
 #   cancel -id S
-#   <Accepted>  -id -jid -device -fingerprint -verified -sas -sas_names -label   (receiver)
-#   <Requested> -id -jid -device -fingerprint -verified -sas -sas_names -label   (sender)
+#   <Accepted>  -id -jid -device -fingerprint -own_fingerprint -verified -sas
+#               -sas_names -label   (receiver)
+#   <Requested> the same   (sender)
 #   <Progress>  -id -role -phase export|upload|download|import -done -total
+#   Where the backend moves no files (the browser worker) the host moves the
+#   parts: <Upload> -id -index -url -headers -data, <Download> -id -index
+#   -url -max_bytes, answered part_uploaded -id -index, part_fetched -id
+#   -index -data, or part_failed -id -index -reason.
 #   <Done>      -id -role -count N -skipped N -chats L
 #   <Failed>    -id -role -reason R
 
@@ -115,6 +120,9 @@ snit::type tacky_historytransfer {
     # C rows L left N}.
     variable Info -array {}
     variable InfoSerial 0
+    # The parts the host is moving (HostMoves): transfer id -> {command C
+    # onerror E url GET-URL} for an upload, {... path P} for a download.
+    variable Host -array {}
 
     constructor args {
         $self configurelist $args
@@ -215,6 +223,9 @@ snit::type tacky_historytransfer {
         set sid [dict get $t sid]
         set jid [dict get $t jid]
         after cancel [expr {$role eq "out" ? $OutTimer : $InTimer}]
+        foreach k {upload download} {
+            if {[dict exists $t $k]} { unset -nocomplain Host([dict get $t $k]) }
+        }
         if {[dict exists $t upload]} { catch {$client file cancel -id [dict get $t upload]} }
         if {[dict exists $t download]} {
             catch {[$client cget -owner] http cancel -id [dict get $t download]}
@@ -425,7 +436,7 @@ snit::type tacky_historytransfer {
         lassign [$self Code $h $dev $fp] emoji names verified
         $client emit historytransfer <Requested> -id $sid -jid $from -device $dev \
             -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
-            -label [$self Label $h $dev]
+            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
     }
 
     # The receiver: the sender's answer to our request.
@@ -466,7 +477,7 @@ snit::type tacky_historytransfer {
         lassign [$self Code $h $dev $fp] emoji names verified
         $client emit historytransfer <Accepted> -id $sid -jid [dict get $Out jid] -device $dev \
             -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
-            -label [$self Label $h $dev]
+            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
     }
 
     method OnCancel {stanza from node} {
@@ -568,7 +579,98 @@ snit::type tacky_historytransfer {
     # The part at $path to the account's upload service (XEP-0363):
     # $command hears its URL, "" when it failed, $onerror why.
     method Upload {id path command onerror} {
+        if {[$self HostMoves]} {
+            $self HostUpload $id $path $command $onerror
+            return
+        }
+        $self FileUpload $id $path $command $onerror
+    }
+
+    method FileUpload {id path command onerror} {
         $client file upload -id $id -path $path -command $command -onerror $onerror
+    }
+
+    # Whether the host moves the parts: a backend that moves no files (the
+    # browser worker's `memory`, `none`), whose page keeps its own HTTP.
+    method HostMoves {} {
+        if {[catch {[$client cget -owner] transfer cget -backend} backend]} { return 0 }
+        expr {$backend ni {builtin host}}
+    }
+
+    # The same through the host: a slot asked for here, then <Upload> with
+    # the bytes and where to PUT them; the host says part_uploaded or
+    # part_failed, by the transfer's id and the part's index.
+    method HostUpload {id path command onerror} {
+        if {[catch {
+            set fh [open $path rb]
+            try { set bytes [read $fh] } finally { close $fh }
+        } err]} {
+            {*}$onerror $err
+            {*}$command ""
+            return
+        }
+        $client file slot -name [file tail $path] -size [string length $bytes] \
+            -mime application/octet-stream \
+            -command [mymethod OnHostSlot $id $bytes $command $onerror] \
+            -onerror [list apply {{command onerror why} {
+                {*}$onerror $why
+                {*}$command ""
+            }} $command $onerror]
+    }
+
+    method OnHostSlot {id bytes command onerror slot} {
+        set Host($id) [dict create command $command onerror $onerror url [dict get $slot get_url]]
+        lassign [HostKey $id] sid index
+        $client emit historytransfer <Upload> -id $sid -index $index \
+            -url [dict get $slot put_url] -headers [dict get $slot headers] -data $bytes
+    }
+
+    # {sid index} of a part's transfer id (ht-<sid>-<index>).
+    proc HostKey {id} {
+        regexp {^ht-([0-9a-f]+)-([0-9]+)$} $id -> sid index
+        list $sid $index
+    }
+
+    # The host moved a part it was handed, or could not.
+    tackymethod part_uploaded {args} {
+        array set opts {-id "" -index ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)] || ![dict exists $Host($id) url]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        {*}[dict get $h command] [dict get $h url]
+        return ""
+    }
+
+    tackymethod part_fetched {args} {
+        array set opts {-id "" -index "" -data ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)] || ![dict exists $Host($id) path]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        if {[string length $opts(-data)] > $PART_MAX || [catch {
+            set fh [open [dict get $h path] wb]
+            try { puts -nonewline $fh $opts(-data) } finally { close $fh }
+        } err]} {
+            {*}[dict get $h onerror] [expr {[info exists err] ? $err : "too large"}]
+            return ""
+        }
+        {*}[dict get $h command] [dict create status 200 size [string length $opts(-data)]]
+        return ""
+    }
+
+    tackymethod part_failed {args} {
+        array set opts {-id "" -index "" -reason ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        {*}[dict get $h onerror] $opts(-reason)
+        if {[dict exists $h url]} { {*}[dict get $h command] "" }
+        return ""
     }
 
     method OnUploadError {sid i why} {
@@ -717,6 +819,16 @@ snit::type tacky_historytransfer {
     # The part at $url into $path, as this account's request: $command
     # hears {status N ...}, $onerror why it did not complete.
     method Download {id url path command onerror} {
+        if {[$self HostMoves]} {
+            set Host($id) [dict create command $command onerror $onerror path $path]
+            lassign [HostKey $id] sid index
+            $client emit historytransfer <Download> -id $sid -index $index -url $url -max_bytes $PART_MAX
+            return
+        }
+        $self FileDownload $id $url $path $command $onerror
+    }
+
+    method FileDownload {id url path command onerror} {
         [$client cget -owner] http download -id $id -url $url -path $path \
             -max_bytes $PART_MAX -acc [$self Me] -command $command -onerror $onerror
     }

@@ -696,6 +696,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         historytransfer/<Accepted>  {dict {device int verified bool sas {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}
+        historytransfer/<Upload>    {dict {index int headers {map string} data base64}}
+        historytransfer/<Download>  {dict {index int max_bytes int}}
         historytransfer/<Done>      {dict {count int skipped int chats {list string}}}
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
