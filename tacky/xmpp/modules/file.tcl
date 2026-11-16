@@ -610,19 +610,17 @@ snit::type tacky_file {
             # A plain file is hashed in pieces, never read whole.
             set digest [hash_file_digest sha-256 $part]
         } else {
-            set bytes [read_file $part]
             # The GCM tag is checked now in either mode: a file whose tag
             # fails is refused here, never kept to fail each later `read`.
-            set plain [::tacky::omemo::media_decrypt $opts(-key) $opts(-iv) $bytes]
+            # A piece at a time (media_decrypt_file), never the file whole.
             if {[$self OnTheFly]} {
+                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part
                 set sealed 1
             } else {
-                set bytes $plain
-                write_file_atomic $part $bytes
+                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part $part.plain
+                file rename -force -- $part.plain $part
             }
-            unset plain
-            set digest [::tacky::omemo::sha256 $bytes]
-            unset bytes
+            set digest [hash_file_digest sha-256 $part]
         }
         set url [p2p_url [binary encode base64 $digest] $opts(-name)]
         set hash [$self UrlHash $url]
@@ -1345,19 +1343,22 @@ snit::type tacky_file {
                 return
             }
         } elseif {$mediakey ne ""} {
-            if {[catch {read_file $full.part} bytes]} {
-                $self Terminal $id failed "read: $bytes"
+            # Opened a piece at a time into a plaintext file beside the
+            # .part, never whole in memory (media_decrypt_file: a 720 MB
+            # share, the r12 round), and the hash checked over that file.
+            if {[catch {::tacky::omemo::media_decrypt_file $mediakey \
+                    [dict get $Transfers($id) mediaiv] $full.part $full.plain} why]} {
+                $self Terminal $id failed "decrypt: $why"
                 return
             }
-            set plain $bytes
-            if {$mediakey ne "" && [catch {::tacky::omemo::media_decrypt $mediakey \
-                    [dict get $Transfers($id) mediaiv] $bytes} plain]} {
-                $self Terminal $id failed "decrypt: $plain"
+            if {[catch {$self HashVerdictFile $url $from $full.plain} verdict]} {
+                catch {file delete -- $full.plain}
+                $self Terminal $id failed "read: $verdict"
                 return
             }
-            set verdict [$self HashVerdict $url $from $plain]
         }
         if {$verdict eq "mismatch"} {
+            catch {file delete -- $full.plain}
             $self Terminal $id failed "hash mismatch"
             return
         }
@@ -1366,9 +1367,10 @@ snit::type tacky_file {
         if {[catch {
             if {$mediakey ne "" && ![$self OnTheFly]} {
                 # Keeping decrypted: a plain file from here on.
-                write_file_atomic $full $plain
+                file rename -force -- $full.plain $full
                 file delete -- $full.part
             } else {
+                catch {file delete -- $full.plain}
                 # Kept exactly as downloaded -- for an OMEMO share that is
                 # the ciphertext, with its transit key recorded for `read`
                 # to decrypt on demand; a plain share is plaintext either way.
@@ -2017,13 +2019,35 @@ snit::type tacky_file {
 
     # The plaintext of a source written to a path the user chose (Save as);
     # overwrites. Answers `ok`; a source not on disk is an error.
+    # The plaintext written to -to as ReadPlain reads it, but a piece at a
+    # time: a plain file copied, a sealed one decrypted as it is read
+    # (media_decrypt_file), so a file of hundreds of megabytes is never held
+    # whole -- the host's Save of a 720 MB file goes through here (the r12
+    # round, forge #112). Through a .part and a rename, as write_file_atomic.
     tackymethod export {args} {
         array set opts {-url "" -path "" -to ""}
         array set opts $args
         if {$opts(-to) eq ""} { error "file export: -to is required" }
-        set bytes [$self ReadPlain $opts(-url) $opts(-path)]
-        file mkdir [file dirname $opts(-to)]
-        write_file_atomic $opts(-to) $bytes
+        set to $opts(-to)
+        file mkdir [file dirname $to]
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+            copy_file_atomic $opts(-path) $to
+            return ok
+        }
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        set hash [$self UrlHash $srcKey]
+        set full [$self AttachPath $srcKey $hash]
+        if {![is_cached_attachment_url $srcKey] || ![file isfile $full]} {
+            error "file is not on disk"
+        }
+        $self Settle $full $srcKey
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} {
+            copy_file_atomic $full $to
+        } else {
+            lassign $row iv key
+            ::tacky::omemo::media_decrypt_file $key $iv $full $to
+        }
         return ok
     }
 
@@ -2129,14 +2153,7 @@ snit::type tacky_file {
         lassign $row iv key
         set scratch [file join [$self ScratchRoot] [file tail $full]]
         if {![file isfile $scratch]} {
-            set fh [open $full rb]
-            try { set ct [read $fh] } finally { close $fh }
-            set pt [::tacky::omemo::media_decrypt $key $iv $ct]
-            file mkdir [file dirname $scratch]
-            set tmp $scratch.part
-            set out [open $tmp wb]
-            try { puts -nonewline $out $pt } finally { close $out }
-            file rename -force -- $tmp $scratch
+            ::tacky::omemo::media_decrypt_file $key $iv $full $scratch
         }
         return $scratch
     }
@@ -2372,20 +2389,15 @@ snit::type tacky_file {
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
     # {ciphertextPath key iv}; Terminal cleans up the temp.
+    # A piece at a time (media_encrypt_file), never the file whole (the r12
+    # round, forge #113); a fresh key and iv for each file.
     method EncryptToTemp {path} {
-        set fh [open $path rb]
-        try { set plain [read $fh] } finally { close $fh }
-        set enc [::tacky::omemo::media_encrypt $plain]
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
         set tmp [file join [$self Root -cache-dir] attachments upload \
             "[clock microseconds].enc"]
-        file mkdir [file dirname $tmp]
-        set out [open $tmp wb]
-        try {
-            puts -nonewline $out [dict get $enc ct]
-        } finally {
-            close $out
-        }
-        return [list $tmp [dict get $enc key] [dict get $enc iv]]
+        ::tacky::omemo::media_encrypt_file $key $iv $path $tmp
+        return [list $tmp $key $iv]
     }
 
     method OnServiceForUpload {id serial path size name mime personal serviceJid} {
@@ -3075,6 +3087,18 @@ snit::type tacky_file {
 proc read_file {path} {
     set fh [open $path rb]
     try { return [read $fh] } finally { close $fh }
+}
+
+# A file copied to a path through a sibling .part and a rename, as
+# write_file_atomic writes bytes: a piece at a time (`file copy`), never the
+# file in memory.
+proc copy_file_atomic {src path} {
+    file mkdir [file dirname $path]
+    if {[catch {file copy -force -- $src $path.part} err opts]} {
+        catch {file delete -force -- $path.part}
+        return -options $opts $err
+    }
+    file rename -force -- $path.part $path
 }
 
 # Bytes to a path through a sibling .part and a rename, so a reader never

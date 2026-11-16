@@ -4858,6 +4858,72 @@ test file-a-plain-p2p-file-lands-without-being-read-whole \
             [expr {[up_readb [dict get $out localpath]] eq $bytes}]
     } -result {1 1}
 
+# $script with no whole-file read and no one-call GCM: what goes through
+# it streams (the r12 round, forge #112/#113).
+proc file_streamed_only {script} {
+    foreach c {::tacky::crypto::aead_open ::tacky::crypto::aead_seal} {
+        rename $c ${c}_kept
+        proc $c {args} { error "one-call gcm" }
+    }
+    try { uplevel 1 [list file_without_whole_reads $script] } finally {
+        foreach c {::tacky::crypto::aead_open ::tacky::crypto::aead_seal} {
+            rename $c {}
+            rename ${c}_kept $c
+        }
+    }
+}
+
+test file-media-files-are-sealed-and-opened-in-pieces \
+    {media_encrypt_file and media_decrypt_file are the one-call cipher a piece at a time; a bad tag leaves nothing} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {5 6 7 8 9}] 300000]
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
+        set plain [file join $::_upcache m.bin]
+        set fh [open $plain wb]; puts -nonewline $fh $bytes; close $fh
+        file_streamed_only {
+            ::tacky::omemo::media_encrypt_file $key $iv $plain $plain.enc
+            ::tacky::omemo::media_decrypt_file $key $iv $plain.enc $plain.back
+            ::tacky::omemo::media_decrypt_file $key $iv $plain.enc
+        }
+        set ct [up_readb $plain.enc]
+        set out [list [expr {$ct eq [::tacky::omemo::media_encrypt_with $key $iv $bytes]}] \
+            [expr {[up_readb $plain.back] eq $bytes}]]
+        set fh [open $plain.enc wb]; puts -nonewline $fh [string replace $ct end end x]; close $fh
+        lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $plain.enc $plain.bad} why] $why \
+            [file exists $plain.bad] [file exists $plain.bad.part]
+    } -result {1 1 1 {authentication failed} 0 0}
+
+test file-export-writes-a-sealed-or-plain-file-in-pieces \
+    {file export of an OMEMO file kept sealed, of a plain one and of our own path never holds the file whole} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [image_share] png ct url
+        land $url $ct {}
+        set dest [file join $::_upcache out.png]
+        set own [file join $::_upcache own.bin]
+        set fh [open $own wb]; puts -nonewline $fh [string repeat ab 100000]; close $fh
+        file_streamed_only {
+            $::_client file export -url $url -to $dest
+            $::_client file export -url https://nowhere.example/x -path $own -to $dest.own
+        }
+        list [expr {[up_readb $dest] eq $png}] [expr {[up_readb $dest.own] eq [string repeat ab 100000]}] \
+            [file exists $dest.part]
+    } -result {1 1 0}
+
+test file-a-jet-p2p-file-lands-without-being-read-whole \
+    {a direct file under JET lands checked by its tag a piece at a time, kept sealed on the fly} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {3 1 4 1 5}] 60000]
+        set key [::tacky::omemo::random 16]
+        set iv [::tacky::omemo::random 12]
+        set part [file join $::_upcache jet.bin.part]
+        set fh [open $part wb]; puts -nonewline $fh [::tacky::omemo::media_encrypt_with $key $iv $bytes]; close $fh
+        set out [file_streamed_only {
+            $::_client file p2p_land -part $part -name jet.bin -key $key -iv $iv
+        }]
+        list [dict get $out encrypted] [expr {[$::_client file read -url [dict get $out url]] eq $bytes}]
+    } -result {1 1}
+
 test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 or a word leaves the size unknown; 0 and 2^63-1 are kept (interop #29 B7-14)} -body {
     set out {}
     foreach size {-1 18446744073709551616 big 0 9223372036854775807 " 42 "} {
