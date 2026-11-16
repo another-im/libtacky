@@ -1211,14 +1211,98 @@ test stickers-catalogue-reads-every-page-of-a-paged-service \
                 j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 30 }
             }
         }
-        st_answer [st_last_iq items] error {
-            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        # (asked once more at once here: CatalogueRetryMs 0, L-22)
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 0
+        try {
+            st_answer [st_last_iq items] error {
+                j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set retry [st_last_iq items]
+            st_answer $retry error {
+                j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        } finally {
+            set ::tacky_stickers::CatalogueRetryMs $keep
         }
         st_answer_meta
-        lappend all [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }]
+        lappend all [xsearch $retry pubsub set after -get body] [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }]
     } -result [list {} tg.example.org $XEP_ID 20 ok \
         [list [st_uri tg.example.org $XEP_ID] [st_uri tg.example.org EpRv28DHHzFrE4zd+xaNpVb4]] \
-        ok [list $XEP_ID]]
+        $XEP_ID ok [list $XEP_ID]]
+
+# L-22 of the tackygram 0.5 audit: a later page that fails once (a gateway
+# still deriving the page's packs) is asked again, and the walk goes on.
+test stickers-catalogue-asks-a-failed-later-page-once-more \
+    {a later page refused resource-constraint is asked again after CatalogueRetryMs, and its answer completes the list} \
+    {*}$common -body {
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 0
+        try {
+            st_call $::_client stickers catalogue -acc $acc -jid tg.example.org
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 2 }
+                }
+            }
+            set get2 [st_last_iq items]
+            st_answer $get2 error {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set get3 [st_last_iq items]
+            st_answer $get3 result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 {
+                        j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                    }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body EpRv28DHHzFrE4zd+xaNpVb4; j count -body 2 }
+                }
+            }
+            st_answer_meta {tg.example.org}
+        } finally {
+            set ::tacky_stickers::CatalogueRetryMs $keep
+        }
+        list [expr {$get3 ne $get2}] [xsearch $get3 pubsub set after -get body] [lindex $::st_r 0] \
+            [lmap p [lindex $::st_r 1] { dict get $p id }]
+    } -result [list 1 $XEP_ID ok [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4]]
+
+# M-13 of the tackygram 0.5 audit: a host pages the catalogue itself
+# (`pages`, `after`): one page answers at once, the next is asked after the
+# last pack, and a page that fails is the error, never a shorter list.
+test stickers-catalogue-pages-for-the-host \
+    {pages 1 asks one page of 20 and answers it though the count says more; after names where the next starts; with pages 2 a failing second page is the call's error} \
+    {*}$common -body {
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org -pages 1
+        set get1 [st_last_iq items]
+        st_answer $get1 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 40 }
+            }
+        }
+        st_answer_meta {tg.example.org}
+        set one [list [xsearch $get1 pubsub set max -get body] [xsearch $get1 pubsub set after -get body] \
+            [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }] [expr {[st_last_iq items] eq $get1}]]
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org -pages 2 -after $XEP_ID
+        set get2 [st_last_iq items]
+        st_answer $get2 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                }
+                j set -ns http://jabber.org/protocol/rsm { j last -body EpRv28DHHzFrE4zd+xaNpVb4; j count -body 40 }
+            }
+        }
+        set get3 [st_last_iq items]
+        st_answer $get3 error {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set bad [catch {$::_client stickers catalogue -acc $acc -pages 99} e]
+        list $one [xsearch $get2 pubsub set after -get body] [xsearch $get3 pubsub set after -get body] \
+            [lindex $::st_r 0] [string match "*after EpRv28DHHzFrE4zd+xaNpVb4*item-not-found*" [lindex $::st_r 1]] \
+            $bad [string match "*pages is 0 to 25*" $e]
+    } -result [list [list 20 {} ok [list $XEP_ID] 1] $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4 error 1 1 1]
 
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {

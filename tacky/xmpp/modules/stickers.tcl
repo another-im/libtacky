@@ -143,6 +143,10 @@ snit::type tacky_stickers {
     # users' sticker sets pages them) is read this many pages at most.
     typevariable MaxCataloguePages 25
     typevariable CataloguePageMax 20
+    # A later page of a whole walk that fails is asked once more after
+    # this wait (a gateway still deriving the page's packs answers
+    # resource-constraint) before the walk ends with what came before.
+    typevariable CatalogueRetryMs 3000
     typevariable PublishOptions {pubsub#persist_items true pubsub#max_items max
                                  pubsub#access_model open}
     # A catalogue node's configuration (create_pack -catalogue): anyone
@@ -337,30 +341,60 @@ snit::type tacky_stickers {
         if {![jid valid $service]} {
             error "stickers catalogue: not a JID: \"$service\""
         }
-        $self CataloguePage $service {} 0 "" $command $onerror
+        # The host's own paging (since 1.2.14; M-13 of the tackygram 0.5
+        # audit: a gateway's 200 sets were walked in full, minutes, before
+        # one was listed): `pages` N reads N pages at most, from after the
+        # item `after` names, and any page that fails is the call's error.
+        set after [string trim [dict getdef $args -after ""]]
+        set limit [dict getdef $args -pages 0]
+        if {![string is entier -strict $limit] || $limit < 0 || $limit > $MaxCataloguePages} {
+            error "stickers catalogue: pages is 0 to $MaxCataloguePages, not \"$limit\""
+        }
+        $self CataloguePage [dict create service $service items {} pages 0 after $after \
+            limit $limit retried 0] $command $onerror
     }
 
     # One page of the catalogue's items: the first with no <set/> (a
     # service that does not page answers them all), each later one after
     # the last item id the previous page named (XEP-0059, since 1.2.11: a
-    # gateway serving its users' sticker sets may page them).
-    method CataloguePage {service items pages after command onerror} {
-        $client iq request -type get -to $service \
+    # gateway serving its users' sticker sets may page them). $walk is
+    # {service items pages after limit retried}: what came so far, the
+    # pages read, the item to read after, the host's page count (0: all),
+    # and whether this page was asked again.
+    method CataloguePage {walk command onerror} {
+        set after [dict get $walk after]
+        set paged [expr {$after ne "" || [dict get $walk limit] > 0}]
+        $client iq request -type get -to [dict get $walk service] \
             -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $::tacky_stickers::NS
-                if {$after ne ""} {
-                    j #as-is [::tacky::rsm::request -max $::tacky_stickers::CataloguePageMax -after $after]
+                if {$paged} {
+                    set rsm [list -max $::tacky_stickers::CataloguePageMax]
+                    if {$after ne ""} { lappend rsm -after $after }
+                    j #as-is [::tacky::rsm::request {*}$rsm]
                 }
             }] \
-            -command [mymethod OnCatalogue $service $items $pages $after $command $onerror]
+            -command [mymethod OnCatalogue $walk $command $onerror]
     }
 
-    method OnCatalogue {service items pages after command onerror stanza} {
+    method OnCatalogue {walk command onerror stanza} {
+        dict with walk {}
         if {[xsearch $stanza -get @type] ne "result"} {
-            # A later page that fails ends the walk with what came before.
-            if {$pages > 0} {
-                jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; listed what came before"
+            # A later page of a whole walk that fails is asked once more
+            # (L-22 of the tackygram 0.5 audit), then ends the walk with
+            # what came before; the host's own paging gets the error.
+            if {$pages > 0 && $limit == 0} {
+                if {!$retried} {
+                    dict set walk retried 1
+                    jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; asked again in $CatalogueRetryMs ms"
+                    after $CatalogueRetryMs [mymethod CataloguePage $walk $command $onerror]
+                    return
+                }
+                jlog warn "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza] twice; listed the [llength $items] items before it"
                 $self CatalogueItems $service $items $command
+                return
+            }
+            if {$pages > 0} {
+                Fail $onerror "Could not read the sticker packs of $service after $after: [stanza_error_text $stanza]"
                 return
             }
             if {[dict get [stanza_error $stanza] condition] in $Absent} {
@@ -376,9 +410,11 @@ snit::type tacky_stickers {
         set page [::tacky::rsm::parse [xsearch $stanza pubsub -get node]]
         set last [expr {$page eq {} ? "" : [dict get $page last]}]
         if {[llength $got] && $last ne "" && $last ne $after
-                && [::tacky::rsm::more $page [llength $items]]} {
+                && [::tacky::rsm::more $page [llength $items]]
+                && ($limit == 0 || $pages < $limit)} {
             if {$pages < $MaxCataloguePages} {
-                $self CataloguePage $service $items $pages $last $command $onerror
+                $self CataloguePage [dict create service $service items $items pages $pages \
+                    after $last limit $limit retried 0] $command $onerror
                 return
             }
             jlog inform "stickers: the catalogue $service has more than $pages pages; listed the first $pages"

@@ -11489,7 +11489,9 @@
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>. A gateway that serves the node itself may be named (one listing there the sticker sets of the asking user); its packs' `uri` is on the gateway, which fetch_pack and import_pack take as any other. Since 1.2.11 a service that pages the items (XEP-0059 inside <pubsub/>) is read page by page, 20 items a page after the first, 25 pages at most; a later page that fails ends the list with what came before."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.2.14. With `pages`: the item id (a pack's id) to read after, as XEP-0059's <after/>; the last pack of the previous answer. Absent: from the first."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>. A gateway that serves the node itself may be named (one listing there the sticker sets of the asking user); its packs' `uri` is on the gateway, which fetch_pack and import_pack take as any other. Since 1.2.11 a service that pages the items (XEP-0059 inside <pubsub/>) is read page by page, 20 items a page after the first, 25 pages at most; a later page that fails ends the list with what came before (since 1.2.14 once it failed a second time, 3 s after the first). A host that pages itself names `pages`."},
+            "pages": {"type": "int", "required": false, "doc": "Since 1.2.14. Read at most this many pages of 20 (1 to 25) and answer: a host lists a gateway's sets page by page instead of waiting for the whole walk, asking the next page `after` the last pack it got until an answer is empty. Any page that fails is then the call's error, never a shorter list. Absent or 0: every page, as before."},
             "refresh": {"type": "bool", "required": false, "doc": "Accepted and without effect: there is no cache, every call reads the node."}
           },
           "reply": "list<StickerPack>"
