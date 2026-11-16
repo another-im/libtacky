@@ -210,6 +210,47 @@ namespace eval ::test::file_int {
                 [set $var] [expr {$back eq $plain}]
         } -result {1 {} -1 -1 ok 1}
 
+    # Forge #39 (since 1.2.14): a file the host keeps under an ASCII name of
+    # its own goes out under the user's, Cyrillic: the slot asks for it, the
+    # server percent-encodes it into the url, and the other side shows the
+    # letters and opens the same bytes. (No space: ejabberd's slot names one
+    # "_", the server's choice, not ours.)
+    test file-int-unicode-name-survives \
+        {a file sent with a Cyrillic -name reaches juliet under that name, its url naming it too, and opens to the same bytes} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [file join [::tcltest::temporaryDirectory] file-int-uni-[pid]]
+            file mkdir $dir
+            set plain [string repeat "\u0444\u043e\u0442\u043e " 100]
+            set p [file join $dir ______.png]
+            set f [open $p wb]; puts -nonewline $f [encoding convertto utf-8 $plain]; close $f
+            set name "\u0424\u043e\u0442\u043e-\u043e\u0442\u043f\u0443\u0441\u043a\u0430.png"
+            set var [namespace current]::arrivedU
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            [tacky client $ROMEO] message send_file -chat $JULIET -path $p -name $name
+            wait_var $var $::test::file_int::TIMEOUT
+            tacky unlisten $tag
+            set m [set $var]
+            set a [lindex [dict get $m content attachments] 0]
+            set aurl [dict get $a url]
+            set var [namespace current]::landedU
+            set $var ""
+            set acc [tacky client $JULIET]
+            $acc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            set back [$acc file read -url $aurl]
+            list [expr {[dict get $a name] eq $name}] [expr {[attachment_url_name $aurl] eq $name}] \
+                [string first _ [attachment_basename $aurl]] [set $var] \
+                [expr {$back eq [encoding convertto utf-8 $plain]}]
+        } -result {1 1 -1 ok 1}
+
     test file-int-share-in-an-unknown-cipher-is-not-its-oob-url \
         {a XEP-0448 share in a cipher Tacky does not read reaches juliet as that share, unreadable, with no url: never the OOB url beside it} \
         {*}$common -body {

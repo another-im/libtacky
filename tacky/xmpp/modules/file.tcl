@@ -120,7 +120,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
+#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -2194,7 +2194,7 @@ snit::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
+        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
@@ -2227,7 +2227,11 @@ snit::type tacky_file {
         # other), so an aesgcm:// picture PUT as application/octet-stream
         # was offered as a download and never drawn; Gajim and Conversations
         # upload their own encrypted files with the file's type.
-        set name [file tail $path]
+        # The name the slot asks for is the user's (-name, since 1.2.14):
+        # a host keeps the bytes under a name of its own -- the app's shell
+        # one of ASCII only -- and the url went out with that one (#39).
+        set name [attachment_file_name $opts(-name)]
+        if {$name eq ""} { set name [file tail $path] }
         set mime [attachment_mime $name]
         # A file for a user or a room behind a gateway the account is
         # registered with goes to that gateway's own upload service when
@@ -3597,6 +3601,51 @@ proc attachment_display_name {url} {
     regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} \
         [attachment_basename $url] "" name
     return $name
+}
+
+# The filename at the end of a URL as its sender wrote it: an upload service
+# percent-encodes a name that is not ASCII (Prosody and ejabberd both do), so
+# a share with no <file><name/> of its own showed "%D0%A4%D0%BE.jpg". Decoded
+# when the escapes are UTF-8, then made safe to show as any name is; left as
+# it is otherwise (since 1.2.14).
+proc attachment_url_name {url} {
+    set raw [attachment_basename $url]
+    if {[string first % $raw] >= 0 && [regexp {^[\x21-\x7e]*$} $raw]} {
+        set bytes ""
+        foreach piece [regexp -all -inline {%[0-9A-Fa-f]{2}|[^%]+|%} $raw] {
+            if {[string length $piece] == 3 && [string index $piece 0] eq "%"} {
+                append bytes [binary format H2 [string range $piece 1 2]]
+            } else {
+                append bytes $piece
+            }
+        }
+        if {![catch {encoding convertfrom -profile strict utf-8 $bytes} dec]} {
+            return [attachment_file_name $dec]
+        }
+    }
+    return [attachment_display_name $raw]
+}
+
+# A filename a user chose, kept as it is -- letters of any script included
+# (forge #39: a Cyrillic name went out as one underscore a letter) -- with
+# only what is unsafe in a name taken out: control and bidi characters
+# (attachment_display_name's), anything up to a path separator, leading dots
+# (no "..", no hidden file), and the bytes past $max of UTF-8, cut on a
+# character boundary from the stem so the extension stays. "" when nothing
+# is left (since 1.2.14).
+proc attachment_file_name {name {max 240}} {
+    regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} $name "" name
+    set name [lindex [split $name "/\\"] end]
+    set name [string trimleft [string trim $name] .]
+    if {[string length [encoding convertto utf-8 $name]] <= $max} { return $name }
+    set ext [file extension $name]
+    if {[string length [encoding convertto utf-8 $ext]] > 16} { set ext "" }
+    set stem [string range $name 0 end-[string length $ext]]
+    set room [expr {$max - [string length [encoding convertto utf-8 $ext]]}]
+    while {$stem ne "" && [string length [encoding convertto utf-8 $stem]] > $room} {
+        set stem [string range $stem 0 end-1]
+    }
+    return [string trimright $stem .]$ext
 }
 
 # image (renderable inline) vs file (chip with open/save).
