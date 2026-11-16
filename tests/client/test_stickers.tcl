@@ -624,6 +624,70 @@ test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read 
             [$::_client stickers OwnPackId] [st_changed]
     } -result {{{EpRv28DHHzFrE4zd+xaNpVb4 1} {ZZcdefghijklmnopqrstuvwx 0}} ZZcdefghijklmnopqrstuvwx 1}
 
+# The TG5B review of 1.2.14, L4: a gateway's pack an import before 1.2.14
+# published to our open node (its stickers on the host of a gateway we are
+# registered with: here montague.lit, the XEP pack's download.montague.lit)
+# is retracted from it at the next sign-in, kept here as restricted, never
+# taken or published again as our own; the retraction coming back keeps it.
+test stickers-login-retracts-a-gateway-s-pack-from-our-node \
+    {a fresh session retracts a pack on our node whose stickers are on a registered gateway's host, keeps it restricted, and its retraction event does not forget it} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid montague.lit -subscription both]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        set ret [st_last_iq retract]
+        st_answer $ret
+        $::_client conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:stickers:0 { j retract -id $::XEP_ID }
+            }
+        }]
+        list [xsearch $ret pubsub retract item -get @id] \
+            [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] [dict get $p uri] }] \
+            [st_last_iq publish] [expr {[st_changed] >= 1}]
+    } -result [list $XEP_ID [list [list $XEP_ID 1 {}]] {} 1]
+
+test stickers-login-takes-a-gateway-s-pack-only-as-restricted \
+    {a gateway's pack on our node the store lacks is kept as restricted and retracted; one held here that the server never took is not published again but kept restricted; a contact at from vouches for no gateway} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid montague.lit -subscription both]
+        set other [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>Unsent</name>}} \
+            [::tacky::core::xml::write [xep_pack ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack $other]
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        set out [list [xsearch [st_last_iq retract] pubsub retract item -get @id] \
+            [lsort [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] }]] \
+            [st_last_iq publish]]
+        # at subscription from: no gateway of ours, the pack ours as any
+        $::_client roster StoreItem [j item -jid montague.lit -subscription from]
+        $::_client stickers remove_pack -acc $acc -id $::XEP_ID
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        lappend out [st_last_iq retract] \
+            [lmap p [tacky stickers packs -acc $acc] { if {[dict get $p id] ne $::XEP_ID} continue; dict get $p restricted }]
+    } -result [list $XEP_ID [list [list $XEP_ID 1] {ZZcdefghijklmnopqrstuvwx 1}] {} {} 0]
+
 # -- a publish the server refuses (the audit of 2026-10-21, Medium 1) -------------
 
 # The publishes written so far.
