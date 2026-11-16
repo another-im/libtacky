@@ -194,6 +194,50 @@ namespace eval ::tacky::omemo {
     }
     proc media_encrypt_with {key iv plaintext} { tacky::crypto::aead_seal $key $iv "" $plaintext }
     proc media_decrypt {key iv ciphertext} { tacky::crypto::aead_open $key $iv "" $ciphertext }
+    # The same over files, a piece at a time where the extension can
+    # (aead_seal_file, aead_open_file), so an attachment of hundreds of
+    # megabytes is never held whole (the r12 round, forge #112/#113); a
+    # build without them reads the file whole as before. Written to
+    # $out.part and renamed, so a reader never sees half a file and an
+    # open whose tag fails leaves nothing. media_decrypt_file with no $out
+    # checks the tag only.
+    proc media_encrypt_file {key iv in out} {
+        if {[llength [info commands ::tacky::crypto::aead_seal_file]]} {
+            StreamTo $out [list tacky::crypto::aead_seal_file $key $iv $in]
+            return
+        }
+        StreamTo $out [list WholeTo [list media_encrypt_with $key $iv]] $in
+    }
+    proc media_decrypt_file {key iv in {out ""}} {
+        if {[llength [info commands ::tacky::crypto::aead_open_file]]} {
+            if {$out eq ""} { tacky::crypto::aead_open_file $key $iv $in; return }
+            StreamTo $out [list tacky::crypto::aead_open_file $key $iv $in]
+            return
+        }
+        if {$out eq ""} {
+            set fh [open $in rb]
+            try { media_decrypt $key $iv [read $fh] } finally { close $fh }
+            return
+        }
+        StreamTo $out [list WholeTo [list media_decrypt $key $iv]] $in
+    }
+    # {*}$cmd PART (then any $args): written to $out.part, renamed onto $out.
+    proc StreamTo {out cmd args} {
+        file mkdir [file dirname $out]
+        set part $out.part
+        if {[catch {{*}$cmd {*}$args $part} err opts]} {
+            catch {file delete -force -- $part}
+            return -options $opts $err
+        }
+        file rename -force -- $part $out
+    }
+    # The whole-file fallback: {*}$fn over IN's bytes, into PART.
+    proc WholeTo {fn in part} {
+        set fh [open $in rb]
+        try { set bytes [{*}$fn [read $fh]] } finally { close $fh }
+        set fh [open $part wb]
+        try { puts -nonewline $fh $bytes } finally { close $fh }
+    }
 }
 
 namespace eval ::xmpp::client::omemo {

@@ -49,6 +49,16 @@
  *       key is the caller's duty (GCM under a repeated IV gives the key's
  *       authentication away), so a caller draws a fresh one with `random`
  *       for each seal, or a fresh key.
+ *   tacky::crypto::aead_seal_file KEY IV IN OUT  -> ""
+ *   tacky::crypto::aead_open_file KEY IV IN ?OUT? -> ""
+ *       The same AES-GCM over files, a piece at a time and never the file
+ *       in memory (an attachment of hundreds of megabytes): seal writes
+ *       IN's ciphertext and the tag after it to OUT; open reads IN as
+ *       ciphertext || tag, writes the plaintext to OUT (none with no OUT:
+ *       the tag only checked) and fails with "authentication failed" when
+ *       the tag does not verify -- OUT then holds plaintext that is not to
+ *       be trusted, which the caller removes (it writes to a .part). No AAD.
+ *       The IV is the caller's to keep fresh, as for aead_seal.
  *   tacky::crypto::aes_ctr KEY IV BYTES        -> BYTES
  *       AES-CTR, AES-128 or AES-256 by KEY's length (16 or 32 bytes), the
  *       16-byte IV the initial counter block (a big-endian 128-bit counter,
@@ -444,6 +454,106 @@ AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     scratch_free(out, cap);
     return ok ? TCL_OK
               : fail(interp, TACKYCRYPTO_E_CRYPTO, encrypt ? "sealing failed" : "authentication failed");
+}
+
+/* ---- aead_seal_file, aead_open_file ------------------------------------------ */
+
+#define AEAD_FILE_CHUNK (1024 * 1024)
+
+/* Write `len` bytes of `buf` to `out` (when there is one); 0, or -1 with the
+ * error in the interpreter. */
+static int
+aead_file_write(Tcl_Interp *interp, Tcl_Channel out, const unsigned char *buf, Tcl_Size len)
+{
+    if (out == NULL || len == 0) return 0;
+    if (Tcl_Write(out, (const char *) buf, len) != len) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("writing: %s", Tcl_PosixError(interp)));
+        return -1;
+    }
+    return 0;
+}
+
+static int
+AeadFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int seal = cd != NULL;
+    const unsigned char *key, *iv;
+    Tcl_Size keyLen, ivLen, n, held = 0;
+    Tcl_Channel in = NULL, out = NULL;
+    tacky_crypto_gcm_stream_t *gcm = NULL;
+    unsigned char *buf = NULL, tag[TAG_LEN];
+    int rc = TCL_ERROR, i;
+
+    if (seal ? objc != 5 : (objc != 4 && objc != 5)) {
+        return atcl_wrong_args(interp, 1, objv, seal ? "key iv in out" : "key iv in ?out?");
+    }
+    if ((key = atcl_bytes(interp, objv[1], &keyLen)) == NULL) return TCL_ERROR;
+    if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
+    if (keyLen != 16 && keyLen != 32) return fail(interp, TACKYCRYPTO_E_ARG, "the key is 16 or 32 bytes");
+    if (ivLen != 12 && ivLen != 16) return fail(interp, TACKYCRYPTO_E_ARG, "the iv is 12 or 16 bytes");
+    if ((in = Tcl_FSOpenFileChannel(interp, objv[3], "rb", 0)) == NULL) return TCL_ERROR;
+    if (objc == 5 && (out = Tcl_FSOpenFileChannel(interp, objv[4], "wb", 0666)) == NULL) goto done;
+    if ((gcm = tacky_crypto_gcm_stream_new(key, (size_t) keyLen, iv, (size_t) ivLen, seal)) == NULL) {
+        fail(interp, TACKYCRYPTO_E_CRYPTO, "cipher setup failed");
+        goto done;
+    }
+    /* Opening keeps the last TAG_LEN bytes read back: they are the tag
+     * once the input ends, ciphertext if more comes. */
+    buf = (unsigned char *) Tcl_Alloc(AEAD_FILE_CHUNK + TAG_LEN);
+    for (;;) {
+        Tcl_Size total, work;
+        n = Tcl_Read(in, (char *) buf + held, AEAD_FILE_CHUNK);
+        if (n < 0) {
+            Tcl_SetObjResult(interp, Tcl_ObjPrintf("reading \"%s\": %s", Tcl_GetString(objv[3]), Tcl_PosixError(interp)));
+            goto done;
+        }
+        if (n == 0) break;
+        total = held + n;
+        work = seal ? total : (total > TAG_LEN ? total - TAG_LEN : 0);
+        if (work > 0) {
+            if (tacky_crypto_gcm_stream_update(gcm, buf, (size_t) work) != 0) {
+                fail(interp, TACKYCRYPTO_E_CRYPTO, "cipher failed");
+                goto done;
+            }
+            if (aead_file_write(interp, out, buf, work) != 0) goto done;
+            memmove(buf, buf + work, (size_t) (total - work));
+        }
+        held = total - work;
+    }
+    if (!seal && held < TAG_LEN) {
+        fail(interp, TACKYCRYPTO_E_ARG, "sealed data shorter than its tag");
+        goto done;
+    }
+    i = tacky_crypto_gcm_stream_tag(gcm, tag);
+    gcm = NULL;
+    if (i != 0) {
+        fail(interp, TACKYCRYPTO_E_CRYPTO, "cipher failed");
+        goto done;
+    }
+    if (seal) {
+        if (aead_file_write(interp, out, tag, TAG_LEN) != 0) goto done;
+    } else {
+        if (!tacky_crypto_ct_eq(tag, TAG_LEN, buf, TAG_LEN)) {
+            fail(interp, TACKYCRYPTO_E_CRYPTO, "authentication failed");
+            goto done;
+        }
+    }
+    if (out != NULL) {
+        Tcl_Channel c = out;
+        out = NULL;
+        if (Tcl_Close(interp, c) != TCL_OK) goto done;
+    }
+    Tcl_ResetResult(interp);
+    rc = TCL_OK;
+done:
+    if (gcm != NULL) tacky_crypto_gcm_stream_free(gcm);
+    if (buf != NULL) {
+        tacky_crypto_memzero(buf, AEAD_FILE_CHUNK + TAG_LEN);
+        Tcl_Free((char *) buf);
+    }
+    if (out != NULL) Tcl_Close(NULL, out);
+    Tcl_Close(NULL, in);
+    return rc;
 }
 
 /* ---- aes_ctr ---------------------------------------------------------------- */
@@ -1604,6 +1714,8 @@ Tackycrypto_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::box_open", BoxOpenCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_seal", AeadCmd, (void *) 1, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_open", AeadCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_seal_file", AeadFileCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_open_file", AeadFileCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_ctr", AesCtrCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_cbc_encrypt", AesCbcCmd, (void *) 1, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_cbc_decrypt", AesCbcCmd, NULL, NULL);

@@ -312,6 +312,42 @@ fn ct_eq_and_memzero() {
 }
 
 #[test]
+fn gcm_stream_is_the_one_call_cipher_in_pieces() {
+    let (key, nonce) = ([7u8; 32], [9u8; 12]);
+    let plain: Vec<u8> = (0..100u8).collect();
+    unsafe {
+        let mut sealed = vec![0u8; 116];
+        let mut len = 0;
+        assert_eq!(tacky_crypto_aes_gcm_seal(key.as_ptr(), 32, nonce.as_ptr(), 12, null(), 0, plain.as_ptr(), 100, sealed.as_mut_ptr(), 116, &mut len), 0);
+        let s = tacky_crypto_gcm_stream_new(key.as_ptr(), 32, nonce.as_ptr(), 12, 1);
+        assert!(!s.is_null());
+        let mut buf = plain.clone();
+        assert_eq!(tacky_crypto_gcm_stream_update(s, buf.as_mut_ptr(), 33), 0);
+        assert_eq!(tacky_crypto_gcm_stream_update(s, buf.as_mut_ptr().add(33), 67), 0);
+        let mut tag = [0u8; 16];
+        assert_eq!(tacky_crypto_gcm_stream_tag(s, tag.as_mut_ptr()), 0);
+        assert_eq!([buf.as_slice(), &tag].concat(), sealed);
+        // Opening: the plaintext back, the same tag.
+        let o = tacky_crypto_gcm_stream_new(key.as_ptr(), 32, nonce.as_ptr(), 12, 0);
+        let mut back = sealed[..100].to_vec();
+        assert_eq!(tacky_crypto_gcm_stream_update(o, back.as_mut_ptr(), 100), 0);
+        assert_eq!(back, plain);
+        assert_eq!(tacky_crypto_gcm_stream_tag(o, tag.as_mut_ptr()), 0);
+        assert_eq!(&tag[..], &sealed[100..]);
+        // Refusals.
+        assert!(tacky_crypto_gcm_stream_new(key.as_ptr(), 32, nonce.as_ptr(), 11, 1).is_null());
+        assert!(tacky_crypto_gcm_stream_new(null(), 32, nonce.as_ptr(), 12, 1).is_null());
+        assert_eq!(tacky_crypto_gcm_stream_update(null_mut(), buf.as_mut_ptr(), 1), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_crypto_gcm_stream_tag(null_mut(), tag.as_mut_ptr()), TACKY_CRYPTO_E_NULL);
+        let s = tacky_crypto_gcm_stream_new(key.as_ptr(), 32, nonce.as_ptr(), 12, 1);
+        assert_eq!(tacky_crypto_gcm_stream_update(s, null_mut(), 1), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_crypto_gcm_stream_tag(s, null_mut()), TACKY_CRYPTO_E_NULL);
+        tacky_crypto_gcm_stream_free(tacky_crypto_gcm_stream_new(key.as_ptr(), 32, nonce.as_ptr(), 12, 0));
+        tacky_crypto_gcm_stream_free(null_mut());
+    }
+}
+
+#[test]
 fn header_and_source_name_the_same_functions() {
     let ident = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
     let source = include_str!("../src/ffi.rs");
@@ -319,7 +355,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_") || name.starts_with("tacky_mtproto_")).collect();
-    assert_eq!(defined.len(), 34);
+    assert_eq!(defined.len(), 38);
     assert_eq!(defined, declared);
 }
 

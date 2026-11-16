@@ -443,6 +443,72 @@ pub unsafe extern "C" fn tacky_crypto_aes_gcm_open(key: *const u8, key_len: usiz
     unsafe { aead(aes::gcm_open, key, key_len, nonce, nonce_len, aad, aad_len, data, len, out, out_cap, out_len) }
 }
 
+/// A streaming AES-GCM (`tacky_crypto_gcm_stream_t`).
+pub type TackyGcmStream = aes::GcmStream;
+
+/// A streaming AES-GCM, sealing when `seal` is non-zero; NULL for a key or
+/// nonce of a length it does not take, or a NULL one.
+///
+/// # Safety
+/// As the header states for `tacky_crypto_gcm_stream_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_gcm_stream_new(key: *const u8, key_len: usize, nonce: *const u8, nonce_len: usize, seal: c_int) -> *mut TackyGcmStream {
+    guarded(ptr::null_mut(), || {
+        // SAFETY: the header asks for `key_len` readable bytes at `key` and `nonce_len` at `nonce`.
+        match unsafe { (bytes(key, key_len), bytes(nonce, nonce_len)) } {
+            (Ok(key), Ok(nonce)) => aes::GcmStream::new(key, nonce, seal != 0).map_or(ptr::null_mut(), |s| Box::into_raw(Box::new(s))),
+            _ => ptr::null_mut(),
+        }
+    })
+}
+
+/// The next piece through the stream, in place.
+///
+/// # Safety
+/// As the header states for `tacky_crypto_gcm_stream_update`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_gcm_stream_update(s: *mut TackyGcmStream, data: *mut u8, len: usize) -> c_int {
+    run(|| {
+        // SAFETY: a live stream from `_new`, used by one thread, by the header.
+        let s = unsafe { s.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)?;
+        // SAFETY: the header asks for `len` readable and writable bytes at `data`.
+        s.update(unsafe { bytes_mut(data, len) }?);
+        Ok(())
+    })
+}
+
+/// The tag over everything the stream ciphered, into `out` (16 bytes); the
+/// stream is freed whatever this returns.
+///
+/// # Safety
+/// As the header states for `tacky_crypto_gcm_stream_tag`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_gcm_stream_tag(s: *mut TackyGcmStream, out: *mut u8) -> c_int {
+    if s.is_null() {
+        return TACKY_CRYPTO_E_NULL;
+    }
+    // SAFETY: from Box::into_raw in `_new`, and given up by the caller here.
+    let s = unsafe { Box::from_raw(s) };
+    run(|| {
+        // SAFETY: the header asks for 16 writable bytes at `out`.
+        let out = unsafe { bytes_mut(out, 16) }?;
+        out.copy_from_slice(&s.tag());
+        Ok(())
+    })
+}
+
+/// Free a stream that will not be finished.
+///
+/// # Safety
+/// As the header states for `tacky_crypto_gcm_stream_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_gcm_stream_free(s: *mut TackyGcmStream) {
+    if !s.is_null() {
+        // SAFETY: from Box::into_raw in `_new`, and given up by the caller here.
+        drop(unsafe { Box::from_raw(s) });
+    }
+}
+
 /// The X25519 public key of a secret, or `E_NULL` with nothing written.
 /// It returned nothing until 2026-10-07 (review of tacky-crypto and
 /// tacky-keyring, nit 1), so a caller could not tell a NULL from a key.

@@ -3888,14 +3888,13 @@ snit::type tacky_jinglefile {
     }
 
     # A JET send's ciphertext, staged under the cache dir.
+    # A piece at a time (media_encrypt_file): a 720 MB file is never held
+    # whole (the r12 round, forge #113).
     method EncryptToCache {sid path key iv} {
-        set fh [open $path rb]
-        try { set plain [read $fh] } finally { close $fh }
-        set ct [::tacky::omemo::media_encrypt_with $key $iv $plain]
         set dir [file join [$client file Root -cache-dir] attachments p2p]
         file mkdir $dir
         set tmp [file join $dir $sid.enc]
-        write_file_atomic $tmp $ct
+        ::tacky::omemo::media_encrypt_file $key $iv $path $tmp
         return $tmp
     }
 

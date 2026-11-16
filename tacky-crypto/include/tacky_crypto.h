@@ -176,6 +176,25 @@ int tacky_crypto_aes_gcm_open(const uint8_t *key, size_t key_len,
                               const uint8_t *in, size_t in_len,
                               uint8_t *out, size_t out_cap, size_t *out_len);
 
+/* AES-GCM fed in pieces, with no associated data, for a file too large to
+ * hold whole: the same cipher as tacky_crypto_aes_gcm_seal/_open, byte for
+ * byte. _new takes a key of 16, 24 or 32 bytes and a nonce of 12 or 16,
+ * `seal` non-zero to seal; NULL for any other length or a NULL argument.
+ * _update ciphers `len` bytes at `data` in place (plaintext to ciphertext
+ * when sealing, back when opening) and continues the stream. _tag writes the
+ * 16-byte tag over everything ciphered into `out` and frees the stream
+ * whatever it returns: sealing appends it, opening compares it (in constant
+ * time) with the one received, and keeps the plaintext it handed out aside
+ * until it matches. _free frees a stream that will not be finished; NULL is
+ * ignored. */
+typedef struct GcmStream tacky_crypto_gcm_stream_t;
+tacky_crypto_gcm_stream_t *tacky_crypto_gcm_stream_new(const uint8_t *key, size_t key_len,
+                                                       const uint8_t *nonce, size_t nonce_len,
+                                                       int seal);
+int tacky_crypto_gcm_stream_update(tacky_crypto_gcm_stream_t *s, uint8_t *data, size_t len);
+int tacky_crypto_gcm_stream_tag(tacky_crypto_gcm_stream_t *s, uint8_t out[16]);
+void tacky_crypto_gcm_stream_free(tacky_crypto_gcm_stream_t *s);
+
 /* The X25519 public key of a 32-byte secret (RFC 7748), which is clamped
  * as it is used, not as it is stored; 0, or TACKY_CRYPTO_E_NULL with
  * nothing written when either pointer is NULL (void until 2026-10-07). */
