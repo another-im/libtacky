@@ -4164,6 +4164,12 @@ snit::type tacky_messagestore {
     # They raise, as they did before 1.2.14, and the host reads the page
     # again.
     method RowToDict {row} {
+        # The row an archive result that could not be filed left in its
+        # place (message.tcl FaultPlaceholder).
+        set n [dict getdef $row notice ""]
+        if {$n ne "" && ![catch {dict get $n type} nt] && $nt eq "fault"} {
+            return [FaultRow $row filed]
+        }
         if {[catch {$self RowToDictFull $row} d opts]} {
             if {[StorageError $d $opts]} { return -options $opts $d }
             $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
@@ -4213,7 +4219,9 @@ snit::type tacky_messagestore {
         return $out
     }
 
-    # The Message a row RowToDict could not read is drawn as: `fault` read,
+    # The Message a row RowToDict could not read is drawn as: `fault` read
+    # (or `filed`, for the row an archive result that could not be filed
+    # left in its place, message.tcl FaultPlaceholder),
     # and only what the row holds as plain columns -- its ids, chat, sender,
     # stamps and state -- none of what is derived from them (the reply's
     # quote, the reactions, the thread's root, the styling). Its text is the
@@ -4222,7 +4230,7 @@ snit::type tacky_messagestore {
     # notice, an invitation, a poll, a card, a place, an OMEMO placeholder)
     # is FaultText. A tombstone stays one. A host that knows no `fault`
     # still draws the text.
-    proc FaultRow {row} {
+    proc FaultRow {row {fault read}} {
         set d {}
         foreach k {id timestamp chat_jid from_jid from_resource server_id own_id
                    origin_id occupant_id edited_ts reply_id reply_to raw_xml
@@ -4240,7 +4248,7 @@ snit::type tacky_messagestore {
         dict set d is_outgoing [expr {[dict getdef $row own_id ""] ne ""}]
         dict set d mentions_me 0
         dict set d sticker 0
-        dict set d fault read
+        dict set d fault $fault
         if {$retracted} { return $d }
         set plain [expr {[dict getdef $row kind message] eq "message"}]
         foreach k {attachments call invite notice poll contact location attach

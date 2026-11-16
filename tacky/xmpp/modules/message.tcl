@@ -2548,6 +2548,12 @@ snit::type tacky_message {
         try {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
+                # What the page has gathered before this result: a result
+                # that faults bounds and counts nothing (FL-REVIEW M3), so
+                # the holes around it stay for pagination to ask again.
+                set chatJid ""
+                set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
+                    $perChatMax $perChatOwnMax $roomCopies $carriedNicks $perChatCount $peerRows]
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
@@ -2788,8 +2794,11 @@ snit::type tacky_message {
                 # to end the result's savepoint alone and go on to the next.
                 if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
+                    lassign $gathered seenSids archiveFloor archiveTop perChatMin \
+                        perChatMax perChatOwnMax roomCopies carriedNicks perChatCount peerRows
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
+                    $self FaultPlaceholder $resultNode $chatJid
                 }
             }
 
@@ -2852,6 +2861,35 @@ snit::type tacky_message {
             $self EmitTail $jid
         }
         return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows]
+    }
+
+    # A result CatchupPage could not file (a fault, messagestore Fault)
+    # leaves a row in its place in $chatJid, the chat the filing had come
+    # to ("" when it faulted before knowing it: then only the log has it):
+    # its stamp, sender and archive id, the result as it came in raw_xml,
+    # and a notice of type `fault`, which RowToDict reads as a fault row
+    # (`fault` filed). Nothing vanishes without a trace, the archive's
+    # copy is a duplicate of it at the next walk, and the version that
+    # fixes the filing has what it needs to file it. Like any notice it is
+    # no chat's last message, unread or alert.
+    method FaultPlaceholder {resultNode chatJid} {
+        if {$chatJid eq ""} return
+        set fwd [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
+        set ts [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+        if {$ts eq ""} return
+        set rawFrom [xsearch [lindex [xsearch $fwd message] 0] -get @from]
+        set code [catch {
+            $messagestore store [list [dict create timestamp $ts chat_jid $chatJid \
+                from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
+                from_resource [SplitFromResource $chatJid $rawFrom] \
+                body "" server_id [xsearch $resultNode -get @id] own_id "" origin_id "" \
+                raw_xml [::tacky::core::xml::write $resultNode] \
+                notice [dict create type fault]]]
+        } err opts]
+        if {$code == 1} {
+            if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
+            $messagestore Fault "placeholder of archive result [xsearch $resultNode -get @id]" $err $opts
+        }
     }
 
     # A row the peek stored sealed (unreadable `sealed`), opened in order

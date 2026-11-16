@@ -149,7 +149,7 @@ proc fault_unpoison_store {} {
 }
 
 test fault-archive-result-takes-back-only-its-own-writes \
-    {a page result whose filing fails takes back its own row only, recorded; the page's other results are stored} \
+    {a page result whose filing fails takes back its own writes only, recorded, and leaves a fault row (fault filed) in its place; the page's other results are stored} \
     {*}$fault_common \
     -body {
         fault_poison_store
@@ -160,8 +160,35 @@ test fault-archive-result-takes-back-only-its-own-writes \
         } finally {
             fault_unpoison_store
         }
-        list [lmap m [fault_page alice@example.com] { dict get $m content body }] [fault_take]
-    } -result {{one three} {{{archive result r2} {filing failed}}}}
+        list [lmap m [fault_page alice@example.com] {
+            list [dict get $m content body] [dict getdef $m fault ""] [dict get $m server_id]
+        }] [fault_take]
+    } -result {{{one {} r1} {{This message could not be displayed.} filed r2} {three {} r3}} {{{archive result r2} {filing failed}}}}
+
+# A result that faults bounds nothing (FL-REVIEW M3): the page's floor,
+# top and the chat's span are the filed results' own, so the hole below a
+# faulted oldest result stays for pagination; the page read again keeps
+# its one fault row.
+test fault-archive-result-bounds-nothing \
+    {a faulted result does not move the page's floor, top or the chat's span; its fault row is kept once when the page is read again} \
+    {*}$fault_common \
+    -body {
+        fault_poison_store
+        try {
+            set page [dict create complete 1 messages [list \
+                [fault_result r1 poison] [fault_result r2 two] [fault_result r3 three] \
+                [fault_result r4 poison]]]
+            lassign [$::_client message CatchupPage $page alice@example.com] counts floor mins top
+            $::_client message CatchupPage $page alice@example.com
+        } finally {
+            fault_unpoison_store
+        }
+        fault_take
+        list $counts [expr {$floor - [ParseTimestamp 2024-01-01T00:00:02Z]}] \
+            [expr {[dict get $mins alice@example.com] - [ParseTimestamp 2024-01-01T00:00:02Z]}] \
+            [expr {$top - [ParseTimestamp 2024-01-01T00:00:03Z]}] \
+            [lmap m [fault_page alice@example.com] { dict getdef $m fault "" }]
+    } -result {{alice@example.com 2} 0 0 0 {filed {} {} filed}}
 
 # A result the loop leaves by `continue` (a bodyless one, filed as no row)
 # is no fault: the savepoint ends with it.
