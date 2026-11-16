@@ -907,6 +907,40 @@ test file-upload-gateway-fallback-within-our-limit-encrypts-once \
         list $before $n [xsearch [upf_request urn:xmpp:http:upload:0] request -get @size]
     } -result {0 1 2064}
 
+# The TG5B review of 1.2.14, L1: the file is encrypted after discovery,
+# under the watch armed before it; an encryption that took longer than the
+# watch's time left it due the moment the slot was asked for, and the
+# upload failed "timeout" with the slot's answer on its way.
+test file-upload-a-long-encryption-is-not-the-watch-s-timeout \
+    {an encryption longer than the watch's time re-arms it: the upload is live after it and its slot answer is taken} \
+    {*}$upf_env -body {
+        set keep $::tacky_file::TIMEOUT_MS
+        set ::tacky_file::TIMEOUT_MS 150
+        # a stream up: the watch runs while the slot IQ waits
+        $::_client iq live 1
+        rename ::tacky::omemo::media_encrypt_file ::tacky::omemo::upf_media_encrypt_file
+        proc ::tacky::omemo::media_encrypt_file {args} {
+            after 300
+            upf_media_encrypt_file {*}$args
+        }
+        try {
+            upf_upload [upf_file pic.png 2048] -encrypt 1
+            upf_serve_disco
+            set req [upf_request urn:xmpp:http:upload:0]
+            after 50 {set ::upf_tick 1}
+            vwait ::upf_tick
+            set mid [upf_last]
+            upf_serve_slot
+            list $mid [xsearch $req request -get @size] [llength [upf_events <Transfer>]]
+        } finally {
+            rename ::tacky::omemo::media_encrypt_file ""
+            rename ::tacky::omemo::upf_media_encrypt_file ::tacky::omemo::media_encrypt_file
+            set ::tacky_file::TIMEOUT_MS $keep
+            catch {$::_client file cancel -id 7700}
+            $::_client iq live 0
+        }
+    } -result {{active {}} 2064 1}
+
 # M-2 of the tackygram 0.5 audit: a cancel during the PUT to the gateway's
 # slot cancels the upload, and nothing goes to the account's own service
 # (it ran inside the cancel and was killed by it, after encrypting the

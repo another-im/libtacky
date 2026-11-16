@@ -2480,6 +2480,10 @@ snit::type tacky_file {
             dict set Transfers($id) mediaiv  $iv
             set size [file size $putPath]
             dict set Transfers($id) total $size
+            # The watch armed before discovery ran on under the
+            # encryption, which can take longer than its time (the TG5B
+            # review of 1.2.14, L1): the slot IQ gets a fresh one.
+            $self Watch $id
         }
         $self RequestSlot $serviceJid $name $size $mime \
             [mymethod OnSlotForUpload $id $serial $putPath $mime]
