@@ -23,6 +23,10 @@ namespace eval ::test::strangers_int {
     variable TIMEOUT 30000
     variable ALICE strangera@example.local
     variable BOB strangerb@example.local
+    # The strangers-allowed case's pair: Alice's archive must hold nothing
+    # she wrote to Bob, and the first pair's cases leave it there.
+    variable CAROL strangerc@example.local
+    variable DAVE strangerd@example.local
 
     variable _n 0
 
@@ -93,6 +97,34 @@ namespace eval ::test::strangers_int {
         }
     }
 
+    # Wait until $script is true, polling; an error past $ms.
+    proc waitUntil {script {ms 60000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} { error "timed out waiting for $script" }
+            set ::test::strangers_int::tick 0
+            after 200 {set ::test::strangers_int::tick 1}
+            vwait ::test::strangers_int::tick
+        }
+    }
+
+    # Alice writes to Bob under OMEMO (the issue's first message): the
+    # send waits for his keys, fetched though he is no contact; her row's
+    # encryption.
+    proc aliceWritesSealed {body} {
+        variable ALICE
+        variable BOB
+        set alice [tacky client $ALICE]
+        $alice omemo set_enabled -jid $BOB -value 1
+        await message <Confirmed> -acc $ALICE -jid $BOB {
+            $alice message send -chat $BOB -body $body
+        }
+        foreach m [dict get [$alice message messagestore get latest $BOB] messages] {
+            if {[::test::helpers::msgText $m] eq $body} { return [dict get $m encryption] }
+        }
+        return ""
+    }
+
     proc setup {} {
         variable ALICE
         variable BOB
@@ -102,8 +134,10 @@ namespace eval ::test::strangers_int {
         # server_tacky opens the door for the rig's accounts; this suite is
         # about it shut, as it is unless a host sets it.
         tacky setting set -key messages_from_strangers -value 0
-        tacky account add -acc $ALICE -password strangerapass -domain $HOST -username strangera
-        tacky account add -acc $BOB -password strangerbpass -domain $HOST -username strangerb
+        foreach acc [list $ALICE $BOB] {
+            set user [jid username $acc]
+            tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
+        }
         tacky account enable -acc $ALICE
         tacky account enable -acc $BOB
         wait_events [list \
@@ -160,4 +194,70 @@ namespace eval ::test::strangers_int {
             }
             aliceSees $tag
         } -result {{hi bob} test}
+
+    test strangers-int-omemo-first-message-plain-reply-is-kept \
+        {the issue's exact case: Alice's first message to Bob is OMEMO; his plain answer and its correction are kept, nothing blocked} \
+        {*}$common -constraints withServer -body {
+            variable ALICE
+            variable BOB
+            set tag [clock milliseconds]
+            set enc [aliceWritesSealed "hi bob $tag"]
+            set btag [tacky listen message <Blocked> -acc $ALICE \
+                [list apply {{ev} { lappend ::test::strangers_int::blocked $ev }}]]
+            set ::test::strangers_int::blocked {}
+            try {
+                set new [await message <New> -acc $ALICE -jid $BOB {
+                    bobWrites tset-$tag "tset $tag"
+                }]
+                set edited [await message <Edited> -acc $ALICE -jid $BOB {
+                    bobWrites test-$tag "test $tag" tset-$tag
+                }]
+            } finally {
+                tacky unlisten $btag
+            }
+            list $enc [llength $::test::strangers_int::blocked] \
+                [expr {[::test::helpers::msgText [dict get $new -message]] eq "tset $tag"}] \
+                [expr {[::test::helpers::msgText [dict get $edited -message]] eq "test $tag"}] \
+                [aliceSees $tag]
+        } -result {omemo 0 1 1 {{hi bob} test}}
+
+    test strangers-int-dropped-then-strangers-allowed \
+        {what the rule dropped before Alice wrote: allowing strangers and reading the chat again does not bring it back; Bob becoming a contact does (59fbe51d)} \
+        -setup {
+            namespace eval ::test::strangers_int {
+                variable ALICE $CAROL
+                variable BOB $DAVE
+                setup
+            }
+        } -cleanup {
+            namespace eval ::test::strangers_int {
+                cleanup
+                variable ALICE strangera@example.local
+                variable BOB strangerb@example.local
+            }
+        } -constraints withServer -body {
+            variable ALICE
+            variable BOB
+            set tag [clock milliseconds]
+            await message <Blocked> -acc $ALICE {
+                bobWrites before-$tag "unasked $tag"
+            }
+            tacky setting set -key messages_from_strangers -value 1
+            await message <New> -acc $ALICE -jid $BOB {
+                bobWrites after-$tag "after $tag"
+            }
+            flushBob
+            # What opening the chat asks: its newest page.
+            set ::test::strangers_int::hist 0
+            tacky message history -acc $ALICE -chat $BOB -limit 50 \
+                -command {apply {{args} { set ::test::strangers_int::hist 1 }}}
+            wait_var ::test::strangers_int::hist 30000
+            after 2000 {set ::test::strangers_int::tick 1}
+            vwait ::test::strangers_int::tick
+            set open [aliceSees $tag]
+            tacky setting set -key messages_from_strangers -value 0
+            server_befriend $ALICE $BOB
+            set ok [catch {waitUntil {"unasked" in [aliceSees $tag]} 30000}]
+            list $open [aliceSees $tag]
+        } -result {after {unasked after}}
 }
