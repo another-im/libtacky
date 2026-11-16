@@ -1919,7 +1919,16 @@ muc:<Leaving>); an image-only challenge, an unknown asker, a room we are
 in already or have only bookmarked, a room's form naming someone else in `from`, a refused label or prefix (a room's past 6 hex digits, our server's past
 hashcash's 20, as a registration's), a solve past 90 s (a room's past 60 s) or a refused answer is
 the host's `<Challenge>`, without `SHA-256` when a field for a person sits
-beside it. ejabberd 26.09's own rooms never send the proof of work
+beside it. A room's challenge to our MUC/Sub subscribe with no join in flight
+(since 1.2.15) is neither: captcha drops it and `mucsub ChallengedSubscribe`
+fails the subscribes out ("The room asks a CAPTCHA to subscribe") and holds
+the room for a day (module state `mucsub captcha:<room>`), since ejabberd
+26.09 kills a room that lets a subscriber through its CAPTCHA (handle_info
+captcha_succeed keeps add_new_user's IQ reply as the state); a subscribe
+to a room we are joining waits for the join (the room keeps one held
+stanza per full JID: the subscribe displaced the join). callinbox notice
+tells no challenge; TidyRoomChats takes back a 1:1 chat holding a room's
+own challenges. ejabberd 26.09's own rooms never send the proof of work
 (mod_muc_room uses create_captcha, image only; captcha_pow reaches only
 create_captcha_x, registration), so integration/test_muc_captcha.tcl plays
 the room as a component. OAuth on ejabberd: no OAUTHBEARER, so the
