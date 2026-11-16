@@ -190,6 +190,42 @@ test stickers-import-from-a-pubsub-uri {import_pack fetches the item the URI nam
         gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= \
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png]
 
+# L-21 of the tackygram 0.5 audit: a gateway's pack holds links the
+# gateway made for this account; imported, it is kept here and never
+# published to our open node. A domain at subscription from or none is no
+# registered gateway, and its pack is published as any.
+test stickers-import-from-a-gateway-is-kept-not-published \
+    {a pack imported from a registered gateway's catalogue, or a contact behind it, is kept and PacksChanged is said, but nothing is published; at subscription from it is published} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid other.example.org -subscription from]
+        set out {}
+        foreach from {tg.example.org 12345@tg.example.org other.example.org} {
+            $::_client conn clear
+            st_call $::_client stickers import_pack -acc $acc \
+                -uri "xmpp:$from?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $XEP_ID]"
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            lappend out [lindex $::st_r 0] [expr {[st_last_iq publish] ne ""}]
+            if {$from eq "12345@tg.example.org"} {
+                # kept restricted: no uri, and a fresh <Ready> publishes nothing
+                set p [lindex [tacky stickers packs -acc $acc] 0]
+                lappend out [dict get $p restricted] [dict get $p uri]
+                $::_client conn clear
+                $::_client conn fire_ready 0
+                set own [st_last_iq items]
+                st_answer $own result {
+                    j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:stickers:0 }
+                }
+                lappend out [expr {$own ne ""}] [expr {[st_last_iq publish] ne ""}]
+            }
+        }
+        lappend out [llength [tacky stickers packs -acc $acc]] [st_changed]
+    } -result {ok 0 ok 0 1 {} 1 0 ok 1 1 3}
+
 test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetched pack whose declared hash is not what tacky computes is kept under it, with a warning, and never published to our node (the audit of 2026-10-26 #16); one served under an item id its declared hash does not make is the error and kept nowhere} \
     {*}$common -body {
         set out {}

@@ -41,8 +41,10 @@
 #     is kept here alone, never published, and makes no pack of its id
 #     seen elsewhere `held`, so the real one can still be imported over it.
 #     A pack that verifies is kept, published to the account's own node
-#     under the same item id unless it carries <restricted/>, and
-#     <PacksChanged> goes out.
+#     under the same item id unless it carries <restricted/> or comes
+#     from a gateway the account is registered with (since 1.2.14, kept as
+#     restricted: its stickers are the gateway's links for this account),
+#     and <PacksChanged> goes out.
 #     Answered once kept; the publish follows, and one the server refuses
 #     is tried again at every fresh <Ready> (the pack stays held).
 # tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
@@ -215,7 +217,19 @@ snit::type tacky_stickers {
         set onerror [tacky_onerror $client stickers import_pack \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self Retrieve import_pack [dict get $args -uri] \
-            [mymethod Import] $command $onerror
+            [mymethod Import [$self AtGateway [dict get $args -uri]]] $command $onerror
+    }
+
+    # Whether the pack at $uri is a gateway's: an xmpp: URI whose JID's
+    # domain is a roster item at subscription to or both, as XEP-0100
+    # registration leaves a transport (a gateway's own catalogue, or a
+    # contact behind it).
+    method AtGateway {uri} {
+        if {![regexp -nocase {^xmpp:} [string trim $uri]]} { return 0 }
+        if {[catch {jid domain [dict get [::tacky::XmppUri [string trim $uri]] jid]} dom]} { return 0 }
+        if {[string equal -nocase $dom [jid domain [$client cget -jid]]]} { return 0 }
+        if {[catch {$client roster subscription -jid $dom} sub]} { return 0 }
+        expr {$sub in {to both}}
     }
 
     method fetch_pack {args} {
@@ -550,7 +564,7 @@ snit::type tacky_stickers {
 
     # Verify, keep, publish (unless restricted) and announce a pack fetched
     # for an import; $itemId is the id it was served under ("" for none).
-    method Import {pack itemId command onerror} {
+    method Import {gateway pack itemId command onerror} {
         if {[catch {ParsePack $pack} info]} {
             Fail $onerror "The sticker pack cannot be read: $info"
             return
@@ -568,6 +582,9 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack declares the id $id of a different pack held here; not imported"
             return
         }
+        # A gateway's pack is kept as restricted (L-21, below): never on our
+        # node, at <Ready> neither (OnOwnItems), and `uri` "" in `packs`.
+        if {$gateway} { dict set info restricted 1 }
         if {[catch {$self Keep $info} err]} {
             Fail $onerror "The sticker pack cannot be kept: $err"
             return
@@ -576,7 +593,18 @@ snit::type tacky_stickers {
         # alone: published, it served under a real pack's id whatever its
         # publisher put in it, to our contacts and every device of ours
         # (the audit of 2026-10-26 #16).
-        if {![dict get $info restricted] && [dict get $info verified]} {
+        #
+        # Nor one imported from a gateway (since 1.2.14; L-21 of the
+        # tackygram 0.5 audit): its stickers are links the gateway made for
+        # this account (tackygram's /tg/s/, a signed token of the user's
+        # Telegram session, valid a year); published to our open node, every
+        # contact who took the pack downloaded through this user's session,
+        # and after an unlink or the year every sticker failed with nothing
+        # to renew it. Kept here, as restricted; another device of ours
+        # imports it from the gateway itself.
+        if {$gateway} {
+            jlog inform "stickers: pack $id from a gateway kept here, not published"
+        } elseif {![dict get $info restricted] && [dict get $info verified]} {
             $self Publish $id $pack
         }
         $client emit stickers <PacksChanged>
