@@ -370,9 +370,14 @@ snit::type tacky_messagestore {
     # committed once at the end, or not at all if it raises. The store runs
     # WAL with synchronous=FULL, so each commit is an fsync: a catch-up
     # page committed message by message paid one per row, which on a
-    # phone's flash is most of the page (CatchupPage).
+    # phone's flash is most of the page (CatchupPage). A `return` in
+    # $script commits and returns from the caller, as one in a script given
+    # to the sqlite3 command's own `transaction` does; this method used to
+    # end there itself, and the caller went on after the transaction.
     method transaction {script} {
-        $db transaction [list uplevel 1 $script]
+        set code [catch {$db transaction [list uplevel 1 $script]} r o]
+        if {$code == 2} { dict incr o -level }
+        return -options $o $r
     }
 
     # Insert messages. Deduplicates by server_id/own_id (or content fallback).

@@ -2783,6 +2783,10 @@ snit::type tacky_message {
                 if {$code == 1 && [$messagestore StorageError $err $opts]} {
                     return -options $opts $err
                 }
+                # A `return` in the result's body leaves the method here, as
+                # it reads, with what was filed so far committed; it used
+                # to end the result's savepoint alone and go on to the next.
+                if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts

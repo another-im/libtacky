@@ -217,3 +217,26 @@ test fault-storage-error-is-told-from-a-bug \
             {no such column: foo} NONE
         } { ::tacky_messagestore::StorageError $m [dict create -errorcode $ec] }
     } -result {1 1 1 1 1 0 0 0}
+
+# A `return` met in a result's body (here: ParseResultNode returning from
+# its caller) leaves CatchupPage with what was filed so far, as the body
+# reads; the savepoint used to swallow it and go on (FL-REVIEW L5).
+test fault-archive-result-return-leaves-the-page \
+    {a return in a page result's body leaves CatchupPage there, the results before it stored, the ones after it not filed, no fault} \
+    {*}$fault_common \
+    -body {
+        rename ::tacky_message::Snit_methodParseResultNode ::tacky_message::Snit_methodParseResultNode.real
+        proc ::tacky_message::Snit_methodParseResultNode {type selfns win self resultNode args} {
+            if {[xsearch $resultNode -get @id] eq "r2"} { return -level 2 left }
+            ::tacky_message::Snit_methodParseResultNode.real $type $selfns $win $self $resultNode {*}$args
+        }
+        try {
+            set r [$::_client message CatchupPage [dict create complete 1 messages [list \
+                [fault_result r1 one] [fault_result r2 two] [fault_result r3 three]]] \
+                alice@example.com]
+        } finally {
+            rename ::tacky_message::Snit_methodParseResultNode {}
+            rename ::tacky_message::Snit_methodParseResultNode.real ::tacky_message::Snit_methodParseResultNode
+        }
+        list $r [lmap m [fault_page alice@example.com] { dict get $m content body }] [fault_take]
+    } -result {left one {}}
