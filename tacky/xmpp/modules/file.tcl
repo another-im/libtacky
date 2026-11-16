@@ -2032,6 +2032,7 @@ snit::type tacky_file {
         file mkdir [file dirname $to]
         if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
             copy_file_atomic $opts(-path) $to
+            user_file_mode $to
             return ok
         }
         set srcKey [$self SourceKey $opts(-url) $opts(-path)]
@@ -2048,6 +2049,7 @@ snit::type tacky_file {
             lassign $row iv key
             ::tacky::omemo::media_decrypt_file $key $iv $full $to
         }
+        user_file_mode $to
         return ok
     }
 
@@ -3089,25 +3091,55 @@ proc read_file {path} {
     try { return [read $fh] } finally { close $fh }
 }
 
-# A file copied to a path through a sibling .part and a rename, as
+# A file copied to a path through a sibling .part (::tacky::omemo::PartFor:
+# a name of its own, 0600) and a rename, as
 # write_file_atomic writes bytes: a piece at a time (`file copy`), never the
 # file in memory.
 proc copy_file_atomic {src path} {
     file mkdir [file dirname $path]
-    if {[catch {file copy -force -- $src $path.part} err opts]} {
-        catch {file delete -force -- $path.part}
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {file copy -force -- $src $part} err opts]} {
+        catch {file delete -force -- $part}
         return -options $opts $err
     }
-    file rename -force -- $path.part $path
+    file rename -force -- $part $path
 }
 
-# Bytes to a path through a sibling .part and a rename, so a reader never
+# A file the user saved (file export) given the mode a file newly made in
+# its folder gets, the umask applied, not the scratch file's 0600: the user
+# opens and shares it with other applications. Tcl cannot ask for the
+# umask, so a probe beside it is made with plain defaults (0666 and the
+# umask) and its mode read. Nothing on Windows, where there is no mode.
+proc user_file_mode {path} {
+    if {$::tcl_platform(platform) ne "unix"} return
+    set dir [file dirname $path]
+    for {set i 0} {$i < 100} {incr i} {
+        set probe [file join $dir .[file tail $path].[pid]-[clock microseconds]-$i.mode]
+        if {![catch {open $probe {WRONLY CREAT EXCL}} fh opts]} break
+        if {[lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} { return -options $opts $fh }
+    }
+    close $fh
+    try {
+        set mode [file attributes $probe -permissions]
+    } finally {
+        catch {file delete -force -- $probe}
+    }
+    file attributes $path -permissions $mode
+}
+
+# Bytes to a path through a sibling .part (PartFor) and a rename, so a reader never
 # sees a half-written file and a crash leaves the old one whole.
 proc write_file_atomic {path bytes} {
     file mkdir [file dirname $path]
-    set out [open $path.part wb]
-    try { puts -nonewline $out $bytes } finally { close $out }
-    file rename -force -- $path.part $path
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {
+        set out [open $part wb]
+        try { puts -nonewline $out $bytes } finally { close $out }
+    } err opts]} {
+        catch {file delete -force -- $part}
+        return -options $opts $err
+    }
+    file rename -force -- $part $path
 }
 
 # --- Shared attachment helpers (also used by message.tcl and storage.tcl) --

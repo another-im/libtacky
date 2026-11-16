@@ -18,6 +18,7 @@ use ::aes::cipher::{
 };
 use aes_gcm::AesGcm;
 use aes_gcm::aead::{Aead, Payload};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
 
@@ -116,6 +117,10 @@ pub fn gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<V
 /// byte for byte, for a nonce of 12 or 16 bytes. Opening hands out
 /// plaintext before the tag is known: the caller keeps it aside (a `.part`
 /// file) until [`GcmStream::tag`] matches the tag that came with it.
+///
+/// Wiped when dropped: the key schedule inside the CTR state (aes's
+/// `zeroize`) and the GHASH key H (polyval's) wipe themselves; E_K(J0) and
+/// the part block kept for GHASH are wiped here.
 pub struct GcmStream {
     ctr: Box<dyn StreamCipher + Send>,
     ghash: ghash::GHash,
@@ -190,14 +195,34 @@ impl GcmStream {
         let mut lengths = [0u8; 16];
         lengths[8..].copy_from_slice(&(self.len * 8).to_be_bytes());
         self.ghash.update(&[lengths.into()]);
-        let s = self.ghash.finalize();
+        // A copy to finish (finalize takes the state, and Drop keeps
+        // `self` whole); the copy wipes itself as the original does.
+        let mut s = self.ghash.clone().finalize();
         let mut tag = [0u8; 16];
         for i in 0..16 {
             tag[i] = s[i] ^ self.ek_j0[i];
         }
+        s.as_mut_slice().zeroize();
         tag
     }
 }
+
+impl GcmStream {
+    /// What Drop wipes of its own.
+    fn wipe(&mut self) {
+        self.ek_j0.zeroize();
+        self.pending.zeroize();
+        self.pending_len = 0;
+    }
+}
+
+impl Drop for GcmStream {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+impl ZeroizeOnDrop for GcmStream {}
 
 fn gcm_stream_with<C: Aes + Clone + Send + 'static>(aes: C, nonce: &[u8], seal: bool) -> GcmStream {
     use ghash::universal_hash::{KeyInit as _, UniversalHash};
@@ -205,7 +230,7 @@ fn gcm_stream_with<C: Aes + Clone + Send + 'static>(aes: C, nonce: &[u8], seal: 
     aes.encrypt_block(&mut h);
     // J0: the nonce and a counter of 1 for 12 bytes, else GHASH of the
     // nonce and its length (NIST SP 800-38D, 7.1).
-    let j0: [u8; 16] = if nonce.len() == 12 {
+    let mut j0: [u8; 16] = if nonce.len() == 12 {
         let mut j = [0u8; 16];
         j[..12].copy_from_slice(nonce);
         j[15] = 1;
@@ -224,7 +249,7 @@ fn gcm_stream_with<C: Aes + Clone + Send + 'static>(aes: C, nonce: &[u8], seal: 
     let counter = u32::from_be_bytes(first[12..].try_into().expect("four bytes")).wrapping_add(1);
     first[12..].copy_from_slice(&counter.to_be_bytes());
     let core = ctr::CtrCore::inner_iv_init(aes, &first.into());
-    GcmStream {
+    let stream = GcmStream {
         ctr: Box::new(ctr::Ctr32BE::<C>::from_core(core)),
         ghash: ghash::GHash::new(&h),
         pending: [0; 16],
@@ -232,7 +257,14 @@ fn gcm_stream_with<C: Aes + Clone + Send + 'static>(aes: C, nonce: &[u8], seal: 
         len: 0,
         ek_j0: ek_j0.into(),
         seal,
-    }
+    };
+    // The stack copies: H, J0 (with a 16-byte nonce, GHASH of it under H),
+    // the first counter block and E_K(J0).
+    h.as_mut_slice().zeroize();
+    ek_j0.as_mut_slice().zeroize();
+    j0.zeroize();
+    first.zeroize();
+    stream
 }
 
 /// Evaluates `$body` with `$n` the type-level length of `$nonce`, 12 or 16
@@ -305,6 +337,18 @@ fn whole_blocks(input: &[u8]) -> Result<&[u8], Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gcm_stream_wipes_itself_when_dropped() {
+        fn wiped<T: ZeroizeOnDrop>(_: &T) {}
+        let mut s = GcmStream::new(&[7u8; 32], &[1u8; 16], false).unwrap();
+        wiped(&s);
+        s.update(&mut [5u8; 21]);
+        assert_ne!(s.ek_j0, [0; 16]);
+        assert_ne!(s.pending[..5], [0; 5]);
+        s.wipe();
+        assert_eq!((s.ek_j0, s.pending, s.pending_len), ([0; 16], [0; 16], 0));
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         assert!(s.len() % 2 == 0, "odd hex string");

@@ -395,6 +395,20 @@ test atm-trust-messages-apply-in-their-order {from our verified phone: a distrus
         list $a $b
     } -result {{untrusted 0} {untrusted 0}}
 
+test atm-a-trust-message-stamped-far-ahead-counts-as-now {a trust of romeo's 5151 from our verified phone stamped twelve hours ahead is applied as of now, so the phone's distrust a second later still applies} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set now [clock microseconds]
+        set tru [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tru "" [expr {$now + 12 * 3600 * 1000000}]]
+        set a [::test::atm::row $::test::atm::ROMEO 5151]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $dis "" [expr {$now + 1000000}]]
+        list $a [::test::atm::row $::test::atm::ROMEO 5151]
+    } -result {{trusted 1} {untrusted 0}}
+
 test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {
         ::test::atm::up

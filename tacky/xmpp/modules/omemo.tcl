@@ -198,7 +198,7 @@ namespace eval ::tacky::omemo {
     # (aead_seal_file, aead_open_file), so an attachment of hundreds of
     # megabytes is never held whole (the r12 round, forge #112/#113); a
     # build without them reads the file whole as before. Written to
-    # $out.part and renamed, so a reader never sees half a file and an
+    # a scratch .part (PartFor) and renamed, so a reader never sees half a file and an
     # open whose tag fails leaves nothing. media_decrypt_file with no $out
     # checks the tag only.
     proc media_encrypt_file {key iv in out} {
@@ -221,10 +221,30 @@ namespace eval ::tacky::omemo {
         }
         StreamTo $out [list WholeTo [list media_decrypt $key $iv]] $in
     }
-    # {*}$cmd PART (then any $args): written to $out.part, renamed onto $out.
+    # A scratch file beside $out for its bytes until they are whole:
+    # created here, empty and new (O_EXCL), readable by this user alone
+    # (0600: an opened file's plaintext sits in it before its tag is
+    # checked), under a name of its own, "$out.PID-N.part", so a user's own
+    # "<name>.part" in a Save-as folder is never written over.
+    variable PartSeq 0
+    proc PartFor {out} {
+        variable PartSeq
+        for {set i 0} {1} {incr i} {
+            set part $out.[pid]-[incr PartSeq].part
+            if {![catch {open $part {WRONLY CREAT EXCL} 0600} fh opts]} {
+                close $fh
+                return $part
+            }
+            if {$i >= 99 || [lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} {
+                return -options $opts $fh
+            }
+        }
+    }
+    # {*}$cmd PART (then any $args): written to a PartFor scratch file,
+    # renamed onto $out.
     proc StreamTo {out cmd args} {
         file mkdir [file dirname $out]
-        set part $out.part
+        set part [PartFor $out]
         if {[catch {{*}$cmd {*}$args $part} err opts]} {
             catch {file delete -force -- $part}
             return -options $opts $err
@@ -285,11 +305,13 @@ namespace eval ::xmpp::client::omemo {
     variable ATM_RETRY_MS 3000
     variable ATM_MAX_POSTPONED 32
     variable ATM_MAX_BYKEY 256
+    # Seconds a trust message's <time/> may be ahead of our clock (AtmWhen).
+    variable ATM_AHEAD 300
     # The OMEMO 2 messages with no body (sealed receipts, markers, reactions,
     # a trust message) opened live: "s ID" (the stanza-id our server gave
-    # it) or "o JID OID" (its sender's bare JID and origin-id) -> when, in
-    # microseconds; at most SIGNAL_MAX, the oldest going first
-    # (NoteSignal, SignalSeen).
+    # it) or, for one that came with none (a carbon), "o JID OID DEV" (its
+    # sender's bare JID, origin-id and device) -> when, in microseconds; at
+    # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen).
     variable SIGNAL_MODULE omemo_signal
     variable SIGNAL_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
@@ -5579,22 +5601,29 @@ snit::type tacky_omemo {
     }
 
     # The keys a message is known by among the bodiless ones opened live:
-    # the stanza-id our server stamped (by our bare JID), and the sender's
-    # origin-id with its bare JID (a carbon of our own other device's has no
-    # stanza-id of ours).
+    # {s ...}, the stanza-ids our server stamped (by our bare JID), and
+    # {o ...}, the sender's bare JID, origin-id and OMEMO device (a carbon of
+    # our own other device's has no stanza-id of ours). The origin-id is the
+    # sender's word and senders reuse them (a counter reset, a bot), so it
+    # counts only where no stanza-id does (NoteSignal), and only from the
+    # same device.
     method SignalKeys {stanza peerJid} {
-        set out {}
+        set s {}
         foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $sid -get @by]
             set id [xsearch $sid -get @id]
             if {$id eq "" || [catch {jid norm $by} by] || $by ne $accountJid} continue
-            lappend out [list s $id]
+            lappend s [list s $id]
         }
+        set o {}
         set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
-        if {$oid ne "" && ![catch {jid norm [jid bare $peerJid]} bare]} {
-            lappend out [list o $bare $oid]
+        set enc [$self FindEncrypted $stanza]
+        set dev [expr {$enc eq "" ? "" : [xsearch $enc header -get @sid]}]
+        if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
+                && ![catch {jid norm [jid bare $peerJid]} bare]} {
+            set o [list [list o $bare $oid $dev]]
         }
-        return $out
+        return [list $s $o]
     }
 
     method LoadSignals {} {
@@ -5610,7 +5639,10 @@ snit::type tacky_omemo {
     # A live OMEMO 2 message with no body was opened: kept by its keys, so
     # the archive's copy is not opened again (decryptForwarded).
     method NoteSignal {stanza peerJid} {
-        set keys [$self SignalKeys $stanza $peerJid]
+        lassign [$self SignalKeys $stanza $peerJid] keys o
+        # By the stanza-id when there is one; the origin-id only for a copy
+        # that has none to be known by (a carbon).
+        if {![llength $keys]} { set keys $o }
         if {![llength $keys]} return
         $self LoadSignals
         set now [clock microseconds]
@@ -5637,7 +5669,7 @@ snit::type tacky_omemo {
     # Whether the archived $msgNode from $peerJid is a bodiless message
     # opened live (NoteSignal).
     method SignalSeen {msgNode peerJid} {
-        set keys [$self SignalKeys $msgNode $peerJid]
+        set keys [concat {*}[$self SignalKeys $msgNode $peerJid]]
         if {![llength $keys]} { return 0 }
         $self LoadSignals
         foreach k $keys {
@@ -8607,11 +8639,19 @@ snit::type tacky_omemo {
 
     # When a trust message was sent, {US EXACT}: its envelope's <time/> (in
     # microseconds; EXACT 1 when the stamp had a fraction, 0 for whole
-    # seconds), else its trusted <delay/> (whole seconds), else now.
+    # seconds), else its trusted <delay/> (whole seconds), else now. A
+    # <time/> more than ATM_AHEAD past now is the sender's word only: it
+    # counts as now, so a trust message stamped far ahead (the envelope
+    # takes a day, SCE_AHEAD) cannot make every later one about that key
+    # read as older (AtmInOrder).
     method AtmWhen {r peerJid stanza} {
         set env [dict getdef $r envelope {}]
         set us [dict getdef $env time_us ""]
-        if {[string is wide -strict $us]} { return [list $us [dict getdef $env time_exact 0]] }
+        if {[string is wide -strict $us]} {
+            set now [clock microseconds]
+            if {$us > $now + $::xmpp::client::omemo::ATM_AHEAD * 1000000} { return [list $now 1] }
+            return [list $us [dict getdef $env time_exact 0]]
+        }
         set sent [$self SentAt $peerJid $stanza]
         if {$sent > 0} { return [list [expr {$sent * 1000000}] 0] }
         return [list [clock microseconds] 1]

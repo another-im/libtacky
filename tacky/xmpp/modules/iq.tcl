@@ -499,9 +499,9 @@ snit::type iq {
     }
 
     # A request of ours ($stanza as it was written) that the stream dropped
-    # unsent when it flushed its queue (connection.tcl's sm <Refused>: a
-    # new stream's server limit smaller than the one it was checked
-    # against, or the server ending the stream over it): answered now as
+    # unsent when it flushed its queue (connection.tcl's sm <Refused> with
+    # -too_large: a new stream's server limit smaller than the one it was
+    # checked against; client.tcl OnSmRefused passes no other): answered now as
     # `Write` answers one refused at the call, policy-violation "Not sent",
     # rather than by its timeout, which a caller reads as worth another try
     # (a bookmarks write stayed pending and its row in place, interop #34

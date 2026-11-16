@@ -2544,6 +2544,31 @@ test omemo-client-a-sealed-signal-opened-live-is-not-read-again-from-the-archive
             set m }]]
     } -result {ok read ok drop - - drop - - 0 0}
 
+# A bodiless stanza as the archive or a carbon hands it: an OMEMO 2
+# element from device $dev, the stanza-id our server gave it ("" for none),
+# and the sender's origin-id.
+proc ::test::omemoclient::signalStanza {dev sid oid} {
+    variable JBARE; variable ROMEO
+    return [j message -from $ROMEO/garden -to $JBARE -type chat {
+        j encrypted -ns urn:xmpp:omemo:2 { j header -sid $dev { j keys -jid $JBARE } ; j payload -body AAAA }
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $JBARE }
+        j origin-id -ns urn:xmpp:sid:0 -id $oid
+    }]
+}
+
+test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live with a stanza-id is known by it alone: a later message reusing the sender's origin-id is read, not dropped as that signal; a carbon's signal (no stanza-id of ours) is known by origin-id and device, so its archive copy is seen and another device's message with that origin-id is not} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set R $::test::omemoclient::ROMEO
+        set sig [::test::omemoclient::signalStanza 1111 sid-a oid-1]
+        c omemo NoteSignal $sig $R
+        set out [list [c omemo SignalSeen $sig $R]]
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 1111 sid-b oid-1] $R]
+        c omemo NoteSignal [::test::omemoclient::signalStanza 1111 "" oid-2] $R
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 1111 sid-c oid-2] $R]
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 2222 sid-d oid-2] $R]
+    } -result {1 0 1 0}
+
 test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
@@ -2842,6 +2867,36 @@ test omemo-client-signals-held-for-keys-then-sealed {both servers naming the fea
         }
         list $before [::test::omemoclient::signalsToRomeo]
     } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+
+test omemo-client-a-signal-dropped-for-its-keys-is-a-warning {a signal given up because the chat's keys never came is said at the warning level (the host's default), naming the chat and what was lost} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        set hold $::tacky_message::SignalHoldMs
+        set ::tacky_message::SignalHoldMs 50
+        set saved [jlog cget -logproc]
+        set ::test::omemoclient::logged {}
+        jlog configure -logproc {apply {{opts} {
+            set o [dict create {*}$opts]
+            if {[string match "*not sent*" [dict getdef $o -text ""]]} {
+                lappend ::test::omemoclient::logged [list [dict get $o -level] [dict get $o -text]]
+            }
+        }}}
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::sendSignals
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::SignalHoldMs $hold
+            jlog configure -logproc $saved
+        }
+        list [llength $::test::omemoclient::logged] \
+            [lsort -unique [lmap l $::test::omemoclient::logged { lindex $l 0 }]] \
+            [string match "*$::test::omemoclient::ROMEO*" [lindex $::test::omemoclient::logged 0 1]]
+    } -result {3 warning 1}
 
 test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still waiting for the chat's keys when its hold runs out is not sent at all, never in the clear; one whose servers never answered goes in the clear then, as before} \
     {*}$::test::omemoclient::common -body {

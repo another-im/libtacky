@@ -518,6 +518,24 @@ test bookmarks-legacy-write-refused-at-the-flush-is-dropped-and-put-back \
             [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {{0 {big@muc.example.com lobby@muc.example.com quiet@muc.example.com}} 1 1 {lobby@muc.example.com quiet@muc.example.com} {add big@muc.example.com remove big@muc.example.com} {}}
 
+test bookmarks-legacy-write-dropped-when-the-server-ended-the-stream-is-left-to-its-timeout \
+    {a write the server ended the stream over for another reason (system-shutdown: it may have been applied) is not answered as refused: no -onerror, the row and the pending write stay for the next stream} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        set ::bl_err {}
+        c.conn clear
+        c bookmarks item -jid big@muc.example.com -name Big \
+            -onerror {apply {{m} {lappend ::bl_err $m}}}
+        update idletasks
+        set set [lindex [bl_iqs $NS_PRIVATE set] end]
+        c emit sm <Refused> -stanzas [list $set] -too_large 0 \
+            -error "the server is shutting down" -condition system-shutdown
+        update idletasks
+        list [llength $::bl_err] [lmap r [bl_rows] { lindex $r 0 }] \
+            [expr {[[c bookmarks S] module_get_text [c account_id] bookmarks pending] ne ""}]
+    } -result {0 {big@muc.example.com lobby@muc.example.com quiet@muc.example.com} 1}
+
 # The run's own shape (interop #34 0048-2, H1): 5000 conferences in the
 # store and a 5001st added, the whole <storage/> over the 256 KiB a server
 # without XEP-0478 <limits/> is assumed to take, refused at the call.
