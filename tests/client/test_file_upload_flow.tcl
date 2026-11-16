@@ -814,15 +814,19 @@ proc upf_builtin_owner {args} {
     uplevel #0 [list $::upf_owner {*}$args]
 }
 
+# The TG5B review of 1.2.14, M1: a name of the gateway's is no trust (its
+# DNS can lead it to this machine or the LAN), so the builtin backend PUTs
+# every gateway slot public-only but one on the account's own server.
 test file-upload-gateway-slot-on-a-foreign-host-is-public-only-on-the-builtin-backend \
-    {with the builtin backend the PUT to a gateway's slot on a host of neither is -public 1, one on the gateway's or the server's host is not} \
+    {with the builtin backend the PUT to a gateway's slot is -public 1 on any host but the server's, the gateway's own and the one above it too} \
     {*}$upf_env -body {
         upf_gw_roster
         set ::upf_owner [$::_client cget -owner]
         set ::upf_reqs {}
         $::_client configure -owner upf_builtin_owner
         try {
-            foreach put {https://files.cdn.example.net/up/pic.png https://example.org:5444/tg/u/pic.png} {
+            foreach put {https://files.cdn.example.net/up/pic.png https://example.org:5444/tg/u/pic.png
+                         https://tg.example.org/u/pic.png https://up.test.example.com/tg/pic.png} {
                 $::_client conn clear
                 upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
                 # the gateway's disco answers are the session's: asked once
@@ -839,7 +843,7 @@ test file-upload-gateway-slot-on-a-foreign-host-is-public-only-on-the-builtin-ba
             $::_client configure -owner $::upf_owner
         }
         lmap r $::upf_reqs { list [dict get $r -url] [dict get $r -public] }
-    } -result {{https://files.cdn.example.net/up/pic.png 1} {https://example.org:5444/tg/u/pic.png 0}}
+    } -result {{https://files.cdn.example.net/up/pic.png 1} {https://example.org:5444/tg/u/pic.png 1} {https://tg.example.org/u/pic.png 1} {https://up.test.example.com/tg/pic.png 0}}
 
 # H-3 of the tackygram 0.5 audit: the way from a gateway to the account's
 # own service checks that service's limit, with the 16 bytes of AES-GCM's
