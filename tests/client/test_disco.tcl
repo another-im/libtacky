@@ -339,6 +339,27 @@ test disco-ask-a-new-caps-ver-asks-the-sender-again \
         list $same [llength $plain] [llength [disco_asks_to tg.example]]
     } -result {1 2 1}
 
+# The TG5B review of 1.2.14, L6: a room occupant's presence is from
+# room@service/nick, whose bare JID is the room; the occupant's new caps
+# ver says nothing of the room, whose kept answer stays.
+test disco-ask-an-occupant-s-new-caps-ver-keeps-the-room-s-answer \
+    {an occupant naming one caps ver and then another keeps the room's kept disco answer} \
+    {*}$disco_common \
+    -body {
+        c disco ask room@conf.example -command {apply {{st} {}}}
+        disco_answer [lindex [disco_asks_to room@conf.example] end] result
+        foreach ver {AAAA BBBB} {
+            c.conn feed [j presence -from room@conf.example/nick -to user@example.com {
+                j c -ns http://jabber.org/protocol/caps -hash sha-1 -node https://client -ver $ver
+                j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none -role participant }
+            }]
+        }
+        c disco ask room@conf.example -command {apply {{st} {}}}
+        llength [lmap st [disco_asks_to room@conf.example] {
+            if {[xsearch $st query -get @node] ne ""} continue; set st
+        }]
+    } -result 1
+
 test disco-ask-fresh-and-a-new-session-ask-again \
     {-fresh asks the entity again; so does the next session, and a dropped stream forgets the answers} \
     {*}$disco_common \
