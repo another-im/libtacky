@@ -2909,6 +2909,25 @@ test message-uploadslot-scheduled-at-a-gateway-is-ours \
         [xsearch $req request -get @size] [dict get $::_got encrypt]
 } -result {1 upload.test.example.com 2064 1}
 
+# M-11 of the tackygram 0.5 audit: a host that PUT into the gateway's slot
+# itself and failed asks again with -own 1: the account's own service,
+# encrypted as the chat's rules say, the gateway not asked.
+test message-uploadslot-own-at-a-gateway-is-ours \
+    {upload_slot -own 1 for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 -own 1 \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
 # --- send_file with the bytes already up ------------------------------------
 
 test message-sendfile-url-sends-the-share {a finished upload becomes the same OOB share} \

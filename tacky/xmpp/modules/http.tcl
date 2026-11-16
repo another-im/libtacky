@@ -70,6 +70,13 @@
 #   "hash mismatch" with nothing kept.
 # - An upload or a download with no -timeout_ms runs as long as bytes move:
 #   STALL_MS with no progress ends it ("stalled").
+# - A download answered 429 or 503 (a gateway's or a limiter's "busy") is
+#   asked again after the answer's Retry-After (1 to RETRY_AFTER_MAX_S
+#   seconds), or RETRY_BASE_MS doubling when it names none, RETRY_TRIES
+#   times, as file.tcl's own downloads are (since 1.2.14; M-11 of the
+#   tackygram 0.5 audit: a host's attachment came here, where nothing was
+#   asked again); the last answer is the host's. A cancel while it waits
+#   ends it "cancelled".
 # - A Content-Type among an upload's or a request's -headers is its -type
 #   (when -type is empty); the header itself is the client's to write.
 # - Under a certificate only an exception of the account's let through (a
@@ -95,6 +102,11 @@ snit::type tacky_http {
     # The most an automatic sticker fetch takes (512 KiB).
     typevariable STICKER_MAX 524288
     typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
+    # A download answered 429 or 503: asked again so many times, after the
+    # Retry-After or the base wait doubling.
+    typevariable RETRY_TRIES 2
+    typevariable RETRY_BASE_MS 3000
+    typevariable RETRY_AFTER_MAX_S 60
     # The private names of requests the host gave no id.
     typevariable Anon 0
 
@@ -239,7 +251,16 @@ snit::type tacky_http {
         array set o {-id ""}
         array set o $args
         if {![info exists Running($o(-id))]} return
-        $options(-owner) transfer cancel [dict get $Running($o(-id)) token]
+        set r $Running($o(-id))
+        if {[dict get $r token] eq ""} {
+            # Waiting to be asked again (RetryLater): nothing is on the wire.
+            unset Running($o(-id))
+            catch {after cancel [dict get $r timer]}
+            $self Discard $r 1
+            $self Answer $r error cancelled
+            return
+        }
+        $options(-owner) transfer cancel [dict get $r token]
         return
     }
 
@@ -323,7 +344,7 @@ snit::type tacky_http {
             set args [lrange $args 2 end]
         }
         set Running($id) [dict create kind $kind token "" command $cmd onerror $ecb \
-            dest $dest scratch $scratch timer "" stall $stall judge $judge]
+            dest $dest scratch $scratch timer "" stall $stall judge $judge req $args]
         if {[catch {
             set tok [$options(-owner) transfer request {*}$args \
                 -progress [mymethod Progress $id] -command [mymethod Done $id]]
@@ -333,6 +354,45 @@ snit::type tacky_http {
         }
         dict set Running($id) token $tok
         if {$stall} { $self Watch $id }
+    }
+
+    # Download $id ($r, out of Running) answered $code (429 or 503): put
+    # back to be asked again after the wait (the header's rule), 1; 0 when
+    # it was asked again RETRY_TRIES times already.
+    method RetryLater {id r code result} {
+        set tries [dict getdef $r retries 0]
+        if {$tries >= $RETRY_TRIES} { return 0 }
+        incr tries
+        set ms [expr {$RETRY_BASE_MS << ($tries - 1)}]
+        set ra [dict getdef $result retry_after ""]
+        if {[string is entier -strict $ra]} {
+            set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
+        }
+        catch {file delete -- [dict get $r dest]}
+        dict set r retries $tries
+        dict set r token ""
+        dict unset r stalled
+        dict set r timer [after $ms [mymethod Retry $id]]
+        set Running($id) $r
+        jlog inform "http download $id: HTTP $code, again in $ms ms ($tries of $RETRY_TRIES)"
+        return 1
+    }
+
+    method Retry {id} {
+        if {![info exists Running($id)]} return
+        dict set Running($id) timer ""
+        if {[catch {
+            set tok [$options(-owner) transfer request {*}[dict get $Running($id) req] \
+                -progress [mymethod Progress $id] -command [mymethod Done $id]]
+        } err]} {
+            set r $Running($id)
+            unset Running($id)
+            $self Discard $r 1
+            $self Answer $r error $err
+            return
+        }
+        dict set Running($id) token $tok
+        if {[dict get $Running($id) stall]} { $self Watch $id }
     }
 
     method Watch {id} {
@@ -374,6 +434,7 @@ snit::type tacky_http {
                 body [dict getdef $result body ""] url $url]
             return
         }
+        if {$code in {429 503} && [$self RetryLater $id $r $code $result]} return
         set out [dict create status $code size 0 url $url path "" data ""]
         if {$code < 200 || $code >= 300} {
             # An error page is not the file that was asked for.

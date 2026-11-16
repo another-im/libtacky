@@ -5737,7 +5737,7 @@
             "url": {"type": "string", "required": true, "doc": "An https URL (plain http only to this machine)."}
           },
           "reply": "HttpDownloadReply",
-          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
+          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Since 1.2.14 a 429 or 503 is asked again, twice at most, after the answer's Retry-After (1 to 60 s) or a few seconds doubling when it names none, and the last answer is the host's; `http cancel` while it waits ends it `cancelled`. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
         },
         "request": {
           "kind": "request",
@@ -7206,7 +7206,7 @@
         },
         "upload_slot": {
           "kind": "request",
-          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service, unless it refused the file as too large (the error leg, `file exceeds gateway limit`). A scheduled file's (`at`) never goes to the gateway.",
+          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service, unless it refused the file as too large (the error leg, `file exceeds gateway limit`). A scheduled file's (`at`) never goes to the gateway. Since 1.2.14 a gateway's slot whose PUT host is neither the gateway's (its domain, below it, or the domain above it) nor the account's server's is not handed over (the host's PUT has no public-only rule): the account's own service instead.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7214,6 +7214,7 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": true, "doc": "The file name."},
+            "own": {"type": "bool", "required": false, "doc": "Since 1.2.14. The account's own service whatever the chat's gateway serves, encrypted as the chat's rules say (`encrypt`): a host's second try after its PUT into the gateway's slot failed (a front that refused the body, the gateway down), as `file upload` falls back by itself. Absent or false: the gateway's slot first."},
             "size": {"type": "int", "required": true, "doc": "The file size in bytes."}
           },
           "reply": "UploadSlot"
