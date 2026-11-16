@@ -783,6 +783,23 @@ test file-upload-gateway-slot-host-rule \
         }
     } -result {1 1 1 1 0 0 0 0}
 
+# The TG5B review of 1.2.14, L2: the domain above the gateway's is its
+# registrable one, so a gateway under a common second-level suffix gets no
+# other registrant's hosts, and an IP literal is no one's domain.
+test file-upload-gateway-slot-host-rule-suffixes-and-addresses \
+    {a gateway under co.uk or com.au has its own name, not the suffix's; an address literal is never the gateway's} \
+    {*}$upf_env -body {
+        lmap {gw u} {
+            1@tg.co.uk https://media.tg.co.uk/x   1@tg.co.uk https://other.co.uk/x
+            1@tg.shop.com.au https://shop.com.au/x   1@tg.shop.com.au https://evil.com.au/x
+            1@a.0.0.5 https://10.0.0.5/x   1@10.0.0.5 https://10.0.0.5/x
+            1@tg.example.org {https://[::1]/x}   1@tg.example.org https://127.0.0.1/x
+            1@tg.a.example.org https://up.example.org/x   1@tg.example https://other.example/x
+        } {
+            $::_client file GatewayPutHostOk $gw $u
+        }
+    } -result {1 0 1 0 0 0 0 0 1 0}
+
 test file-upload-gateway-slot-on-a-foreign-host-goes-to-our-service \
     {with the host's transfer backend a gateway's slot on a host of neither is not PUT to: the file goes to the account's own service, encrypted under -encrypt} \
     {*}$upf_env -body {

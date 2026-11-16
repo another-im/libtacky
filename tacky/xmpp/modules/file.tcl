@@ -2345,12 +2345,13 @@ snit::type tacky_file {
     # Whether a gateway's slot may go to a PUT this module cannot hold to
     # the public internet (A1-L17 of the tackygram 0.5 audit): the host's
     # transfer backend, or a host that PUTs itself (`message upload_slot`).
-    # Its host must be the gateway's domain or below, the domain the
-    # gateway's is under (telegram.example.org's links on example.org,
-    # when that has two labels or more), or the account's own. A name
-    # check only: the gateway's DNS still says where its names lead, which
-    # is why the builtin backend PUTs every gateway slot public-only
-    # instead (GatewayPutPublic).
+    # Its host must be the gateway's domain or below, the registrable
+    # domain the gateway's is under (telegram.example.org's links on
+    # example.org: registrable_domain), or the account's own; never an IP
+    # literal, which names no one's domain. A name check only: the
+    # gateway's DNS still says where its names lead, which is why the
+    # builtin backend PUTs every gateway slot public-only instead
+    # (GatewayPutPublic).
     # GatewayHostsForTest: hosts taken as a gateway's in the integration
     # rig, whose stand-in gateway hands out the server's own slots on
     # 127.0.0.1 (never set outside a suite).
@@ -2358,10 +2359,12 @@ snit::type tacky_file {
     method GatewayPutHostOk {service putUrl} {
         set host [attachment_url_host $putUrl]
         if {$host in $GatewayHostsForTest} { return 1 }
+        if {[$self OwnHost $putUrl]} { return 1 }
         set dom [jid domain $service]
-        set parent [join [lrange [split $dom .] 1 end] .]
-        expr {[host_within $host $dom] || [$self OwnHost $putUrl]
-            || ([llength [split $parent .]] >= 2 && [host_within $host $parent])}
+        if {[host_is_ip_literal $host] || [host_is_ip_literal $dom]} { return 0 }
+        if {[host_within $host $dom]} { return 1 }
+        set reg [registrable_domain $dom]
+        expr {$reg ne "" && [host_within $host $reg]}
     }
 
     # A gateway's slot refusal $why (OnSlotResult's words) for a file of
@@ -3566,6 +3569,37 @@ proc host_within {host domain} {
     set n [string length $suffix]
     return [expr {[string length $host] > $n
         && [string range $host end-[expr {$n - 1}] end] eq $suffix}]
+}
+
+# Whether $host (attachment_url_host's form) is an IP literal: a bracketed
+# IPv6 one, or digits and dots alone (an IPv4 one, or anything a resolver
+# may take for one).
+proc host_is_ip_literal {host} {
+    set host [string trimright $host .]
+    expr {[string match {\[*} $host] || [string first : $host] >= 0
+        || [regexp {^[0-9.]+$} $host]}
+}
+
+# The registrable domain $domain is under, approximated without a public
+# suffix list (the TG5B review of 1.2.14, L2): its last two labels, or its
+# last three when those two are a common second-level suffix, a
+# two-letter country's ac, co, com, edu, gov, net, org and their kin
+# (co.uk, com.au, or.jp); "" when $domain has no label beyond that suffix.
+# A private suffix of a hosting service (github.io, ...) is not known
+# here: it reads as a registrable domain of its own.
+proc registrable_domain {domain} {
+    set labels [split [string tolower [string trimright $domain .]] .]
+    set n [llength $labels]
+    if {$n < 2 || "" in $labels} { return "" }
+    set tld [lindex $labels end]
+    set sld [lindex $labels end-1]
+    set keep 2
+    if {[string length $tld] == 2 && $sld in {ac co com edu gob gov go
+            ltd me mil ne net nic or org plc sch}} {
+        set keep 3
+    }
+    if {$n < $keep} { return "" }
+    return [join [lrange $labels end-[expr {$keep - 1}] end] .]
 }
 
 # Filename component of a URL, with query/fragment stripped.
