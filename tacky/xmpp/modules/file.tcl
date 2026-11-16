@@ -2032,6 +2032,7 @@ snit::type tacky_file {
         file mkdir [file dirname $to]
         if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
             copy_file_atomic $opts(-path) $to
+            user_file_mode $to
             return ok
         }
         set srcKey [$self SourceKey $opts(-url) $opts(-path)]
@@ -2048,6 +2049,7 @@ snit::type tacky_file {
             lassign $row iv key
             ::tacky::omemo::media_decrypt_file $key $iv $full $to
         }
+        user_file_mode $to
         return ok
     }
 
@@ -3101,6 +3103,28 @@ proc copy_file_atomic {src path} {
         return -options $opts $err
     }
     file rename -force -- $part $path
+}
+
+# A file the user saved (file export) given the mode a file newly made in
+# its folder gets, the umask applied, not the scratch file's 0600: the user
+# opens and shares it with other applications. Tcl cannot ask for the
+# umask, so a probe beside it is made with plain defaults (0666 and the
+# umask) and its mode read. Nothing on Windows, where there is no mode.
+proc user_file_mode {path} {
+    if {$::tcl_platform(platform) ne "unix"} return
+    set dir [file dirname $path]
+    for {set i 0} {$i < 100} {incr i} {
+        set probe [file join $dir .[file tail $path].[pid]-[clock microseconds]-$i.mode]
+        if {![catch {open $probe {WRONLY CREAT EXCL}} fh opts]} break
+        if {[lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} { return -options $opts $fh }
+    }
+    close $fh
+    try {
+        set mode [file attributes $probe -permissions]
+    } finally {
+        catch {file delete -force -- $probe}
+    }
+    file attributes $path -permissions $mode
 }
 
 # Bytes to a path through a sibling .part (PartFor) and a rename, so a reader never

@@ -4911,7 +4911,7 @@ test file-export-writes-a-sealed-or-plain-file-in-pieces \
     } -result {1 1 0}
 
 test file-export-leaves-a-users-part-file-alone \
-    {file export to a folder holding the user's own "<name>.part" leaves that file as it was; the scratch file has a name of its own, readable by the user alone, and is gone after; a bad tag leaves no scratch file either} \
+    {file export to a folder holding the user's own "<name>.part" leaves that file as it was; the scratch file has a name of its own and is gone after; the saved file gets a new file's mode (the umask's), not the scratch file's 0600; a bad tag leaves no scratch file either} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
         lassign [image_share] png ct url
         land $url $ct {}
@@ -4920,10 +4920,21 @@ test file-export-leaves-a-users-part-file-alone \
         $::_client file export -url $url -to $dest
         set out [list [up_readb $dest.part] [expr {[up_readb $dest] eq $png}] \
             [llength [glob -nocomplain -directory $::_upcache saved.png.*.part]]]
+        # The saved file has a new file's mode (umask applied), not 0600;
+        # under umask 027 that is 640, so the umask is seen, not assumed.
         if {$::tcl_platform(platform) eq "unix"} {
-            lappend out [format %o [expr {[file attributes $dest -permissions] & 0o777}]]
+            set probe [file join $::_upcache probe.mode]
+            close [open $probe w]
+            set want [format %o [expr {[file attributes $probe -permissions] & 0o777}]]
+            file delete $probe
+            lappend out [expr {[format %o [expr {[file attributes $dest -permissions] & 0o777}]] eq $want}] \
+                [expr {$want ne "600"}]
+            lappend out [llength [glob -nocomplain -directory $::_upcache .saved.png.*.mode]]
+            # A file of the library's own (the cache's) stays 0600.
+            write_file_atomic [file join $::_upcache own.bin] abc
+            lappend out [format %o [expr {[file attributes [file join $::_upcache own.bin] -permissions] & 0o777}]]
         } else {
-            lappend out 600
+            lappend out 1 1 0 600
         }
         set key [::tacky::omemo::random 32]
         set iv [::tacky::omemo::random 12]
@@ -4931,7 +4942,7 @@ test file-export-leaves-a-users-part-file-alone \
         set fh [open $enc wb]; puts -nonewline $fh [string repeat x 64]; close $fh
         lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $enc $enc.out}] \
             [llength [glob -nocomplain -directory $::_upcache bad.enc.out*]]
-    } -result {mine 1 0 600 1 0}
+    } -result {mine 1 0 1 1 0 600 1 0}
 
 test file-a-jet-p2p-file-lands-without-being-read-whole \
     {a direct file under JET lands checked by its tag a piece at a time, kept sealed on the fly} \
