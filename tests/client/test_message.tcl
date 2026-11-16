@@ -5282,6 +5282,73 @@ test message-catchup-walk-reads-again-from-below-the-anchor \
         list [mam_iq_rsm $walk after] [llength [msg_store_latest bob@example.com]]
     } -result {r0 1}
 
+# The re-read below the anchor is needed only when the link dropped within
+# ReorderMarginUs of the anchor's arrival: a stream heard alive longer after
+# it had the late message delivered on it (ReorderSettled). The moment is
+# the one the drop stored (NoteLinkHeard, module_state message/link_heard);
+# a server behind ours has the anchor's stamp moved on by the offset, and
+# with no offset learnt, or no moment stored, the margin stays.
+proc msg_reorder_case {heardAfterUs offsetUs} {
+    set t [ParseTimestamp 2024-01-01T10:00:00Z]
+    msg_store [list \
+        [msg_msg timestamp [expr {$t - 3600000000}] chat_jid alice@example.com server_id r0 body earlier] \
+        [msg_msg timestamp $t chat_jid alice@example.com server_id b0 body delivered]]
+    set ops {}
+    if {$heardAfterUs ne ""} {
+        lappend ops [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            message link_heard [expr {$t + $heardAfterUs}]]
+    }
+    if {$offsetUs ne ""} {
+        lappend ops [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            message server_offset $offsetUs]
+    }
+    if {[llength $ops]} { [$::_client store] commit $ops }
+    msg_ready
+    msg_peek_empty
+    mam_iq_rsm [msg_last_mam_iq] after
+}
+
+test message-catchup-reorder-skipped-after-a-long-heard-stream \
+    {the link heard a minute after the anchor came: the walk goes on after the anchor, nothing re-read} \
+    {*}$msg_common \
+    -body { msg_reorder_case 60000000 0 } -result b0
+
+test message-catchup-reorder-kept-after-a-short-heard-stream \
+    {the link heard two seconds after the anchor came: the walk goes on after the row below it} \
+    {*}$msg_common \
+    -body { msg_reorder_case 2000000 0 } -result r0
+
+test message-catchup-reorder-kept-with-no-stored-heard \
+    {no moment stored (a first connect, a restart of an older install): the walk goes on after the row below the anchor} \
+    {*}$msg_common \
+    -body { msg_reorder_case "" 0 } -result r0
+
+test message-catchup-reorder-kept-with-the-server-behind \
+    {a server two minutes behind: the anchor's stamp may be its, the minute heard is within the margin} \
+    {*}$msg_common \
+    -body { msg_reorder_case 60000000 -120000000 } -result r0
+
+test message-catchup-reorder-kept-with-no-offset \
+    {no server offset learnt: the margin stays} \
+    {*}$msg_common \
+    -body { msg_reorder_case 60000000 "" } -result r0
+
+test message-drop-stores-the-link-heard \
+    {a drop stores when the link was last heard, and a connection that says nothing of it stores nothing} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn fire_disconnect gone
+        set none [catch {[$::_client store] module_get_text [$::_client account_id] message link_heard} v0]
+        set none [expr {$none || $v0 eq ""}]
+        msg_ready
+        set heardMs [expr {[clock milliseconds] - 30000}]
+        $::_client conn set_heard $heardMs 0
+        $::_client conn fire_disconnect gone
+        set v [[$::_client store] module_get_text [$::_client account_id] message link_heard]
+        list $none [expr {$v == $heardMs * 1000}]
+    } -result {1 1}
+
 test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pages -after the last id until complete, past the first walk's page cap} \
     {*}$msg_common \
     -body {

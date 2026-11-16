@@ -258,6 +258,11 @@ snit::type tacky_message {
     # the archive's order (several processes) may have archived before the
     # anchor and not delivered yet when the link dropped.
     typevariable ReorderMarginUs [expr {10 * 1000000}]
+    # When the link was last heard alive before the latest drop (liveness
+    # heard_wall, conn status last_heard_ms), in microseconds, as last
+    # written to the store (module_state message/link_heard, NoteLinkHeard);
+    # 0 for none written by this process.
+    variable LinkHeardStoredUs 0
     # How many stored ids a walk tries, newest first, when the archive no
     # longer knows the one it continues after (ProbeIds), before it reads
     # from the archive's start.
@@ -1122,12 +1127,16 @@ snit::type tacky_message {
             # newest at least ReorderMarginUs below the anchor, re-reading
             # what lies between. Not from a walk's frontier
             # (CatchupAnchor): that is where a walk read to, not a message
-            # that came in.
+            # that came in. Nor when the stream before was heard alive
+            # more than the margin after the anchor came (ReorderSettled):
+            # such a message was delivered on it then.
             set newestTs [tcl::mathfunc::max 0 {*}[dict values $newest]]
-            lassign [$self StoredCursorBelow [dict keys $newest] \
-                [expr {$anchorTs - $ReorderMarginUs}]] rChat rSid rTs
-            if {$anchorTs == $newestTs && $rSid ne ""} {
-                dict set acc reorder [list $rChat $rSid $rTs]
+            if {$anchorTs == $newestTs && ![$self ReorderSettled $anchorTs]} {
+                lassign [$self StoredCursorBelow [dict keys $newest] \
+                    [expr {$anchorTs - $ReorderMarginUs}]] rChat rSid rTs
+                if {$rSid ne ""} {
+                    dict set acc reorder [list $rChat $rSid $rTs]
+                }
             }
         } else {
             set acc [$self CatchupFromStart $acc]
@@ -1240,6 +1249,53 @@ snit::type tacky_message {
             return
         }
         $self StartWalk $acc
+    }
+
+    # Whether the reorder re-read below the anchor (DoCatchup's `reorder`)
+    # is needed no more: a stream was heard alive (StoredLinkHeard) more
+    # than ReorderMarginUs after the anchor, stamped $anchorTs, came. What
+    # the server archived before the anchor and delivered after it came
+    # within the margin, on that stream, then. The anchor's stamp is ours
+    # for a live row and the server's for an archived or delayed one: a
+    # server behind ours by its offset (ServerOffset) has it moved on by
+    # that much, and with no offset learnt it is not judged (the margin
+    # stays; the offset is asked for the next time). No stored moment (a
+    # first connect, or an install from before it was kept) keeps it too.
+    method ReorderSettled {anchorTs} {
+        set heard [$self StoredLinkHeard]
+        if {$heard eq ""} { return 0 }
+        set off [$self ServerOffset]
+        if {$off eq ""} {
+            $self LearnServerOffset
+            return 0
+        }
+        set came [expr {$anchorTs + max(0, -$off)}]
+        expr {$heard - $came > $ReorderMarginUs}
+    }
+
+    # The moment NoteLinkHeard last stored, in microseconds, or "".
+    method StoredLinkHeard {} {
+        if {[catch {[$client store] module_get_text [$client account_id] message link_heard} at]
+                || ![string is wide -strict $at] || $at <= 0} {
+            return ""
+        }
+        return $at
+    }
+
+    # At a drop: when the link was last heard alive (the session's
+    # last_heard_ms, liveness heard_wall), kept in the store for the next
+    # catch-up's ReorderSettled, across a restart too. A connection that
+    # says nothing of it writes nothing.
+    method NoteLinkHeard {} {
+        set st {}
+        catch {set st [$client conn status]}
+        set ms [dict getdef $st last_heard_ms 0]
+        if {![string is wide -strict $ms] || $ms <= 0} return
+        set us [expr {$ms * 1000}]
+        if {$us == $LinkHeardStoredUs} return
+        set LinkHeardStoredUs $us
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] message link_heard $us]]}
     }
 
     # The walk after the peek: the cursor DoCatchup decided, from page 1.
@@ -2948,6 +3004,7 @@ snit::type tacky_message {
         # stream, which holds it whatever that stream offers.
         set Live 0
         $self NoteActivity 1
+        $self NoteLinkHeard
         $self CloseOfflineWindow
         set JoinHistory {}
         # The next session asks again (a room's or the server's software may
