@@ -34,10 +34,17 @@
 #             chats"), whatever the selectors below say
 #   exclude   a list of chat bare JIDs never shown (Telegram's "Excluded
 #             chats"), whatever else holds
+#   chat_accounts     a dict {chat: accounts} narrowing a chat of `chats`
+#             to the accounts (bare JIDs) it was picked on: listed there it
+#             is shown only on those accounts' rows; a chat it does not name
+#             is shown on every account's (since 1.3.0)
+#   exclude_accounts  the same for `exclude`: an excluded chat it names is
+#             left out only on those accounts (since 1.3.0)
 # The criteria come in three kinds (Matches): `exclude`, `accounts`,
 # `muted` and `unread` hold for every chat, a listed one too (Telegram's
 # "exclude muted" and "exclude read" leave out an included chat as well);
-# a chat in `chats` is then shown; any other is shown when the selectors
+# a chat in `chats` is then shown (on the accounts `chat_accounts` gives
+# it, if any); any other is shown when the selectors
 # (`groups`, `jid`, `kind`, `bot`, `channel`) all hold, and -- with no selector -- only when
 # the tag lists no chats (a tag of three chosen chats is those three, not
 # every chat). Without `chats` and `exclude` this is the plain AND of
@@ -69,7 +76,11 @@
 #     </tag>...
 #   </tags>
 # one element per criterion, `groups` and `accounts` as one <group/> or
-# <account/> per value. The stamp decides between devices: the newer list
+# <account/> per value, `chats` and `exclude` as one <chat/> or <exclude/>
+# per chat, or per chat and account when `chat_accounts` or
+# `exclude_accounts` names the chat: <chat acc='me@example.com'>bob@x</chat>
+# (since 1.3.0; an older version ignores the attribute and so shows the
+# chat on every account, and drops it when it saves the tag again). The stamp decides between devices: the newer list
 # wins whole, an equal one is ours (last writer wins, as the mute list).
 #
 # Sync is a synced list of pte_seal.tcl's on every account, declared by
@@ -105,7 +116,9 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts bot channel chats exclude groups jid kind muted unread}
+    typevariable FILTER_KEYS {accounts bot channel chat_accounts chats exclude exclude_accounts groups jid kind muted unread}
+    # The per-chat account lists and the chat list each narrows.
+    typevariable PICK_ACCOUNT_KEYS {chat_accounts chats exclude_accounts exclude}
     # The list criteria and the element each value is written as.
     typevariable LIST_KEYS {accounts account chats chat exclude exclude groups group}
     # The criteria that pick chats; with none of them a tag that lists
@@ -329,25 +342,32 @@ snit::type tacky_tags {
                 chats - exclude {
                     set jids {}
                     foreach a $value {
-                        # A room as the list keys it (?join) is the room.
-                        regsub {\?join$} [string trim $a] {} a
-                        set n [NormJid $a]
-                        if {$n eq ""} { set n [string tolower $a] }
+                        set n [NormChat $a]
                         if {$n ne "" && $n ni $jids} { lappend jids $n }
                     }
                     if {[llength $jids]} { dict set out $key $jids }
                 }
-                accounts {
-                    set accounts {}
-                    foreach a $value {
-                        # What is no JID stays (lowercased) and names no
-                        # account, so the tag shows nothing of it; dropped,
-                        # it would leave a list that names no account and
-                        # so every account's chats.
-                        set n [NormJid $a]
-                        if {$n eq ""} { set n [string tolower [string trim $a]] }
-                        if {$n ne "" && $n ni $accounts} { lappend accounts $n }
+                chat_accounts - exclude_accounts {
+                    if {[catch {dict size $value}]} {
+                        if {!$strict} continue
+                        error "tags set: $key must be a dict of chat to accounts"
                     }
+                    set picks {}
+                    dict for {chat accs} $value {
+                        set chat [NormChat $chat]
+                        if {$chat eq ""} continue
+                        foreach a [NormAccounts $accs] {
+                            if {![dict exists $picks $chat] || $a ni [dict get $picks $chat]} {
+                                dict lappend picks $chat $a
+                            }
+                        }
+                    }
+                    # A chat with no account left is picked on every one:
+                    # no entry.
+                    if {[dict size $picks]} { dict set out $key $picks }
+                }
+                accounts {
+                    set accounts [NormAccounts $value]
                     if {[llength $accounts]} { dict set out accounts $accounts }
                 }
                 default {
@@ -356,7 +376,49 @@ snit::type tacky_tags {
                 }
             }
         }
+        # An account list for a chat its list does not name narrows
+        # nothing: refused from a host, dropped from another device.
+        foreach {key list} $PICK_ACCOUNT_KEYS {
+            if {![dict exists $out $key]} continue
+            set listed [expr {[dict exists $out $list] ? [dict get $out $list] : {}}]
+            set picks {}
+            dict for {chat accs} [dict get $out $key] {
+                if {$chat in $listed} {
+                    dict set picks $chat $accs
+                } elseif {$strict} {
+                    error "tags set: $key names $chat, which $list does not list"
+                }
+            }
+            if {[dict size $picks]} {
+                dict set out $key $picks
+            } else {
+                dict unset out $key
+            }
+        }
         return $out
+    }
+
+    # A chat as the lists keep it: bare, lowercased, a room as the list keys
+    # it (?join) the room; "" for nothing.
+    proc NormChat {a} {
+        regsub {\?join$} [string trim $a] {} a
+        set n [NormJid $a]
+        if {$n eq ""} { set n [string tolower $a] }
+        return $n
+    }
+
+    # A list of accounts as the filters keep them: bare, lowercased, unique.
+    # What is no JID stays (lowercased) and names no account, so the tag
+    # shows nothing of it; dropped, it would leave a list that names no
+    # account and so every account's chats.
+    proc NormAccounts {value} {
+        set accounts {}
+        foreach a $value {
+            set n [NormJid $a]
+            if {$n eq ""} { set n [string tolower [string trim $a]] }
+            if {$n ne "" && $n ni $accounts} { lappend accounts $n }
+        }
+        return $accounts
     }
 
     # A bare JID as the filters compare it; "" for what is no JID.
@@ -395,11 +457,13 @@ snit::type tacky_tags {
     proc Matches {filter acc entry} {
         regsub {\?join$} [dict get $entry jid] {} bare
         set bare [string tolower $bare]
-        if {[dict exists $filter exclude] && $bare in [dict get $filter exclude]} {
+        set me [NormJid $acc]
+        if {[dict exists $filter exclude] && $bare in [dict get $filter exclude]
+                && [PickedOn $filter exclude_accounts $bare $me]} {
             return 0
         }
         if {[dict exists $filter accounts] && [llength [dict get $filter accounts]]
-                && [NormJid $acc] ni [dict get $filter accounts]} {
+                && $me ni [dict get $filter accounts]} {
             return 0
         }
         if {[dict exists $filter unread]} {
@@ -414,7 +478,7 @@ snit::type tacky_tags {
             if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
         }
         set listed [expr {[dict exists $filter chats] ? [dict get $filter chats] : {}}]
-        if {$bare in $listed} { return 1 }
+        if {$bare in $listed && [PickedOn $filter chat_accounts $bare $me]} { return 1 }
         if {[llength $listed]} {
             set selectors 0
             foreach key $SELECTOR_KEYS {
@@ -446,6 +510,17 @@ snit::type tacky_tags {
             if {!$hit} { return 0 }
         }
         return 1
+    }
+
+    # Whether the chat $bare of `chats` or `exclude` holds on account $me:
+    # on every account unless the filter's $key names it, then on those.
+    proc PickedOn {filter key bare me} {
+        if {![dict exists $filter $key]} { return 1 }
+        set picks [dict get $filter $key]
+        if {[catch {dict exists $picks $bare} has] || !$has} { return 1 }
+        set accs [dict get $picks $bare]
+        if {![llength $accs]} { return 1 }
+        return [expr {$me in $accs}]
     }
 
     proc AsBool {value} {
@@ -548,8 +623,21 @@ snit::type tacky_tags {
         return [::tacky::core::xml::write [j tags -ns $NS {
             foreach t $custom {
                 j tag -id [dict get $t id] -name [dict get $t name] {
-                    dict for {key value} [dict get $t filter] {
-                        if {[dict exists $LIST_KEYS $key]} {
+                    set filter [dict get $t filter]
+                    dict for {key value} $filter {
+                        if {$key in {chat_accounts exclude_accounts}} continue
+                        if {$key in {chats exclude}} {
+                            set one [dict get $LIST_KEYS $key]
+                            set picks [expr {[dict exists $filter ${one}_accounts]
+                                ? [dict get $filter ${one}_accounts] : {}}]
+                            foreach v $value {
+                                if {[dict exists $picks $v] && [llength [dict get $picks $v]]} {
+                                    foreach a [dict get $picks $v] { j $one -acc $a -body $v }
+                                } else {
+                                    j $one -body $v
+                                }
+                            }
+                        } elseif {[dict exists $LIST_KEYS $key]} {
                             set one [dict get $LIST_KEYS $key]
                             foreach v $value { j $one -body $v }
                         } else {
@@ -578,16 +666,37 @@ snit::type tacky_tags {
             set name [string trim [xsearch $tagNode -get @name]]
             if {$id eq "" || $name eq "" || [IsBuiltin $id] || $id in $seen} continue
             set filter {}
+            # chat or exclude -> {jid: accounts}; a chat written once
+            # without acc is on every account whatever else names it.
+            set picks {chat {} exclude {}}
+            set anyAcc {chat {} exclude {}}
             foreach child [dict get $tagNode children] {
                 set key [dict get $child tag]
                 set value [xsearch $child -get body]
                 switch -- $key {
                     group   { dict lappend filter groups $value }
                     account { dict lappend filter accounts $value }
-                    chat    { dict lappend filter chats $value }
-                    exclude { dict lappend filter exclude $value }
+                    chat - exclude {
+                        dict lappend filter [expr {$key eq "chat" ? "chats" : "exclude"}] $value
+                        set chat [NormChat $value]
+                        set acc [xsearch $child -get @acc]
+                        if {$acc eq ""} {
+                            dict lappend anyAcc $key $chat
+                        } else {
+                            dict set picks $key $chat [concat \
+                                [expr {[dict exists $picks $key $chat] ? [dict get $picks $key $chat] : {}}] \
+                                [list $acc]]
+                        }
+                    }
                     default { dict set filter $key $value }
                 }
+            }
+            foreach key {chat exclude} {
+                set out1 {}
+                dict for {chat accs} [dict get $picks $key] {
+                    if {$chat ni [dict get $anyAcc $key]} { dict set out1 $chat $accs }
+                }
+                if {[dict size $out1]} { dict set filter ${key}_accounts $out1 }
             }
             lappend seen $id
             lappend out [dict create id $id name $name filter [$self Normalize $filter 0]]

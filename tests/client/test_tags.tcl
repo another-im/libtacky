@@ -812,6 +812,69 @@ test tags-chosen-chats-round-trip {chats and exclude are written one <chat/> and
         list [regexp {<chat>a@example.com</chat><chat>b@example.com</chat><exclude>c@example.com</exclude>} $xml] $filter
     } -result {1 {chats {a@example.com b@example.com} exclude c@example.com}}
 
+# -- the account a chosen chat was picked on (since 1.3.0) --------------------
+
+test tags-pick-accounts-are-kept-canonical {chat_accounts and exclude_accounts are {chat: accounts}, chats and accounts bare and lowercased; a chat with no account left is on every account} \
+    {*}$tags_env -body {
+        set t [tacky tags set -name X -filter [list \
+            chats {alice@example.com bob@example.org room@muc.example.com} \
+            chat_accounts [list Alice@Example.com/phone [list User@Example.com/desk user@example.com Other@example.net] \
+                room@muc.example.com?join [list $acc] bob@example.org {}] \
+            exclude {carol@example.com} exclude_accounts [list carol@example.com [list $acc2]]]]
+        dict get $t filter
+    } -result {chat_accounts {alice@example.com {user@example.com other@example.net} room@muc.example.com user@example.com} chats {alice@example.com bob@example.org room@muc.example.com} exclude carol@example.com exclude_accounts {carol@example.com other@example.net}}
+
+test tags-pick-accounts-refused-when-wrong {strict set refuses an account list that is no dict or names a chat its list does not list} \
+    {*}$tags_env -body {
+        list [catch {tacky tags set -name X -filter {chats {a@example.com} chat_accounts {a@example.com}}} e1] $e1 \
+            [catch {tacky tags set -name X -filter {chats {a@example.com} chat_accounts {b@example.com user@example.com}}} e2] $e2 \
+            [catch {tacky tags set -name X -filter {exclude_accounts {b@example.com user@example.com}}} e3] $e3 \
+            [tag_ids]
+    } -result {1 {tags set: chat_accounts must be a dict of chat to accounts} 1 {tags set: chat_accounts names b@example.com, which chats does not list} 1 {tags set: exclude_accounts names b@example.com, which exclude does not list} {all unread groupchats}}
+
+test tags-match-pick-accounts {a chosen or excluded chat with accounts holds only on those accounts' rows; without, on every account} \
+    {*}$tags_env -body {
+        set row [dict create jid alice@example.com kind chat unread 0]
+        set room [dict create jid room@muc.example.com?join kind muc unread 0]
+        set chosen [list chats {alice@example.com room@muc.example.com} \
+            chat_accounts [list alice@example.com [list $acc]]]
+        set besides [list kind muc chats {alice@example.com} chat_accounts [list alice@example.com [list $acc2]]]
+        set excluded [list exclude {room@muc.example.com} exclude_accounts [list room@muc.example.com [list $acc2]]]
+        list \
+            [::tacky_tags::Matches $chosen $acc $row] [::tacky_tags::Matches $chosen USER@example.com/x $row] \
+            [::tacky_tags::Matches $chosen $acc2 $row] \
+            [::tacky_tags::Matches $chosen $acc $room] [::tacky_tags::Matches $chosen $acc2 $room] \
+            [::tacky_tags::Matches $besides $acc $row] [::tacky_tags::Matches $besides $acc2 $row] \
+            [::tacky_tags::Matches $besides $acc $room] \
+            [::tacky_tags::Matches $excluded $acc $room] [::tacky_tags::Matches $excluded $acc2 $room]
+    } -result {1 1 0 1 1 0 1 1 1 0}
+
+test tags-match-pick-accounts-over-two-accounts {match: a chat chosen on one account is shown on that account's row alone, the same JID on the other account not} \
+    {*}$tags_env -body {
+        set c2 [tags_second]
+        tags_roster alice@example.com name Alice
+        $c2 roster StoreItem [j item -jid alice@example.com -name Alice -subscription both]
+        set id [dict get [tacky tags set -name A -filter [list chats {alice@example.com} \
+            chat_accounts [list alice@example.com [list $acc2]]]] id]
+        set any [dict get [tacky tags set -name B -filter {chats {alice@example.com}}] id]
+        list [lmap m [tacky tags match -id $id] {list [dict get $m acc] [dict get $m jid]}] \
+            [lsort [lmap m [tacky tags match -id $any] {dict get $m acc}]]
+    } -result {{{other@example.net alice@example.com}} {other@example.net user@example.com}}
+
+test tags-pick-accounts-round-trip {a chat with accounts is one <chat acc=''/> per account, read back so by a fresh module; a chat also written without acc is on every account; an older list reads as before} \
+    {*}$tags_env -body {
+        tacky tags set -name C -filter [list chats {a@example.com b@example.com} \
+            chat_accounts [list a@example.com [list $acc $acc2]] \
+            exclude {c@example.com} exclude_accounts [list c@example.com [list $acc]]]
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set filter [dict get [lindex [fresh list] end] filter]
+        set mixed [fresh Parse {<tags xmlns='urn:tacky:tags:0'><tag id='t00000001' name='M'><chat acc='Me@x.example'>D@x.example</chat><chat>d@x.example</chat><chat acc='me@x.example'>e@x.example</chat><exclude acc='y@x.example'>f@x.example</exclude></tag></tags>}]
+        fresh destroy
+        list [regexp {<chat acc=.user@example.com.>a@example.com</chat><chat acc=.other@example.net.>a@example.com</chat><chat>b@example.com</chat><exclude acc=.user@example.com.>c@example.com</exclude>} $xml] \
+            $filter [dict get [lindex $mixed 0] filter]
+    } -result {1 {chat_accounts {a@example.com {user@example.com other@example.net}} chats {a@example.com b@example.com} exclude c@example.com exclude_accounts {c@example.com user@example.com}} {chat_accounts {e@x.example me@x.example} chats {d@x.example e@x.example} exclude f@x.example exclude_accounts {f@x.example y@x.example}}}
+
 # -- bot and channel: People, Bots, Groups, Channels (since 1.2.0-beta5) -------
 
 # Mark a contact as a bot and a room as a channel the way caps.tcl and
