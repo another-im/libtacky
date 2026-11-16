@@ -393,5 +393,51 @@ namespace eval ::test::muc_captcha_int {
                 [lindex $out 1] [lindex $out 2] [expr {"SHA-256" in [lindex $out 3]}] [expr {"ocr" in [lindex $out 3]}]
         } -result {joined 0 message 1 iq set 1 0}
 
+    # Since 1.2.15 (lane PW, 2026-11-16): the app follows (MUC/Sub) every
+    # room it joins, after each connect too. The patched room challenges a
+    # subscribe as it does a join and keeps one held stanza per full JID: a
+    # subscribe sent beside the join displaced it and the join never
+    # completed; and a subscriber let through the CAPTCHA kills an ejabberd
+    # 26.09 room at its next stanza (its handle_info takes the subscribe's
+    # reply for the room's state). Now the subscribe waits for the join, its
+    # challenge is not answered and the subscribe fails: romeo is in, the
+    # host was asked nothing, and the room still carries juliet's message.
+    test muc-captcha-int-ejabberd-join-and-follow-together \
+        {a join and a MUC/Sub subscribe to the patched captcha-protected room at once: romeo is in, the subscribe fails on the room's CAPTCHA with no <Challenge>, and the room lives on} \
+        -constraints {withServer notProsody notMongoose notOpenfire roomPow} \
+        -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
+        -cleanup { ::test::muc_captcha_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set room [captchaRoom $JULIET]
+            set c [tacky client $ROMEO]
+            set var [namespace current]::_sub
+            set $var ""
+            set jvar [namespace current]::_joined
+            set $jvar ""
+            set jtag [tacky listen muc <Joined> -acc $ROMEO -jid $room [list apply {{v ev} { set $v joined }} $jvar]]
+            $c muc join -jid $room -nick romeo
+            $c mucsub subscribe -jid $room -nick romeo \
+                -command [list apply {{v r} { set $v subscribed }} $var] \
+                -onerror [list apply {{v e} { set $v $e }} $var]
+            wait_var $jvar $TIMEOUT
+            wait_var $var $TIMEOUT
+            tacky unlisten $jtag
+            [tacky client $JULIET] message send -chat ${room}?join -body "still here"
+            set said ""
+            set end [expr {[clock milliseconds] + $TIMEOUT}]
+            while {$said eq "" && [clock milliseconds] < $end} {
+                after 200 [list set [namespace current]::tick 1]
+                vwait [namespace current]::tick
+                foreach m [wait_call $c message history -chat ${room}?join -limit 20] {
+                    if {[string first "still here" $m] >= 0} { set said "still here" }
+                }
+            }
+            list [set $jvar] [set $var] [$c muc is_joined -jid $room] \
+                [$c mucsub subscribed -jid $room] [llength $::test::muc_captcha_int::Challenges] $said
+        } -result {joined {The room asks a CAPTCHA to subscribe} 1 0 0 {still here}}
+
     componentDown
 }

@@ -48,8 +48,14 @@
 # or the challenger refuses the answer; it then answers the other fields
 # (a CAPTCHA beside the proof) or cancels.
 #
+# A room's challenge to our MUC/Sub subscribe (mucsub.tcl), no join of ours
+# to it in flight, is neither solved nor the host's (since 1.2.15): ejabberd
+# 26.09 lets a subscriber through its CAPTCHA by taking the subscribe's reply
+# for the room's state, and the room dies at its next stanza. The challenge
+# is dropped and mucsub fails the subscribe (ChallengedSubscribe).
+#
 # Who may ask (ROBOTS.md §6). A challenge is taken from our own server, from
-# a room we know (one we are in, joining or have bookmarked) by its bare
+# a room we know (one we are in, joining, subscribing to or have bookmarked) by its bare
 # JID or our own occupant JID in it -- from any other room/nick it is an
 # occupant's, never taken as a challenge, and goes on to muc as the
 # occupant's message -- and from a
@@ -123,13 +129,31 @@ snit::type tacky_captcha {
     # our own account's), and a room's only while our join to it is in
     # flight. A room we are in already, or have only bookmarked, could have
     # a core kept busy for as long as it likes (audit 2026-10-30 A1 M1):
-    # its challenge is the host's.
+    # its challenge is the host's. One on our MUC/Sub subscribe is neither
+    # (SubscribeChallenged).
     method SolvesFor {from} {
         set bare [jid norm [jid bare $from]]
         set mine [jid norm [$client cget -jid]]
         if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
-        if {[catch {$client muc IsJoining $bare} joining]} { return 0 }
-        return $joining
+        if {![catch {$client muc IsJoining $bare} joining] && $joining} { return 1 }
+        return 0
+    }
+
+    # Whether $from is a room challenging our MUC/Sub subscribe to it rather
+    # than a join (none in flight): mucsub is told, and fails it.
+    method SubscribeChallenged {from} {
+        set bare [jid norm [jid bare $from]]
+        if {![$self Subscribing $bare]} { return 0 }
+        if {![catch {$client muc IsJoining $bare} joining] && $joining} { return 0 }
+        jlog inform "captcha from $from: a challenge to our MUC/Sub subscribe; not answered, the subscribe fails"
+        catch {$client mucsub ChallengedSubscribe $bare}
+        return 1
+    }
+
+    # Whether a MUC/Sub subscribe of ours to $bare is unanswered.
+    method Subscribing {bare} {
+        if {[catch {$client mucsub IsSubscribing $bare} subscribing]} { return 0 }
+        return $subscribing
     }
 
     destructor {
@@ -247,6 +271,13 @@ snit::type tacky_captcha {
 
         set text [string trim [xsearch $stanza body -get body]]
         set about [dict getdef $values from ""]
+        # A room's challenge to our MUC/Sub subscribe (no join of ours in
+        # flight, since 1.2.15): not answered and not the host's -- the
+        # subscribe fails (mucsub ChallengedSubscribe says why).
+        if {[$self SubscribeChallenged $from]} {
+            $self Forget $id
+            return 1
+        }
         set tell [list -id $id -from $from -about $about -known $known \
             -text $text -form [dict get $Pending($id) form] -media $media]
         if {$known && [$self SolvesFor $from] && [$self StartPow $id $form $from $about $tell]} { return 1 }
@@ -418,11 +449,11 @@ snit::type tacky_captcha {
         expr {$mine ne "" && $mine eq $nick}
     }
 
-    # A room we are in, joining or have bookmarked.
+    # A room we are in, joining, subscribing to or have bookmarked.
     method IsRoom {bare} {
         if {![catch {$client message IsKnownRoom $bare} known] && $known} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
-        return 0
+        return [$self Subscribing $bare]
     }
 
     # Whether message.tcl's stranger rule drops a stanza from $from (its

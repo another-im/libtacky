@@ -690,6 +690,47 @@ test captcha-pow-from-a-bookmarked-room-not-joining-is-the-hosts \
         list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
     } -result {pw14 1 {}}
 
+# Since 1.2.15 (lane PW, 2026-11-16): ejabberd challenges a MUC/Sub
+# subscribe as it does a join, and the app follows every room it joins. A
+# subscriber let through the CAPTCHA kills an ejabberd 26.09 room at its next
+# stanza, so the challenge is never answered nor the host's: the subscribe
+# fails at once, and the room, a known asker then, is no stranger.
+proc captcha_subscribe {room} {
+    set ::suberr ""
+    $::_client mucsub subscribe -jid $room -nick me \
+        -command {apply {{r} { set ::suberr ok }}} -onerror {apply {{e} { set ::suberr $e }}}
+    $::_client.conn clear
+}
+
+test captcha-pow-a-rooms-challenge-to-our-subscribe-fails-it {a room we are in that challenges our MUC/Sub subscribe to it: nothing solved or sent, no <Challenge>, and the subscribe fails saying so} \
+    {*}$captcha_common \
+    -body {
+        captcha_joined room@conference.example.com
+        captcha_subscribe room@conference.example.com
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw30 a 0]
+        list $::ch [captcha_pow_iq 200] $::suberr [$::_client mucsub IsSubscribing room@conference.example.com]
+    } -result {{} {} {The room asks a CAPTCHA to subscribe} 0}
+
+test captcha-pow-a-room-we-subscribe-to-is-no-stranger {with the stranger rule closed, a room we are only subscribing to (no join, no bookmark) is a known asker: its challenge fails the subscribe and is not dropped as a stranger's} \
+    {*}$captcha_common \
+    -body {
+        captcha_closed
+        captcha_subscribe sub@conference.example.com
+        $::_client.conn feed [captcha_pow_msg sub@conference.example.com pw31 b 0 sub@conference.example.com/me]
+        list $::ch $::blocked $::suberr
+    } -result {{} {} {The room asks a CAPTCHA to subscribe}}
+
+test captcha-pow-a-join-in-flight-is-still-solved-beside-a-subscribe {a room's challenge while our join to it is in flight is the join's, solved as before, even with a subscribe of ours out} \
+    {*}$captcha_common \
+    -body {
+        captcha_subscribe room@conference.example.com
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw32 a 0]
+        set iq [captcha_pow_iq]
+        list $::ch [xsearch $iq -get @to] $::suberr
+    } -result {{} room@conference.example.com {}}
+
 test captcha-pow-leaving-the-room-stops-the-solve \
     {leaving a room while its proof of work is solved stops the solve: nothing is sent and no <Challenge> follows} \
     {*}$captcha_common \

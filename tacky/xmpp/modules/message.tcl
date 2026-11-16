@@ -4690,9 +4690,10 @@ snit::type tacky_message {
     # plain 1:1 chat with a room's own JID, which a host made by opening the
     # room's bare JID as a contact's (a call-tier notice that named the room
     # so, an older build's archive page), comes back as the room's. It is
-    # one when it holds nothing but the room's relayed invites to itself
-    # and our own sends (each went to the room as a 1:1 message, which a
-    # room refuses), and the JID is a room: one on record (a bookmark, a
+    # one when it holds nothing but the room's relayed invites to itself,
+    # its XEP-0158 challenges (since 1.2.15) and our own sends (each went
+    # to the room as a 1:1 message, which a room refuses), and the JID is a
+    # room: one on record (a bookmark, a
     # room known or subscribed to, rows in its room?join chat), or else, for
     # one holding the room's invites, one whose disco#info answers with a
     # conference identity. Then its invites are filed in room?join as a
@@ -4705,6 +4706,11 @@ snit::type tacky_message {
     method TidyRoomChats {} {
         set cands [dict create]
         foreach chat [$messagestore selfInviteChats] { dict set cands $chat invites }
+        # A room's challenges filed as a contact's messages (since 1.2.15):
+        # disco#info says whether the JID is a room, as for its invites.
+        foreach chat [$messagestore selfChallengeChats] {
+            if {![dict exists $cands $chat]} { dict set cands $chat invites }
+        }
         if {![catch {$client bookmarks Rows} bms]} {
             foreach bm $bms {
                 set room [dict getdef $bm jid ""]

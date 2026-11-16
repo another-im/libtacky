@@ -3716,7 +3716,9 @@ snit::type tacky_messagestore {
     # but what a host that took the room for a contact leaves there (since
     # 1.2.8, message.tcl TidyRoomChats): the room's own invites to itself,
     # our own sends (each went to the room as a 1:1 message, which a room
-    # refuses), holes; and at least one message. An incoming row of any
+    # refuses), the room's own XEP-0158 challenges (since 1.2.15: its
+    # captcha on our join or MUC/Sub subscribe, a <captcha/> in the row's
+    # stanza), holes; and at least one message. An incoming row of any
     # other kind is someone's word, and keeps it.
     method onlyRoomChatRows {chatJid} {
         expr {[Exists $db {SELECT 1 FROM chat_message
@@ -3724,7 +3726,19 @@ snit::type tacky_messagestore {
               && ![Exists $db {SELECT 1 FROM chat_message
                   WHERE account_id=$account AND chat_jid=$chatJid AND kind != 'hole'
                     AND (kind != 'message'
-                         OR (own_id = '' AND (invite = '' OR invite_room != chat_jid)))}]}
+                         OR (own_id = '' AND (invite = '' OR invite_room != chat_jid)
+                             AND NOT (from_jid = chat_jid
+                                      AND instr(raw_xml, 'urn:xmpp:captcha') > 0)))}]}
+    }
+
+    # The plain chats holding a XEP-0158 challenge from their own JID (a
+    # room's, filed as a contact's message): TidyRoomChats' candidates
+    # beside the self-invite chats (since 1.2.15).
+    method selfChallengeChats {} {
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND kind='message' AND own_id = ''
+              AND from_jid = chat_jid AND instr(raw_xml, 'urn:xmpp:captcha') > 0
+              AND chat_jid NOT LIKE '%?join' AND chat_jid NOT LIKE '%/%'}
     }
 
     # The invite rows of $chatJid to its own JID, each as the row dict

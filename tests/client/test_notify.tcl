@@ -106,6 +106,24 @@ test notify-sealed-notice-carries-the-message-ids {the call tier's notice (calli
         }
     } -result {{m8 arch-8} {orig-9 room-9} {{} {}}}
 
+test notify-sealed-captcha-challenge-is-no-notice {a room's XEP-0158 challenge kept by the call tier tells nothing: it named the room as a person's chat (since 1.2.15)} \
+    -body {
+        set ch [j message -id c1 -from discuss@conference.example.com -to user@test.example.com/res {
+            j body -body "Your subscription request and/or messages to discuss@conference.example.com have been blocked. To unblock your subscription request, solve the proof of work"
+            j no-store -ns urn:xmpp:hints
+            j captcha -ns urn:xmpp:captcha {
+                j x -ns jabber:x:data -type form {
+                    j field -type hidden -var FORM_TYPE { j value -body urn:xmpp:captcha }
+                }
+            }
+        }]
+        set plain [j message -id c2 -from discuss@conference.example.com -to user@test.example.com/res {
+            j body -body "hello"
+        }]
+        list [::tacky::callinbox::notice $ch user@test.example.com/res ""] \
+            [dict get [::tacky::callinbox::notice $plain user@test.example.com/res ""] kind]
+    } -result {{} chat}
+
 test notify-own-send-silent {our own message never alerts} \
     {*}$notify_common -body {
         tacky message send -acc $acc -chat alice@example.com -body "hi"
