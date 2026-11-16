@@ -665,6 +665,22 @@ each fault a seed met as a finding and go on. Not done: a live stanza that raise
 to the view (a fault row there would freeze half-done state, and its ids
 would make the archive's copy a duplicate); a quarantine of such stanzas,
 replayed by the version that fixes them, is the follow-up.
+Review r12 (FL-REVIEW H1/M3/L4/L5): an error of the storage's own is no
+fault (messagestore StorageError: a closed store's errorcode, or SQLite's
+words for busy, locked, full, I/O, corrupt, memory, interrupt, which
+tclsqlite gives as text with no errorcode). It raises in CatchupPage and
+RowToDict as before 1.2.14, so a page that met a lock held by a `storage
+export` is not committed, its frontier not moved, and the next connect
+walks it again; making it a fault had lost those messages for good. A
+faulted result bounds and counts nothing (CatchupPage puts back what the
+page had gathered before it) and leaves a row in its place
+(FaultPlaceholder: stamp, sender, archive id, the result in raw_xml, notice
+`{type fault}`, which RowToDict reads as FaultRow with `fault filed`; as a
+notice it is no last message, unread or alert, and the archive's copy is
+its duplicate). FaultText is English and only the fallback: hosts key on
+`fault`. messagestore transaction passes a `return` in its script on to
+the caller, as the sqlite3 command's own does, and CatchupPage raises a
+result body's return again, so it leaves the page as it reads.
 
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
