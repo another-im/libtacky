@@ -292,7 +292,7 @@ snit::type tacky_notify {
         # nor a network's service message (docs/protocol/service-0.md §4:
         # "never unread, never notified"; interop C5).
         if {[dict exists $opts(-message) content]
-                && [dict get $opts(-message) content type] in {omemo_session service}} return
+                && [dict get $opts(-message) content type] in {omemo_session service muc_membership}} return
         # An OMEMO message this device cannot read, alone or a day's run of
         # them, is nothing the user can read either (message.tcl,
         # "OMEMO messages this device cannot read").

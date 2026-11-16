@@ -4658,6 +4658,20 @@ proc NoticeBody {n} {
             }
             return "$who set disappearing messages to [EphemeralSpan $s]"
         }
+        muc_membership {
+            # A members-only room's change in who belongs (muc.tcl,
+            # "membership notices"), named by nick, else by JID.
+            set who [dict getdef $n nick ""]
+            if {$who eq ""} { set who [dict getdef $n jid ""] }
+            switch -- [dict getdef $n kind ""] {
+                joined { return "$who joined" }
+                left { return "$who left" }
+                removed { return "$who was removed" }
+                banned { return "$who was banned" }
+                renamed { return "$who is now [dict getdef $n new_nick ""]" }
+            }
+            return ""
+        }
         service {
             # A network's service message (service-0.md): the gateway's
             # English words, which name who did it, else tacky's own.

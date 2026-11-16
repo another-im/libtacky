@@ -3687,6 +3687,14 @@ snit::type tacky_muc {
         set occupant [$self ParseItem $mucX $nick $stanza]
         if {![dict exists $occs $nick]} {
             dict set HereSince($roomJid) $nick [clock microseconds]
+        } elseif {[dict get $Rooms($roomJid) joined]
+                && [dict get $occs $nick affiliation] ne ""} {
+            # An occupant's affiliation changed while we are in (a join's
+            # own presences are first seen, never a change).
+            $self AffiliationMembership $roomJid $nick [$self OccupantRealJid $occupant] \
+                [MemberClass [dict get $occs $nick affiliation]] \
+                [dict get $occupant affiliation] $stanza \
+                [xsearch $mucX item actor -get @nick]
         }
         dict set Rooms($roomJid) occupants $nick $occupant
         if {![dict get $Rooms($roomJid) joined]} { dict set Rooms($roomJid) told 1 }
@@ -3787,6 +3795,9 @@ snit::type tacky_muc {
         # Nick change (status 303)
         if {303 in $codes} {
             set newNick [xsearch $mucX item -get @nick]
+            if {!$isSelf && [dict get $Rooms($roomJid) joined]} {
+                $self UnavailableMembership $roomJid $nick $occupant $codes $mucX $stanza
+            }
             # Remove old nick from occupants
             set occs [dict get $Rooms($roomJid) occupants]
             dict unset occs $nick
@@ -3835,6 +3846,9 @@ snit::type tacky_muc {
             return
         }
 
+        if {[dict get $Rooms($roomJid) joined] && 303 ni $codes} {
+            $self UnavailableMembership $roomJid $nick $occupant $codes $mucX $stanza
+        }
         $self NoteUnavailable $roomJid $occupant
         $self emit muc <Unavailable> \
             -jid $roomJid -nick $nick -reason $reason -codes $codes \
@@ -4067,7 +4081,7 @@ snit::type tacky_muc {
             # own message, from its bare JID, naming them (what Prosody sends
             # the occupants; XEP-0045 §9). Who reads a members-only room is
             # what it says (tacky_omemo).
-            if {$mucX ne "" && $nick eq "" && [$self RoomAffiliationNotice $roomJid $mucX]} {
+            if {$mucX ne "" && $nick eq "" && [$self RoomAffiliationNotice $roomJid $mucX $stanza]} {
                 return 1
             }
             # Config change notifications come as groupchat with muc#user
@@ -4100,12 +4114,13 @@ snit::type tacky_muc {
         }
 
         # The room's own notice of an affiliation change, sent as a normal
-        # message (see the groupchat case above).
+        # message (see the groupchat case above); Prosody 13 marks a ban's
+        # with 301 (since 1.3.0 taken too). 101 is ours, below.
         if {$fromRoom && $mucX ne ""} {
             set noticeRoom [jid norm $from]
             if {[info exists Rooms($noticeRoom)] && [dict get $Rooms($noticeRoom) joined]
-                    && [$self ParseStatusCodes $mucX] eq ""
-                    && [$self RoomAffiliationNotice $noticeRoom $mucX]} {
+                    && [lsearch -not -exact -all -inline [$self ParseStatusCodes $mucX] 301] eq ""
+                    && [$self RoomAffiliationNotice $noticeRoom $mucX $stanza]} {
                 return 1
             }
         }
@@ -4331,17 +4346,209 @@ snit::type tacky_muc {
     # 1 when $mucX of the room's own message names someone's new
     # affiliation (<item jid=... affiliation=.../>), told as
     # <AffiliationChanged>.
-    method RoomAffiliationNotice {roomJid mucX} {
+    method RoomAffiliationNotice {roomJid mucX {stanza ""}} {
         set item [lindex [xsearch $mucX item] 0]
         if {$item eq ""} { return 0 }
         set target [xsearch $item -get @jid]
         set affil [xsearch $item -get @affiliation]
         if {$target eq "" || ![jid valid $target]
                 || $affil ni {owner admin member none outcast}} { return 0 }
+        set real [jid norm [jid bare $target]]
+        set prior [$self PriorClass $roomJid $real]
         $self NoteAffiliation $roomJid $target $affil
+        $self AffiliationMembership $roomJid [xsearch $item -get @nick] $real $prior $affil \
+            $stanza [xsearch $item actor -get @nick]
         $self emit muc <AffiliationChanged> \
             -jid $roomJid -target [jid norm [jid bare $target]] -affiliation $affil
         return 1
+    }
+
+    # -- membership notices (since 1.3.0) ---------------------------------
+    #
+    # In a members-only room that is no gateway's (a broadcast channel, a
+    # Telegram group: its network tells these itself), a change in who
+    # belongs is a notice row in the room's chat (content type
+    # `muc_membership`, kind joined|left|removed|banned|renamed, nick, jid,
+    # new_nick): someone given an affiliation (joined), one taken
+    # away (left: 321, or the room's affiliation notice naming none), a kick
+    # (removed: 307), a ban (banned: 301, or outcast), a new nick (renamed:
+    # 303). Only what the room tells as it happens, while we are in it or
+    # subscribed to it (MUC/Sub): never a join's or a rejoin's presences,
+    # which carry no such codes and whose affiliations are first seen, and
+    # never about ourselves. Plain comings and goings are no notice.
+    #
+    # Kept per account (module state muc_membership, by room): each
+    # person's last class told (in, out, outcast) and its stamp, so a change
+    # told again -- a MUC/Sub event after a reconnect, the room's notice and
+    # a presence for one change -- is filed once, across restarts. A notice
+    # is never unread, notified or the chat's preview (messagestore: a row
+    # with a notice).
+    typevariable MembershipKeep 500
+    typevariable MembershipEchoUs 10000000
+    # room -> {who {class C ts T}}, read once
+    variable MembershipOf -array {}
+    # {room change who} -> microseconds told, for an echo within
+    # MembershipEchoUs
+    variable MembershipRecent {}
+
+    method MembershipNotices {roomJid} {
+        if {[info exists Hidden($roomJid)]} { return 0 }
+        # A gateway's room (urn:tacky:room:1, any kind) is told by its
+        # network's own service messages (a Telegram "joined"), never twice.
+        if {[$self KindOf $roomJid] ne ""} { return 0 }
+        return [dict get [$self PrivacyOf $roomJid] members_only]
+    }
+
+    proc MemberClass {affil} {
+        switch -- $affil {
+            owner - admin - member { return in }
+            none { return out }
+            outcast { return outcast }
+        }
+        return ""
+    }
+
+    method MembershipState {roomJid} {
+        if {![info exists MembershipOf($roomJid)]} {
+            set v ""
+            catch {set v [[$client store] module_get_text [$client account_id] \
+                muc_membership [list $roomJid]]}
+            if {[catch {dict size $v}]} { set v "" }
+            set MembershipOf($roomJid) $v
+        }
+        return $MembershipOf($roomJid)
+    }
+
+    method KeepMembership {roomJid who class ts} {
+        set state [$self MembershipState $roomJid]
+        dict set state $who [dict create class $class ts $ts]
+        if {[dict size $state] > $MembershipKeep} {
+            set rows [lsort -integer -index 1 [lmap {k v} $state {
+                list $k [dict get $v ts]
+            }]]
+            foreach r [lrange $rows 0 end-$MembershipKeep] {
+                dict unset state [lindex $r 0]
+            }
+        }
+        set MembershipOf($roomJid) $state
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_membership [list $roomJid] $state]]}
+    }
+
+    # The class $real (or nick) had before this change, as far as it is
+    # known: the room's member list where it is whole, else what was last
+    # told; "" when nothing says.
+    method PriorClass {roomJid who} {
+        set list [$self MemberList $roomJid]
+        if {[string first "nick:" $who] != 0 && [dict exists [dict get $list members] $who]} {
+            return in
+        }
+        set state [$self MembershipState $roomJid]
+        if {[dict exists $state $who]} { return [dict get $state $who class] }
+        if {[dict get $list list] eq "complete"} { return out }
+        return ""
+    }
+
+    # File a notice of $change about $nick ($real its bare JID, "" when the
+    # room does not say). -class is the class it leaves them in (joined,
+    # left, banned), -stanza the stanza that told it (its XEP-0203 stamp
+    # dates the row), -new_nick as the room said; -actor (the nick that did
+    # it) is not kept.
+    method Membership {roomJid change nick real args} {
+        array set opts {-class "" -stanza "" -new_nick "" -actor ""}
+        array set opts $args
+        if {![$self MembershipNotices $roomJid]} return
+        if {$real ne ""} {
+            if {[catch {jid norm [jid bare $real]} real]} { set real "" }
+        }
+        if {$real ne "" && [$self IsOwn $real]} return
+        if {$real eq "" && $nick eq ""} return
+        set who [expr {$real ne "" ? $real : "nick:$nick"}]
+        set now [clock microseconds]
+        set ts $now
+        if {$opts(-stanza) ne ""} {
+            set st [ParseTimestamp [xsearch $opts(-stanza) delay -ns urn:xmpp:delay -get @stamp]]
+            # A room we are in tells changes as they happen: a delayed one
+            # there is its history replayed at a join.
+            if {$st ne "" && [info exists Rooms($roomJid)]} return
+            if {$st ne "" && $st < $now} { set ts $st }
+        }
+        # One change told twice at once (a presence and the room's notice,
+        # a joined room's presence and its MUC/Sub event).
+        set key [list $roomJid $change $who]
+        set recent {}
+        foreach {k t} $MembershipRecent {
+            if {$now - $t < $MembershipEchoUs} { lappend recent $k $t }
+        }
+        set MembershipRecent $recent
+        if {[dict exists $MembershipRecent $key]} return
+        set state [$self MembershipState $roomJid]
+        set last [expr {[dict exists $state $who] ? [dict get $state $who] : ""}]
+        if {$last ne "" && $ts < $now && $ts <= [dict get $last ts]} return
+        if {$opts(-class) ne ""} {
+            if {$last ne "" && [dict get $last class] eq $opts(-class)} return
+            $self KeepMembership $roomJid $who $opts(-class) $ts
+        } elseif {$change in {removed}} {
+            $self KeepMembership $roomJid $who \
+                [expr {$last eq "" ? "in" : [dict get $last class]}] $ts
+        }
+        # A later change of theirs ends the echo window of the one before:
+        # joined, left and joined again are three.
+        foreach k [dict keys $MembershipRecent] {
+            if {[lindex $k 0] eq $roomJid && [lindex $k 2] eq $who} {
+                dict unset MembershipRecent $k
+            }
+        }
+        dict set MembershipRecent $key $now
+        set notice [dict create type muc_membership kind $change nick $nick jid $real]
+        if {$opts(-new_nick) ne ""} { dict set notice new_nick $opts(-new_nick) }
+        set chat ${roomJid}?join
+        set msg [dict create timestamp $ts chat_jid $chat \
+            from_jid "" body "" server_status "" notice $notice]
+        if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
+            jlog warn "$roomJid: a membership notice could not be filed: $inserted"
+            return
+        }
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chat \
+            -message [lindex [$client message messagestore get ids $chat $inserted] 0]
+    }
+
+    # A change of affiliation, from what it was ($prior class) to $affil:
+    # the notice it is, if any.
+    method AffiliationMembership {roomJid nick real prior affil stanza {actor ""}} {
+        set class [MemberClass $affil]
+        if {$class eq "" || $class eq $prior} return
+        switch -- $class {
+            in { set change joined }
+            out {
+                # Out of what they were never in is no change.
+                if {$prior ni {in ""}} return
+                set change left
+            }
+            outcast { set change banned }
+        }
+        $self Membership $roomJid $change $nick $real -class $class \
+            -stanza $stanza -actor $actor
+    }
+
+    # Another occupant's unavailable presence with its codes ($occupant as
+    # ParseItem read it), in a room we are in or subscribed to.
+    method UnavailableMembership {roomJid nick occupant codes mucX stanza} {
+        set real [$self OccupantRealJid $occupant]
+        set actor [xsearch $mucX item actor -get @nick]
+        if {303 in $codes} {
+            set newNick [xsearch $mucX item -get @nick]
+            if {$newNick ne "" && $newNick ne $nick} {
+                $self Membership $roomJid renamed $nick $real -new_nick $newNick -stanza $stanza
+            }
+        } elseif {301 in $codes || [dict get $occupant affiliation] eq "outcast"} {
+            $self Membership $roomJid banned $nick $real -class outcast -stanza $stanza -actor $actor
+        } elseif {307 in $codes && 333 ni $codes} {
+            $self Membership $roomJid removed $nick $real -stanza $stanza -actor $actor
+        } elseif {321 in $codes} {
+            $self Membership $roomJid left $nick $real -class out -stanza $stanza -actor $actor
+        }
     }
 
     method OnGroupchatMessage {roomJid nick stanza} {
@@ -4833,7 +5040,7 @@ snit::type tacky_muc {
 
         # From the room itself: an affiliation of someone not in it.
         if {$nick eq ""} {
-            $self RoomAffiliationNotice $room $mucX
+            $self RoomAffiliationNotice $room $mucX $stanza
             return
         }
         if {!$isPresence} return
@@ -4849,12 +5056,17 @@ snit::type tacky_muc {
             if {301 in $codes} {
                 $self emit muc <Banned> -jid $room -nick $nick -actor $actor -reason $reason
             }
+            $self UnavailableMembership $room $nick $occupant $codes $mucX $stanza
             $self NoteUnavailable $room $occupant
             $self emit muc <Unavailable> -jid $room -nick $nick -reason $reason \
                 -codes $codes -occupant [$self Shown $room $occupant]
             return
         }
         if {![dict exists $occs $nick] && [dict size $occs] >= $MaxOccupants} return
+        if {[dict exists $occs $nick] && [dict get $occs $nick affiliation] ne ""} {
+            $self AffiliationMembership $room $nick [$self OccupantRealJid $occupant] \
+                [MemberClass [dict get $occs $nick affiliation]] $affil $stanza $actor
+        }
         dict set SubRooms($room) occupants $nick $occupant
         $self NoteOccupant $room $occupant
         $self emit muc <Presence> -jid $room -nick $nick \
