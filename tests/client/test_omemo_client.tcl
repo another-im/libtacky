@@ -2868,6 +2868,36 @@ test omemo-client-signals-held-for-keys-then-sealed {both servers naming the fea
         list $before [::test::omemoclient::signalsToRomeo]
     } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
+test omemo-client-a-signal-dropped-for-its-keys-is-a-warning {a signal given up because the chat's keys never came is said at the warning level (the host's default), naming the chat and what was lost} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        set hold $::tacky_message::SignalHoldMs
+        set ::tacky_message::SignalHoldMs 50
+        set saved [jlog cget -logproc]
+        set ::test::omemoclient::logged {}
+        jlog configure -logproc {apply {{opts} {
+            set o [dict create {*}$opts]
+            if {[string match "*not sent*" [dict getdef $o -text ""]]} {
+                lappend ::test::omemoclient::logged [list [dict get $o -level] [dict get $o -text]]
+            }
+        }}}
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::sendSignals
+            after 120 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::SignalHoldMs $hold
+            jlog configure -logproc $saved
+        }
+        list [llength $::test::omemoclient::logged] \
+            [lsort -unique [lmap l $::test::omemoclient::logged { lindex $l 0 }]] \
+            [string match "*$::test::omemoclient::ROMEO*" [lindex $::test::omemoclient::logged 0 1]]
+    } -result {3 warning 1}
+
 test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still waiting for the chat's keys when its hold runs out is not sent at all, never in the clear; one whose servers never answered goes in the clear then, as before} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::signalsUp 1 1

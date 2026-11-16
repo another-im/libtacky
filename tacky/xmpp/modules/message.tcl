@@ -9967,8 +9967,10 @@ snit::type tacky_message {
             $self {*}$write ""
             return
         }
+        # A warning, so a host at its default level sees why the peer got no
+        # tick: no event says it, the hold is the library's.
         set what [expr {[lindex $write 0] eq "WriteReactions" ? "reaction" : "receipt or marker"}]
-        jlog inform "message: a $what to $chatJid not sent: the chat's keys did not come, and it is not sent in the clear"
+        jlog warn "message: a $what to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
     }
 
     # Try the held signals again: each written, still held, or given up on
