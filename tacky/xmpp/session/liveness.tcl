@@ -15,12 +15,19 @@
 # keeps fires. `after` itself only wakes the session; a timer that fires
 # early, late or after the machine slept finds the deadlines as they are.
 #
-# The wake check: while a session has a link or waits to dial, the timer
-# comes at least every WAKE_CHECK; finding over three of them gone on the
-# wall clock means the process slept, and is treated as a network change.
-# Only the wall clock is read: the monotonic one may count sleep on some
-# systems (Windows), and a longer timer would be noticed late, since the
-# kernel's timer wait also stops during sleep.
+# The wake check: while a session has a link or waits to dial (not in the
+# offline hold: the host says when the network is back), the timer comes at
+# least every WAKE_CHECK, WAKE_CHECK_AWAY while the host says the user is
+# away (CSI inactive), since a longer timer would be noticed late: the
+# kernel's timer wait stops during sleep too. A look that finds the wall
+# clock more than CLOCK_JUMP ahead of the monotonic one since the last look
+# means the process slept (the monotonic clock stops in a sleep on Linux,
+# Android, macOS and iOS), and is treated as a network change. An event loop
+# that stalled moves both clocks alike and is no sleep: it neither probes a
+# link nor cuts a backoff short. Where the monotonic clock counts sleep
+# (Windows, MONO_COUNTS_SLEEP), a wait's deadlines run out through the sleep
+# by themselves, and a link is probed when a look finds more than three
+# periods gone on the wall clock.
 #
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
 # redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
@@ -56,8 +63,19 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable BULK_GRACE 20000
     # A command answering LinkBusy in place of tacky::http (a test's).
     variable BusyCmd {}
-    # The wake check's period (see the header).
+    # The wake check's period (see the header), in front and away. Away it
+    # is 30 s: six times fewer wakes for a stream kept in an Android
+    # foreground service, and a wake still seen three times sooner than by
+    # the 90 s keepalive; nothing is drawn in the background meanwhile, and
+    # the mobile hosts say `network_changed`/`online` at a wake anyway.
     variable WAKE_CHECK 5000
+    variable WAKE_CHECK_AWAY 30000
+    # The wall clock ahead of the monotonic one by more than this between
+    # two looks: the process slept.
+    variable CLOCK_JUMP 10000
+    # Whether the monotonic clock (tacky::core::stream now, Rust's Instant)
+    # counts the time the machine sleeps: Windows' does.
+    variable MONO_COUNTS_SLEEP [expr {$::tcl_platform(platform) eq "windows"}]
     # The offline hedge: a dial of our own this often, the host's word about
     # the network notwithstanding; and the same while the user is away.
     variable OFFLINE_RETRY 60000
@@ -144,12 +162,28 @@ proc ::tacky::xmpp::session::liveness::Alive {S} {
     P $S heard_wall [Wall]
 }
 
-# Whether the process slept since the last look. Only Tick moves the look
-# on, so a read that asks first still leaves Tick to probe.
-proc ::tacky::xmpp::session::liveness::Overdue {S} {
+# The wake check's period now: WAKE_CHECK in front, WAKE_CHECK_AWAY away.
+proc ::tacky::xmpp::session::liveness::WakePeriod {S} {
     variable WAKE_CHECK
+    variable WAKE_CHECK_AWAY
+    return [expr {[csi::IsActive $S] ? $WAKE_CHECK : $WAKE_CHECK_AWAY}]
+}
+
+# Whether the process slept since the last look. Only Tick moves the look
+# on, so a read that asks first still leaves Tick to probe. `link`: asked
+# for a link (to probe it), where a monotonic clock that counts sleep leaves
+# the wall clock alone to tell; a wait needs no word then, its deadline ran
+# out through the sleep.
+proc ::tacky::xmpp::session::liveness::Overdue {S {link 1}} {
+    variable CLOCK_JUMP
+    variable MONO_COUNTS_SLEEP
     set last [G $S last_wall]
-    return [expr {$last > 0 && [Wall] - $last > 3 * $WAKE_CHECK}]
+    if {$last <= 0} { return 0 }
+    set wall [expr {[Wall] - $last}]
+    if {$MONO_COUNTS_SLEEP} {
+        return [expr {$link && $wall > 3 * [WakePeriod $S]}]
+    }
+    return [expr {$wall - ([Now] - [G $S last_mono]) > $CLOCK_JUMP}]
 }
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
@@ -616,11 +650,9 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
 
 # When the timer is next wanted: Deadline or the wake check.
 proc ::tacky::xmpp::session::liveness::Soonest {S} {
-    variable WAITS
-    variable WAKE_CHECK
     set at [Deadline $S]
-    if {[Get $S conn] || [Get $S state] in $WAITS} {
-        set wake [expr {[G $S last_mono] + $WAKE_CHECK}]
+    if {[Watched $S]} {
+        set wake [expr {[G $S last_mono] + [WakePeriod $S]}]
         if {$at eq "" || $wake < $at} { set at $wake }
     }
     return $at
@@ -688,16 +720,21 @@ proc ::tacky::xmpp::session::liveness::Later {S} {
     after 0 [list ::tacky::xmpp::session::liveness::Settle $S]
 }
 
+# Whether the wake check runs: a link, or a wait to dial other than the
+# offline hold.
+proc ::tacky::xmpp::session::liveness::Watched {S} {
+    return [expr {[Get $S conn] || [Get $S state] in {waiting connecting}}]
+}
+
 # Time passed: the timer, or a test moving the clock.
 proc ::tacky::xmpp::session::liveness::Tick {S} {
-    variable WAITS
     if {![Exists $S]} return
     P $S timer ""
     P $S timer_at ""
     set now [Now]
     set conn [Get $S conn]
-    if {$conn || [Get $S state] in $WAITS} {
-        set jumped [Overdue $S]
+    if {[Watched $S]} {
+        set jumped [Overdue $S $conn]
         P $S last_wall [Wall]
         P $S last_mono $now
         if {$jumped && $conn} {
