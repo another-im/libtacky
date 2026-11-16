@@ -208,8 +208,18 @@ snit::type tacky_message {
     # newest-first, this many pages of 50 at most, `older` holes bounding
     # what it did not reach so each chat pages back on demand.
     typevariable MaxCatchupPages 20
-    # How many JIDs StrangerDropped keeps.
+    # How many JIDs StrangerDropped keeps, and how many new ones it takes
+    # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
+    # that is not remembered, so it neither pushes out the JIDs held before
+    # it nor writes the store for each of its stanzas (FL-REVIEW M4).
     typevariable StrangerDroppedMax 256
+    typevariable StrangerDroppedPerHour 32
+    # StrangerDropped's list, read from the store once (StrangerRead), the
+    # JID dropped least recently first; and the stamps (seconds) of the
+    # JIDs it took in the last hour.
+    variable StrangerList {}
+    variable StrangerRead 0
+    variable StrangerTaken {}
     typevariable PeekPageMax 250
     typevariable PeekPagesMax 3
     # The forward walk's end is the server's `complete` -- and, against a
@@ -3200,17 +3210,44 @@ snit::type tacky_message {
     # "hi, it's Carol, please add me" while we were away was a contact the
     # next day with an empty chat and no word that she had written (the
     # MAM fuzzer's r_stranger_then_added).
+    #
+    # The list is read from the store once and kept here (StrangerList),
+    # and written only when a JID joins or leaves it: a JID already held
+    # moves to the newest end in memory alone, so a stranger's every stanza
+    # costs no store read or commit (FL-REVIEW M4: one read per dropped
+    # stanza and one commit per new JID, an fsync each on a phone). A full
+    # list gives up the JID dropped least recently, and at most
+    # StrangerDroppedPerHour new JIDs are taken in an hour, so a flood from
+    # rotating JIDs cannot push out the one who wrote before it.
     #   add J | remove J | has J -> 0/1 | list
     method StrangerDropped {op {jid ""}} {
         set acc [$client account_id]
-        if {[catch {[$client store] module_get_text $acc message stranger_dropped} list]} {
-            set list {}
+        if {!$StrangerRead} {
+            if {[catch {[$client store] module_get_text $acc message stranger_dropped} StrangerList]} {
+                set StrangerList {}
+            }
+            set StrangerRead 1
         }
+        set list $StrangerList
         switch $op {
             list { return $list }
             has { return [expr {$jid in $list}] }
             add {
-                if {$jid in $list} return
+                if {$jid in $list} {
+                    set StrangerList [concat [lsearch -all -inline -exact -not $list $jid] \
+                        [list $jid]]
+                    return
+                }
+                set now [clock seconds]
+                set StrangerTaken [lmap t $StrangerTaken {
+                    if {$now - $t >= 3600} continue
+                    set t
+                }]
+                if {[llength $StrangerTaken] >= $StrangerDroppedPerHour} {
+                    jlog debug "stranger rule: $jid not remembered, $StrangerDroppedPerHour new JIDs taken this hour"
+                    return
+                }
+                lappend StrangerTaken $now
                 lappend list $jid
                 set list [lrange $list end-[expr {$StrangerDroppedMax - 1}] end]
             }
@@ -3219,6 +3256,7 @@ snit::type tacky_message {
                 set list [lsearch -all -inline -exact -not $list $jid]
             }
         }
+        set StrangerList $list
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             $acc message stranger_dropped $list]]}
     }

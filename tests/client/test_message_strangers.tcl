@@ -697,3 +697,61 @@ test strangers-admitted-later-fetches-what-was-dropped \
         }
         list $held $asked [$::_client message StrangerDropped list]
     } -result {{carol@example.org dave@example.org} carol@example.org dave@example.org}
+
+# StrangerDropped under a flood (FL-REVIEW M4): the list is read from the
+# store once and written only when a JID joins it; a JID already held moves
+# to the newest end in memory, no write; at most StrangerDroppedPerHour new
+# JIDs are taken in an hour, so a flood from rotating JIDs neither pushes
+# out the one who wrote before it nor writes the store per stanza.
+proc st_dropped_stored {} {
+    [$::_client store] module_get_text [$::_client account_id] message stranger_dropped
+}
+# Runs $body; {commits reads}: the store commits and the module_get_text
+# reads of StrangerDropped's key it made.
+proc st_count_store {body} {
+    set st [$::_client store]
+    set ::st_count {0 0}
+    set tr [list apply {{cmd op} {
+        switch -- [lindex $cmd 1] {
+            commit { lset ::st_count 0 [expr {[lindex $::st_count 0] + 1}] }
+            module_get_text {
+                if {[lindex $cmd end] eq "stranger_dropped"} {
+                    lset ::st_count 1 [expr {[lindex $::st_count 1] + 1}]
+                }
+            }
+        }
+    }}]
+    trace add execution $st enter $tr
+    try {
+        uplevel 1 $body
+    } finally {
+        trace remove execution $st enter $tr
+    }
+    return $::st_count
+}
+
+test strangers-dropped-list-is-written-on-change-only \
+    {a stranger's repeated stanzas read the list from the store once and write it once per new JID; a JID already held moves to the newest end without a write} \
+    {*}$st_common -body {
+        st_closed
+        set n [st_count_store {
+            foreach i {1 2 3 4 5} { st_feed carol@example.org/pc [list j body -body "hi $i"] }
+            st_feed dave@example.org/pc {j body -body "dave"}
+            st_feed carol@example.org/pc {j body -body "again"}
+        }]
+        list $n [$::_client message StrangerDropped list] [st_dropped_stored]
+    } -result {{2 1} {dave@example.org carol@example.org} {carol@example.org dave@example.org}}
+
+test strangers-dropped-flood-keeps-who-wrote-before-it \
+    {a flood from rotating JIDs is remembered up to the hour's cap and no further: the stranger who wrote before it is kept, the store written once per JID taken} \
+    {*}$st_common -body {
+        st_closed
+        st_feed carol@example.org/pc {j body -body "hi, it's Carol"}
+        set n [st_count_store {
+            for {set i 0} {$i < 300} {incr i} {
+                st_feed spam$i@example.net/x {j body -body "buy now"}
+            }
+        }]
+        set l [$::_client message StrangerDropped list]
+        list $n [llength $l] [lindex $l 0] [expr {$l eq [st_dropped_stored]}]
+    } -result {{31 0} 32 carol@example.org 1}
