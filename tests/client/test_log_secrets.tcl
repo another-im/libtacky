@@ -192,3 +192,13 @@ test log-secrets-text-forms {log_redact blanks a secret option, an SDP ice-pwd, 
 } -result [list {join -jid r@m -password <redacted> -nick me} "a=ice-ufrag:***\na=ice-pwd:***" \
     {{"password": "***"}} {servers turn:***@turn.example:3478} {the password was refused}]
 
+
+# The TG5B review of 1.2.14, L3: a transfer's "redirect refused: URL" error,
+# logged as a reason, shows the target's scheme and host only.
+test log-secrets-refused-redirect {log_redact shows a refused redirect's URL as its scheme and host, its userinfo and path gone; the rest of the line is kept} -body {
+    list \
+        [log_redact {PUT status=error code=0 (redirect refused: https://u:pw@cdn.example.net:8443/s/SignedT0ken?sig=abc)}] \
+        [log_redact {not fetching: redirect refused: HTTP://evil.example}] \
+        [log_redact {redirect refused: nothing}]
+} -result [list {PUT status=error code=0 (redirect refused: https://cdn.example.net:8443/…)} \
+    {not fetching: redirect refused: http://evil.example} {redirect refused: nothing}]

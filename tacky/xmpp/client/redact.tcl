@@ -56,6 +56,23 @@ proc ::tacky::redact::url {text} {
     uriParams [oauthParams $text]
 }
 
+# The URL of a refused redirect ("redirect refused: URL", tacky/http's
+# redirect.tcl, in a transfer's error a log line quotes): its scheme and
+# host (and port), `/…` for whatever followed, as log_url shows any URL a
+# log line names (the TG5B review of 1.2.14, L3: a redirect's target is as
+# often a signed path as the slot it came from). The userinfo is dropped.
+proc ::tacky::redact::refusedRedirects {text} {
+    regsub -all -command -nocase {(redirect refused: )([a-z][a-z0-9+.-]*://)([^\s/?#"'<>{}\\]*)([^\s"'<>{}\\]*)} $text \
+        {apply {{all lead scheme auth rest} {
+            set host [lindex [split $auth @] end]
+            # a closing parenthesis after it is the line's (file.tcl's
+            # "PUT status=... (ERROR)"), kept
+            set close [expr {[string index $rest end] eq ")" ? ")" : ""}]
+            if {$close ne ""} { set rest [string range $rest 0 end-1] }
+            string cat $lead [string tolower $scheme] $host [expr {$rest ne "" ? "/…" : ""}] $close
+        }}}
+}
+
 # The invitation credentials an xmpp: URI carries (XEP-0147 query
 # components, XEP-0401's `?roster;preauth=T;ibr=y` and `?register;preauth=T`,
 # a room's `?join;password=T`, an `ibr-token=`): each value becomes
