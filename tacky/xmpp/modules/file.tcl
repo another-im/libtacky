@@ -154,7 +154,10 @@ catch {package require tacky::crypto}
 # the gateway is the recipient's side (it hands the bytes straight
 # on to its network) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
-# -encrypt says. `message` passes -peer only for a chat with no encryption
+# -encrypt says. A slot whose PUT host is neither the gateway's (its
+# domain or the one above it) nor the server's is PUT public-only, and not
+# at all through a transfer backend that cannot keep that
+# (GatewayPutHostOk, since 1.2.14). `message` passes -peer only for a chat with no encryption
 # of its own (message UploadPeer), and never for a scheduled file, which
 # the gateway would have to keep until it goes.
 
@@ -2314,7 +2317,35 @@ snit::type tacky_file {
             $self UploadOwn $id $path $name $mime $encrypt $personal
             return
         }
+        if {![$self GatewayPutHostOk $service $putUrl]} {
+            if {[$self Transfer cget -backend] ne "builtin"} {
+                jlog inform "upload $id: $service at its gateway gave a slot on [log_url $putUrl], a host of neither; the account's own service instead"
+                dict unset Transfers($id) gateway
+                dict unset Transfers($id) gwfallback
+                $self UploadOwn $id $path $name $mime $encrypt $personal
+                return
+            }
+            dict set Transfers($id) public 1
+        }
         $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # Whether a gateway's slot may send this device's PUT to $putUrl as a
+    # slot of our own server's may (A1-L17 of the tackygram 0.5 audit):
+    # its host the gateway's domain or below, the domain the gateway's is
+    # under (telegram.example.org's links on example.org, when that has
+    # two labels or more), or the account's own. Any other host is held to
+    # the public internet (the PUT -public 1: https, no address of this
+    # device or a private network, every redirect hop the same), so a
+    # gateway cannot aim the device, with headers of its choosing, at a
+    # host on its LAN or this machine; a transfer backend that cannot keep
+    # that (the host's) is not given such a slot.
+    method GatewayPutHostOk {service putUrl} {
+        set host [attachment_url_host $putUrl]
+        set dom [jid domain $service]
+        set parent [join [lrange [split $dom .] 1 end] .]
+        expr {[host_within $host $dom] || [$self OwnHost $putUrl]
+            || ([llength [split $parent .]] >= 2 && [host_within $host $parent])}
     }
 
     # A gateway's slot refusal $why (OnSlotResult's words) for a file of
@@ -2488,6 +2519,7 @@ snit::type tacky_file {
                 -type $mime -headers $headers -timeout $BACKSTOP_MS \
                 -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
+                -public [dict getdef $Transfers($id) public 0] \
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -2515,6 +2547,7 @@ snit::type tacky_file {
         dict unset Transfers($id) gwfallback
         dict unset Transfers($id) gateway
         dict unset Transfers($id) puturl
+        dict unset Transfers($id) public
         set tok [dict get $Transfers($id) httptoken]
         dict set Transfers($id) httptoken ""
         if {$tok ne ""} { catch {$self Transfer forget $tok} }
@@ -2644,13 +2677,20 @@ snit::type tacky_file {
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForCaller $cmd $ecb $max]
+            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}]]
     }
 
-    method OnSlotForCaller {cmd ecb max slot} {
+    # A gateway's slot for a host that PUTs itself ($gateway the service):
+    # one on a host of neither the gateway's domain nor ours is refused
+    # (GatewayPutHostOk), the host's own PUT being no public-only one.
+    method OnSlotForCaller {cmd ecb max gateway slot} {
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
             $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
+            return
+        }
+        if {$gateway ne "" && ![$self GatewayPutHostOk $gateway $putUrl]} {
+            $self SlotFailed $ecb "slot refused: a PUT host of neither the gateway nor the server"
             return
         }
         if {$cmd eq ""} return

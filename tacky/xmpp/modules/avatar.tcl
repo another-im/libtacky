@@ -1037,13 +1037,26 @@ snit::type tacky_avatar {
         }
     }
 
-    # Url fetch $id ended: its place goes to the next one waiting.
+    # Url fetch $id ended: its place goes to the next one waiting. One
+    # drain at a time (A1-L17 of the tackygram 0.5 audit): a fetch refused
+    # at once ends inside FetchUrl and comes back here, which started the
+    # next one inside it, so a queue of a few hundred refusals (a roster of
+    # gateway contacts whose links a host refuses) went as deep as Tcl's
+    # recursion limit and left entries running for ever; a fetch ending
+    # while the drain runs leaves its place to that loop.
+    variable UrlDraining 0
     method UrlDone {id} {
         dict unset UrlRunning $id
-        while {[llength $UrlQueue] && [dict size $UrlRunning] < $MaxUrlFetches} {
-            set next [lindex $UrlQueue 0]
-            set UrlQueue [lrange $UrlQueue 1 end]
-            $self FetchUrl {*}$next
+        if {$UrlDraining} return
+        set UrlDraining 1
+        try {
+            while {[llength $UrlQueue] && [dict size $UrlRunning] < $MaxUrlFetches} {
+                set next [lindex $UrlQueue 0]
+                set UrlQueue [lrange $UrlQueue 1 end]
+                $self FetchUrl {*}$next
+            }
+        } finally {
+            set UrlDraining 0
         }
     }
 

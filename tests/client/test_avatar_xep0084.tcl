@@ -412,6 +412,47 @@ test avatar-reader-runs-four-url-fetches-at-once \
             [expr {[c avatar data -hash [::sha1::sha1 -hex [lindex $imgs 0]]] eq [lindex $imgs 0]}]
     } -result {4 5 6 {1.png 2.png 3.png 4.png 5.png 6.png} 1}
 
+# A1-L17 of the tackygram 0.5 audit: downloads refused at once, one after
+# the other, drain the queue in a loop, not each inside the last; 400 of
+# them went past Tcl's recursion limit (1000 levels) and left places held.
+# The first four wait on a held download each; then every later one is
+# refused as it starts.
+proc av_refusing_after_four {args} {
+    if {[lrange $args 0 1] ne {http download}} { return -code error "fake backend: $args" }
+    set o [dict create {*}[lrange $args 2 end]]
+    if {[llength $::av_held] < 4} { lappend ::av_held $o; return }
+    incr ::av_refused
+    {*}[dict get $o -onerror] "refused"
+}
+
+test avatar-reader-drains-a-queue-of-refusals-without-recursing \
+    {four hundred url avatars refused one after the other each get their data-node fallback, the queue empties, and nothing is left running} \
+    {*}$av_common -body {
+        set ::av_held {}
+        set ::av_refused 0
+        set saved [c cget -owner]
+        c configure -owner av_refusing_after_four
+        try {
+            for {set n 1} {$n <= 404} {incr n} {
+                set who u$n@example.com
+                c roster StoreItem [j item -jid $who -subscription both]
+                c avatar visible -jid $who
+                c.conn feed [av_metadata $who [list \
+                    [list -id [format %040x $n] -type image/png -bytes 10 -url https://example.com/$n.png]]]
+            }
+            c.conn clear
+            {*}[dict get [lindex $::av_held 0] -onerror] "timeout"
+        } finally {
+            c configure -owner $saved
+        }
+        set asked 0
+        foreach w [c.conn get_written] {
+            if {[xsearch $w pubsub items -get @node] eq "urn:xmpp:avatar:data"} { incr asked }
+        }
+        list $::av_refused $asked [llength [set [c avatar info vars UrlQueue]]] \
+            [dict size [set [c avatar info vars UrlRunning]]]
+    } -result {400 401 0 3}
+
 test avatar-metadata-without-from-is-our-own \
     {a metadata event with no from is filed under our own bare JID} \
     {*}$av_common -body {

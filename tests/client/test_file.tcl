@@ -2761,13 +2761,44 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
     set req [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from 42@tg.example.org {
         j slot -ns urn:xmpp:http:upload:0 {
-            j put -url "https://up.example/tg/u/pic.png"
+            j put -url "https://up.example.org/tg/u/pic.png"
             j get -url "https://dl.example/GET/pic.png"
         }
     }]
     list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
         [dict get $::_got encrypt] [dict get $::_got get_url]
 } -result {42@tg.example.org 42@tg.example.org 2048 0 https://dl.example/GET/pic.png}
+
+# A1-L17 of the tackygram 0.5 audit: a host PUTs a gateway's slot itself,
+# with no public-only rule, so a slot whose PUT host is neither the
+# gateway's (its domain, the one above it) nor the server's is not handed
+# over: the account's own service instead.
+test message-uploadslot-gateway-slot-on-a-foreign-host-is-ours \
+    {a gateway's slot whose PUT goes to a host of neither the gateway nor the server leaves upload_slot to the account's own service} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    set out {}
+    foreach put {https://intranet.corp/upload https://10.0.0.5/put https://tg.example.org.evil.net/x} {
+        $::_client conn clear
+        set ::_got NONE
+        $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+        slot_gw_answer_info
+        set iq [lindex [$::_client conn get_written] end]
+        $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
+            j slot -ns urn:xmpp:http:upload:0 {
+                j put -url $put
+                j get -url "https://dl.example/GET/pic.png"
+            }
+        }]
+        set req [lindex [$::_client conn get_written] end]
+        slot_answer
+        lappend out [xsearch $req -get @to] [dict get $::_got encrypt]
+    }
+    set out
+} -result {upload.test.example.com 1 upload.test.example.com 1 upload.test.example.com 1}
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \

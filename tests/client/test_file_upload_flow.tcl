@@ -769,6 +769,78 @@ test file-upload-gateway-put-failure-then-own-failure-fails \
         list [xsearch $req request -get @size] [llength [upf_events <Transfer>]] [upf_last] $::upf_res
     } -result {2048 2 {failed {PUT status=ok code=500}} {}}
 
+# A1-L17 of the tackygram 0.5 audit: a gateway's slot on a host of neither
+# the gateway (its domain, the one above it) nor the server: the PUT is
+# held to the public internet, which only the builtin backend keeps; with
+# the host's backend the file goes to the account's own service instead.
+test file-upload-gateway-slot-host-rule \
+    {the gateway's domain, the one above it and the server's are its hosts; a LAN name, an address, a lookalike and a TLD's are not} \
+    {*}$upf_env -body {
+        lmap u {https://tg.example.org/x https://media.tg.example.org/x https://example.org:5444/tg/u/x
+                https://up.test.example.com/x https://intranet.corp/x https://10.0.0.5/x
+                https://tg.example.org.evil.net/x https://notexample.org/x} {
+            $::_client file GatewayPutHostOk 12345@tg.example.org $u
+        }
+    } -result {1 1 1 1 0 0 0 0}
+
+test file-upload-gateway-slot-on-a-foreign-host-goes-to-our-service \
+    {with the host's transfer backend a gateway's slot on a host of neither is not PUT to: the file goes to the account's own service, encrypted under -encrypt} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        upf_answer [upf_request urn:xmpp:http:upload:0] result {
+            j slot -ns urn:xmpp:http:upload:0 {
+                j put -url https://intranet.corp/upload/pic.png { j header -name Authorization -body "Basic x" }
+                j get -url https://intranet.corp/pic.png
+            }
+        }
+        set before [llength [upf_events <Transfer>]]
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] end]
+        list $before [xsearch $req -get @to] [xsearch $req request -get @size] [dict get $t -url]
+    } -result [list 0 upload.test.example.com 2064 $UPF_PUT]
+
+# The builtin backend, as the file module sees it: its requests recorded,
+# anything else the real owner's.
+proc upf_builtin_owner {args} {
+    if {[lrange $args 0 2] eq {transfer cget -backend}} { return builtin }
+    if {[lrange $args 0 1] eq {transfer request}} {
+        lappend ::upf_reqs [lrange $args 2 end]
+        return tok-[llength $::upf_reqs]
+    }
+    uplevel #0 [list $::upf_owner {*}$args]
+}
+
+test file-upload-gateway-slot-on-a-foreign-host-is-public-only-on-the-builtin-backend \
+    {with the builtin backend the PUT to a gateway's slot on a host of neither is -public 1, one on the gateway's or the server's host is not} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set ::upf_owner [$::_client cget -owner]
+        set ::upf_reqs {}
+        $::_client configure -owner upf_builtin_owner
+        try {
+            foreach put {https://files.cdn.example.net/up/pic.png https://example.org:5444/tg/u/pic.png} {
+                $::_client conn clear
+                upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+                # the gateway's disco answers are the session's: asked once
+                if {![llength $::upf_reqs]} { upf_gw_info }
+                upf_answer [upf_request urn:xmpp:http:upload:0] result [format {
+                    j slot -ns urn:xmpp:http:upload:0 {
+                        j put -url %s
+                        j get -url https://dl.example.org/pic.png
+                    }
+                } $put]
+                $::_client file cancel -id 7700
+            }
+        } finally {
+            $::_client configure -owner $::upf_owner
+        }
+        lmap r $::upf_reqs { list [dict get $r -url] [dict get $r -public] }
+    } -result {{https://files.cdn.example.net/up/pic.png 1} {https://example.org:5444/tg/u/pic.png 0}}
+
 # H-3 of the tackygram 0.5 audit: the way from a gateway to the account's
 # own service checks that service's limit, with the 16 bytes of AES-GCM's
 # tag, before the file is encrypted; message's pre-check is skipped for a
