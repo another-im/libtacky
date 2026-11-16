@@ -44,6 +44,14 @@ other devices through each account's node.
   the `urn:tacky:room:1` form with `kind` channel). An older version keeps
   them as unknown criteria and ignores them when matching, so on it a
   People tag shows the bots too and a Channels tag every room.
+- Since 1.3.0 `<chat/>` and `<exclude/>` take an optional `acc`
+  attribute, the bare JID of the account the chat was picked on
+  (`chat_accounts`, `exclude_accounts` in the TagFilter). An older version
+  ignores the attribute and keeps the JID, so on it the pick holds on every
+  account (an excluded chat is left out on every account); the chat is
+  never lost. Caveat: an older version that saves the tag again writes the
+  `<chat/>` without `acc`, and the pick falls back to every account for
+  all devices.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -67,7 +75,7 @@ named in the singular):
   </tag>
   <tag id='t3a9b0c11' name='Family'>
     <chat>mum@example.com</chat>
-    <chat>family@muc.example.com</chat>
+    <chat acc='me@home.example'>family@muc.example.com</chat>
     <exclude>uncle@example.com</exclude>
   </tag>
   <tag id='t0d44f7e2' name='Rooms'>
@@ -95,10 +103,18 @@ named in the singular):
   or `1`, since 1.2.0; below), `chat` (a chat always
   shown: a bare JID, lowercased, a room without `?join`; repeated) and
   `exclude` (a chat never shown, likewise; repeated).
+- `acc` on `<chat/>` and `<exclude/>` (since 1.3.0): the account the chat
+  was picked on, a bare JID, lowercased. A chat picked on several accounts
+  is one element per account, the same chat JID in each; a chat with no
+  `acc` holds on every account, and a chat written once without `acc`
+  holds on every account whatever its other elements say. Read into the
+  TagFilter as `chat_accounts` / `exclude_accounts`, `{chat: [account]}`;
+  a key of those must be a chat of `chats` / `exclude`.
 - Matching (`tags.tcl:Matches`): `exclude`, `account`, `unread` and `muted`
   hold for every chat, a listed one too ("exclude muted" and "exclude read"
-  leave out an included chat as well); a chat named by a
-  `<chat/>` is then shown; any other is shown when the selectors `group`,
+  leave out an included chat as well; an `<exclude acc/>` only on the
+  accounts it names); a chat named by a `<chat/>` is then shown (a
+  `<chat acc/>` only on the rows of the accounts it names); any other is shown when the selectors `group`,
   `jid`, `kind`, `bot` and `channel` all hold, and -- when the tag has no
   selector -- only when it names no `<chat/>`. A tag with no `<chat/>` and
   no `<exclude/>` is the plain AND of the criteria, as before 1.2.0.
@@ -186,7 +202,9 @@ and `tags.tcl:Parse`):
 
 ## 6. Business rules
 
-- `tags set` refuses an unknown criterion from a host (strict); the
+- `tags set` refuses an unknown criterion from a host (strict), and a
+  `chat_accounts` / `exclude_accounts` that is no dict or names a chat its
+  list does not; the
   criteria another device's newer client wrote into the tag being edited
   stay as they came (`tags.tcl:set`).
 - Removing the active tag sets this device's active tag back to `all`. A
