@@ -6630,7 +6630,7 @@ snit::type tacky_message {
                 # file_never_plain, which keeps an album in the clear only
                 # for a chat at a gateway (send_album's `sealed`).
                 $client file upload -id $ts -path [dict getdef $att path ""] \
-                    -encrypt [$self NeverPlainFiles] \
+                    -name [dict getdef $att name ""] -encrypt [$self NeverPlainFiles] \
                     -peer [$self UploadPeer $chatJid ""] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
@@ -7602,7 +7602,7 @@ snit::type tacky_message {
     # the file module's `file <Update>` event; OnUploaded is the internal
     # completion that turns the GET URL into the actual outgoing stanza.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
-        $client file upload -id $ts -path $path \
+        $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode] \
             -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
@@ -7781,6 +7781,15 @@ snit::type tacky_message {
         # and we never had a copy. Retrying would mark the row failed for a
         # reason that says "file not readable", which is true and useless.
         if {$path eq ""} return
+        # A file the contact declined is theirs to take or not (forge #38,
+        # since 1.2.14): a retry offers it to their device again and waits
+        # for their Accept, as the first offer did, and never puts it on a
+        # server for them to get without one. No device of theirs can be
+        # offered it now: refused, the row left declined.
+        if {[dict get $row server_status] eq "failed"
+                && [dict getdef $row fail_reason ""] eq "declined"} {
+            return [$self ReofferDeclined $chatJid $row $att $path]
+        }
         set oid [dict get $row own_id]
         set encMode [expr {[dict exists $row encryption] \
             ? [dict get $row encryption] : ""}]
@@ -7788,6 +7797,55 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status uploading -fail_reason ""
         $self StartUpload $chatJid $oid $ts $path [dict remove $att url] $encMode
+    }
+
+    # retry_upload's declined file offered directly again: a new session
+    # (jinglefile send), the row `uploading` until the contact accepts or
+    # says no again (OnReofferOutcome).
+    method ReofferDeclined {chatJid row att path} {
+        if {![file isfile $path]} {
+            error "retry_upload: the declined file is not on this device"
+        }
+        set target [$self DirectTarget $chatJid [file size $path] 1]
+        if {$target eq ""} {
+            error "retry_upload: the contact declined the file, and no device of [jid bare $chatJid] can be offered it now"
+        }
+        set att [dict remove $att url]
+        set oid [dict get $row own_id]
+        set ts [dict get $row timestamp]
+        set encMode [dict getdef $row encryption ""]
+        $messagestore markUploading $chatJid $oid
+        # Kept on the stored row while the offer runs: a restart that cuts
+        # it off leaves the file declined (failStaleUploads), not an upload.
+        $messagestore setP2pRow $chatJid $ts -fail_reason declined
+        $client emit message <Status> -jid $chatJid \
+            -timestamp $ts -server_status uploading -fail_reason ""
+        if {![$client jinglefile send -id $ts -chat $chatJid -oid $oid \
+                -to $target -path $path -att $att \
+                -encrypt [expr {$encMode eq "omemo"}] \
+                -command [mymethod OnReofferOutcome $chatJid $oid $ts $att $encMode]]} {
+            $self MarkP2pSendFailed $chatJid $oid $ts declined
+            error "retry_upload: the direct transfer could not start"
+        }
+        return $ts
+    }
+
+    # The end of a declined file's new offer: announced once the contact
+    # took it, as any direct send is; else the row is declined again,
+    # whatever ended it -- a transport that failed, a cancel, a device gone
+    # -- with those words beside it. Never an upload: that is how the file
+    # reached the contact without their Accept (#38).
+    method OnReofferOutcome {chatJid oid ts att encMode outcome args} {
+        if {$outcome eq "ok"} {
+            lassign $args url sid peer
+            $messagestore clearFailReason $chatJid $ts
+            $self SendAnnouncement $chatJid $oid $ts $att $encMode $url $sid $peer
+            return
+        }
+        set reason [lindex $args 0]
+        if {$outcome eq "cancelled"} { set reason cancelled }
+        $self MarkP2pSendFailed $chatJid $oid $ts declined \
+            [expr {$reason ni {declined decline ""} ? $reason : ""}]
     }
 
     method OnSmAck {args} {
@@ -9484,7 +9542,8 @@ snit::type tacky_message {
             $self Hold $target $oid $ts
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
-                $client file upload -id $ts -path $path -encrypt [$self NeverPlainFiles] \
+                $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
+                    -encrypt [$self NeverPlainFiles] \
                     -personal [$self IsSelfChat $target] -peer $target -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
@@ -15260,7 +15319,7 @@ proc BobData {msgNode cid} {
 # original's, which the stanza never states. They still give a view the aspect
 # ratio to reserve a box with, which is the thing it actually needs.
 proc attachment_dict {url} {
-    set name [attachment_display_name $url]
+    set name [attachment_url_name $url]
     # The media type is guessed from the name, as it is for an outgoing share
     # (`ShareAttachment`), rather than left empty for a plain XEP-0066 one:
     # empty is what a client has to hand a blob, and a browser handed an
@@ -15443,14 +15502,18 @@ proc ShareAttachment {args} {
     set path $opts(-path)
     dict set thumb date [expr {$path ne "" && [file isfile $path] ? [file mtime $path] : 0}]
     if {$path ne ""} {
+        # The user's name for the file, not the one the host keeps its
+        # bytes under (#39, since 1.2.14).
+        set name [attachment_file_name $opts(-name)]
+        if {$name eq ""} { set name [file tail $path] }
         return [dict merge $thumb [dict create path $path \
             type [attachment_kind $path] \
-            name [file tail $path] \
+            name $name \
             size [expr {[file isfile $path] ? [file size $path] : ""}] \
             mime [attachment_mime $path]]]
     }
     set name $opts(-name)
-    if {$name eq ""} { set name [attachment_display_name $opts(-url)] }
+    if {$name eq ""} { set name [attachment_url_name $opts(-url)] }
     set mime $opts(-mime)
     if {$mime eq ""} { set mime [attachment_mime $name] }
     return [dict merge $thumb [dict create path "" \

@@ -4516,6 +4516,45 @@ test sendfile-carries-the-hosts-metadata {send_file's width, height and desc and
         [string match sfs-* [dict get $att sfs_id]]
 } -result {8 8 {A tiny square} 1790000000 1}
 
+# Forge #39: a host keeps the bytes under a name of its own (the app's shell
+# one of ASCII, "______.png" for a Cyrillic name); the user's name, -name,
+# is the one the row, the share and the upload slot carry.
+test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    file mkdir $::_upcache
+    set path [file join $::_upcache ______.png]
+    set f [open $path wb]; puts -nonewline $f $::png8; close $f
+    slot_resolve_service
+    $::_client conn clear
+    $::_client message send_file -chat bob@example.com -path $path \
+        -name "\u0424\u043e\u0442\u043e.png"
+    set row [lindex [$::_client message messagestore rows bob@example.com] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set req ""
+    foreach st [$::_client conn get_written] {
+        set r [xsearch $st request -ns urn:xmpp:http:upload:0 -get node]
+        if {$r ne ""} { set req $r }
+    }
+    list [expr {[dict get $att name] eq "\u0424\u043e\u0442\u043e.png"}] \
+        [expr {[xsearch $req -get @filename] eq "\u0424\u043e\u0442\u043e.png"}]
+} -result {1 1}
+
+test file-name-keeps-letters {attachment_file_name keeps any script, takes out what is unsafe} -body {
+    list [attachment_file_name "\u041e\u0442\u0447\u0451\u0442 2026.pdf"] \
+        [attachment_file_name "../../etc/passwd"] [attachment_file_name "a\\b\\..\\c.txt"] \
+        [attachment_file_name ".hidden"] [attachment_file_name "x\u202egnp.exe"] \
+        [attachment_file_name "C# notes?.txt"] [attachment_file_name ".."] \
+        [string length [encoding convertto utf-8 [attachment_file_name [string repeat \u0416 200].jpeg]]] \
+        [file extension [attachment_file_name [string repeat \u0416 200].jpeg]]
+} -result [list "\u041e\u0442\u0447\u0451\u0442 2026.pdf" passwd c.txt hidden xgnp.exe "C# notes?.txt" "" 239 .jpeg]
+
+test file-url-name-decodes {a url's percent-encoded UTF-8 name is shown as its letters} -body {
+    list [attachment_url_name "https://up.example/x/%D0%A4%D0%BE%D1%82%D0%BE.png"] \
+        [attachment_url_name "https://up.example/x/100%25.txt"] \
+        [attachment_url_name "https://up.example/x/bad%FF.txt"] \
+        [dict get [attachment_dict "https://up.example/x/%D0%A4.png?x=1"] name]
+} -result [list "\u0424\u043e\u0442\u043e.png" 100%.txt bad%FF.txt "\u0424.png"]
+
 # --- XEP-0447 §4.2: sources attached later -----------------------------------
 
 proc late_share {id sfsId args} {

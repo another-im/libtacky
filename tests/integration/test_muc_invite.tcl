@@ -419,6 +419,83 @@ namespace eval ::test::muc_invite_int {
                 [dict get $heard -message content body] $after
         } -result {1 pending 0 {hello from romeo} joined}
 
+    # Forge #28 (app 0.8.0-rc9 on 1.2.3): after joining a room from an
+    # invite the chat list held the room twice, the room and a contact-like
+    # chat with the room's JID showing the invite's text and the room's
+    # password. A password room, a direct and a mediated invitation while
+    # the invitee is online, the invite accepted and the room joined, then a
+    # reconnect whose catch-up reads both invitations back from the
+    # archive: one entry for the room (room?join), none for its bare JID,
+    # and the password in no entry's preview and no stored row's body.
+    test muc-invite-int-password-room-joined-is-one-entry \
+        {a password room joined from its invitations is one chat list entry, before and after a catch-up, and no entry or body shows the password} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+
+            set room [freshRoom $JULIET juliet]
+            set c [tacky client $JULIET]
+            set secret "pw[clock microseconds]"
+            set form [wait_call $c muc get_config -jid $room]
+            wait_call $c muc set_config -jid $room \
+                -form [::tacky::forms::apply $form [list \
+                    muc#roomconfig_passwordprotectedroom 1 \
+                    muc#roomconfig_roomsecret $secret]]
+            awaitEvent muc <Invite> -acc $ROMEO -jid $room {
+                $c muc direct_invite -jid $room -to $ROMEO -reason "come" -password $secret
+            }
+            awaitEvent muc <Invite> -acc $ROMEO -jid $room {
+                $c muc invite -jid $room -to $ROMEO -reason "come"
+            }
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            set r [tacky client $ROMEO]
+            set store [list $r message messagestore]
+            set ts [lindex [lmap m [dict get [{*}$store get latest ${room}?join] messages] {
+                set ct [dict getdef $m content {}]
+                if {[dict getdef $ct type ""] ne "invite"} continue
+                dict get $m timestamp
+            }] end]
+            awaitEvent muc <Joined> -acc $ROMEO -jid $room {
+                $r muc accept_invite -chat ${room}?join -timestamp $ts
+            }
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            set look [list apply {{r room secret} {
+                set entries [lmap e [$r chatlist get] {
+                    set jid [dict get $e jid]
+                    if {[string map {?join ""} $jid] ne $room} continue
+                    set jid
+                }]
+                set leaks 0
+                foreach e [$r chatlist get] {
+                    set last [dict getdef $e last_message {}]
+                    catch {dict unset last raw_xml}
+                    if {[string first $secret $last] >= 0} { incr leaks }
+                }
+                foreach chat [list ${room}?join $room juliet@example.local] {
+                    foreach m [dict get [$r message messagestore get latest $chat] messages] {
+                        if {[string first $secret [dict getdef $m body ""]] >= 0} { incr leaks }
+                        set ct [dict getdef $m content {}]
+                        if {[string first $secret [dict getdef $ct body ""]] >= 0} { incr leaks }
+                    }
+                }
+                list [lsort $entries] [$r message messagestore hasChat $room] $leaks
+            }} $r $room $secret]
+            set live [{*}$look]
+            tacky account disable -acc $ROMEO
+            tacky account enable -acc $ROMEO
+            wait_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]] $TIMEOUT
+            for {set i 0} {$i < 100 && ![[tacky client $ROMEO] muc is_joined -jid $room]} {incr i} {
+                after 100; update
+            }
+            for {set i 0} {$i < 20} {incr i} { after 100; update }
+            set r [tacky client $ROMEO]
+            set back [{*}[lreplace $look end-2 end-2 $r]]
+            list [expr {$live eq [list [list ${room}?join] 0 0]}] \
+                [expr {$back eq [list [list ${room}?join] 0 0]}] $live $back
+        } -match glob -result {1 1 *}
+
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else
     # with an error message; Prosody lets anyone invite into an open room,

@@ -1182,9 +1182,12 @@ snit::type tacky_messagestore {
     }
 
     # An upload a restart cut off was never sent (an HTTP PUT does not
-    # resume): failed, and named so, in words too.
+    # resume): failed, and named so, in words too. A declined file offered
+    # again (message ReofferDeclined) keeps its `declined`: a retry of it
+    # is an offer again, never an upload (#38).
     method failStaleUploads {} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
+        $db eval {UPDATE chat_message SET server_status='failed',
+                fail_reason=CASE WHEN fail_reason='declined' THEN 'declined' ELSE 'upload' END,
                 fail_text='interrupted by a restart'
             WHERE account_id=$account AND kind='message' AND server_status='uploading'}
         return

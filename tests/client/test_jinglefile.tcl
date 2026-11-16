@@ -2579,6 +2579,61 @@ test jinglefile-request-direct-asks-again {a declined offer's file is asked for 
         [dict get $cu -direction]/[dict get $cu -state] [llength [::ftt::rows d $::ftt::JBARE]]
 } -result {declined responder 1 1 done 1 received {} 1 upload/done 1}
 
+# Whether $who has written anything of an upload not yet pumped away: the
+# service's discovery (disco#items of the server) or a slot request.
+proc ::ftt::upload_asked {who} {
+    foreach st [$who conn get_written] {
+        if {[llength [xsearch $st request -ns urn:xmpp:http:upload:0]] > 0
+                || [llength [xsearch $st query -ns http://jabber.org/protocol/disco#items]] > 0} {
+            return 1
+        }
+    }
+    return 0
+}
+
+# Forge #38 (since 1.2.14): the sender's Retry on a file the contact
+# declined offers it to their device again and waits for their Accept; it
+# never uploads it, and a second decline leaves the row declined again.
+test jinglefile-retry-of-a-declined-file-offers-it-again {retry_upload on a declined direct file starts a new offer, asks for no slot, and a second decline leaves it declined} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set cts [dict get $crow timestamp]
+    set before [dict get $crow server_status]/[dict get $crow fail_reason]
+    c conn clear
+    set ::ftt::Wire(c) {}
+    set ::tacky_tap_offers 0
+    set back [c message retry_upload -chat $::ftt::RBARE -timestamp $cts]
+    set asked [::ftt::upload_asked c]
+    ::ftt::pump
+    set during [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+    set sessions [llength [::ftt::sids c]]
+    set offered [::ftt::last_update d]
+    set inits [llength [::ftt::jingles c session-initiate]]
+    d file decline -id [dict get $offered -id]
+    ::ftt::pump
+    set ::tacky_tap_offers 1
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list $before [expr {$back == $cts}] $during $sessions $inits [dict get $offered -state] \
+        [dict get $crow server_status]/[dict get $crow fail_reason] $asked \
+        [llength [::ftt::rows c $::ftt::RBARE]]
+} -result {failed/declined 1 uploading 1 1 offered failed/declined 0 1}
+
+test jinglefile-retry-of-a-declined-file-with-no-device-is-refused {retry_upload on a declined file no device of the contact can take now is refused, the row left declined and nothing uploaded} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set cts [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] timestamp]
+    c conn feed [j presence -from $::ftt::RFULL -type unavailable]
+    c conn clear
+    set rc [catch {c message retry_upload -chat $::ftt::RBARE -timestamp $cts} err]
+    set asked [::ftt::upload_asked c]
+    ::ftt::pump
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list $rc [string match "*declined*" $err] \
+        [dict get $crow server_status]/[dict get $crow fail_reason] $asked \
+        [llength [::ftt::sids c]]
+} -result {1 1 failed/declined 0 0}
+
 test jinglefile-request-for-a-file-no-longer-held {a request for a file its sender no longer has is refused with file-not-available, and the row fails again} \
     {*}$::ftt::common -body {
     lassign [::ftt::declined_offer] path ts
