@@ -1367,6 +1367,42 @@ test stickers-catalogue-asks-a-failed-later-page-once-more \
             [lmap p [lindex $::st_r 1] { dict get $p id }]
     } -result [list 1 $XEP_ID ok [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4]]
 
+# The TG5B review of 1.2.14, L5: a page waiting to be asked again is
+# cancelled with the module, so nothing calls into a module that is gone.
+test stickers-catalogue-retry-is-cancelled-with-the-module \
+    {a module destroyed while a failed later page waits to be asked again leaves no timer behind and raises no background error} \
+    {*}$common -body {
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 60
+        set ::l5_err {}
+        set bg [interp bgerror {}]
+        interp bgerror {} [list apply {{m o} { lappend ::l5_err $m }}]
+        try {
+            tacky_stickers ::st_l5 -client $::_client
+            ::st_l5 CataloguePage [dict create service tg.example.org items {} pages 0 after "" \
+                limit 0 retried 0] {apply {{r} {}}} {apply {{m} {}}}
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 2 }
+                }
+            }
+            st_answer [st_last_iq items] error {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set waiting [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            ::st_l5 destroy
+            set left [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            after 120 {set ::st_tick 1}
+            vwait ::st_tick
+        } finally {
+            interp bgerror {} $bg
+            set ::tacky_stickers::CatalogueRetryMs $keep
+            catch {::st_l5 destroy}
+        }
+        list $waiting $left $::l5_err
+    } -result {1 0 {}}
+
 # M-13 of the tackygram 0.5 audit: a host pages the catalogue itself
 # (`pages`, `after`): one page answers at once, the next is asked after the
 # last pack, and a page that fails is the error, never a shorter list.

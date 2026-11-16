@@ -170,6 +170,10 @@ snit::type tacky_stickers {
     # it came from, "" for an https: document), asked again from here; a
     # new session, or an event of J's node, drops it.
     variable PackCache {}
+    # The catalogue pages waiting to be asked again (OnCatalogue's retry):
+    # key -> after id, cancelled with the module.
+    variable RetryTimers {}
+    variable RetrySeq 0
 
     constructor args {
         $self configurelist $args
@@ -187,6 +191,9 @@ snit::type tacky_stickers {
     }
 
     destructor {
+        # A page waiting to be asked again would call into a module that is
+        # gone (the TG5B review of 1.2.14, L5).
+        dict for {k aid} $RetryTimers { after cancel $aid }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NS}
     }
@@ -394,6 +401,11 @@ snit::type tacky_stickers {
             -command [mymethod OnCatalogue $walk $command $onerror]
     }
 
+    method CatalogueRetry {k walk command onerror} {
+        dict unset RetryTimers $k
+        $self CataloguePage $walk $command $onerror
+    }
+
     method OnCatalogue {walk command onerror stanza} {
         dict with walk {}
         if {[xsearch $stanza -get @type] ne "result"} {
@@ -404,7 +416,9 @@ snit::type tacky_stickers {
                 if {!$retried} {
                     dict set walk retried 1
                     jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; asked again in $CatalogueRetryMs ms"
-                    after $CatalogueRetryMs [mymethod CataloguePage $walk $command $onerror]
+                    set k [incr RetrySeq]
+                    dict set RetryTimers $k [after $CatalogueRetryMs \
+                        [mymethod CatalogueRetry $k $walk $command $onerror]]
                     return
                 }
                 jlog warn "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza] twice; listed the [llength $items] items before it"
