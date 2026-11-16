@@ -2544,6 +2544,31 @@ test omemo-client-a-sealed-signal-opened-live-is-not-read-again-from-the-archive
             set m }]]
     } -result {ok read ok drop - - drop - - 0 0}
 
+# A bodiless stanza as the archive or a carbon hands it: an OMEMO 2
+# element from device $dev, the stanza-id our server gave it ("" for none),
+# and the sender's origin-id.
+proc ::test::omemoclient::signalStanza {dev sid oid} {
+    variable JBARE; variable ROMEO
+    return [j message -from $ROMEO/garden -to $JBARE -type chat {
+        j encrypted -ns urn:xmpp:omemo:2 { j header -sid $dev { j keys -jid $JBARE } ; j payload -body AAAA }
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $JBARE }
+        j origin-id -ns urn:xmpp:sid:0 -id $oid
+    }]
+}
+
+test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live with a stanza-id is known by it alone: a later message reusing the sender's origin-id is read, not dropped as that signal; a carbon's signal (no stanza-id of ours) is known by origin-id and device, so its archive copy is seen and another device's message with that origin-id is not} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set R $::test::omemoclient::ROMEO
+        set sig [::test::omemoclient::signalStanza 1111 sid-a oid-1]
+        c omemo NoteSignal $sig $R
+        set out [list [c omemo SignalSeen $sig $R]]
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 1111 sid-b oid-1] $R]
+        c omemo NoteSignal [::test::omemoclient::signalStanza 1111 "" oid-2] $R
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 1111 sid-c oid-2] $R]
+        lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 2222 sid-d oid-2] $R]
+    } -result {1 0 1 0}
+
 test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::romeoUpAndSends v2 "mango"]

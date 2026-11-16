@@ -287,9 +287,9 @@ namespace eval ::xmpp::client::omemo {
     variable ATM_MAX_BYKEY 256
     # The OMEMO 2 messages with no body (sealed receipts, markers, reactions,
     # a trust message) opened live: "s ID" (the stanza-id our server gave
-    # it) or "o JID OID" (its sender's bare JID and origin-id) -> when, in
-    # microseconds; at most SIGNAL_MAX, the oldest going first
-    # (NoteSignal, SignalSeen).
+    # it) or, for one that came with none (a carbon), "o JID OID DEV" (its
+    # sender's bare JID, origin-id and device) -> when, in microseconds; at
+    # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen).
     variable SIGNAL_MODULE omemo_signal
     variable SIGNAL_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
@@ -5579,22 +5579,29 @@ snit::type tacky_omemo {
     }
 
     # The keys a message is known by among the bodiless ones opened live:
-    # the stanza-id our server stamped (by our bare JID), and the sender's
-    # origin-id with its bare JID (a carbon of our own other device's has no
-    # stanza-id of ours).
+    # {s ...}, the stanza-ids our server stamped (by our bare JID), and
+    # {o ...}, the sender's bare JID, origin-id and OMEMO device (a carbon of
+    # our own other device's has no stanza-id of ours). The origin-id is the
+    # sender's word and senders reuse them (a counter reset, a bot), so it
+    # counts only where no stanza-id does (NoteSignal), and only from the
+    # same device.
     method SignalKeys {stanza peerJid} {
-        set out {}
+        set s {}
         foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $sid -get @by]
             set id [xsearch $sid -get @id]
             if {$id eq "" || [catch {jid norm $by} by] || $by ne $accountJid} continue
-            lappend out [list s $id]
+            lappend s [list s $id]
         }
+        set o {}
         set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
-        if {$oid ne "" && ![catch {jid norm [jid bare $peerJid]} bare]} {
-            lappend out [list o $bare $oid]
+        set enc [$self FindEncrypted $stanza]
+        set dev [expr {$enc eq "" ? "" : [xsearch $enc header -get @sid]}]
+        if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
+                && ![catch {jid norm [jid bare $peerJid]} bare]} {
+            set o [list [list o $bare $oid $dev]]
         }
-        return $out
+        return [list $s $o]
     }
 
     method LoadSignals {} {
@@ -5610,7 +5617,10 @@ snit::type tacky_omemo {
     # A live OMEMO 2 message with no body was opened: kept by its keys, so
     # the archive's copy is not opened again (decryptForwarded).
     method NoteSignal {stanza peerJid} {
-        set keys [$self SignalKeys $stanza $peerJid]
+        lassign [$self SignalKeys $stanza $peerJid] keys o
+        # By the stanza-id when there is one; the origin-id only for a copy
+        # that has none to be known by (a carbon).
+        if {![llength $keys]} { set keys $o }
         if {![llength $keys]} return
         $self LoadSignals
         set now [clock microseconds]
@@ -5637,7 +5647,7 @@ snit::type tacky_omemo {
     # Whether the archived $msgNode from $peerJid is a bodiless message
     # opened live (NoteSignal).
     method SignalSeen {msgNode peerJid} {
-        set keys [$self SignalKeys $msgNode $peerJid]
+        set keys [concat {*}[$self SignalKeys $msgNode $peerJid]]
         if {![llength $keys]} { return 0 }
         $self LoadSignals
         foreach k $keys {
