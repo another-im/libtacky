@@ -2761,13 +2761,44 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
     set req [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from 42@tg.example.org {
         j slot -ns urn:xmpp:http:upload:0 {
-            j put -url "https://up.example/tg/u/pic.png"
+            j put -url "https://up.example.org/tg/u/pic.png"
             j get -url "https://dl.example/GET/pic.png"
         }
     }]
     list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
         [dict get $::_got encrypt] [dict get $::_got get_url]
 } -result {42@tg.example.org 42@tg.example.org 2048 0 https://dl.example/GET/pic.png}
+
+# A1-L17 of the tackygram 0.5 audit: a host PUTs a gateway's slot itself,
+# with no public-only rule, so a slot whose PUT host is neither the
+# gateway's (its domain, the one above it) nor the server's is not handed
+# over: the account's own service instead.
+test message-uploadslot-gateway-slot-on-a-foreign-host-is-ours \
+    {a gateway's slot whose PUT goes to a host of neither the gateway nor the server leaves upload_slot to the account's own service} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    set out {}
+    foreach put {https://intranet.corp/upload https://10.0.0.5/put https://tg.example.org.evil.net/x} {
+        $::_client conn clear
+        set ::_got NONE
+        $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+        slot_gw_answer_info
+        set iq [lindex [$::_client conn get_written] end]
+        $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
+            j slot -ns urn:xmpp:http:upload:0 {
+                j put -url $put
+                j get -url "https://dl.example/GET/pic.png"
+            }
+        }]
+        set req [lindex [$::_client conn get_written] end]
+        slot_answer
+        lappend out [xsearch $req -get @to] [dict get $::_got encrypt]
+    }
+    set out
+} -result {upload.test.example.com 1 upload.test.example.com 1 upload.test.example.com 1}
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
@@ -2871,6 +2902,25 @@ test message-uploadslot-scheduled-at-a-gateway-is-ours \
     set ::_got NONE
     $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
         -at [expr {([clock seconds] + 3600) * 1000000}] \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
+# M-11 of the tackygram 0.5 audit: a host that PUT into the gateway's slot
+# itself and failed asks again with -own 1: the account's own service,
+# encrypted as the chat's rules say, the gateway not asked.
+test message-uploadslot-own-at-a-gateway-is-ours \
+    {upload_slot -own 1 for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 -own 1 \
         -command [list apply {{d} {set ::_got $d}}]
     set req [lindex [$::_client conn get_written] end]
     slot_answer
@@ -4273,12 +4323,21 @@ test sims-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-0
 
 # --- Keys never reach a log (XEP-0454, ROBOTS.md rule 6) --------------------
 
-test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown; other URLs are} -body {
+test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown, nor any URL's path} -body {
     set frag [string repeat ab 44]
     list [log_url aesgcm://h/p/x.png#$frag] [log_url https://h/p/x.png#top] \
         [log_redact "fetch of aesgcm://h/x.png#$frag failed, and AESGCM://g/y#$frag too"] \
         [::tacky_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
-} -result {aesgcm://h/p/x.png#<redacted> https://h/p/x.png#top {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+} -result {aesgcm://h/… https://h/… {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+
+# L-20 of the tackygram 0.5 audit: a gateway's media link is a signed token
+# valid for a year, and an upload's or storage URL's path is its
+# capability; a log line names the scheme and host alone.
+test file-log-url-shows-scheme-and-host-only {a URL in a log line is its scheme, host and port: no path, query, fragment or user} -body {
+    list [log_url https://tg.example.org:5444/tg/m/AAECAwQFBgcICQ/pic.jpg] \
+        [log_url HTTPS://up.example.org/slot/abc?sig=x] [log_url https://user:pw@h.example] \
+        [log_url https://h.example/] [log_url mxc://matrix.org/abc] [log_url "not a url"] [log_url ""]
+} -result {https://tg.example.org:5444/… https://up.example.org/… https://h.example https://h.example/… mxc://matrix.org/… <url> <url>}
 
 # One redaction serves the log lines, the traces and the stanza dumps
 # (log_redact, jlog.tcl), so it ends where the URL does in each of them: in
@@ -4368,7 +4427,7 @@ test file-refused-slot-url-is-logged-without-its-path {a refused plain-http slot
         jlog configure -logproc $savedProc
     }
     set ::_logged
-} -result {{upload slot: refused, not an https URL: http://up.example}}
+} -result {{upload slot: refused, not an https URL: http://up.example/…}}
 
 # --- XEP-0446's date, desc, width and height ---------------------------------
 
@@ -4456,6 +4515,45 @@ test sendfile-carries-the-hosts-metadata {send_file's width, height and desc and
     list [dict get $att width] [dict get $att height] [dict get $att desc] [dict get $att date] \
         [string match sfs-* [dict get $att sfs_id]]
 } -result {8 8 {A tiny square} 1790000000 1}
+
+# Forge #39: a host keeps the bytes under a name of its own (the app's shell
+# one of ASCII, "______.png" for a Cyrillic name); the user's name, -name,
+# is the one the row, the share and the upload slot carry.
+test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    file mkdir $::_upcache
+    set path [file join $::_upcache ______.png]
+    set f [open $path wb]; puts -nonewline $f $::png8; close $f
+    slot_resolve_service
+    $::_client conn clear
+    $::_client message send_file -chat bob@example.com -path $path \
+        -name "\u0424\u043e\u0442\u043e.png"
+    set row [lindex [$::_client message messagestore rows bob@example.com] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set req ""
+    foreach st [$::_client conn get_written] {
+        set r [xsearch $st request -ns urn:xmpp:http:upload:0 -get node]
+        if {$r ne ""} { set req $r }
+    }
+    list [expr {[dict get $att name] eq "\u0424\u043e\u0442\u043e.png"}] \
+        [expr {[xsearch $req -get @filename] eq "\u0424\u043e\u0442\u043e.png"}]
+} -result {1 1}
+
+test file-name-keeps-letters {attachment_file_name keeps any script, takes out what is unsafe} -body {
+    list [attachment_file_name "\u041e\u0442\u0447\u0451\u0442 2026.pdf"] \
+        [attachment_file_name "../../etc/passwd"] [attachment_file_name "a\\b\\..\\c.txt"] \
+        [attachment_file_name ".hidden"] [attachment_file_name "x\u202egnp.exe"] \
+        [attachment_file_name "C# notes?.txt"] [attachment_file_name ".."] \
+        [string length [encoding convertto utf-8 [attachment_file_name [string repeat \u0416 200].jpeg]]] \
+        [file extension [attachment_file_name [string repeat \u0416 200].jpeg]]
+} -result [list "\u041e\u0442\u0447\u0451\u0442 2026.pdf" passwd c.txt hidden xgnp.exe "C# notes?.txt" "" 239 .jpeg]
+
+test file-url-name-decodes {a url's percent-encoded UTF-8 name is shown as its letters} -body {
+    list [attachment_url_name "https://up.example/x/%D0%A4%D0%BE%D1%82%D0%BE.png"] \
+        [attachment_url_name "https://up.example/x/100%25.txt"] \
+        [attachment_url_name "https://up.example/x/bad%FF.txt"] \
+        [dict get [attachment_dict "https://up.example/x/%D0%A4.png?x=1"] name]
+} -result [list "\u0424\u043e\u0442\u043e.png" 100%.txt bad%FF.txt "\u0424.png"]
 
 # --- XEP-0447 §4.2: sources attached later -----------------------------------
 
@@ -4856,6 +4954,106 @@ test file-a-plain-p2p-file-lands-without-being-read-whole \
         }]
         list [expr {[dict get $out url] eq "p2p:[binary encode hex [::tacky::omemo::sha256 $bytes]]/plain.bin"}] \
             [expr {[up_readb [dict get $out localpath]] eq $bytes}]
+    } -result {1 1}
+
+# $script with no whole-file read and no one-call GCM: what goes through
+# it streams (the r12 round, forge #112/#113).
+proc file_streamed_only {script} {
+    foreach c {::tacky::crypto::aead_open ::tacky::crypto::aead_seal} {
+        rename $c ${c}_kept
+        proc $c {args} { error "one-call gcm" }
+    }
+    try { uplevel 1 [list file_without_whole_reads $script] } finally {
+        foreach c {::tacky::crypto::aead_open ::tacky::crypto::aead_seal} {
+            rename $c {}
+            rename ${c}_kept $c
+        }
+    }
+}
+
+test file-media-files-are-sealed-and-opened-in-pieces \
+    {media_encrypt_file and media_decrypt_file are the one-call cipher a piece at a time; a bad tag leaves nothing} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {5 6 7 8 9}] 300000]
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
+        set plain [file join $::_upcache m.bin]
+        set fh [open $plain wb]; puts -nonewline $fh $bytes; close $fh
+        file_streamed_only {
+            ::tacky::omemo::media_encrypt_file $key $iv $plain $plain.enc
+            ::tacky::omemo::media_decrypt_file $key $iv $plain.enc $plain.back
+            ::tacky::omemo::media_decrypt_file $key $iv $plain.enc
+        }
+        set ct [up_readb $plain.enc]
+        set out [list [expr {$ct eq [::tacky::omemo::media_encrypt_with $key $iv $bytes]}] \
+            [expr {[up_readb $plain.back] eq $bytes}]]
+        set fh [open $plain.enc wb]; puts -nonewline $fh [string replace $ct end end x]; close $fh
+        lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $plain.enc $plain.bad} why] $why \
+            [file exists $plain.bad] [file exists $plain.bad.part]
+    } -result {1 1 1 {authentication failed} 0 0}
+
+test file-export-writes-a-sealed-or-plain-file-in-pieces \
+    {file export of an OMEMO file kept sealed, of a plain one and of our own path never holds the file whole} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [image_share] png ct url
+        land $url $ct {}
+        set dest [file join $::_upcache out.png]
+        set own [file join $::_upcache own.bin]
+        set fh [open $own wb]; puts -nonewline $fh [string repeat ab 100000]; close $fh
+        file_streamed_only {
+            $::_client file export -url $url -to $dest
+            $::_client file export -url https://nowhere.example/x -path $own -to $dest.own
+        }
+        list [expr {[up_readb $dest] eq $png}] [expr {[up_readb $dest.own] eq [string repeat ab 100000]}] \
+            [file exists $dest.part]
+    } -result {1 1 0}
+
+test file-export-leaves-a-users-part-file-alone \
+    {file export to a folder holding the user's own "<name>.part" leaves that file as it was; the scratch file has a name of its own and is gone after; the saved file gets a new file's mode (the umask's), not the scratch file's 0600; a bad tag leaves no scratch file either} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [image_share] png ct url
+        land $url $ct {}
+        set dest [file join $::_upcache saved.png]
+        set fh [open $dest.part wb]; puts -nonewline $fh mine; close $fh
+        $::_client file export -url $url -to $dest
+        set out [list [up_readb $dest.part] [expr {[up_readb $dest] eq $png}] \
+            [llength [glob -nocomplain -directory $::_upcache saved.png.*.part]]]
+        # The saved file has a new file's mode (umask applied), not 0600;
+        # under umask 027 that is 640, so the umask is seen, not assumed.
+        if {$::tcl_platform(platform) eq "unix"} {
+            set probe [file join $::_upcache probe.mode]
+            close [open $probe w]
+            set want [format %o [expr {[file attributes $probe -permissions] & 0o777}]]
+            file delete $probe
+            lappend out [expr {[format %o [expr {[file attributes $dest -permissions] & 0o777}]] eq $want}] \
+                [expr {$want ne "600"}]
+            lappend out [llength [glob -nocomplain -directory $::_upcache .saved.png.*.mode]]
+            # A file of the library's own (the cache's) stays 0600.
+            write_file_atomic [file join $::_upcache own.bin] abc
+            lappend out [format %o [expr {[file attributes [file join $::_upcache own.bin] -permissions] & 0o777}]]
+        } else {
+            lappend out 1 1 0 600
+        }
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
+        set enc [file join $::_upcache bad.enc]
+        set fh [open $enc wb]; puts -nonewline $fh [string repeat x 64]; close $fh
+        lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $enc $enc.out}] \
+            [llength [glob -nocomplain -directory $::_upcache bad.enc.out*]]
+    } -result {mine 1 0 1 1 0 600 1 0}
+
+test file-a-jet-p2p-file-lands-without-being-read-whole \
+    {a direct file under JET lands checked by its tag a piece at a time, kept sealed on the fly} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {3 1 4 1 5}] 60000]
+        set key [::tacky::omemo::random 16]
+        set iv [::tacky::omemo::random 12]
+        set part [file join $::_upcache jet.bin.part]
+        set fh [open $part wb]; puts -nonewline $fh [::tacky::omemo::media_encrypt_with $key $iv $bytes]; close $fh
+        set out [file_streamed_only {
+            $::_client file p2p_land -part $part -name jet.bin -key $key -iv $iv
+        }]
+        list [dict get $out encrypted] [expr {[$::_client file read -url [dict get $out url]] eq $bytes}]
     } -result {1 1}
 
 test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 or a word leaves the size unknown; 0 and 2^63-1 are kept (interop #29 B7-14)} -body {

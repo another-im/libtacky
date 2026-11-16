@@ -54,6 +54,9 @@
 #
 # The dict, Get $S sm:
 #   across connections: id, durable_h, handled_h, base_h, delivered_h,
+#     top_h (the furthest delivered_h has been: a resume can take
+#     delivered_h back, never this), failed_h (the h of a <failed/>, kept
+#     until the fresh session's Settle has taken it),
 #     unacked {{seq node op} ..}, sent_h (every stanza sent on this
 #     session, on every stream of it, resends included: the bound on any h
 #     the server reports), window (the resumption time the <enabled/> of
@@ -64,7 +67,7 @@
 #     last_op (the op of the host's last element written, "" when it was
 #     no stanza),
 #     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
-#     dial offers), resume_sent, resume_refused, failed_h, pinging (the
+#     dial offers), resume_sent, resume_refused, pinging (the
 #     stream confirms by ping), pings {id outbound ..} (those not answered,
 #     each with the count it covers)
 #   the session's: ping_seq (the ids of the pings)
@@ -91,7 +94,7 @@ namespace eval ::tacky::xmpp::session::sm {
 proc ::tacky::xmpp::session::sm::Init {S} {
     variable MAX_UNACKED
     variable WINDOW_BYTES
-    Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 \
+    Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 top_h 0 \
         unacked {} unacked_bytes 0 sent_h 0 window "" max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
@@ -106,12 +109,16 @@ proc ::tacky::xmpp::session::sm::Ahead {a b} {
 proc ::tacky::xmpp::session::sm::G {S k} { return [dict get $::tacky::xmpp::session::State($S) sm $k] }
 proc ::tacky::xmpp::session::sm::P {S k v} { dict set ::tacky::xmpp::session::State($S) sm $k $v }
 
-# The per-connection books, empty: at every dial and every abandon.
+# The per-connection books, empty: at every dial and every abandon. Not
+# failed_h: a <failed h/> confirms what the server had of the old session,
+# and the link may die before the fresh session it led to is bound; the
+# next dial's fresh session takes it (Settle), else everything it confirmed
+# is written again (sm_fuzz resent-after-failed-h, seeds 12 185 283 302).
 proc ::tacky::xmpp::session::sm::Reset {S} {
     Unconfirmed $S
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
-                   failed_h "" pinging 0 pings {} last_op ""} {
+                   pinging 0 pings {} last_op ""} {
         P $S $k $v
     }
 }
@@ -263,6 +270,8 @@ proc ::tacky::xmpp::session::sm::AnswersOurs {S id from} {
 proc ::tacky::xmpp::session::sm::Delivered {S} {
     set h [expr {([G $S base_h] + [G $S received]) & 0xFFFFFFFF}]
     P $S delivered_h $h
+    set d [Ahead $h [G $S top_h]]
+    if {$d != 0 && $d < 0x80000000} { P $S top_h $h }
     return $h
 }
 
@@ -684,13 +693,27 @@ proc ::tacky::xmpp::session::sm::EmitAcked {S acked} {
 # A fresh session counts from zero both ways; the host's count does not.
 proc ::tacky::xmpp::session::sm::Settle {S resumed} {
     set old [expr {$resumed ? [G $S outbound] : [G $S failed_h]}]
+    P $S failed_h ""
     if {$old ne "" && [TooHigh $S $old]} {
         P $S id ""
         return -code error [CountError $S $old]
     }
     P $S id [expr {[G $S enabled] ? [G $S newid] : ""}]
     if {!$resumed} {
-        P $S base_h [G $S delivered_h]
+        # The new session's count starts past every h the host has been
+        # given or reported, not at the last one delivered: a resume takes
+        # delivered_h back to what was durable, and the host, still
+        # working through what the old stream gave it, reports counts
+        # above it. Started at delivered_h, the new session's <a/> would
+        # cover its first stanzas with those old numbers, before the host
+        # had them (sm_fuzz ack-before-durable and client-h-too-high,
+        # seeds 36 115 365 369): the server drops them, lost.
+        set base [G $S delivered_h]
+        foreach k {top_h handled_h durable_h} {
+            set d [Ahead [G $S $k] $base]
+            if {$d != 0 && $d < 0x80000000} { set base [G $S $k] }
+        }
+        P $S base_h $base
         P $S sent_h 0
         # A fresh session counts inbound from zero too, whatever the resume
         # this dial offered said: a SASL2 <success/> may bind afresh without

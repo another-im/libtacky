@@ -16,6 +16,7 @@ package require tacky::media
 # SDP, a media event or a method's arguments thus writes none of them.
 proc log_redact {text} {
     set text [::tacky::redact::url $text]
+    set text [::tacky::redact::refusedRedirects $text]
     set text [::tacky::redact::keyWords $text]
     set text [::tacky::redact::options $text $::tacky::redact::secretKeys <redacted>]
     ::tacky::media::redact $text

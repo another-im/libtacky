@@ -100,6 +100,15 @@ proc srv_read {ch} {
             srv_reply $ch "200 OK" {Content-Type image/png} [string repeat "hello-from-server." 5000]
         }
         /bin* { srv_reply $ch "200 OK" {} $::BIN }
+        /busyonce* {
+            # 503 with Retry-After 1 the first time, the file after
+            if {[incr ::_busy($path)] == 1} {
+                srv_reply $ch "503 Service Unavailable" {Retry-After 1} "busy"
+            } else {
+                srv_reply $ch "200 OK" {} "the file"
+            }
+        }
+        /busy429* { srv_reply $ch "429 Too Many Requests" {} "slow down" }
         /put* { srv_reply $ch "201 Created" {} "" }
         /echo* { srv_reply $ch "200 OK" {} "echo:[string length $body]" }
         /same* { srv_reply $ch "307 Temporary Redirect" [list Location /put-after] "" }
@@ -285,6 +294,66 @@ test http-download-into-the-answer-is-bounded {without a path the cap is DATA_BO
             set ::tacky_http::DATA_BOUND $keep
         }
     } -result {error {too large} 0}
+
+# M-11 of the tackygram 0.5 audit: a host's download (an app's attachment)
+# answered 429 or 503 is asked again as file.tcl's own are; it never was.
+test http-download-503-is-asked-again-after-retry-after \
+    {a download answered 503 with Retry-After 1 is asked again after about a second and answers the file; nothing of the 503's body stays} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        array unset ::_busy
+        set out [file join [temporaryDirectory] dl-busy.bin]
+        set t0 [clock milliseconds]
+        call download -id d7 -url http://127.0.0.1:$::_port/busyonce -path $out
+        set r [answer]
+        set waited [expr {[clock milliseconds] - $t0}]
+        srv_stop $srv
+        set ch [open $out rb]; set got [read $ch]; close $ch
+        file delete -- $out
+        list [lindex $r 0] [dict get [lindex $r 1] status] $got [llength $::_seen] \
+            [expr {$waited >= 900 && $waited < 5000}]
+    } -result {ok 200 {the file} 2 1}
+
+test http-download-429-gives-up-after-two-retries \
+    {a download answered 429 every time is asked three times in all, then answers the 429 with nothing kept; into the answer the same} \
+    {*}$plainEnv -body {
+        set keep $::tacky_http::RETRY_BASE_MS
+        set ::tacky_http::RETRY_BASE_MS 20
+        try {
+            set srv [srv_start]
+            set out [file join [temporaryDirectory] dl-429.bin]
+            call download -id d8 -url http://127.0.0.1:$::_port/busy429 -path $out
+            set r [answer]
+            set first [list [lindex $r 0] [dict get [lindex $r 1] status] [llength $::_seen] [file exists $out]]
+            set ::_seen {}
+            call download -id d9 -url http://127.0.0.1:$::_port/busy429
+            set r [answer]
+            srv_stop $srv
+            list $first [dict get [lindex $r 1] status] [llength $::_seen] [scratch_left]
+        } finally {
+            set ::tacky_http::RETRY_BASE_MS $keep
+        }
+    } -result {{ok 429 3 0} 429 3 0}
+
+test http-download-cancel-while-waiting-to-ask-again \
+    {a cancel while a 503'd download waits to be asked again answers "cancelled", asks nothing more and keeps nothing} \
+    {*}$plainEnv -body {
+        set keep $::tacky_http::RETRY_BASE_MS
+        set ::tacky_http::RETRY_BASE_MS 60000
+        try {
+            set srv [srv_start]
+            call download -id d10 -url http://127.0.0.1:$::_port/busy429
+            until {[llength $::_seen] == 1}
+            pump 100
+            http cancel -id d10
+            set r [answer]
+            pump 100
+            srv_stop $srv
+            list {*}$r [llength $::_seen] [scratch_left]
+        } finally {
+            set ::tacky_http::RETRY_BASE_MS $keep
+        }
+    } -result {error cancelled 1 0}
 
 test http-cancel-ends-a-download-by-its-id {http cancel names the host's id: the download answers "cancelled" and leaves nothing at the path; an id not running is nothing to do} \
     {*}$plainEnv -body {

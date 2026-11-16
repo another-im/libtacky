@@ -120,7 +120,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
+#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -154,7 +154,10 @@ catch {package require tacky::crypto}
 # the gateway is the recipient's side (it hands the bytes straight
 # on to its network) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
-# -encrypt says. `message` passes -peer only for a chat with no encryption
+# -encrypt says. A gateway's slot is PUT public-only unless its host is
+# the server's (GatewayPutPublic, since 1.2.14); through a transfer
+# backend that cannot keep that, only a slot on the gateway's own domain,
+# the one above it or the server's (GatewayPutHostOk). `message` passes -peer only for a chat with no encryption
 # of its own (message UploadPeer), and never for a scheduled file, which
 # the gateway would have to keep until it goes.
 
@@ -436,9 +439,19 @@ snit::type tacky_file {
     # caller's, in that order or should a completion have been queued
     # already. The Terminal below is then a no-op, or the only report for a
     # transfer that never reached the wire.
+    #
+    # A PUT to a gateway's slot that stalls (the watch's timeout, M-2 of
+    # the tackygram 0.5 audit) is a failed PUT like any other: it goes to
+    # the account's own service once (GatewayPutFailed, which drops the
+    # stalled request without its completion), and the transfer lives on.
     method Abort {id state reason} {
         if {![info exists Transfers($id)]} return
         set t $Transfers($id)
+        if {$state eq "failed" && $reason eq "timeout" && [dict get $t phase] eq "put"
+                && [dict exists $t gwfallback] && [dict get $t abortstate] eq ""} {
+            dict set Transfers($id) timer ""
+            if {[$self GatewayPutFailed $id "PUT: stalled"]} return
+        }
         dict set Transfers($id) abortstate $state
         dict set Transfers($id) abortreason $reason
         if {[dict get $t httptoken] ne ""} {
@@ -610,19 +623,17 @@ snit::type tacky_file {
             # A plain file is hashed in pieces, never read whole.
             set digest [hash_file_digest sha-256 $part]
         } else {
-            set bytes [read_file $part]
             # The GCM tag is checked now in either mode: a file whose tag
             # fails is refused here, never kept to fail each later `read`.
-            set plain [::tacky::omemo::media_decrypt $opts(-key) $opts(-iv) $bytes]
+            # A piece at a time (media_decrypt_file), never the file whole.
             if {[$self OnTheFly]} {
+                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part
                 set sealed 1
             } else {
-                set bytes $plain
-                write_file_atomic $part $bytes
+                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part $part.plain
+                file rename -force -- $part.plain $part
             }
-            unset plain
-            set digest [::tacky::omemo::sha256 $bytes]
-            unset bytes
+            set digest [hash_file_digest sha-256 $part]
         }
         set url [p2p_url [binary encode base64 $digest] $opts(-name)]
         set hash [$self UrlHash $url]
@@ -1345,19 +1356,22 @@ snit::type tacky_file {
                 return
             }
         } elseif {$mediakey ne ""} {
-            if {[catch {read_file $full.part} bytes]} {
-                $self Terminal $id failed "read: $bytes"
+            # Opened a piece at a time into a plaintext file beside the
+            # .part, never whole in memory (media_decrypt_file: a 720 MB
+            # share, the r12 round), and the hash checked over that file.
+            if {[catch {::tacky::omemo::media_decrypt_file $mediakey \
+                    [dict get $Transfers($id) mediaiv] $full.part $full.plain} why]} {
+                $self Terminal $id failed "decrypt: $why"
                 return
             }
-            set plain $bytes
-            if {$mediakey ne "" && [catch {::tacky::omemo::media_decrypt $mediakey \
-                    [dict get $Transfers($id) mediaiv] $bytes} plain]} {
-                $self Terminal $id failed "decrypt: $plain"
+            if {[catch {$self HashVerdictFile $url $from $full.plain} verdict]} {
+                catch {file delete -- $full.plain}
+                $self Terminal $id failed "read: $verdict"
                 return
             }
-            set verdict [$self HashVerdict $url $from $plain]
         }
         if {$verdict eq "mismatch"} {
+            catch {file delete -- $full.plain}
             $self Terminal $id failed "hash mismatch"
             return
         }
@@ -1366,9 +1380,10 @@ snit::type tacky_file {
         if {[catch {
             if {$mediakey ne "" && ![$self OnTheFly]} {
                 # Keeping decrypted: a plain file from here on.
-                write_file_atomic $full $plain
+                file rename -force -- $full.plain $full
                 file delete -- $full.part
             } else {
+                catch {file delete -- $full.plain}
                 # Kept exactly as downloaded -- for an OMEMO share that is
                 # the ciphertext, with its transit key recorded for `read`
                 # to decrypt on demand; a plain share is plaintext either way.
@@ -2017,13 +2032,37 @@ snit::type tacky_file {
 
     # The plaintext of a source written to a path the user chose (Save as);
     # overwrites. Answers `ok`; a source not on disk is an error.
+    # The plaintext written to -to as ReadPlain reads it, but a piece at a
+    # time: a plain file copied, a sealed one decrypted as it is read
+    # (media_decrypt_file), so a file of hundreds of megabytes is never held
+    # whole -- the host's Save of a 720 MB file goes through here (the r12
+    # round, forge #112). Through a .part and a rename, as write_file_atomic.
     tackymethod export {args} {
         array set opts {-url "" -path "" -to ""}
         array set opts $args
         if {$opts(-to) eq ""} { error "file export: -to is required" }
-        set bytes [$self ReadPlain $opts(-url) $opts(-path)]
-        file mkdir [file dirname $opts(-to)]
-        write_file_atomic $opts(-to) $bytes
+        set to $opts(-to)
+        file mkdir [file dirname $to]
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+            copy_file_atomic $opts(-path) $to
+            user_file_mode $to
+            return ok
+        }
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        set hash [$self UrlHash $srcKey]
+        set full [$self AttachPath $srcKey $hash]
+        if {![is_cached_attachment_url $srcKey] || ![file isfile $full]} {
+            error "file is not on disk"
+        }
+        $self Settle $full $srcKey
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} {
+            copy_file_atomic $full $to
+        } else {
+            lassign $row iv key
+            ::tacky::omemo::media_decrypt_file $key $iv $full $to
+        }
+        user_file_mode $to
         return ok
     }
 
@@ -2129,14 +2168,7 @@ snit::type tacky_file {
         lassign $row iv key
         set scratch [file join [$self ScratchRoot] [file tail $full]]
         if {![file isfile $scratch]} {
-            set fh [open $full rb]
-            try { set ct [read $fh] } finally { close $fh }
-            set pt [::tacky::omemo::media_decrypt $key $iv $ct]
-            file mkdir [file dirname $scratch]
-            set tmp $scratch.part
-            set out [open $tmp wb]
-            try { puts -nonewline $out $pt } finally { close $out }
-            file rename -force -- $tmp $scratch
+            ::tacky::omemo::media_decrypt_file $key $iv $full $scratch
         }
         return $scratch
     }
@@ -2162,7 +2194,7 @@ snit::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
+        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
@@ -2195,7 +2227,11 @@ snit::type tacky_file {
         # other), so an aesgcm:// picture PUT as application/octet-stream
         # was offered as a download and never drawn; Gajim and Conversations
         # upload their own encrypted files with the file's type.
-        set name [file tail $path]
+        # The name the slot asks for is the user's (-name, since 1.2.14):
+        # a host keeps the bytes under a name of its own -- the app's shell
+        # one of ASCII only -- and the url went out with that one (#39).
+        set name [attachment_file_name $opts(-name)]
+        if {$name eq ""} { set name [file tail $path] }
         set mime [attachment_mime $name]
         # A file for a user or a room behind a gateway the account is
         # registered with goes to that gateway's own upload service when
@@ -2218,21 +2254,19 @@ snit::type tacky_file {
         $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
     }
 
-    # Upload $id to the account's own service: encrypted first when
-    # $encrypt says, then discovery, the slot and the PUT.
+    # Upload $id to the account's own service: discovery, the service's
+    # limit against the size that goes up (AES-GCM's 16-byte tag added
+    # when $encrypt says), then the file encrypted, the slot and the PUT.
+    # The limit before the encryption (H-3 of the tackygram 0.5 audit): a
+    # file for a gateway's chat skips message's pre-check, and its way to
+    # this service (the gateway giving no slot, a failed PUT) encrypted a
+    # file of gigabytes to a temp copy only for the limit to refuse it.
     method UploadOwn {id path name mime encrypt personal} {
-        set putPath $path
-        if {$encrypt} {
-            if {[catch {$self EncryptToTemp $path} enc]} {
-                $self Terminal $id failed "encrypt: $enc"
-                return
-            }
-            lassign $enc putPath key iv
-            dict set Transfers($id) tmpfile $putPath
-            dict set Transfers($id) mediakey $key
-            dict set Transfers($id) mediaiv  $iv
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
         }
-        set size [file size $putPath]
+        set size [expr {[file size $path] + ($encrypt ? 16 : 0)}]
         dict set Transfers($id) total $size
         dict set Transfers($id) encrypt $encrypt
         # Discovery and the slot IQ under the same watch (paused while the
@@ -2241,7 +2275,7 @@ snit::type tacky_file {
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $putPath $size $name $mime $personal]
+            [dict get $Transfers($id) serial] $path $size $name $mime $personal]
     }
 
     # The gateway's answer for upload $id: its service and limit, or ""
@@ -2289,7 +2323,54 @@ snit::type tacky_file {
             $self UploadOwn $id $path $name $mime $encrypt $personal
             return
         }
+        if {[$self Transfer cget -backend] eq "builtin"} {
+            # Ours to dial: public-only unless the host is our server's.
+            dict set Transfers($id) public [$self GatewayPutPublic $putUrl]
+        } elseif {![$self GatewayPutHostOk $service $putUrl]} {
+            jlog inform "upload $id: $service at its gateway gave a slot on [log_url $putUrl], a host of neither; the account's own service instead"
+            dict unset Transfers($id) gateway
+            dict unset Transfers($id) gwfallback
+            $self UploadOwn $id $path $name $mime $encrypt $personal
+            return
+        }
         $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # Whether the PUT into a gateway's slot at $putUrl is held to the
+    # public internet (-public 1: https, no address of this device or a
+    # private network, every redirect hop the same): always, unless its
+    # host is the account's own server's (OwnHost), the one host trusted
+    # with a private address. A name of the gateway's own is no such
+    # trust: the gateway's DNS can resolve it to 127.0.0.1 or the LAN (the
+    # TG5B review of 1.2.14, M1).
+    method GatewayPutPublic {putUrl} {
+        if {[attachment_url_host $putUrl] in $GatewayHostsForTest} { return 0 }
+        expr {![$self OwnHost $putUrl]}
+    }
+
+    # Whether a gateway's slot may go to a PUT this module cannot hold to
+    # the public internet (A1-L17 of the tackygram 0.5 audit): the host's
+    # transfer backend, or a host that PUTs itself (`message upload_slot`).
+    # Its host must be the gateway's domain or below, the registrable
+    # domain the gateway's is under (telegram.example.org's links on
+    # example.org: registrable_domain), or the account's own; never an IP
+    # literal, which names no one's domain. A name check only: the
+    # gateway's DNS still says where its names lead, which is why the
+    # builtin backend PUTs every gateway slot public-only instead
+    # (GatewayPutPublic).
+    # GatewayHostsForTest: hosts taken as a gateway's in the integration
+    # rig, whose stand-in gateway hands out the server's own slots on
+    # 127.0.0.1 (never set outside a suite).
+    typevariable GatewayHostsForTest {}
+    method GatewayPutHostOk {service putUrl} {
+        set host [attachment_url_host $putUrl]
+        if {$host in $GatewayHostsForTest} { return 1 }
+        if {[$self OwnHost $putUrl]} { return 1 }
+        set dom [jid domain $service]
+        if {[host_is_ip_literal $host] || [host_is_ip_literal $dom]} { return 0 }
+        if {[host_within $host $dom]} { return 1 }
+        set reg [registrable_domain $dom]
+        expr {$reg ne "" && [host_within $host $reg]}
     }
 
     # A gateway's slot refusal $why (OnSlotResult's words) for a file of
@@ -2372,20 +2453,15 @@ snit::type tacky_file {
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
     # {ciphertextPath key iv}; Terminal cleans up the temp.
+    # A piece at a time (media_encrypt_file), never the file whole (the r12
+    # round, forge #113); a fresh key and iv for each file.
     method EncryptToTemp {path} {
-        set fh [open $path rb]
-        try { set plain [read $fh] } finally { close $fh }
-        set enc [::tacky::omemo::media_encrypt $plain]
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
         set tmp [file join [$self Root -cache-dir] attachments upload \
             "[clock microseconds].enc"]
-        file mkdir [file dirname $tmp]
-        set out [open $tmp wb]
-        try {
-            puts -nonewline $out [dict get $enc ct]
-        } finally {
-            close $out
-        }
-        return [list $tmp [dict get $enc key] [dict get $enc iv]]
+        ::tacky::omemo::media_encrypt_file $key $iv $path $tmp
+        return [list $tmp $key $iv]
     }
 
     method OnServiceForUpload {id serial path size name mime personal serviceJid} {
@@ -2401,8 +2477,25 @@ snit::type tacky_file {
             $self Terminal $id failed "file exceeds server limit ($size > $max)"
             return
         }
+        set putPath $path
+        if {[dict get $Transfers($id) encrypt]} {
+            if {[catch {$self EncryptToTemp $path} enc]} {
+                $self Terminal $id failed "encrypt: $enc"
+                return
+            }
+            lassign $enc putPath key iv
+            dict set Transfers($id) tmpfile $putPath
+            dict set Transfers($id) mediakey $key
+            dict set Transfers($id) mediaiv  $iv
+            set size [file size $putPath]
+            dict set Transfers($id) total $size
+            # The watch armed before discovery ran on under the
+            # encryption, which can take longer than its time (the TG5B
+            # review of 1.2.14, L1): the slot IQ gets a fresh one.
+            $self Watch $id
+        }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForUpload $id $serial $path $mime]
+            [mymethod OnSlotForUpload $id $serial $putPath $mime]
     }
 
     # {jid maxsize} of the service a transfer goes to: the personal storage
@@ -2455,6 +2548,7 @@ snit::type tacky_file {
                 -type $mime -headers $headers -timeout $BACKSTOP_MS \
                 -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
+                -public [dict getdef $Transfers($id) public 0] \
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -2469,13 +2563,20 @@ snit::type tacky_file {
     # service, under the rule that service has for the chat: encrypted
     # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
     # never the gateway's plain exception. 1 when that upload started.
+    #
+    # Not for a transfer being ended (M-2 of the tackygram 0.5 audit): a
+    # cancel's or a shutdown's Abort cancels the PUT, whose completion
+    # comes here inside Abort, which ends the transfer right after; the
+    # stall Abort takes this way itself, before anything is ended.
     method GatewayPutFailed {id why} {
         if {![dict exists $Transfers($id) gwfallback]} { return 0 }
+        if {[dict get $Transfers($id) abortstate] ne ""} { return 0 }
         lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
         jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
         dict unset Transfers($id) gwfallback
         dict unset Transfers($id) gateway
         dict unset Transfers($id) puturl
+        dict unset Transfers($id) public
         set tok [dict get $Transfers($id) httptoken]
         dict set Transfers($id) httptoken ""
         if {$tok ne ""} { catch {$self Transfer forget $tok} }
@@ -2605,13 +2706,20 @@ snit::type tacky_file {
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForCaller $cmd $ecb $max]
+            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}]]
     }
 
-    method OnSlotForCaller {cmd ecb max slot} {
+    # A gateway's slot for a host that PUTs itself ($gateway the service):
+    # one on a host of neither the gateway's domain nor ours is refused
+    # (GatewayPutHostOk), the host's own PUT being no public-only one.
+    method OnSlotForCaller {cmd ecb max gateway slot} {
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
             $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
+            return
+        }
+        if {$gateway ne "" && ![$self GatewayPutHostOk $gateway $putUrl]} {
+            $self SlotFailed $ecb "slot refused: a PUT host of neither the gateway nor the server"
             return
         }
         if {$cmd eq ""} return
@@ -2685,7 +2793,7 @@ snit::type tacky_file {
             return
         }
         if {![$self KeepHostOk [attachment_url_host $newUrl]]} {
-            jlog warn "keep: the storage service answered a url on another host: $newUrl"
+            jlog warn "keep: the storage service answered a url on another host: [log_url $newUrl]"
             $self SlotFailed $ecb "keep answered with a url on another host"
             return
         }
@@ -2761,8 +2869,7 @@ snit::type tacky_file {
             if {![string match -nocase https://* $u]} {
                 # Scheme and host only: a slot's path and query are often
                 # its capability (a signed token).
-                regexp {^[^/?#]*(?://[^/?#]*)?} $u shown
-                jlog warn "upload slot: refused, not an https URL: $shown"
+                jlog warn "upload slot: refused, not an https URL: [log_url $u]"
                 {*}$cmd [list "" "" {} "slot refused: not an https URL"]
                 return
             }
@@ -3077,13 +3184,55 @@ proc read_file {path} {
     try { return [read $fh] } finally { close $fh }
 }
 
-# Bytes to a path through a sibling .part and a rename, so a reader never
+# A file copied to a path through a sibling .part (::tacky::omemo::PartFor:
+# a name of its own, 0600) and a rename, as
+# write_file_atomic writes bytes: a piece at a time (`file copy`), never the
+# file in memory.
+proc copy_file_atomic {src path} {
+    file mkdir [file dirname $path]
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {file copy -force -- $src $part} err opts]} {
+        catch {file delete -force -- $part}
+        return -options $opts $err
+    }
+    file rename -force -- $part $path
+}
+
+# A file the user saved (file export) given the mode a file newly made in
+# its folder gets, the umask applied, not the scratch file's 0600: the user
+# opens and shares it with other applications. Tcl cannot ask for the
+# umask, so a probe beside it is made with plain defaults (0666 and the
+# umask) and its mode read. Nothing on Windows, where there is no mode.
+proc user_file_mode {path} {
+    if {$::tcl_platform(platform) ne "unix"} return
+    set dir [file dirname $path]
+    for {set i 0} {$i < 100} {incr i} {
+        set probe [file join $dir .[file tail $path].[pid]-[clock microseconds]-$i.mode]
+        if {![catch {open $probe {WRONLY CREAT EXCL}} fh opts]} break
+        if {[lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} { return -options $opts $fh }
+    }
+    close $fh
+    try {
+        set mode [file attributes $probe -permissions]
+    } finally {
+        catch {file delete -force -- $probe}
+    }
+    file attributes $path -permissions $mode
+}
+
+# Bytes to a path through a sibling .part (PartFor) and a rename, so a reader never
 # sees a half-written file and a crash leaves the old one whole.
 proc write_file_atomic {path bytes} {
     file mkdir [file dirname $path]
-    set out [open $path.part wb]
-    try { puts -nonewline $out $bytes } finally { close $out }
-    file rename -force -- $path.part $path
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {
+        set out [open $part wb]
+        try { puts -nonewline $out $bytes } finally { close $out }
+    } err opts]} {
+        catch {file delete -force -- $part}
+        return -options $opts $err
+    }
+    file rename -force -- $part $path
 }
 
 # --- Shared attachment helpers (also used by message.tcl and storage.tcl) --
@@ -3155,11 +3304,19 @@ proc thumb_data_parts {uri} {
     return [list $mime $b64]
 }
 
-# A URL as a log line may show it: an aesgcm:// URL's fragment, the file's
-# key and iv, becomes `#<redacted>` (log_redact, jlog.tcl, which also
-# serves the errors and reasons logged here); any other URL is shown as it is.
+# A URL as a log line may show it: its scheme and host (and port), with
+# `/…` for whatever followed. An upload's GET URL, a gateway's media link
+# (a signed token valid for a year), a storage URL: their path is the
+# capability, and testers attach their logs to public issues (L-20 of the
+# tackygram 0.5 audit; until 1.2.14 only an aesgcm:// fragment, the file's
+# key, was blanked). Anything that is no URL is `<url>`.
 proc log_url {url} {
-    return [log_redact $url]
+    if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$} $url -> scheme auth rest]} {
+        return <url>
+    }
+    # user:password@ is no host
+    set host [lindex [split $auth @] end]
+    return "[string tolower $scheme]://$host[expr {$rest ne "" ? "/…" : ""}]"
 }
 
 # XEP-0454 aesgcm:// URL helpers. The fragment is hex(iv) || hex(key): the
@@ -3450,6 +3607,37 @@ proc host_within {host domain} {
         && [string range $host end-[expr {$n - 1}] end] eq $suffix}]
 }
 
+# Whether $host (attachment_url_host's form) is an IP literal: a bracketed
+# IPv6 one, or digits and dots alone (an IPv4 one, or anything a resolver
+# may take for one).
+proc host_is_ip_literal {host} {
+    set host [string trimright $host .]
+    expr {[string match {\[*} $host] || [string first : $host] >= 0
+        || [regexp {^[0-9.]+$} $host]}
+}
+
+# The registrable domain $domain is under, approximated without a public
+# suffix list (the TG5B review of 1.2.14, L2): its last two labels, or its
+# last three when those two are a common second-level suffix, a
+# two-letter country's ac, co, com, edu, gov, net, org and their kin
+# (co.uk, com.au, or.jp); "" when $domain has no label beyond that suffix.
+# A private suffix of a hosting service (github.io, ...) is not known
+# here: it reads as a registrable domain of its own.
+proc registrable_domain {domain} {
+    set labels [split [string tolower [string trimright $domain .]] .]
+    set n [llength $labels]
+    if {$n < 2 || "" in $labels} { return "" }
+    set tld [lindex $labels end]
+    set sld [lindex $labels end-1]
+    set keep 2
+    if {[string length $tld] == 2 && $sld in {ac co com edu gob gov go
+            ltd me mil ne net nic or org plc sch}} {
+        set keep 3
+    }
+    if {$n < $keep} { return "" }
+    return [join [lrange $labels end-[expr {$keep - 1}] end] .]
+}
+
 # Filename component of a URL, with query/fragment stripped.
 proc attachment_basename {url} {
     set bare [lindex [split $url "?#"] 0]
@@ -3462,6 +3650,51 @@ proc attachment_display_name {url} {
     regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} \
         [attachment_basename $url] "" name
     return $name
+}
+
+# The filename at the end of a URL as its sender wrote it: an upload service
+# percent-encodes a name that is not ASCII (Prosody and ejabberd both do), so
+# a share with no <file><name/> of its own showed "%D0%A4%D0%BE.jpg". Decoded
+# when the escapes are UTF-8, then made safe to show as any name is; left as
+# it is otherwise (since 1.2.14).
+proc attachment_url_name {url} {
+    set raw [attachment_basename $url]
+    if {[string first % $raw] >= 0 && [regexp {^[\x21-\x7e]*$} $raw]} {
+        set bytes ""
+        foreach piece [regexp -all -inline {%[0-9A-Fa-f]{2}|[^%]+|%} $raw] {
+            if {[string length $piece] == 3 && [string index $piece 0] eq "%"} {
+                append bytes [binary format H2 [string range $piece 1 2]]
+            } else {
+                append bytes $piece
+            }
+        }
+        if {![catch {encoding convertfrom -profile strict utf-8 $bytes} dec]} {
+            return [attachment_file_name $dec]
+        }
+    }
+    return [attachment_display_name $raw]
+}
+
+# A filename a user chose, kept as it is -- letters of any script included
+# (forge #39: a Cyrillic name went out as one underscore a letter) -- with
+# only what is unsafe in a name taken out: control and bidi characters
+# (attachment_display_name's), anything up to a path separator, leading dots
+# (no "..", no hidden file), and the bytes past $max of UTF-8, cut on a
+# character boundary from the stem so the extension stays. "" when nothing
+# is left (since 1.2.14).
+proc attachment_file_name {name {max 240}} {
+    regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} $name "" name
+    set name [lindex [split $name "/\\"] end]
+    set name [string trimleft [string trim $name] .]
+    if {[string length [encoding convertto utf-8 $name]] <= $max} { return $name }
+    set ext [file extension $name]
+    if {[string length [encoding convertto utf-8 $ext]] > 16} { set ext "" }
+    set stem [string range $name 0 end-[string length $ext]]
+    set room [expr {$max - [string length [encoding convertto utf-8 $ext]]}]
+    while {$stem ne "" && [string length [encoding convertto utf-8 $stem]] > $room} {
+        set stem [string range $stem 0 end-1]
+    }
+    return [string trimright $stem .]$ext
 }
 
 # image (renderable inline) vs file (chip with open/save).

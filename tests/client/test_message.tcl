@@ -1445,6 +1445,61 @@ test message-live-forged-stanza-id-of-another-message \
         }]
     } -result {{first s1} {second {}}}
 
+# A message that reuses an id another message from the same sender had --
+# a counter-based client after a restart, a bot numbering its posts from 1
+# again -- is a message of its own when its archive id and its words both
+# differ (messagestore IsDuplicate), live or archived, and the stored one
+# keeps its archive id (adoptArchiveId). Until 1.2.14 it was dropped as a
+# copy, and an archived one moved the earlier row onto its own archive id
+# (the MAM fuzzer's r_repeated_messages). The same words under another
+# archive id stay one message: a live copy's stanza-id the sender forged
+# gives way to the archive's.
+proc msg_reused_id_result {id stamp msgId body} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -from alice@example.com/phone -to $::acc -type chat -id $msgId {
+                j body -body $body
+            }
+        }
+    }
+}
+test message-a-reused-id-with-other-words-is-a-message \
+    {live and archived messages from one sender reusing @id 1 with other words and archive ids are rows of their own, the first keeps its id; a forged live stanza-id still gives way to the archive's} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        foreach {sid body} {s1 "deploy started" s2 "deploy finished"} {
+            $::_client conn feed [j message -type chat -id 1 -from alice@example.com/phone {
+                j body -body $body
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by user@test.example.com
+            }]
+        }
+        $::_client conn feed [j message -type chat -id x -from alice@example.com/phone {
+            j body -body "same words"
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by user@test.example.com
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_reused_id_result s3 [msg_recent_stamp 30] 1 "counter restarted"] \
+            [msg_reused_id_result a9 [msg_recent_stamp 20] x "same words"]]]
+        lsort -index 0 [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }]
+    } -result {{{counter restarted} s3} {{deploy finished} s2} {{deploy started} s1} {{same words} a9}}
+
+test message-encrypted-copy-under-another-archive-id-is-a-duplicate \
+    {an archive copy of an encrypted row, same sender and origin-id, another stanza-id and other words (its key spent live: a placeholder) is the row, not a second one; a cleartext one with other words stays a message of its own} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 server_id live1 origin_id o1 \
+            encryption omemo body "the secret"]]
+        msg_store [list [msg_msg timestamp 200 server_id arch1 origin_id o1 \
+            encryption omemo body "I sent you an OMEMO encrypted message"]]
+        msg_store [list [msg_msg timestamp 300 server_id live2 origin_id o2 body "plain one"]]
+        msg_store [list [msg_msg timestamp 400 server_id arch2 origin_id o2 body "plain two"]]
+        lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+    } -result {{the secret} {plain one} {plain two}}
+
 test message-live-same-stanza-id-same-message-is-a-duplicate \
     {the same message twice live, one stanza-id, is one row} \
     {*}$msg_common \
@@ -3130,6 +3185,39 @@ test message-edit-fallback-whole-body-keeps-it \
         list [llength $rows] [dict get [lindex $rows 0] content body] \
             [dict get [lindex $rows 0] edited]
     } -result [list 1 "> hi\nsecond" 1]
+
+# Two corrections of one message whose archive stamps tie (whole seconds,
+# as Prosody writes them: a bot streaming its answer as corrections, a
+# quick double fix): the later in the archive's order is the text, on one
+# page or across a forward walk's pages (message.tcl EditTieWins). Until
+# 1.2.14 a tie never won and the first fix stayed (the MAM fuzzer's
+# r_corrections_before_original).
+proc msg_edit_result {id stamp body {rep ""} {mid ""}} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type chat -from alice@example.com/phone -to $::acc -id $mid {
+                j body -body $body
+                if {$rep ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $rep }
+            }
+        }
+    }
+}
+foreach {how ::_split} {on-one-page 0 across-pages 1} {
+    test message-edit-ties-go-to-the-later-$how \
+        "two corrections stamped in the same second, $how: the later one is the text" \
+        {*}$msg_common -body {
+            set pages [list [list [msg_edit_result s1 2024-01-01T00:00:00Z orig "" o1]] \
+                [list [msg_edit_result s2 2024-01-01T00:01:00Z fix1 o1 c1]] \
+                [list [msg_edit_result s3 2024-01-01T00:01:00Z final o1 c2]]]
+            if {!$::_split} { set pages [list [concat {*}$pages]] }
+            foreach p $pages {
+                $::_client message OnCatchup [dict create counts {} mins {} floor "" mode forward] 1 \
+                    [dict create complete 1 messages $p]
+            }
+            lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+        } -result final
+}
 
 test message-edit-to-empty-body {a correction to an empty <body/> empties the message, not a row of its own} \
     {*}$msg_common -body {
@@ -5170,6 +5258,30 @@ test message-catchup-forward-from-the-newest-id {with a message in the store the
         list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before] [mam_iq_field $iq start]
     } -result {b2 0 {}}
 
+# A server of several processes can archive Bob's message before Alice's
+# and deliver Alice's first; a drop between the two left Bob's before the
+# anchor in the archive. The peek brings it when the absence fits its page;
+# past that the walk goes on after the newest stored row ReorderMarginUs or
+# more below the anchor, not after the anchor itself (StartWalk). Until 1.2.14 Bob's message was never read (the MAM
+# fuzzer's r_out_of_order_then_drop_busy).
+test message-catchup-walk-reads-again-from-below-the-anchor \
+    {with a stored row an hour below the newest, the walk after a peek that did not reach the anchor goes on after that row and stores what was archived before the anchor} \
+    {*}$msg_common \
+    -body {
+        set t [ParseTimestamp 2024-01-01T10:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [expr {$t - 3600000000}] chat_jid alice@example.com server_id r0 body earlier] \
+            [msg_msg timestamp $t chat_jid alice@example.com server_id b0 body delivered]]
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [list \
+            [mam_result id a0 queryid $qid from bob@example.com/laptop to $::acc \
+                body archived-first stamp 2024-01-01T09:59:59Z]] true
+        list [mam_iq_rsm $walk after] [llength [msg_store_latest bob@example.com]]
+    } -result {r0 1}
+
 test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pages -after the last id until complete, past the first walk's page cap} \
     {*}$msg_common \
     -body {
@@ -5327,6 +5439,40 @@ test message-first-walk-live-only-while-it-runs \
         msg_mam_finish $iq {} true
         list $during [set [$::_client message info vars FirstWalkLive]]
     } -result {1 0}
+
+# A first walk a drop cuts short walks on from where it got to once the
+# next connect's own run has settled (message.tcl FirstWalkCursor,
+# ContinueFirstWalk). Until 1.2.14 that run anchored at the newest row the
+# first walk had stored and walked forward only: what was older than its
+# last page, and every contact who wrote only there, was never asked for
+# (the MAM fuzzer's r_first_sync_interrupted).
+test message-first-walk-cut-short-walks-on-from-its-cursor \
+    {a first walk dropped after its first page asks the page before it once the next connect's walk has settled, then forgets its cursor} \
+    {*}$msg_common -body {
+        msg_ready
+        set first [msg_last_mam_iq]
+        set start [mam_iq_field $first start]
+        set qid [xsearch $first query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $first [list \
+            [mam_result id s3 queryid $qid from alice@example.com/phone to $::acc body three stamp [msg_recent_stamp 300]] \
+            [mam_result id s4 queryid $qid from alice@example.com/phone to $::acc body four stamp [msg_recent_stamp 200]]] false
+        set cursor [$::_client message FirstWalkCursor get]
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready
+        # The next connect's own run: its peek, then the walk from the anchor.
+        msg_peek_empty
+        msg_mam_finish [msg_last_mam_iq] {} true
+        update
+        set cont [msg_last_mam_iq]
+        set qid [xsearch $cont query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $cont [list \
+            [mam_result id s1 queryid $qid from bob@example.com/laptop to $::acc body one stamp [msg_recent_stamp 900]]] true
+        update
+        list [expr {$cursor eq [list s3 $start 1]}] [mam_iq_rsm $cont before] \
+            [expr {[mam_iq_field $cont start] eq $start}] \
+            [llength [msg_store_latest bob@example.com 10]] \
+            [$::_client message FirstWalkCursor get] [msg_mam_query_count]
+    } -result {1 s3 1 1 {} 5}
 
 # The first walk asks at the ready and holds its first page for the
 # bookmarks (2026-10-27: until then the query itself waited, with the
@@ -5594,6 +5740,42 @@ test message-muc-catchup-tail-page-clears-the-leave-hole \
         list $before [llength [msg_store_latest room@muc.example.com?join]] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]]
     } -result {1 1 0}
+
+# A kick (a room's restart, 332) while the room's walk is in flight, then
+# the rejoin: the walk goes on to the room's newest, and the hole the kick
+# left above the rows stored so far goes with it (message.tcl OnMucLeft).
+# Until 1.2.14 it stayed: the page shown ended three rows down, though the
+# walk had stored all 400 below (the MAM fuzzer's r_muc_kicked_mid_catchup).
+test message-muc-catchup-a-kick-mid-walk-leaves-no-hole \
+    {a kick and a rejoin while the room's walk runs: the walk reads to the room's newest and no hole is left} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id r1 body old]]
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        msg_room_peek room@muc.example.com [list \
+            [mam_result id r4 from room@muc.example.com/alice \
+                type groupchat body four stamp 2024-01-01T10:03:00Z]]
+        msg_catchup_finish {}
+        set iq [msg_room_walk_iq room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r2 queryid $qid from room@muc.example.com/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        set next [msg_last_mam_iq]
+        $::_client emit muc <Left> -jid room@muc.example.com -involuntary 1
+        msg_muc_join room@muc.example.com me
+        set qid2 [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id r3 queryid $qid2 from room@muc.example.com/alice \
+                type groupchat body three stamp 2024-01-01T10:01:00Z] \
+            [mam_result id r4 queryid $qid2 from room@muc.example.com/alice \
+                type groupchat body four stamp 2024-01-01T10:03:00Z]] true
+        list [llength [msg_store_latest room@muc.example.com?join]] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {4 0}
 
 # =============================================================================
 # Search
@@ -12506,6 +12688,77 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             [llength [$::_client message messagestore hole list alice@example.com]]
     } -result {1 s0 s0 0}
 
+# Helper: run $body while a second connection to the account's file holds
+# its write lock (a `storage export` beside the live connection), the
+# store's busy_timeout cut to 20 ms; the lock goes when the hook
+# msg_unlock is called, or at the end.
+proc msg_with_write_lock {body} {
+    set db [[$::_client message messagestore cget -store] db]
+    set path [lindex [$db eval {PRAGMA database_list}] 2]
+    sqlite3 ::msg_locker $path
+    ::msg_locker eval {BEGIN IMMEDIATE}
+    $db timeout 20
+    try {
+        uplevel 1 $body
+    } finally {
+        msg_unlock
+        $db timeout 5000
+    }
+}
+proc msg_unlock {} {
+    if {[info commands ::msg_locker] ne ""} {
+        catch {::msg_locker eval ROLLBACK}
+        ::msg_locker close
+    }
+}
+
+test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
+    {a page whose first results meet SQLITE_BUSY (another connection holds the write lock, released while the page is filed) is not committed and is no fault: the frontier stays at the anchor, the next connect walks the page again and every message of it is stored (FL-REVIEW H1: they were faults and lost)} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        # The lock goes once the page's first result has met it.
+        rename ::tacky_messagestore::Snit_methodstore ::tacky_messagestore::Snit_methodstore.real
+        proc ::tacky_messagestore::Snit_methodstore {type selfns win self messages} {
+            set err [catch {::tacky_messagestore::Snit_methodstore.real $type $selfns $win $self $messages} r o]
+            if {$err} { msg_unlock }
+            return -options $o $r
+        }
+        try {
+            msg_with_write_lock {
+                set raised [catch {msg_mam_finish $walk [msg_peek_rows $qid {
+                    {s1 alice@example.com 2024-01-01T11:01:00Z one}
+                    {s2 alice@example.com 2024-01-01T11:02:00Z two}
+                    {s3 alice@example.com 2024-01-01T11:03:00Z three}}] true} err]
+            }
+        } finally {
+            rename ::tacky_messagestore::Snit_methodstore {}
+            rename ::tacky_messagestore::Snit_methodstore.real ::tacky_messagestore::Snit_methodstore
+        }
+        set kept [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+        set frontier [lindex [$::_client message WalkFrontier get] 1]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set after [mam_iq_rsm $walk after]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}
+            {s3 alice@example.com 2024-01-01T11:03:00Z three}
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] true
+        list $raised $err $kept $frontier $after \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {1 {database is locked} nine s0 s0 {anchor one two three nine}}
+
 test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
     {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
     {*}$msg_common -body {
@@ -12561,13 +12814,15 @@ test message-catchup-short-run-brackets-at-its-top \
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
+        # After a1, below the top's b1 (ReorderMarginUs): what the server
+        # archived before b1 and had not delivered is read again.
         set cursor [mam_iq_rsm [msg_last_mam_iq] after]
         msg_mam_finish [msg_last_mam_iq] {} true
         list [expr {$short eq [list [list [expr {$top + 1}]] [list [expr {$top + 1}]]]}] $cursor \
             [llength [$::_client message messagestore hole list alice@example.com]] \
             [llength [$::_client message messagestore hole list bob@example.com]] \
             [$::_client message WalkFrontier get]
-    } -result {1 b1 0 0 {}}
+    } -result {1 a1 0 0 {}}
 
 test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
     {a frontier left by a drop mid-walk is cleared by the next complete walk even when that run's peek errored; the connect after it anchors at the newest citizen} \
@@ -12596,8 +12851,11 @@ test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
+        # The anchor is the newest citizen, s5; the walk after a peek that
+        # did not reach it goes on from s3, the newest row ReorderMarginUs
+        # below it (StartWalk).
         list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
-    } -result {s2 {} s5}
+    } -result {s2 {} s3}
 
 test message-catchup-refused-frontier-is-rewritten-at-the-start \
     {a stored frontier stamped above every stored row (its rows gone) is refused as the anchor and rewritten as the run's own, so live rows that later rise above it cannot make it the next run's anchor} \
@@ -12870,10 +13128,12 @@ test message-catchup-anchor-gone-walks-after-the-stored-row-before \
         msg_mam_finish $again [list \
             [mam_result id n1 queryid $qid from alice@example.com/phone \
                 to user@test.example.com body one stamp 2024-01-01T09:30:00Z]] true
+        # The walk starts after s0, the newest row ReorderMarginUs below the
+        # anchor (StartWalk); refused, the anchor is tried next.
         list $first [mam_iq_rsm $again after] [mam_iq_field $again start] \
             [expr {[$::_client message CatchupRun ""] ne ""}] \
             [expr {[msg_row {body one}] ne ""}]
-    } -result {gone s0 {} 0 1}
+    } -result {s0 gone {} 0 1}
 
 # The probes are read before the peek stores anything: a server whose clock
 # is behind ours stamps the peek's rows below the anchor's stamp, and a walk
@@ -12892,9 +13152,13 @@ test message-catchup-anchor-gone-skips-the-peeks-rows \
         msg_mam_finish $peek [list \
             [mam_result id p1 queryid $qid from alice@example.com/phone \
                 to user@test.example.com body peeked stamp 2024-01-01T08:58:00Z]] false
+        # After s0 (ReorderMarginUs below the anchor) refused, the anchor
+        # (gone), then the probes: never the peek's p1.
         msg_mam_fail [msg_last_mam_iq] item-not-found
-        mam_iq_rsm [msg_last_mam_iq] after
-    } -result s0
+        set second [mam_iq_rsm [msg_last_mam_iq] after]
+        msg_mam_fail [msg_last_mam_iq] item-not-found
+        list $second [mam_iq_rsm [msg_last_mam_iq] after]
+    } -result {gone s0}
 
 test message-probe-ids-ten-then-a-widening-step-then-the-oldest \
     {the ids tried below a refused one: the ten newest one by one, then a minute, four, sixteen ... below, the chat's oldest last, twenty at most; a retracted row is never one} \

@@ -307,6 +307,59 @@ test disco-ask-keeps-a-refusal-but-not-a-wait \
         list [llength [disco_asks_to gone.example]] [llength [disco_asks_to busy.example]]
     } -result {1 2}
 
+# L-19 of the tackygram 0.5 audit: a gateway's contact names new caps when
+# the gateway's upload service turns on or off; the kept answer of that
+# contact's bare JID is asked again, other entities' are kept.
+test disco-ask-a-new-caps-ver-asks-the-sender-again \
+    {a presence naming another caps ver than the same full JID named before drops the kept answer of its bare JID; the same ver, or a first one, keeps it} \
+    {*}$disco_common \
+    -body {
+        foreach who {12345@tg.example tg.example} {
+            c disco ask $who -command {apply {{st} {}}}
+            disco_answer [lindex [disco_asks_to $who] end] result
+        }
+        set pres {apply {{ver} {
+            c.conn feed [j presence -from 12345@tg.example -to user@example.com {
+                j c -ns http://jabber.org/protocol/caps -hash sha-1 -node https://tackygram -ver $ver
+            }]
+        }}}
+        {*}$pres AAAA
+        {*}$pres AAAA
+        c disco ask 12345@tg.example -command {apply {{st} {}}}
+        set same [llength [lmap st [disco_asks_to 12345@tg.example] {
+            if {[xsearch $st query -get @node] ne ""} continue; set st
+        }]]
+        {*}$pres BBBB
+        c disco ask 12345@tg.example -command {apply {{st} {}}}
+        c disco ask tg.example -command {apply {{st} {}}}
+        # the caps module's own questions (node#ver) are not the kept ones
+        set plain [lmap st [disco_asks_to 12345@tg.example] {
+            if {[xsearch $st query -get @node] ne ""} continue; set st
+        }]
+        list $same [llength $plain] [llength [disco_asks_to tg.example]]
+    } -result {1 2 1}
+
+# The TG5B review of 1.2.14, L6: a room occupant's presence is from
+# room@service/nick, whose bare JID is the room; the occupant's new caps
+# ver says nothing of the room, whose kept answer stays.
+test disco-ask-an-occupant-s-new-caps-ver-keeps-the-room-s-answer \
+    {an occupant naming one caps ver and then another keeps the room's kept disco answer} \
+    {*}$disco_common \
+    -body {
+        c disco ask room@conf.example -command {apply {{st} {}}}
+        disco_answer [lindex [disco_asks_to room@conf.example] end] result
+        foreach ver {AAAA BBBB} {
+            c.conn feed [j presence -from room@conf.example/nick -to user@example.com {
+                j c -ns http://jabber.org/protocol/caps -hash sha-1 -node https://client -ver $ver
+                j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none -role participant }
+            }]
+        }
+        c disco ask room@conf.example -command {apply {{st} {}}}
+        llength [lmap st [disco_asks_to room@conf.example] {
+            if {[xsearch $st query -get @node] ne ""} continue; set st
+        }]
+    } -result 1
+
 test disco-ask-fresh-and-a-new-session-ask-again \
     {-fresh asks the entity again; so does the next session, and a dropped stream forgets the answers} \
     {*}$disco_common \

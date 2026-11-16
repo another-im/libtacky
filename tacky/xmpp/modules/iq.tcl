@@ -498,6 +498,21 @@ snit::type iq {
         }
     }
 
+    # A request of ours ($stanza as it was written) that the stream dropped
+    # unsent when it flushed its queue (connection.tcl's sm <Refused> with
+    # -too_large: a new stream's server limit smaller than the one it was
+    # checked against; client.tcl OnSmRefused passes no other): answered now as
+    # `Write` answers one refused at the call, policy-violation "Not sent",
+    # rather than by its timeout, which a caller reads as worth another try
+    # (a bookmarks write stayed pending and its row in place, interop #34
+    # 0048-2). An answer or another's request is nothing here.
+    method refused {stanza text} {
+        if {[xsearch $stanza -get @type] ni {get set}} return
+        set key [Key [xsearch $stanza -get @to] [xsearch $stanza -get @id]]
+        if {![info exists Pending($key)]} return
+        $self AnswerError $key modify policy-violation "Not sent: $text"
+    }
+
     # Use: $client iq respond result|error -for $stanza -payload $payload
     # Sends response of $type (=result|error) in response to $stanza (i.e. the stanza's jid with the same id) with payload $payload
     # An empty -payload answers with a bare result (a ping, a push ack).

@@ -163,6 +163,10 @@ namespace eval ::test::gwup_int {
         set Slots {}
         set Messages {}
         set BreakPut 0
+        # The stand-in gateway hands out the server's own slots, on
+        # 127.0.0.1: a host of neither the gateway nor the account's domain,
+        # which a real gateway's PUT may not aim at (GatewayPutHostOk).
+        set ::tacky_file::GatewayHostsForTest 127.0.0.1
         componentUp
         server_tacky
         tacky setting set -key tls_ca_file -value [server_tls_ca]
@@ -190,6 +194,7 @@ namespace eval ::test::gwup_int {
     # test_mtproto_gateway's does: a later suite on the rig must not find
     # him registered with the component's domain.
     proc cleanup {} {
+        set ::tacky_file::GatewayHostsForTest {}
         catch {
             set acc [tacky client romeo@example.local]
             if {[$acc roster subscription -jid [gw]] ne ""} {

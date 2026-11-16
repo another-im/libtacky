@@ -3,13 +3,16 @@
 # No client and no crypto beyond the padding's randomness: the caller
 # encrypts what `serialize` gives and hands what it decrypted to `unwrap`.
 #
-#   ::tacky::xmpp::sce::wrap NODES -to JID -from JID ?-time 0|1? ?-rpad 0|1?
+#   ::tacky::xmpp::sce::wrap NODES -to JID -from JID ?-time 0|1|ms? ?-at US? ?-rpad 0|1?
 #       -> the node <envelope xmlns='urn:xmpp:sce:1'><content>NODES</content>
 #          <rpad>..</rpad><time stamp=..../><to jid=../><from jid=../></envelope>.
 #          -to is the bare JID the stanza goes to (the contact for 1:1, the
 #          room for groupchat), -from our own bare JID; a resource is
 #          dropped. -time 1 (default) adds <time stamp='YYYY-MM-DDThh:mm:ssZ'/>,
-#          now in UTC; -rpad 1 (default) adds <rpad> with 0 to 200 random
+#          now in UTC; -time ms the same with milliseconds (..:ss.mmmZ, as
+#          XEP-0082 allows), for what a receiver orders by its time (a
+#          XEP-0450 trust message); -at the time to write instead of now, in
+#          epoch microseconds; -rpad 1 (default) adds <rpad> with 0 to 200 random
 #          characters of the base64 alphabet. Every node must be
 #          namespace-qualified (a body as jabber:client) and not one the
 #          envelope may not carry (below): otherwise an error, never a
@@ -28,6 +31,8 @@
 #       ENVELOPE is the decrypted bytes or an already parsed node. -> a dict
 #          content  the content's children that may be read (below)
 #          time     the <time> stamp as epoch seconds, "" when there is none
+#          time_us  the same in microseconds, its fraction kept, "" for none
+#          time_exact 1 when the stamp had a fraction, 0 when whole seconds
 #          from     the from affix's bare JID, prepared (`jid norm`)
 #          to       the to affix's bare JID, prepared; "" when there is none
 #          rpad_ok  1 (an envelope without <rpad> is refused)
@@ -138,7 +143,7 @@ proc ::tacky::xmpp::sce::Rpad {} {
 
 proc ::tacky::xmpp::sce::wrap {nodes args} {
     variable NS
-    set o [Options wrap $args {-to -from -time -rpad} {-to "" -from "" -time 1 -rpad 1}]
+    set o [Options wrap $args {-to -from -time -at -rpad} {-to "" -from "" -time 1 -at "" -rpad 1}]
     set to [Bare [dict get $o -to]]
     set from [Bare [dict get $o -from]]
     if {$to eq ""} { Fail BAD_JID "wrap: -to \"[dict get $o -to]\" is not a JID" }
@@ -158,8 +163,18 @@ proc ::tacky::xmpp::sce::wrap {nodes args} {
     if {[dict get $o -rpad]} {
         lappend kids [dict create tag rpad ns "" attrs {} body [Rpad] tail {} children {}]
     }
-    if {[dict get $o -time]} {
-        set stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    set how [dict get $o -time]
+    if {$how ni {0 1 ms}} { Fail USAGE "wrap: -time must be 0, 1 or ms, not \"$how\"" }
+    if {$how ne "0"} {
+        set at [dict get $o -at]
+        if {$at eq ""} {
+            set at [clock microseconds]
+        } elseif {![string is wide -strict $at] || $at < 0} {
+            Fail USAGE "wrap: -at must be epoch microseconds, not \"$at\""
+        }
+        set stamp [clock format [expr {$at / 1000000}] -format %Y-%m-%dT%H:%M:%S -gmt 1]
+        if {$how eq "ms"} { append stamp [format .%03d [expr {($at / 1000) % 1000}]] }
+        append stamp Z
         lappend kids [dict create tag time ns "" attrs [list stamp $stamp] body {} tail {} children {}]
     }
     lappend kids [dict create tag to ns "" attrs [list jid $to] body {} tail {} children {}]
@@ -295,10 +310,18 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
     }
 
     set time ""
+    set timeUs ""
+    set exact 0
     if {[dict exists $seen time]} {
         set s [expr {[dict exists $seen time attrs stamp] ? [dict get $seen time attrs stamp] : ""}]
         set time [Stamp $s]
         if {$time eq ""} { Fail BAD_TIME "unwrap: <time stamp='$s'/> is not a XEP-0082 DateTime" }
+        set timeUs [expr {$time * 1000000}]
+        if {[regexp {T\d\d:\d\d:\d\d\.(\d+)} $s -> frac]} {
+            set exact 1
+            scan [string range ${frac}000000 0 5] %d us
+            incr timeUs $us
+        }
         set ref [dict get $o -stamp]
         if {$ref ne ""} {
             set behind [dict get $o -behind]
@@ -321,5 +344,6 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
         lappend content $c
     }
     if {$to ne ""} { set to [jid norm $to] }
-    return [dict create content $content time $time from [jid norm $from] to $to rpad_ok 1 dropped $dropped]
+    return [dict create content $content time $time time_us $timeUs time_exact $exact \
+        from [jid norm $from] to $to rpad_ok 1 dropped $dropped]
 }

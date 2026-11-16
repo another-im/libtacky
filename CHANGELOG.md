@@ -1,5 +1,80 @@
 # Changes
 
+## 1.2.14 — 2026-11-16
+
+Built on 1.2.13 (5efd5be2). A patch of the 1.2 line: large files go
+through a piece at a time, catch-up and stream management lose no
+message to a bad row or a quick double reconnect, a sleep is noticed
+within seconds, and the interop batch 8 fixes.
+
+Host-visible
+- Large files are encrypted, decrypted and written out a piece at a
+  time (JET, OMEMO media, XEP-0454 downloads, `file export`): a 750 MB
+  file peaks at about 7 MB resident instead of 2.6 GB. New C ABI in
+  tacky-crypto: `tacky_crypto_gcm_stream_new/_update/_tag/_free`
+  (AES-GCM in pieces, byte for byte the same as gcm_seal/gcm_open);
+  `tacky::crypto` gains `aead_seal_file` and `aead_open_file`.
+- The built-in Unread tag counts a chat marked unread
+  (`marked_unread`), as the hosts draw it.
+- Message gains a `fault` key: a stored row that cannot be read, or an
+  archived message that could not be filed (`fault filed`), shows as a
+  fault row instead of failing its whole page. Its text is an English
+  fallback; hosts key on `fault` and word their own. A storage error
+  (locked or failing database) is not a fault: it raises again in
+  catch-up and row reads instead of being lost.
+- Wake check: a sleep is noticed within 5 s while in front (30 s while
+  the host says away through CSI, none in the offline hold): a link is
+  probed, a reconnect wait dials at once. Only a wall-clock jump against
+  the monotonic clock counts as a sleep, not a stalled event loop.
+- `http download` asks a 429 or 503 again (twice at most, after
+  Retry-After); `message upload_slot -own` gives a host the account's
+  own upload service as the fallback when a gateway's slot fails.
+- `stickers catalogue` takes `pages` and `after`, so a host pages a
+  gateway's catalogue itself; a page that fails is an error, never a
+  shorter list. A pack imported from a gateway is kept restricted and
+  never published to contacts.
+- A file keeps the name the host gives (`send_file -name` beside
+  `-path`, the new optional `file upload -name`): a Cyrillic or other
+  non-Latin name is no longer turned into underscores (forge #39).
+- `retry_upload` on a direct file the contact declined offers it
+  directly again and waits for Accept; it never falls back to the
+  server upload (forge #38).
+- A file saved with `file export` gets a new file's mode (the umask);
+  files are written through a private 0600 `.part` of their own,
+  never over a user's `<name>.part`.
+
+Security
+- OMEMO: a receipt or reaction opened live is remembered by its
+  stanza-id (the origin-id only for an own carbon, per device), so a
+  reused origin-id can no longer drop a real message from catch-up; an
+  OMEMO 2 chat holds a receipt or reaction for its keys (up to 15 s)
+  and never sends it clear; an older trust message never undoes a
+  newer trust decision, and one stamped far ahead counts as now. The
+  GCM stream wipes its key material when dropped.
+- Gateways: a gateway's upload slot on a foreign host is PUT as public
+  only (no private-network address, the same for every redirect), or the
+  file goes to the account's own service; a log line shows a URL's
+  scheme and host only, never a signed path.
+
+Fixes
+- Stream management never acks stanzas the host has not had, and keeps
+  a `<failed h/>` across a dial (two quick reconnects lost messages).
+- Catch-up: a first walk cut short is continued; a room walk clears the
+  holes it read through; the walk starts 10 s below the anchor to catch
+  late-archived messages; of two corrections with one stamp the later
+  wins; a reused origin-id with other text is a new message, an
+  encrypted archive copy under another id is not.
+- Strangers: messages the stranger rule dropped are fetched once the
+  sender becomes a contact (the list kept in memory, bounded per hour).
+- Interop batch 8: a request the stream dropped at its flush is answered
+  as refused (a refused bookmark is put back, not resent); an open's
+  migration takes the write lock first (export beside a live account);
+  a bodiless OMEMO 2 message opened live is not read again from the
+  archive; only a stanza over the stream's limit is answered as refused.
+- A file for a gateway contact is checked against our own service's
+  limit before it is encrypted; a cancelled gateway PUT ends at once; a
+  contact's new caps ver drops its kept disco answer.
+
 ## 1.2.13 — 2026-11-12
 
 Built on 1.2.12 (06250dac). A patch of the 1.2 line: the peer IP

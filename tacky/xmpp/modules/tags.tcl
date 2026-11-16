@@ -10,7 +10,7 @@
 # the hosts draw holds every account's rows): a tag is {id name filter
 # builtin}. The three built-in tags are fixed and never editable:
 #   all          All chats     {}              everything
-#   unread       Unread        {unread 1}      chats with unread messages
+#   unread       Unread        {unread 1}      chats with unread messages, or marked unread
 #   groupchats   Group chats   {kind muc}      rooms
 # The custom ones are the user's, in the order they were made, each with
 # an id this module made (`t` and 8 hex digits) that stays through edits
@@ -27,7 +27,9 @@
 #   channel   1: only rooms that are broadcast channels (ChatEntry.channel);
 #             0: only chats whose row is not one (since 1.2.0)
 #   muted     1: only muted chats; 0: only chats that are not muted
-#   unread    1: only chats with unread messages; 0: only chats with none
+#   unread    1: only chats with unread messages or marked unread
+#             (chatlist.tcl marked_unread, since 1.2.14); 0: only chats
+#             with neither
 #   chats     a list of chat bare JIDs always shown (Telegram's "Included
 #             chats"), whatever the selectors below say
 #   exclude   a list of chat bare JIDs never shown (Telegram's "Excluded
@@ -401,7 +403,10 @@ snit::type tacky_tags {
             return 0
         }
         if {[dict exists $filter unread]} {
-            set has [expr {[dict get $entry unread] > 0}]
+            # A chat marked unread counts as one (since 1.2.14), as the
+            # hosts' own Unread filters count it.
+            set has [expr {[dict get $entry unread] > 0
+                || ([dict exists $entry marked_unread] && [AsBool [dict get $entry marked_unread]])}]
             if {$has != [AsBool [dict get $filter unread]]} { return 0 }
         }
         if {[dict exists $filter muted]} {

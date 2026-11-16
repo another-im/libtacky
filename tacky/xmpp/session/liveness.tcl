@@ -3,7 +3,7 @@
 # The connect watchdog, the reconnect schedule with its backoff, the
 # offline hold and its hedge dial, the cap on the wait after an instant
 # failure, the probes and their grace (growing with the link's measured
-# round trip), the idle keepalive, the clock-jump detector, the redial at
+# round trip), the idle keepalive, the wake check, the redial at
 # once after a silent probe or an unanswered resume, and the host's words
 # about the network: `network_changed`, `online`, `active`. The rules and
 # the numbers are the Rust session's (its session.rs and runner.rs, until
@@ -14,11 +14,20 @@
 # command and every event of the stream) and when the one timer a session
 # keeps fires. `after` itself only wakes the session; a timer that fires
 # early, late or after the machine slept finds the deadlines as they are.
-# The wall clock is read beside it only to notice a process that slept:
-# the monotonic clock stops while the machine sleeps and the wall clock does
-# not, so a tick that finds the wall far ahead of the monotonic one is a
-# socket the network has meanwhile forgotten, and is treated as a network
-# change.
+#
+# The wake check: while a session has a link or waits to dial (not in the
+# offline hold: the host says when the network is back), the timer comes at
+# least every WAKE_CHECK, WAKE_CHECK_AWAY while the host says the user is
+# away (CSI inactive), since a longer timer would be noticed late: the
+# kernel's timer wait stops during sleep too. A look that finds the wall
+# clock more than CLOCK_JUMP ahead of the monotonic one since the last look
+# means the process slept (the monotonic clock stops in a sleep on Linux,
+# Android, macOS and iOS), and is treated as a network change. An event loop
+# that stalled moves both clocks alike and is no sleep: it neither probes a
+# link nor cuts a backoff short. Where the monotonic clock counts sleep
+# (Windows, MONO_COUNTS_SLEEP), a wait's deadlines run out through the sleep
+# by themselves, and a link is probed when a look finds more than three
+# periods gone on the wall clock.
 #
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
 # redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
@@ -30,8 +39,8 @@
 #
 # heard_wall is the wall clock (milliseconds) of the last read that proved
 # the server alive at that moment, and slept whether the process has slept
-# since (the wall clock ahead of the monotonic one, as Tick finds it, seen
-# on a read before Tick's turn). What the kernel buffered while the process
+# since (the wake check overdue, as Tick finds it, or as a read before
+# Tick's turn finds it). What the kernel buffered while the process
 # slept is read at the wake, hours after the server wrote it, so a read
 # after a jump advances nothing until the link proves itself: an <a/> for
 # a probe, the keepalive's ping answer, or a new stream. Both are in
@@ -54,9 +63,19 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable BULK_GRACE 20000
     # A command answering LinkBusy in place of tacky::http (a test's).
     variable BusyCmd {}
-    # Wall clock ahead of the monotonic one by more than this between two
-    # ticks: the process slept.
+    # The wake check's period (see the header), in front and away. Away it
+    # is 30 s: six times fewer wakes for a stream kept in an Android
+    # foreground service, and a wake still seen three times sooner than by
+    # the 90 s keepalive; nothing is drawn in the background meanwhile, and
+    # the mobile hosts say `network_changed`/`online` at a wake anyway.
+    variable WAKE_CHECK 5000
+    variable WAKE_CHECK_AWAY 30000
+    # The wall clock ahead of the monotonic one by more than this between
+    # two looks: the process slept.
     variable CLOCK_JUMP 10000
+    # Whether the monotonic clock (tacky::core::stream now, Rust's Instant)
+    # counts the time the machine sleeps: Windows' does.
+    variable MONO_COUNTS_SLEEP [expr {$::tcl_platform(platform) eq "windows"}]
     # The offline hedge: a dial of our own this often, the host's word about
     # the network notwithstanding; and the same while the user is away.
     variable OFFLINE_RETRY 60000
@@ -143,13 +162,28 @@ proc ::tacky::xmpp::session::liveness::Alive {S} {
     P $S heard_wall [Wall]
 }
 
-# Whether the process has slept since the last tick: Tick's rule, asked on
-# a read that may come before Tick's turn. Tick keeps last_wall and
-# last_mono, so that it still sees the jump and probes the socket.
-proc ::tacky::xmpp::session::liveness::JumpedSinceTick {S now} {
+# The wake check's period now: WAKE_CHECK in front, WAKE_CHECK_AWAY away.
+proc ::tacky::xmpp::session::liveness::WakePeriod {S} {
+    variable WAKE_CHECK
+    variable WAKE_CHECK_AWAY
+    return [expr {[csi::IsActive $S] ? $WAKE_CHECK : $WAKE_CHECK_AWAY}]
+}
+
+# Whether the process slept since the last look. Only Tick moves the look
+# on, so a read that asks first still leaves Tick to probe. `link`: asked
+# for a link (to probe it), where a monotonic clock that counts sleep leaves
+# the wall clock alone to tell; a wait needs no word then, its deadline ran
+# out through the sleep.
+proc ::tacky::xmpp::session::liveness::Overdue {S {link 1}} {
     variable CLOCK_JUMP
-    return [expr {[Get $S opened]
-        && ([Wall] - [G $S last_wall]) > ($now - [G $S last_mono]) + $CLOCK_JUMP}]
+    variable MONO_COUNTS_SLEEP
+    set last [G $S last_wall]
+    if {$last <= 0} { return 0 }
+    set wall [expr {[Wall] - $last}]
+    if {$MONO_COUNTS_SLEEP} {
+        return [expr {$link && $wall > 3 * [WakePeriod $S]}]
+    }
+    return [expr {$wall - ([Now] - [G $S last_mono]) > $CLOCK_JUMP}]
 }
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
@@ -188,7 +222,7 @@ proc ::tacky::xmpp::session::liveness::Inbound {S} {
     P $S last_read $now
     # A read after the process slept may be the kernel's buffer, written
     # before the sleep; only the link proving itself (Alive) ends the doubt.
-    if {[G $S slept] || [JumpedSinceTick $S $now]} {
+    if {[G $S slept] || [Overdue $S]} {
         P $S slept 1
     } else {
         P $S heard_wall [Wall]
@@ -614,8 +648,18 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
     Arm $S $now
 }
 
-# Whatever ends soonest of the deadlines the session is under.
+# When the timer is next wanted: Deadline or the wake check.
 proc ::tacky::xmpp::session::liveness::Soonest {S} {
+    set at [Deadline $S]
+    if {[Watched $S]} {
+        set wake [expr {[G $S last_mono] + [WakePeriod $S]}]
+        if {$at eq "" || $wake < $at} { set at $wake }
+    }
+    return $at
+}
+
+# Whatever ends soonest of the deadlines the session is under.
+proc ::tacky::xmpp::session::liveness::Deadline {S} {
     variable WAITS
     set cfg [Get $S config]
     set due {}
@@ -676,26 +720,33 @@ proc ::tacky::xmpp::session::liveness::Later {S} {
     after 0 [list ::tacky::xmpp::session::liveness::Settle $S]
 }
 
-# Time passed: the timer, or a test moving the clock. The clock-jump check
-# runs here, as the Rust session's ran on its ticks.
+# Whether the wake check runs: a link, or a wait to dial other than the
+# offline hold.
+proc ::tacky::xmpp::session::liveness::Watched {S} {
+    return [expr {[Get $S conn] || [Get $S state] in {waiting connecting}}]
+}
+
+# Time passed: the timer, or a test moving the clock.
 proc ::tacky::xmpp::session::liveness::Tick {S} {
-    variable CLOCK_JUMP
     if {![Exists $S]} return
     P $S timer ""
     P $S timer_at ""
     set now [Now]
-    set wall [Wall]
-    if {[Get $S conn]} {
-        set jumped [expr {[Get $S opened]
-            && ($wall - [G $S last_wall]) > ($now - [G $S last_mono]) + $CLOCK_JUMP}]
-        P $S last_wall $wall
+    set conn [Get $S conn]
+    if {[Watched $S]} {
+        set jumped [Overdue $S $conn]
+        P $S last_wall [Wall]
         P $S last_mono $now
-        if {$jumped} {
+        if {$jumped && $conn} {
             P $S last_read $now
             # What is read until the probe is answered may be the kernel's
             # buffer from before the sleep (Inbound, heard_wall).
             P $S slept 1
             session::Log $S debug "the clock jumped: the process slept; treating it as a network change"
+            NetworkChanged $S
+        } elseif {$jumped} {
+            # The wait's monotonic deadline may have stood still in the sleep.
+            session::Log $S debug "the clock jumped: the process slept; redialling now"
             NetworkChanged $S
         }
     }

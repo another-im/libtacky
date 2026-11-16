@@ -907,7 +907,7 @@ namespace eval ::tacky::core::wire {
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict timestamp int}
         message/thread_id {timestamp int}
-        message/upload_slot {at int size int}
+        message/upload_slot {at int own bool size int}
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
@@ -968,7 +968,7 @@ namespace eval ::tacky::core::wire {
         spaces/create {private bool}
         status/set {expires int}
         stickers/add_files {paths list}
-        stickers/catalogue {refresh bool}
+        stickers/catalogue {pages int refresh bool}
         stickers/create_pack {files list_dict}
         stickers/send {at int silent bool}
         storage/close_main {cancel bool}

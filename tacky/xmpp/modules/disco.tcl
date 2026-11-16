@@ -142,7 +142,7 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
 namespace eval ::tacky::disco {}
 
 # The release this tree is (SoftwareVersion).
-namespace eval ::tacky { variable LibraryVersion 1.2.13 }
+namespace eval ::tacky { variable LibraryVersion 1.2.14 }
 proc ::tacky::disco::ask {client jid cmd args} {
     if {![catch {$client has disco} has] && $has} {
         $client disco ask $jid -command $cmd {*}$args
@@ -322,6 +322,21 @@ snit::type tacky_disco {
     method ForgetAnswers {args} {
         dict for {key entry} $Answers {
             if {[dict get $entry state] eq "done"} { dict unset Answers $key }
+        }
+    }
+
+    # $jid's capabilities changed (caps OnPresence: a new XEP-0115 ver from
+    # the same full JID): what it answered is to be asked again, at every
+    # node. A request out keeps its waiters. Since 1.2.14 (L-19 of the
+    # tackygram 0.5 audit): a gateway that turns its own upload service on
+    # or off says so in a new ver, and the file module's kept answer chose
+    # copying through our server until the stream ended.
+    method Forget {jid} {
+        set bare [AnswerKey $jid]
+        dict for {key entry} $Answers {
+            if {[lindex $key 0] eq $bare && [dict get $entry state] eq "done"} {
+                dict unset Answers $key
+            }
         }
     }
 

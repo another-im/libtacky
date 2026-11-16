@@ -1632,8 +1632,14 @@ proc ::tacky::core::storage::Migrate {db path} {
     variable SCHEMA_SQL; variable HISTORY_SQL
     set version [$db onecolumn {PRAGMA user_version}]
     set tables [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE type = 'table'}]
+    # Each step's transaction takes the write lock at its start (immediate),
+    # waited for under busy_timeout: a deferred one that read the schema and
+    # then wrote failed at once with "database is locked" when another
+    # connection committed in between (SQLITE_BUSY_SNAPSHOT, which no busy
+    # handler waits out) -- the live account's, beside an export opening the
+    # same file (interop #34 batch 8).
     if {$version == 0 && $tables == 0} {
-        $db transaction {
+        $db transaction immediate {
             $db eval $SCHEMA_SQL
             $db eval $HISTORY_SQL
             FtsSecureDelete $db
@@ -1654,7 +1660,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                                WHERE type = 'table' AND name = 'otr_fingerprint'}]} {
         while {$version < $SCHEMA_VERSION} {
             set next [expr {$version + 1}]
-            $db transaction {
+            $db transaction immediate {
                 $db eval [dict get $MIGRATIONS $version]
                 $db eval "PRAGMA user_version = $next"
             }
@@ -1700,7 +1706,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         variable MODERATION_COLUMNS
-        $db transaction {
+        $db transaction immediate {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                    $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \

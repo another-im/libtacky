@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.13. Licence GPL-3.0.
+Version 1.2.14. Licence GPL-3.0.
 
 ## What you get
 
@@ -123,7 +123,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,932 | 6,205 | -- |
 | **total** (without *everything else*) | Tcl 99,910 · C/C++ 24,708 · Rust 24,509 | | **149,127** | **209,607** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.8 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-07 at commit `f5483b52`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-16 at commit `905bb4bb`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -139,27 +139,25 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.13 (2026-11-12, Prosody and
+Integration results, measured on 1.2.14 (2026-11-16, Prosody and
 ejabberd three rigs each, MongooseIM and Openfire two rigs each, on the
-release tree before the call SAS and bookmark fixes, whose suites
-test_calls and test_bookmarks ran again on the tree itself), the rigs'
-media library present, ejabberd's rig serving STUN and TURN:
+release tree before the gateway review fixes and forge #38/#39, whose
+suites ran again on the tree itself), the rigs' media library present,
+ejabberd's rig serving STUN and TURN:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 476 | 0 | 43 |
-| ejabberd 26.09 | 497 | 0 | 22 |
-| MongooseIM 6.10.0 | 409 | 0 | 110 |
+| Prosody 13 | 475 | 1 | 43 |
+| ejabberd 26.09 | 496 | 1 | 22 |
+| MongooseIM 6.10.0 | 408 | 1 | 110 |
 | Openfire 5.1.2 | 405 | 0 | 114 |
 
-Nine cases failed in the full runs and are counted from runs alone:
-Prosody's test_calls accept-active-hangup, test_message edit-react-retract
-and test_otr, MongooseIM's test_otr and test_chatstates, and Openfire's
-test_otr and two test_catchup_history cases (all whole alone), and
-ejabberd's test_flaky_send ack-lost-resumed, which passed one of three
-runs alone: its reconnect through the suite's fault proxy stalls on
-STARTTLS, as it did once in 1.2.11. The two relay-only cases run on
-ejabberd alone (turnRig), and on the datachannel build too.
+The one failure on Prosody, ejabberd and MongooseIM is test_otr's
+secret-chat-beside-omemo-history ("1 1" unreadable rows where it counts
+"0 0"), which 1.2.13 shows on the same rigs too. Two cases failed in the
+full runs and are counted from runs alone: ejabberd's test_mucsub
+offline-subscriber-catches-up-once (9 of 9 alone) and Openfire's
+test_catchup_history drop-mid-walk (18 passed 1 skipped alone).
 Openfire is built from the release tarball with the OF-3416 backport.
 What MongooseIM and Openfire lack is marked off them by name in the
 suites and said in their launchers' headers. Skips are features a

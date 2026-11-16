@@ -194,6 +194,70 @@ namespace eval ::tacky::omemo {
     }
     proc media_encrypt_with {key iv plaintext} { tacky::crypto::aead_seal $key $iv "" $plaintext }
     proc media_decrypt {key iv ciphertext} { tacky::crypto::aead_open $key $iv "" $ciphertext }
+    # The same over files, a piece at a time where the extension can
+    # (aead_seal_file, aead_open_file), so an attachment of hundreds of
+    # megabytes is never held whole (the r12 round, forge #112/#113); a
+    # build without them reads the file whole as before. Written to
+    # a scratch .part (PartFor) and renamed, so a reader never sees half a file and an
+    # open whose tag fails leaves nothing. media_decrypt_file with no $out
+    # checks the tag only.
+    proc media_encrypt_file {key iv in out} {
+        if {[llength [info commands ::tacky::crypto::aead_seal_file]]} {
+            StreamTo $out [list tacky::crypto::aead_seal_file $key $iv $in]
+            return
+        }
+        StreamTo $out [list WholeTo [list media_encrypt_with $key $iv]] $in
+    }
+    proc media_decrypt_file {key iv in {out ""}} {
+        if {[llength [info commands ::tacky::crypto::aead_open_file]]} {
+            if {$out eq ""} { tacky::crypto::aead_open_file $key $iv $in; return }
+            StreamTo $out [list tacky::crypto::aead_open_file $key $iv $in]
+            return
+        }
+        if {$out eq ""} {
+            set fh [open $in rb]
+            try { media_decrypt $key $iv [read $fh] } finally { close $fh }
+            return
+        }
+        StreamTo $out [list WholeTo [list media_decrypt $key $iv]] $in
+    }
+    # A scratch file beside $out for its bytes until they are whole:
+    # created here, empty and new (O_EXCL), readable by this user alone
+    # (0600: an opened file's plaintext sits in it before its tag is
+    # checked), under a name of its own, "$out.PID-N.part", so a user's own
+    # "<name>.part" in a Save-as folder is never written over.
+    variable PartSeq 0
+    proc PartFor {out} {
+        variable PartSeq
+        for {set i 0} {1} {incr i} {
+            set part $out.[pid]-[incr PartSeq].part
+            if {![catch {open $part {WRONLY CREAT EXCL} 0600} fh opts]} {
+                close $fh
+                return $part
+            }
+            if {$i >= 99 || [lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} {
+                return -options $opts $fh
+            }
+        }
+    }
+    # {*}$cmd PART (then any $args): written to a PartFor scratch file,
+    # renamed onto $out.
+    proc StreamTo {out cmd args} {
+        file mkdir [file dirname $out]
+        set part [PartFor $out]
+        if {[catch {{*}$cmd {*}$args $part} err opts]} {
+            catch {file delete -force -- $part}
+            return -options $opts $err
+        }
+        file rename -force -- $part $out
+    }
+    # The whole-file fallback: {*}$fn over IN's bytes, into PART.
+    proc WholeTo {fn in part} {
+        set fh [open $in rb]
+        try { set bytes [{*}$fn [read $fh]] } finally { close $fh }
+        set fh [open $part wb]
+        try { puts -nonewline $fh $bytes } finally { close $fh }
+    }
 }
 
 namespace eval ::xmpp::client::omemo {
@@ -241,6 +305,15 @@ namespace eval ::xmpp::client::omemo {
     variable ATM_RETRY_MS 3000
     variable ATM_MAX_POSTPONED 32
     variable ATM_MAX_BYKEY 256
+    # Seconds a trust message's <time/> may be ahead of our clock (AtmWhen).
+    variable ATM_AHEAD 300
+    # The OMEMO 2 messages with no body (sealed receipts, markers, reactions,
+    # a trust message) opened live: "s ID" (the stanza-id our server gave
+    # it) or, for one that came with none (a carbon), "o JID OID DEV" (its
+    # sender's bare JID, origin-id and device) -> when, in microseconds; at
+    # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen).
+    variable SIGNAL_MODULE omemo_signal
+    variable SIGNAL_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (urn:tacky:omemo-trust:0).
     variable DECISION_MODULE omemo_decision
@@ -4333,8 +4406,8 @@ snit::type tacky_omemo {
     # <content/> with the affixes XEP-0384 asks for, <rpad/>, <from/> us,
     # <to/> $to (the peer or the room) and <time/> (Contract B,
     # tacky::xmpp::sce).
-    method SceSeal {content to} {
-        set env [::tacky::xmpp::sce::wrap $content -to $to -from $accountJid -time 1 -rpad 1]
+    method SceSeal {content to {time 1}} {
+        set env [::tacky::xmpp::sce::wrap $content -to $to -from $accountJid -time $time -rpad 1]
         return [::tacky::xmpp::sce::serialize $env]
     }
 
@@ -4492,6 +4565,18 @@ snit::type tacky_omemo {
         set v [$self ExplicitChoice $peerJid]
         if {$v ne ""} { return $v }
         return 1
+    }
+
+    # Whether a device of $peerJid (bare) on record here has an OMEMO 2
+    # key: a chat known to be on OMEMO 2, kept across connections (rows),
+    # while its lists are fetched again. message.tcl's SealedSignal holds a
+    # signal for such a chat rather than send it in the clear.
+    method onV2 {peerJid} {
+        if {$Keys eq ""} { return 0 }
+        dict for {d row} [dict getdef $Devs [jid bare $peerJid] {}] {
+            if {[dict getdef $row key_v2 ""] ne ""} { return 1 }
+        }
+        return 0
     }
 
     # The trust in a device of a peer, "" for one never seen.
@@ -5024,12 +5109,16 @@ snit::type tacky_omemo {
             return
         }
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
+        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
+                && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
+            $self NoteSignal $stanza $peerJid
+        }
         # XEP-0450: a trust message rides in a :2 envelope; one with no body
         # is nothing for the chat.
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"} {
             set tm [$self AtmFind [dict get $r content]]
             if {$tm ne ""} {
-                $self AtmReceived $peerJid [dict get $r dev] $tm
+                $self AtmReceived $peerJid [dict get $r dev] $tm [$self AtmWhen $r $peerJid $stanza]
                 if {![dict get [dict getdef $r envelope {has_body 0}] has_body]} return
             }
         }
@@ -5330,11 +5419,13 @@ snit::type tacky_omemo {
             lappend content $c
         }
         # What decrypt_content's callers check beyond the affixes: the
-        # envelope's <time/> (epoch seconds, "" for none), its <to/> ("" for
-        # none, which unwrap allows a 1:1 message) and whether <content/>
+        # envelope's <time/> (epoch seconds, "" for none; time_us the same in
+        # microseconds, time_exact 1 when it had a fraction), its <to/> (""
+        # for none, which unwrap allows a 1:1 message) and whether <content/>
         # held a <body/> at all, empty or not.
         return [dict merge [Result plaintext $body $fp v2 $dev "" $content] \
             [dict create envelope [dict create time [dict get $env time] \
+                time_us [dict getdef $env time_us ""] time_exact [dict getdef $env time_exact 0] \
                 to [dict get $env to] has_body $hasBody]]]
     }
 
@@ -5502,11 +5593,96 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
+        # A message with no body opened live (NoteSignal): no row holds it,
+        # and its key is spent. Read again it would fail once the ratchet
+        # left its chain, a run's "could not be decrypted" for a receipt
+        # long applied (interop#34, after S15's sealed signals).
+        if {[$self SignalSeen $msgNode $peerJid]} {
+            return [$self SynthesiseBodyless $msgNode $p]
+        }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
+    }
+
+    # The keys a message is known by among the bodiless ones opened live:
+    # {s ...}, the stanza-ids our server stamped (by our bare JID), and
+    # {o ...}, the sender's bare JID, origin-id and OMEMO device (a carbon of
+    # our own other device's has no stanza-id of ours). The origin-id is the
+    # sender's word and senders reuse them (a counter reset, a bot), so it
+    # counts only where no stanza-id does (NoteSignal), and only from the
+    # same device.
+    method SignalKeys {stanza peerJid} {
+        set s {}
+        foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
+            set by [xsearch $sid -get @by]
+            set id [xsearch $sid -get @id]
+            if {$id eq "" || [catch {jid norm $by} by] || $by ne $accountJid} continue
+            lappend s [list s $id]
+        }
+        set o {}
+        set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+        set enc [$self FindEncrypted $stanza]
+        set dev [expr {$enc eq "" ? "" : [xsearch $enc header -get @sid]}]
+        if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
+                && ![catch {jid norm [jid bare $peerJid]} bare]} {
+            set o [list [list o $bare $oid $dev]]
+        }
+        return [list $s $o]
+    }
+
+    method LoadSignals {} {
+        if {$SignalsLoaded} return
+        set SignalsLoaded 1
+        set SignalsSeen {}
+        if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::SIGNAL_MODULE ""} rows]} return
+        foreach {key value} $rows {
+            if {[string is wide -strict $value]} { dict set SignalsSeen $key $value }
+        }
+    }
+
+    # A live OMEMO 2 message with no body was opened: kept by its keys, so
+    # the archive's copy is not opened again (decryptForwarded).
+    method NoteSignal {stanza peerJid} {
+        lassign [$self SignalKeys $stanza $peerJid] keys o
+        # By the stanza-id when there is one; the origin-id only for a copy
+        # that has none to be known by (a carbon).
+        if {![llength $keys]} { set keys $o }
+        if {![llength $keys]} return
+        $self LoadSignals
+        set now [clock microseconds]
+        set ops {}
+        foreach k $keys {
+            dict set SignalsSeen $k $now
+            lappend ops [::tacky::core::storage::op_module_put_text $accountId \
+                $::xmpp::client::omemo::SIGNAL_MODULE $k $now]
+        }
+        set max $::xmpp::client::omemo::SIGNAL_MAX
+        if {[dict size $SignalsSeen] > $max} {
+            # The oldest quarter goes at once, so this sort is rare.
+            set old [lsort -stride 2 -index 1 -integer $SignalsSeen]
+            set drop [expr {[dict size $SignalsSeen] - $max * 3 / 4}]
+            foreach {k _} [lrange $old 0 [expr {2 * $drop - 1}]] {
+                dict unset SignalsSeen $k
+                lappend ops [::tacky::core::storage::op_module_delete $accountId \
+                    $::xmpp::client::omemo::SIGNAL_MODULE $k]
+            }
+        }
+        catch {$store commit $ops}
+    }
+
+    # Whether the archived $msgNode from $peerJid is a bodiless message
+    # opened live (NoteSignal).
+    method SignalSeen {msgNode peerJid} {
+        set keys [concat {*}[$self SignalKeys $msgNode $peerJid]]
+        if {![llength $keys]} { return 0 }
+        $self LoadSignals
+        foreach k $keys {
+            if {[dict exists $SignalsSeen $k]} { return 1 }
+        }
+        return 0
     }
 
     # An archived message whose XEP-0420 envelope was
@@ -7759,6 +7935,9 @@ snit::type tacky_omemo {
     # and each would put its list up again at every event of the other's.
     variable Decisions {}
     variable DecisionsLoaded 0
+    # NoteSignal's rows, read at the first use.
+    variable SignalsSeen {}
+    variable SignalsLoaded 0
     # {jid dev} -> 1: waiting decisions to try again at idle.
     variable DecisionRetry {}
     variable DecisionRetryToken ""
@@ -8261,7 +8440,11 @@ snit::type tacky_omemo {
     # untrusted (a compromised device stays so; our own device is never
     # touched); a key no device holds yet is kept (bykey, at most
     # ATM_MAX_BYKEY) and applied when a device with it first comes
-    # (NewRowMade). Each JID whose devices changed is told as <TrustSynced>
+    # (NewRowMade). A trust message older than what was decided about the
+    # key since -- by the user, here or on another device of ours, or by a
+    # newer trust message -- is not applied (AtmInOrder, by the envelope's
+    # <time/>, which ours write to the millisecond; since 1.2.14, interop#34
+    # B8-1). Each JID whose devices changed is told as <TrustSynced>
     # beside <TrustChanged> and <TrustList>. A trust message we send goes to
     # the peer's authenticated devices alone (AtmEncrypt), never to a
     # blind-trusted one. Not done: trust messages in the archive (a catch-up
@@ -8404,7 +8587,9 @@ snit::type tacky_omemo {
                 "no authenticated device to send a trust message to"
         }
         dict set r targets $keep
-        set sealed [tacky::omemo::ratchet payload seal [$self SceSeal $content $peer] -profile v2]
+        # Its <time/> to the millisecond: a receiver orders trust messages and
+        # its own decisions by it (AtmInOrder).
+        set sealed [tacky::omemo::ratchet payload seal [$self SceSeal $content $peer ms] -profile v2]
         return [$self Element $r v2 $sealed]
     }
 
@@ -8459,28 +8644,97 @@ snit::type tacky_omemo {
         return $parsed
     }
 
-    # A trust message from $from's device $dev (a parsed one).
-    method AtmReceived {from dev parsed} {
+    # When a trust message was sent, {US EXACT}: its envelope's <time/> (in
+    # microseconds; EXACT 1 when the stamp had a fraction, 0 for whole
+    # seconds), else its trusted <delay/> (whole seconds), else now. A
+    # <time/> more than ATM_AHEAD past now is the sender's word only: it
+    # counts as now, so a trust message stamped far ahead (the envelope
+    # takes a day, SCE_AHEAD) cannot make every later one about that key
+    # read as older (AtmInOrder).
+    method AtmWhen {r peerJid stanza} {
+        set env [dict getdef $r envelope {}]
+        set us [dict getdef $env time_us ""]
+        if {[string is wide -strict $us]} {
+            set now [clock microseconds]
+            if {$us > $now + $::xmpp::client::omemo::ATM_AHEAD * 1000000} { return [list $now 1] }
+            return [list $us [dict getdef $env time_exact 0]]
+        }
+        set sent [$self SentAt $peerJid $stanza]
+        if {$sent > 0} { return [list [expr {$sent * 1000000}] 0] }
+        return [list [clock microseconds] 1]
+    }
+
+    # Whether a trust message of time $at ({US EXACT}, AtmWhen) saying
+    # $state of $jid's key $pin (on device $dev, "" for none yet) is newer
+    # than what was decided about that key here: the user's own decision
+    # (Decisions, by hand here or synced from another device of ours, about
+    # that very key) and the last trust message applied to it (AtmText at).
+    # An older one is not applied: our own other device echoing what we
+    # decided before (a carbon, a copy held for its sender's key) never
+    # undoes what the user decided since (interop#34 B8-1). XEP-0450 sets no
+    # order; the envelope's <time/> is the sender's clock, to the
+    # millisecond from us. A whole-second stamp counts as its second's start
+    # for a trust and its end for a distrust, so in doubt a refusal stands.
+    method AtmInOrder {jid dev pin state at} {
+        lassign $at us exact
+        if {![string is wide -strict $us]} { return 1 }
+        set floor 0
+        if {$dev ne ""} {
+            $self LoadDecisions
+            set kept [dict getdef $Decisions [list $jid $dev] {}]
+            if {$kept ne "" && [dict get $kept fp] eq $pin} { set floor [dict get $kept ts] }
+        }
+        set last [$self AtmText at]
+        if {![catch {dict size $last}] && [dict exists $last [list $jid $pin]]} {
+            set t [dict get $last [list $jid $pin]]
+            if {[string is wide -strict $t] && $t > $floor} { set floor $t }
+        }
+        if {$state ne "trusted"} {
+            incr us [expr {$exact eq "1" ? 999 : 999999}]
+        }
+        return [expr {$us > $floor}]
+    }
+
+    # The time of the trust message applied to $jid's key $pin, kept.
+    method AtmNoteAt {jid pin at} {
+        set us [lindex $at 0]
+        if {![string is wide -strict $us]} return
+        set last [$self AtmText at]
+        if {[catch {dict size $last}]} { set last {} }
+        set k [list $jid $pin]
+        if {[dict exists $last $k] && [dict get $last $k] >= $us} return
+        dict unset last $k
+        dict set last $k $us
+        while {[dict size $last] > $::xmpp::client::omemo::ATM_MAX_BYKEY} {
+            set last [dict remove $last [lindex [dict keys $last] 0]]
+        }
+        $self AtmPut at $last
+    }
+
+    # A trust message from $from's device $dev (a parsed one), sent at $at
+    # (AtmWhen).
+    method AtmReceived {from dev parsed {at ""}} {
+        if {$at eq ""} { set at [list [clock microseconds] 1] }
         if {![$self AtmOn] || ![::tacky::atm::is_atm $parsed]} return
         if {[dict get $parsed encryption] ne [ns v2]} return
         set from [jid bare $from]
         if {$from eq $accountJid && $dev == $Device} return
         if {![$self AtmAuthenticated $from $dev]} {
-            $self AtmPostpone $from $dev $parsed
+            $self AtmPostpone $from $dev $parsed $at
             return
         }
-        $self AtmApply $from $dev $parsed
+        $self AtmApply $from $dev $parsed $at
     }
 
-    method AtmApply {from dev parsed} {
+    method AtmApply {from dev parsed {at ""}} {
         set own [expr {$from eq $accountJid}]
         set changed {}
         foreach o [dict get $parsed owners] {
             if {[catch {jid norm [jid bare [dict get $o jid]]} j]} continue
             # §5.2: a contact speaks for its own keys alone.
             if {!$own && $j ne $from} continue
-            foreach k [dict get $o trust] { $self AtmKeyDecision $j $k trusted changed }
-            foreach k [dict get $o distrust] { $self AtmKeyDecision $j $k untrusted changed }
+            foreach k [dict get $o trust] { $self AtmKeyDecision $j $k trusted changed $at }
+            foreach k [dict get $o distrust] { $self AtmKeyDecision $j $k untrusted changed $at }
         }
         dict for {j devs} $changed {
             $client emit omemo <TrustSynced> -jid $j -device_ids $devs
@@ -8490,7 +8744,8 @@ snit::type tacky_omemo {
 
     # Key $k of $jid to $state, the device holding it found by its pin; one
     # no device holds yet waits for it (bykey). $changedVar: jid -> devices.
-    method AtmKeyDecision {jid k state changedVar} {
+    # $at: when the trust message was sent (AtmWhen), "" for no order.
+    method AtmKeyDecision {jid k state changedVar {at ""}} {
         upvar 1 $changedVar changed
         if {[string length $k] != 32 || [catch {pinOf v2 $k} pin]} return
         if {$jid eq $accountJid && $pin eq [$self Fingerprint $accountJid $Device]} return
@@ -8498,10 +8753,15 @@ snit::type tacky_omemo {
         dict for {d row} [dict getdef $Devs $jid {}] {
             if {[dict get $row key] eq $pin} { set dev $d; break }
         }
+        if {![$self AtmInOrder $jid $dev $pin $state $at]} {
+            jlog inform "ATM: [expr {$dev eq "" ? "a key of $jid" : "$jid/$dev"}]: an older trust\
+                message ($state) than what was decided since, not applied"
+            return
+        }
         if {$dev eq ""} {
             set by [$self AtmText bykey]
             if {[catch {dict size $by}]} { set by {} }
-            dict set by [list $jid $pin] $state
+            dict set by [list $jid $pin] [list $state {*}$at]
             while {[dict size $by] > $::xmpp::client::omemo::ATM_MAX_BYKEY} {
                 set by [dict remove $by [lindex [dict keys $by] 0]]
             }
@@ -8511,6 +8771,7 @@ snit::type tacky_omemo {
         set row [$self Row $jid $dev]
         set before [dict get $row trust]
         if {$before eq "compromised"} return
+        $self AtmNoteAt $jid $pin $at
         if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} return
         if {$state eq "untrusted" && $before eq "untrusted"} return
         set new [dict replace $row trust $state]
@@ -8533,7 +8794,9 @@ snit::type tacky_omemo {
         set pin [dict getdef [$self Row $jid $dev] key ""]
         set k [list $jid $pin]
         if {$pin eq "" || ![dict exists $by $k]} return
-        set state [dict get $by $k]
+        # {STATE ?US EXACT?}: what was said and when (none from before 1.2.14,
+        # or from a scanned URI).
+        set at [lassign [dict get $by $k] state]
         dict unset by $k
         $self AtmPut bykey $by
         set changed {}
@@ -8542,12 +8805,14 @@ snit::type tacky_omemo {
             # Known under 0.3 alone so far: its pin is enough here.
             set row [$self Row $jid $dev]
             if {[dict get $row trust] eq "compromised"} return
+            if {![$self AtmInOrder $jid $dev $pin $state $at]} return
+            $self AtmNoteAt $jid $pin $at
             $self PutRow $jid $dev [dict remove [dict replace $row trust $state] blind]
             $self NoteVerified $jid $dev $state
             $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
             dict lappend changed $jid $dev
         } else {
-            $self AtmKeyDecision $jid $key $state changed
+            $self AtmKeyDecision $jid $key $state changed $at
         }
         dict for {j devs} $changed {
             $client emit omemo <TrustSynced> -jid $j -device_ids $devs
@@ -8555,12 +8820,12 @@ snit::type tacky_omemo {
         }
     }
 
-    method AtmPostpone {from dev parsed} {
+    method AtmPostpone {from dev parsed {at ""}} {
         set kept [$self AtmText postponed]
         if {[catch {llength $kept}]} { set kept {} }
         set xml [::tacky::core::xml::write [::tacky::tm::element [dict get $parsed usage] \
             [dict get $parsed encryption] [dict get $parsed owners]]]
-        lappend kept [list $from $dev $xml]
+        lappend kept [list $from $dev $xml {*}$at]
         if {[llength $kept] > $::xmpp::client::omemo::ATM_MAX_POSTPONED} {
             set kept [lrange $kept end-[expr {$::xmpp::client::omemo::ATM_MAX_POSTPONED - 1}] end]
         }
@@ -8576,14 +8841,15 @@ snit::type tacky_omemo {
         set rest {}
         foreach e $kept {
             lassign $e f d xml
-            if {$f eq $jid && $d == $dev} { lappend now $xml } else { lappend rest $e }
+            if {$f eq $jid && $d == $dev} { lappend now [list $xml [lrange $e 3 4]] } else { lappend rest $e }
         }
         if {![llength $now]} return
         $self AtmPut postponed $rest
         if {![$self AtmOn]} return
-        foreach xml $now {
+        foreach e $now {
+            lassign $e xml at
             if {[catch {::tacky::tm::parse [::tacky::core::xml::parse $xml]} parsed]} continue
-            $self AtmApply $jid $dev $parsed
+            $self AtmApply $jid $dev $parsed $at
         }
     }
 

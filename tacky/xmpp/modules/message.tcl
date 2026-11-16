@@ -98,6 +98,12 @@ snit::type tacky_message {
     variable SealedSignalsSeen {}
     typevariable SEALED_SIGNALS_FEATURE urn:tacky:push:sealed-signals:0
     typevariable MaxSealedSignalsSeen 1024
+    # Signals held for a seal (SendSignal): {chatJid content write
+    # deadline-ms} each, and the timer that gives up on them.
+    variable HeldSignals {}
+    variable SignalTimer ""
+    typevariable SignalHoldMs 15000
+    typevariable MaxHeldSignals 256
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -131,6 +137,11 @@ snit::type tacky_message {
     # 1 while a page paged back into (IngestMamBatch) is filed: ahead of
     # its turn too while the account's run is in flight.
     variable HistoryBack 0
+    # The rows a correction landed on while the archive page being filed
+    # was read (CatchupPage, IngestMamBatch): {chat,rowTs 1 ..}. A page's
+    # results come oldest first, so a later correction on it with the same
+    # stamp as one applied before it on the page is the newer (EditTieWins).
+    variable PageEdits {}
     # The account run in flight: chat -> the rows its pages stored so far.
     # A run that ends normally tells each chat its <CatchupDone>
     # (SettleCatchup); one a drop or a resume settles short tells them
@@ -197,6 +208,18 @@ snit::type tacky_message {
     # newest-first, this many pages of 50 at most, `older` holes bounding
     # what it did not reach so each chat pages back on demand.
     typevariable MaxCatchupPages 20
+    # How many JIDs StrangerDropped keeps, and how many new ones it takes
+    # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
+    # that is not remembered, so it neither pushes out the JIDs held before
+    # it nor writes the store for each of its stanzas (FL-REVIEW M4).
+    typevariable StrangerDroppedMax 256
+    typevariable StrangerDroppedPerHour 32
+    # StrangerDropped's list, read from the store once (StrangerRead), the
+    # JID dropped least recently first; and the stamps (seconds) of the
+    # JIDs it took in the last hour.
+    variable StrangerList {}
+    variable StrangerRead 0
+    variable StrangerTaken {}
     typevariable PeekPageMax 250
     typevariable PeekPagesMax 3
     # The forward walk's end is the server's `complete` -- and, against a
@@ -230,6 +253,11 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # How far below the anchor the forward walk after a peek that did not
+    # reach it goes on from (StartWalk): what a server delivering out of
+    # the archive's order (several processes) may have archived before the
+    # anchor and not delivered yet when the link dropped.
+    typevariable ReorderMarginUs [expr {10 * 1000000}]
     # How many stored ids a walk tries, newest first, when the archive no
     # longer knows the one it continues after (ProbeIds), before it reads
     # from the archive's start.
@@ -363,6 +391,10 @@ snit::type tacky_message {
     # else, with no session repair (Classify, omemo decryptForwarded's
     # skipUnreadable).
     variable FirstWalkLive 0
+    # The account run that is the first walk or its continuation
+    # (ContinueFirstWalk), "" while none is: its settling never starts
+    # another continuation.
+    variable FirstWalkRun ""
     # 1 while ingestLive classifies a stanza that arrived undelayed (a
     # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
     # a meeting invitation rings then only, meetings.tcl Observe).
@@ -528,6 +560,9 @@ snit::type tacky_message {
         # The first walk of a new account waits for this (§5).
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarksChanged]
         $client bus subscribe $self bookmarks:<Fetched> [mymethod OnBookmarksFetched]
+        # A stranger the rule dropped messages from, now a contact: their
+        # chat's newest archive page (StrangerAdmitted).
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterAdmit]
         # XEP-0490: our other devices' read points arrive as PEP events on
         # this node, and ours go out from mark_displayed.
         $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
@@ -573,6 +608,7 @@ snit::type tacky_message {
         if {$SweepTimer ne ""} { after cancel $SweepTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
+        if {$SignalTimer ne ""} { after cancel $SignalTimer }
         catch {after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -828,6 +864,7 @@ snit::type tacky_message {
     # `complete` (`repeating-last`, `page-cap`); a normal end carries none.
     method CatchupSettled {jid count {reason ""}} {
         if {![dict exists $CatchupInFlight $jid]} return
+        set settledRun [dict get $CatchupInFlight $jid]
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
         if {$jid eq ""} {
@@ -864,6 +901,17 @@ snit::type tacky_message {
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
             dict unset RoomWalking $jid
             $self PumpRoomWalks
+        }
+        # An account run on a live stream that was not the first walk's
+        # own: a first walk a drop cut short walks on now (one that failed
+        # on its own waits for the next connect, never loops).
+        if {$jid eq ""} {
+            set wasFirst [expr {$settledRun eq $FirstWalkRun}]
+            if {$wasFirst} { set FirstWalkRun "" }
+            if {!$wasFirst && $Live && !$Restarting
+                    && [llength [$self FirstWalkCursor get]]} {
+                after idle [mymethod ContinueFirstWalk]
+            }
         }
     }
 
@@ -1060,6 +1108,27 @@ snit::type tacky_message {
             # anchor's stamp when the server's clock is behind, and a
             # walk after one of those would skip what lies between.
             dict set acc probes [$self ProbeIds [$self AnchorChat $acc] $anchorTs]
+            # The archive's order is not the order the messages reached
+            # us: RFC 6120 orders one sender's stanzas only, and a server
+            # of several processes (ejabberd, MongooseIM) can archive Bob's
+            # message before Alice's and deliver Alice's first. Had the
+            # link dropped between the two, Bob's lay before the anchor in
+            # the archive and after it in time: the peek brings it while
+            # the absence fits its page, and a walk after the anchor never
+            # (the MAM fuzzer's r_out_of_order_then_drop_busy: 5 of 5 lost
+            # with a page more after the drop, until 1.2.14). The peek
+            # still closes the run on the anchor's id; a walk after it
+            # goes on after an older stored row instead (StartWalk), the
+            # newest at least ReorderMarginUs below the anchor, re-reading
+            # what lies between. Not from a walk's frontier
+            # (CatchupAnchor): that is where a walk read to, not a message
+            # that came in.
+            set newestTs [tcl::mathfunc::max 0 {*}[dict values $newest]]
+            lassign [$self StoredCursorBelow [dict keys $newest] \
+                [expr {$anchorTs - $ReorderMarginUs}]] rChat rSid rTs
+            if {$anchorTs == $newestTs && $rSid ne ""} {
+                dict set acc reorder [list $rChat $rSid $rTs]
+            }
         } else {
             set acc [$self CatchupFromStart $acc]
         }
@@ -1176,6 +1245,18 @@ snit::type tacky_message {
     # The walk after the peek: the cursor DoCatchup decided, from page 1.
     method StartWalk {acc} {
         dict set acc mode forward
+        # From a little below the anchor (DoCatchup's `reorder`): what the
+        # server archived before it and delivered after the drop.
+        if {[dict exists $acc reorder] && [dict getdef $acc after ""] eq [dict get $acc anchorSid]} {
+            lassign [dict get $acc reorder] rChat rSid rTs
+            dict set acc after $rSid
+            dict set acc sweepFloor $rTs
+            # Should the archive not know that row (moderated, expired),
+            # the anchor is tried next, as the walk would have started,
+            # then the ids below it.
+            dict set acc probes [concat [list [dict get $acc anchorSid] [dict get $acc anchorTs]] \
+                [dict getdef $acc probes {}]]
+        }
         $self CatchupQuery $acc 1
     }
 
@@ -1459,10 +1540,74 @@ snit::type tacky_message {
         # Settled already (an interruption): the next connect asks.
         if {![dict exists $CatchupInFlight ""]} return
         set FirstWalkLive 1
+        set FirstWalkRun [dict get $CatchupInFlight ""]
         set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
-            start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""]]
+            start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""] firstWalk 1]
+        # Kept until the walk ends (OnCatchup): a drop or a restart before
+        # then leaves it, and a later connect walks on from it.
+        $self FirstWalkCursor set "" [dict get $acc start] 0
         $self CatchupQuery $acc 1 [mymethod OnFirstWalkPage $acc 1]
+    }
+
+    # Where an unfinished first walk got to, kept in the store
+    # (module_state message/first_walk) from its start until it ends:
+    # {before start page}, the RSM cursor of its next page ("" for the
+    # newest), its `start` bound and the pages it has read. The first walk
+    # reads the account's archive newest first, and until 1.2.14 one cut
+    # off by a drop, a second <Ready> or the app's end left nothing behind
+    # it: the next connect anchored at the newest row the walk had stored
+    # and walked forward from there, so everything older than the last
+    # page it read was never asked for, and a contact whose messages were
+    # all on those pages never had a chat (the MAM fuzzer's
+    # r_first_sync_interrupted: 250 of 310 messages, 10 of 30 contacts).
+    #   get        -> {before start page}, or {} for none
+    #   set B S P  writes it
+    #   clear      forgets it
+    method FirstWalkCursor {op args} {
+        set acc [$client account_id]
+        switch $op {
+            get {
+                if {[catch {[$client store] module_get_text $acc message first_walk} text]
+                        || [llength $text] != 3} { return {} }
+                lassign $text before start page
+                if {![string is integer -strict $page]} { return {} }
+                return [list $before $start $page]
+            }
+            set {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    $acc message first_walk $args]]}
+            }
+            clear {
+                if {![llength [$self FirstWalkCursor get]]} return
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                    $acc message first_walk]]}
+            }
+        }
+    }
+
+    # An unfinished first walk, walked on from its cursor: once the run
+    # that follows a connect has settled (CatchupSettled), so what came
+    # since the walk stopped is read first, as any connect reads it. The
+    # same shape as the first walk, its page count carried on, so the two
+    # together read no more pages than one first walk would.
+    method ContinueFirstWalk {} {
+        if {!$Live || [dict exists $CatchupInFlight ""]} return
+        set cursor [$self FirstWalkCursor get]
+        if {![llength $cursor]} return
+        lassign $cursor before start page
+        if {$page >= $MaxCatchupPages} {
+            $self FirstWalkCursor clear
+            return
+        }
+        if {![$self CatchupStart ""]} return
+        set CatchupRetried 0
+        set FirstWalkLive 1
+        set FirstWalkRun [dict get $CatchupInFlight ""]
+        jlog debug "catch-up: the first walk stopped short; walking on before '$before' from page [expr {$page + 1}]"
+        set acc [dict create counts {} mins {} floor "" mode backward \
+            start $start before $before run $FirstWalkRun firstWalk 1]
+        $self CatchupQuery $acc [expr {$page + 1}]
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -1686,10 +1831,16 @@ snit::type tacky_message {
 
         if {![$self CatchupIsLast $mamResult $page]} {
             dict set acc before [dict get $mamResult first]
+            if {[dict getdef $acc firstWalk 0]} {
+                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
+            }
             $self CatchupQuery $acc [expr {$page + 1}]
             return
         }
 
+        # The first walk has ended: complete, or at its page cap, whose
+        # floor holes (SettleCatchup) leave the rest to pagination.
+        if {[dict getdef $acc firstWalk 0]} { $self FirstWalkCursor clear }
         $self SettleCatchup $acc [dict get $mamResult complete]
     }
 
@@ -2278,6 +2429,18 @@ snit::type tacky_message {
         # the walk did not meet is read in its turn now, and the next join
         # anchors at the room's newest again.
         incr count [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
+        # Read through, the walk proved the room's archive from where it
+        # started to now, as a complete account walk does its chats
+        # (SettleCatchup): a hole above that start is a false positive.
+        # The pages sweep only up to their own newest row, and a kick while
+        # the walk ran (a room's restart, 332) left its bracket just above
+        # the newest row stored then; the rejoin found the walk running and
+        # started none, so until 1.2.14 the bracket stayed, and the room's
+        # page ended there (the MAM fuzzer's r_muc_kicked_mid_catchup).
+        set walkFloor [dict getdef [dict getdef $RoomWalking $roomChatJid {}] sweepFloor ""]
+        if {$walkFloor ne ""} {
+            $messagestore hole removeBetween $roomChatJid $walkFloor 9223372036854775807
+        }
         $self RoomFrontier $roomChatJid clear
         $self CatchupSettled $roomChatJid $count
     }
@@ -2356,6 +2519,7 @@ snit::type tacky_message {
     # sender: they bound and sweep nothing (their own page did), and are
     # not held again.
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
+        set PageEdits {}
         set myBareJid [jid bare [$client cget -jid]]
         # Who the page shows we wrote to, judged before any of its results
         # is filed (OwnRecipients): the written-to rule (IsStranger) asks
@@ -2394,217 +2558,257 @@ snit::type tacky_message {
         try {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
-                set ownRow 0
-                set roomCopy 0
-                set resultSid [xsearch $resultNode -get @id]
-                if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
-                if {$fixedChatJid ne ""} {
-                    set chatJid $fixedChatJid
-                } else {
-                    set fwdNode [lindex [xsearch $resultNode forwarded \
-                                            -ns urn:xmpp:forward:0] 0]
-                    set msgNode [$client ingressAddresses \
-                        [lindex [xsearch $fwdNode message] 0]]
-                    if {$msgNode eq ""} {
-                        jlog warn "MAM: skipping result with unroutable address" \
-                            -stanza $resultNode
-                        continue
-                    }
-
-                    set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
-
-                    # A PM in the account archive goes to its room/nick chat,
-                    # as it does live (PeerChat).
-                    if {[string equal -nocase $fromBare $myBareJid]} {
-                        set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
-                        set ownRow 1
-                    } else {
-                        set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
-                        # A room-relayed invite goes to the room's chat, as live,
-                        # and only where live would have taken it: from a room
-                        # we know or the stranger rule admits (muc's
-                        # RoomKnownOrAdmitted). One live would have asked the
-                        # room about (VetInvite) is not asked now, and dropped.
-                        # Since 1.2.6 one live would have asked the room about
-                        # is asked now too (muc ArchivedInvite), filed once the
-                        # room answers as a conference (FileVettedInvites).
-                        set inviteChat [$self InviteChat $msgNode]
-                        if {$inviteChat ne ""} {
-                            set iFrom [xsearch $msgNode -get @from]
-                            if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
-                                    && ![$client muc ArchiveVetted $iFrom]} {
-                                if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
-                                    jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
-                                } else {
-                                    jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
-                                }
+                # What the page has gathered before this result: a result
+                # that faults bounds and counts nothing (FL-REVIEW M3), so
+                # the holes around it stay for pagination to ask again.
+                set chatJid ""
+                set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
+                    $perChatMax $perChatOwnMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                # One savepoint a result (messagestore transaction nests):
+                # a result that fails to be filed is a bug in the filing,
+                # and takes back its own writes only, logged (messagestore
+                # Fault), the rest of the page filed and committed; it used
+                # to take the whole page back with it. An error of the
+                # storage's own (messagestore StorageError: a busy or full
+                # file, a disk error) is no bug in the filing and still
+                # takes the whole page back: raised, the page is not
+                # committed, its frontier not moved, and the next connect
+                # walks it again (until it did, the results that met a
+                # lock held by a `storage export` were lost for good).
+                set code [catch {$messagestore transaction {
+                    # One pass: a `continue` below ends the result here, inside
+                    # the savepoint (out of the method it would be an error).
+                    foreach _ once {
+                        set ownRow 0
+                        set roomCopy 0
+                        set resultSid [xsearch $resultNode -get @id]
+                        if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
+                        if {$fixedChatJid ne ""} {
+                            set chatJid $fixedChatJid
+                        } else {
+                            set fwdNode [lindex [xsearch $resultNode forwarded \
+                                                    -ns urn:xmpp:forward:0] 0]
+                            set msgNode [$client ingressAddresses \
+                                [lindex [xsearch $fwdNode message] 0]]
+                            if {$msgNode eq ""} {
+                                jlog warn "MAM: skipping result with unroutable address" \
+                                    -stanza $resultNode
                                 continue
                             }
-                            set chatJid $inviteChat
-                        }
-                    }
-                    # MUC/Sub: the service archives a subscribed room's messages
-                    # under our JID too, so this archive holds them beside the
-                    # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
-                    # A groupchat from such a room (or ours to it) is filed in
-                    # the room's chat, as the room's own archive would file it.
-                    # ejabberd keeps the event itself there: the room's
-                    # pubsub#event wrapper, from its bare JID, round the
-                    # groupchat (MucsubArchived), filed as the groupchat is.
-                    if {[$self MucsubArchived $msgNode] ne ""} {
-                        set chatJid [jid norm [xsearch $msgNode -get @from]]?join
-                        set roomCopy 1
-                    } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
-                        set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
-                        if {[jid valid $peer]} {
-                            set room [jid norm [jid bare $peer]]
-                            if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
-                                set chatJid ${room}?join
+
+                            set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
+
+                            # A PM in the account archive goes to its room/nick chat,
+                            # as it does live (PeerChat).
+                            if {[string equal -nocase $fromBare $myBareJid]} {
+                                set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
+                                set ownRow 1
+                            } else {
+                                set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
+                                # A room-relayed invite goes to the room's chat, as live,
+                                # and only where live would have taken it: from a room
+                                # we know or the stranger rule admits (muc's
+                                # RoomKnownOrAdmitted). One live would have asked the
+                                # room about (VetInvite) is not asked now, and dropped.
+                                # Since 1.2.6 one live would have asked the room about
+                                # is asked now too (muc ArchivedInvite), filed once the
+                                # room answers as a conference (FileVettedInvites).
+                                set inviteChat [$self InviteChat $msgNode]
+                                if {$inviteChat ne ""} {
+                                    set iFrom [xsearch $msgNode -get @from]
+                                    if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
+                                            && ![$client muc ArchiveVetted $iFrom]} {
+                                        if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {
+                                            jlog debug "MAM: relayed invite from $iFrom waits on the room's answer"
+                                        } else {
+                                            jlog debug "MAM: relayed invite from $iFrom dropped by the stranger rule"
+                                        }
+                                        continue
+                                    }
+                                    set chatJid $inviteChat
+                                }
+                            }
+                            # MUC/Sub: the service archives a subscribed room's messages
+                            # under our JID too, so this archive holds them beside the
+                            # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
+                            # A groupchat from such a room (or ours to it) is filed in
+                            # the room's chat, as the room's own archive would file it.
+                            # ejabberd keeps the event itself there: the room's
+                            # pubsub#event wrapper, from its bare JID, round the
+                            # groupchat (MucsubArchived), filed as the groupchat is.
+                            if {[$self MucsubArchived $msgNode] ne ""} {
+                                set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
+                            } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
+                                set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
+                                if {[jid valid $peer]} {
+                                    set room [jid norm [jid bare $peer]]
+                                    if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
+                                        set chatJid ${room}?join
+                                        set roomCopy 1
+                                    }
+                                }
+                            }
+                        }
+
+                        # A JID the account blocks (XEP-0191): live, the server
+                        # keeps its messages from us (§3.6), but the archive may
+                        # hold some, kept before the block or archived ahead of the
+                        # check, and a catch-up or a first walk on a new device
+                        # brought them back, stored and alerted on. Not stored, as
+                        # a stranger's is not.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                                && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
+                                && $blocked} {
+                            jlog debug "MAM: message from $fromBare dropped: the account blocks it"
+                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
+                        # The stranger rule (OnMessage) holds for what the archive kept
+                        # while we were away as much as for what arrives live: a
+                        # stranger's message is not stored, not alerted on and, sealed,
+                        # never opened (no pre-key spent, no heartbeat or heal sent
+                        # back, which would tell the stranger this account reads).
+                        # Our own copies, a subscribed room's, an invite the rule
+                        # already judged (RoomKnownOrAdmitted) and a PM from a room we
+                        # know pass, as they do live. It still bounds the page.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                                && ![dict exists $pageWrote $fromBare]
+                                && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
+                            jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                            # A page further down this run may hold our message to
+                            # them (a walk newest-first): kept until the run ends.
+                            if {!$replay} {
+                                $self HoldStranger $fromBare $resultNode
+                                $self StrangerDropped add $fromBare
+                            }
+                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
+                        set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
+                        set verdict [dict get $r verdict]
+                        if {[dict exists $r timestamp]} {
+                            set rts [dict get $r timestamp]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                        }
+                        # A reaction/edit/retract updates a stored message's display; it
+                        # isn't a citizen and doesn't bound a hole (like drop).
+                        if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
+                        # drop = displayless new stanza; doesn't bound a hole (as before).
+                        if {$verdict eq "drop"} continue
+
+                        set msgTs [dict get $r timestamp]
+                        # Our archive holds a room's messages only while we were not
+                        # joined to it, so it speaks for no span of the room's chat: a
+                        # copy neither sweeps the chat's holes nor places one.
+                        if {$roomCopy} {
+                            dict set roomCopies $chatJid 1
+                        } else {
+                            if {![dict exists $perChatMin $chatJid]
+                                || $msgTs < [dict get $perChatMin $chatJid]} {
+                                dict set perChatMin $chatJid $msgTs
+                            }
+                            if {![dict exists $perChatMax $chatJid]
+                                || $msgTs > [dict get $perChatMax $chatJid]} {
+                                dict set perChatMax $chatJid $msgTs
+                            }
+                        }
+                        if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
+                            || $msgTs > [dict get $perChatOwnMax $chatJid])} {
+                            dict set perChatOwnMax $chatJid $msgTs
+                        }
+
+                        switch $verdict {
+                            confirmed {
+                                # pending->"" echo; not an overlap proof
+                                $self HandleConfirmation $chatJid \
+                                    [list [dict get $r reconciled]]
+                            }
+                            new {
+                                # XEP-0172 §4.3, as live (OnMessage): the archive's
+                                # copy of the peer's own message names them too.
+                                if {!$ownRow && !$roomCopy} {
+                                    set cMsg [lindex [xsearch [lindex [xsearch $resultNode forwarded \
+                                        -ns urn:xmpp:forward:0] 0] message] 0]
+                                    if {$cMsg ne "" && ![catch {jid norm [jid bare [xsearch $cMsg -get @from]]} cFrom]} {
+                                        set cNick [$self CarriedNick $chatJid $cFrom $cMsg]
+                                        if {$cNick ne ""} { lappend carriedNicks $cFrom $cNick $msgTs }
+                                    }
+                                }
+                                # A direct file's announcement read here rather than
+                                # live goes onto the row its session made, as live.
+                                set newMsg [dict get $r msg]
+                                if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
+                                if {$peekFloor ne "" && $msgTs >= $peekFloor} {
+                                    set at [$messagestore rowAt $chatJid $msgTs]
+                                    if {$at ne "" && [dict getdef $at server_id ""] ne ""
+                                            && ![dict exists $seenSids [dict get $at server_id]]} {
+                                        dict set newMsg before_stored 1
+                                    }
+                                }
+                                set result [$messagestore store [list $newMsg]]
+                                # A row kept sealed for the walk to open in order
+                                # (the peek's, verdict `sealed`) is no arrival yet.
+                                if {[llength [dict get $result inserted]] > 0
+                                        && ![dict getdef $r sealed 0]} {
+                                    dict incr perChatCount $chatJid
+                                    if {!$ownRow} { incr peerRows }
+                                }
+                            }
+                            unreadable {
+                                # Counted in its day's run, not in the chat's
+                                # catch-up count: nothing to alert about.
+                                if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                            }
+                            duplicate {
+                                if {!$ownRow && ![dict getdef $r sealed 0]} { incr peerRows }
+                                if {[dict getdef $r clock server] eq "server"} {
+                                    $self Relocate $chatJid $r
+                                }
+                            }
+                            opened {
+                                # The walk's copy of a row the peek kept sealed,
+                                # opened in order: patched in place, and an
+                                # arrival of this page when it reads as a message
+                                # (the peek counted the placeholder for nothing).
+                                if {[$self ApplyOpened $chatJid $r]} {
+                                    dict incr perChatCount $chatJid
+                                    if {!$ownRow} { incr peerRows }
+                                }
                             }
                         }
                     }
+                }} err opts]
+                if {$code == 1 && [$messagestore StorageError $err $opts]} {
+                    return -options $opts $err
                 }
-
-                # A JID the account blocks (XEP-0191): live, the server
-                # keeps its messages from us (§3.6), but the archive may
-                # hold some, kept before the block or archived ahead of the
-                # check, and a catch-up or a first walk on a new device
-                # brought them back, stored and alerted on. Not stored, as
-                # a stranger's is not.
-                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
-                        && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
-                        && $blocked} {
-                    jlog debug "MAM: message from $fromBare dropped: the account blocks it"
-                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                    continue
-                }
-                # The stranger rule (OnMessage) holds for what the archive kept
-                # while we were away as much as for what arrives live: a
-                # stranger's message is not stored, not alerted on and, sealed,
-                # never opened (no pre-key spent, no heartbeat or heal sent
-                # back, which would tell the stranger this account reads).
-                # Our own copies, a subscribed room's, an invite the rule
-                # already judged (RoomKnownOrAdmitted) and a PM from a room we
-                # know pass, as they do live. It still bounds the page.
-                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
-                        && ![dict exists $pageWrote $fromBare]
-                        && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
-                    jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
-                    # A page further down this run may hold our message to
-                    # them (a walk newest-first): kept until the run ends.
-                    if {!$replay} { $self HoldStranger $fromBare $resultNode }
-                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                    continue
-                }
-                set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
-                set verdict [dict get $r verdict]
-                if {[dict exists $r timestamp]} {
-                    set rts [dict get $r timestamp]
-                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                        set archiveFloor $rts
-                    }
-                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
-                        set archiveTop $rts
-                    }
-                }
-                # A reaction/edit/retract updates a stored message's display; it
-                # isn't a citizen and doesn't bound a hole (like drop).
-                if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
-                # drop = displayless new stanza; doesn't bound a hole (as before).
-                if {$verdict eq "drop"} continue
-
-                set msgTs [dict get $r timestamp]
-                # Our archive holds a room's messages only while we were not
-                # joined to it, so it speaks for no span of the room's chat: a
-                # copy neither sweeps the chat's holes nor places one.
-                if {$roomCopy} {
-                    dict set roomCopies $chatJid 1
-                } else {
-                    if {![dict exists $perChatMin $chatJid]
-                        || $msgTs < [dict get $perChatMin $chatJid]} {
-                        dict set perChatMin $chatJid $msgTs
-                    }
-                    if {![dict exists $perChatMax $chatJid]
-                        || $msgTs > [dict get $perChatMax $chatJid]} {
-                        dict set perChatMax $chatJid $msgTs
-                    }
-                }
-                if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
-                    || $msgTs > [dict get $perChatOwnMax $chatJid])} {
-                    dict set perChatOwnMax $chatJid $msgTs
-                }
-
-                switch $verdict {
-                    confirmed {
-                        # pending->"" echo; not an overlap proof
-                        $self HandleConfirmation $chatJid \
-                            [list [dict get $r reconciled]]
-                    }
-                    new {
-                        # XEP-0172 §4.3, as live (OnMessage): the archive's
-                        # copy of the peer's own message names them too.
-                        if {!$ownRow && !$roomCopy} {
-                            set cMsg [lindex [xsearch [lindex [xsearch $resultNode forwarded \
-                                -ns urn:xmpp:forward:0] 0] message] 0]
-                            if {$cMsg ne "" && ![catch {jid norm [jid bare [xsearch $cMsg -get @from]]} cFrom]} {
-                                set cNick [$self CarriedNick $chatJid $cFrom $cMsg]
-                                if {$cNick ne ""} { lappend carriedNicks $cFrom $cNick $msgTs }
-                            }
-                        }
-                        # A direct file's announcement read here rather than
-                        # live goes onto the row its session made, as live.
-                        set newMsg [dict get $r msg]
-                        if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
-                        if {$peekFloor ne "" && $msgTs >= $peekFloor} {
-                            set at [$messagestore rowAt $chatJid $msgTs]
-                            if {$at ne "" && [dict getdef $at server_id ""] ne ""
-                                    && ![dict exists $seenSids [dict get $at server_id]]} {
-                                dict set newMsg before_stored 1
-                            }
-                        }
-                        set result [$messagestore store [list $newMsg]]
-                        # A row kept sealed for the walk to open in order
-                        # (the peek's, verdict `sealed`) is no arrival yet.
-                        if {[llength [dict get $result inserted]] > 0
-                                && ![dict getdef $r sealed 0]} {
-                            dict incr perChatCount $chatJid
-                            if {!$ownRow} { incr peerRows }
-                        }
-                    }
-                    unreadable {
-                        # Counted in its day's run, not in the chat's
-                        # catch-up count: nothing to alert about.
-                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
-                    }
-                    duplicate {
-                        if {!$ownRow && ![dict getdef $r sealed 0]} { incr peerRows }
-                        if {[dict getdef $r clock server] eq "server"} {
-                            $self Relocate $chatJid $r
-                        }
-                    }
-                    opened {
-                        # The walk's copy of a row the peek kept sealed,
-                        # opened in order: patched in place, and an
-                        # arrival of this page when it reads as a message
-                        # (the peek counted the placeholder for nothing).
-                        if {[$self ApplyOpened $chatJid $r]} {
-                            dict incr perChatCount $chatJid
-                            if {!$ownRow} { incr peerRows }
-                        }
-                    }
+                # A `return` in the result's body leaves the method here, as
+                # it reads, with what was filed so far committed; it used
+                # to end the result's savepoint alone and go on to the next.
+                if {$code == 2} { return -options $opts $err }
+                if {$code == 1} {
+                    lassign $gathered seenSids archiveFloor archiveTop perChatMin \
+                        perChatMax perChatOwnMax roomCopies carriedNicks perChatCount peerRows
+                    if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
+                    $messagestore Fault "archive result $sid" $err $opts
+                    $self FaultPlaceholder $resultNode $chatJid
                 }
             }
 
@@ -2667,6 +2871,35 @@ snit::type tacky_message {
             $self EmitTail $jid
         }
         return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows]
+    }
+
+    # A result CatchupPage could not file (a fault, messagestore Fault)
+    # leaves a row in its place in $chatJid, the chat the filing had come
+    # to ("" when it faulted before knowing it: then only the log has it):
+    # its stamp, sender and archive id, the result as it came in raw_xml,
+    # and a notice of type `fault`, which RowToDict reads as a fault row
+    # (`fault` filed). Nothing vanishes without a trace, the archive's
+    # copy is a duplicate of it at the next walk, and the version that
+    # fixes the filing has what it needs to file it. Like any notice it is
+    # no chat's last message, unread or alert.
+    method FaultPlaceholder {resultNode chatJid} {
+        if {$chatJid eq ""} return
+        set fwd [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
+        set ts [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+        if {$ts eq ""} return
+        set rawFrom [xsearch [lindex [xsearch $fwd message] 0] -get @from]
+        set code [catch {
+            $messagestore store [list [dict create timestamp $ts chat_jid $chatJid \
+                from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
+                from_resource [SplitFromResource $chatJid $rawFrom] \
+                body "" server_id [xsearch $resultNode -get @id] own_id "" origin_id "" \
+                raw_xml [::tacky::core::xml::write $resultNode] \
+                notice [dict create type fault]]]
+        } err opts]
+        if {$code == 1} {
+            if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
+            $messagestore Fault "placeholder of archive result [xsearch $resultNode -get @id]" $err $opts
+        }
     }
 
     # A row the peek stored sealed (unreadable `sealed`), opened in order
@@ -2800,6 +3033,7 @@ snit::type tacky_message {
         # not, so the stranger is told exactly once and exactly so.
         if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
+            $self StrangerDropped add $fromBare
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
@@ -2966,6 +3200,86 @@ snit::type tacky_message {
         if {[IsRoomChatJid $chatJid]} { return 0 }
         if {[string match */* $chatJid] && [$self IsKnownRoom $fromBare]} { return 0 }
         $self StrangerBlocked $fromBare $msgNode
+    }
+
+    # The bare JIDs whose messages the stranger rule dropped, live or from
+    # the archive, kept in the store (module_state message/stranger_dropped,
+    # the newest StrangerDroppedMax): what they wrote stays in the archive,
+    # and once one of them is a contact (OnRosterAdmit) their chat's newest
+    # page is asked for. Until 1.2.14 nothing asked: someone who wrote
+    # "hi, it's Carol, please add me" while we were away was a contact the
+    # next day with an empty chat and no word that she had written (the
+    # MAM fuzzer's r_stranger_then_added).
+    #
+    # The list is read from the store once and kept here (StrangerList),
+    # and written only when a JID joins or leaves it: a JID already held
+    # moves to the newest end in memory alone, so a stranger's every stanza
+    # costs no store read or commit (FL-REVIEW M4: one read per dropped
+    # stanza and one commit per new JID, an fsync each on a phone). A full
+    # list gives up the JID dropped least recently, and at most
+    # StrangerDroppedPerHour new JIDs are taken in an hour, so a flood from
+    # rotating JIDs cannot push out the one who wrote before it.
+    #   add J | remove J | has J -> 0/1 | list
+    method StrangerDropped {op {jid ""}} {
+        set acc [$client account_id]
+        if {!$StrangerRead} {
+            if {[catch {[$client store] module_get_text $acc message stranger_dropped} StrangerList]} {
+                set StrangerList {}
+            }
+            set StrangerRead 1
+        }
+        set list $StrangerList
+        switch $op {
+            list { return $list }
+            has { return [expr {$jid in $list}] }
+            add {
+                if {$jid in $list} {
+                    set StrangerList [concat [lsearch -all -inline -exact -not $list $jid] \
+                        [list $jid]]
+                    return
+                }
+                set now [clock seconds]
+                set StrangerTaken [lmap t $StrangerTaken {
+                    if {$now - $t >= 3600} continue
+                    set t
+                }]
+                if {[llength $StrangerTaken] >= $StrangerDroppedPerHour} {
+                    jlog debug "stranger rule: $jid not remembered, $StrangerDroppedPerHour new JIDs taken this hour"
+                    return
+                }
+                lappend StrangerTaken $now
+                lappend list $jid
+                set list [lrange $list end-[expr {$StrangerDroppedMax - 1}] end]
+            }
+            remove {
+                if {$jid ni $list} return
+                set list [lsearch -all -inline -exact -not $list $jid]
+            }
+        }
+        set StrangerList $list
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            $acc message stranger_dropped $list]]}
+    }
+
+    # roster <Changed>: a JID StrangerDropped holds, now a contact, has its
+    # chat's newest archive page asked for, as opening the empty chat would
+    # (`history`), so what they wrote while they were a stranger shows. A
+    # whole roster read (`clear`) checks every JID held.
+    method OnRosterAdmit {args} {
+        array set opts {-action "" -jid ""}
+        array set opts $args
+        if {$opts(-action) eq "remove"} return
+        set jids [expr {$opts(-action) eq "clear" || $opts(-jid) eq ""
+            ? [$self StrangerDropped list] : [list [jid norm [jid bare $opts(-jid)]]]}]
+        foreach jid $jids {
+            if {![$self StrangerDropped has $jid]} continue
+            if {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
+            # Asked on a live stream only; held until then.
+            if {!$Live || $AccountArchive eq "0"} continue
+            $self StrangerDropped remove $jid
+            jlog debug "$jid is a contact now: asking the archive for what the stranger rule dropped"
+            $self QueryServer $jid "" "" 50 list list "" 0 0
+        }
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage).
@@ -3168,12 +3482,21 @@ snit::type tacky_message {
     # archives receipts by its own policy (Prosody) still does.
     #
     # Sealed in a :2 envelope where SealedSignal says so ($chatJid the
-    # chat), with the origin-id, the XEP-0380 marker and, for `displayed`,
-    # the <store/> hint beside it, as the clear form has.
+    # chat; held while it cannot say yet, SendSignal), with the origin-id,
+    # the XEP-0380 marker and, for `displayed`, the <store/> hint beside it,
+    # as the clear form has.
     method SendMarker {toJid element nss refId {chatJid ""}} {
         set content [lmap ns $nss { j $element -ns $ns -id $refId }]
-        set enc [expr {$chatJid eq "" ? "" : [$self SealedSignal $chatJid $content]}]
-        set rid [clock microseconds]
+        set write [list WriteMarker $toJid $element $content [clock microseconds]]
+        if {$chatJid eq ""} {
+            $self {*}$write ""
+            return
+        }
+        $self SendSignal $chatJid $content $write
+    }
+
+    # The marker stanza SendMarker built, sealed in $enc or, "", clear.
+    method WriteMarker {toJid element content rid enc} {
         $client write [j message -to $toJid -type chat -id $rid {
             if {$enc ne ""} {
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
@@ -6307,7 +6630,7 @@ snit::type tacky_message {
                 # file_never_plain, which keeps an album in the clear only
                 # for a chat at a gateway (send_album's `sealed`).
                 $client file upload -id $ts -path [dict getdef $att path ""] \
-                    -encrypt [$self NeverPlainFiles] \
+                    -name [dict getdef $att name ""] -encrypt [$self NeverPlainFiles] \
                     -peer [$self UploadPeer $chatJid ""] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
@@ -7186,8 +7509,10 @@ snit::type tacky_message {
     # -url -at): such a file never goes to the chat's gateway, which would
     # have to keep it until it goes (as `file upload -peer` is never told
     # for a scheduled file); the account's own service as for any chat.
+    # `-own 1` (since 1.2.14) asks the account's own service whatever the
+    # gateway serves: a host's retry after its PUT to the gateway failed.
     method upload_slot {args} {
-        array set opts {-chat "" -name "" -size 0 -mime "" -at "" \
+        array set opts {-chat "" -name "" -size 0 -mime "" -at "" -own 0 \
             -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_slot \
@@ -7208,6 +7533,9 @@ snit::type tacky_message {
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
         if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
+        # A host's own fallback after its PUT to the gateway failed (M-11 of
+        # the tackygram 0.5 audit): the account's service, never the gateway.
+        if {[string is true -strict $opts(-own)]} { set peer "" }
         if {[$client file AtGateway $peer]} {
             $client file GatewayService $peer [mymethod OnGatewayForSlot \
                 $chatJid $encMode $opts(-name) $opts(-size) $mime $opts(-command) $opts(-onerror)]
@@ -7274,7 +7602,7 @@ snit::type tacky_message {
     # the file module's `file <Update>` event; OnUploaded is the internal
     # completion that turns the GET URL into the actual outgoing stanza.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
-        $client file upload -id $ts -path $path \
+        $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode] \
             -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
@@ -7453,6 +7781,15 @@ snit::type tacky_message {
         # and we never had a copy. Retrying would mark the row failed for a
         # reason that says "file not readable", which is true and useless.
         if {$path eq ""} return
+        # A file the contact declined is theirs to take or not (forge #38,
+        # since 1.2.14): a retry offers it to their device again and waits
+        # for their Accept, as the first offer did, and never puts it on a
+        # server for them to get without one. No device of theirs can be
+        # offered it now: refused, the row left declined.
+        if {[dict get $row server_status] eq "failed"
+                && [dict getdef $row fail_reason ""] eq "declined"} {
+            return [$self ReofferDeclined $chatJid $row $att $path]
+        }
         set oid [dict get $row own_id]
         set encMode [expr {[dict exists $row encryption] \
             ? [dict get $row encryption] : ""}]
@@ -7460,6 +7797,55 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status uploading -fail_reason ""
         $self StartUpload $chatJid $oid $ts $path [dict remove $att url] $encMode
+    }
+
+    # retry_upload's declined file offered directly again: a new session
+    # (jinglefile send), the row `uploading` until the contact accepts or
+    # says no again (OnReofferOutcome).
+    method ReofferDeclined {chatJid row att path} {
+        if {![file isfile $path]} {
+            error "retry_upload: the declined file is not on this device"
+        }
+        set target [$self DirectTarget $chatJid [file size $path] 1]
+        if {$target eq ""} {
+            error "retry_upload: the contact declined the file, and no device of [jid bare $chatJid] can be offered it now"
+        }
+        set att [dict remove $att url]
+        set oid [dict get $row own_id]
+        set ts [dict get $row timestamp]
+        set encMode [dict getdef $row encryption ""]
+        $messagestore markUploading $chatJid $oid
+        # Kept on the stored row while the offer runs: a restart that cuts
+        # it off leaves the file declined (failStaleUploads), not an upload.
+        $messagestore setP2pRow $chatJid $ts -fail_reason declined
+        $client emit message <Status> -jid $chatJid \
+            -timestamp $ts -server_status uploading -fail_reason ""
+        if {![$client jinglefile send -id $ts -chat $chatJid -oid $oid \
+                -to $target -path $path -att $att \
+                -encrypt [expr {$encMode eq "omemo"}] \
+                -command [mymethod OnReofferOutcome $chatJid $oid $ts $att $encMode]]} {
+            $self MarkP2pSendFailed $chatJid $oid $ts declined
+            error "retry_upload: the direct transfer could not start"
+        }
+        return $ts
+    }
+
+    # The end of a declined file's new offer: announced once the contact
+    # took it, as any direct send is; else the row is declined again,
+    # whatever ended it -- a transport that failed, a cancel, a device gone
+    # -- with those words beside it. Never an upload: that is how the file
+    # reached the contact without their Accept (#38).
+    method OnReofferOutcome {chatJid oid ts att encMode outcome args} {
+        if {$outcome eq "ok"} {
+            lassign $args url sid peer
+            $messagestore clearFailReason $chatJid $ts
+            $self SendAnnouncement $chatJid $oid $ts $att $encMode $url $sid $peer
+            return
+        }
+        set reason [lindex $args 0]
+        if {$outcome eq "cancelled"} { set reason cancelled }
+        $self MarkP2pSendFailed $chatJid $oid $ts declined \
+            [expr {$reason ni {declined decline ""} ? $reason : ""}]
     }
 
     method OnSmAck {args} {
@@ -7673,6 +8059,7 @@ snit::type tacky_message {
                 "encryption was turned off before it could be sent"
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
@@ -7693,6 +8080,7 @@ snit::type tacky_message {
             $self RetrySend $msg
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Called via bus when omemo's account-level state (store + own
@@ -7708,6 +8096,7 @@ snit::type tacky_message {
             $self RetrySend $msg
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Called via bus when a MUC room is joined - sync its archive; the
@@ -8556,6 +8945,7 @@ snit::type tacky_message {
         }
         set AccountArchive 0
         dict set acc noArchive 1
+        $self FirstWalkCursor clear
         $self SettleCatchup $acc 0 no-archive
     }
 
@@ -9152,7 +9542,8 @@ snit::type tacky_message {
             $self Hold $target $oid $ts
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
-                $client file upload -id $ts -path $path -encrypt [$self NeverPlainFiles] \
+                $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
+                    -encrypt [$self NeverPlainFiles] \
                     -personal [$self IsSelfChat $target] -peer $target -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
@@ -9653,33 +10044,122 @@ snit::type tacky_message {
         return [expr {$v ne "0"}]
     }
 
-    # B (interop#9 S15): the :2 element sealing a bodyless peer signal
-    # ($content: receipts, chat markers, reactions) to $chatJid, or "" to
-    # send it in the clear as before. Sealed only in a 1:1 chat on OMEMO 2
-    # (encrypt_bodiless: no device on 0.3 alone, keys ready) and only when
-    # our server and the peer's both name SEALED_SIGNALS_FEATURE in their
-    # disco#info: a push service that does not counts any OMEMO payload as
-    # a message (anotherim-server's mod_apush did: a push, an unread count
-    # and a "New Message" alert per receipt, and its count reset by our
-    # clear <displayed/>), and the feature is its word that it no longer
-    # does. A room, a room's private message, a domain not yet answered
-    # (asked now, for the next signal), keys not ready: the clear form.
+    # B (interop#9 S15): how a bodyless peer signal ($content: receipts,
+    # chat markers, reactions) to $chatJid goes: {sealed ENC} (ENC the :2
+    # element), {clear} as before, or {wait disco|keys} while that cannot be
+    # told yet. Sealed only in a 1:1 chat on OMEMO 2 (encrypt_bodiless: no
+    # device on 0.3 alone, keys ready) and only when our server and the
+    # peer's both name SEALED_SIGNALS_FEATURE in their disco#info: a push
+    # service that does not counts any OMEMO payload as a message
+    # (anotherim-server's mod_apush did: a push, an unread count and a "New
+    # Message" alert per receipt, and its count reset by our clear
+    # <displayed/>), and the feature is its word that it no longer does. A
+    # room, a room's private message, a server not naming it, a device on
+    # 0.3 alone, a seal that can never be: the clear form. In a chat known
+    # to be on OMEMO 2 (a device of the peer's on record with an OMEMO 2
+    # key, omemo onV2) a domain not answered yet on this stream (asked now)
+    # waits for its answer, and keys not ready (the peer's device lists
+    # fetched again after every sign-in) wait for them: the first receipt
+    # after a sign-in went in the clear (interop#34, S15 note). Any other
+    # chat goes on as before, clear while either is so.
     method SealedSignal {chatJid content} {
-        if {[IsMucChatJid $chatJid]} { return "" }
-        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return "" }
-        set ours [$self SealedSignalsAt [jid domain [$client cget -jid]]]
-        set theirs [$self SealedSignalsAt [jid domain $chatJid]]
-        if {!$ours || !$theirs} { return "" }
-        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc]} {
+        if {[IsMucChatJid $chatJid]} { return clear }
+        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return clear }
+        set ours [$self SealedSignalsState [jid domain [$client cget -jid]]]
+        set theirs [$self SealedSignalsState [jid domain $chatJid]]
+        if {$ours eq "0" || $theirs eq "0"} { return clear }
+        if {[catch {$client omemo onV2 [jid bare $chatJid]} v2]} { set v2 0 }
+        if {$ours eq "" || $theirs eq ""} { return [expr {$v2 ? {wait disco} : "clear"}] }
+        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc opts]} {
+            if {$v2 && [lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} {
+                return {wait keys}
+            }
             jlog debug "message: a signal to $chatJid in the clear: $enc"
-            return ""
+            return clear
         }
-        return $enc
+        if {$enc eq ""} { return clear }
+        return [list sealed $enc]
+    }
+
+    # A signal to $chatJid written by `$self {*}$write ENC` (ENC the :2
+    # element, "" for the clear form) as SealedSignal says, or held until it
+    # can say (FlushHeldSignals, on the omemo events a parked send waits
+    # for and a server's answer). One still waiting at $deadline
+    # (SignalHoldMs on) goes in the clear when the servers never answered,
+    # and is dropped when the keys never came: the chat is on OMEMO 2 and
+    # both servers take sealed signals, so the clear form would tell the
+    # server what the envelope hides. A receipt or a marker lost so is a
+    # tick the peer misses, a reaction the user can send again. Held in
+    # memory, at most MaxHeldSignals (the oldest goes as its deadline
+    # would have it).
+    method SendSignal {chatJid content write {deadline ""}} {
+        if {$deadline eq ""} { set deadline [expr {[clock milliseconds] + $SignalHoldMs}] }
+        set v [$self SealedSignal $chatJid $content]
+        switch -- [lindex $v 0] {
+            sealed { $self {*}$write [lindex $v 1]; return }
+            clear  { $self {*}$write ""; return }
+        }
+        set why [lindex $v 1]
+        if {[clock milliseconds] >= $deadline} {
+            $self GiveUpSignal $chatJid $write $why
+            return
+        }
+        lappend HeldSignals [list $chatJid $content $write $deadline $why]
+        if {[llength $HeldSignals] > $MaxHeldSignals} {
+            lassign [lindex $HeldSignals 0] c - w - y
+            set HeldSignals [lrange $HeldSignals 1 end]
+            $self GiveUpSignal $c $w $y
+        }
+        jlog debug "message: a signal to $chatJid held for the [expr {$why eq "keys" ? "keys" : "servers' answers"}]"
+        $self ArmSignalTimer
+    }
+
+    method GiveUpSignal {chatJid write why} {
+        if {$why eq "disco"} {
+            jlog debug "message: a signal to $chatJid in the clear: the servers did not say whether they take sealed ones"
+            $self {*}$write ""
+            return
+        }
+        # A warning, so a host at its default level sees why the peer got no
+        # tick: no event says it, the hold is the library's.
+        set what [expr {[lindex $write 0] eq "WriteReactions" ? "reaction" : "receipt or marker"}]
+        jlog warn "message: a $what to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
+    }
+
+    # Try the held signals again: each written, still held, or given up on
+    # as SendSignal says.
+    method FlushHeldSignals {args} {
+        set held $HeldSignals
+        set HeldSignals {}
+        foreach h $held {
+            lassign $h chatJid content write deadline
+            $self SendSignal $chatJid $content $write $deadline
+        }
+        $self ArmSignalTimer
+    }
+
+    # The hold's timer: due at the earliest deadline, while any is held.
+    method ArmSignalTimer {} {
+        if {$SignalTimer ne ""} { after cancel $SignalTimer }
+        set SignalTimer ""
+        if {![llength $HeldSignals]} return
+        set due [tcl::mathfunc::min {*}[lmap h $HeldSignals { lindex $h 3 }]]
+        set wait [expr {max(0, $due - [clock milliseconds])}]
+        set SignalTimer [after $wait [mymethod SignalTimerFired]]
+    }
+    method SignalTimerFired {} {
+        set SignalTimer ""
+        $self FlushHeldSignals
     }
 
     # Whether $domain named SEALED_SIGNALS_FEATURE on this stream; asks it
     # (disco ask, shared with the other modules) the first time.
     method SealedSignalsAt {domain} {
+        expr {[$self SealedSignalsState $domain] eq "1"}
+    }
+
+    # The same, "" while it is asked.
+    method SealedSignalsState {domain} {
         set domain [jid norm $domain]
         if {$domain eq ""} { return 0 }
         if {![dict exists $SealedSignalsSeen $domain]} {
@@ -9694,7 +10174,7 @@ snit::type tacky_message {
                 return 0
             }
         }
-        expr {[dict getdef $SealedSignalsSeen $domain ""] eq "1"}
+        return [dict getdef $SealedSignalsSeen $domain ""]
     }
     method OnSealedSignalsInfo {domain stanza} {
         set ok 0
@@ -9704,6 +10184,7 @@ snit::type tacky_message {
             }
         }
         dict set SealedSignalsSeen $domain $ok
+        if {[llength $HeldSignals]} { $self FlushHeldSignals }
     }
 
     # Try the held retractions again (omemo's <SessionReady>,
@@ -9781,7 +10262,7 @@ snit::type tacky_message {
     method UncacheUrls {urls} {
         foreach url $urls {
             if {![catch {$client file HeldElsewhere $url} held] && $held} {
-                jlog debug "message: $url is another account's too, kept"
+                jlog debug "message: [log_url $url] is another account's too, kept"
                 continue
             }
             if {[catch {$client file uncache -url $url} err]} {
@@ -10062,14 +10543,25 @@ snit::type tacky_message {
     # Send our current reaction set for $targetId. An empty set sends an
     # empty <reactions/> (retract all). <store/> asks the server to archive
     # it so the set reconstructs from MAM.
-    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so,
-    # the origin-id, the XEP-0380 marker and <store/> beside it.
+    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so
+    # (held while it cannot say yet, SendSignal), the origin-id, the
+    # XEP-0380 marker and <store/> beside it.
     method SendReactions {toJid msgType targetId emojis} {
         set rid [clock microseconds]
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
         }]
-        set enc [expr {$msgType eq "chat" ? [$self SealedSignal $toJid [list $node]] : ""}]
+        set write [list WriteReactions $toJid $msgType $node $rid]
+        if {$msgType eq "chat"} {
+            $self SendSignal $toJid [list $node] $write
+        } else {
+            $self {*}$write ""
+        }
+        return $rid
+    }
+
+    # The reactions stanza SendReactions built, sealed in $enc or, "", clear.
+    method WriteReactions {toJid msgType node rid enc} {
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
@@ -11020,6 +11512,7 @@ snit::type tacky_message {
     method IngestMamBatch {chatJid mamResult {gateway 0}} {
         set parsed {}
         set toStore {}
+        set PageEdits {}
         set HistoryBack 1
         try {
             foreach resultNode [dict get $mamResult messages] {
@@ -11052,6 +11545,21 @@ snit::type tacky_message {
     # flight (HistoryBack), which the walk reaches in order later. omemo.tcl reads what it may open now
     # from it (decryptForwarded's mode `peek`); what it may not stays a
     # sealed row (Open) until the walk's copy opens it (ApplyOpened).
+    # Whether a correction with the same server stamp as the one the row at
+    # $rowTs holds is the newer of the two: the archive's stamps are whole
+    # seconds on many servers (Prosody's), and two edits in one second --
+    # a bot streaming its answer as corrections, a quick double fix -- tie.
+    # It is when it comes after the other in the archive's order: on the
+    # same page (oldest first), or anywhere in a forward walk; not across
+    # the pages of a walk back (the first walk, paging back), which come
+    # newest first. Until 1.2.14 a tie never won, and the last of such
+    # edits was lost to every catch-up (the MAM fuzzer's
+    # r_corrections_before_original).
+    method EditTieWins {chatJid rowTs} {
+        if {[dict exists $PageEdits $chatJid,$rowTs]} { return 1 }
+        expr {!$FirstWalkLive && !$HistoryBack}
+    }
+
     method DecryptPhase {} {
         expr {$PeekLive || ($HistoryBack && [$self CatchupRun ""] ne "") ? "peek" : "walk"}
     }
@@ -11282,7 +11790,8 @@ snit::type tacky_message {
             if {!$gateway && $known eq "" && $serverId ne "" && [lindex $ids 1] eq ""
                     && ![IsMucChatJid $chatJid]} {
                 set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
-                set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid]
+                set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid \
+                    [xsearch $msgNode body -get body]]
                 if {$moved ne ""} {
                     jlog warn "MAM: $chatJid's row from $fromJid had stanza-id\
                         '[lindex $moved 1]', the archive's is '$serverId'; taking the archive's"
@@ -12271,8 +12780,10 @@ snit::type tacky_message {
                 [dict create encryption [dict get $verdict encryption] \
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
-                    columns $columns norevision [dict getdef $verdict norevision 0]] \
+                    columns $columns norevision [dict getdef $verdict norevision 0] \
+                    tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
+            if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
         }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
@@ -14808,7 +15319,7 @@ proc BobData {msgNode cid} {
 # original's, which the stanza never states. They still give a view the aspect
 # ratio to reserve a box with, which is the thing it actually needs.
 proc attachment_dict {url} {
-    set name [attachment_display_name $url]
+    set name [attachment_url_name $url]
     # The media type is guessed from the name, as it is for an outgoing share
     # (`ShareAttachment`), rather than left empty for a plain XEP-0066 one:
     # empty is what a client has to hand a blob, and a browser handed an
@@ -14991,14 +15502,18 @@ proc ShareAttachment {args} {
     set path $opts(-path)
     dict set thumb date [expr {$path ne "" && [file isfile $path] ? [file mtime $path] : 0}]
     if {$path ne ""} {
+        # The user's name for the file, not the one the host keeps its
+        # bytes under (#39, since 1.2.14).
+        set name [attachment_file_name $opts(-name)]
+        if {$name eq ""} { set name [file tail $path] }
         return [dict merge $thumb [dict create path $path \
             type [attachment_kind $path] \
-            name [file tail $path] \
+            name $name \
             size [expr {[file isfile $path] ? [file size $path] : ""}] \
             mime [attachment_mime $path]]]
     }
     set name $opts(-name)
-    if {$name eq ""} { set name [attachment_display_name $opts(-url)] }
+    if {$name eq ""} { set name [attachment_url_name $opts(-url)] }
     set mime $opts(-mime)
     if {$mime eq ""} { set mime [attachment_mime $name] }
     return [dict merge $thumb [dict create path "" \

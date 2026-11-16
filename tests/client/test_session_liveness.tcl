@@ -37,6 +37,12 @@ proc drop {{why gone}} { mockstream::closed [rig::h] eof $why; rig::drain }
 # The soonest deadline the session is under, from now (the Rust session's
 # Sleep); "" for none.
 proc sleep {S} {
+    set at [::tacky::xmpp::session::liveness::Deadline $S]
+    if {$at eq ""} { return "" }
+    return [expr {$at - [tacky::core::stream now]}]
+}
+# When the session's timer is next wanted, the wake check included.
+proc wake {S} {
     set at [::tacky::xmpp::session::liveness::Soonest $S]
     if {$at eq ""} { return "" }
     return [expr {$at - [tacky::core::stream now]}]
@@ -50,10 +56,10 @@ proc first {type} {
 
 test live-r17-constants {the liveness numbers are the Rust session's} -body {
     namespace eval ::tacky::xmpp::session::liveness {
-        list $PROBE_GRACE $PROBE_GRACE_MAX $CLOCK_JUMP $OFFLINE_RETRY $OFFLINE_RETRY_AWAY \
+        list $PROBE_GRACE $PROBE_GRACE_MAX $WAKE_CHECK $OFFLINE_RETRY $OFFLINE_RETRY_AWAY \
             $FAST_FAILURE $FAST_FAILURE_WAIT $FAST_FAILURE_ATTEMPTS
     }
-} -result {1000 10000 10000 60000 600000 2000 5000 3}
+} -result {1000 10000 5000 60000 600000 2000 5000 3}
 
 test live-r17-defaults {the configure defaults: connect 20 s, ack 60 s, probe grace 1 s, resume 5 s, ping 90 s, the backoff schedule, five redirects, 5,000 unacked, <r/> after 100 ms or 50 sends} -body {
     set S [rig::new]
@@ -452,7 +458,7 @@ test live-r18-a-clock-jump-is-a-network-change {the wall clock an hour ahead of 
     list [rig::wire] [llength [lsearch -all -glob $logs "the clock jumped*"]]
 } -result {{<r xmlns='urn:xmpp:sm:3'/>} 1}
 
-test live-r18-the-clock-jump-rule {no jump when both clocks move together, or when the wall moves just 10 s ahead; one millisecond more is one; a clock set back is none} -body {
+test live-r18-the-clock-jump-rule {the wake check: no jump while both clocks move together (ten minutes of timers), or when a look finds the wall clock just 10 s ahead of the monotonic one; one millisecond more is one; a clock set back is none} -body {
     set S [ready -ping-interval 0]
     set out {}
     foreach {wall mono} {0 1000 0 600000 10000 0 10001 0} {
@@ -465,6 +471,137 @@ test live-r18-the-clock-jump-rule {no jump when both clocks move together, or wh
     rig::advance 1000
     lappend out [string match *<r* [rig::wire]]
 } -result {0 0 0 1 0}
+
+test live-r18-a-sleep-is-seen-within-a-wake-check {an idle link whose only deadline is the keepalive 90 s away still looks every 5 s, so a sleep is probed within 5 s of the wake, not when the keepalive comes} -body {
+    set S [ready]
+    rig::advance 10000
+    rig::wire
+    set out [list [sleep $S] [wake $S]]
+    mockstream::wall 3600000
+    rig::advance 5000
+    lappend out [rig::wire] [rig::st slept]
+} -result {80000 5000 {<r xmlns='urn:xmpp:sm:3'/>} 1}
+
+test live-r18-the-wake-check-runs-with-a-link-or-a-wait {the wake check is a deadline while a session has a link or waits to dial, none once it is closed or suspended} -body {
+    set S [ready -autoreconnect 1 -backoff {60000}]
+    rig::advance 10000
+    set out [wake $S]
+    drop
+    lappend out [rig::st state] [wake $S]
+    tacky::xmpp::session::close $S
+    lappend out [wake $S]
+    set S [ready]
+    tacky::xmpp::session::suspend $S
+    lappend out [rig::st state] [wake $S]
+} -result {5000 waiting 5000 {} suspended {}}
+
+test live-r18-no-wake-check-in-the-offline-hold {the offline hold has no wake check: its timer is the hedge's, and the host says when the network is back} -body {
+    set S [ready -autoreconnect 1]
+    drop
+    tacky::xmpp::session::online $S 0
+    rig::events
+    hedges $S 2
+    list [rig::st state] [sleep $S] [wake $S]
+} -result {offline 20000 20000}
+
+test live-r18-the-wake-check-is-long-while-away {while the host says the user is away (CSI inactive) the wake check comes every 30 s, on a link and in a wait; back in front it is 5 s again} -body {
+    set S [ready -autoreconnect 1 -backoff {120000}]
+    tacky::xmpp::session::active $S 0
+    rig::advance 1000
+    rig::wire
+    set out [list [wake $S]]
+    rig::advance 30000
+    rig::wire
+    lappend out [wake $S]
+    drop
+    lappend out [rig::st state] [wake $S]
+    tacky::xmpp::session::active $S 1
+    lappend out [wake $S]
+} -result {30000 30000 waiting 30000 5000}
+
+test live-r18-a-stall-is-no-sleep {an event loop that stalled for 20 s (both clocks moved alike) neither probes a link nor cuts a backoff short: the attempt count stands and the wait runs out on its own deadline} -body {
+    set S [ready -autoreconnect 1 -backoff {1000 60000}]
+    rig::advance 1000
+    rig::wire
+    # The timer comes 20 s late: a long page, a GC, a loaded machine.
+    incr ::mockstream::Clock 20000
+    ::tacky::xmpp::session::liveness::TickAll
+    set out [list [string match *<r* [rig::wire]] [rig::st slept]]
+    drop
+    rig::advance 1000
+    rig::advance 2500
+    mockstream::closed [rig::h] eof refused
+    rig::drain
+    lappend out [rig::st state] [rig::st attempt]
+    incr ::mockstream::Clock 20000
+    ::tacky::xmpp::session::liveness::TickAll
+    lappend out [rig::st state] [rig::st attempt]
+} -result {0 0 waiting 2 waiting 2}
+
+test live-r18-where-the-monotonic-clock-counts-sleep {on Windows the monotonic clock counts a sleep: a link is probed when a look finds over three wake periods gone on the wall clock; a wait is left to its deadline, which ran out through the sleep} -body {
+    set ::tacky::xmpp::session::liveness::MONO_COUNTS_SLEEP 1
+    set S [ready -ping-interval 0 -autoreconnect 1 -backoff {60000}]
+    rig::advance 1000
+    rig::wire
+    incr ::mockstream::Clock 15000
+    ::tacky::xmpp::session::liveness::TickAll
+    set out [list [string match *<r* [rig::wire]]]
+    incr ::mockstream::Clock 15001
+    ::tacky::xmpp::session::liveness::TickAll
+    lappend out [string match *<r* [rig::wire]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    drop
+    rig::advance 1000
+    incr ::mockstream::Clock 20000
+    ::tacky::xmpp::session::liveness::TickAll
+    lappend out [rig::st state] [rig::st attempt]
+} -cleanup {
+    set ::tacky::xmpp::session::liveness::MONO_COUNTS_SLEEP 0
+} -result {0 1 waiting 1}
+
+test live-r18-a-clock-jump-cuts-a-wait-short {a sleep during the backoff: the monotonic wait stood still, the wall clock did not; the next tick dials at once instead of waiting out the rest. Not in the offline hold: the host has said there is no network} -body {
+    set S [ready -autoreconnect 1 -backoff {60000}]
+    rig::advance 3000
+    drop
+    rig::advance 1000
+    set out [list [rig::st state] [sleep $S]]
+    rig::events
+    mockstream::wall 3600000
+    rig::advance 1000
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    lappend out [rig::st state] [rig::st attempt] [llength [lsearch -all -glob $logs "the clock jumped*"]]
+    rig::open
+    rig::login
+    rig::events
+    drop "no route"
+    tacky::xmpp::session::online $S 0
+    rig::advance 1000
+    lappend out [rig::st state]
+    rig::events
+    mockstream::wall 3600000
+    rig::advance 1000
+    lappend out [rig::states] [rig::st state]
+} -result {waiting 59000 connecting 0 1 offline {} offline}
+
+test live-r18-no-clock-jump-in-a-wait-without-one {a wait with no tick before it to measure from (a first dial refused at once: the 5 s cap), and a wait whose clocks moved together, wait their whole length} -body {
+    set S [rig::new -autoreconnect 1 -backoff {60000}]
+    tacky::xmpp::session::connect $S
+    mockstream::closed [rig::h] eof refused
+    rig::drain
+    rig::advance 1000
+    set out [list [rig::st state]]
+    rig::advance 3999
+    lappend out [rig::st state]
+    rig::advance 1
+    lappend out [rig::st state]
+    set S [ready -autoreconnect 1 -backoff {60000}]
+    rig::advance 3000
+    drop
+    rig::advance 30000
+    lappend out [rig::st state]
+    rig::advance 30000
+    lappend out [rig::st state]
+} -result {waiting waiting connecting waiting connecting}
 
 test live-r18-last-heard-stands-across-a-sleep {status says when the link was last heard; a read after the wall clock jumped (the process slept: the kernel's buffer, written before) moves it not, and says slept, until the probe's <a/> proves the link} -body {
     set S [ready]

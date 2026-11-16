@@ -277,6 +277,38 @@ check "an empty plaintext under empty data is its tag alone" \
      && [tacky::crypto::aead_open $gKey $gIv "" [tacky::crypto::aead_seal $gKey $gIv "" ""]] eq ""}
 set rc [catch {tacky::crypto::aead_open $gKey $gIv "" [string range $g 0 14]} msg]
 check "sealed data shorter than a tag is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+
+# -- aead_seal_file / aead_open_file: the same cipher over files, in pieces --
+set fdir [file join [pwd] _aead_file_test_[pid]]
+file mkdir $fdir
+proc fput {path bytes} { set f [open $path wb]; puts -nonewline $f $bytes; close $f }
+proc fget {path} { set f [open $path rb]; set b [read $f]; close $f; return $b }
+# Sizes about the 1 MiB piece and the 16-byte tag held back across pieces.
+foreach len {0 1 15 16 17 1048575 1048576 1048577 1048591 1048592 3145750} {
+    foreach iv [list $gIv [binary decode hex 000102030405060708090a0b0c0d0e0f]] {
+        set plain [string range [string repeat [tacky::crypto::random 4093] [expr {$len / 4093 + 1}]] 0 [expr {$len - 1}]]
+        fput $fdir/p $plain
+        tacky::crypto::aead_seal_file $gKey $iv $fdir/p $fdir/c
+        set want [tacky::crypto::aead_seal $gKey $iv "" $plain]
+        check "aead_seal_file of $len bytes ([string length $iv]-byte iv) is aead_seal's" {[fget $fdir/c] eq $want}
+        tacky::crypto::aead_open_file $gKey $iv $fdir/c $fdir/back
+        check "aead_open_file of $len bytes gives the plaintext back" {[fget $fdir/back] eq $plain}
+        check "aead_open_file with no out checks the tag alone" {[catch {tacky::crypto::aead_open_file $gKey $iv $fdir/c}] == 0}
+    }
+}
+fput $fdir/c [flip_last_byte [fget $fdir/c]]
+set rc [catch {tacky::crypto::aead_open_file $gKey $gIv $fdir/c $fdir/back} msg]
+check "aead_open_file refuses a tampered file" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO" && $msg eq "authentication failed"}
+fput $fdir/c [string range $want 0 9]
+set rc [catch {tacky::crypto::aead_open_file $gKey $gIv $fdir/c} msg]
+check "aead_open_file refuses a file shorter than a tag" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tacky::crypto::aead_seal_file $gKey $gIv $fdir/nothing $fdir/c} msg]
+check "aead_seal_file of a missing file is an error" {$rc == 1}
+set rc [catch {tacky::crypto::aead_seal_file [string range $gKey 0 7] $gIv $fdir/p $fdir/c} msg]
+check "aead_seal_file refuses a short key" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tacky::crypto::aead_seal_file $gKey $gIv $fdir/p} msg]
+check "aead_seal_file wants an out" {$rc == 1}
+file delete -force $fdir
 foreach n {0 15 24 33} {
     set rc [catch {tacky::crypto::aead_seal [string repeat k $n] $gIv "" x} msg]
     check "a key of $n bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the key is 16 or 32 bytes"}

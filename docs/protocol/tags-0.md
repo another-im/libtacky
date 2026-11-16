@@ -102,6 +102,9 @@ named in the singular):
   `jid`, `kind`, `bot` and `channel` all hold, and -- when the tag has no
   selector -- only when it names no `<chat/>`. A tag with no `<chat/>` and
   no `<exclude/>` is the plain AND of the criteria, as before 1.2.0.
+- `unread` `1` holds for a chat with unread messages or one the user marked
+  unread (`ChatEntry.marked_unread`, since 1.2.14), `0` for a chat with
+  neither.
 - `bot` and `channel` compare the chat row's flag of the same name
   (`ChatEntry.bot`, `ChatEntry.channel`; a row without it is neither) with
   the criterion, after `kind` and before `jid`. `bot` is true for a 1:1

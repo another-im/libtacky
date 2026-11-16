@@ -116,6 +116,15 @@ snit::type tacky_messagestore {
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
     typevariable RearchiveWindowUs 900000000
+    # The faults met (Fault), every store's, oldest first, each a dict
+    # {what W error E trace T}, FaultsMax at most (the oldest go): what a
+    # harness reads and clears (TakeFaults) -- tacky_env fails the test
+    # that met one, the fuzzers report each. Nothing in the library reads it.
+    typevariable Faults {}
+    typevariable FaultsMax 64
+    # The faults logged already, once each per store: a broken row is read
+    # again by every page and chat-list update it is on.
+    variable FaultsSaid {}
 
     constructor args {
         $self configurelist $args
@@ -361,9 +370,14 @@ snit::type tacky_messagestore {
     # committed once at the end, or not at all if it raises. The store runs
     # WAL with synchronous=FULL, so each commit is an fsync: a catch-up
     # page committed message by message paid one per row, which on a
-    # phone's flash is most of the page (CatchupPage).
+    # phone's flash is most of the page (CatchupPage). A `return` in
+    # $script commits and returns from the caller, as one in a script given
+    # to the sqlite3 command's own `transaction` does; this method used to
+    # end there itself, and the caller went on after the transaction.
     method transaction {script} {
-        $db transaction [list uplevel 1 $script]
+        set code [catch {$db transaction [list uplevel 1 $script]} r o]
+        if {$code == 2} { dict incr o -level }
+        return -options $o $r
     }
 
     # Insert messages. Deduplicates by server_id/own_id (or content fallback).
@@ -623,6 +637,17 @@ snit::type tacky_messagestore {
     # was a second row (test_flaky_send.tcl's fresh-session cases there).
     # The body keeps two devices' counter ids ("1" and "1") two messages; in
     # a room the resource is the occupant's nick and stays part of the key.
+    # So does one device's: an origin-id (or @id) that names a row with
+    # another stanza-id by the archive and other words is a second message
+    # that reused the id -- a counter-based client after a restart, a bot
+    # numbering its posts from 1 again -- and until 1.2.14 it was dropped as
+    # a copy (the MAM fuzzer's r_repeated_messages). The same words under
+    # another stanza-id stay a copy: a sender's forged stanza-id on the
+    # live one that the archive's then replaced (adoptArchiveId). A stored
+    # encrypted row is matched without its words, as adoptArchiveId does:
+    # its body is what its decrypt gave and the copy's what the copy's
+    # gave, a placeholder when the copy's key was spent live, and the copy
+    # under another archive id was a second, unreadable row (FL-REVIEW M5).
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
@@ -650,6 +675,8 @@ snit::type tacky_messagestore {
                           AND from_jid=$from_jid
                           AND (from_resource=$from_resource
                                OR ($anyResource AND body=$body))
+                          AND (server_id='' OR $server_id='' OR server_id=$server_id
+                               OR encryption != '' OR body=$body)
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -1155,9 +1182,12 @@ snit::type tacky_messagestore {
     }
 
     # An upload a restart cut off was never sent (an HTTP PUT does not
-    # resume): failed, and named so, in words too.
+    # resume): failed, and named so, in words too. A declined file offered
+    # again (message ReofferDeclined) keeps its `declined`: a retry of it
+    # is an offer again, never an upload (#38).
     method failStaleUploads {} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
+        $db eval {UPDATE chat_message SET server_status='failed',
+                fail_reason=CASE WHEN fail_reason='declined' THEN 'declined' ELSE 'upload' END,
                 fail_text='interrupted by a restart'
             WHERE account_id=$account AND kind='message' AND server_status='uploading'}
         return
@@ -1678,11 +1708,15 @@ snit::type tacky_messagestore {
 
     # Whether a patch at $inTs on $inClock replaces one held at $heldTs
     # ("" or 0: none held) on $heldClock ('' from before the clock was
-    # kept, read as local) with mark $heldAfter.
-    proc PatchWins {inTs inClock heldTs heldClock heldAfter} {
+    # kept, read as local) with mark $heldAfter. Two server stamps that tie
+    # go to the incoming one when $tieWins says it came after the other in
+    # the archive's order (message.tcl EditTieWins).
+    proc PatchWins {inTs inClock heldTs heldClock heldAfter {tieWins 0}} {
         if {$heldTs eq "" || $heldTs == 0} { return 1 }
         if {$inClock ne "server"} { return 1 }
-        if {$heldClock eq "server"} { return [expr {$inTs > $heldTs}] }
+        if {$heldClock eq "server"} {
+            return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
+        }
         expr {$inTs > ($heldAfter eq "" ? 0 : $heldAfter)}
     }
 
@@ -2155,16 +2189,20 @@ snit::type tacky_messagestore {
     # server that keeps a sender's forged element (Prosody) let through.
     # The archive's result id is its own word, so the row takes it, found
     # as IsDuplicate finds a copy without the id: by the sender's origin-id
-    # (or @id) from the same author. Only a row with no own id (a message
+    # (or @id) from the same author, and the same words $body unless the
+    # row is encrypted (the copy's are ciphertext then): another message
+    # that reused the id is no copy, and took its archive id until 1.2.14
+    # (the MAM fuzzer's r_repeated_messages). Only a row with no own id (a message
     # of ours keeps what the ack and reconcile gave it) and only when no
     # row of the chat has the archive's id already (message.tcl asks after
     # knownArchiveId found none). The row's {timestamp old_id}, or "".
-    method adoptArchiveId {chatJid serverId originId fromJid} {
+    method adoptArchiveId {chatJid serverId originId fromJid {body ""}} {
         if {$serverId eq "" || $originId eq ""} { return "" }
         set hit [$db eval {SELECT timestamp, server_id FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != '' AND server_id != $serverId
+              AND (encryption != '' OR body=$body)
             ORDER BY +timestamp LIMIT 1}]
         if {$hit eq ""} { return "" }
         lassign $hit ts old
@@ -2258,7 +2296,8 @@ snit::type tacky_messagestore {
             if {$preserve && !$norevision && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
-            if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+            if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter \
+                    [dict getdef $stamp tie_wins 0]]} { return "" }
             set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
                     edited_clock=$clock, edited_after=$after,
@@ -4119,7 +4158,120 @@ snit::type tacky_messagestore {
     # Single enrichment point for stored rows -> message dicts. All get methods
     # funnel through here; event emitters read back via `get ids` so live
     # messages are enriched too.
+    #
+    # A row that cannot be read in full is a bug in the reading, not in the
+    # row (2f4d273b: one reply with no to= failed every history page and
+    # chat-list update it was on, the whole chat unreadable): it is read as
+    # FaultRow has it, in its place, and logged (Fault). The row is kept as
+    # stored, so the version that fixes the bug reads it in full.
+    #
+    # Not an error of the storage's own (StorageError): a busy or full
+    # file, a disk error, a closed store say nothing of the row, and a row
+    # read as a fault then would be drawn and cached by the host as one.
+    # They raise, as they did before 1.2.14, and the host reads the page
+    # again.
     method RowToDict {row} {
+        # The row an archive result that could not be filed left in its
+        # place (message.tcl FaultPlaceholder).
+        set n [dict getdef $row notice ""]
+        if {$n ne "" && ![catch {dict get $n type} nt] && $nt eq "fault"} {
+            return [FaultRow $row filed]
+        }
+        if {[catch {$self RowToDictFull $row} d opts]} {
+            if {[StorageError $d $opts]} { return -options $opts $d }
+            $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
+                $d $opts
+            return [FaultRow $row]
+        }
+        return $d
+    }
+
+    # Whether the error $msg (with its -options $opts) is the storage's
+    # own rather than a fault of the code that met it: the store closed
+    # (core storage's errorcode), or SQLite's word for a busy or locked
+    # file (SQLITE_BUSY after busy_timeout: another connection, a `storage
+    # export`, holding the write lock), a full disk, an I/O error, a
+    # corrupt or unreadable file, memory, an interrupt. tclsqlite gives
+    # these as sqlite3_errmsg's text with no errorcode, so the text is
+    # what is matched. Such an error is no bug in the row or the filing:
+    # it is raised, not made a fault (RowToDict, message.tcl CatchupPage),
+    # so the caller's transaction is not committed and the work is done
+    # again once the file is writable.
+    proc StorageError {msg opts} {
+        set ec [dict getdef $opts -errorcode NONE]
+        if {[lrange $ec 0 1] eq {TACKY tacky::core::storage}} { return 1 }
+        return [regexp {^(?:database is locked|database table is locked|database or disk is full|disk I/O error|database disk image is malformed|malformed database schema|file is not a database|unable to open database file|attempt to write a readonly database|out of memory|locking protocol|database schema has changed|interrupted$)} $msg]
+    }
+    method StorageError {msg opts} { StorageError $msg $opts }
+
+    # A fault met at $what (RowToDict, message.tcl CatchupPage): logged,
+    # with the trace jlog redacts, and kept in Faults, once per $what for
+    # this store. The caller goes on as a user's library does; whether a
+    # fault fails anything is the harness's word (TakeFaults).
+    method Fault {what msg opts} {
+        if {[dict exists $FaultsSaid $what]} return
+        if {[dict size $FaultsSaid] >= 256} { set FaultsSaid {} }
+        dict set FaultsSaid $what 1
+        set trace [dict getdef $opts -errorinfo ""]
+        catch {jlog error "fault: $what: $msg\n$trace" -obj $self}
+        lappend Faults [dict create what $what error $msg trace $trace]
+        if {[llength $Faults] > $FaultsMax} { set Faults [lrange $Faults end-[expr {$FaultsMax - 1}] end] }
+        return
+    }
+
+    # The faults met since the last call (Faults), and forgotten.
+    typemethod TakeFaults {} {
+        set out $Faults
+        set Faults {}
+        return $out
+    }
+
+    # The Message a row RowToDict could not read is drawn as: `fault` read
+    # (or `filed`, for the row an archive result that could not be filed
+    # left in its place, message.tcl FaultPlaceholder),
+    # and only what the row holds as plain columns -- its ids, chat, sender,
+    # stamps and state -- none of what is derived from them (the reply's
+    # quote, the reactions, the thread's root, the styling). Its text is the
+    # body as stored when the row is a plain text message; anything else (a
+    # file, whose body may be an aesgcm:// URL with its key, a call, a
+    # notice, an invitation, a poll, a card, a place, an OMEMO placeholder)
+    # is FaultText. A tombstone stays one. A host that knows no `fault`
+    # still draws the text.
+    proc FaultRow {row {fault read}} {
+        set d {}
+        foreach k {id timestamp chat_jid from_jid from_resource server_id own_id
+                   origin_id occupant_id edited_ts reply_id reply_to raw_xml
+                   server_status remote_status encryption sender_fp fail_reason
+                   thread thread_parent} {
+            if {[dict exists $row $k]} { dict set d $k [dict get $row $k] }
+        }
+        set ts [dict getdef $row timestamp 0]
+        dict set d timestamp [expr {[string is entier -strict $ts] ? $ts : 0}]
+        set ets [dict getdef $row edited_ts 0]
+        dict set d edited_ts [expr {[string is entier -strict $ets] ? $ets : 0}]
+        dict set d edited [expr {[dict get $d edited_ts] != 0}]
+        set retracted [expr {[string is true -strict [dict getdef $row retracted 0]]}]
+        dict set d retracted $retracted
+        dict set d is_outgoing [expr {[dict getdef $row own_id ""] ne ""}]
+        dict set d mentions_me 0
+        dict set d sticker 0
+        dict set d fault $fault
+        if {$retracted} { return $d }
+        set plain [expr {[dict getdef $row kind message] eq "message"}]
+        foreach k {attachments call invite notice poll contact location attach
+                   unreadable unreadable_run} {
+            if {[dict getdef $row $k ""] ne ""} { set plain 0 }
+        }
+        set body [dict getdef $row body ""]
+        if {!$plain || $body eq ""} { set body [FaultText] }
+        dict set d content [dict create type text body $body]
+        return $d
+    }
+
+    # The text a fault row (FaultRow) shows when it has none of its own to.
+    proc FaultText {} { return "This message could not be displayed." }
+
+    method RowToDictFull {row} {
         # `body` is the text as it was sent, directives and all: XEP-0393 §8
         # says the directives stay on screen, and the search's match offsets
         # index this same string. The tree the clients draw (`styled`,

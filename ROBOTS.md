@@ -784,6 +784,45 @@ old session's directed presence (sm.tcl FreshReplay) -- a room status or
 nick change -- to rooms it is not in, which ejabberd takes for a join (most
 of the fuzzer's ejabberd ghosts).
 
+**A fault stays with its message (2026-11-11, since 1.2.14).** A live
+stanza whose handling raises was already its own: session.tcl Deliver
+reports it through bgerror and goes on, connection.tcl acks it either way.
+What was not is a batch: one stored row RowToDict could not read failed
+every history page and chat-list update it was on (2f4d273b, a whole chat
+unreadable), and one archive result CatchupPage could not file took its
+whole page back. Now such a row is read as messagestore FaultRow has it, in
+its place: `fault` read, its plain columns only, its body as stored when it
+is a plain text message (never a file's, which may be an aesgcm:// URL with
+its key), else "This message could not be displayed." The row is kept as
+stored, so the fix reads it in full. Each archive result is its own
+savepoint, and one that raises takes back its own writes alone. Both are
+logged and recorded once per row (messagestore Fault). They are a net for
+users, not a fix, and there is one mode: the suites and fuzzers run what a
+user's library runs and read the record (`tacky_messagestore TakeFaults`).
+tacky_env's cleanup fails a test that left a fault in it, with its trace
+(a test that meets one on purpose takes it itself, as
+test_messagestore_fault.tcl does); catchup_fuzz.tcl and muc_fuzz.tcl report
+each fault a seed met as a finding and go on. Not done: a live stanza that raises before it is stored is acked and lost
+to the view (a fault row there would freeze half-done state, and its ids
+would make the archive's copy a duplicate); a quarantine of such stanzas,
+replayed by the version that fixes them, is the follow-up.
+Review r12 (FL-REVIEW H1/M3/L4/L5): an error of the storage's own is no
+fault (messagestore StorageError: a closed store's errorcode, or SQLite's
+words for busy, locked, full, I/O, corrupt, memory, interrupt, which
+tclsqlite gives as text with no errorcode). It raises in CatchupPage and
+RowToDict as before 1.2.14, so a page that met a lock held by a `storage
+export` is not committed, its frontier not moved, and the next connect
+walks it again; making it a fault had lost those messages for good. A
+faulted result bounds and counts nothing (CatchupPage puts back what the
+page had gathered before it) and leaves a row in its place
+(FaultPlaceholder: stamp, sender, archive id, the result in raw_xml, notice
+`{type fault}`, which RowToDict reads as FaultRow with `fault filed`; as a
+notice it is no last message, unread or alert, and the archive's copy is
+its duplicate). FaultText is English and only the fallback: hosts key on
+`fault`. messagestore transaction passes a `return` in its script on to
+the caller, as the sqlite3 command's own does, and CatchupPage raises a
+result body's return again, so it leaves the page as it reads.
+
 **Invites keep the room password out of sight (2026-11-10, since 1.2.6,
 interop vm/batch-2, issue 28).** ejabberd writes the room's password into
 the body of an invite it relays ("..., the password is 'P'"), and an invite
@@ -2357,6 +2396,13 @@ there and RVL-TCL M1 (2026-11-07) went unseen; `-wake 1` adds a sleep with
 the link dead under it, a send the link lost, and room trims, and each run
 counts its walks from a stamp (`fromStart`, the sweep's last line). What
 it still does not model: SM, OMEMO, MUC/Sub, two rooms, gateways.
+`tests/client/sm_fuzz.tcl` is stream management's (XEP-0198, sm.tcl):
+a simulated server against one session, links cut with bytes in flight
+either way, resumes granted or refused with or without an h, the host
+handling and making durable at its own pace; `test_sm_fuzz.tcl` replays
+the seeds that once had findings. Open there: answered-never-acked (a
+fresh session drops an answered request from its replay and nothing says
+`acked` for it).
 Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);

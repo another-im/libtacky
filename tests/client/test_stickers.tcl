@@ -190,6 +190,42 @@ test stickers-import-from-a-pubsub-uri {import_pack fetches the item the URI nam
         gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= \
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png]
 
+# L-21 of the tackygram 0.5 audit: a gateway's pack holds links the
+# gateway made for this account; imported, it is kept here and never
+# published to our open node. A domain at subscription from or none is no
+# registered gateway, and its pack is published as any.
+test stickers-import-from-a-gateway-is-kept-not-published \
+    {a pack imported from a registered gateway's catalogue, or a contact behind it, is kept and PacksChanged is said, but nothing is published; at subscription from it is published} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid other.example.org -subscription from]
+        set out {}
+        foreach from {tg.example.org 12345@tg.example.org other.example.org} {
+            $::_client conn clear
+            st_call $::_client stickers import_pack -acc $acc \
+                -uri "xmpp:$from?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $XEP_ID]"
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            lappend out [lindex $::st_r 0] [expr {[st_last_iq publish] ne ""}]
+            if {$from eq "12345@tg.example.org"} {
+                # kept restricted: no uri, and a fresh <Ready> publishes nothing
+                set p [lindex [tacky stickers packs -acc $acc] 0]
+                lappend out [dict get $p restricted] [dict get $p uri]
+                $::_client conn clear
+                $::_client conn fire_ready 0
+                set own [st_last_iq items]
+                st_answer $own result {
+                    j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:stickers:0 }
+                }
+                lappend out [expr {$own ne ""}] [expr {[st_last_iq publish] ne ""}]
+            }
+        }
+        lappend out [llength [tacky stickers packs -acc $acc]] [st_changed]
+    } -result {ok 0 ok 0 1 {} 1 0 ok 1 1 3}
+
 test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetched pack whose declared hash is not what tacky computes is kept under it, with a warning, and never published to our node (the audit of 2026-10-26 #16); one served under an item id its declared hash does not make is the error and kept nowhere} \
     {*}$common -body {
         set out {}
@@ -587,6 +623,70 @@ test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read 
         list [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] }] \
             [$::_client stickers OwnPackId] [st_changed]
     } -result {{{EpRv28DHHzFrE4zd+xaNpVb4 1} {ZZcdefghijklmnopqrstuvwx 0}} ZZcdefghijklmnopqrstuvwx 1}
+
+# The TG5B review of 1.2.14, L4: a gateway's pack an import before 1.2.14
+# published to our open node (its stickers on the host of a gateway we are
+# registered with: here montague.lit, the XEP pack's download.montague.lit)
+# is retracted from it at the next sign-in, kept here as restricted, never
+# taken or published again as our own; the retraction coming back keeps it.
+test stickers-login-retracts-a-gateway-s-pack-from-our-node \
+    {a fresh session retracts a pack on our node whose stickers are on a registered gateway's host, keeps it restricted, and its retraction event does not forget it} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid montague.lit -subscription both]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        set ret [st_last_iq retract]
+        st_answer $ret
+        $::_client conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:stickers:0 { j retract -id $::XEP_ID }
+            }
+        }]
+        list [xsearch $ret pubsub retract item -get @id] \
+            [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] [dict get $p uri] }] \
+            [st_last_iq publish] [expr {[st_changed] >= 1}]
+    } -result [list $XEP_ID [list [list $XEP_ID 1 {}]] {} 1]
+
+test stickers-login-takes-a-gateway-s-pack-only-as-restricted \
+    {a gateway's pack on our node the store lacks is kept as restricted and retracted; one held here that the server never took is not published again but kept restricted; a contact at from vouches for no gateway} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid montague.lit -subscription both]
+        set other [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>Unsent</name>}} \
+            [::tacky::core::xml::write [xep_pack ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack $other]
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        set out [list [xsearch [st_last_iq retract] pubsub retract item -get @id] \
+            [lsort [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] }]] \
+            [st_last_iq publish]]
+        # at subscription from: no gateway of ours, the pack ours as any
+        $::_client roster StoreItem [j item -jid montague.lit -subscription from]
+        $::_client stickers remove_pack -acc $acc -id $::XEP_ID
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                }
+            }
+        }
+        lappend out [st_last_iq retract] \
+            [lmap p [tacky stickers packs -acc $acc] { if {[dict get $p id] ne $::XEP_ID} continue; dict get $p restricted }]
+    } -result [list $XEP_ID [list [list $XEP_ID 1] {ZZcdefghijklmnopqrstuvwx 1}] {} {} 0]
 
 # -- a publish the server refuses (the audit of 2026-10-21, Medium 1) -------------
 
@@ -1211,14 +1311,134 @@ test stickers-catalogue-reads-every-page-of-a-paged-service \
                 j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 30 }
             }
         }
-        st_answer [st_last_iq items] error {
-            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        # (asked once more at once here: CatalogueRetryMs 0, L-22)
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 0
+        try {
+            st_answer [st_last_iq items] error {
+                j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set retry [st_last_iq items]
+            st_answer $retry error {
+                j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        } finally {
+            set ::tacky_stickers::CatalogueRetryMs $keep
         }
         st_answer_meta
-        lappend all [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }]
+        lappend all [xsearch $retry pubsub set after -get body] [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }]
     } -result [list {} tg.example.org $XEP_ID 20 ok \
         [list [st_uri tg.example.org $XEP_ID] [st_uri tg.example.org EpRv28DHHzFrE4zd+xaNpVb4]] \
-        ok [list $XEP_ID]]
+        $XEP_ID ok [list $XEP_ID]]
+
+# L-22 of the tackygram 0.5 audit: a later page that fails once (a gateway
+# still deriving the page's packs) is asked again, and the walk goes on.
+test stickers-catalogue-asks-a-failed-later-page-once-more \
+    {a later page refused resource-constraint is asked again after CatalogueRetryMs, and its answer completes the list} \
+    {*}$common -body {
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 0
+        try {
+            st_call $::_client stickers catalogue -acc $acc -jid tg.example.org
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 2 }
+                }
+            }
+            set get2 [st_last_iq items]
+            st_answer $get2 error {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set get3 [st_last_iq items]
+            st_answer $get3 result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 {
+                        j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                    }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body EpRv28DHHzFrE4zd+xaNpVb4; j count -body 2 }
+                }
+            }
+            st_answer_meta {tg.example.org}
+        } finally {
+            set ::tacky_stickers::CatalogueRetryMs $keep
+        }
+        list [expr {$get3 ne $get2}] [xsearch $get3 pubsub set after -get body] [lindex $::st_r 0] \
+            [lmap p [lindex $::st_r 1] { dict get $p id }]
+    } -result [list 1 $XEP_ID ok [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4]]
+
+# The TG5B review of 1.2.14, L5: a page waiting to be asked again is
+# cancelled with the module, so nothing calls into a module that is gone.
+test stickers-catalogue-retry-is-cancelled-with-the-module \
+    {a module destroyed while a failed later page waits to be asked again leaves no timer behind and raises no background error} \
+    {*}$common -body {
+        set keep $::tacky_stickers::CatalogueRetryMs
+        set ::tacky_stickers::CatalogueRetryMs 60
+        set ::l5_err {}
+        set bg [interp bgerror {}]
+        interp bgerror {} [list apply {{m o} { lappend ::l5_err $m }}]
+        try {
+            tacky_stickers ::st_l5 -client $::_client
+            ::st_l5 CataloguePage [dict create service tg.example.org items {} pages 0 after "" \
+                limit 0 retried 0] {apply {{r} {}}} {apply {{m} {}}}
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                    j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 2 }
+                }
+            }
+            st_answer [st_last_iq items] error {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            set waiting [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            ::st_l5 destroy
+            set left [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            after 120 {set ::st_tick 1}
+            vwait ::st_tick
+        } finally {
+            interp bgerror {} $bg
+            set ::tacky_stickers::CatalogueRetryMs $keep
+            catch {::st_l5 destroy}
+        }
+        list $waiting $left $::l5_err
+    } -result {1 0 {}}
+
+# M-13 of the tackygram 0.5 audit: a host pages the catalogue itself
+# (`pages`, `after`): one page answers at once, the next is asked after the
+# last pack, and a page that fails is the error, never a shorter list.
+test stickers-catalogue-pages-for-the-host \
+    {pages 1 asks one page of 20 and answers it though the count says more; after names where the next starts; with pages 2 a failing second page is the call's error} \
+    {*}$common -body {
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org -pages 1
+        set get1 [st_last_iq items]
+        st_answer $get1 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                j set -ns http://jabber.org/protocol/rsm { j last -body $::XEP_ID; j count -body 40 }
+            }
+        }
+        st_answer_meta {tg.example.org}
+        set one [list [xsearch $get1 pubsub set max -get body] [xsearch $get1 pubsub set after -get body] \
+            [lindex $::st_r 0] [lmap p [lindex $::st_r 1] { dict get $p id }] [expr {[st_last_iq items] eq $get1}]]
+        st_call $::_client stickers catalogue -acc $acc -jid tg.example.org -pages 2 -after $XEP_ID
+        set get2 [st_last_iq items]
+        st_answer $get2 result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                }
+                j set -ns http://jabber.org/protocol/rsm { j last -body EpRv28DHHzFrE4zd+xaNpVb4; j count -body 40 }
+            }
+        }
+        set get3 [st_last_iq items]
+        st_answer $get3 error {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set bad [catch {$::_client stickers catalogue -acc $acc -pages 99} e]
+        list $one [xsearch $get2 pubsub set after -get body] [xsearch $get3 pubsub set after -get body] \
+            [lindex $::st_r 0] [string match "*after EpRv28DHHzFrE4zd+xaNpVb4*item-not-found*" [lindex $::st_r 1]] \
+            $bad [string match "*pages is 0 to 25*" $e]
+    } -result [list [list 20 {} ok [list $XEP_ID] 1] $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4 error 1 1 1]
 
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {

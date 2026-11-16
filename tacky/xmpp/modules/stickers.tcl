@@ -41,8 +41,10 @@
 #     is kept here alone, never published, and makes no pack of its id
 #     seen elsewhere `held`, so the real one can still be imported over it.
 #     A pack that verifies is kept, published to the account's own node
-#     under the same item id unless it carries <restricted/>, and
-#     <PacksChanged> goes out.
+#     under the same item id unless it carries <restricted/> or comes
+#     from a gateway the account is registered with (since 1.2.14, kept as
+#     restricted: its stickers are the gateway's links for this account),
+#     and <PacksChanged> goes out.
 #     Answered once kept; the publish follows, and one the server refuses
 #     is tried again at every fresh <Ready> (the pack stays held).
 # tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
@@ -107,9 +109,13 @@
 # forgotten (another device removed it), and one it never took (its publish
 # refused, or not answered) is published again; while
 # online, the node's events do the same (pubsub.tcl -own-only), a
-# retraction forgets its pack, and a purge or deletion of the node forgets
+# retraction forgets its pack (not a restricted one, on no node), and a purge or deletion of the node forgets
 # every pack that was on it (a restricted one, never published, stays, as
-# does one whose publish the server has not taken).
+# does one whose publish the server has not taken). A pack whose stickers
+# are on a host of a gateway the account is registered with (GatewayHosted,
+# since 1.2.14: one imported from a gateway before 1.2.14 kept it as
+# restricted) is retracted from the node there and kept as restricted,
+# never taken or published again as a pack of the account's own.
 # The disco features are urn:xmpp:stickers:0 and its +notify. A pack is
 # published with publish-options persist_items, max_items max and
 # access_model open (the XEP's SHOULD: others may fetch what we share), and
@@ -143,6 +149,10 @@ snit::type tacky_stickers {
     # users' sticker sets pages them) is read this many pages at most.
     typevariable MaxCataloguePages 25
     typevariable CataloguePageMax 20
+    # A later page of a whole walk that fails is asked once more after
+    # this wait (a gateway still deriving the page's packs answers
+    # resource-constraint) before the walk ends with what came before.
+    typevariable CatalogueRetryMs 3000
     typevariable PublishOptions {pubsub#persist_items true pubsub#max_items max
                                  pubsub#access_model open}
     # A catalogue node's configuration (create_pack -catalogue): anyone
@@ -160,6 +170,10 @@ snit::type tacky_stickers {
     # it came from, "" for an https: document), asked again from here; a
     # new session, or an event of J's node, drops it.
     variable PackCache {}
+    # The catalogue pages waiting to be asked again (OnCatalogue's retry):
+    # key -> after id, cancelled with the module.
+    variable RetryTimers {}
+    variable RetrySeq 0
 
     constructor args {
         $self configurelist $args
@@ -177,6 +191,9 @@ snit::type tacky_stickers {
     }
 
     destructor {
+        # A page waiting to be asked again would call into a module that is
+        # gone (the TG5B review of 1.2.14, L5).
+        dict for {k aid} $RetryTimers { after cancel $aid }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NS}
     }
@@ -211,7 +228,19 @@ snit::type tacky_stickers {
         set onerror [tacky_onerror $client stickers import_pack \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self Retrieve import_pack [dict get $args -uri] \
-            [mymethod Import] $command $onerror
+            [mymethod Import [$self AtGateway [dict get $args -uri]]] $command $onerror
+    }
+
+    # Whether the pack at $uri is a gateway's: an xmpp: URI whose JID's
+    # domain is a roster item at subscription to or both, as XEP-0100
+    # registration leaves a transport (a gateway's own catalogue, or a
+    # contact behind it).
+    method AtGateway {uri} {
+        if {![regexp -nocase {^xmpp:} [string trim $uri]]} { return 0 }
+        if {[catch {jid domain [dict get [::tacky::XmppUri [string trim $uri]] jid]} dom]} { return 0 }
+        if {[string equal -nocase $dom [jid domain [$client cget -jid]]]} { return 0 }
+        if {[catch {$client roster subscription -jid $dom} sub]} { return 0 }
+        expr {$sub in {to both}}
     }
 
     method fetch_pack {args} {
@@ -337,30 +366,67 @@ snit::type tacky_stickers {
         if {![jid valid $service]} {
             error "stickers catalogue: not a JID: \"$service\""
         }
-        $self CataloguePage $service {} 0 "" $command $onerror
+        # The host's own paging (since 1.2.14; M-13 of the tackygram 0.5
+        # audit: a gateway's 200 sets were walked in full, minutes, before
+        # one was listed): `pages` N reads N pages at most, from after the
+        # item `after` names, and any page that fails is the call's error.
+        set after [string trim [dict getdef $args -after ""]]
+        set limit [dict getdef $args -pages 0]
+        if {![string is entier -strict $limit] || $limit < 0 || $limit > $MaxCataloguePages} {
+            error "stickers catalogue: pages is 0 to $MaxCataloguePages, not \"$limit\""
+        }
+        $self CataloguePage [dict create service $service items {} pages 0 after $after \
+            limit $limit retried 0] $command $onerror
     }
 
     # One page of the catalogue's items: the first with no <set/> (a
     # service that does not page answers them all), each later one after
     # the last item id the previous page named (XEP-0059, since 1.2.11: a
-    # gateway serving its users' sticker sets may page them).
-    method CataloguePage {service items pages after command onerror} {
-        $client iq request -type get -to $service \
+    # gateway serving its users' sticker sets may page them). $walk is
+    # {service items pages after limit retried}: what came so far, the
+    # pages read, the item to read after, the host's page count (0: all),
+    # and whether this page was asked again.
+    method CataloguePage {walk command onerror} {
+        set after [dict get $walk after]
+        set paged [expr {$after ne "" || [dict get $walk limit] > 0}]
+        $client iq request -type get -to [dict get $walk service] \
             -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $::tacky_stickers::NS
-                if {$after ne ""} {
-                    j #as-is [::tacky::rsm::request -max $::tacky_stickers::CataloguePageMax -after $after]
+                if {$paged} {
+                    set rsm [list -max $::tacky_stickers::CataloguePageMax]
+                    if {$after ne ""} { lappend rsm -after $after }
+                    j #as-is [::tacky::rsm::request {*}$rsm]
                 }
             }] \
-            -command [mymethod OnCatalogue $service $items $pages $after $command $onerror]
+            -command [mymethod OnCatalogue $walk $command $onerror]
     }
 
-    method OnCatalogue {service items pages after command onerror stanza} {
+    method CatalogueRetry {k walk command onerror} {
+        dict unset RetryTimers $k
+        $self CataloguePage $walk $command $onerror
+    }
+
+    method OnCatalogue {walk command onerror stanza} {
+        dict with walk {}
         if {[xsearch $stanza -get @type] ne "result"} {
-            # A later page that fails ends the walk with what came before.
-            if {$pages > 0} {
-                jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; listed what came before"
+            # A later page of a whole walk that fails is asked once more
+            # (L-22 of the tackygram 0.5 audit), then ends the walk with
+            # what came before; the host's own paging gets the error.
+            if {$pages > 0 && $limit == 0} {
+                if {!$retried} {
+                    dict set walk retried 1
+                    jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; asked again in $CatalogueRetryMs ms"
+                    set k [incr RetrySeq]
+                    dict set RetryTimers $k [after $CatalogueRetryMs \
+                        [mymethod CatalogueRetry $k $walk $command $onerror]]
+                    return
+                }
+                jlog warn "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza] twice; listed the [llength $items] items before it"
                 $self CatalogueItems $service $items $command
+                return
+            }
+            if {$pages > 0} {
+                Fail $onerror "Could not read the sticker packs of $service after $after: [stanza_error_text $stanza]"
                 return
             }
             if {[dict get [stanza_error $stanza] condition] in $Absent} {
@@ -376,9 +442,11 @@ snit::type tacky_stickers {
         set page [::tacky::rsm::parse [xsearch $stanza pubsub -get node]]
         set last [expr {$page eq {} ? "" : [dict get $page last]}]
         if {[llength $got] && $last ne "" && $last ne $after
-                && [::tacky::rsm::more $page [llength $items]]} {
+                && [::tacky::rsm::more $page [llength $items]]
+                && ($limit == 0 || $pages < $limit)} {
             if {$pages < $MaxCataloguePages} {
-                $self CataloguePage $service $items $pages $last $command $onerror
+                $self CataloguePage [dict create service $service items $items pages $pages \
+                    after $last limit $limit retried 0] $command $onerror
                 return
             }
             jlog inform "stickers: the catalogue $service has more than $pages pages; listed the first $pages"
@@ -514,7 +582,7 @@ snit::type tacky_stickers {
 
     # Verify, keep, publish (unless restricted) and announce a pack fetched
     # for an import; $itemId is the id it was served under ("" for none).
-    method Import {pack itemId command onerror} {
+    method Import {gateway pack itemId command onerror} {
         if {[catch {ParsePack $pack} info]} {
             Fail $onerror "The sticker pack cannot be read: $info"
             return
@@ -532,6 +600,9 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack declares the id $id of a different pack held here; not imported"
             return
         }
+        # A gateway's pack is kept as restricted (L-21, below): never on our
+        # node, at <Ready> neither (OnOwnItems), and `uri` "" in `packs`.
+        if {$gateway} { dict set info restricted 1 }
         if {[catch {$self Keep $info} err]} {
             Fail $onerror "The sticker pack cannot be kept: $err"
             return
@@ -540,7 +611,18 @@ snit::type tacky_stickers {
         # alone: published, it served under a real pack's id whatever its
         # publisher put in it, to our contacts and every device of ours
         # (the audit of 2026-10-26 #16).
-        if {![dict get $info restricted] && [dict get $info verified]} {
+        #
+        # Nor one imported from a gateway (since 1.2.14; L-21 of the
+        # tackygram 0.5 audit): its stickers are links the gateway made for
+        # this account (tackygram's /tg/s/, a signed token of the user's
+        # Telegram session, valid a year); published to our open node, every
+        # contact who took the pack downloaded through this user's session,
+        # and after an unlink or the year every sticker failed with nothing
+        # to renew it. Kept here, as restricted; another device of ours
+        # imports it from the gateway itself.
+        if {$gateway} {
+            jlog inform "stickers: pack $id from a gateway kept here, not published"
+        } elseif {![dict get $info restricted] && [dict get $info verified]} {
             $self Publish $id $pack
         }
         $client emit stickers <PacksChanged>
@@ -1038,8 +1120,18 @@ snit::type tacky_stickers {
                                 AND restricted = 0 AND published = 0 AND replaces != ''}]
         set changed 0
         set onNode {}
+        set hosts {}
         foreach item $items {
             set itemId [xsearch $item -get @id]
+            # A gateway's pack an import before 1.2.14 published (the TG5B
+            # review of 1.2.14, L4): its links are the gateway's for this
+            # account, so it leaves the open node and stays here restricted.
+            set pack [lindex [xsearch $item pack -ns $NS] 0]
+            if {$pack ne "" && ![catch {ParsePack $pack} info]
+                    && [$self GatewayHosted $info hosts]} {
+                incr changed [$self Unpublish $itemId $info]
+                continue
+            }
             lappend onNode $itemId
             if {$itemId in $replaced} continue
             incr changed [$self TakeOwn $item]
@@ -1047,10 +1139,16 @@ snit::type tacky_stickers {
         foreach {id published replaces xml} [$db eval {
                 SELECT id, published, replaces, xml FROM sticker_pack
                 WHERE account_id = $acc AND restricted = 0}] {
+            set pack [::tacky::core::xml::parse $xml]
+            if {![catch {ParsePack $pack} info] && [$self GatewayHosted $info hosts]} {
+                if {$id in $onNode} continue
+                $self Restrict $id
+                set changed 1
+                continue
+            }
             if {$id in $onNode} {
                 if {!$published} { $self Published $id $replaces }
             } elseif {!$published} {
-                set pack [::tacky::core::xml::parse $xml]
                 # One that does not verify is never published (Import).
                 if {![PackVerifies $pack]} continue
                 jlog inform "stickers: the pack $id was never taken by our node; publishing it again"
@@ -1061,6 +1159,68 @@ snit::type tacky_stickers {
             }
         }
         if {$changed} { $client emit stickers <PacksChanged> }
+    }
+
+    # Whether a pack's stickers are on a host of a gateway the account is
+    # registered with: a URL's host, or a domain it is under (not ours or
+    # one above ours), a roster item at subscription to or both, as
+    # import_pack's AtGateway takes a gateway. $hostsVar caches each
+    # host's answer for the caller's walk. A gateway whose HTTP side is on
+    # another host is not known by this.
+    method GatewayHosted {info hostsVar} {
+        upvar 1 $hostsVar hosts
+        set own [string tolower [jid domain [$client cget -jid]]]
+        foreach st [dict get $info stickers] {
+            foreach url [dict get $st urls] {
+                set host [attachment_url_host $url]
+                if {$host eq ""} continue
+                if {![dict exists $hosts $host]} {
+                    set at 0
+                    set labels [split [string trimright $host .] .]
+                    for {set i 0} {$i < [llength $labels] - 1} {incr i} {
+                        set dom [join [lrange $labels $i end] .]
+                        if {[host_within $own $dom]} break
+                        if {![catch {$client roster subscription -jid $dom} sub]
+                                && $sub in {to both}} {
+                            set at 1
+                            break
+                        }
+                    }
+                    dict set hosts $host $at
+                }
+                if {[dict get $hosts $host]} { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # A gateway's pack $id found on our own node ($info, its parse): kept
+    # here as restricted (in place, or taken when the store lacks it) and
+    # its item retracted. 1 (the packs changed).
+    method Unpublish {id info} {
+        jlog inform "stickers: pack $id on our own node is a gateway's; retracted, kept here as restricted"
+        if {[$self Has $id]} {
+            $self Restrict $id
+        } else {
+            dict set info restricted 1
+            if {[catch {$self Keep $info} err]} {
+                jlog warn "stickers: the gateway's pack $id cannot be kept: $err"
+            }
+        }
+        $self Retract $id [list apply {{id stanza} {
+            if {[xsearch $stanza -get @type] ne "result"} {
+                jlog warn "stickers: the gateway's pack $id was not retracted from our node: [stanza_error_text $stanza]"
+            }
+        }} $id]
+        return 1
+    }
+
+    # Pack $id held here, kept as restricted from now on: never published.
+    method Restrict {id} {
+        set db [$self Db]
+        set acc [$client account_id]
+        $db eval {UPDATE sticker_pack SET restricted = 1, published = 0
+                  WHERE account_id = $acc AND id = $id}
     }
 
     # One item of our own node: kept, as published, when it verifies and is
@@ -1105,7 +1265,9 @@ snit::type tacky_stickers {
         }
         foreach r [xsearch $event items retract] {
             set id [xsearch $r -get @id]
-            if {$id ne "" && [$self Has $id]} {
+            # A restricted pack is on no node: its retraction is a gateway
+            # pack's leaving it (Unpublish), here or on another device.
+            if {$id ne "" && [$self Has $id] && ![$self Restricted $id]} {
                 $self Forget $id
                 set changed 1
             }

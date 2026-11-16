@@ -335,6 +335,7 @@ snit::type tacky_caps {
         # and free their slots then.
         set Wanted {}
         set Strangers {}
+        set LastVers {}
         array unset Others
         set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
@@ -883,9 +884,20 @@ snit::type tacky_caps {
         ::base64::encode [::sha1::sha1 -bin [encoding convertto utf-8 [VerificationString $queryNode]]]
     }
 
+    # The last caps ver each full JID named this session ({} at the end of
+    # a stream), at most MaxLastVers of them, then started again.
+    variable LastVers {}
+    typevariable MaxLastVers 4096
+
     method OnPresence {stanza} {
         set from [xsearch $stanza -get @from]
         lassign [$self peerKey $stanza] node ver
+        # A room occupant's new ver is the occupant's, not the room's: the
+        # bare JID is the room, whose answer stays (the TG5B review of
+        # 1.2.14, L6).
+        if {![llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} {
+            $self NoteVer $from $ver
+        }
         if {$node ne "urn:xmpp:caps"} {
             set cNodes [xsearch $stanza c -ns http://jabber.org/protocol/caps]
             if {[llength $cNodes] == 0} return
@@ -915,6 +927,20 @@ snit::type tacky_caps {
 
         if {[dict exists $Strangers $ver]} { $self NoteOther $ver $node $from }
         $self Enqueue $ver $node $from
+    }
+
+    # $from now names $ver: a ver other than the one it named before is
+    # new capabilities, so what its bare JID answered disco is asked again
+    # (disco Forget). A presence with no caps says nothing either way.
+    method NoteVer {from ver} {
+        if {$from eq "" || $ver eq ""} return
+        if {[dict exists $LastVers $from]} {
+            if {[dict get $LastVers $from] eq $ver} return
+            catch {$client disco Forget [jid bare $from]}
+        } elseif {[dict size $LastVers] >= $MaxLastVers} {
+            set LastVers {}
+        }
+        dict set LastVers $from $ver
     }
 
     # $from named $ver, which is being asked of someone else or waits:
