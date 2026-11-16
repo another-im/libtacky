@@ -285,8 +285,11 @@ namespace eval ::test::catchup_int {
     # few seconds before this setup's anchor, and the setup's first walk
     # stores them, so with the margin the walk re-read some 600 of them as
     # duplicates first: 6 or 7 pages, not the page bound this case is
-    # about (run alone it passed). The margin is off here; its re-read is
-    # the unit suite's (test_message.tcl, the reorder cursor cases).
+    # about (run alone it passed). The setup's stream drops seconds after
+    # its walk stored the anchor, well within the margin, so the re-read
+    # stays even with the moment the drop stores (ReorderSettled, since
+    # 1.3.0). The margin is off here; its re-read and its skip are the
+    # unit suite's (test_message.tcl, the reorder cursor cases).
     test catchup-int-backlog-in-big-pages \
         {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \
         -setup {
