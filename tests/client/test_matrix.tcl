@@ -870,7 +870,7 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         set out [list [dict get $row encryption] [dict get $att type] [dict get $att name] \
             [dict get $att size] [dict get $att mime] [dict get $att width] [dict get $att height] \
             [regexp {^mxc://matrix.org/bob[0-9]+#[0-9a-f]{160}$} [dict get $att url]]]
-        lappend out [expr {[::mxg::fetchBytes e [dict get $att url] 1] eq $pic}] [string match "*#<redacted>*" [log_url [dict get $att url]]]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $att url] 1] eq $pic}] [expr {![string match "*#*" [log_url [dict get $att url]]]}]
         # Kept sealed at rest (the default mode), under a key row of its own.
         set disk [::mxg::readb [e file AttachPath [dict get $att url]]]
         lappend out [expr {$disk ne $pic && [string length $disk] > 0}] \

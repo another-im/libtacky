@@ -5737,7 +5737,7 @@
             "url": {"type": "string", "required": true, "doc": "An https URL (plain http only to this machine)."}
           },
           "reply": "HttpDownloadReply",
-          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
+          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Since 1.2.14 a 429 or 503 is asked again, twice at most, after the answer's Retry-After (1 to 60 s) or a few seconds doubling when it names none, and the last answer is the host's; `http cancel` while it waits ends it `cancelled`. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
         },
         "request": {
           "kind": "request",
@@ -7206,7 +7206,7 @@
         },
         "upload_slot": {
           "kind": "request",
-          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service, unless it refused the file as too large (the error leg, `file exceeds gateway limit`). A scheduled file's (`at`) never goes to the gateway.",
+          "doc": "An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service, unless it refused the file as too large (the error leg, `file exceeds gateway limit`). A scheduled file's (`at`) never goes to the gateway. Since 1.2.14 a gateway's slot whose PUT host is neither the gateway's (its domain, below it, or the domain above it) nor the account's server's is not handed over (the host's PUT has no public-only rule): the account's own service instead.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7214,6 +7214,7 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": true, "doc": "The file name."},
+            "own": {"type": "bool", "required": false, "doc": "Since 1.2.14. The account's own service whatever the chat's gateway serves, encrypted as the chat's rules say (`encrypt`): a host's second try after its PUT into the gateway's slot failed (a front that refused the body, the gateway down), as `file upload` falls back by itself. Absent or false: the gateway's slot first."},
             "size": {"type": "int", "required": true, "doc": "The file size in bytes."}
           },
           "reply": "UploadSlot"
@@ -11488,7 +11489,9 @@
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>. A gateway that serves the node itself may be named (one listing there the sticker sets of the asking user); its packs' `uri` is on the gateway, which fetch_pack and import_pack take as any other. Since 1.2.11 a service that pages the items (XEP-0059 inside <pubsub/>) is read page by page, 20 items a page after the first, 25 pages at most; a later page that fails ends the list with what came before."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.2.14. With `pages`: the item id (a pack's id) to read after, as XEP-0059's <after/>; the last pack of the previous answer. Absent: from the first."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>. A gateway that serves the node itself may be named (one listing there the sticker sets of the asking user); its packs' `uri` is on the gateway, which fetch_pack and import_pack take as any other. Since 1.2.11 a service that pages the items (XEP-0059 inside <pubsub/>) is read page by page, 20 items a page after the first, 25 pages at most; a later page that fails ends the list with what came before (since 1.2.14 once it failed a second time, 3 s after the first). A host that pages itself names `pages`."},
+            "pages": {"type": "int", "required": false, "doc": "Since 1.2.14. Read at most this many pages of 20 (1 to 25) and answer: a host lists a gateway's sets page by page instead of waiting for the whole walk, asking the next page `after` the last pack it got until an answer is empty. Any page that fails is then the call's error, never a shorter list. Absent or 0: every page, as before."},
             "refresh": {"type": "bool", "required": false, "doc": "Accepted and without effect: there is no cache, every call reads the node."}
           },
           "reply": "list<StickerPack>"
@@ -11517,7 +11520,7 @@
         },
         "import_pack": {
           "kind": "request",
-          "doc": "Import a sticker pack: from its XEP-0449 URI, xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched from that JID's node), or from an https: URL whose document is the <pack xmlns='urn:xmpp:stickers:0'/> or an <item/> holding one (plain http only to this machine). The pack keeps the hash its publisher declares and the id that hash's first 24 characters make: a pack with no <hash/>, one served under an item id that is not that, or one with an item with no <desc/> or no hash is the error and nothing is kept. tacky's own computation of the hash (XEP-0449 §4.3.2) is checked beside it and, where it differs, only logged. Kept in the store (in place when it is there already), published to the account's own node under the same item id unless it says <restricted/>, and <PacksChanged> follows. Answers the pack's id once it is kept; the publish follows it.",
+          "doc": "Import a sticker pack: from its XEP-0449 URI, xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched from that JID's node), or from an https: URL whose document is the <pack xmlns='urn:xmpp:stickers:0'/> or an <item/> holding one (plain http only to this machine). The pack keeps the hash its publisher declares and the id that hash's first 24 characters make: a pack with no <hash/>, one served under an item id that is not that, or one with an item with no <desc/> or no hash is the error and nothing is kept. tacky's own computation of the hash (XEP-0449 §4.3.2) is checked beside it and, where it differs, only logged. Kept in the store (in place when it is there already), published to the account's own node under the same item id unless it says <restricted/> or (since 1.2.14) comes from a gateway the account is registered with (an xmpp: URI whose JID's domain is a roster item at subscription to or both: its stickers are links the gateway made for this account, which others must not download through; kept as restricted, its `uri` empty; another device of the account imports it from the gateway itself), and <PacksChanged> follows. Answers the pack's id once it is kept; the publish follows it.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

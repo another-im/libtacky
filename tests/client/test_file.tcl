@@ -2761,13 +2761,44 @@ test message-uploadslot-at-a-gateway-is-the-gateways-and-plain \
     set req [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type result -id [xsearch $req -get @id] -from 42@tg.example.org {
         j slot -ns urn:xmpp:http:upload:0 {
-            j put -url "https://up.example/tg/u/pic.png"
+            j put -url "https://up.example.org/tg/u/pic.png"
             j get -url "https://dl.example/GET/pic.png"
         }
     }]
     list $asked [xsearch $req -get @to] [xsearch $req request -get @size] \
         [dict get $::_got encrypt] [dict get $::_got get_url]
 } -result {42@tg.example.org 42@tg.example.org 2048 0 https://dl.example/GET/pic.png}
+
+# A1-L17 of the tackygram 0.5 audit: a host PUTs a gateway's slot itself,
+# with no public-only rule, so a slot whose PUT host is neither the
+# gateway's (its domain, the one above it) nor the server's is not handed
+# over: the account's own service instead.
+test message-uploadslot-gateway-slot-on-a-foreign-host-is-ours \
+    {a gateway's slot whose PUT goes to a host of neither the gateway nor the server leaves upload_slot to the account's own service} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    set out {}
+    foreach put {https://intranet.corp/upload https://10.0.0.5/put https://tg.example.org.evil.net/x} {
+        $::_client conn clear
+        set ::_got NONE
+        $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+        slot_gw_answer_info
+        set iq [lindex [$::_client conn get_written] end]
+        $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from 42@tg.example.org {
+            j slot -ns urn:xmpp:http:upload:0 {
+                j put -url $put
+                j get -url "https://dl.example/GET/pic.png"
+            }
+        }]
+        set req [lindex [$::_client conn get_written] end]
+        slot_answer
+        lappend out [xsearch $req -get @to] [dict get $::_got encrypt]
+    }
+    set out
+} -result {upload.test.example.com 1 upload.test.example.com 1 upload.test.example.com 1}
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
@@ -2871,6 +2902,25 @@ test message-uploadslot-scheduled-at-a-gateway-is-ours \
     set ::_got NONE
     $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
         -at [expr {([clock seconds] + 3600) * 1000000}] \
+        -command [list apply {{d} {set ::_got $d}}]
+    set req [lindex [$::_client conn get_written] end]
+    slot_answer
+    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
+        [xsearch $req request -get @size] [dict get $::_got encrypt]
+} -result {1 upload.test.example.com 2064 1}
+
+# M-11 of the tackygram 0.5 audit: a host that PUT into the gateway's slot
+# itself and failed asks again with -own 1: the account's own service,
+# encrypted as the chat's rules say, the gateway not asked.
+test message-uploadslot-own-at-a-gateway-is-ours \
+    {upload_slot -own 1 for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
+    $::_client conn clear
+    set ::_got NONE
+    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 -own 1 \
         -command [list apply {{d} {set ::_got $d}}]
     set req [lindex [$::_client conn get_written] end]
     slot_answer
@@ -4273,12 +4323,21 @@ test sims-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-0
 
 # --- Keys never reach a log (XEP-0454, ROBOTS.md rule 6) --------------------
 
-test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown; other URLs are} -body {
+test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown, nor any URL's path} -body {
     set frag [string repeat ab 44]
     list [log_url aesgcm://h/p/x.png#$frag] [log_url https://h/p/x.png#top] \
         [log_redact "fetch of aesgcm://h/x.png#$frag failed, and AESGCM://g/y#$frag too"] \
         [::tacky_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
-} -result {aesgcm://h/p/x.png#<redacted> https://h/p/x.png#top {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+} -result {aesgcm://h/… https://h/… {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+
+# L-20 of the tackygram 0.5 audit: a gateway's media link is a signed token
+# valid for a year, and an upload's or storage URL's path is its
+# capability; a log line names the scheme and host alone.
+test file-log-url-shows-scheme-and-host-only {a URL in a log line is its scheme, host and port: no path, query, fragment or user} -body {
+    list [log_url https://tg.example.org:5444/tg/m/AAECAwQFBgcICQ/pic.jpg] \
+        [log_url HTTPS://up.example.org/slot/abc?sig=x] [log_url https://user:pw@h.example] \
+        [log_url https://h.example/] [log_url mxc://matrix.org/abc] [log_url "not a url"] [log_url ""]
+} -result {https://tg.example.org:5444/… https://up.example.org/… https://h.example https://h.example/… mxc://matrix.org/… <url> <url>}
 
 # One redaction serves the log lines, the traces and the stanza dumps
 # (log_redact, jlog.tcl), so it ends where the URL does in each of them: in
@@ -4368,7 +4427,7 @@ test file-refused-slot-url-is-logged-without-its-path {a refused plain-http slot
         jlog configure -logproc $savedProc
     }
     set ::_logged
-} -result {{upload slot: refused, not an https URL: http://up.example}}
+} -result {{upload slot: refused, not an https URL: http://up.example/…}}
 
 # --- XEP-0446's date, desc, width and height ---------------------------------
 

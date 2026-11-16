@@ -154,7 +154,10 @@ catch {package require tacky::crypto}
 # the gateway is the recipient's side (it hands the bytes straight
 # on to its network) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
-# -encrypt says. `message` passes -peer only for a chat with no encryption
+# -encrypt says. A slot whose PUT host is neither the gateway's (its
+# domain or the one above it) nor the server's is PUT public-only, and not
+# at all through a transfer backend that cannot keep that
+# (GatewayPutHostOk, since 1.2.14). `message` passes -peer only for a chat with no encryption
 # of its own (message UploadPeer), and never for a scheduled file, which
 # the gateway would have to keep until it goes.
 
@@ -436,9 +439,19 @@ snit::type tacky_file {
     # caller's, in that order or should a completion have been queued
     # already. The Terminal below is then a no-op, or the only report for a
     # transfer that never reached the wire.
+    #
+    # A PUT to a gateway's slot that stalls (the watch's timeout, M-2 of
+    # the tackygram 0.5 audit) is a failed PUT like any other: it goes to
+    # the account's own service once (GatewayPutFailed, which drops the
+    # stalled request without its completion), and the transfer lives on.
     method Abort {id state reason} {
         if {![info exists Transfers($id)]} return
         set t $Transfers($id)
+        if {$state eq "failed" && $reason eq "timeout" && [dict get $t phase] eq "put"
+                && [dict exists $t gwfallback] && [dict get $t abortstate] eq ""} {
+            dict set Transfers($id) timer ""
+            if {[$self GatewayPutFailed $id "PUT: stalled"]} return
+        }
         dict set Transfers($id) abortstate $state
         dict set Transfers($id) abortreason $reason
         if {[dict get $t httptoken] ne ""} {
@@ -2237,21 +2250,19 @@ snit::type tacky_file {
         $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
     }
 
-    # Upload $id to the account's own service: encrypted first when
-    # $encrypt says, then discovery, the slot and the PUT.
+    # Upload $id to the account's own service: discovery, the service's
+    # limit against the size that goes up (AES-GCM's 16-byte tag added
+    # when $encrypt says), then the file encrypted, the slot and the PUT.
+    # The limit before the encryption (H-3 of the tackygram 0.5 audit): a
+    # file for a gateway's chat skips message's pre-check, and its way to
+    # this service (the gateway giving no slot, a failed PUT) encrypted a
+    # file of gigabytes to a temp copy only for the limit to refuse it.
     method UploadOwn {id path name mime encrypt personal} {
-        set putPath $path
-        if {$encrypt} {
-            if {[catch {$self EncryptToTemp $path} enc]} {
-                $self Terminal $id failed "encrypt: $enc"
-                return
-            }
-            lassign $enc putPath key iv
-            dict set Transfers($id) tmpfile $putPath
-            dict set Transfers($id) mediakey $key
-            dict set Transfers($id) mediaiv  $iv
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
         }
-        set size [file size $putPath]
+        set size [expr {[file size $path] + ($encrypt ? 16 : 0)}]
         dict set Transfers($id) total $size
         dict set Transfers($id) encrypt $encrypt
         # Discovery and the slot IQ under the same watch (paused while the
@@ -2260,7 +2271,7 @@ snit::type tacky_file {
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $putPath $size $name $mime $personal]
+            [dict get $Transfers($id) serial] $path $size $name $mime $personal]
     }
 
     # The gateway's answer for upload $id: its service and limit, or ""
@@ -2308,7 +2319,40 @@ snit::type tacky_file {
             $self UploadOwn $id $path $name $mime $encrypt $personal
             return
         }
+        if {![$self GatewayPutHostOk $service $putUrl]} {
+            if {[$self Transfer cget -backend] ne "builtin"} {
+                jlog inform "upload $id: $service at its gateway gave a slot on [log_url $putUrl], a host of neither; the account's own service instead"
+                dict unset Transfers($id) gateway
+                dict unset Transfers($id) gwfallback
+                $self UploadOwn $id $path $name $mime $encrypt $personal
+                return
+            }
+            dict set Transfers($id) public 1
+        }
         $self OnSlotForUpload $id $serial $path $mime $slot
+    }
+
+    # Whether a gateway's slot may send this device's PUT to $putUrl as a
+    # slot of our own server's may (A1-L17 of the tackygram 0.5 audit):
+    # its host the gateway's domain or below, the domain the gateway's is
+    # under (telegram.example.org's links on example.org, when that has
+    # two labels or more), or the account's own. Any other host is held to
+    # the public internet (the PUT -public 1: https, no address of this
+    # device or a private network, every redirect hop the same), so a
+    # gateway cannot aim the device, with headers of its choosing, at a
+    # host on its LAN or this machine; a transfer backend that cannot keep
+    # that (the host's) is not given such a slot.
+    # GatewayHostsForTest: hosts taken as a gateway's in the integration
+    # rig, whose stand-in gateway hands out the server's own slots on
+    # 127.0.0.1 (never set outside a suite).
+    typevariable GatewayHostsForTest {}
+    method GatewayPutHostOk {service putUrl} {
+        set host [attachment_url_host $putUrl]
+        if {$host in $GatewayHostsForTest} { return 1 }
+        set dom [jid domain $service]
+        set parent [join [lrange [split $dom .] 1 end] .]
+        expr {[host_within $host $dom] || [$self OwnHost $putUrl]
+            || ([llength [split $parent .]] >= 2 && [host_within $host $parent])}
     }
 
     # A gateway's slot refusal $why (OnSlotResult's words) for a file of
@@ -2415,8 +2459,21 @@ snit::type tacky_file {
             $self Terminal $id failed "file exceeds server limit ($size > $max)"
             return
         }
+        set putPath $path
+        if {[dict get $Transfers($id) encrypt]} {
+            if {[catch {$self EncryptToTemp $path} enc]} {
+                $self Terminal $id failed "encrypt: $enc"
+                return
+            }
+            lassign $enc putPath key iv
+            dict set Transfers($id) tmpfile $putPath
+            dict set Transfers($id) mediakey $key
+            dict set Transfers($id) mediaiv  $iv
+            set size [file size $putPath]
+            dict set Transfers($id) total $size
+        }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForUpload $id $serial $path $mime]
+            [mymethod OnSlotForUpload $id $serial $putPath $mime]
     }
 
     # {jid maxsize} of the service a transfer goes to: the personal storage
@@ -2469,6 +2526,7 @@ snit::type tacky_file {
                 -type $mime -headers $headers -timeout $BACKSTOP_MS \
                 -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
+                -public [dict getdef $Transfers($id) public 0] \
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -2483,13 +2541,20 @@ snit::type tacky_file {
     # service, under the rule that service has for the chat: encrypted
     # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
     # never the gateway's plain exception. 1 when that upload started.
+    #
+    # Not for a transfer being ended (M-2 of the tackygram 0.5 audit): a
+    # cancel's or a shutdown's Abort cancels the PUT, whose completion
+    # comes here inside Abort, which ends the transfer right after; the
+    # stall Abort takes this way itself, before anything is ended.
     method GatewayPutFailed {id why} {
         if {![dict exists $Transfers($id) gwfallback]} { return 0 }
+        if {[dict get $Transfers($id) abortstate] ne ""} { return 0 }
         lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
         jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
         dict unset Transfers($id) gwfallback
         dict unset Transfers($id) gateway
         dict unset Transfers($id) puturl
+        dict unset Transfers($id) public
         set tok [dict get $Transfers($id) httptoken]
         dict set Transfers($id) httptoken ""
         if {$tok ne ""} { catch {$self Transfer forget $tok} }
@@ -2619,13 +2684,20 @@ snit::type tacky_file {
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForCaller $cmd $ecb $max]
+            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}]]
     }
 
-    method OnSlotForCaller {cmd ecb max slot} {
+    # A gateway's slot for a host that PUTs itself ($gateway the service):
+    # one on a host of neither the gateway's domain nor ours is refused
+    # (GatewayPutHostOk), the host's own PUT being no public-only one.
+    method OnSlotForCaller {cmd ecb max gateway slot} {
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
             $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
+            return
+        }
+        if {$gateway ne "" && ![$self GatewayPutHostOk $gateway $putUrl]} {
+            $self SlotFailed $ecb "slot refused: a PUT host of neither the gateway nor the server"
             return
         }
         if {$cmd eq ""} return
@@ -2699,7 +2771,7 @@ snit::type tacky_file {
             return
         }
         if {![$self KeepHostOk [attachment_url_host $newUrl]]} {
-            jlog warn "keep: the storage service answered a url on another host: $newUrl"
+            jlog warn "keep: the storage service answered a url on another host: [log_url $newUrl]"
             $self SlotFailed $ecb "keep answered with a url on another host"
             return
         }
@@ -2775,8 +2847,7 @@ snit::type tacky_file {
             if {![string match -nocase https://* $u]} {
                 # Scheme and host only: a slot's path and query are often
                 # its capability (a signed token).
-                regexp {^[^/?#]*(?://[^/?#]*)?} $u shown
-                jlog warn "upload slot: refused, not an https URL: $shown"
+                jlog warn "upload slot: refused, not an https URL: [log_url $u]"
                 {*}$cmd [list "" "" {} "slot refused: not an https URL"]
                 return
             }
@@ -3211,11 +3282,19 @@ proc thumb_data_parts {uri} {
     return [list $mime $b64]
 }
 
-# A URL as a log line may show it: an aesgcm:// URL's fragment, the file's
-# key and iv, becomes `#<redacted>` (log_redact, jlog.tcl, which also
-# serves the errors and reasons logged here); any other URL is shown as it is.
+# A URL as a log line may show it: its scheme and host (and port), with
+# `/…` for whatever followed. An upload's GET URL, a gateway's media link
+# (a signed token valid for a year), a storage URL: their path is the
+# capability, and testers attach their logs to public issues (L-20 of the
+# tackygram 0.5 audit; until 1.2.14 only an aesgcm:// fragment, the file's
+# key, was blanked). Anything that is no URL is `<url>`.
 proc log_url {url} {
-    return [log_redact $url]
+    if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$} $url -> scheme auth rest]} {
+        return <url>
+    }
+    # user:password@ is no host
+    set host [lindex [split $auth @] end]
+    return "[string tolower $scheme]://$host[expr {$rest ne "" ? "/…" : ""}]"
 }
 
 # XEP-0454 aesgcm:// URL helpers. The fragment is hex(iv) || hex(key): the

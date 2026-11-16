@@ -7509,8 +7509,10 @@ snit::type tacky_message {
     # -url -at): such a file never goes to the chat's gateway, which would
     # have to keep it until it goes (as `file upload -peer` is never told
     # for a scheduled file); the account's own service as for any chat.
+    # `-own 1` (since 1.2.14) asks the account's own service whatever the
+    # gateway serves: a host's retry after its PUT to the gateway failed.
     method upload_slot {args} {
-        array set opts {-chat "" -name "" -size 0 -mime "" -at "" \
+        array set opts {-chat "" -name "" -size 0 -mime "" -at "" -own 0 \
             -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_slot \
@@ -7531,6 +7533,9 @@ snit::type tacky_message {
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
         if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
+        # A host's own fallback after its PUT to the gateway failed (M-11 of
+        # the tackygram 0.5 audit): the account's service, never the gateway.
+        if {[string is true -strict $opts(-own)]} { set peer "" }
         if {[$client file AtGateway $peer]} {
             $client file GatewayService $peer [mymethod OnGatewayForSlot \
                 $chatJid $encMode $opts(-name) $opts(-size) $mime $opts(-command) $opts(-onerror)]
@@ -10198,7 +10203,7 @@ snit::type tacky_message {
     method UncacheUrls {urls} {
         foreach url $urls {
             if {![catch {$client file HeldElsewhere $url} held] && $held} {
-                jlog debug "message: $url is another account's too, kept"
+                jlog debug "message: [log_url $url] is another account's too, kept"
                 continue
             }
             if {[catch {$client file uncache -url $url} err]} {
