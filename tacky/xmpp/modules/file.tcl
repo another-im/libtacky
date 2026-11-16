@@ -3089,25 +3089,33 @@ proc read_file {path} {
     try { return [read $fh] } finally { close $fh }
 }
 
-# A file copied to a path through a sibling .part and a rename, as
+# A file copied to a path through a sibling .part (::tacky::omemo::PartFor:
+# a name of its own, 0600) and a rename, as
 # write_file_atomic writes bytes: a piece at a time (`file copy`), never the
 # file in memory.
 proc copy_file_atomic {src path} {
     file mkdir [file dirname $path]
-    if {[catch {file copy -force -- $src $path.part} err opts]} {
-        catch {file delete -force -- $path.part}
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {file copy -force -- $src $part} err opts]} {
+        catch {file delete -force -- $part}
         return -options $opts $err
     }
-    file rename -force -- $path.part $path
+    file rename -force -- $part $path
 }
 
-# Bytes to a path through a sibling .part and a rename, so a reader never
+# Bytes to a path through a sibling .part (PartFor) and a rename, so a reader never
 # sees a half-written file and a crash leaves the old one whole.
 proc write_file_atomic {path bytes} {
     file mkdir [file dirname $path]
-    set out [open $path.part wb]
-    try { puts -nonewline $out $bytes } finally { close $out }
-    file rename -force -- $path.part $path
+    set part [::tacky::omemo::PartFor $path]
+    if {[catch {
+        set out [open $part wb]
+        try { puts -nonewline $out $bytes } finally { close $out }
+    } err opts]} {
+        catch {file delete -force -- $part}
+        return -options $opts $err
+    }
+    file rename -force -- $part $path
 }
 
 # --- Shared attachment helpers (also used by message.tcl and storage.tcl) --

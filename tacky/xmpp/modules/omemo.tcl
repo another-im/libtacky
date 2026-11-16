@@ -198,7 +198,7 @@ namespace eval ::tacky::omemo {
     # (aead_seal_file, aead_open_file), so an attachment of hundreds of
     # megabytes is never held whole (the r12 round, forge #112/#113); a
     # build without them reads the file whole as before. Written to
-    # $out.part and renamed, so a reader never sees half a file and an
+    # a scratch .part (PartFor) and renamed, so a reader never sees half a file and an
     # open whose tag fails leaves nothing. media_decrypt_file with no $out
     # checks the tag only.
     proc media_encrypt_file {key iv in out} {
@@ -221,10 +221,30 @@ namespace eval ::tacky::omemo {
         }
         StreamTo $out [list WholeTo [list media_decrypt $key $iv]] $in
     }
-    # {*}$cmd PART (then any $args): written to $out.part, renamed onto $out.
+    # A scratch file beside $out for its bytes until they are whole:
+    # created here, empty and new (O_EXCL), readable by this user alone
+    # (0600: an opened file's plaintext sits in it before its tag is
+    # checked), under a name of its own, "$out.PID-N.part", so a user's own
+    # "<name>.part" in a Save-as folder is never written over.
+    variable PartSeq 0
+    proc PartFor {out} {
+        variable PartSeq
+        for {set i 0} {1} {incr i} {
+            set part $out.[pid]-[incr PartSeq].part
+            if {![catch {open $part {WRONLY CREAT EXCL} 0600} fh opts]} {
+                close $fh
+                return $part
+            }
+            if {$i >= 99 || [lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} {
+                return -options $opts $fh
+            }
+        }
+    }
+    # {*}$cmd PART (then any $args): written to a PartFor scratch file,
+    # renamed onto $out.
     proc StreamTo {out cmd args} {
         file mkdir [file dirname $out]
-        set part $out.part
+        set part [PartFor $out]
         if {[catch {{*}$cmd {*}$args $part} err opts]} {
             catch {file delete -force -- $part}
             return -options $opts $err

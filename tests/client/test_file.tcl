@@ -4910,6 +4910,29 @@ test file-export-writes-a-sealed-or-plain-file-in-pieces \
             [file exists $dest.part]
     } -result {1 1 0}
 
+test file-export-leaves-a-users-part-file-alone \
+    {file export to a folder holding the user's own "<name>.part" leaves that file as it was; the scratch file has a name of its own, readable by the user alone, and is gone after; a bad tag leaves no scratch file either} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [image_share] png ct url
+        land $url $ct {}
+        set dest [file join $::_upcache saved.png]
+        set fh [open $dest.part wb]; puts -nonewline $fh mine; close $fh
+        $::_client file export -url $url -to $dest
+        set out [list [up_readb $dest.part] [expr {[up_readb $dest] eq $png}] \
+            [llength [glob -nocomplain -directory $::_upcache saved.png.*.part]]]
+        if {$::tcl_platform(platform) eq "unix"} {
+            lappend out [format %o [expr {[file attributes $dest -permissions] & 0o777}]]
+        } else {
+            lappend out 600
+        }
+        set key [::tacky::omemo::random 32]
+        set iv [::tacky::omemo::random 12]
+        set enc [file join $::_upcache bad.enc]
+        set fh [open $enc wb]; puts -nonewline $fh [string repeat x 64]; close $fh
+        lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $enc $enc.out}] \
+            [llength [glob -nocomplain -directory $::_upcache bad.enc.out*]]
+    } -result {mine 1 0 600 1 0}
+
 test file-a-jet-p2p-file-lands-without-being-read-whole \
     {a direct file under JET lands checked by its tag a piece at a time, kept sealed on the fly} \
     {*}$file_env -body {
