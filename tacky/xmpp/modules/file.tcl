@@ -2340,8 +2340,13 @@ snit::type tacky_file {
     # gateway cannot aim the device, with headers of its choosing, at a
     # host on its LAN or this machine; a transfer backend that cannot keep
     # that (the host's) is not given such a slot.
+    # GatewayHostsForTest: hosts taken as a gateway's in the integration
+    # rig, whose stand-in gateway hands out the server's own slots on
+    # 127.0.0.1 (never set outside a suite).
+    typevariable GatewayHostsForTest {}
     method GatewayPutHostOk {service putUrl} {
         set host [attachment_url_host $putUrl]
+        if {$host in $GatewayHostsForTest} { return 1 }
         set dom [jid domain $service]
         set parent [join [lrange [split $dom .] 1 end] .]
         expr {[host_within $host $dom] || [$self OwnHost $putUrl]
