@@ -1009,6 +1009,30 @@ test file-download-503-is-asked-again \
         list $mid $again [upf_last] [file isfile $::upf_res]
     } -result {{1 active} 1 {done {}} 1}
 
+# L-20 of the tackygram 0.5 audit: a gateway's link is a token valid for a
+# year; the retry's log line names its scheme and host alone.
+test file-download-retry-logs-the-host-not-the-link \
+    {a 503 asked again logs the download as scheme and host, the link's token nowhere} \
+    {*}$upf_env -body {
+        set saved $::tacky_file::RETRY_BASE_MS
+        set savedProc [jlog cget -logproc]
+        set savedLevel [jlog cget -defaultlevel]
+        set ::tacky_file::RETRY_BASE_MS 60000
+        set ::_logged {}
+        jlog configure -logproc {apply {{opts} {lappend ::_logged [dict get $opts -text]}}} -defaultlevel info
+        try {
+            $::_client file download -url https://tg.example.org:5444/tg/m/SECRETTOKEN/pic.jpg
+            upf_get_done 503
+            set id [dict get [lindex [upf_events <Update>] end] -id]
+            $::_client file cancel -id $id
+        } finally {
+            set ::tacky_file::RETRY_BASE_MS $saved
+            jlog configure -logproc $savedProc -defaultlevel $savedLevel
+        }
+        list [lsearch -all -inline $::_logged *SECRETTOKEN*] \
+            [llength [lsearch -all -inline $::_logged "download of https://tg.example.org:5444/…: HTTP 503*"]]
+    } -result {{} 1}
+
 test file-download-429-gives-up-after-two-retries \
     {a download answered 429 three times fails with the last answer's words; a 404 is never asked again} \
     {*}$upf_env -body {

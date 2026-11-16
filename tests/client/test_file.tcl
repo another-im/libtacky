@@ -4273,12 +4273,21 @@ test sims-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-0
 
 # --- Keys never reach a log (XEP-0454, ROBOTS.md rule 6) --------------------
 
-test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown; other URLs are} -body {
+test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown, nor any URL's path} -body {
     set frag [string repeat ab 44]
     list [log_url aesgcm://h/p/x.png#$frag] [log_url https://h/p/x.png#top] \
         [log_redact "fetch of aesgcm://h/x.png#$frag failed, and AESGCM://g/y#$frag too"] \
         [::tacky_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
-} -result {aesgcm://h/p/x.png#<redacted> https://h/p/x.png#top {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+} -result {aesgcm://h/… https://h/… {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
+
+# L-20 of the tackygram 0.5 audit: a gateway's media link is a signed token
+# valid for a year, and an upload's or storage URL's path is its
+# capability; a log line names the scheme and host alone.
+test file-log-url-shows-scheme-and-host-only {a URL in a log line is its scheme, host and port: no path, query, fragment or user} -body {
+    list [log_url https://tg.example.org:5444/tg/m/AAECAwQFBgcICQ/pic.jpg] \
+        [log_url HTTPS://up.example.org/slot/abc?sig=x] [log_url https://user:pw@h.example] \
+        [log_url https://h.example/] [log_url mxc://matrix.org/abc] [log_url "not a url"] [log_url ""]
+} -result {https://tg.example.org:5444/… https://up.example.org/… https://h.example https://h.example/… mxc://matrix.org/… <url> <url>}
 
 # One redaction serves the log lines, the traces and the stanza dumps
 # (log_redact, jlog.tcl), so it ends where the URL does in each of them: in
@@ -4368,7 +4377,7 @@ test file-refused-slot-url-is-logged-without-its-path {a refused plain-http slot
         jlog configure -logproc $savedProc
     }
     set ::_logged
-} -result {{upload slot: refused, not an https URL: http://up.example}}
+} -result {{upload slot: refused, not an https URL: http://up.example/…}}
 
 # --- XEP-0446's date, desc, width and height ---------------------------------
 

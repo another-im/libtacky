@@ -10107,7 +10107,7 @@ snit::type tacky_message {
     method UncacheUrls {urls} {
         foreach url $urls {
             if {![catch {$client file HeldElsewhere $url} held] && $held} {
-                jlog debug "message: $url is another account's too, kept"
+                jlog debug "message: [log_url $url] is another account's too, kept"
                 continue
             }
             if {[catch {$client file uncache -url $url} err]} {

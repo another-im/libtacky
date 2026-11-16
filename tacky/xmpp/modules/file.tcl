@@ -2724,7 +2724,7 @@ snit::type tacky_file {
             return
         }
         if {![$self KeepHostOk [attachment_url_host $newUrl]]} {
-            jlog warn "keep: the storage service answered a url on another host: $newUrl"
+            jlog warn "keep: the storage service answered a url on another host: [log_url $newUrl]"
             $self SlotFailed $ecb "keep answered with a url on another host"
             return
         }
@@ -2800,8 +2800,7 @@ snit::type tacky_file {
             if {![string match -nocase https://* $u]} {
                 # Scheme and host only: a slot's path and query are often
                 # its capability (a signed token).
-                regexp {^[^/?#]*(?://[^/?#]*)?} $u shown
-                jlog warn "upload slot: refused, not an https URL: $shown"
+                jlog warn "upload slot: refused, not an https URL: [log_url $u]"
                 {*}$cmd [list "" "" {} "slot refused: not an https URL"]
                 return
             }
@@ -3206,11 +3205,19 @@ proc thumb_data_parts {uri} {
     return [list $mime $b64]
 }
 
-# A URL as a log line may show it: an aesgcm:// URL's fragment, the file's
-# key and iv, becomes `#<redacted>` (log_redact, jlog.tcl, which also
-# serves the errors and reasons logged here); any other URL is shown as it is.
+# A URL as a log line may show it: its scheme and host (and port), with
+# `/…` for whatever followed. An upload's GET URL, a gateway's media link
+# (a signed token valid for a year), a storage URL: their path is the
+# capability, and testers attach their logs to public issues (L-20 of the
+# tackygram 0.5 audit; until 1.2.14 only an aesgcm:// fragment, the file's
+# key, was blanked). Anything that is no URL is `<url>`.
 proc log_url {url} {
-    return [log_redact $url]
+    if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$} $url -> scheme auth rest]} {
+        return <url>
+    }
+    # user:password@ is no host
+    set host [lindex [split $auth @] end]
+    return "[string tolower $scheme]://$host[expr {$rest ne "" ? "/…" : ""}]"
 }
 
 # XEP-0454 aesgcm:// URL helpers. The fragment is hex(iv) || hex(key): the

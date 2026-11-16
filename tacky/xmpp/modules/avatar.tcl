@@ -1049,7 +1049,7 @@ snit::type tacky_avatar {
 
     method OnUrlError {jid url why {hash ""}} {
         dict unset DataAsked [list $jid $hash]
-        jlog inform "avatar: not fetching $jid's avatar from $url: $why"
+        jlog inform "avatar: not fetching $jid's avatar from [log_url $url]: [log_redact $why]"
         if {$hash ne ""} { $self UrlFallback $jid $hash }
     }
 
@@ -1076,7 +1076,7 @@ snit::type tacky_avatar {
         }
         set rawData [dict get $result data]
         if {[::sha1::sha1 -hex $rawData] ne $hash} {
-            jlog error "Dropping avatar from '$jid' at $url: not the image $hash"
+            jlog error "Dropping avatar from '$jid' at [log_url $url]: not the image $hash"
             $self UrlFallback $jid $hash
             return
         }
