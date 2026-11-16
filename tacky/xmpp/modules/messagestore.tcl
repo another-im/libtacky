@@ -643,7 +643,11 @@ snit::type tacky_messagestore {
     # numbering its posts from 1 again -- and until 1.2.14 it was dropped as
     # a copy (the MAM fuzzer's r_repeated_messages). The same words under
     # another stanza-id stay a copy: a sender's forged stanza-id on the
-    # live one that the archive's then replaced (adoptArchiveId).
+    # live one that the archive's then replaced (adoptArchiveId). A stored
+    # encrypted row is matched without its words, as adoptArchiveId does:
+    # its body is what its decrypt gave and the copy's what the copy's
+    # gave, a placeholder when the copy's key was spent live, and the copy
+    # under another archive id was a second, unreadable row (FL-REVIEW M5).
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
@@ -672,7 +676,7 @@ snit::type tacky_messagestore {
                           AND (from_resource=$from_resource
                                OR ($anyResource AND body=$body))
                           AND (server_id='' OR $server_id='' OR server_id=$server_id
-                               OR body=$body)
+                               OR encryption != '' OR body=$body)
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }

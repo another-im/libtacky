@@ -1487,6 +1487,19 @@ test message-a-reused-id-with-other-words-is-a-message \
         }]
     } -result {{{counter restarted} s3} {{deploy finished} s2} {{deploy started} s1} {{same words} a9}}
 
+test message-encrypted-copy-under-another-archive-id-is-a-duplicate \
+    {an archive copy of an encrypted row, same sender and origin-id, another stanza-id and other words (its key spent live: a placeholder) is the row, not a second one; a cleartext one with other words stays a message of its own} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 server_id live1 origin_id o1 \
+            encryption omemo body "the secret"]]
+        msg_store [list [msg_msg timestamp 200 server_id arch1 origin_id o1 \
+            encryption omemo body "I sent you an OMEMO encrypted message"]]
+        msg_store [list [msg_msg timestamp 300 server_id live2 origin_id o2 body "plain one"]]
+        msg_store [list [msg_msg timestamp 400 server_id arch2 origin_id o2 body "plain two"]]
+        lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+    } -result {{the secret} {plain one} {plain two}}
+
 test message-live-same-stanza-id-same-message-is-a-duplicate \
     {the same message twice live, one stanza-id, is one row} \
     {*}$msg_common \
