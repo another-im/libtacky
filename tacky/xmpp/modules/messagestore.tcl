@@ -370,9 +370,14 @@ snit::type tacky_messagestore {
     # committed once at the end, or not at all if it raises. The store runs
     # WAL with synchronous=FULL, so each commit is an fsync: a catch-up
     # page committed message by message paid one per row, which on a
-    # phone's flash is most of the page (CatchupPage).
+    # phone's flash is most of the page (CatchupPage). A `return` in
+    # $script commits and returns from the caller, as one in a script given
+    # to the sqlite3 command's own `transaction` does; this method used to
+    # end there itself, and the caller went on after the transaction.
     method transaction {script} {
-        $db transaction [list uplevel 1 $script]
+        set code [catch {$db transaction [list uplevel 1 $script]} r o]
+        if {$code == 2} { dict incr o -level }
+        return -options $o $r
     }
 
     # Insert messages. Deduplicates by server_id/own_id (or content fallback).
@@ -638,7 +643,11 @@ snit::type tacky_messagestore {
     # numbering its posts from 1 again -- and until 1.2.14 it was dropped as
     # a copy (the MAM fuzzer's r_repeated_messages). The same words under
     # another stanza-id stay a copy: a sender's forged stanza-id on the
-    # live one that the archive's then replaced (adoptArchiveId).
+    # live one that the archive's then replaced (adoptArchiveId). A stored
+    # encrypted row is matched without its words, as adoptArchiveId does:
+    # its body is what its decrypt gave and the copy's what the copy's
+    # gave, a placeholder when the copy's key was spent live, and the copy
+    # under another archive id was a second, unreadable row (FL-REVIEW M5).
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
@@ -667,7 +676,7 @@ snit::type tacky_messagestore {
                           AND (from_resource=$from_resource
                                OR ($anyResource AND body=$body))
                           AND (server_id='' OR $server_id='' OR server_id=$server_id
-                               OR body=$body)
+                               OR encryption != '' OR body=$body)
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -4152,14 +4161,45 @@ snit::type tacky_messagestore {
     # chat-list update it was on, the whole chat unreadable): it is read as
     # FaultRow has it, in its place, and logged (Fault). The row is kept as
     # stored, so the version that fixes the bug reads it in full.
+    #
+    # Not an error of the storage's own (StorageError): a busy or full
+    # file, a disk error, a closed store say nothing of the row, and a row
+    # read as a fault then would be drawn and cached by the host as one.
+    # They raise, as they did before 1.2.14, and the host reads the page
+    # again.
     method RowToDict {row} {
+        # The row an archive result that could not be filed left in its
+        # place (message.tcl FaultPlaceholder).
+        set n [dict getdef $row notice ""]
+        if {$n ne "" && ![catch {dict get $n type} nt] && $nt eq "fault"} {
+            return [FaultRow $row filed]
+        }
         if {[catch {$self RowToDictFull $row} d opts]} {
+            if {[StorageError $d $opts]} { return -options $opts $d }
             $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
                 $d $opts
             return [FaultRow $row]
         }
         return $d
     }
+
+    # Whether the error $msg (with its -options $opts) is the storage's
+    # own rather than a fault of the code that met it: the store closed
+    # (core storage's errorcode), or SQLite's word for a busy or locked
+    # file (SQLITE_BUSY after busy_timeout: another connection, a `storage
+    # export`, holding the write lock), a full disk, an I/O error, a
+    # corrupt or unreadable file, memory, an interrupt. tclsqlite gives
+    # these as sqlite3_errmsg's text with no errorcode, so the text is
+    # what is matched. Such an error is no bug in the row or the filing:
+    # it is raised, not made a fault (RowToDict, message.tcl CatchupPage),
+    # so the caller's transaction is not committed and the work is done
+    # again once the file is writable.
+    proc StorageError {msg opts} {
+        set ec [dict getdef $opts -errorcode NONE]
+        if {[lrange $ec 0 1] eq {TACKY tacky::core::storage}} { return 1 }
+        return [regexp {^(?:database is locked|database table is locked|database or disk is full|disk I/O error|database disk image is malformed|malformed database schema|file is not a database|unable to open database file|attempt to write a readonly database|out of memory|locking protocol|database schema has changed|interrupted$)} $msg]
+    }
+    method StorageError {msg opts} { StorageError $msg $opts }
 
     # A fault met at $what (RowToDict, message.tcl CatchupPage): logged,
     # with the trace jlog redacts, and kept in Faults, once per $what for
@@ -4183,7 +4223,9 @@ snit::type tacky_messagestore {
         return $out
     }
 
-    # The Message a row RowToDict could not read is drawn as: `fault` read,
+    # The Message a row RowToDict could not read is drawn as: `fault` read
+    # (or `filed`, for the row an archive result that could not be filed
+    # left in its place, message.tcl FaultPlaceholder),
     # and only what the row holds as plain columns -- its ids, chat, sender,
     # stamps and state -- none of what is derived from them (the reply's
     # quote, the reactions, the thread's root, the styling). Its text is the
@@ -4192,7 +4234,7 @@ snit::type tacky_messagestore {
     # notice, an invitation, a poll, a card, a place, an OMEMO placeholder)
     # is FaultText. A tombstone stays one. A host that knows no `fault`
     # still draws the text.
-    proc FaultRow {row} {
+    proc FaultRow {row {fault read}} {
         set d {}
         foreach k {id timestamp chat_jid from_jid from_resource server_id own_id
                    origin_id occupant_id edited_ts reply_id reply_to raw_xml
@@ -4210,7 +4252,7 @@ snit::type tacky_messagestore {
         dict set d is_outgoing [expr {[dict getdef $row own_id ""] ne ""}]
         dict set d mentions_me 0
         dict set d sticker 0
-        dict set d fault read
+        dict set d fault $fault
         if {$retracted} { return $d }
         set plain [expr {[dict getdef $row kind message] eq "message"}]
         foreach k {attachments call invite notice poll contact location attach
