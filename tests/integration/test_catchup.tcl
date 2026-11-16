@@ -278,9 +278,25 @@ namespace eval ::test::catchup_int {
                 [expr {$firstQuery ne "" && $firstPresence ne "" && $firstQuery < $firstPresence}]
         } -result {1 1 1}
 
+    # The walk after the peek starts from the newest stored row
+    # ReorderMarginUs (10 s) below the anchor, not from the anchor (since
+    # 1.2.14, message.tcl DoCatchup `reorder`), and re-reads what lies
+    # between. The cases above leave their own 600 in search6a's archive a
+    # few seconds before this setup's anchor, and the setup's first walk
+    # stores them, so with the margin the walk re-read some 600 of them as
+    # duplicates first: 6 or 7 pages, not the page bound this case is
+    # about (run alone it passed). The margin is off here; its re-read is
+    # the unit suite's (test_message.tcl, the reorder cursor cases).
     test catchup-int-backlog-in-big-pages \
         {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \
-        {*}$common -constraints {withServer notProsody} -body {
+        -setup {
+            set ::test::catchup_int::margin $::tacky_message::ReorderMarginUs
+            set ::tacky_message::ReorderMarginUs 0
+            ::test::catchup_int::setup
+        } -cleanup {
+            ::test::catchup_int::cleanup
+            set ::tacky_message::ReorderMarginUs $::test::catchup_int::margin
+        } -constraints {withServer notProsody} -body {
             lassign [comeBack] count pages
             list $count [expr {$pages <= 4 ? "at most 4" : $pages}]
         } -result {600 {at most 4}}
