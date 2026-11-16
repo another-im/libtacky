@@ -4152,14 +4152,39 @@ snit::type tacky_messagestore {
     # chat-list update it was on, the whole chat unreadable): it is read as
     # FaultRow has it, in its place, and logged (Fault). The row is kept as
     # stored, so the version that fixes the bug reads it in full.
+    #
+    # Not an error of the storage's own (StorageError): a busy or full
+    # file, a disk error, a closed store say nothing of the row, and a row
+    # read as a fault then would be drawn and cached by the host as one.
+    # They raise, as they did before 1.2.14, and the host reads the page
+    # again.
     method RowToDict {row} {
         if {[catch {$self RowToDictFull $row} d opts]} {
+            if {[StorageError $d $opts]} { return -options $opts $d }
             $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
                 $d $opts
             return [FaultRow $row]
         }
         return $d
     }
+
+    # Whether the error $msg (with its -options $opts) is the storage's
+    # own rather than a fault of the code that met it: the store closed
+    # (core storage's errorcode), or SQLite's word for a busy or locked
+    # file (SQLITE_BUSY after busy_timeout: another connection, a `storage
+    # export`, holding the write lock), a full disk, an I/O error, a
+    # corrupt or unreadable file, memory, an interrupt. tclsqlite gives
+    # these as sqlite3_errmsg's text with no errorcode, so the text is
+    # what is matched. Such an error is no bug in the row or the filing:
+    # it is raised, not made a fault (RowToDict, message.tcl CatchupPage),
+    # so the caller's transaction is not committed and the work is done
+    # again once the file is writable.
+    proc StorageError {msg opts} {
+        set ec [dict getdef $opts -errorcode NONE]
+        if {[lrange $ec 0 1] eq {TACKY tacky::core::storage}} { return 1 }
+        return [regexp {^(?:database is locked|database table is locked|database or disk is full|disk I/O error|database disk image is malformed|malformed database schema|file is not a database|unable to open database file|attempt to write a readonly database|out of memory|locking protocol|database schema has changed|interrupted$)} $msg]
+    }
+    method StorageError {msg opts} { StorageError $msg $opts }
 
     # A fault met at $what (RowToDict, message.tcl CatchupPage): logged,
     # with the trace jlog redacts, and kept in Faults, once per $what for

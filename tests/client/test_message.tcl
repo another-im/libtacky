@@ -12675,6 +12675,77 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             [llength [$::_client message messagestore hole list alice@example.com]]
     } -result {1 s0 s0 0}
 
+# Helper: run $body while a second connection to the account's file holds
+# its write lock (a `storage export` beside the live connection), the
+# store's busy_timeout cut to 20 ms; the lock goes when the hook
+# msg_unlock is called, or at the end.
+proc msg_with_write_lock {body} {
+    set db [[$::_client message messagestore cget -store] db]
+    set path [lindex [$db eval {PRAGMA database_list}] 2]
+    sqlite3 ::msg_locker $path
+    ::msg_locker eval {BEGIN IMMEDIATE}
+    $db timeout 20
+    try {
+        uplevel 1 $body
+    } finally {
+        msg_unlock
+        $db timeout 5000
+    }
+}
+proc msg_unlock {} {
+    if {[info commands ::msg_locker] ne ""} {
+        catch {::msg_locker eval ROLLBACK}
+        ::msg_locker close
+    }
+}
+
+test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
+    {a page whose first results meet SQLITE_BUSY (another connection holds the write lock, released while the page is filed) is not committed and is no fault: the frontier stays at the anchor, the next connect walks the page again and every message of it is stored (FL-REVIEW H1: they were faults and lost)} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        # The lock goes once the page's first result has met it.
+        rename ::tacky_messagestore::Snit_methodstore ::tacky_messagestore::Snit_methodstore.real
+        proc ::tacky_messagestore::Snit_methodstore {type selfns win self messages} {
+            set err [catch {::tacky_messagestore::Snit_methodstore.real $type $selfns $win $self $messages} r o]
+            if {$err} { msg_unlock }
+            return -options $o $r
+        }
+        try {
+            msg_with_write_lock {
+                set raised [catch {msg_mam_finish $walk [msg_peek_rows $qid {
+                    {s1 alice@example.com 2024-01-01T11:01:00Z one}
+                    {s2 alice@example.com 2024-01-01T11:02:00Z two}
+                    {s3 alice@example.com 2024-01-01T11:03:00Z three}}] true} err]
+            }
+        } finally {
+            rename ::tacky_messagestore::Snit_methodstore {}
+            rename ::tacky_messagestore::Snit_methodstore.real ::tacky_messagestore::Snit_methodstore
+        }
+        set kept [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+        set frontier [lindex [$::_client message WalkFrontier get] 1]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set after [mam_iq_rsm $walk after]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}
+            {s3 alice@example.com 2024-01-01T11:03:00Z three}
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] true
+        list $raised $err $kept $frontier $after \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {1 {database is locked} nine s0 s0 {anchor one two three nine}}
+
 test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
     {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
     {*}$msg_common -body {

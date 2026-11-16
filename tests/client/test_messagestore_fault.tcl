@@ -180,3 +180,40 @@ test fault-archive-result-skipped-is-no-fault \
             [fault_result r3 three]]] alice@example.com
         list [lmap m [fault_page alice@example.com] { dict get $m content body }] [fault_take]
     } -result {{one three} {}}
+
+# A storage error met while a row is read (here: RowToDictFull raising
+# SQLite's own words, as tclsqlite gives SQLITE_BUSY) says nothing of the
+# row: the page raises, as it did before 1.2.14, so the host asks again,
+# and nothing is recorded as a fault (FL-REVIEW H1).
+test fault-storage-error-reading-a-row-raises \
+    {a storage error (database is locked) while a row is read fails the page, not the row: no fault row, no fault recorded} \
+    {*}$fault_common \
+    -body {
+        fault_store [list [fault_msg timestamp 200 server_id s2 body hi]]
+        rename ::tacky_messagestore::Snit_methodRowToDictFull ::tacky_messagestore::Snit_methodRowToDictFull.real
+        proc ::tacky_messagestore::Snit_methodRowToDictFull {type selfns win self row} {
+            error "database is locked"
+        }
+        try {
+            set r [list [catch {fault_page alice@example.com} err] $err]
+        } finally {
+            rename ::tacky_messagestore::Snit_methodRowToDictFull {}
+            rename ::tacky_messagestore::Snit_methodRowToDictFull.real ::tacky_messagestore::Snit_methodRowToDictFull
+        }
+        lappend r [fault_take] [dict get [lindex [fault_page alice@example.com] 0] content body]
+    } -result {1 {database is locked} {} hi}
+
+test fault-storage-error-is-told-from-a-bug \
+    {StorageError: SQLite's busy, full, I/O and corrupt words and a closed store are the storage's; any other error is a fault} \
+    -body {
+        lmap {m ec} {
+            {database is locked} NONE
+            {database or disk is full} NONE
+            {disk I/O error} NONE
+            {database disk image is malformed} NONE
+            {store is closed} {TACKY tacky::core::storage 10 CLOSED}
+            {missing value to go with key} NONE
+            {can't read "x": no such variable} NONE
+            {no such column: foo} NONE
+        } { ::tacky_messagestore::StorageError $m [dict create -errorcode $ec] }
+    } -result {1 1 1 1 1 0 0 0}

@@ -2552,7 +2552,13 @@ snit::type tacky_message {
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
                 # Fault), the rest of the page filed and committed; it used
-                # to take the whole page back with it.
+                # to take the whole page back with it. An error of the
+                # storage's own (messagestore StorageError: a busy or full
+                # file, a disk error) is no bug in the filing and still
+                # takes the whole page back: raised, the page is not
+                # committed, its frontier not moved, and the next connect
+                # walks it again (until it did, the results that met a
+                # lock held by a `storage export` were lost for good).
                 set code [catch {$messagestore transaction {
                     # One pass: a `continue` below ends the result here, inside
                     # the savepoint (out of the method it would be an error).
@@ -2774,6 +2780,9 @@ snit::type tacky_message {
                         }
                     }
                 }} err opts]
+                if {$code == 1 && [$messagestore StorageError $err $opts]} {
+                    return -options $opts $err
+                }
                 if {$code == 1} {
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
