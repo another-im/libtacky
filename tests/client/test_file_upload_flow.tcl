@@ -769,6 +769,121 @@ test file-upload-gateway-put-failure-then-own-failure-fails \
         list [xsearch $req request -get @size] [llength [upf_events <Transfer>]] [upf_last] $::upf_res
     } -result {2048 2 {failed {PUT status=ok code=500}} {}}
 
+# H-3 of the tackygram 0.5 audit: the way from a gateway to the account's
+# own service checks that service's limit, with the 16 bytes of AES-GCM's
+# tag, before the file is encrypted; message's pre-check is skipped for a
+# gateway's chat, so a file of gigabytes was encrypted to a temp copy only
+# for the limit to refuse it. upf_count_encrypts counts the encryptions
+# while its body runs.
+proc upf_count_encrypts {body} {
+    set ::upf_encrypts 0
+    # renamed within its namespace, where its body resolves its own calls
+    rename ::tacky::omemo::media_encrypt_file ::tacky::omemo::upf_media_encrypt_file
+    proc ::tacky::omemo::media_encrypt_file {args} {
+        incr ::upf_encrypts
+        upf_media_encrypt_file {*}$args
+    }
+    try {
+        uplevel 1 $body
+    } finally {
+        rename ::tacky::omemo::media_encrypt_file ""
+        rename ::tacky::omemo::upf_media_encrypt_file ::tacky::omemo::media_encrypt_file
+    }
+    return $::upf_encrypts
+}
+
+test file-upload-gateway-without-uploads-over-our-limit-fails-before-encrypting \
+    {a gateway's chat whose JID lists no uploads, sent to the account's own service, fails on that service's limit with the tag counted, nothing encrypted} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set n [upf_count_encrypts {
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info 0
+            upf_serve_disco 2050
+        }]
+        list $n [upf_last] [catch {upf_request urn:xmpp:http:upload:0}]
+    } -result {0 {failed {file exceeds server limit (2064 > 2050)}} 1}
+
+test file-upload-gateway-put-failure-over-our-limit-fails-before-encrypting \
+    {a failed PUT to the gateway's slot whose file the account's own service would not take fails on that limit, nothing encrypted} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set n [upf_count_encrypts {
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info
+            upf_gw_slot
+            tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 413 -error ""
+            upf_serve_disco 1000
+        }]
+        list $n [upf_last] [llength [upf_events <Transfer>]]
+    } -result {0 {failed {file exceeds server limit (2064 > 1000)}} 1}
+
+test file-upload-gateway-fallback-within-our-limit-encrypts-once \
+    {the same way within the limit encrypts the file once, after the limit was read, and asks the slot for the encrypted size} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set n [upf_count_encrypts {
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info 0
+            set before $::upf_encrypts
+            upf_serve_disco 2064
+        }]
+        list $before $n [xsearch [upf_request urn:xmpp:http:upload:0] request -get @size]
+    } -result {0 1 2064}
+
+# M-2 of the tackygram 0.5 audit: a cancel during the PUT to the gateway's
+# slot cancels the upload, and nothing goes to the account's own service
+# (it ran inside the cancel and was killed by it, after encrypting the
+# file); a PUT that stalls is a failed PUT, and falls back as one.
+test file-upload-gateway-put-cancelled-does-not-fall-back \
+    {a cancel while the file goes to the gateway's slot ends the upload cancelled: no discovery of our service, nothing encrypted} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        set n [upf_count_encrypts {
+            upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+            upf_gw_info
+            upf_gw_slot
+            $::_client conn clear
+            $::_client file cancel -id 7700
+        }]
+        list $n [upf_last] [catch {upf_request http://jabber.org/protocol/disco#items}] \
+            [llength [upf_events <TransferCancel>]] $::upf_res
+    } -result {0 {idle {}} 1 1 {}}
+
+test file-upload-gateway-put-stalled-falls-back-to-our-service \
+    {a PUT to the gateway's slot with no progress for the watch's time is dropped and the file goes once to the account's own service, encrypted, the upload still live} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        set t1 [lindex [upf_events <Transfer>] 0]
+        $::_client file Abort 7700 failed timeout
+        set states [lmap u [upf_events <Update>] { dict get $u -state }]
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t2 [lindex [upf_events <Transfer>] end]
+        tacky file transfer_done -id [dict get $t2 -id] -status 201 -error ""
+        list [expr {"failed" in $states}] [llength [upf_events <TransferCancel>]] \
+            [xsearch $req -get @to] [xsearch $req request -get @size] \
+            [expr {[dict get $t1 -id] ne [dict get $t2 -id]}] [string match aesgcm://* $::upf_res] [upf_last]
+    } -result {0 1 upload.test.example.com 2064 1 1 {done {}}}
+
+test file-upload-gateway-put-stalled-twice-fails \
+    {a stall at the account's own service after the gateway's is the end: the upload fails timeout} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+        upf_gw_info
+        upf_gw_slot
+        $::_client file Abort 7700 failed timeout
+        upf_serve_disco
+        upf_serve_slot
+        $::_client file Abort 7700 failed timeout
+        list [llength [upf_events <Transfer>]] [upf_last]
+    } -result {2 {failed timeout}}
+
 test file-upload-gateway-not-registered-is-not-asked \
     {a gateway domain at subscription from or none, or not in the roster, is not asked: the account's own service at once} \
     {*}$upf_env -body {

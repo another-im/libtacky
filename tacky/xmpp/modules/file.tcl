@@ -436,9 +436,19 @@ snit::type tacky_file {
     # caller's, in that order or should a completion have been queued
     # already. The Terminal below is then a no-op, or the only report for a
     # transfer that never reached the wire.
+    #
+    # A PUT to a gateway's slot that stalls (the watch's timeout, M-2 of
+    # the tackygram 0.5 audit) is a failed PUT like any other: it goes to
+    # the account's own service once (GatewayPutFailed, which drops the
+    # stalled request without its completion), and the transfer lives on.
     method Abort {id state reason} {
         if {![info exists Transfers($id)]} return
         set t $Transfers($id)
+        if {$state eq "failed" && $reason eq "timeout" && [dict get $t phase] eq "put"
+                && [dict exists $t gwfallback] && [dict get $t abortstate] eq ""} {
+            dict set Transfers($id) timer ""
+            if {[$self GatewayPutFailed $id "PUT: stalled"]} return
+        }
         dict set Transfers($id) abortstate $state
         dict set Transfers($id) abortreason $reason
         if {[dict get $t httptoken] ne ""} {
@@ -2235,21 +2245,19 @@ snit::type tacky_file {
         $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
     }
 
-    # Upload $id to the account's own service: encrypted first when
-    # $encrypt says, then discovery, the slot and the PUT.
+    # Upload $id to the account's own service: discovery, the service's
+    # limit against the size that goes up (AES-GCM's 16-byte tag added
+    # when $encrypt says), then the file encrypted, the slot and the PUT.
+    # The limit before the encryption (H-3 of the tackygram 0.5 audit): a
+    # file for a gateway's chat skips message's pre-check, and its way to
+    # this service (the gateway giving no slot, a failed PUT) encrypted a
+    # file of gigabytes to a temp copy only for the limit to refuse it.
     method UploadOwn {id path name mime encrypt personal} {
-        set putPath $path
-        if {$encrypt} {
-            if {[catch {$self EncryptToTemp $path} enc]} {
-                $self Terminal $id failed "encrypt: $enc"
-                return
-            }
-            lassign $enc putPath key iv
-            dict set Transfers($id) tmpfile $putPath
-            dict set Transfers($id) mediakey $key
-            dict set Transfers($id) mediaiv  $iv
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
         }
-        set size [file size $putPath]
+        set size [expr {[file size $path] + ($encrypt ? 16 : 0)}]
         dict set Transfers($id) total $size
         dict set Transfers($id) encrypt $encrypt
         # Discovery and the slot IQ under the same watch (paused while the
@@ -2258,7 +2266,7 @@ snit::type tacky_file {
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $putPath $size $name $mime $personal]
+            [dict get $Transfers($id) serial] $path $size $name $mime $personal]
     }
 
     # The gateway's answer for upload $id: its service and limit, or ""
@@ -2413,8 +2421,21 @@ snit::type tacky_file {
             $self Terminal $id failed "file exceeds server limit ($size > $max)"
             return
         }
+        set putPath $path
+        if {[dict get $Transfers($id) encrypt]} {
+            if {[catch {$self EncryptToTemp $path} enc]} {
+                $self Terminal $id failed "encrypt: $enc"
+                return
+            }
+            lassign $enc putPath key iv
+            dict set Transfers($id) tmpfile $putPath
+            dict set Transfers($id) mediakey $key
+            dict set Transfers($id) mediaiv  $iv
+            set size [file size $putPath]
+            dict set Transfers($id) total $size
+        }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForUpload $id $serial $path $mime]
+            [mymethod OnSlotForUpload $id $serial $putPath $mime]
     }
 
     # {jid maxsize} of the service a transfer goes to: the personal storage
@@ -2481,8 +2502,14 @@ snit::type tacky_file {
     # service, under the rule that service has for the chat: encrypted
     # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
     # never the gateway's plain exception. 1 when that upload started.
+    #
+    # Not for a transfer being ended (M-2 of the tackygram 0.5 audit): a
+    # cancel's or a shutdown's Abort cancels the PUT, whose completion
+    # comes here inside Abort, which ends the transfer right after; the
+    # stall Abort takes this way itself, before anything is ended.
     method GatewayPutFailed {id why} {
         if {![dict exists $Transfers($id) gwfallback]} { return 0 }
+        if {[dict get $Transfers($id) abortstate] ne ""} { return 0 }
         lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
         jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
         dict unset Transfers($id) gwfallback
