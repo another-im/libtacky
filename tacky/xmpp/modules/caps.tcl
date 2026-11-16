@@ -892,7 +892,12 @@ snit::type tacky_caps {
     method OnPresence {stanza} {
         set from [xsearch $stanza -get @from]
         lassign [$self peerKey $stanza] node ver
-        $self NoteVer $from $ver
+        # A room occupant's new ver is the occupant's, not the room's: the
+        # bare JID is the room, whose answer stays (the TG5B review of
+        # 1.2.14, L6).
+        if {![llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} {
+            $self NoteVer $from $ver
+        }
         if {$node ne "urn:xmpp:caps"} {
             set cNodes [xsearch $stanza c -ns http://jabber.org/protocol/caps]
             if {[llength $cNodes] == 0} return

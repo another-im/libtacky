@@ -109,9 +109,13 @@
 # forgotten (another device removed it), and one it never took (its publish
 # refused, or not answered) is published again; while
 # online, the node's events do the same (pubsub.tcl -own-only), a
-# retraction forgets its pack, and a purge or deletion of the node forgets
+# retraction forgets its pack (not a restricted one, on no node), and a purge or deletion of the node forgets
 # every pack that was on it (a restricted one, never published, stays, as
-# does one whose publish the server has not taken).
+# does one whose publish the server has not taken). A pack whose stickers
+# are on a host of a gateway the account is registered with (GatewayHosted,
+# since 1.2.14: one imported from a gateway before 1.2.14 kept it as
+# restricted) is retracted from the node there and kept as restricted,
+# never taken or published again as a pack of the account's own.
 # The disco features are urn:xmpp:stickers:0 and its +notify. A pack is
 # published with publish-options persist_items, max_items max and
 # access_model open (the XEP's SHOULD: others may fetch what we share), and
@@ -166,6 +170,10 @@ snit::type tacky_stickers {
     # it came from, "" for an https: document), asked again from here; a
     # new session, or an event of J's node, drops it.
     variable PackCache {}
+    # The catalogue pages waiting to be asked again (OnCatalogue's retry):
+    # key -> after id, cancelled with the module.
+    variable RetryTimers {}
+    variable RetrySeq 0
 
     constructor args {
         $self configurelist $args
@@ -183,6 +191,9 @@ snit::type tacky_stickers {
     }
 
     destructor {
+        # A page waiting to be asked again would call into a module that is
+        # gone (the TG5B review of 1.2.14, L5).
+        dict for {k aid} $RetryTimers { after cancel $aid }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NS}
     }
@@ -390,6 +401,11 @@ snit::type tacky_stickers {
             -command [mymethod OnCatalogue $walk $command $onerror]
     }
 
+    method CatalogueRetry {k walk command onerror} {
+        dict unset RetryTimers $k
+        $self CataloguePage $walk $command $onerror
+    }
+
     method OnCatalogue {walk command onerror stanza} {
         dict with walk {}
         if {[xsearch $stanza -get @type] ne "result"} {
@@ -400,7 +416,9 @@ snit::type tacky_stickers {
                 if {!$retried} {
                     dict set walk retried 1
                     jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; asked again in $CatalogueRetryMs ms"
-                    after $CatalogueRetryMs [mymethod CataloguePage $walk $command $onerror]
+                    set k [incr RetrySeq]
+                    dict set RetryTimers $k [after $CatalogueRetryMs \
+                        [mymethod CatalogueRetry $k $walk $command $onerror]]
                     return
                 }
                 jlog warn "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza] twice; listed the [llength $items] items before it"
@@ -1102,8 +1120,18 @@ snit::type tacky_stickers {
                                 AND restricted = 0 AND published = 0 AND replaces != ''}]
         set changed 0
         set onNode {}
+        set hosts {}
         foreach item $items {
             set itemId [xsearch $item -get @id]
+            # A gateway's pack an import before 1.2.14 published (the TG5B
+            # review of 1.2.14, L4): its links are the gateway's for this
+            # account, so it leaves the open node and stays here restricted.
+            set pack [lindex [xsearch $item pack -ns $NS] 0]
+            if {$pack ne "" && ![catch {ParsePack $pack} info]
+                    && [$self GatewayHosted $info hosts]} {
+                incr changed [$self Unpublish $itemId $info]
+                continue
+            }
             lappend onNode $itemId
             if {$itemId in $replaced} continue
             incr changed [$self TakeOwn $item]
@@ -1111,10 +1139,16 @@ snit::type tacky_stickers {
         foreach {id published replaces xml} [$db eval {
                 SELECT id, published, replaces, xml FROM sticker_pack
                 WHERE account_id = $acc AND restricted = 0}] {
+            set pack [::tacky::core::xml::parse $xml]
+            if {![catch {ParsePack $pack} info] && [$self GatewayHosted $info hosts]} {
+                if {$id in $onNode} continue
+                $self Restrict $id
+                set changed 1
+                continue
+            }
             if {$id in $onNode} {
                 if {!$published} { $self Published $id $replaces }
             } elseif {!$published} {
-                set pack [::tacky::core::xml::parse $xml]
                 # One that does not verify is never published (Import).
                 if {![PackVerifies $pack]} continue
                 jlog inform "stickers: the pack $id was never taken by our node; publishing it again"
@@ -1125,6 +1159,68 @@ snit::type tacky_stickers {
             }
         }
         if {$changed} { $client emit stickers <PacksChanged> }
+    }
+
+    # Whether a pack's stickers are on a host of a gateway the account is
+    # registered with: a URL's host, or a domain it is under (not ours or
+    # one above ours), a roster item at subscription to or both, as
+    # import_pack's AtGateway takes a gateway. $hostsVar caches each
+    # host's answer for the caller's walk. A gateway whose HTTP side is on
+    # another host is not known by this.
+    method GatewayHosted {info hostsVar} {
+        upvar 1 $hostsVar hosts
+        set own [string tolower [jid domain [$client cget -jid]]]
+        foreach st [dict get $info stickers] {
+            foreach url [dict get $st urls] {
+                set host [attachment_url_host $url]
+                if {$host eq ""} continue
+                if {![dict exists $hosts $host]} {
+                    set at 0
+                    set labels [split [string trimright $host .] .]
+                    for {set i 0} {$i < [llength $labels] - 1} {incr i} {
+                        set dom [join [lrange $labels $i end] .]
+                        if {[host_within $own $dom]} break
+                        if {![catch {$client roster subscription -jid $dom} sub]
+                                && $sub in {to both}} {
+                            set at 1
+                            break
+                        }
+                    }
+                    dict set hosts $host $at
+                }
+                if {[dict get $hosts $host]} { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # A gateway's pack $id found on our own node ($info, its parse): kept
+    # here as restricted (in place, or taken when the store lacks it) and
+    # its item retracted. 1 (the packs changed).
+    method Unpublish {id info} {
+        jlog inform "stickers: pack $id on our own node is a gateway's; retracted, kept here as restricted"
+        if {[$self Has $id]} {
+            $self Restrict $id
+        } else {
+            dict set info restricted 1
+            if {[catch {$self Keep $info} err]} {
+                jlog warn "stickers: the gateway's pack $id cannot be kept: $err"
+            }
+        }
+        $self Retract $id [list apply {{id stanza} {
+            if {[xsearch $stanza -get @type] ne "result"} {
+                jlog warn "stickers: the gateway's pack $id was not retracted from our node: [stanza_error_text $stanza]"
+            }
+        }} $id]
+        return 1
+    }
+
+    # Pack $id held here, kept as restricted from now on: never published.
+    method Restrict {id} {
+        set db [$self Db]
+        set acc [$client account_id]
+        $db eval {UPDATE sticker_pack SET restricted = 1, published = 0
+                  WHERE account_id = $acc AND id = $id}
     }
 
     # One item of our own node: kept, as published, when it verifies and is
@@ -1169,7 +1265,9 @@ snit::type tacky_stickers {
         }
         foreach r [xsearch $event items retract] {
             set id [xsearch $r -get @id]
-            if {$id ne "" && [$self Has $id]} {
+            # A restricted pack is on no node: its retraction is a gateway
+            # pack's leaving it (Unpublish), here or on another device.
+            if {$id ne "" && [$self Has $id] && ![$self Restricted $id]} {
                 $self Forget $id
                 set changed 1
             }
