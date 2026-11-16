@@ -580,6 +580,20 @@ test tags-match-every-criterion-required {criteria are ANDed: one row passing al
         list [tags_match $read] [tags_match $all4] [tags_match $none]
     } -result {alice@example.com bob@example.com {}}
 
+# Since 1.2.14: a chat marked unread (chatlist mark_unread) is one of the
+# Unread tag's, as the hosts' own Unread filters count it, and none of an
+# `unread 0` tag's.
+test tags-match-unread-counts-a-chat-marked-unread {unread 1 holds for a chat marked unread with no unread message, unread 0 for neither} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster bob@example.com name Bob
+        tags_roster carol@example.com name Carol
+        tags_message bob@example.com
+        $::_client chatlist mark_unread -jid alice@example.com -on 1
+        set read [dict get [tacky tags set -name R -filter {unread 0}] id]
+        list [tags_match unread] [tags_match $read]
+    } -result {{alice@example.com bob@example.com} carol@example.com}
+
 test tags-match-over-two-accounts {match answers every signed-in account's rows, each with its account; accounts narrows to the ones named} \
     {*}$tags_env -body {
         set c2 [tags_second]
