@@ -110,10 +110,17 @@ namespace eval ::test::strangers_int {
 
     # Alice writes to Bob under OMEMO (the issue's first message): the
     # send waits for his keys, fetched though he is no contact; her row's
-    # encryption.
+    # encryption. Bob's device is on both his lists on the server first:
+    # his catch-up can be done before his fresh device is published, and a
+    # list Alice reads then names no device (an earlier case's, retired),
+    # so her send fails at once as one to a peer with no OMEMO, and as a
+    # stranger's his list's +notify never reaches her (2 runs in 4 on a
+    # loaded host, Prosody mostly).
     proc aliceWritesSealed {body} {
         variable ALICE
         variable BOB
+        set bob [tacky client $BOB]
+        waitUntil {[llength [$bob omemo ListedProfiles $BOB [$bob omemo device_id]]] == 2} 30000
         set alice [tacky client $ALICE]
         $alice omemo set_enabled -jid $BOB -value 1
         await message <Confirmed> -acc $ALICE -jid $BOB {
