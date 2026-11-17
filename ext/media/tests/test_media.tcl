@@ -837,7 +837,7 @@ test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.6's fla
     set c [rtc capabilities $h]
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
         [dict get $c sendonly] [dict get $c frameTransform]
-} -cleanup { rtc close $h } -result {1.5 1 1 1 1}
+} -cleanup { rtc close $h } -result {1.6 1 1 1 1}
 
 # -- the test hooks -------------------------------------------------------------
 
