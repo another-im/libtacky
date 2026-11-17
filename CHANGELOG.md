@@ -12,6 +12,11 @@ Host-visible
   `author_jid`, `updated`, and its title where the node has none).
 - `microblog publish -geoloc {lat lon}` puts the post's place in its
   entry (XEP-0277 §6); MicroblogPost gains `lat` and `lon`.
+- `microblog publish -xhtml` publishes rich content (`<content
+  type='xhtml'>`, any feed). MicroblogPost `xhtml` is now sanitised to
+  XEP-0071's recommended elements and safe links, bounded, and comes
+  from the content as well as the title (before: the title's markup as
+  it came).
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day

@@ -46,7 +46,7 @@ if 0 {
     #29 wave 3).
 
     Tacky API (since 1.2.0; FEED is ?-jid S? ?-node N?):
-        microblog publish -acc A FEED -title T ?-content C? ?-id I?
+        microblog publish -acc A FEED -title T ?-content C|-xhtml X? ?-id I?
             ?-reply_to URI? ?-via URI? ?-links L? ?-enclosures L?
             ?-categories L? ?-comments 0|1? ?-access M?
             ?-geoloc {LAT LON}?                          -> the item id
@@ -82,9 +82,12 @@ if 0 {
         microblog::item_uri jid node id  -> xmpp:jid?;node=N;item=I (RFC 5122)
         microblog::parse_item_uri uri    -> {jid J node N item I} or ""
         microblog::link entry rel ?title?-> the first such link's href, or ""
+        microblog::xhtml_clean div       -> the <div/> with XEP-0071's
+                                            recommended elements alone, or ""
 
     An entry dict: atom_id title title_type (text|xhtml) title_xhtml (the
-    <div/> node when xhtml) content content_type author author_jid
+    <div/> node when xhtml) content content_type content_xhtml (the same,
+    since 1.3.0) author author_jid
     published updated (XEP-0082 strings, as written) categories links (each
     {rel href type title ref}, every <link/> in order: alternate, related,
     replies, via, enclosure) in_reply_to (each {ref href type}) generator
@@ -111,6 +114,143 @@ proc microblog::text_of {node} {
     return $out
 }
 
+# XEP-0071's recommended profile (§7): the only elements an XHTML post
+# keeps, and per element the attributes, each checked by XhtmlAttr. What
+# else the markup holds is unwrapped to its text, but for the elements
+# whose text is no text (script, style) and any foreign namespace, which go
+# whole. Bounded: MaxXhtmlElements elements, MaxXhtmlDepth deep (deeper is
+# text), MaxXhtmlText characters of text.
+namespace eval microblog {
+    variable XHTML_KEEP {a {href} blockquote {} br {} cite {} em {} img {src alt}
+        li {} ol {} p {} span {} strong {} ul {}}
+    variable XHTML_DROP {script style head title object embed iframe template}
+    variable MaxXhtmlElements 1000
+    variable MaxXhtmlDepth 32
+    variable MaxXhtmlText 32768
+    variable MaxXhtmlInput 65536
+}
+
+# The sanitised copy of an XHTML <div/> (an Atom title or content's,
+# XEP-0277 §2.3.1), a <div xmlns='http://www.w3.org/1999/xhtml'/> holding
+# XEP-0071's recommended elements alone, or "" when nothing is left (since
+# 1.3.0; before, a post's xhtml was the publisher's markup as it came).
+proc microblog::xhtml_clean {div} {
+    variable NS_XHTML
+    set budget [dict create elements 0 text 0]
+    set pieces {}
+    if {[dict getdef $div ns ""] eq $NS_XHTML} {
+        set pieces [XhtmlInner $div 1 budget]
+    }
+    set out [XhtmlNode div {} $pieces]
+    if {[string trim [text_of $out]] eq "" && ![llength [dict get $out children]]} { return "" }
+    return $out
+}
+
+# The pieces ({text T} or {node N}) of an element's contents, cleaned.
+proc microblog::XhtmlInner {n depth budgetVar} {
+    upvar 1 $budgetVar budget
+    set out [XhtmlText [dict get $n body] budget]
+    foreach c [dict get $n children] {
+        lappend out {*}[XhtmlPieces $c $depth budget]
+        lappend out {*}[XhtmlText [dict get $c tail] budget]
+    }
+    return $out
+}
+
+proc microblog::XhtmlText {text budgetVar} {
+    upvar 1 $budgetVar budget
+    variable MaxXhtmlText
+    if {$text eq ""} { return {} }
+    set left [expr {$MaxXhtmlText - [dict get $budget text]}]
+    if {$left <= 0} { return {} }
+    set text [string range $text 0 $left-1]
+    dict incr budget text [string length $text]
+    list [list text $text]
+}
+
+# One element as pieces: itself, cleaned, when the profile keeps it and
+# the bounds allow; else its contents; nothing for a dropped one.
+proc microblog::XhtmlPieces {n depth budgetVar} {
+    upvar 1 $budgetVar budget
+    variable NS_XHTML
+    variable XHTML_KEEP
+    variable XHTML_DROP
+    variable MaxXhtmlElements
+    variable MaxXhtmlDepth
+    set tag [string tolower [dict get $n tag]]
+    if {[dict getdef $n ns ""] ne $NS_XHTML || $tag in $XHTML_DROP} { return {} }
+    set inner [XhtmlInner $n [expr {$depth + 1}] budget]
+    if {![dict exists $XHTML_KEEP $tag] || $depth > $MaxXhtmlDepth
+            || [dict get $budget elements] >= $MaxXhtmlElements} {
+        return $inner
+    }
+    dict incr budget elements
+    set attrs {}
+    dict for {k v} [dict getdef $n attrs {}] {
+        set k [string tolower $k]
+        if {$k in [dict get $XHTML_KEEP $tag] && [XhtmlAttr $k $v]} { dict set attrs $k $v }
+    }
+    list [list node [XhtmlNode $tag $attrs $inner]]
+}
+
+# An attribute's value is kept: a link to http(s), xmpp or mailto, a
+# picture from http(s), alt text of at most 1024 characters.
+proc microblog::XhtmlAttr {name value} {
+    switch -- $name {
+        href {
+            expr {[string length $value] <= 2048
+                && [regexp -nocase {^(https?://|xmpp:|mailto:)[^\s<>"]+$} $value]}
+        }
+        src {
+            expr {[string length $value] <= 2048 && [regexp -nocase {^https?://[^\s<>"]+$} $value]}
+        }
+        alt { expr {[string length $value] <= 1024} }
+        default { return 0 }
+    }
+}
+
+proc microblog::XhtmlNode {tag attrs pieces} {
+    variable NS_XHTML
+    set body ""
+    set children {}
+    foreach p $pieces {
+        lassign $p kind v
+        if {$kind eq "text"} {
+            if {[llength $children]} {
+                set last [lindex $children end]
+                dict append last tail $v
+                lset children end $last
+            } else {
+                append body $v
+            }
+        } else {
+            lappend children [dict replace $v tail ""]
+        }
+    }
+    dict create tag $tag ns $NS_XHTML attrs $attrs children $children body $body tail ""
+}
+
+# The <div/> of markup a host hands publish's -xhtml: a <div/> in the XHTML
+# namespace as it is, anything else (a fragment, an element of another
+# name) put inside one; cleaned (xhtml_clean). An error for markup that
+# does not parse, is too long, or leaves nothing.
+proc microblog::xhtml_arg {markup} {
+    variable NS_XHTML
+    variable MaxXhtmlInput
+    if {[string length $markup] > $MaxXhtmlInput} { error "-xhtml is over $MaxXhtmlInput characters" }
+    set m [string trim $markup]
+    set div ""
+    if {![catch {::tacky::core::xml::parse $m} n] && [dict get $n tag] eq "div"
+            && [dict getdef $n ns ""] eq $NS_XHTML} {
+        set div $n
+    } elseif {[catch {::tacky::core::xml::parse "<div xmlns='$NS_XHTML'>$m</div>"} div]} {
+        error "-xhtml is not XHTML markup"
+    }
+    set clean [xhtml_clean $div]
+    if {$clean eq ""} { error "-xhtml holds no text XEP-0071 keeps" }
+    return $clean
+}
+
 # The Atom <entry/> of an entry dict (see the header). Empty fields are
 # left out; the order is the XEP's examples'.
 proc microblog::entry_node {entry} {
@@ -132,7 +272,9 @@ proc microblog::entry_node {entry} {
         } else {
             j title -type text -body [dict get $e title]
         }
-        if {[dict get $e content] ne ""} {
+        if {[dict get $e content_type] eq "xhtml" && [dict getdef $e content_xhtml ""] ne ""} {
+            j content -type xhtml { j #as-is [dict get $e content_xhtml] }
+        } elseif {[dict get $e content] ne ""} {
             j content -type [dict get $e content_type] -body [dict get $e content]
         }
         foreach l [dict get $e links] {
@@ -177,7 +319,7 @@ proc microblog::parse_entry {node} {
         lindex [xsearch $node $tag -ns http://www.w3.org/2005/Atom] 0
     }}}
     set e [dict create atom_id "" title "" title_type text title_xhtml "" \
-        content "" content_type text author "" author_jid "" published "" \
+        content "" content_type text content_xhtml "" author "" author_jid "" published "" \
         updated "" categories {} links {} in_reply_to {} generator "" geoloc ""]
     foreach {key tag} {atom_id id published published updated updated} {
         set n [{*}$atom $node $tag]
@@ -191,7 +333,7 @@ proc microblog::parse_entry {node} {
         dict set e ${key}_type $type
         set div [lindex [xsearch $n div -ns $NS_XHTML] 0]
         if {$type eq "xhtml" && $div ne ""} {
-            if {$key eq "title"} { dict set e title_xhtml $div }
+            dict set e ${key}_xhtml $div
             dict set e $key [string trim [text_of $div]]
         } else {
             dict set e $key [string trim [text_of $n]]
@@ -490,8 +632,14 @@ snit::type tacky_microblog {
         set comments [microblog::link $e replies comments]
         if {[microblog::parse_item_uri $comments] eq ""} { set comments "" }
         set place [expr {[dict get $e geoloc] eq "" ? "" : [geoloc_parse [dict get $e geoloc]]}]
-        set xhtml [expr {[dict get $e title_xhtml] eq ""
-            ? "" : [::tacky::core::xml::write [dict get $e title_xhtml]]}]
+        # The markup sanitised (XEP-0071's recommended profile): the
+        # content's, else the title's.
+        set xhtml ""
+        foreach k {content_xhtml title_xhtml} {
+            if {[dict get $e $k] eq ""} continue
+            set clean [microblog::xhtml_clean [dict get $e $k]]
+            if {$clean ne ""} { set xhtml [::tacky::core::xml::write $clean]; break }
+        }
         set v [dict create id $id jid $service node $node \
             atom_id [dict get $e atom_id] title [dict get $e title] \
             content [dict get $e content] xhtml $xhtml \
@@ -576,6 +724,16 @@ snit::type tacky_microblog {
             error "microblog publish: -access is one of [join $ACCESS_MODELS {, }], not \"$access\""
         }
         if {[dict exists $args -geoloc]} { GeolocArg [dict get $args -geoloc] }
+        if {[dict getdef $args -xhtml ""] ne ""} {
+            if {[dict getdef $args -content ""] ne ""} {
+                error "microblog publish: -content and -xhtml are the one <content/>: give one"
+            }
+            if {[catch {microblog::xhtml_arg [dict get $args -xhtml]} div]} {
+                error "microblog publish: $div"
+            }
+            # Checked here, built again where the entry is.
+            dict set args -xhtml [::tacky::core::xml::write $div]
+        }
         foreach k {-reply_to -via} {
             set u [dict getdef $args $k ""]
             if {$u ne "" && [microblog::parse_item_uri $u] eq ""} {
@@ -612,6 +770,14 @@ snit::type tacky_microblog {
             j lat -body [dict get $loc lat]
             j lon -body [dict get $loc lon]
         }
+    }
+
+    # The entry fields of -xhtml's checked markup: content_type xhtml and
+    # its <div/>, with its text as content; none without.
+    proc XhtmlContent {markup} {
+        if {$markup eq ""} { return {} }
+        set div [::tacky::core::xml::parse $markup]
+        list content_type xhtml content_xhtml $div content [string trim [microblog::text_of $div]]
     }
 
     method OnEditFetched {service node id opts command onerror page} {
@@ -710,6 +876,7 @@ snit::type tacky_microblog {
         set entry [dict create \
             atom_id "tag:[jid domain $me],[string range $published 0 9]:posts-$id" \
             title [dict get $opts -title] content [dict getdef $opts -content ""] \
+            {*}[XhtmlContent [dict getdef $opts -xhtml ""]] \
             author [jid username $me] author_jid $me published $published updated $now \
             categories [dict getdef $opts -categories {}] links $links in_reply_to $replies \
             geoloc [GeolocArg [dict getdef $opts -geoloc {}]]]

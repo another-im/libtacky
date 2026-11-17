@@ -1248,7 +1248,7 @@
         "author_jid": {"type": "jid", "required": true, "doc": "The author from the Atom <author><uri/> (xmpp:), '' when none; for a comment, who wrote it, which the node's owner may not be."},
         "categories": {"type": "list<string>", "doc": "The Atom <category term/> values."},
         "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open or (since 1.2.1) the link is no xmpp: item URI."},
-        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1)."},
+        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1). For type='xhtml' it is the markup's text (since 1.3.0 the content's markup is in xhtml)."},
         "enclosures": {"type": "list<string>", "doc": "Since 1.2.0. The media URLs (<link rel='enclosure'/>)."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what retract, comments and comment take."},
         "jid": {"type": "jid", "required": true, "doc": "The feed's service: the bare JID of the person whose PEP node it is, a pubsub service, or for a comment the comments node's service."},
@@ -1264,7 +1264,7 @@
         "uri": {"type": "string", "required": true, "doc": "The entry's own xmpp: URI (xmpp:<jid>?;node=<node>;item=<id>), what publish's reply_to takes."},
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether author_jid is confirmed: the service stamps the item with that bare JID as publisher, or names none and author_jid is the service itself (a person's PEP node). A repost names its original author unverified; anything else unverified is only the publisher's word."},
         "via": {"type": "string", "doc": "For a repost, the original's URI (<link rel='via'/>); '' when none."},
-        "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text. It is the publisher's markup as it came, scripts, styles and links included: a host renders it only through a sanitiser of its own (said since 1.2.1)."}
+        "xhtml": {"type": "string", "doc": "The content as XHTML (type='xhtml'), else the title's, as a <div xmlns='http://www.w3.org/1999/xhtml'/>; '' when the entry has only text. Since 1.3.0 sanitised: only XEP-0071's recommended elements (a, blockquote, br, cite, em, img, li, ol, p, span, strong, ul), with href (http, https, xmpp, mailto), src (http, https) and alt alone; script, style and foreign-namespace elements go whole, others are unwrapped to their text; at most 1000 elements, 32 deep, 32768 characters of text. Before 1.3.0 it was the title's markup as it came."}
       }
     },
     "MixChannel": {
@@ -7802,7 +7802,8 @@
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."},
             "reply_to": {"type": "string", "required": false, "doc": "The post or comment this answers, as its MicroblogPost.uri (<thr:in-reply-to/>)."},
             "title": {"type": "string", "required": true, "doc": "The post's text, or its title when content is given."},
-            "via": {"type": "string", "required": false, "doc": "Repost: the original's MicroblogPost.uri (<link rel='via'/>), its author kept as the entry's."}
+            "via": {"type": "string", "required": false, "doc": "Repost: the original's MicroblogPost.uri (<link rel='via'/>), its author kept as the entry's."},
+            "xhtml": {"type": "string", "required": false, "doc": "Since 1.3.0. Rich content in place of content (XEP-0277 §2.3.1, XEP-0472 §4.2.1): XHTML markup, a <div xmlns='http://www.w3.org/1999/xhtml'/> or a fragment to go inside one, cleaned to XEP-0071's recommended profile (as MicroblogPost.xhtml is) and published as <content type='xhtml'/>. Refused beside content, over 65536 characters, when it does not parse, or when nothing is left once cleaned."}
           },
           "reply": "string"
         },

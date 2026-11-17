@@ -319,6 +319,51 @@ test microblog-a-post-can-carry-its-place \
             [dict exists $plain lat] $bad [expr {[llength [mb_written]] == $n}]
     } -result {48.171761 -3.3667986 48.171761 -3.3667986 0 {error error error} 1}
 
+test microblog-a-post-can-be-xhtml \
+    {publish -xhtml puts the markup, cleaned to XEP-0071's recommended profile, in <content type='xhtml'/> inside an XHTML <div/> (XEP-0277 §2.3.1, since 1.3.0), a fragment wrapped in one; with -content as well, or markup that keeps nothing, it is refused} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title Cafe -comments 0 -xhtml {<p>at the <strong>Café</strong><script>alert(1)</script></p>}
+        set pub [mb_wire [mb_last]]
+        set c [lindex [xsearch $pub pubsub publish item entry content -ns $::ATOM] 0]
+        set div [lindex [xsearch $c div -ns http://www.w3.org/1999/xhtml] 0]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call publish -acc $acc -title x -content y -xhtml <p>z</p>] 0] \
+            [lindex [mb_call publish -acc $acc -title x -xhtml {<script>x</script>}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -xhtml {<p>unclosed}] 0]]
+        list [xsearch $c -get @type] [::tacky::core::xml::write $div] $bad [expr {[llength [mb_written]] == $n}]
+    } -result {xhtml {<div xmlns='http://www.w3.org/1999/xhtml'><p>at the <strong>Café</strong></p></div>} {error error error} 1}
+
+test microblog-a-posts-xhtml-is-sanitised-on-read \
+    {a post's xhtml (its content's, else its title's) keeps XEP-0071's recommended elements with safe href, src and alt only: script and style go whole, unknown elements and attributes are unwrapped or dropped, javascript: links lose their href (since 1.3.0)} \
+    {*}$common -body {
+        set X http://www.w3.org/1999/xhtml
+        set raw "<entry xmlns='$::ATOM'><title>t</title><content type='xhtml'><div xmlns='$X'>\
+<p style='color:red' onclick='steal()'>Hi <a href='javascript:alert(1)'>x</a> <a href='https://ok.example/'>y</a></p>\
+<script>evil()</script><style>p{}</style><font color='red'>plain</font>\
+<img src='data:image/png;base64,AA' alt='a'/><img src='https://up.example/p.png' alt='p'/>\
+<svg xmlns='http://www.w3.org/2000/svg'><text>svg</text></svg></div></content><published>2026-11-01T10:00:00Z</published></entry>"
+        set item [mb_wire [j item -id x1 { j #as-is [::tacky::core::xml::parse $raw] }]]
+        set v [$::_client.microblog PostView alice@test.example.com $::MB $item]
+        set titled [mb_wire [j item -id x2 { j #as-is [microblog::entry_node [dict create title_type xhtml \
+            title_xhtml [::tacky::core::xml::parse "<div xmlns='$X'><em>hey</em><iframe src='https://x/'/></div>"]]] }]]
+        list [dict get $v xhtml] [dict get [$::_client.microblog PostView alice@test.example.com $::MB $titled] xhtml] \
+            [dict get [$::_client.microblog PostView alice@test.example.com $::MB [mb_item a1 Plain]] xhtml]
+    } -result {{<div xmlns='http://www.w3.org/1999/xhtml'> <p>Hi <a>x</a> <a href='https://ok.example/'>y</a></p> plain <img alt='a'/><img alt='p' src='https://up.example/p.png'/> </div>} {<div xmlns='http://www.w3.org/1999/xhtml'><em>hey</em></div>} {}}
+
+test microblog-xhtml-is-bounded \
+    {the sanitiser keeps at most 32 levels of elements (deeper is text) and 1000 elements (since 1.3.0)} \
+    -body {
+        set X http://www.w3.org/1999/xhtml
+        set deep "<div xmlns='$X'>[string repeat <span> 40]z[string repeat </span> 40]</div>"
+        set wide "<div xmlns='$X'>[string repeat <br/> 1500]</div>"
+        set d [microblog::xhtml_clean [::tacky::core::xml::parse $deep]]
+        set w [microblog::xhtml_clean [::tacky::core::xml::parse $wide]]
+        set depth 0
+        set n $d
+        while {[llength [dict get $n children]]} { incr depth; set n [lindex [dict get $n children] 0] }
+        list $depth [dict get $n body] [llength [dict get $w children]]
+    } -result {32 z 1000}
+
 # -- reading ------------------------------------------------------------------
 
 test microblog-posts-answers-a-feeds-entries-newest-first \
