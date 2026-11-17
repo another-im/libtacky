@@ -3,6 +3,18 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- `-timestamp` removed from every method; use `-id` (`-message_id` for
+  `groupcall join` and `message select_action`). A call that still passes
+  it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
+  no longer reads a number no row has as its id as a stamp. The 32
+  methods: calls hide, chats pin_message/unpin_message/view, chatsync
+  pin_message/unpin_message, file request_direct, groupcall join/decline,
+  muc accept_invite/decline_invite and message clear_reactions, edit,
+  forward, mark_displayed, mark_own_read, mark_p2p_received,
+  mark_p2p_state, moderate, raw_xml, react, readers, resend, retract,
+  retry, retry_upload, revisions, select_action, send_direct, set_caption,
+  thread_id, uploaded. Events still carry `-timestamp` beside `-id`, and
+  `schedule`'s and `geoloc publish`'s own stamps stay.
 - JIDs are prepared with NFC and checked against PRECIS (RFC 8264) by
   tacky-core's Unicode tables: a decomposed JID is the precomposed one,
   and a part holding an unassigned, default-ignorable or control code

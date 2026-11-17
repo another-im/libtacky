@@ -1618,6 +1618,18 @@ and punctuation: ejabberd and Prosody prepare with nodeprep, which lets
 every stanza from such a user. The Rust `text::precis_check` does
 IdentifierClass strictly for a host that wants it.
 
+**`-timestamp` removed (1.3.0, lane SWP of r13).** A method names a stored
+message by `-id` (Message.id) alone; message.tcl's RowArgs refuses a
+caller's `-timestamp` and puts the row's stamp under `-timestamp` itself
+for the method's body and the handlers it hands on to (otr, mtproto,
+matrix), so module code below the public methods still works on stamps.
+Internal callers of a public method pass the row's id (`messagestore
+idAt`). Kept on purpose: the events' `-timestamp` (beside `-id`), a
+reply's `-reply_to_ts` (deprecated, not part of this removal), the
+scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
+publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
+`row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the
