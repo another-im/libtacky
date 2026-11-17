@@ -1,7 +1,10 @@
 # Part of the xmpp package (xmpp.tcl): the `jid` command.
 #
-# JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation
-# table:
+# JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables:
+# where the core extension is loaded (tacky::core, every build that has a
+# session) its text commands (tacky::core::text::normalize and ::precis,
+# since 1.3.0) give NFC and the PRECIS check; without it both are skipped
+# and a JID is prepared and checked as far as Tcl alone can, as before.
 #
 #   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
 #               own addressing (room@muc?join), never a JID's. A localpart
@@ -21,23 +24,32 @@
 #               control character and no noncharacter (RFC 8264 9.14)
 #               anywhere, no space or " & ' / : < > @ in a localpart
 #               (3.3.1), no space in a domain, and a domain's xn-- labels
-#               decode as Punycode
+#               decode as Punycode. With the core's tables (since 1.3.0),
+#               each prepared part also holds only code points PRECIS
+#               FreeformClass allows (RFC 8264 9: no unassigned, default-
+#               ignorable or control code point, no unjoined Hangul jamo,
+#               RFC 5892's exceptions and contextual rules), and a
+#               localpart no compatibility form (HasCompat: its NFKC is
+#               itself). A localpart's symbols and punctuation, which
+#               IdentifierClass also refuses, are let through: the servers
+#               (nodeprep) register and send such names.
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
-#                            ASCII (width mapping), then Unicode lower case
+#                            ASCII (width mapping), Unicode lower case,
+#                            then NFC
 #                 domain     the IDNA mapping this can do: width mapping,
 #                            the ideographic full stops to '.', a final dot
-#                            dropped, lower case; an xn-- A-label is kept
-#                            as written (the key 0.9.9-alpha1 stored rows
-#                            under, and what the Rust side keeps)
-#                 resource   OpaqueString: non-ASCII spaces to U+0020, and
-#                            otherwise as it is (case counts)
-#               NFC is not applied (Tcl has no table for it): a JID written
-#               precomposed and the same one decomposed stay two JIDs here.
-#               The Rust side (the jid crate) prepares with stringprep --
-#               nodeprep and resourceprep, NFKC and case folding -- so it
-#               also equates compatibility forms (a ligature and its
-#               letters, superscripts) that this does not.
+#                            dropped, lower case, NFC; an xn-- A-label is
+#                            kept as written (the key 0.9.9-alpha1 stored
+#                            rows under)
+#                 resource   OpaqueString: non-ASCII spaces to U+0020, NFC,
+#                            and otherwise as it is (case counts)
+#               NFC needs the core's tables: without them a JID written
+#               precomposed and the same one decomposed stay two JIDs.
+#               Servers prepare with stringprep (nodeprep, resourceprep:
+#               NFKC), so what they send is already NFC; until 1.3.0 a
+#               decomposed JID a user typed or imported named a JID of its
+#               own here.
 #
 # Everything that compares JIDs goes through the preparation: matches-bare,
 # forMe and fromMe compare prepared forms (`compared` gives the form, for a
@@ -166,12 +178,34 @@ proc ::jid::Memo {arr key value} {
     set ${arr}($key) $value
 }
 
-# The localpart as compared: width-mapped, lower case (UsernameCaseMapped
-# without NFC).
+# The localpart as compared: width-mapped, lower case, NFC
+# (UsernameCaseMapped).
 proc ::jid::PrepLocal {s} {
     variable WIDTH
-    if {![string is ascii $s]} { set s [string map $WIDTH $s] }
-    string tolower $s
+    if {[string is ascii $s]} { return [string tolower $s] }
+    Nfc [string tolower [string map $WIDTH $s]]
+}
+
+# $s in NFC by the core's tables; as it is without them (see the header).
+# An ASCII string is its own NFC.
+proc ::jid::Nfc {s} {
+    if {[string is ascii $s] || [info commands ::tacky::core::text::normalize] eq ""
+            || [catch {::tacky::core::text::normalize nfc $s} n]} {
+        return $s
+    }
+    return $n
+}
+
+# Why the prepared non-ASCII part $s of kind $name holds a code point the
+# PRECIS check refuses (see the header), or "" (also without the core).
+proc ::jid::Precis {name s} {
+    if {[string is ascii $s] || [info commands ::tacky::core::text::precis] eq ""} { return "" }
+    if {[catch {::tacky::core::text::precis freeform $s} why]} { return "" }
+    if {$why ne ""} { return "the $name has a code point PRECIS refuses: $why" }
+    if {$name eq "localpart" && [::tacky::core::text::normalize nfkc $s] ne $s} {
+        return "the localpart has a compatibility form (RFC 8264 9.17)"
+    }
+    return ""
 }
 
 # The domain as norm writes it: see the header. With decode 1, as the
@@ -180,7 +214,7 @@ proc ::jid::PrepLocal {s} {
 proc ::jid::PrepDomain {s {decode 1}} {
     variable WIDTH
     variable DOTS
-    if {![string is ascii $s]} { set s [string map [concat $WIDTH $DOTS] $s] }
+    if {![string is ascii $s]} { set s [Nfc [string tolower [string map [concat $WIDTH $DOTS] $s]]] }
     set s [string tolower $s]
     if {[string index $s end] eq "." && [string length $s] > 1} {
         set s [string range $s 0 end-1]
@@ -211,11 +245,11 @@ proc ::jid::Compared {j} {
     Memo Comp $j [jid assemble e]
 }
 
-# The resource as compared: OpaqueString's one mapping.
+# The resource as compared: OpaqueString's one mapping, then NFC.
 proc ::jid::PrepResource {s} {
     variable SPACES
     if {[string is ascii $s]} { return $s }
-    string map $SPACES $s
+    Nfc [string map $SPACES $s]
 }
 
 # RFC 3492 Punycode, the decoding half: the code points an A-label's tail
@@ -313,6 +347,12 @@ proc ::jid::Problem {local domain resource} {
             && [regexp {[/@?[:space:]]} $prepped]} {
         return "the domain has a separator once prepared"
     }
+    # PRECIS, on the prepared forms (RFC 8264 7: the check follows the
+    # mappings and the normalisation).
+    if {![string is ascii $local] && [set why [Precis localpart [PrepLocal $local]]] ne ""} { return $why }
+    if {![string is ascii $domain] && ![catch {PrepDomain $domain 1} prepped]
+            && [set why [Precis domain $prepped]] ne ""} { return $why }
+    if {![string is ascii $resource] && [set why [Precis resource [PrepResource $resource]]] ne ""} { return $why }
     return ""
 }
 

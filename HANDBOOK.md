@@ -3973,7 +3973,7 @@ Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and `xmppnode`; th
 
 Part of the xmpp package (xmpp.tcl): the `jid` command.
 
-JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation table:
+JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where the core extension is loaded (tacky::core, every build that has a session) its text commands (tacky::core::text::normalize and ::precis, since 1.3.0) give NFC and the PRECIS check; without it both are skipped and a JID is prepared and checked as far as Tcl alone can, as before.
 
 ```
   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
@@ -3994,23 +3994,32 @@ JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation table:
               control character and no noncharacter (RFC 8264 9.14)
               anywhere, no space or " & ' / : < > @ in a localpart
               (3.3.1), no space in a domain, and a domain's xn-- labels
-              decode as Punycode
+              decode as Punycode. With the core's tables (since 1.3.0),
+              each prepared part also holds only code points PRECIS
+              FreeformClass allows (RFC 8264 9: no unassigned, default-
+              ignorable or control code point, no unjoined Hangul jamo,
+              RFC 5892's exceptions and contextual rules), and a
+              localpart no compatibility form (HasCompat: its NFKC is
+              itself). A localpart's symbols and punctuation, which
+              IdentifierClass also refuses, are let through: the servers
+              (nodeprep) register and send such names.
   norm        the PRECIS-like preparation JIDs are compared by:
                 localpart  UsernameCaseMapped: fullwidth forms to their
-                           ASCII (width mapping), then Unicode lower case
+                           ASCII (width mapping), Unicode lower case,
+                           then NFC
                 domain     the IDNA mapping this can do: width mapping,
                            the ideographic full stops to '.', a final dot
-                           dropped, lower case; an xn-- A-label is kept
-                           as written (the key 0.9.9-alpha1 stored rows
-                           under, and what the Rust side keeps)
-                resource   OpaqueString: non-ASCII spaces to U+0020, and
-                           otherwise as it is (case counts)
-              NFC is not applied (Tcl has no table for it): a JID written
-              precomposed and the same one decomposed stay two JIDs here.
-              The Rust side (the jid crate) prepares with stringprep --
-              nodeprep and resourceprep, NFKC and case folding -- so it
-              also equates compatibility forms (a ligature and its
-              letters, superscripts) that this does not.
+                           dropped, lower case, NFC; an xn-- A-label is
+                           kept as written (the key 0.9.9-alpha1 stored
+                           rows under)
+                resource   OpaqueString: non-ASCII spaces to U+0020, NFC,
+                           and otherwise as it is (case counts)
+              NFC needs the core's tables: without them a JID written
+              precomposed and the same one decomposed stay two JIDs.
+              Servers prepare with stringprep (nodeprep, resourceprep:
+              NFKC), so what they send is already NFC; until 1.3.0 a
+              decomposed JID a user typed or imported named a JID of its
+              own here.
 ```
 
 Everything that compares JIDs goes through the preparation: matches-bare, forMe and fromMe compare prepared forms (`compared` gives the form, for a key), not `string equal -nocase`, and beyond norm they read an A-label as the U-label it spells, so user@xn--mnchen-3ya.de and user@münchen.de are one JID to them (RFC 7622 3.2). norm itself does not decode: it names the stored rows, and decoding there re-keyed every IDN contact an older build had stored.
@@ -6138,6 +6147,18 @@ xml.c - the XML commands of the `tacky::core` package (the tackycore extension):
   tacky::core::xml::write NODE     -> text   the other way
 ```
 
+and, since 1.3.0, the text preparation of tacky-core (tacky_text\_\*, tacky_ffi.h), for names Tcl 9 cannot prepare without Unicode tables:
+
+```
+  tacky::core::text::normalize nfc|nfkc STRING     -> STRING in that form
+  tacky::core::text::precis identifier|freeform STRING
+                                   -> "" when every code point is valid
+                                      in that PRECIS class (RFC 8264),
+                                      else why the first one is not
+                                      ("U+2603 is a symbol"); the string
+                                      is checked as given
+```
+
 TEXT is a string; or a byte array with no string form (what `encoding convertto`, a decryption or a binary read hands over), which is taken as UTF-8, the bytes going to the parser as they are. Until 2026-10-07 such a byte array was read through its string form, each byte one character (Latin-1), and non-ASCII text came out mangled; a byte array that also has a string form is still read as that string.
 
 A node is the {tag ns attrs children body tail} dict tacky/xmpp's node.tcl defines; it crosses as the element view, read and built by view.c, with no text between (until 2026-10-07 it crossed as JSON, through ../common/atcl_json.h). Until 2026-09-29 these two commands were half of the `axs` extension, whose other half became tacky::https (tackyhttp until 2026-10-07; the same day as this split, Tcl in tacky/https).
@@ -6185,7 +6206,7 @@ The other two are not over the FFI at all: they are the profile lock ext/tackyst
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
 
-Commands: `tacky::core::json::array`, `tacky::core::json::object`, `tacky::core::json::parse`, `tacky::core::json::string`, `tacky::core::net::socket::cancel`, `tacky::core::net::socket::connect`, `tacky::core::net::tls::handshake`, `tacky::core::net::tls::import`, `tacky::core::net::tls::socket`, `tacky::core::net::tls::status`, `tacky::core::net::ws::connect`, `tacky::core::stream::binding`, `tacky::core::stream::close`, `tacky::core::stream::connect`, `tacky::core::stream::destroy`, `tacky::core::stream::finish`, `tacky::core::stream::info`, `tacky::core::stream::limit`, `tacky::core::stream::new`, `tacky::core::stream::now`, `tacky::core::stream::open`, `tacky::core::stream::send`, `tacky::core::stream::stats`, `tacky::core::xml::parse`, `tacky::core::xml::write`
+Commands: `tacky::core::json::array`, `tacky::core::json::object`, `tacky::core::json::parse`, `tacky::core::json::string`, `tacky::core::net::socket::cancel`, `tacky::core::net::socket::connect`, `tacky::core::net::tls::handshake`, `tacky::core::net::tls::import`, `tacky::core::net::tls::socket`, `tacky::core::net::tls::status`, `tacky::core::net::ws::connect`, `tacky::core::stream::binding`, `tacky::core::stream::close`, `tacky::core::stream::connect`, `tacky::core::stream::destroy`, `tacky::core::stream::finish`, `tacky::core::stream::info`, `tacky::core::stream::limit`, `tacky::core::stream::new`, `tacky::core::stream::now`, `tacky::core::stream::open`, `tacky::core::stream::send`, `tacky::core::stream::stats`, `tacky::core::text::normalize`, `tacky::core::text::precis`, `tacky::core::xml::parse`, `tacky::core::xml::write`
 
 ## tacky::crypto (ext/crypto)
 
@@ -6543,7 +6564,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised, and on any Bind 2 session, whose get goes before the server's own post-auth features) and pushes (from no `from`, our own bare JID or our server's bare domain); subscriptions and pre-approval; per-resource presence. | 🔵 MOSTLY |
 | RFC 7395 | **WebSocket.** Native and browser transport, `xmpp` subprotocol, `<open/>`/`<close/>` framing with the `<open/>` checked, `see-other-uri` redirects (wss:// never downgraded); SCRAM there says gs2 `n` when not offered -PLUS, the TLS being the HTTP server's and not the XMPP server's to bind (ejabberd refuses `y` over wss://). | 🔵 MOSTLY |
 | RFC 7590 | **TLS.** rustls, TLS 1.2/1.3, WebPKI against the XMPP domain plus user pins; no plaintext fallback. | 🔵 MOSTLY |
-| RFC 7622 | **Address format.** JIDs split, length- and character-checked and case-folded in Tcl (width mapping; an `xn--` A-label kept as written, so 0.9.9-alpha1's stored JIDs are found, and compared as the U-label it spells), the `jid` crate in Rust. Since 1.2.11 Tcl refuses the Unicode noncharacters in every part (RFC 8264 9.14). Missing: NFC and the other PRECIS disallowed-code-point checks in Tcl, so Tcl and Rust can disagree on compatibility forms. | 🟡 WIP |
+| RFC 7622 | **Address format.** JIDs split, length- and character-checked and prepared in Tcl: width mapping and case folding (an `xn--` A-label kept as written, so 0.9.9-alpha1's stored JIDs are found, and compared as the U-label it spells), and since 1.3.0 NFC and the PRECIS check (RFC 8264 section 8 with RFC 5892's exceptions and contextual rules) from tacky-core's ICU4X tables (`tacky::core::text::normalize`, `::precis`): a part with an unassigned, default-ignorable or control code point, a noncharacter, an unjoined Hangul jamo or a joiner out of its context is no JID, nor a localpart with a compatibility form (henryⅣ), and a decomposed JID is the precomposed one (test_jid.tcl, the crate's text tests). Missing: a localpart's symbols and punctuation are let through (IdentifierClass refuses them; the servers' nodeprep registers them), the directionality rule (RFC 5893) and IDNA 2008's own domain rules are not applied, ZWNJ's joining-type context is not read, and a build without the core extension prepares without NFC or PRECIS. | 🔵 MOSTLY |
 | RFC 7677 | **SCRAM-SHA-256(-PLUS).** Preferred mechanism (RFC 5802 core via the `sasl` crate), then SCRAM-SHA-1(-PLUS); the GS2 downgrade flag `y` (RFC 5802 §6) on a TCP stream that could bind and was offered no -PLUS, `n` on a WebSocket stream or one with nothing to bind. The server's iteration count is answered from 1 to 1 000 000; since 1.2.11, on a stream whose certificate only the user's exception accepts, fewer than 4096 ends the sign-in before any proof is sent. | 🔵 MOSTLY |
 | RFC 9266 | **tls-exporter binding.** Channel binding for SCRAM-PLUS and FAST over direct TLS, STARTTLS and native wss://, on TLS 1.3 only; a FAST `-EXPR` token issued earlier is still presented over TLS 1.2 with that connection's exporter, and nothing new is bound to it. Not available in the browser build. | 🔵 MOSTLY |
 | XEP-0004 | **Data Forms.** Parse, fill, validate and serialize forms, including reported/items tables, options, media, var-less fields and cancel forms. | 🔵 MOSTLY |

@@ -1604,6 +1604,20 @@ suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
 (test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
 `test-sqlite3` against `_build/ext/sqlite3/`.
 
+**JID preparation by the core's tables (1.3.0, lane SWP of r13).** Tcl 9
+has no Unicode normalisation or property tables, so tacky-core carries
+them (ICU4X's `icu_normalizer` and `icu_properties`, already in its lock
+under `idna`; src/text.rs, `tacky_text_*`, `tacky::core::text::normalize`
+and `::precis` in ext/core/xml.c). jid.tcl applies NFC after its width and
+case mappings in every part and refuses a prepared part with a code point
+PRECIS FreeformClass refuses, and a localpart with a compatibility form
+(its NFKC differs); without the core both steps are skipped, as before.
+A localpart is deliberately NOT held to IdentifierClass's ban on symbols
+and punctuation: ejabberd and Prosody prepare with nodeprep, which lets
+`♚` or `¿` into a registered name, and a stricter check here would refuse
+every stanza from such a user. The Rust `text::precis_check` does
+IdentifierClass strictly for a host that wants it.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

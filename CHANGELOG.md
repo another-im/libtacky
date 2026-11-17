@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- JIDs are prepared with NFC and checked against PRECIS (RFC 8264) by
+  tacky-core's Unicode tables: a decomposed JID is the precomposed one,
+  and a part holding an unassigned, default-ignorable or control code
+  point, a lone joiner or an unjoined Hangul jamo, or a localpart
+  holding a compatibility form, is no JID. New core commands
+  `tacky::core::text::normalize` and `tacky::core::text::precis`, and
+  the C calls `tacky_text_*` (tacky_ffi.h).
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

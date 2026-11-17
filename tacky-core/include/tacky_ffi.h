@@ -6,7 +6,7 @@
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_core.h:
+ * Three subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, one typed
@@ -15,6 +15,10 @@
  *            handle. One JSON call, tacky_keyring_call, until 2026-10-08.
  *            The calls and their shapes: the module docs of
  *            src/ffi/keyring.rs.
+ *   tacky_text_*  text: Unicode NFC and NFKC and the PRECIS check of
+ *            RFC 8264 over ICU4X's tables, for a host whose language has
+ *            none (since 1.3.0); no handle, any thread, the strings handed
+ *            out freed with tacky_text_free. Codes: src/ffi/text.rs.
  *   tacky_net_*  net: what a host needs for a protocol of its own, over
  *            the stream core's resolver, dial and trust. Two parts:
  *            tacky_net_socket_* is one TCP connect per handle by the
@@ -437,6 +441,42 @@
  FAILED `kind`: the handle went first.
  */
 #define TACKY_NET_WS_K_CANCELLED 7
+
+/*
+ Success.
+ */
+#define TACKY_TEXT_OK 0
+
+/*
+ Bad argument: a NULL that is needed, bytes that are not UTF-8, an
+ unknown form or class.
+ */
+#define TACKY_TEXT_E_ARG 1
+
+/*
+ A Rust panic below the ABI, caught at the boundary.
+ */
+#define TACKY_TEXT_E_PANIC 2
+
+/*
+ [`tacky_text_normalize`] `form`: Unicode NFC.
+ */
+#define TACKY_TEXT_NFC 1
+
+/*
+ [`tacky_text_normalize`] `form`: Unicode NFKC.
+ */
+#define TACKY_TEXT_NFKC 2
+
+/*
+ [`tacky_text_precis`] `class`: PRECIS IdentifierClass (RFC 8264 4.2).
+ */
+#define TACKY_TEXT_IDENTIFIER 1
+
+/*
+ [`tacky_text_precis`] `class`: PRECIS FreeformClass (RFC 8264 4.3).
+ */
+#define TACKY_TEXT_FREEFORM 2
 
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
@@ -1284,6 +1324,57 @@ void tacky_net_ws_destroy(tacky_net_ws_t *h);
  "" when there has been none. The library's one slot.
  */
 const char *tacky_net_ws_last_error(void);
+
+/*
+ `len` bytes of UTF-8 at `text` in normalisation form `form`
+ (`TACKY_TEXT_NFC` or `TACKY_TEXT_NFKC`), into `*out` and `*out_len`,
+ freed with [`tacky_text_free`]. On failure `*out` is NULL.
+
+ # Safety
+
+ `text` readable for `len` bytes (it may be NULL when `len` is 0); `out`
+ and `out_len` valid.
+ */
+int tacky_text_normalize(int form,
+                         const uint8_t *text,
+                         size_t len,
+                         uint8_t **out,
+                         size_t *out_len);
+
+/*
+ Whether every code point of `len` bytes of UTF-8 at `text` is valid in
+ the PRECIS string class `class` (`TACKY_TEXT_IDENTIFIER` or
+ `TACKY_TEXT_FREEFORM`): `TACKY_TEXT_OK` with `*why` NULL when it is,
+ `TACKY_TEXT_OK` with `*why`/`*why_len` the reason (the first refused code
+ point as U+XXXX and its category, freed with [`tacky_text_free`]) when it
+ is not. The string is checked as given: map and normalise it first.
+
+ # Safety
+
+ `text` readable for `len` bytes (it may be NULL when `len` is 0); `why`
+ and `why_len` valid.
+ */
+int tacky_text_precis(int class_,
+                      const uint8_t *text,
+                      size_t len,
+                      uint8_t **why,
+                      size_t *why_len);
+
+/*
+ Free what [`tacky_text_normalize`] or [`tacky_text_precis`] handed out;
+ NULL is a no-op.
+
+ # Safety
+
+ `p` and `len` exactly as handed out, freed once.
+ */
+void tacky_text_free(uint8_t *p, size_t len);
+
+/*
+ The message of the last failure on this thread (the slot every
+ subsystem shares), NUL-terminated; empty if none.
+ */
+const char *tacky_text_last_error(void);
 
 #ifdef __cplusplus
 }  // extern "C"

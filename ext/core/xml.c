@@ -9,6 +9,17 @@
  *                                        bounds
  *   tacky::core::xml::write NODE     -> text   the other way
  *
+ * and, since 1.3.0, the text preparation of tacky-core (tacky_text_*,
+ * tacky_ffi.h), for names Tcl 9 cannot prepare without Unicode tables:
+ *
+ *   tacky::core::text::normalize nfc|nfkc STRING     -> STRING in that form
+ *   tacky::core::text::precis identifier|freeform STRING
+ *                                    -> "" when every code point is valid
+ *                                       in that PRECIS class (RFC 8264),
+ *                                       else why the first one is not
+ *                                       ("U+2603 is a symbol"); the string
+ *                                       is checked as given
+ *
  * TEXT is a string; or a byte array with no string form (what `encoding
  * convertto`, a decryption or a binary read hands over), which is taken as
  * UTF-8, the bytes going to the parser as they are. Until 2026-10-07 such a
@@ -106,6 +117,62 @@ XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+/* The text commands: STRING as UTF-8 to the core, an ARG error when it is
+ * not (Tcl's own encoding of a NUL, C0 80, is not UTF-8). */
+static int
+text_fail(Tcl_Interp *interp, int rc)
+{
+    if (rc == TACKY_TEXT_E_ARG) return atcl_error(interp, PKG, 1, "ARG", tacky_text_last_error());
+    if (rc == TACKY_TEXT_E_PANIC) return atcl_error(interp, PKG, 4, "PANIC", tacky_text_last_error());
+    return atcl_error(interp, PKG, rc, "OTHER", tacky_text_last_error());
+}
+
+/* tacky::core::text::normalize nfc|nfkc STRING -> string */
+static int
+TextNormalizeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const forms[] = {"nfc", "nfkc", NULL};
+    int idx, rc;
+    const char *text;
+    Tcl_Size len;
+    uint8_t *out = NULL;
+    size_t outLen = 0;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "nfc|nfkc string");
+    if (Tcl_GetIndexFromObj(interp, objv[1], forms, "form", 0, &idx) != TCL_OK) return TCL_ERROR;
+    text = Tcl_GetStringFromObj(objv[2], &len);
+    rc = tacky_text_normalize(idx == 0 ? TACKY_TEXT_NFC : TACKY_TEXT_NFKC,
+                              (const uint8_t *) text, (size_t) len, &out, &outLen);
+    if (rc != TACKY_TEXT_OK) return text_fail(interp, rc);
+    Tcl_SetObjResult(interp, Tcl_NewStringObj((const char *) out, (Tcl_Size) outLen));
+    tacky_text_free(out, outLen);
+    return TCL_OK;
+}
+
+/* tacky::core::text::precis identifier|freeform STRING -> "" or why */
+static int
+TextPrecisCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const classes[] = {"identifier", "freeform", NULL};
+    int idx, rc;
+    const char *text;
+    Tcl_Size len;
+    uint8_t *why = NULL;
+    size_t whyLen = 0;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "identifier|freeform string");
+    if (Tcl_GetIndexFromObj(interp, objv[1], classes, "class", 0, &idx) != TCL_OK) return TCL_ERROR;
+    text = Tcl_GetStringFromObj(objv[2], &len);
+    rc = tacky_text_precis(idx == 0 ? TACKY_TEXT_IDENTIFIER : TACKY_TEXT_FREEFORM,
+                           (const uint8_t *) text, (size_t) len, &why, &whyLen);
+    if (rc != TACKY_TEXT_OK) return text_fail(interp, rc);
+    if (why != NULL) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj((const char *) why, (Tcl_Size) whyLen));
+        tacky_text_free(why, whyLen);
+    }
+    return TCL_OK;
+}
+
 int
 tackyxml_init(Tcl_Interp *interp)
 {
@@ -116,5 +183,7 @@ tackyxml_init(Tcl_Interp *interp)
     }
     Tcl_CreateObjCommand2(interp, "::tacky::core::xml::parse", XmlParseCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::xml::write", XmlWriteCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::text::normalize", TextNormalizeCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::text::precis", TextPrecisCmd, NULL, NULL);
     return TCL_OK;
 }

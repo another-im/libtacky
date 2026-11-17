@@ -148,6 +148,17 @@ check "more than 1 MiB of text is ARG" {[errname [list tacky::core::xml::parse "
 check "two elements are not one" {[errname {tacky::core::xml::parse "<a xmlns='urn:x'/><b xmlns='urn:x'/>"}] eq "ARG"}
 check "the ARG errorcode is the one the calls before 2026-10-07 gave: {TACKY tacky::core 1 ARG}" {[catch {tacky::core::xml::parse "<open"}] && $::errorCode eq {TACKY tacky::core 1 ARG}}
 
+puts "-- the text commands (since 1.3.0, xml.c beside the fragments)"
+check "two commands in ::tacky::core::text" {[lsort [info commands ::tacky::core::text::*]] eq {::tacky::core::text::normalize ::tacky::core::text::precis}}
+check "NFC composes" {[tacky::core::text::normalize nfc "e\u0301"] eq "\u00e9"}
+check "NFKC folds a ligature, NFC keeps it" {[tacky::core::text::normalize nfkc \ufb01] eq "fi" && [tacky::core::text::normalize nfc \ufb01] eq "\ufb01"}
+check "an empty string is empty" {[tacky::core::text::normalize nfc ""] eq ""}
+check "a valid string is empty for precis" {[tacky::core::text::precis identifier juliet] eq "" && [tacky::core::text::precis freeform "a \u2603"] eq ""}
+check "a refused one says why" {[tacky::core::text::precis identifier \u2603] eq "U+2603 is a symbol"}
+check "an unknown form or class is Tcl's error" {[errname {tacky::core::text::normalize nfd x}] eq "TCL" && [errname {tacky::core::text::precis other x}] eq "TCL"}
+check "wrong arguments" {[errname {tacky::core::text::normalize nfc}] eq "TCL" && [errname {tacky::core::text::precis}] eq "TCL"}
+check "Tcl's C0 80 for U+0000 is not UTF-8: ARG" {[errname [list tacky::core::text::precis freeform "a\u0000b"]] eq "ARG"}
+
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }
 puts "all ok"

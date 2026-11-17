@@ -1567,6 +1567,8 @@ version = "1.0.0-beta1"
 dependencies = [
  "base64",
  "hickory-resolver",
+ "icu_normalizer",
+ "icu_properties",
  "idna",
  "libc",
  "minidom",
