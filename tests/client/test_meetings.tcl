@@ -425,3 +425,45 @@ test meetings-the-wire-answers-providers \
         ::tacky::core::wire::jsonify convert meetings/providers \
             [list [list jid montague.tld types {jitsi}] [list jid meet.montague.tld types {bbb jitsi}]] string
     } -result {[{"jid":"montague.tld","types":["jitsi"]},{"jid":"meet.montague.tld","types":["bbb","jitsi"]}]}
+
+test meetings-invitations-outlive-a-restart \
+    {the invitations are kept in the account's store: a meetings module made afresh over it (a restart) tells juliet's accept of ours as <Answered>, accepts hers with its meeting, and believes her retract of it} \
+    {*}$mt_common -body {
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi]
+        $::_client conn feed [j message -type chat -id invite_07 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+            }
+        }]
+        update
+        set ::mt_events {}
+        tacky_meetings create ::mt_again -client $::_client
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j accept -ns $::NS_CI -id $id
+        }] 0 1
+        ::mt_again accept -jid juliet@capulet.example -id invite_07
+        set m [lindex [mt_written message] end]
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j retract -ns $::NS_CI -id invite_07
+        }] 0 1
+        ::mt_again destroy
+        tacky_meetings create ::mt_again -client $::_client
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j retract -ns $::NS_CI -id invite_07
+        }] 0 1
+        ::mt_again destroy
+        list [string map [list $id ID] $::mt_events] \
+            [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri]
+    } -result [list {{Answered -jid juliet@capulet.example -id ID -answer accept} {Retracted -jid juliet@capulet.example -id invite_07}} $URL]
+
+test meetings-the-kept-invitations-are-bounded \
+    {past 256 invitations the oldest are forgotten, in the store too; an id longer than 128 is not kept} \
+    {*}$mt_common -body {
+        for {set i 0} {$i < 260} {incr i} {
+            $::_client meetings Remember inv-$i juliet@capulet.example in [list type jitsi url $::URL desc ""]
+        }
+        $::_client meetings Remember [string repeat x 129] juliet@capulet.example in [list type jitsi url $::URL desc ""]
+        set keys [dict keys [[$::_client store] module_prefix [$::_client account_id] meetings inv:]]
+        list [llength $keys] [expr {"inv:inv-3" in $keys}] [expr {"inv:inv-4" in $keys}] [expr {"inv:inv-259" in $keys}]
+    } -result {256 0 1 1}

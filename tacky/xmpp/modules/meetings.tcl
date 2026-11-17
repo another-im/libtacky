@@ -27,14 +27,16 @@ if 0 {
     <Invited> (its row is stored as before, the body fallback); an answer
     naming an invitation we sent, from the one it went to (in a room, from
     the room), is <Answered>, and a retract naming one we received, from
-    its sender, <Retracted>. Invitations are remembered in memory, the
-    newest MAX_INVITES, keyed by their message id; a received one's
+    its sender, <Retracted>. Invitations are remembered, the
+    newest MAX_INVITES (256), keyed by their message id, and since 1.3.0
+    kept in the account's store (module_state meetings/inv:<id>), so a
+    restart forgets none; a received one's
     retract is believed from its sender only (in a room, the occupant by
     its occupant id, else its nick). A call invite to a Muji
     room (XEP-0272) is groupcall's, never ours. We advertise
     urn:xmpp:http:online-meetings:invite:0.
 
-    Missing (WIP): remembered invitations do not outlive the process; a peer's caps are
+    Missing (WIP): a peer's caps are
     not asked before inviting it; invitations and answers in an OMEMO
     chat (an envelope for them): there every one of them is refused
     ({MEETINGS ENCRYPTED}) rather than sent in the clear, the URL being the
@@ -242,10 +244,17 @@ snit::type tacky_meetings {
     option -client -readonly yes
     variable client
 
-    # id -> {chat jid direction in|out meeting M}, the newest MAX_INVITES.
+    # id -> {chat C direction in|out meeting M from F seq N}, the newest
+    # MAX_INVITES, each kept in the account's store as module_state
+    # meetings/inv:<id> (since 1.3.0) and read back at start, oldest first.
     variable Invites {}
+    variable store ""
+    variable accountId ""
+    variable Seq 0
 
-    typevariable MAX_INVITES 64
+    typevariable MAX_INVITES 256
+    # An id longer than this (a peer's) is not remembered.
+    typevariable MAX_ID 128
     # The disco#items walked for providers, and how many asked at once.
     typevariable MAX_ITEMS 50
     typevariable CONCURRENCY 4
@@ -258,6 +267,49 @@ snit::type tacky_meetings {
         $self configurelist $args
         set client $options(-client)
         $client caps addFeature $::meetings::NS_INVITE
+        $self Load
+    }
+
+    # The invitations a run before this one remembered, oldest first.
+    method Load {} {
+        if {[catch {$client store} store] || $store eq ""
+                || [catch {$client account_id} accountId]} {
+            set store ""
+            return
+        }
+        set rows {}
+        foreach {key value} [$store module_prefix $accountId meetings inv:] {
+            if {[catch {encoding convertfrom utf-8 $value} v]
+                    || [catch {dict get $v seq} seq] || ![string is entier -strict $seq]
+                    || [catch {dict get $v chat}] || [catch {dict get $v direction}]
+                    || [catch {dict get $v meeting}]} continue
+            lappend rows [list $seq [string range $key 4 end] $v]
+        }
+        foreach r [lsort -integer -index 0 $rows] {
+            lassign $r seq id v
+            dict set Invites $id $v
+            if {$seq > $Seq} { set Seq $seq }
+        }
+        $self Trim
+    }
+
+    method Put {id} {
+        if {$store eq ""} return
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            meetings inv:$id [dict get $Invites $id]]]}
+    }
+
+    method Forget {id} {
+        dict unset Invites $id
+        if {$store eq ""} return
+        catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId \
+            meetings inv:$id]]}
+    }
+
+    method Trim {} {
+        while {[dict size $Invites] > $MAX_INVITES} {
+            $self Forget [lindex [dict keys $Invites] 0]
+        }
     }
 
     method Domain {} { jid domain [jid bare [$client cget -jid]] }
@@ -323,10 +375,11 @@ snit::type tacky_meetings {
     }
 
     method Remember {id chat direction meeting {from ""}} {
-        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting from $from]
-        while {[dict size $Invites] > $MAX_INVITES} {
-            set Invites [dict remove $Invites [lindex [dict keys $Invites] 0]]
-        }
+        if {[string length $id] > $MAX_ID} return
+        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting \
+            from $from seq [incr Seq]]
+        $self Put $id
+        $self Trim
     }
 
     # The providers: the server (XEP-0483 says it SHOULD list itself) and,
@@ -564,7 +617,7 @@ snit::type tacky_meetings {
             if {[dict get $known direction] ne "in"} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
-            dict unset Invites $id
+            $self Forget $id
             $client emit meetings <Retracted> -jid $chat -id $id
             return
         }

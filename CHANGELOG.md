@@ -16,6 +16,9 @@ Host-visible
   too; new `meetings providers` answers each provider (MeetingProvider:
   jid, types), and `meetings create` takes `-to`, defaulting to the
   provider of its type.
+- XEP-0483: meeting invitations, sent and received (the newest 256),
+  are kept in the account's store, so `<Answered>` and `<Retracted>`
+  after a restart are still told and `accept` still carries the meeting.
 
 ## 1.2.15 — 2026-11-17
 
