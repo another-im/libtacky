@@ -620,7 +620,14 @@ OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
 or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
-`omemo <TrustSynced>`.
+`omemo <TrustSynced>`. Trust messages (XEP-0434/0450) stay OMEMO 2's alone
+(2026-11-17, r13): their keys are OMEMO 2 Ed25519 identities and a 0.3
+message has no SCE envelope to carry one, and the XEP defines no 0.3
+profile, so a device known under 0.3 alone neither sends nor receives
+them, by design. Since 1.3.0 the catch-up reads the archive's trust
+messages as live ones (decryptForwarded), each stanza once by its
+SignalKeys (AtmOnce, row `seen` of omemo_atm), and `urn:xmpp:tm:1` and
+`urn:xmpp:atm:1` are advertised while auto trust is on (AtmAdvertise).
 A choice made for a listed device whose key is not in yet (issue #5,
 2026-10-16): `trust -state trusted`, blind or not, is refused
 (`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never
@@ -1603,6 +1610,23 @@ test_keyring_faults run under `test-core`, which also runs the store's
 suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
 (test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
 `test-sqlite3` against `_build/ext/sqlite3/`.
+
+**Spaces kept and checked (2026-11-17, r13, since 1.3.0).** spaces.tcl
+keeps what a session's first `spaces list` read (Kept, in memory) and lays
+the space nodes' notifications over it; it takes them as pubsub's generic
+client does (`pubsub Remember SERVICE NODE spaces` on list, create and
+join, `pubsub kind spaces`), so only the service and node we hold a
+subscription to are believed, and a space node named like a PEP node
+steals nothing from that node's handler. A disconnect makes the next list
+ask again (notifications missed). §5.5's check is kept beside the claim,
+not instead of it: `ChatEntry.space` stays the room's word (so a host that
+showed it still does) and `space_verified` says whether the space's items
+list the room; the check reads a kept space or asks the space's items once
+a session (at most MaxChecks 200 spaces), on muc's `<RoomInfo>` and
+`<Space>`. Those items are asked of the service the room names, which may
+be another server's: it is the room's own word that sends us there, as a
+room's disco#info does. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
+(the specification's name).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

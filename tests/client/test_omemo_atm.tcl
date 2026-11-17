@@ -156,6 +156,18 @@ test atm-auto-trust-is-off-until-set {auto_trust answers 0 until set_auto_trust 
         list $a $b $row [c omemo auto_trust]
     } -result {0 1 1 0}
 
+test atm-a-start-with-auto-trust-on-advertises-it {since 1.3.0: a module started on a store whose auto trust is on advertises urn:xmpp:tm:1 and urn:xmpp:atm:1 at once; one with it off touches no feature of theirs} \
+    {*}$common -body {
+        c ready
+        ::test::atm::settle
+        set off [lsearch -all -inline -regexp [c features] {^urn:xmpp:(tm|atm):1$}]
+        c omemo set_auto_trust -enabled 1
+        omemo_test_client create c2 -jid $::test::atm::JULIET -store [c store]
+        set on [lsearch -all -inline -regexp [c2 features] {^urn:xmpp:(tm|atm):1$}]
+        c2 destroy
+        list $off $on
+    } -result {{} {urn:xmpp:tm:1 urn:xmpp:atm:1}}
+
 # -- XEP-0434 §8: the URI --------------------------------------------------------
 
 test atm-trust-uri-names-the-authenticated-and-distrusted-keys {trust_uri of romeo names his verified device's OMEMO 2 key as trust and his refused one's as distrust; of juliet herself, this device's key first; a JID with nothing decided is refused} \
@@ -409,6 +421,44 @@ test atm-a-trust-message-stamped-far-ahead-counts-as-now {a trust of romeo's 515
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $dis "" [expr {$now + 1000000}]]
         list $a [::test::atm::row $::test::atm::ROMEO 5151]
     } -result {{trusted 1} {untrusted 0}}
+
+# -- from the archive (since 1.3.0) --------------------------------------------------
+
+# $msg as the archive hands it to the catch-up: our server's stanza-id $sid
+# in it, then through omemo decryptForwarded (message.tcl's catch-up path)
+# with the archive's stamp, a minute ago; answers the plaintext stanza.
+proc ::test::atm::archived {msg sid} {
+    variable JBARE
+    dict lappend msg children [j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $JBARE]
+    c omemo decryptForwarded $msg [expr {[clock microseconds] - 60000000}]
+}
+
+test atm-an-archived-trust-message-is-read-once {a trust message from our verified phone that the catch-up reads from the archive is applied as a live one (romeo's 5151 verified, <TrustSynced>) and comes back with no body; another copy under the same stanza-id, trusting 4242, is not applied} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c clear
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        set plain [::test::atm::archived [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm] arch-1]
+        set first [list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced] [llength [xsearch $plain body]]]
+        set tm2 [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R identity v2]] distrust {}]]]
+        ::test::atm::archived [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm2] arch-1
+        list $first [::test::atm::row $::test::atm::ROMEO 4242] [llength [::test::atm::synced]]
+    } -result {{{trusted 1} {{romeo@montague.lit 5151}} 0} {undecided 0} 1}
+
+test atm-an-archived-trust-message-from-an-unverified-device-waits {a contact's trust message read from the archive before the user verified its device is kept, and applied once they do; with auto trust off an archived one changes nothing} \
+    {*}$common -body {
+        ::test::atm::up
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        ::test::atm::archived [::test::atm::sends $::R $::test::atm::ROMEO/garden $tm] arch-off
+        set off [::test::atm::row $::test::atm::ROMEO 5151]
+        c omemo set_auto_trust -enabled 1
+        ::test::atm::archived [::test::atm::sends $::R $::test::atm::ROMEO/garden $tm] arch-2
+        set before [::test::atm::row $::test::atm::ROMEO 5151]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        list $off $before [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
+    } -result {{undecided 0} {undecided 0} {trusted 1} {{romeo@montague.lit 5151}}}
 
 test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {

@@ -1,5 +1,25 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- XEP-0503 spaces: `spaces list` keeps what it read and follows the
+  space nodes' notifications (`<Changed>` on each), answering later
+  calls with nothing sent; `spaces browse -jid SERVICE` lists another
+  service's spaces (XEP-0462 filter where offered); Space has `banner`
+  and `subnodes`; `ChatEntry.space_verified` says whether the room's
+  space lists it (§5.5).
+- XEP-0463: a room followed through MUC/Sub without joining keeps its
+  affiliations version moving with the changes the room relays, so its
+  next join asks only for what changed since.
+- With `omemo auto_trust` on, the account's disco#info (and caps ver)
+  names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
+  no longer does once it is turned off.
+- With auto trust on, a XEP-0450 trust message kept by the archive (sent
+  while the account was offline, by its other devices or a contact's) is
+  read by the catch-up as a live one would be, each stanza once:
+  `<TrustSynced>` and the trust changes follow it.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

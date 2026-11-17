@@ -24,7 +24,19 @@ if 0 {
             service (XEP-0060 subscriptions and affiliations), each node's
             disco#info read (one whose pubsub#type is not urn:xmpp:spaces:0
             is no space and left out) and its items (the rooms, in the
-            node's order; the avatar's URL)
+            node's order; the avatar's and banner's URLs; the XEP-0330
+            sub-nodes). Since 1.3.0 what the first list of a session read is
+            kept and moved on by the space nodes' notifications (items
+            published and retracted, the node purged, deleted or
+            configured) and by the account's own changes, and later lists
+            answer from it with nothing sent; a disconnect forgets that it
+            is whole, so the next session's first list asks again.
+        tacky spaces browse -acc $acc -jid $service -> list of Space (since
+            1.3.0): the spaces on any pubsub service, its disco#items asked
+            with XEP-0462's filter (included-types urn:xmpp:spaces:0) where
+            the service advertises urn:xmpp:pubsub-filter:0, every node's
+            disco#info read to tell the spaces apart (at most 200 nodes);
+            `state` is ours where we belong to one of our server's
         tacky spaces create -acc $acc -name $name ?-private 0|1?
             -> the new space's JID: a node created with the configuration
             of node_config and pubsub#title $name, the account its owner,
@@ -40,13 +52,19 @@ if 0 {
 
     Events:
         tacky listen spaces <Changed>   ;# -acc $acc, after each change made
-                                        ;# through the methods above
+                                        ;# through the methods above, and
+                                        ;# (since 1.3.0) each notification
+                                        ;# of a space node we subscribed to
 
     A refusal is the service's, in words. Nothing is advertised (a client
     takes part in spaces, it does not host them). A room's own disco#info
     naming its space (parent below) is muc.tcl's to keep: ChatEntry.space
-    (muc SpaceOf). Not done yet: the space node's own notifications are not
-    read (spaces list asks again).
+    (muc SpaceOf). Since 1.3.0 that claim is checked (§5.5) against the
+    space's items, the kept ones or, for a space not kept, its items asked
+    once a session (at most 200 spaces), each time muc tells of the room's
+    disco#info or space: `$client spaces Verified $room` (0 until checked),
+    ChatEntry.space_verified, a change told on the bus as
+    spaces:<Verified> -jid ROOM.
 
     The builders and parsers, pure procs over node dicts:
 
@@ -55,6 +73,8 @@ if 0 {
                                    public or private
     ::tacky::spaces::items_request SERVICE -> the disco#items <iq/> listing a
                                    service's nodes (no XEP-0462 filter)
+    ::tacky::spaces::filtered_items_request SERVICE -> the same with XEP-0462's
+                                   <filter/> naming urn:xmpp:spaces:0 alone
     ::tacky::spaces::parse_items IQ  -> {{jid J node N name M} ..}, the
                                    service's nodes (the caller asks each one's
                                    disco#info: not every node is a space)
@@ -67,6 +87,8 @@ if 0 {
                                    avatar {INFO ..} banner {INFO ..}}, INFO
                                    the XEP-0084 <info/> attributes as a dict;
                                    other items are ignored, as §4.4 says
+    ::tacky::spaces::content_of ITEMS -> the same of a list of <item/>s
+    ::tacky::spaces::image_url INFOS -> the first https url among INFO dicts
     ::tacky::spaces::room_item ROOM ?NAME? -> the <item/> publishing ROOM as a
                                    XEP-0402 <conference/>
     ::tacky::spaces::parent DISCOINFO -> the space a room's disco#info names
@@ -74,8 +96,7 @@ if 0 {
                                    form's `parent` first, then, in a room
                                    with the urn:xmpp:spaces:0 feature,
                                    muc#roomconfig_pubsub; "" for none. The
-                                   room's claim: the space's items are not
-                                   asked whether they list the room
+                                   room's claim (the module checks it)
     ::tacky::spaces::uri SERVICE NODE -> xmpp:SERVICE?;node=NODE
     ::tacky::spaces::parse_uri URI  -> {service S node N}, "" when URI names no
                                    pubsub node or its service is no bare JID
@@ -102,6 +123,7 @@ namespace eval ::tacky::spaces {
     variable NS_PINNING urn:xmpp:bookmarks-pinning:0
     variable NS_SUBSCRIPTION urn:xmpp:pubsub:subscription:0
     variable NS_AVATAR urn:xmpp:avatar:metadata
+    variable NS_FILTER urn:xmpp:pubsub-filter:0
 }
 
 proc ::tacky::spaces::node_config {exposure} {
@@ -189,6 +211,12 @@ proc ::tacky::spaces::Pinned {conf} {
 
 proc ::tacky::spaces::parse_content {iq} {
     variable NS_PUBSUB
+    set pubsub [lindex [xsearch $iq pubsub -ns $NS_PUBSUB] 0]
+    set items [expr {$pubsub eq "" ? "" : [lindex [xsearch $pubsub items] 0]}]
+    content_of [expr {$items eq "" ? {} : [xsearch $items item]}]
+}
+
+proc ::tacky::spaces::content_of {items} {
     variable NS_BOOKMARK
     variable NS_SUBSCRIPTION
     variable AVATAR_ITEM
@@ -197,9 +225,7 @@ proc ::tacky::spaces::parse_content {iq} {
     set nodes {}
     set avatar {}
     set banner {}
-    set pubsub [lindex [xsearch $iq pubsub -ns $NS_PUBSUB] 0]
-    set items [expr {$pubsub eq "" ? "" : [lindex [xsearch $pubsub items] 0]}]
-    foreach item [expr {$items eq "" ? {} : [xsearch $items item]}] {
+    foreach item $items {
         set id [dict getdef [dict get $item attrs] id ""]
         if {$id eq $AVATAR_ITEM} { set avatar [Image $item]; continue }
         if {$id eq $BANNER_ITEM} { set banner [Image $item]; continue }
@@ -221,6 +247,32 @@ proc ::tacky::spaces::parse_content {iq} {
         }
     }
     dict create rooms $rooms nodes $nodes avatar $avatar banner $banner
+}
+
+# The https URL of an image's XEP-0084 <info/>s, "" for none.
+proc ::tacky::spaces::image_url {infos} {
+    foreach info $infos {
+        set url [dict getdef $info url ""]
+        if {[string match -nocase https://* $url]} { return $url }
+    }
+    return ""
+}
+
+# XEP-0462: the disco#items <iq/> asking SERVICE for its spaces' nodes alone.
+proc ::tacky::spaces::filtered_items_request {service} {
+    variable NS
+    variable NS_ITEMS
+    variable NS_FILTER
+    j iq -type get -to $service {
+        j query -ns $NS_ITEMS {
+            j filter -ns $NS_FILTER {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden { j value -body $NS_FILTER }
+                    j field -type list-multi -var included-types { j value -body $NS }
+                }
+            }
+        }
+    }
 }
 
 proc ::tacky::spaces::room_item {room {name ""}} {
@@ -309,20 +361,45 @@ snit::type tacky_spaces {
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     typevariable NS_INFO http://jabber.org/protocol/disco#info
-    # The most spaces `list` reads.
+    typevariable NS_ITEMS http://jabber.org/protocol/disco#items
+    # The most spaces `list` reads, and the most nodes `browse` asks of.
     typevariable MaxSpaces 200
+    # The most spaces a session asks for their items to check a room's
+    # claim (§5.5), beside the ones kept.
+    typevariable MaxChecks 200
 
-    # A `list` under way: tag -> {left N spaces {node dict ..} order {..}
-    # service S command C onerror E}.
+    # A `list` or `browse` under way: tag -> {left N spaces {node dict ..}
+    # order {..} service S command C onerror E keep 0|1}.
     variable Lists -array {}
     variable ListSeq 0
+
+    # The account's spaces (on its server's service) as last read, kept up
+    # to date by the service's notifications: wire JID -> {service S node
+    # N meta {title ..} items {ID ITEM ..} state S}, in list's order.
+    # KeptDone once a `list` filled it this session: `list` then answers
+    # from it with nothing sent.
+    variable Kept {}
+    variable KeptDone 0
+    # §5.5: room -> the space it claims (muc SpaceOf), room -> 0|1 whether
+    # that space lists it; space -> its rooms as asked this session (one
+    # not kept), space -> the rooms waiting for that answer.
+    variable Claims {}
+    variable Verified {}
+    variable Checked {}
+    variable Checking {}
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        catch {$client pubsub kind spaces [mymethod OnNotification]}
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self muc:<Space> [mymethod OnRoomSpace]
+        $client bus subscribe $self muc:<RoomInfo> [mymethod OnRoomSpace]
     }
 
     destructor {
+        catch {$client bus unsubscribe $self}
+        catch {$client pubsub kind spaces ""}
         array unset Lists
     }
 
@@ -353,16 +430,121 @@ snit::type tacky_spaces {
 
     method Changed {} { $client emit spaces <Changed> -acc [$self Me] }
 
-    # -- list -------------------------------------------------------------
+    # Notifications missed while away: the next list asks again, and each
+    # room's claim is checked again.
+    method OnDisconnect {args} {
+        set KeptDone 0
+        set Checked {}
+        set Checking {}
+    }
+
+    # -- what is kept -----------------------------------------------------
+
+    # Our subscription to a space's node, remembered with pubsub (kind
+    # spaces), so its notifications reach OnNotification; "-" forgets it.
+    method Remember {service node kind} {
+        catch {$client pubsub Remember $service $node $kind}
+    }
+
+    method Keep {service node meta items state} {
+        set jid [::tacky::spaces::wire_jid $service $node]
+        dict set Kept $jid [dict create service $service node $node meta $meta \
+            items $items state $state]
+        $self Remember $service $node spaces
+        $self Reverify $jid
+    }
+
+    method Unkeep {jid} {
+        if {![dict exists $Kept $jid]} return
+        dict unset Kept $jid
+        $self Reverify $jid
+    }
+
+    # The Space a kept entry is.
+    method SpaceOf {jid} {
+        set k [dict get $Kept $jid]
+        set content [::tacky::spaces::content_of [dict values [dict get $k items]]]
+        set name [dict getdef [dict get $k meta] title ""]
+        if {$name eq ""} { set name [dict get $k node] }
+        dict create jid $jid name $name \
+            rooms [lmap r [dict get $content rooms] {jid norm [dict get $r jid]}] \
+            avatar [::tacky::spaces::image_url [dict get $content avatar]] \
+            banner [::tacky::spaces::image_url [dict get $content banner]] \
+            subnodes [lmap n [dict get $content nodes] {
+                ::tacky::spaces::uri [dict get $n server] [dict get $n node]
+            }] \
+            state [dict get $k state]
+    }
+
+    # A notification of a space we subscribed to (pubsub's generic client,
+    # which takes it only from the service and node we hold a subscription
+    # to): its items published and retracted, the node purged, deleted or
+    # configured, laid over what is kept and told as <Changed>.
+    method OnNotification {stanza} {
+        set from [jid norm [xsearch $stanza -get @from]]
+        set event [lindex [xsearch $stanza event -ns ${NS_PUBSUB}#event] 0]
+        if {$event eq ""} return
+        set sub [lindex [dict get $event children] 0]
+        set node [xsearch $sub -get @node]
+        if {$node eq ""} return
+        set jid [::tacky::spaces::wire_jid $from $node]
+        if {![dict exists $Kept $jid]} {
+            # Not read this session: the next list reads it.
+            set KeptDone 0
+            $self Changed
+            return
+        }
+        switch -- [dict get $sub tag] {
+            items {
+                set items [dict get $Kept $jid items]
+                foreach i [dict get $sub children] {
+                    set id [xsearch $i -get @id]
+                    if {$id eq ""} continue
+                    switch -- [dict get $i tag] {
+                        item {
+                            # A notification without its payload says
+                            # nothing of the item: asked again.
+                            if {![llength [dict get $i children]]} { set KeptDone 0; continue }
+                            dict set items $id $i
+                        }
+                        retract { dict unset items $id }
+                    }
+                }
+                dict set Kept $jid items $items
+            }
+            purge { dict set Kept $jid items {} }
+            delete {
+                $self Unkeep $jid
+                $self Changed
+                return
+            }
+            configuration {
+                set v [::tacky::spaces::FormValues $sub http://jabber.org/protocol/pubsub#node_config]
+                if {[dict exists $v pubsub#title]} {
+                    dict set Kept $jid meta title [lindex [dict get $v pubsub#title] 0]
+                }
+            }
+            default return
+        }
+        $self Reverify $jid
+        $self Changed
+    }
+
+    # -- list and browse ---------------------------------------------------
 
     method list {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client spaces list $opts(-command) $opts(-onerror)]
+        if {$KeptDone} {
+            set out [lmap jid [dict keys $Kept] { $self SpaceOf $jid }]
+            if {$opts(-command) ne ""} { {*}$opts(-command) $out }
+            return
+        }
         set service [$self Service]
         set tag [incr ListSeq]
         set Lists($tag) [dict create left 2 states {} service $service \
-            command $opts(-command) onerror $opts(-onerror) failed 0]
+            command $opts(-command) onerror $opts(-onerror) failed 0 keep 1]
         $client iq request -type get -to $service \
             -payload [j pubsub -ns $NS_PUBSUB { j subscriptions }] \
             -command [mymethod OnMine $tag]
@@ -394,7 +576,12 @@ snit::type tacky_spaces {
             $self Refuse [dict get $l onerror] [dict get $l error]
             return
         }
-        set nodes [lrange [dict keys [dict get $Lists($tag) states]] 0 $MaxSpaces-1]
+        $self ReadNodes $tag [dict keys [dict get $Lists($tag) states]]
+    }
+
+    # Each of $nodes' disco#info and items asked, at most MaxSpaces.
+    method ReadNodes {tag nodes} {
+        set nodes [lrange $nodes 0 $MaxSpaces-1]
         dict set Lists($tag) order $nodes
         dict set Lists($tag) spaces {}
         dict set Lists($tag) left [expr {2 * [llength $nodes]}]
@@ -421,7 +608,15 @@ snit::type tacky_spaces {
     method OnSpaceItems {tag node stanza} {
         if {![info exists Lists($tag)]} return
         if {[xsearch $stanza -get @type] eq "result"} {
-            dict set Lists($tag) spaces $node content [::tacky::spaces::parse_content $stanza]
+            set holder [lindex [xsearch $stanza pubsub -ns $NS_PUBSUB] 0]
+            set items {}
+            if {$holder ne ""} {
+                foreach i [xsearch [lindex [xsearch $holder items] 0] item] {
+                    set id [xsearch $i -get @id]
+                    if {$id ne ""} { dict set items $id $i }
+                }
+            }
+            dict set Lists($tag) spaces $node items $items
         }
         $self ListStep $tag
     }
@@ -431,29 +626,181 @@ snit::type tacky_spaces {
         if {[dict get $Lists($tag) left] <= 0} { $self ListDone $tag }
     }
 
+    # $keep: 1 a `list`, whose answer replaces what is kept; 2 one space
+    # joined, added to it; 0 a `browse`, which keeps nothing.
     method ListDone {tag} {
         set l $Lists($tag)
         unset Lists($tag)
         set service [dict get $l service]
+        set keep [dict get $l keep]
+        set before [dict keys $Kept]
+        if {$keep == 1} { set Kept {} }
         set out {}
         foreach node [dict get $l order] {
             set sp [dict getdef [dict get $l spaces] $node {}]
             set meta [dict getdef $sp meta ""]
             if {$meta eq ""} continue
-            set content [dict getdef $sp content \
-                [dict create rooms {} nodes {} avatar {} banner {}]]
-            set name [dict get $meta title]
-            if {$name eq ""} { set name $node }
-            set avatar ""
-            foreach info [dict get $content avatar] {
-                set url [dict getdef $info url ""]
-                if {[string match -nocase https://* $url]} { set avatar $url; break }
+            set jid [::tacky::spaces::wire_jid $service $node]
+            set state [dict getdef [dict get $l states] $node ""]
+            # browse: our own word for a space we belong to.
+            if {!$keep && $state eq "" && [dict exists $Kept $jid]} {
+                set state [dict get $Kept $jid state]
             }
-            lappend out [dict create jid [::tacky::spaces::wire_jid $service $node] \
-                name $name rooms [lmap r [dict get $content rooms] {dict get $r jid}] \
-                avatar $avatar state [dict get $l states $node]]
+            set entry [dict create service $service node $node meta $meta \
+                items [dict getdef $sp items {}] state $state]
+            if {$keep} {
+                dict set Kept $jid $entry
+                $self Remember $service $node spaces
+                lappend out [$self SpaceOf $jid]
+            } else {
+                set saved $Kept
+                dict set Kept $jid $entry
+                lappend out [$self SpaceOf $jid]
+                set Kept $saved
+            }
         }
+        if {$keep} {
+            foreach jid [lsort -unique [concat $before [dict keys $Kept]]] { $self Reverify $jid }
+        }
+        # A list whose two questions were both answered is the whole truth.
+        if {$keep == 1 && [dict get $l failed] == 0} { set KeptDone 1 }
         if {[dict get $l command] ne ""} { {*}[dict get $l command] $out }
+    }
+
+    # Another service's spaces (or our own server's, all of them): its
+    # nodes by disco#items, asked with XEP-0462's filter on pubsub#type
+    # urn:xmpp:spaces:0 where the service advertises urn:xmpp:pubsub-filter:0,
+    # else every node and each one's disco#info told apart (at most
+    # MaxSpaces nodes either way).
+    method browse {args} {
+        array set opts {-command "" -onerror "" -jid ""}
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces browse $opts(-command) $opts(-onerror)]
+        set service $opts(-jid)
+        if {[catch {jid norm $service} service] || ![jid valid $service]
+                || [jid resource $service] ne "" || $service eq ""} {
+            error "spaces browse: -jid is a pubsub service's JID"
+        }
+        set tag [incr ListSeq]
+        set Lists($tag) [dict create left 0 states {} service $service \
+            command $opts(-command) onerror $opts(-onerror) failed 0 keep 0]
+        $client iq request -type get -to $service -payload [j query -ns $NS_INFO] \
+            -command [mymethod OnServiceInfo $tag]
+    }
+
+    method OnServiceInfo {tag stanza} {
+        if {![info exists Lists($tag)]} return
+        set service [dict get $Lists($tag) service]
+        set filter [expr {[xsearch $stanza -get @type] eq "result"
+            && $::tacky::spaces::NS_FILTER in [xsearch $stanza query feature -gather @var]}]
+        set req [expr {$filter ? [::tacky::spaces::filtered_items_request $service]
+            : [::tacky::spaces::items_request $service]}]
+        $client iq request -type get -to $service \
+            -payload [lindex [dict get $req children] 0] \
+            -command [mymethod OnServiceItems $tag]
+    }
+
+    method OnServiceItems {tag stanza} {
+        if {![info exists Lists($tag)]} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set l $Lists($tag)
+            unset Lists($tag)
+            set err [stanza_error $stanza]
+            $self Refuse [dict get $l onerror] [expr {[dict get $err text] ne ""
+                ? [dict get $err text] : "The service listed no nodes ([dict get $err condition])"}]
+            return
+        }
+        set service [dict get $Lists($tag) service]
+        set nodes {}
+        foreach it [::tacky::spaces::parse_items $stanza] {
+            if {[catch {jid norm [dict get $it jid]} j] || $j ne $service} continue
+            if {[dict get $it node] ni $nodes} { lappend nodes [dict get $it node] }
+        }
+        $self ReadNodes $tag $nodes
+    }
+
+    # -- §5.5: a room's claim checked against its space -------------------
+
+    #   $client spaces Verified $room   -> 1 when the space the room's
+    #       disco#info names lists it among its items, 0 otherwise (not yet
+    #       checked, or not listed); a change is told on the bus as
+    #       spaces:<Verified> -jid ROOM.
+    method Verified {room} {
+        if {[catch {jid norm $room} room]} { return 0 }
+        dict getdef $Verified $room 0
+    }
+
+    # muc told of a room's disco#info, or of the space it names.
+    method OnRoomSpace {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room]} return
+        if {[catch {$client muc SpaceOf $room} space]} return
+        if {$space eq ""} {
+            dict unset Claims $room
+            $self Decide $room 0
+            return
+        }
+        dict set Claims $room $space
+        if {[dict exists $Kept $space] || [dict exists $Checked $space]} {
+            $self Decide $room [$self Names $space $room]
+            return
+        }
+        if {[dict exists $Checking $space]} {
+            if {$room ni [dict get $Checking $space]} { dict lappend Checking $space $room }
+            return
+        }
+        if {[dict size $Checked] + [dict size $Checking] >= $MaxChecks} return
+        if {[catch {::tacky::spaces::ref $space} r]} return
+        dict set Checking $space [list $room]
+        $client iq request -type get -to [dict get $r service] \
+            -payload [lindex [dict get [::tacky::spaces::content_request \
+                [dict get $r service] [dict get $r node]] children] 0] \
+            -command [mymethod OnChecked $space]
+    }
+
+    method OnChecked {space stanza} {
+        if {![dict exists $Checking $space]} return
+        set rooms [dict get $Checking $space]
+        dict unset Checking $space
+        set listed {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach r [dict get [::tacky::spaces::parse_content $stanza] rooms] {
+                lappend listed [jid norm [dict get $r jid]]
+            }
+        }
+        dict set Checked $space $listed
+        foreach room $rooms {
+            if {[dict getdef $Claims $room ""] eq $space} {
+                $self Decide $room [expr {$room in $listed}]
+            }
+        }
+    }
+
+    # Whether space $space (kept, or asked this session) lists $room.
+    method Names {space room} {
+        if {[dict exists $Kept $space]} {
+            return [expr {$room in [dict get [$self SpaceOf $space] rooms]}]
+        }
+        expr {$room in [dict getdef $Checked $space {}]}
+    }
+
+    # The rooms that claim $space, checked again against what is kept.
+    method Reverify {space} {
+        dict for {room claim} $Claims {
+            if {$claim ne $space} continue
+            if {![dict exists $Kept $space] && ![dict exists $Checked $space]} {
+                # No longer kept: asked again on the room's next disco#info.
+                $self Decide $room 0
+                continue
+            }
+            $self Decide $room [$self Names $space $room]
+        }
+    }
+
+    method Decide {room v} {
+        if {[dict getdef $Verified $room 0] == $v} return
+        if {$v} { dict set Verified $room 1 } else { dict unset Verified $room }
+        $client bus publish spaces:<Verified> -jid $room
     }
 
     # -- create, join, leave, delete ---------------------------------------
@@ -481,19 +828,20 @@ snit::type tacky_spaces {
                     }
                 }
             }
-        }] [mymethod OnCreated $service $node $opts(-command) $opts(-onerror)] \
+        }] [mymethod OnCreated $service $node $name $opts(-command) $opts(-onerror)] \
             $opts(-onerror) "The service made no space"
     }
 
-    method OnCreated {service node command onerror stanza} {
+    method OnCreated {service node name command onerror stanza} {
         # The service may name the node itself (an instant node).
         set given [xsearch $stanza pubsub create -get @node]
         if {$given ne ""} { set node $given }
         $self Subscribe $service $node \
-            [list apply {{self command jid state} {
+            [list apply {{self service node name command jid state} {
+                $self Keep $service $node [dict create title $name] {} $state
                 $self Changed
                 if {$command ne ""} { {*}$command $jid }
-            }} $self $command [::tacky::spaces::wire_jid $service $node]] $onerror
+            }} $self $service $node $name $command [::tacky::spaces::wire_jid $service $node]] $onerror
     }
 
     method Subscribe {service node command onerror} {
@@ -515,10 +863,25 @@ snit::type tacky_spaces {
         set opts(-onerror) [tacky_onerror $client spaces join $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         $self Subscribe [dict get $r service] [dict get $r node] \
-            [list apply {{self command state} {
-                $self Changed
-                if {$command ne ""} { {*}$command $state }
-            }} $self $opts(-command)] $opts(-onerror)
+            [mymethod Joined [dict get $r service] [dict get $r node] $opts(-command)] $opts(-onerror)
+    }
+
+    # Joined: a space of our own server's is read into what is kept (its
+    # name and items) before <Changed>, so list has it with nothing asked.
+    method Joined {service node command state} {
+        set done [list apply {{self command state} {
+            $self Changed
+            if {$command ne ""} { {*}$command $state }
+        }} $self $command $state]
+        if {$service ne [$self Service] || !$KeptDone} {
+            {*}$done
+            return
+        }
+        set tag [incr ListSeq]
+        set Lists($tag) [dict create left 0 states [dict create $node $state] \
+            service $service command [list apply {{done out} { {*}$done }} $done] \
+            onerror "" failed 0 keep 2]
+        $self ReadNodes $tag [list $node]
     }
 
     method leave {args} {
@@ -528,9 +891,11 @@ snit::type tacky_spaces {
         set r [::tacky::spaces::ref $opts(-jid)]
         set me [$self Me]
         set node [dict get $r node]
+        set jid [::tacky::spaces::wire_jid [dict get $r service] $node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
             j unsubscribe -node $node -jid $me
-        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space did not let us go"
+        }] [mymethod Gone [dict get $r service] $node $opts(-command)] $opts(-onerror) \
+            "The space did not let us go"
     }
 
     method delete {args} {
@@ -541,7 +906,15 @@ snit::type tacky_spaces {
         set node [dict get $r node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_OWNER {
             j delete -node $node
-        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space was not deleted"
+        }] [mymethod Gone [dict get $r service] $node $opts(-command)] $opts(-onerror) \
+            "The space was not deleted"
+    }
+
+    # A space left or deleted: no longer kept, its notifications not taken.
+    method Gone {service node command stanza} {
+        $self Remember $service $node -
+        $self Unkeep [::tacky::spaces::wire_jid $service $node]
+        $self Done $command $stanza
     }
 
     # A change the service took: <Changed>, and "" for the caller.
@@ -565,7 +938,8 @@ snit::type tacky_spaces {
         set item [::tacky::spaces::room_item $room $opts(-name)]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
             j publish -node $node { j #as-is $item }
-        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space did not take the room"
+        }] [mymethod Published [::tacky::spaces::wire_jid [dict get $r service] $node] \
+            $room $item $opts(-command)] $opts(-onerror) "The space did not take the room"
     }
 
     method remove_room {args} {
@@ -578,6 +952,19 @@ snit::type tacky_spaces {
         set node [dict get $r node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
             j retract -node $node -notify true { j item -id $room }
-        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space kept the room"
+        }] [mymethod Published [::tacky::spaces::wire_jid [dict get $r service] $node] \
+            $room "" $opts(-command)] $opts(-onerror) "The space kept the room"
+    }
+
+    # The service took a room's item ($item, "" for its retraction): laid
+    # over what is kept at once, whether or not its notification follows.
+    method Published {jid room item command stanza} {
+        if {[dict exists $Kept $jid]} {
+            set items [dict get $Kept $jid items]
+            if {$item eq ""} { dict unset items $room } else { dict set items $room $item }
+            dict set Kept $jid items $items
+            $self Reverify $jid
+        }
+        $self Done $command $stanza
     }
 }

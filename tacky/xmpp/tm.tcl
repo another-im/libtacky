@@ -6,7 +6,8 @@
 # an OMEMO 2 SCE envelope (§5.2.1: <rpad/> and <time/> affixes, <from/> and
 # <to/> too), and the URI as `omemo trust_uri` and `apply_trust_uri`; this
 # file knows nothing of the sealing. urn:xmpp:tm:1 and urn:xmpp:atm:1 are
-# not advertised.
+# advertised (since 1.3.0) while the account's auto trust is on (omemo
+# AtmAdvertise).
 #
 # An owner is a dict {jid J trust {ID ..} distrust {ID ..}}, an ID a key
 # identifier as raw bytes (for OMEMO 2 the identity key's 32 bytes): the
