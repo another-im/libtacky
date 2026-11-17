@@ -1415,6 +1415,20 @@ is answered `m.call.hangup user_busy` unrung, an RTC ring meeting a
 legacy call is declined (MSC4310); our unanswered legacy invite gives way
 to the peer's RTC ring, which is joined, since Element X speaks nothing
 else. Each says `groupcall <Warning> -code call-crossed`.
+MatrixRTC screen sharing (2026-11-17): LiveKit's alone (AddTrackRequest
+`source` screen_share on the publisher's track `screen`, cid = msid track
+id), no Matrix event. tacky-media's native backends have one video sender
+per pc (`tacky_media_attach_video_sender`'s second call a no-op) and no
+track removal, and their C++ is not this lane's: on webrtc the screen
+device goes on the publisher's only sender, so only in a call joined
+without the camera (AddCamera refused after), and off is the track muted
+at the SFU with the device switched back (calls.tcl's way of releasing a
+screen). The page gets `<MediaAddScreen>`/`<MediaRemoveScreen>`
+(media_remote AddTrack/RemoveTrack of `screen` on an open SFU publisher);
+the host app declares no renegotiate and is refused, as for the camera.
+A participant's screen is the ParticipantUpdate track with source 3,
+unmuted (`TheirScreen`); its video goes to the state's `screen`, found
+through the subscriber offer's msid track sid (`MsidTrack`).
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

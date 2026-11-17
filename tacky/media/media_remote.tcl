@@ -28,6 +28,12 @@
 #     -> an SFU publisher opened without video: add the camera send-only
 #        and report the new offer with `calls local_description` (the
 #        camera turned on mid-call)
+#   calls <MediaAddScreen> -sid $sid   (since 1.3.0)
+#     -> an SFU publisher: share a screen the user picks (getDisplayMedia)
+#        as one more send-only video track, its msid track id `screen`,
+#        and report the new offer (a MatrixRTC call's screen share)
+#   calls <MediaRemoveScreen> -sid $sid   (since 1.3.0)
+#     -> stop that track and take it off the pc, then report the new offer
 #
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
@@ -318,6 +324,15 @@ proc ::tacky::media::remote::AddTrack {h track args} {
     variable Peer
     set opts [dict merge {-kind audio -direction sendrecv} $args]
     if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    # A shared screen on an SFU publisher that is up: one more video track,
+    # the page's to capture (<MediaAddScreen>).
+    if {$track eq "screen" && [dict get $opts -kind] eq "video"} {
+        if {![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
+            error "addTrack: a screen goes on an SFU publisher that is up"
+        }
+        Event $h <MediaAddScreen>
+        return
+    }
     if {[dict get $opts -kind] eq "video"} {
         # An SFU publisher already open gets our camera added: the page
         # adds it and reports its new offer (<MediaAddVideo>).
@@ -329,6 +344,18 @@ proc ::tacky::media::remote::AddTrack {h track args} {
         }
         dict set Peer($h) video 1
     }
+    return
+}
+
+# The shared screen of an SFU publisher stopped (<MediaRemoveScreen>); no
+# other track leaves a pc here.
+proc ::tacky::media::remote::RemoveTrack {h track} {
+    variable Peer
+    if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    if {$track ne "screen" || ![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
+        error "removeTrack: only an SFU publisher's screen leaves a pc"
+    }
+    Event $h <MediaRemoveScreen>
     return
 }
 

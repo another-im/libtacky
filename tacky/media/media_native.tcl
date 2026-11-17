@@ -170,6 +170,12 @@ unset verb command
 
 # ABI 1.6: the pair is another native library's (a frame cipher's binding
 # hands it to Tcl as two integers); the binding passes it on.
+# A pc's tracks stay for its life here (tacky_media.h: one video sender per
+# pc, no removal); an SFU call's shared screen is muted and let go instead.
+proc ::tacky::media::native::RemoveTrack {pc track} {
+    error "removeTrack: the [::tacky::media backend] media backend keeps a pc's tracks"
+}
+
 proc ::tacky::media::native::SetFrameTransform {pc args} {
     variable B
     ::tacky::media::rtc::set-frame-transform $B $pc [dict get $args -fn] [dict get $args -ctx]

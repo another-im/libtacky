@@ -1616,3 +1616,94 @@ test matrixrtc-a-gateways-limit-is-named-in-the-warning \
         ::mxg::pump
         lmap e [::mxr::ev <Warning>] { dict get $e -reason }
     } -result {{the gateway refused our membership (the gateway's limit on call updates was reached; try again in a minute)}}
+
+# ---- screen sharing (since 1.3.0) ------------------------------------------------------
+
+proc ::mxr::screenEv {} {
+    lmap e [::mxr::ev <ScreenShare>] { list [dict get $e -nick] [dict get $e -enabled] [dict get $e -self] }
+}
+
+test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-it-off \
+    {set_screen_share -enabled 1 in a call on a backend that renegotiates (the page's kind): a sendonly video track `screen` on the publisher on the screen device, announced to the SFU as TrackSource screen_share, the frames bound to the call's E2EE, the publisher's new offer, <ScreenShare> for us and the state's screen on; -enabled 0 mutes its published track at the SFU and takes the track off the pc, <ScreenShare> off} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set before [llength [mockmedia::calls SetLocalDescription]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        set out [list [lindex [mockmedia::calls AddTrack] end] [lindex [mockmedia::calls AttachVideoSender] end] \
+            [lrange [lindex [::mxr::lk::calls session add_track] end] 1 end] \
+            [lrange [mockmedia::calls SetLocalDescription] $before end] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen] [::mxr::screenEv]]
+        ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_myscreen]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 0
+        ::mxg::pump
+        lappend out [lrange [lindex [::mxr::lk::calls session mute] end] 1 end] [mockmedia::calls RemoveTrack] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen] [lindex [::mxr::screenEv] end]
+        string map [list $pub PUB] $out
+    } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
+
+test matrixrtc-sharing-the-screen-where-the-backend-cannot-renegotiate-is-refused \
+    {set_screen_share on a backend that does not renegotiate a pc that is up (the host app's) is an error and adds nothing; on a Muji call or outside a call it is an error too} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        list [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} err] $err \
+            [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+            [catch {c groupcall set_screen_share -jid room@conference.capulet.lit -enabled 1}] \
+            [catch {c groupcall set_screen_share -jid carol%matrix.org@mx.example -enabled 1}]
+    } -result {1 {set_screen_share: this device's media cannot add a screen to a call under way} audio 1 1}
+
+test matrixrtc-on-webrtc-the-screen-takes-the-publishers-one-video-sender \
+    {on the webrtc backend (one video sender per pc) the screen goes on a call joined without the camera: its track on the screen device; stopping mutes it at the SFU and lets the screen go for the camera's device, the track kept; sharing again reuses it; the camera cannot be added while the sender is the screen's, and a call with the camera cannot share} \
+    {*}$::mxr::env -body {
+        ::tacky::media register webrtc ::mockmedia::Op
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_myscreen]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 0
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        set out [list [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+            [lmap c [mockmedia::calls SetVideoEnabled] { lrange $c 1 end }] \
+            [lmap c [mockmedia::calls SetVideoDevice] { lrange $c 1 end }] \
+            [lmap c [::mxr::lk::calls session mute] { lrange $c 1 end }] [mockmedia::calls RemoveTrack]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        lappend out [lindex [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] end] \
+            [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }]
+        ::mxr::reset
+        mockmedia::reset
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        c groupcall join -jid $::mxg::BOBJID -video 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity x ice_servers {} participants {}]
+        lappend out [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} err] $err
+        ::tacky::media open mock
+        set out
+    } -result {{audio screen} {{-on 0} {-on 1}} {{-id {}} {-id screen}} {{TR_myscreen 1} {TR_myscreen 0}} {} {this device's media sends one video at a time: the shared screen holds it} {audio screen} 1 {set_screen_share: this device's media sends one video per call, the camera's}}
+
+test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state \
+    {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob; its video, once played, is his participant's screen in the state, not his stream; the track gone from his next update is <ScreenShare> off and the screen empty} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set bob [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_7 kind video source 3 muted 0]]]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
+        ::mxr::subTrack PA_bob 7 video
+        ::mxg::pump
+        set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+        set out [list [::mxr::screenEv] [string match /tmp/tv-mock*.sock [dict get $p screen]] [dict get $p stream]]
+        dict set bob tracks {}
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
+        ::mxg::pump
+        set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+        lappend out [lindex [::mxr::screenEv] end] [dict get $p screen]
+    } -result {{{@bob:matrix.org 1 0}} 1 {} {@bob:matrix.org 0 0} {}}

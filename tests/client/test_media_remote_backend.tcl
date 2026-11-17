@@ -178,3 +178,15 @@ test media-remote-video-added-to-an-open-publisher-asks-the-page \
         ::tacky::media setLocalDescription p1 -type offer
         set ::rb_page
     } -result {{<MediaOpen> -sid tk-pub -role offer -video 0 -ice_servers {} -sfu publisher} {<MediaAddVideo> -sid tk-pub} {<MediaOpen> -sid tk-1 -role offer -video 1 -ice_servers {}}}
+
+test media-remote-a-screen-on-an-open-publisher-asks-the-page \
+    {the track `screen` added to an SFU publisher that is up is <MediaAddScreen> (the page shares a screen and offers again) and its removal <MediaRemoveScreen>; on a pc not open, or another track's removal, is an error} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer pub -command rb_pc_sink -sid tk-pub -emit rb_page -sfu publisher
+        set early [catch {::tacky::media addTrack pub screen -kind video -direction sendonly}]
+        ::tacky::media addTrack pub audio -kind audio -direction sendonly
+        ::tacky::media setLocalDescription pub -type offer
+        ::tacky::media addTrack pub screen -kind video -direction sendonly
+        ::tacky::media removeTrack pub screen
+        list $early [catch {::tacky::media removeTrack pub audio}] [lrange $::rb_page 1 end]
+    } -result {1 1 {{<MediaAddScreen> -sid tk-pub} {<MediaRemoveScreen> -sid tk-pub}}}

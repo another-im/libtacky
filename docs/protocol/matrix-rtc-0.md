@@ -352,6 +352,17 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   | our `m.call.invite`, unanswered | the peer's RTC ring | ours hung up (`m.call.hangup`), the peer's MatrixRTC call joined: the peer answered in the only kind it speaks (Element X has no legacy calls) |
   | our MatrixRTC call | the peer's `m.call.invite` | as the second row |
 
+- **Screen sharing** (`SetScreenShare`, `TheirScreen`): LiveKit's alone,
+  nothing on this extension's wire. Ours is one more send-only video track
+  `screen` on the publisher, announced in an AddTrackRequest with
+  `source SCREEN_SHARE` and encrypted as the camera's; stopping mutes it at
+  the SFU and takes it off the pc (on the webrtc backend, whose pc has one
+  video sender, the screen is shared only in a call joined without the
+  camera, and stopping leaves the track muted and lets the screen go). A
+  participant's track whose ParticipantUpdate `source` is SCREEN_SHARE,
+  unmuted, is their shared screen (`groupcall <ScreenShare>`, the
+  participant's `screen` stream once it plays).
+
 - **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,
@@ -366,5 +377,5 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
 
 The media itself (LiveKit's protocol between the device and the SFU, and
 LiveKit's frame encryption: `tacky::matrixrtc`), the in-room event key
-transport (legacy), MSC4195's delegated delayed leave, screen sharing,
-the gateway's sticky-event federation (its own business).
+transport (legacy), MSC4195's delegated delayed leave, the gateway's
+sticky-event federation (its own business).

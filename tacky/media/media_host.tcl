@@ -304,6 +304,11 @@ proc ::tacky::media::host::AddTrack {h track args} {
 }
 
 # -ice-restart 1 (restartIce): the offer is made under new ICE credentials.
+# The app's pcs do not renegotiate (no `renegotiate`): a track stays.
+proc ::tacky::media::host::RemoveTrack {h track} {
+    error "removeTrack: the host app's pcs do not renegotiate"
+}
+
 proc ::tacky::media::host::SetLocalDescription {h args} {
     set opts [dict merge {-sdp "" -type "" -ice-restart 0} $args]
     set extra {}

@@ -704,6 +704,7 @@
         "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
         "preview": {"type": "GroupcallPreview", "required": true, "doc": "Our self-view for the whole call (see GroupcallCall.preview); empty when none."},
         "reason": {"type": "string", "required": true, "doc": "With `ended`, why, as <Left> says it; `\"\"` for our own leave."},
+        "screen": {"type": "bool", "doc": "Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share)."},
         "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
         "video": {"type": "bool", "required": true, "doc": "We joined with video."},
         "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
@@ -727,6 +728,7 @@
         "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
         "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
         "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
+        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `\"\"` without."},
         "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
@@ -3929,6 +3931,15 @@
             "video": {"type": "bool"}
           }
         },
+        "MediaAddScreen": {
+          "doc": "Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's groupcall set_screen_share.",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session, as its <MediaOpen> gave it."}
+          }
+        },
         "MediaAddVideo": {
           "doc": "Add the camera to an SFU publisher opened without video (the remote media backend; since 1.3.0): send-only, then report the new offer with local_description. The camera turned on mid-call in a MatrixRTC call joined without it.",
           "since": "1.3.0",
@@ -4066,6 +4077,15 @@
             "participant": {"type": "string", "doc": "Our own full JID in that room's call, beside `room`."},
             "preview": {"type": "string", "required": true, "doc": "The preview's name, unique across previews and calls; <MediaPreviewClose> names it again."},
             "room": {"type": "jid", "doc": "The room whose call the preview is for, when the caller named one (a group call), so the page files it under that room's call view."}
+          }
+        },
+        "MediaRemoveScreen": {
+          "doc": "Stop the screen <MediaAddScreen> shared and take its track off the pc, then report the new offer with local_description (the remote media backend; since 1.3.0).",
+          "since": "1.3.0",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session, as its <MediaOpen> gave it."}
           }
         },
         "MediaSifTrailer": {
@@ -5628,7 +5648,7 @@
       }
     },
     "groupcall": {
-      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries urn:tacky:matrix-rtc:0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse.",
+      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries urn:tacky:matrix-rtc:0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, and since 1.3.0 set_screen_share for it alone; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/groupcall.tcl"],
       "methods": {
@@ -5730,6 +5750,17 @@
             "jid": {"type": "jid", "required": true, "doc": "The call's room (bare JID), as <Started>, <Changed>, <Invited> or a `call_invite` message's `room` named it."}
           },
           "reply": "list<GroupcallParticipant>"
+        },
+        "set_screen_share": {
+          "kind": "request",
+          "doc": "Share our screen in a MatrixRTC call, or stop (since 1.3.0): one more video track on our publisher, announced to the call's server as LiveKit's TrackSource SCREEN_SHARE so the others lay it out as a screen, its frames encrypted as the camera's; <ScreenShare> tells it. The pixels are the media backend's: the page captures the screen itself (calls <MediaAddScreen>, <MediaRemoveScreen>); the webrtc backend shares the screen the user picks on the publisher's one video sender, so only in a call joined without the camera (and the camera cannot be added after); the host app's media does not renegotiate and is refused. An error outside a call we are in, on a backend that cannot, and on a Muji call (its legs share the screen with calls set_screen_share).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or stop (0)."},
+            "jid": {"type": "jid", "required": true, "doc": "The call's id, the Matrix chat's bare JID."}
+          },
+          "reply": "string"
         },
         "set_video": {
           "kind": "request",
@@ -5851,6 +5882,20 @@
             "sid": {"type": "string", "required": true, "doc": "The leg's sid, `\"\"` when there was none. For a MatrixRTC call, their LiveKit identity."}
           }
         },
+        "ScreenShare": {
+          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "enabled": {"type": "bool", "required": true, "doc": "Sharing (1) or stopped (0)."},
+            "jid": {"type": "jid", "required": true, "doc": "The call's id."},
+            "kind": {"type": "string", "doc": "`matrixrtc`."},
+            "nick": {"type": "string", "required": true, "doc": "Their Matrix user id (ours for our own)."},
+            "peer": {"type": "jid", "required": true, "doc": "Their Matrix user's JID at the gateway (bare); our own bare JID for ours."},
+            "self": {"type": "bool", "required": true, "doc": "It is our own screen."},
+            "sid": {"type": "string", "required": true, "doc": "Their LiveKit identity (ours for our own)."}
+          }
+        },
         "StartFailed": {
           "doc": "`start` could not make a room for the call; nothing was joined.",
           "since": "1.0.0-beta2",
@@ -5889,6 +5934,7 @@
             "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
             "preview": {"type": "GroupcallPreview", "required": true, "doc": "Our self-view for the whole call (see GroupcallCall.preview); empty when none."},
             "reason": {"type": "string", "required": true, "doc": "With `ended`, why, as <Left> says it; `\"\"` for our own leave."},
+            "screen": {"type": "bool", "doc": "Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share)."},
             "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
             "video": {"type": "bool", "required": true, "doc": "We joined with video."},
             "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}

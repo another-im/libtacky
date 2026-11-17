@@ -13,6 +13,14 @@ Host-visible
   MatrixRTC ring declined), told as `groupcall <Warning>` with the new
   code `call-crossed`; our unanswered legacy call gives way to the
   peer's MatrixRTC call, which is joined. Before, the newer call won.
+- MatrixRTC screen sharing: `groupcall set_screen_share -jid -enabled`
+  shares the screen as LiveKit's second video track (TrackSource
+  SCREEN_SHARE), `groupcall <ScreenShare>` tells ours and a participant's,
+  and GroupcallState gains `screen` (ours) and each participant `screen`
+  (their screen's stream). The page captures it on the new
+  `calls <MediaAddScreen>` / `<MediaRemoveScreen>`; on webrtc only in a
+  call joined without the camera (one video sender per pc); the host app
+  is refused. `tacky::media removeTrack` is new (the page only).
 - MatrixRTC reads an older client's call membership under
   `<mxid>_<device>`, writes generation A when the gateway refuses a
   sticky (generation B) membership, and names a gateway's limit in the

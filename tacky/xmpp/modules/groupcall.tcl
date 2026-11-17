@@ -32,6 +32,7 @@
 # tacky groupcall decline      -acc A -chat $chat -timestamp $ts
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
+# tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1   ;# since 1.3.0, MatrixRTC
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
 # tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
@@ -522,6 +523,19 @@ snit::type tacky_groupcall {
         dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
         $self Touch $room
         return
+    }
+
+    # Share our screen in the call, or stop (since 1.3.0): a MatrixRTC
+    # call's (matrixrtc.tcl SetScreenShare). A Muji call's legs share it
+    # one by one (calls set_screen_share on each leg's sid).
+    tackymethod set_screen_share {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_screen_share: -jid required" }
+        if {[$self RtcRoute $opts(-jid)]} {
+            return [$client matrixrtc SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
+        }
+        error "set_screen_share: a Muji call shares the screen on each leg (calls set_screen_share)"
     }
 
     # The video module's hook after the preferred camera changes. The legs
