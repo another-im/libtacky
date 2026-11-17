@@ -93,6 +93,51 @@ proc ht_msg {ts chat body args} {
         body $body server_id s$ts own_id "" origin_id o$ts raw_xml "" encryption omemo] $args
 }
 
+# The store's database handle and this account's row id.
+proc ht_db {} {
+    foreach v [$::_client message messagestore info vars db] { return [set $v] }
+}
+proc ht_account {} {
+    foreach v [$::_client message messagestore info vars account] { return [set $v] }
+}
+
+# $chat an MTProto secret chat here, $otr the OTR ones (backup.tcl
+# SecretChats reads both).
+proc ht_secret_chats {mtproto otr} {
+    set db [ht_db]
+    set a [ht_account]
+    foreach chat $mtproto {
+        $db eval {INSERT INTO mtproto_chat(account_id, chat_jid, chat_id, peer, state_blob)
+            VALUES ($a, $chat, 1, 'x', X'')}
+    }
+    set v [encoding convertto utf-8 $otr]
+    $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value) VALUES ($a, 'otr', 'chats', $v)}
+}
+
+# The bodies of the rows a transfer this client sent for $sid holds, from
+# the ticket it wrote and the parts in ::ht_dir; $o the asking device.
+proc ht_sent_bodies {o sid} {
+    set sealed [lindex [xsearch [ht_written ticket] ticket sealed -ns $::NS_S1] 0]
+    set doc [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $::NS_HT $sid] \
+        [::xmpp::client::pte_seal::stampOf $sealed] $sealed [dict get $o dev] [dict get $o priv]]]
+    set key [ht_partkey $sid [binary decode base64 [xsearch $doc -get @key]]]
+    set out {}
+    set i 0
+    xsearch $doc part -script part {
+        set fh [open [file join $::ht_dir [file tail [xsearch $part -get @url]]] rb]
+        set ct [read $fh]
+        close $fh
+        set plain [zlib gunzip [tacky::crypto::aead_open $key [binary decode base64 [xsearch $part -get @iv]] \
+            [binary format a*ca*ca* $::NS_HT 0 $sid 0 $i] $ct]]
+        foreach rec [::tacky_historytransfer::Records $plain] {
+            set row [::tacky_backup::RowFromResult [::tacky::core::xml::parse [encoding convertfrom utf-8 $rec]] $::acc]
+            lappend out [dict get $row body]
+        }
+        incr i
+    }
+    return $out
+}
+
 proc ht_bodies {chat} {
     lmap m [$::_client message messagestore rows $chat] { dict get $m body }
 }
@@ -311,6 +356,34 @@ test history-transfer-every-transfer-has-its-own-code {two transfers between the
         list [expr {$a1 eq $a2}] [expr {$b1 eq $b2}] [expr {$a1 ne $b1}] [llength $a1]
     } -result {1 1 1 7}
 
+test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over are chosen by an allow-list: OMEMO, and no cleartext, OTR, MTProto, Matrix, unreadable or other kind, nor any row of a secret chat} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set ts 2000000
+        foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
+            lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
+        }
+        $::_client message messagestore store $rows
+        $::_client message messagestore store [list [ht_msg [incr ts 1000000] tg-secret@example.com "in an MTProto secret chat"]]
+        # A row the store would not take into an OTR chat, written as an
+        # older store had it.
+        set db [ht_db]
+        set a [ht_account]
+        $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, body, encryption, kind, id)
+            VALUES ($a, 'otr@example.com/desk', 9000000, 'in an OTR secret chat', 'omemo', 'message', 'otr-row')}
+        set sid [ht_sid]
+        ht_requested $other $sid
+        set total [$::_client message messagestore transferCount]
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_written ticket] ne ""}
+        list [ht_sent_bodies $other $sid] $total \
+            [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
+    } -result {omemo 3 2}
+
 test history-transfer-sender-refuses-another-account {a request from another bare JID is refused and nobody is asked} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
@@ -503,6 +576,26 @@ test history-transfer-receiver-skips-what-it-has {a message of the ticket that i
         ht_until {[ht_event <Done>] ne ""}
         list [ht_bodies bob@example.com] [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
     } -result {{{secret one} {secret two}} 1 2}
+
+test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kind but OMEMO, or of a chat that is a secret chat here, is not kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set ts 2000000
+        foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
+            lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
+        }
+        lappend rows [ht_msg [incr ts 1000000] tg-secret@example.com "in an MTProto secret chat"]
+        lappend rows [ht_msg [incr ts 1000000] otr@example.com/desk "in an OTR secret chat"]
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid $rows]]]
+        ht_until {[ht_event <Done>] ne ""}
+        list [ht_bodies bob@example.com] [ht_bodies tg-secret@example.com] [ht_bodies otr@example.com/desk] \
+            [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
+    } -result {omemo {} {} 1 8}
 
 test history-transfer-receiver-refuses-a-ticket-of-another-device {a ticket signed by another device of ours than the one the code was shown for is refused and nothing is kept} \
     {*}$ht_env -body {

@@ -115,10 +115,15 @@ ends the transfer (`key_changed`).
 ### 3.3 The parts
 
 The sender (`ExportStep`, `WritePart`) writes the rows of
-`messagestore transferRows`: messages whose `encryption` is neither empty
-nor `otr` nor `mtproto`, that are not a run or a placeholder of unreadable
-messages, a notice, a call, a send still waiting or failed, or an ephemeral
-row past its end, and never a row of a secret chat.
+`messagestore transferRows`, chosen by an allow-list: messages whose
+`encryption` is `omemo` (what another device of the account could have
+read itself; cleartext, OTR, MTProto, Matrix, an `unreadable:<namespace>`
+method and any kind added later are left out), in a chat that is no secret
+chat on the sender (OTR, MTProto), that are not a run or a placeholder of
+unreadable messages, a notice, a call, or a send still waiting or failed.
+A retracted or moderated row goes as its tombstone, and an ephemeral row
+whose end has not come goes with its end (`eph_expires`), as the backup
+has them; one whose end has passed is left out.
 
 A part's plaintext is a sequence of records, each the decimal byte length,
 a line feed, and that many bytes of UTF-8: the XEP-0227 archive element the
@@ -196,8 +201,9 @@ that does not open, or inflates past 64 MiB, ends the transfer.
 ### 3.5 Keeping the rows
 
 Each record becomes a row (`backup.tcl:RowFromResult`) and is kept by
-`messagestore adoptTransferred` unless: it is not an end-to-end encrypted
-message; the user deleted it here; or it is here already (`IsDuplicate`).
+`messagestore adoptTransferred` unless: it is not an `omemo` row (the same
+allow-list); its chat is a secret chat here; the user deleted it here; or
+it is here already (`IsDuplicate`).
 A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
 its last one. A chat's read mark moves up to its newest kept message.

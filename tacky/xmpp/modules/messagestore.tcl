@@ -2844,10 +2844,12 @@ snit::type tacky_messagestore {
     # What this device hands another device of ours: the end-to-end
     # encrypted messages it read, a page of at most $limit row dicts
     # (::tacky_backup::RowColumns) after the cursor {timestamp chat_jid}
-    # ("" from the start), oldest first. Not the secret chats (OTR,
-    # MTProto: a device's own), not a run or a placeholder (this device
-    # could not read those either), a notice, a call, a send still on its
-    # way or failed, nor an ephemeral row whose end has passed.
+    # ("" from the start), oldest first. Only OMEMO rows (an allow-list:
+    # OTR, MTProto, Matrix, an unreadable:<ns> method and any kind added
+    # later stay out, and so does every row of a secret chat), not a run or
+    # a placeholder (this device could not read those either), a notice, a
+    # call, a send still on its way or failed, nor an ephemeral row whose
+    # end has passed.
     method transferRows {cursor limit} {
         set limit [Int $limit]
         lassign $cursor curTs curChat
@@ -2859,7 +2861,7 @@ snit::type tacky_messagestore {
         set out {}
         $db eval "SELECT [join $cols {, }] FROM chat_message
             WHERE account_id=\$account AND kind='message' AND unreadable=''
-              AND encryption NOT IN ('', 'otr', 'mtproto') AND notice='' AND call=''
+              AND encryption='omemo' AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
               AND (timestamp > \$curTs OR (timestamp = \$curTs AND chat_jid > \$curChat))
             ORDER BY timestamp, chat_jid LIMIT \$limit" r {
@@ -2877,7 +2879,7 @@ snit::type tacky_messagestore {
         set now [clock microseconds]
         One $db {SELECT COUNT(*) FROM chat_message
             WHERE account_id=$account AND kind='message' AND unreadable=''
-              AND encryption NOT IN ('', 'otr', 'mtproto') AND notice='' AND call=''
+              AND encryption='omemo' AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
     }
 
@@ -2885,16 +2887,20 @@ snit::type tacky_messagestore {
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
     # device has (IsDuplicate), one the user deleted here (IsDeleted) or
-    # one that is no end-to-end encrypted message. A placeholder of the
+    # one that is no OMEMO message (the allow-list transferRows has) or is
+    # in a secret chat here. A placeholder of the
     # same message goes, and a message counted in a run of unreadable ones
     # is taken out of the count, the run with it when it was the last.
-    method adoptTransferred {row} {
+    # $args: the secret chats' JIDs (::tacky_backup::SecretChats), when the
+    # caller read them once for many rows.
+    method adoptTransferred {row args} {
+        set secret [expr {[llength $args] ? [lindex $args 0] : [::tacky_backup::SecretChats $db $account]}]
         set jid [dict get $row chat_jid]
         set ts [dict get $row timestamp]
         if {$jid eq "" || ![string is entier -strict $ts] || $ts <= 0
-                || [dict get $row encryption] in {"" otr mtproto}
+                || [dict get $row encryption] ne "omemo"
                 || [dict get $row kind] ne "message" || [dict get $row call] ne ""
-                || [dict get $row notice] ne "" || [$self OtrOnly $jid]} { return "" }
+                || [dict get $row notice] ne "" || $jid in $secret || [$self OtrOnly $jid]} { return "" }
         set ts [Int $ts]
         set serverId [dict get $row server_id]
         set originId [dict get $row origin_id]
@@ -2973,7 +2979,8 @@ snit::type tacky_messagestore {
     method adoptAllTransferred {rows} {
         set out {}
         $db transaction {
-            foreach row $rows { lappend out [$self adoptTransferred $row] }
+            set secret [::tacky_backup::SecretChats $db $account]
+            foreach row $rows { lappend out [$self adoptTransferred $row $secret] }
         }
         return $out
     }
