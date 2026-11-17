@@ -50,6 +50,8 @@ snit::type mock_conn {
     # XEP-0495 and XEP-0509, as the real conn takes them from the
     # installation settings (backend connSettings).
     option -happy-eyeballs -default 1
+    option -iap-kept -default ""
+    option -oniapkept -default ""
     option -iap -default 0
     option -oncertificate -default ""
     option -autoreconnect -default 0

@@ -1615,6 +1615,19 @@ off. A losing attempt is cut once the race ends (transport.rs `Losers`, a
 never-drained wakeup the attempts poll beside their socket); on Windows
 the connect is std's and lasts until its bound. A proxy never races.
 
+**XEP-0509's kept version persisted (2026-11-17, 1.3.0).** The session
+tells each change of what iap.tcl keeps as an `iap_kept` event (the kept
+dict, "" once dropped); conn keeps it as `-iap-kept` and hands it to
+`-oniapkept`, which the client stores in the account's row of the
+installation store (module state `account` `iap`, beside the FAST token's
+row), and `account enable` hands it back. The dict names the server it
+came from (`for`: the lowered domain and the configured endpoint), so a
+changed domain, host, port or URL drops it at configure and tells "" (the
+store forgets it); a dict that does not read is dropped the same way. A
+session that already keeps one prefers its own to the option. A mismatch
+answered before the features clears it, features with a new version
+replace it. No schema change: the host stores nothing new.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

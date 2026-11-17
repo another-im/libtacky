@@ -106,3 +106,37 @@ tacky_test conn-settings-reach-the-core-connect-config {happy_eyeballs 1 puts ha
         }
         set out
     } -result {0 0 1 1}
+
+# XEP-0509's kept config version across processes (since 1.3.0): the
+# session's iap_kept goes into the account's store (module state `account`
+# `iap`), and each enable hands what is stored to the session as
+# -iap-kept, so the first dial of a new process can pipeline.
+proc iap_stored {} {
+    [info object namespace ::tacky]::backend account IapKept user@example.com
+}
+
+tacky_test conn-settings-stored-iap-state-reaches-the-first-dial {what an earlier process stored is the session's -iap-kept at the first enable; nothing stored is ""} \
+    {*}$common \
+    -body {
+        tacky account enable -acc user@example.com
+        set none [dict get [mocksession::config [mocksession::last]] -iap-kept]
+        tacky account disable -acc user@example.com
+        [info object namespace ::tacky]::backend account StoreIapKept user@example.com {scheme opaque value V1}
+        tacky account enable -acc user@example.com
+        list $none [dict get [mocksession::config [mocksession::last]] -iap-kept]
+    } -result {{} {scheme opaque value V1}}
+
+tacky_test conn-settings-iap-kept-is-stored-and-dropped {the session's iap_kept is written to the account's row in the store and its "" deletes it; the conn keeps it for its next configure} \
+    {*}$common \
+    -body {
+        tacky account enable -acc user@example.com
+        set h [mocksession::last]
+        mocksession::event $h [dict create type iap_kept kept {scheme opaque value V2}]
+        update
+        set kept [iap_stored]
+        set backend [info object namespace ::tacky]::backend
+        set opt [[$backend client user@example.com] cget -iap-kept]
+        mocksession::event $h [dict create type iap_kept kept ""]
+        update
+        list $kept $opt [iap_stored]
+    } -result {{scheme opaque value V2} {scheme opaque value V2} {}}

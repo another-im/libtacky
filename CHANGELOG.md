@@ -7,6 +7,10 @@ Host-visible
   `happy_eyeballs` unset (or anything but `0`) now races each SRV
   priority's targets; `0` turns it off (before, only `1` turned it on).
   A proxied account still never races: it dials the proxy once.
+- XEP-0509 (setting `iap` `1`, still off by default): the server's
+  config version and offer are kept in the account's store, so the
+  first dial after a restart pipelines too; dropped on a mismatch or a
+  changed server. Nothing new for the host to store.
 
 Internal
 - A connection race (XEP-0495's over an SRV group, RFC 8305's over one

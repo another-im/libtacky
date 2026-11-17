@@ -1969,6 +1969,7 @@ snit::type tacky_account {
             -oauth-token [dict get $row oauth_token] \
             -tls-ca [$options(-owner) tlsCaFiles] \
             {*}[$options(-owner) connSettings] \
+            -iap-kept [$self IapKept $jid] \
             -tls-overrides [$self TlsOverrides $jid]
 
         # A refused certificate is worth one question per connect the user
@@ -1981,6 +1982,26 @@ snit::type tacky_account {
                 [::tacky::core::storage::op_account_settings [$self Id $jid] -enabled 1]]
             $options(-owner) emit account <Enabled> -acc $jid
         }
+    }
+
+    # XEP-0509: the config version and pre-authentication features the
+    # account's session kept, as its `iap_kept` told them (module state
+    # `account` `iap`, the kept dict's text), so a new process's first dial
+    # pipelines. "" when none is kept or the store cannot say. It holds no
+    # credential (iap.tcl).
+    method IapKept {jid} {
+        if {[catch {$options(-store) module_get_text [$self Id $jid] account iap} kept]} { return "" }
+        return $kept
+    }
+
+    method StoreIapKept {jid kept} {
+        set id [$self Id $jid]
+        if {$kept eq ""} {
+            set op [::tacky::core::storage::op_module_delete $id account iap]
+        } else {
+            set op [::tacky::core::storage::op_module_put_text $id account iap $kept]
+        }
+        $options(-store) commit [list $op]
     }
 
     # Server-side password change (XEP-0077), delegates to client.

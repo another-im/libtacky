@@ -47,7 +47,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
-        -iap 0 -happy-eyeballs 1
+        -iap 0 -iap-kept "" -happy-eyeballs 1
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
@@ -162,6 +162,7 @@ proc ::tacky::xmpp::session::configure {S args} {
     }
     Set $S config $cfg
     Set $S mode [dict get $cfg -mode]
+    iap::Configure $S $cfg
     return
 }
 
@@ -564,13 +565,14 @@ proc ::tacky::xmpp::session::session::Deliver {S} {
 
 # What a close keeps of the events not yet delivered: what changes the
 # host's own records -- a FAST token issued, used or refused, an OAuth token
-# refused, an ack -- and nothing else.
+# refused, an ack, a config version kept or dropped (XEP-0509) -- and
+# nothing else.
 proc ::tacky::xmpp::session::session::KeepRecords {S} {
     variable ::tacky::xmpp::session::State
     set i [dict get $State($S) evhead]
     set kept {}
     foreach ev [lrange [dict get $State($S) events] $i end] {
-        if {[dict get $ev type] in {fast_token fast_token_used fast_token_rejected oauth_token_rejected acked}} {
+        if {[dict get $ev type] in {fast_token fast_token_used fast_token_rejected oauth_token_rejected acked iap_kept}} {
             lappend kept $ev
         }
     }
