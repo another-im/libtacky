@@ -975,6 +975,52 @@ test jinglefile-accept-after-offer {an accepted offer connects and completes} \
         [dict get [::ftt::last_update d] -state] [dict get [::ftt::last_update c] -state]
 } -result {offered p2p: done done}
 
+# Since 1.2.18 the accept moves the receiver's transfer to `active`: the
+# host stops drawing Accept/Decline (anotherim-js #120). Before, every
+# update of an accepted transfer said `offered` until it ended.
+proc ::ftt::states_after_accept {feats} {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $feats
+    set path [::ftt::write_file doc.pdf 70000]
+    set sid [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    set from [llength [::ftt::updates d]]
+    d file accept -id [dict get $offered -id]
+    set first [lindex [::ftt::updates d] $from]
+    ::ftt::pump
+    if {[dict exists [d jinglefile sessions] $sid]
+            && [dict get [::ftt::session d $sid] transport] ne "ibb"} { ::ftt::connect_and_stream $sid }
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    set after [lrange [::ftt::updates d] $from end]
+    list [dict get $offered -state] [dict get $first -state]/[dict get $first -loaded] \
+        [lsort -unique [lmap u [lrange $after 0 end-1] {dict get $u -state}]] \
+        [dict get [lindex $after end] -state] [expr {[llength $after] > 2}]
+}
+
+test jinglefile-accept-makes-the-transfer-active \
+    {an accepted data-channel offer is active from the accept on, loaded 0, and every progress update until done says active} \
+    {*}$::ftt::common -body {
+    ::ftt::states_after_accept $::ftt::FEATS_DC
+} -result {offered active/0 active done 1}
+
+test jinglefile-accept-makes-an-ibb-transfer-active \
+    {an accepted IBB offer is active from the accept on, loaded 0, and every progress update until done says active} \
+    {*}$::ftt::common -body {
+    ::ftt::states_after_accept $::ftt::FEATS_IBB
+} -result {offered active/0 active done 1}
+
+test jinglefile-decline-after-accept-path-unchanged \
+    {a declined offer never goes active: offered, then failed/declined} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set sid [::ftt::start_send [::ftt::write_file doc.pdf 7000]]
+    set from [llength [::ftt::updates d]]
+    d file decline -id [dict get [::ftt::last_update d] -id]
+    ::ftt::pump
+    lmap u [lrange [::ftt::updates d] [expr {$from - 1}] end] { string trimright [dict get $u -state]/[dict get $u -error] / }
+} -result {offered failed/declined}
+
 # Since 1.2.13 no offer is accepted by itself (the accept tells the sender
 # this device's addresses): a mutual contact's offer under the cap waits
 # for the user's tap like a stranger's, with no pc made and no accept sent.

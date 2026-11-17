@@ -1129,7 +1129,8 @@ snit::type tacky_jinglefile {
             dict set Sessions $sid thumb_fetch [list [dict get $thumb cid] [dict get $thumb mime]]
             if {[$client file AutofetchAllowed $from]} { $self FetchThumbnail $sid }
         }
-        set id [$client file p2p_open -direction download \
+        # Its first <Update> already says `offered`, never `active`.
+        set id [$client file p2p_open -direction download -state offered \
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total $size -sid $sid -message $ts -chat [dict get $s chat]]
         dict set Sessions $sid transfer_id $id
@@ -1139,7 +1140,6 @@ snit::type tacky_jinglefile {
         # tells the sender this device's addresses, so it is the user's tap
         # (`file accept`). An HTTP file's auto-download is another path.
         dict set Sessions $sid state offered
-        $client file p2pState $id offered
         dict set Sessions $sid offer_timer \
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
     }
@@ -1234,6 +1234,10 @@ snit::type tacky_jinglefile {
         catch {after cancel [dict get $s offer_timer]}
         dict set Sessions $sid offer_timer ""
         dict set Sessions $sid state connecting
+        # The transfer is under way from the user's tap on (since 1.2.18):
+        # its <Update>s say `active`, not `offered`, so a host stops asking
+        # for an accept. Every transport goes through here.
+        $client file p2pState [dict get $s transfer_id] active
         $self FetchThumbnail $sid
         $self ArmConnectTimer $sid
         if {[catch {$self OpenPart $sid} err]} {

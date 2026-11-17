@@ -5276,7 +5276,7 @@
             "message": {"type": "int"},
             "message_id": {"type": "string", "doc": "Since 1.2.0. On a direct transfer, the id (Message.id) of the message row it belongs to, the row `message` names by its stamp; '' for an HTTP transfer."},
             "peer": {"type": "string"},
-            "state": {"type": "string"},
+            "state": {"type": "string", "doc": "`active` (under way), `offered` (a direct file offer waiting for `file accept` or `decline`), `done`, `failed` or `idle` (stopped by a cancel or a cap; `error` says which). Since 1.2.18 an accepted direct offer is `active` from the accept on, `loaded` 0, on every transport; before, it said `offered` until it ended."},
             "total": {"type": "int"},
             "transport": {"type": "string", "doc": "Which transport carries a direct transfer: p2p (the XEP-0343 data channel), socks5 (XEP-0260 over XEP-0065, since 1.1.0) or ibb (XEP-0261); it changes when a transport-replace moves the transfer. '' for a download or upload."},
             "url": {"type": "string"},
