@@ -847,3 +847,37 @@ test jinglesdp-BuildCandidate-network-and-generation "a candidate with no genera
 test jinglesdp-BuildCandidate-tcp "a tcp candidate is not built, since XEP-0176 has no tcptype for a peer to use it by" -body {
     jinglesdp::BuildCandidate "1 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active"
 } -result {}
+
+# -- XEP-0507 categories and RFC 4796's a=content: --
+
+test jinglesdp-to_sdp-video-category-is-a-content-line "a video description's XEP-0507 categories are written as RFC 4796's a=content: line of its m-section, known names only; an audio one's and a video without any write none" -body {
+    set mk {{media cats} {
+        j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid s1 {
+            j content -creator initiator -name m0 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media $media {
+                    foreach n $cats { j category -ns urn:xmpp:jingle:apps:category:0 -name $n }
+                    j payload-type -id 96 -name VP8 -clockrate 90000
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyzxyzxyzxyz {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+                }
+            }
+        }
+    }}
+    lmap {media cats} {video {slides alt} video {speaker bogus} video {} audio {slides}} {
+        lsearch -all -inline -glob [jinglesdp_test::lines [jinglesdp::to_sdp [apply $mk $media $cats]]] a=content:*
+    }
+} -result {a=content:slides,alt a=content:speaker {} {}}
+
+test jinglesdp-from_sdp-content-line-is-the-video-category "an SDP video section's a=content: becomes XEP-0507 <category/> children of its description (unknown names left out, each once), which PeerVideoCategory reads; an audio section's is ignored" -body {
+    set v [jinglesdp::from_sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 96" {
+        mid:video {rtpmap:96 VP8/90000} content:slides,x-unknown,slides content:main
+    }]]
+    set a [jinglesdp::from_sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111" {
+        mid:audio {rtpmap:111 opus/48000/2} content:slides
+    }]]
+    set vd [xsearch $v content description -get node]
+    set ad [xsearch $a content description -get node]
+    list [jinglecategory::parse $vd] [jinglecategory::parse $ad] \
+        [lsearch -all -inline -glob [jinglesdp_test::lines [jinglesdp::to_sdp $v]] a=content:*]
+} -result {{slides main} {} a=content:slides,main}

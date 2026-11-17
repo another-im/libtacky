@@ -191,3 +191,18 @@ test category-the-peers-initiate-names-its-screen \
         list [dict get [cat_row tk-c7] category] \
             [lsearch -inline [cat_screen_events] {*tk-c7*}]
     } -result {screen {<ScreenShare> -sid tk-c7 -jid peer@example.com -enabled 1}}
+
+test category-the-backend-is-handed-the-peers-categories-as-a-content-line \
+    {the SDP the backend is given for a peer's session-initiate whose video carries slides holds RFC 4796's a=content:slides,alt in the video section and nowhere else} \
+    {*}$cat_env -body {
+        c.conn feed [calls_jmi_in propose tk-c9 $::CAT_PEER]
+        c.calls accept -sid tk-c9
+        c.conn feed [cat_initiate tk-c9 1 {slides alt}]
+        cat_extdisco
+        set sdp ""
+        foreach args [mockrtc::calls set-remote-description] {
+            set sdp [dict get [lrange $args 1 end] -sdp]
+        }
+        set video [string range $sdp [string first "m=video" $sdp] end]
+        list [regexp -all -inline {a=content:[^\r\n]*} $video] [regexp -all {a=content:} $sdp]
+    } -result {a=content:slides,alt 1}

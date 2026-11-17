@@ -7,6 +7,10 @@ Host-visible
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
   a log line.
+- XEP-0507: a video content's categories are written as RFC 4796's
+  `a=content:` into the SDP handed to the media backend, and an SDP's
+  `a=content:` (a Matrix peer's) is read as the video's categories, so
+  it reaches `CallRow.category`.
 
 ## 1.2.15 — 2026-11-17
 

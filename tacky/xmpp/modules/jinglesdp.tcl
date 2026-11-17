@@ -19,6 +19,9 @@
 # caller adds its XEP-0234 description), to_sdp takes such a content
 # whatever description it carries. `unwrap_transport` / `wrap_transport`
 # are for transport-info, which carries candidates inside the same wrapper.
+#
+# XEP-0507 (since 1.3.0): a video description's <category/> names are the
+# m-section's RFC 4796 a=content: line both ways (jinglecategory.tcl).
 
 namespace eval jinglesdp {
     variable LINE_DIVIDER             "\r\n"
@@ -239,6 +242,13 @@ proc jinglesdp::to_sdp {jingleStanza args} {
 
         lappend mediaAttrs mid $name
         lappend mediaAttrs [senders_to_sdp $sendersAttr $opts(-initiator)] ""
+
+        # XEP-0507: a video's <category/> names are RFC 4796's a=content:
+        # (since 1.3.0), the line a backend's SDP would carry them in.
+        if {[xsearch $description -get @media] eq "video"} {
+            set cats [::jinglecategory::parse $description]
+            if {[llength $cats]} { lappend mediaAttrs content [join $cats ,] }
+        }
 
         if {[llength [xsearch $description rtcp-mux -ns $NS_RTP]] > 0 || $group ne ""} {
             lappend mediaAttrs rtcp-mux ""
@@ -893,7 +903,22 @@ proc jinglesdp::BuildDescription {media sessionAttrs initiator} {
         if {$ext ne ""} { lappend hdrexts $ext }
     }
 
+    # RFC 4796's a=content: on a video section is XEP-0507's <category/>
+    # (since 1.3.0): an SDP peer's slides land in CallRow.category as a
+    # Jingle peer's do. Unknown names are left out.
+    set categories {}
+    if {[dict get $media media] eq "video"} {
+        set names {}
+        foreach v [mm_get_all $mediaAttrs content] {
+            foreach n [::jinglecategory::parse_sdp_attr "a=content:$v"] {
+                if {$n ni $names} { lappend names $n }
+            }
+        }
+        set categories [::jinglecategory::nodes $names]
+    }
+
     j description -ns $NS_RTP -media [dict get $media media] {
+        foreach c $categories { j #as-is $c }
         foreach {bwtype bwvalue} $bandwidth {
             j bandwidth -ns $NS_RTP -type $bwtype -body $bwvalue
         }
