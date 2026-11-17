@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc signal payment microblog schedule mix
+        stickers stories spaces otr mtproto matrix matrixrtc signal ox chatmail payment microblog schedule mix
         linkmeta meetings
     }
     variable _modules $mods
@@ -1760,6 +1760,10 @@ snit::type tacky_client {
         # matrix module opens and hands to the call module itself
         # (matrixcall.tcl), never JMI on the stream.
         if {$matrix ne "" && [$matrix OnMessage $stanza]} return
+        # A Delta Chat gateway's mail (chatmail.tcl): an encrypted one opened
+        # and handed to message, a cleartext SecureJoin step taken; before
+        # OMEMO, whose EME notice the encrypted one would be.
+        if {$chatmail ne "" && [$chatmail OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).

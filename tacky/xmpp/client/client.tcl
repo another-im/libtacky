@@ -1333,6 +1333,12 @@ snit::type tacky_type {
                 catch {$client matrixrtc OnSetting $key $value}
             }
         }
+        # `mail_enabled`: urn:tacky:mail:0 advertised or withdrawn (chatmail.tcl).
+        if {$key eq "mail_enabled"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client chatmail OnSetting $key $value}
+            }
+        }
         if {$key eq "xml_console_backlog"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client serverinfo backlog $value}
