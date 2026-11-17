@@ -2510,6 +2510,18 @@ snit::type tacky_store {
         return [encoding convertfrom utf-8 $b]
     }
 
+    # {item_id payload at ...} for every item of a node, newest `at`
+    # first (ties by id): a module's own bounded cache of a feed
+    # (microblog's posts, since 1.3.0).
+    method pep_items_newest {account publisher node} {
+        $self db
+        $db eval {
+            SELECT item_id, payload, at FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher AND node = $node
+            ORDER BY at DESC, item_id
+        }
+    }
+
     # The `at` (milliseconds) of one item, or "" when absent.
     method pep_item_at {account publisher node itemId} {
         $self db

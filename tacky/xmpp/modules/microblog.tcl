@@ -28,8 +28,17 @@ if 0 {
     max_items max) through pubsub publishItem's recovery, and after our
     first new post there its XEP-0277 §5 metadata item (id 0, a <feed/>)
     when the node lacks one (since 1.3.0); `feed` reads that item.
-    Nothing is stored here: the services hold the posts, and their
-    notifications are told as events.
+    The services hold the posts; since 1.3.0 the account's store keeps a
+    copy of the feeds it reads as its own (our microblog, a contact's, one
+    followed: StoreOk), at most MaxStored per feed, the oldest dropped, in
+    the PEP item table (pep_items: the feed's service as publisher, its
+    node, the item id; our own microblog's payload the <entry/>, as the
+    backup reads it, any other feed's the whole <item/> with its publisher
+    stamp). Filled from the notifications and from `posts` reads; `posts`
+    and `posts_page` answer from it while the account is not connected,
+    and <Post> is told for a post new to it or changed, never twice for the
+    same item (a resent last item, a read of what a notification brought).
+    A retract and an unsubscribe take a feed's copy away.
 
     Who may send us a microblog event: our own account, a roster contact,
     or a feed we subscribed to (pubsub's -allowed and its kept
@@ -527,6 +536,8 @@ snit::type tacky_microblog {
     typevariable MaxReactionBytes 64
     # A payload-less notification's items fetched, at most, per notification.
     typevariable MaxFetched 32
+    # Posts kept in the store per feed (since 1.3.0), the newest.
+    typevariable MaxStored 512
 
     variable client
 
@@ -717,6 +728,131 @@ snit::type tacky_microblog {
             if {[dict getdef $args -$k ""] ne ""} { dict set page $k [dict get $args -$k] }
         }
         return $page
+    }
+
+    # -- the store (since 1.3.0) ------------------------------------------------
+
+    # Whether $service's $node is a feed whose posts the store keeps: our
+    # own, a contact's microblog, or one we follow.
+    method StoreOk {service node} {
+        if {$service eq [$self Own]} { return 1 }
+        if {$node eq $NS && [$self MayPublish $service]} { return 1 }
+        expr {[$client pubsub subscribed $service $node] ne "-"}
+    }
+
+    method Online {} { expr {![catch {$client conn state} st] && $st eq "connected"} }
+
+    # The <item/>s of $service's $node posts that are new to the store or
+    # changed are kept, and their MicroblogPosts answered, in the order
+    # given; an item that is no post is left out. The oldest past
+    # MaxStored go.
+    method Keep {service node items} {
+        set store [$client store]
+        set acc [$client account_id]
+        set own [expr {$service eq [$self Own]}]
+        set ops {}
+        set out {}
+        foreach item $items {
+            set v [$self PostView $service $node $item]
+            if {$v eq ""} continue
+            set id [dict get $v id]
+            set payload [StoredPayload $own $item]
+            if {[catch {$store pep_item_text $acc $service $node $id} old]} { set old "" }
+            if {$old eq $payload} continue
+            lappend ops [::tacky::core::storage::op_pep_put $acc $service $node $id \
+                [encoding convertto utf-8 $payload] [expr {[dict get $v published] * 1000}]]
+            lappend out $v
+        }
+        if {[llength $ops]} {
+            if {[catch {$store commit $ops} err]} {
+                jlog warn "microblog: posts of $node on $service not kept: $err"
+            } else {
+                $self Bound $service $node
+            }
+        }
+        return $out
+    }
+
+    proc StoredPayload {own item} {
+        if {$own} {
+            set entry [lindex [xsearch $item entry -ns $::microblog::NS_ATOM] 0]
+            return [::tacky::core::xml::write $entry]
+        }
+        set attrs [list -id [xsearch $item -get @id]]
+        set by [xsearch $item -get @publisher]
+        if {$by ne ""} { lappend attrs -publisher $by }
+        # In pubsub's namespace: a stored payload is parsed as a root.
+        ::tacky::core::xml::write [j item -ns $::tacky_microblog::NS_PUBSUB {*}$attrs {
+            j #as-is [lindex [xsearch $item entry -ns $::microblog::NS_ATOM] 0]
+        }]
+    }
+
+    method Bound {service node} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {[catch {$store pep_items_newest $acc $service $node} rows]} return
+        set ops {}
+        foreach {id payload at} [lrange $rows [expr {3 * $MaxStored}] end] {
+            lappend ops [::tacky::core::storage::op_pep_remove $acc $service $node $id]
+        }
+        if {[llength $ops]} { catch {$store commit $ops} }
+    }
+
+    method Forget {service node id} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_pep_remove \
+            [$client account_id] $service $node $id]]}
+    }
+
+    # The kept posts of a feed, newest first.
+    method StoredPosts {service node} {
+        if {[catch {[$client store] pep_items_newest [$client account_id] $service $node} rows]} {
+            return {}
+        }
+        set out {}
+        foreach {id payload at} $rows {
+            if {[catch {::tacky::core::xml::parse [encoding convertfrom utf-8 $payload]} n]} continue
+            if {[dict get $n tag] eq "item"} {
+                set item [dict replace $n attrs [dict merge [dict get $n attrs] [list id $id]]]
+            } else {
+                set item [j item -id $id { j #as-is $n }]
+            }
+            set v [$self PostView $service $node $item]
+            if {$v ne ""} { lappend out $v }
+        }
+        return $out
+    }
+
+    # A page of the kept posts as `posts` pages the service's: at most max,
+    # the ones older than before's, or the newest ones newer than after's.
+    # {posts first last count}.
+    method StoredPage {service node page} {
+        set all [Sorted decreasing [$self StoredPosts $service $node]]
+        set ids [lmap p $all { dict get $p id }]
+        set max [dict get $page max]
+        if {[dict exists $page before]} {
+            set i [lsearch -exact $ids [dict get $page before]]
+            set list [expr {$i < 0 ? {} : [lrange $all $i+1 $i+$max]}]
+        } elseif {[dict exists $page after]} {
+            set i [lsearch -exact $ids [dict get $page after]]
+            set list [expr {$i <= 0 ? {} : [lrange $all [expr {max(0, $i - $max)}] $i-1]}]
+        } else {
+            set list [lrange $all 0 $max-1]
+        }
+        set first [expr {[llength $list] ? [dict get [lindex $list 0] id] : ""}]
+        set last [expr {[llength $list] ? [dict get [lindex $list end] id] : ""}]
+        dict create posts $list first $first last $last count [llength $all]
+    }
+
+    # A read's items kept where the feed is one the store keeps, and the
+    # new ones told.
+    method KeepRead {service node page} {
+        if {![$self StoreOk $service $node]} return
+        set items [lmap i [dict get $page items] {
+            ItemNode [dict get $i id] [dict get $i publisher] [dict get $i payload]
+        }]
+        foreach v [$self Keep $service $node $items] {
+            $client emit microblog <Post> -jid $service -node $node -post $v
+        }
     }
 
     # -- publishing ------------------------------------------------------------
@@ -1070,8 +1206,13 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog posts \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        if {![$self Online]} {
+            Answer $command [dict get [$self StoredPage $service $node $page] posts]
+            return
+        }
         $client pubsub Items $service $node $page {} \
             [list apply {{self service node max command page} {
+                $self KeepRead $service $node $page
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
                 ::tacky_microblog::Answer $command [lrange $posts 0 [expr {$max - 1}]]
             }} $self $service $node [dict get $page max] $command] \
@@ -1094,8 +1235,13 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog posts_page \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        if {![$self Online]} {
+            Answer $command [$self StoredPage $service $node $page]
+            return
+        }
         $client pubsub Items $service $node $page {} \
             [list apply {{self service node max command page} {
+                $self KeepRead $service $node $page
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
                 ::tacky_microblog::Answer $command [dict create \
                     posts [lrange $posts 0 [expr {$max - 1}]] first [dict get $page first] \
@@ -1226,8 +1372,20 @@ snit::type tacky_microblog {
 
     method unsubscribe {args} {
         lassign [$self FeedOf unsubscribe {*}$args] service node
+        set command [dict getdef $args -command ""]
         $client pubsub Unsubscribe $service $node "" \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [list apply {{self service node command value} {
+                $self Unfollowed $service $node
+                ::tacky_microblog::Answer $command $value
+            }} $self $service $node $command] [dict getdef $args -onerror ""]
+    }
+
+    # A feed no longer followed: its copy goes, unless it is ours or a
+    # contact's, which the store keeps by +notify.
+    method Unfollowed {service node} {
+        if {[$self StoreOk $service $node]} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_pep_clear \
+            [$client account_id] $service $node]]}
     }
 
     # -- XEP-0470 attachments ------------------------------------------------------
@@ -1605,7 +1763,10 @@ snit::type tacky_microblog {
                 item {
                     set v [$self PostView $bare $node $i]
                     if {$v ne ""} {
-                        $client emit microblog <Post> -jid $bare -node $node -post $v
+                        # Told when new to the store or changed (since 1.3.0).
+                        foreach v [$self Keep $bare $node [list $i]] {
+                            $client emit microblog <Post> -jid $bare -node $node -post $v
+                        }
                     } elseif {![llength [dict get $i children]] && [xsearch $i -get @id] ne ""
                             && [llength $fetch] < $MaxFetched} {
                         lappend fetch [xsearch $i -get @id]
@@ -1613,16 +1774,17 @@ snit::type tacky_microblog {
                 }
                 retract {
                     set id [xsearch $i -get @id]
-                    if {$id ne ""} { $client emit microblog <Retracted> -jid $bare -node $node -id $id }
+                    if {$id ne ""} {
+                        $self Forget $bare $node $id
+                        $client emit microblog <Retracted> -jid $bare -node $node -id $id
+                    }
                 }
             }
         }
         if {[llength $fetch]} {
             $client pubsub Items $bare $node {} $fetch \
                 [list apply {{self bare node page} {
-                    foreach v [$self Views $bare $node $page] {
-                        [$self cget -client] emit microblog <Post> -jid $bare -node $node -post $v
-                    }
+                    $self KeepRead $bare $node $page
                 }} $self $bare $node] \
                 [list apply {{node msg} { jlog inform "microblog: $node items not fetched: $msg" }} $node]
         }

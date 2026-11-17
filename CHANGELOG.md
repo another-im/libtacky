@@ -24,6 +24,10 @@ Host-visible
   service's RSM `first`, `last` and `count`.
 - `microblog react` and `microblog attachments` take `-item`: any
   pubsub item of the node named, not only a post (XEP-0470).
+- The account's store keeps the posts of its own, its contacts' and
+  followed feeds (at most 512 a feed); `microblog posts` and
+  `posts_page` answer from it while not connected, and `<Post>` is told
+  once per post and version (a read also tells what is new to it).
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day

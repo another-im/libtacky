@@ -520,6 +520,85 @@ test microblog-a-notification-without-its-payload-is-fetched \
             [lmap e [mb_events <Post>] { dict get [dict get $e -post] title }]
     } -result {{alice@test.example.com items urn:xmpp:microblog:0} a5 Fetched}
 
+test microblog-a-post-is-told-once-and-kept \
+    {a contact's post is kept in the store and told once: the same item again is not told, an edit is, a retract takes it away (since 1.3.0)} \
+    {*}$common -body {
+        foreach t {Hello Hello Edited} {
+            $::_client conn feed [j message -from alice@test.example.com {
+                j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item a1 $t author_jid alice@test.example.com] } }
+            }]
+            update
+        }
+        set kept [[$::_client store] pep_item_text [$::_client account_id] alice@test.example.com $::MB a1]
+        $::_client conn feed [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::MB { j retract -id a1 } }
+        }]
+        update
+        list [lmap e [mb_events <Post>] { dict get [dict get $e -post] title }] \
+            [string match "<item xmlns='http://jabber.org/protocol/pubsub' id='a1'>*Edited*" $kept] \
+            [[$::_client store] pep_item_text [$::_client account_id] alice@test.example.com $::MB a1]
+    } -result {{Hello Edited} 1 {}}
+
+test microblog-posts-answers-from-the-store-when-offline \
+    {posts read online keeps a contact's posts and tells <Post> for the new ones; offline, posts and posts_page answer from the store, newest first, paging by before and after, with nothing sent (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid alice@test.example.com
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a1 One published 2026-10-01T00:00:00Z] \
+            [mb_item a2 Two published 2026-10-02T00:00:00Z] \
+            [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
+        set told [llength [mb_events <Post>]]
+        mb_call posts -acc $acc -jid alice@test.example.com
+        mb_answer result [mb_items $::MB [list [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
+        set again [llength [mb_events <Post>]]
+        $::_client conn fire_state disconnected
+        set n [llength [mb_written]]
+        set all [mb_call posts -acc $acc -jid alice@test.example.com]
+        set older [mb_call posts -acc $acc -jid alice@test.example.com -before a3 -max 1]
+        set newer [mb_call posts -acc $acc -jid alice@test.example.com -after a1 -max 1]
+        set page [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2] 1]
+        set none [mb_call posts -acc $acc -jid bob@test.example.com]
+        list $told $again [lmap p [lindex $all 1] { dict get $p id }] [lmap p [lindex $older 1] { dict get $p id }] \
+            [lmap p [lindex $newer 1] { dict get $p id }] \
+            [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last] \
+            [dict get $page count] $none [expr {[llength [mb_written]] == $n}]
+    } -result {3 3 {a3 a2 a1} a2 a2 {a3 a2} a3 a2 3 {ok {}} 1}
+
+test microblog-a-strangers-feed-read-is-not-kept \
+    {posts of a feed that is neither ours, a contact's nor followed are answered but not kept or told (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid stranger@else.example
+        set r [mb_answer result [mb_items $::MB [list [mb_item s1 Hi]]]]
+        list [llength [lindex $r 1]] [llength [mb_events <Post>]] \
+            [[$::_client store] pep_item_text [$::_client account_id] stranger@else.example $::MB s1]
+    } -result {1 0 {}}
+
+test microblog-the-store-keeps-at-most-512-posts-a-feed \
+    {past 512 posts of one feed the oldest go from the store (since 1.3.0)} \
+    {*}$common -body {
+        set items {}
+        for {set i 0} {$i < 520} {incr i} {
+            lappend items [mb_item p$i T$i published [clock format [expr {1790000000 + $i}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]
+        }
+        $::_client.microblog Keep alice@test.example.com $::MB $items
+        set rows [[$::_client store] pep_items_newest [$::_client account_id] alice@test.example.com $::MB]
+        list [expr {[llength $rows] / 3}] [lindex $rows 0] [lindex $rows end-2]
+    } -result {512 p519 p8}
+
+test microblog-our-own-posts-are-kept-as-entries \
+    {our own microblog's posts are kept with the <entry/> as the payload, as the backup reads PEP items (since 1.3.0)} \
+    {*}$common -body {
+        $::_client conn feed [j message -from user@test.example.com {
+            j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item o1 Mine author_jid user@test.example.com] } }
+        }]
+        update
+        set p [[$::_client store] pep_item_text [$::_client account_id] user@test.example.com $::MB o1]
+        $::_client conn fire_state disconnected
+        set r [mb_call posts -acc $acc]
+        list [string match "<entry xmlns='http://www.w3.org/2005/Atom'>*" $p] \
+            [lmap p [lindex $r 1] { list [dict get $p id] [dict get $p verified] }]
+    } -result {1 {{o1 1}}}
+
 test microblog-a-followed-feeds-posts-are-told \
     {subscribe follows a community's feed (kept as a feed), answering its state, and that node's notifications are <Post>s; our own microblog needs none} \
     {*}$common -body {
