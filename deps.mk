@@ -105,7 +105,8 @@ MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
 # The end-to-end encryption protocols this build carries (WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; all on by default):
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, on by default, and
+# WITH_MLS, off):
 # protocols.mk, which platforms/*.mk include too.
 # Beside this file, wherever TACKY_DIR points (a scratch tree of test-build's).
 include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
@@ -845,9 +846,8 @@ $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_
 ## mls: the `tackymls` Tcl 9 extension over tacky-mls -> _build/ext/mls/
 ##   Messaging Layer Security (RFC 9420) over OpenMLS (ext/mls/mls.c), one
 ##   device's state behind a handle; the group chat protocol above it is
-##   tacky/xmpp/modules/mls.tcl's. Not one of protocols.mk's yet (a native
-##   build only: the cross, browser and static builds do not carry it), so
-##   it is built when asked for and tacky::mls is absent elsewhere.
+##   tacky/xmpp/modules/mls.tcl's. One of protocols.mk's, off unless
+##   WITH_MLS=1; native (shared and static) only for now.
 TACKY_MLS_DIR  := $(TACKY_DIR)/tacky-mls
 TACKY_MLS_A    := $(CARGO_TARGET_DIR)/release/libtacky_mls.a
 TACKY_MLS_SRCS := $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock

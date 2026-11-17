@@ -10,7 +10,7 @@ TACKY_DIR ?= .
 # The end-to-end encryption protocols, each its own knob
 # (the user, 2026-11-11: "make all the e2ee protocols optional ... during
 # configuration/building, and it should report enabled protocols"), all on
-# by default:
+# by default but WITH_MLS:
 #
 #   WITH_OMEMO      OMEMO (XEP-0384): tacky-omemo, ext/omemo
 #   WITH_OLM        Matrix's Olm and Megolm (through a gateway): tacky-olm, ext/olm
@@ -22,6 +22,10 @@ TACKY_DIR ?= .
 #                   and WITH_MATRIXRTC=1 with WITH_OLM=0 is an error. Built
 #                   only once the crate and its binding are in the tree
 #                   (MATRIXRTC_IN_TREE); until then it is reported absent.
+#   WITH_MLS        MLS (RFC 9420) for group chats, experimental (since
+#                   1.3.0): tacky-mls, ext/mls. The one knob OFF by default
+#                   (WITH_MLS=1 asks for it), and native only for now:
+#                   the cross and browser builds have no rules for it yet.
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
