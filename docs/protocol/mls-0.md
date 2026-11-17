@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:mls:0` (the `<mls/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
-| **Status** | Implemented, experimental: built only with `WITH_MLS=1` (off by default), native and Android builds. features.md: 🟡 WIP |
+| **Status** | Implemented, experimental: built only with `WITH_MLS=1` (off by default), native and Android builds. features.md: 🔵 MOSTLY (rig suite on Prosody 13 and ejabberd 26.09; not tried between two real devices) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS 0.6), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`, after Matrix's and before OMEMO's) |
 | **Disco feature** | `urn:tacky:mls:0`, by a build that carries `tacky::mls` |
@@ -321,6 +321,8 @@ says `leave` and sends in the clear from then on (§3.5).
 - Removes and adds in one commit (OpenMLS 0.6 makes them two).
 - Files beyond their metadata in the envelope: the file itself is
   uploaded as the chat's other settings say.
+- Our own sent messages are stored without `encryption` `mls` (what
+  others send is marked).
 - A message from a member whose OMEMO identity this device has not
   fetched yet when the message arrives is not opened, and not tried again
   once the identity is there.

@@ -140,11 +140,12 @@ namespace eval ::test::mls_int {
             # Its bundle on the server too, which an adder pins it by.
             set dev [$C omemo device_id]
             set [namespace current]::FirstDev $dev
-            set v ::test::mls_int::_pinned
-            set $v ""
-            [c $A] omemo FetchBundle $A $dev [lindex $::xmpp::client::omemo::PROFILES 0] \
-                [list apply {{v args} { set $v [lindex $args end] }} $v]
-            wait_var $v 20000
+            set a [c $A]
+            set deadline [expr {[clock milliseconds] + 60000}]
+            while {[$a omemo Fingerprint $A $dev] eq "" && [clock milliseconds] < $deadline} {
+                foreach p $::xmpp::client::omemo::PROFILES { $a omemo FetchBundle $A $dev $p }
+                settle 2000
+            }
             settle 2000
             set C [[namespace current]::closeTwin]
         }
