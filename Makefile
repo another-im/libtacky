@@ -602,6 +602,7 @@ ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 ANDROID_OTR_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_otr.a)
 ANDROID_MTPROTO_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mtproto.a)
 ANDROID_MATRIXRTC_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_matrixrtc.a)
+ANDROID_MLS_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mls.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -661,6 +662,12 @@ $(A_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymatrixrtc.o
+
+# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS).
+$(A_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
+	mkdir -p $(@D)
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymls.o
 
 $(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)

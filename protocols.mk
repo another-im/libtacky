@@ -24,8 +24,9 @@ TACKY_DIR ?= .
 #                   (MATRIXRTC_IN_TREE); until then it is reported absent.
 #   WITH_MLS        MLS (RFC 9420) for group chats, experimental (since
 #                   1.3.0): tacky-mls, ext/mls. The one knob OFF by default
-#                   (WITH_MLS=1 asks for it), and native only for now:
-#                   the cross and browser builds have no rules for it yet.
+#                   (WITH_MLS=1 asks for it), and native and Android only
+#                   for now: the browser, iOS and Windows builds have no
+#                   rules for it yet.
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
@@ -43,9 +44,9 @@ WITH_OTR       ?= 1
 WITH_MTPROTO   ?= 1
 WITH_MATRIXRTC ?= $(WITH_OLM)
 # MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls. Off unless
-# asked for (WITH_MLS=1), and then in the native builds only: the cross and
-# browser builds have no rules for it yet (platforms/*.mk), so they must
-# stay at 0.
+# asked for (WITH_MLS=1), and then in the native and Android builds only:
+# the browser, iOS and Windows builds have no rules for it yet
+# (platforms/*.mk), so they must stay at 0.
 WITH_MLS       ?= 0
 PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc mls
 $(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
