@@ -119,6 +119,9 @@ Host-visible
   `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
   `Message.transferred_from` (the sending device's id) and no
   `sender_fp`. Contributed (PR #40), with the review's changes.
+  The read mark after a transfer stops below a message the receiving
+  device got itself and has not read; `mls` rows go and are kept as
+  `omemo` ones are.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

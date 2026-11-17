@@ -1039,6 +1039,11 @@ chat on either side); a kept row has `transferred_from` and no
 `sender_fp`, so it never wears a trust mark. A device whose requests end
 unconfirmed is backed off, 30 s doubling to an hour, per device and per
 session. Still `:0`: none of the PR's wire ever shipped.
+Lane TR closed the review's L1: the read mark after a transfer moves up to
+the newest kept row but never past a message this device received itself
+and has not read (`messagestore markTransferredRead`, not `markOwnRead`).
+The allow-list names `mls` beside `omemo` (design 1.3 §2.4), a value that
+occurs only in a build with MLS for rooms.
 
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
