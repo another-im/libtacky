@@ -7731,7 +7731,7 @@
         },
         "create_feed": {
           "kind": "request",
-          "doc": "Make a community's feed: a node on a pubsub service with XEP-0472's base profile (pubsub#type urn:xmpp:pubsub-social-feed:1, persist_items, max_items max, notify_retract, send_last_published_item never) and itemreply publisher, so each item names who published it. Payloads are delivered with the notifications (deliver_payloads stays the service's default, true: the XEP's SHOULD false is left to the owner, and a payload-less notification is fetched). A service that will not take max_items max is asked again without it. Answers the node's name. Members and publishers are then pubsub set_affiliations' business.",
+          "doc": "Make a community's feed: a node on a pubsub service with XEP-0472's base profile (pubsub#type urn:xmpp:pubsub-social-feed:1, persist_items, max_items max, notify_retract, send_last_published_item never) and itemreply publisher, so each item names who published it. Since 1.3.0 deliver_payloads false (the profile's SHOULD): each notification names the item alone and is fetched before <Post> (before, the service's default, true). A service that will not take the form is asked again without max_items max, then without deliver_payloads. Answers the node's name. Members and publishers are then pubsub set_affiliations' business.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

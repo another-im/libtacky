@@ -1208,7 +1208,10 @@ snit::type tacky_microblog {
     }
 
     # A community's feed (XEP-0472 §5.1, the base profile): a node on a
-    # pubsub service, pubsub.<our domain> by default.
+    # pubsub service, pubsub.<our domain> by default. deliver_payloads false
+    # (the profile's SHOULD, since 1.3.0): every notification is then an id
+    # alone, which OnFeedEvent fetches. A service refusing the form is asked
+    # again without max_items max, then without deliver_payloads.
     method create_feed {args} {
         set service [string trim [dict getdef $args -jid ""]]
         if {$service eq ""} { set service [$self CommentsService] }
@@ -1230,7 +1233,7 @@ snit::type tacky_microblog {
             pubsub#access_model $access pubsub#publish_model $publish \
             pubsub#persist_items true pubsub#notify_retract true \
             pubsub#send_last_published_item never pubsub#itemreply publisher \
-            pubsub#max_items max]
+            pubsub#deliver_payloads false pubsub#max_items max]
         set description [dict getdef $args -description ""]
         if {$description ne ""} { lappend config pubsub#description $description }
         set onerror [tacky_onerror $client microblog create_feed \
@@ -1238,7 +1241,8 @@ snit::type tacky_microblog {
         $self MakeNode $service $node $config \
             [list apply {{command made} { ::tacky_microblog::Answer $command $made }} \
                 [dict getdef $args -command ""]] \
-            [list apply {{onerror msg} { ::tacky_microblog::Fail $onerror $msg }} $onerror]
+            [list apply {{onerror msg} { ::tacky_microblog::Fail $onerror $msg }} $onerror] \
+            {pubsub#max_items pubsub#deliver_payloads}
     }
 
     # -- notifications ---------------------------------------------------------------

@@ -711,7 +711,7 @@ test microblog-feeds-lists-a-services-social-feeds \
     } -result {pubsub.test.example.com 3 {alpha zeta}}
 
 test microblog-create-feed-makes-a-base-profile-node-and-retries-without-max \
-    {create_feed makes a node with XEP-0472's base profile and itemreply publisher; a service refusing max_items max is asked again without it} \
+    {create_feed makes a node with XEP-0472's base profile (deliver_payloads false, since 1.3.0) and itemreply publisher; a service refusing max_items max is asked again without it, keeping deliver_payloads} \
     {*}$common -body {
         mb_call create_feed -acc $acc -node news -title News -description {Our news}
         set first [mb_last]
@@ -720,8 +720,22 @@ test microblog-create-feed-makes-a-base-profile-node-and-retries-without-max \
         set r [mb_answer]
         set vars {apply {{iq} { lmap f [xsearch $iq pubsub configure x field] { xsearch $f -get @var } }}}
         list [mb_what $first] [{*}$vars $first] [expr {"pubsub#max_items" in [{*}$vars $second]}] \
-            [xsearch $first pubsub configure x field @var pubsub#type value -get body] $r
-    } -result {{pubsub.test.example.com create news} {FORM_TYPE pubsub#type pubsub#title pubsub#access_model pubsub#publish_model pubsub#persist_items pubsub#notify_retract pubsub#send_last_published_item pubsub#itemreply pubsub#max_items pubsub#description} 0 urn:xmpp:pubsub-social-feed:1 {ok news}}
+            [xsearch $first pubsub configure x field @var pubsub#type value -get body] \
+            [xsearch $first pubsub configure x field @var pubsub#deliver_payloads value -get body] \
+            [xsearch $second pubsub configure x field @var pubsub#deliver_payloads value -get body] $r
+    } -result {{pubsub.test.example.com create news} {FORM_TYPE pubsub#type pubsub#title pubsub#access_model pubsub#publish_model pubsub#persist_items pubsub#notify_retract pubsub#send_last_published_item pubsub#itemreply pubsub#deliver_payloads pubsub#max_items pubsub#description} 0 urn:xmpp:pubsub-social-feed:1 false false {ok news}}
+
+test microblog-create-feed-asks-again-without-deliver-payloads \
+    {a service refusing the base profile twice is asked a third time without deliver_payloads false (since 1.3.0)} \
+    {*}$common -body {
+        mb_call create_feed -acc $acc -node news -title News
+        mb_refuse not-acceptable
+        mb_refuse not-acceptable
+        set third [mb_last]
+        set r [mb_answer]
+        list [llength [xsearch $third pubsub configure x field @var pubsub#deliver_payloads]] \
+            [llength [xsearch $third pubsub configure x field @var pubsub#max_items]] $r
+    } -result {0 0 {ok news}}
 
 # -- the contract -----------------------------------------------------------------
 

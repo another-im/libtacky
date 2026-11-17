@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- `microblog create_feed` makes a community's feed with
+  `pubsub#deliver_payloads false` (XEP-0472's base profile); its
+  notifications name the item alone and are fetched before `<Post>`.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks
