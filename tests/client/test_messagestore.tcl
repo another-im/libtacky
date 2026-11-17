@@ -1616,6 +1616,27 @@ test messagestore-ownread-records-reference-id \
         dict get [store ownRead alice@example.com] read_id
     } -result {sid1}
 
+test messagestore-transferred-read-passes-rows-never-unread {the read mark after a handed-over history moves past a notice, a call log and a retracted message that reached this device itself, none of them ever unread, and stops below a live unread message (review r13p2 L4)} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 150 body "" notice [dict create type muc_membership jid bob@example.com]] \
+            [ms_msg timestamp 160 body "" call [dict create state ended]] \
+            [ms_msg timestamp 170 body gone server_id s170]]
+        store applyRetract alice@example.com s170
+        store adoptAllTransferred [lmap ts {100 200 300} {
+            dict merge [::tacky_backup::EmptyRow] [ms_msg timestamp $ts body handed$ts \
+                server_id s$ts origin_id o$ts encryption omemo]
+        }] 777
+        store markTransferredRead alice@example.com 300
+        set past [list [dict get [store ownRead alice@example.com] read_ts] [store unreadCount alice@example.com]]
+        ms_batch [list [ms_msg timestamp 400 body live server_id s400]]
+        store adoptAllTransferred [list [dict merge [::tacky_backup::EmptyRow] [ms_msg timestamp 500 \
+            body handed500 server_id s500 origin_id o500 encryption omemo]]] 777
+        store markTransferredRead alice@example.com 500
+        list {*}$past [dict get [store ownRead alice@example.com] read_ts]
+    } -result {300 0 300}
+
 test messagestore-unread-theirs-only {our own messages are never unread} \
     {*}$ms_common \
     -body {

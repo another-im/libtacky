@@ -129,7 +129,8 @@ Host-visible
   `Message.transferred_from` (the sending device's id) and no
   `sender_fp`. Contributed (PR #40), with the review's changes.
   The read mark after a transfer stops below a message the receiving
-  device got itself and has not read; `mls` rows go and are kept as
+  device got itself and has not read (never at a notice, a call log or a
+  retraction, which are never unread); `mls` rows go and are kept as
   `omemo` ones are.
   From asxpi's later review fixes: each chat that gained rows is told
   message `<CatchupDone>` with the count, so a host reads an open chat

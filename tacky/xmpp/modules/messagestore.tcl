@@ -1394,14 +1394,17 @@ snit::type tacky_messagestore {
     # mark moves up to $ts, the newest row kept, but never past a message
     # that reached this device itself and is unread -- that one was not
     # handed over, and neither it nor what follows it is read by this
-    # (historytransfer.tcl Finish, review L1). Answers markOwnRead's.
+    # (historytransfer.tcl Finish, review L1). A row that is never unread
+    # (a notice, a call, a retraction, a caption's attached row; unreadTally's
+    # filter) does not stop it (review r13p2 L4). Answers markOwnRead's.
     method markTransferredRead {chatJid ts} {
         if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
         set ts [Int $ts]
         set prev [dict get [$self ownRead $chatJid] read_ts]
         set first [One $db {SELECT MIN(timestamp) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND own_id='' AND transferred_from=0 AND unreadable='' AND timestamp > $prev}]
+              AND attached_ts=0 AND call='' AND own_id='' AND retracted=0
+              AND unreadable='' AND notice='' AND transferred_from=0 AND timestamp > $prev}]
         if {$first ne "" && $first <= $ts} {
             set ts [One $db {SELECT MAX(timestamp) FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp < $first}]
