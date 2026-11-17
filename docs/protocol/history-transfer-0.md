@@ -219,8 +219,11 @@ is read from it) and it is marked with the sending device's id
 handed over and not with the mark of a message it decrypted. The mark is
 not in the backup's `urn:tacky:pie:0` row.
 A placeholder for the same message is replaced. A message counted in a run
-of unreadable messages is taken out of the count, and the run goes with
-its last one. A chat's read mark moves up to its newest kept message, but
+of unreadable messages is taken out of the count; the run is read again off
+the messages it still counts (its counts, first and last stamps, last
+sender) and stands at the last of them, or goes with its last one
+(`messagestore SettleRun`; `settleRuns` does it for every run, for a store
+an earlier build left with a run at its old stamp). A chat's read mark moves up to its newest kept message, but
 not past a message this device received itself and has not read
 (`messagestore markTransferredRead`). Each chat that gained rows is then
 told as a catch-up tells it, message `<CatchupDone>` with the count kept

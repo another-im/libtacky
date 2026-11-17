@@ -1267,3 +1267,48 @@ test history-transfer-sender-ends-on-an-upload-that-fails {a part the account's 
         } finally { unset ::ht_upload_fails }
         list [ht_event <Failed>] [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $sid}] [ht_written ticket]
     } -result [list [list -id * -role sender -reason upload] 1 {}] -match glob
+
+test history-transfer-run-stands-where-what-it-counts-is {after some of a day's unreadable messages were handed over, the run that still counts the rest says how many and stands at the last of them, not after the messages that came; with none left it goes} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        # One day: an unreadable message early, then three more later.
+        foreach ts {1000000 5000000 6000000 7000000} {
+            {*}$store absorbUnreadable bob@example.com \
+                [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
+        }
+        set before [dict get [{*}$store runOf bob@example.com 1000000] timestamp]
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 5000000 bob@example.com "five"] [ht_msg 6000000 bob@example.com "six"] \
+            [ht_msg 7000000 bob@example.com "seven"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        set run [{*}$store runOf bob@example.com 1000000]
+        set order [lmap m [{*}$store rows bob@example.com] { expr {[dict get $m body] eq "" ? "run" : [dict get $m body]} }]
+        list [expr {$before >= 7000000}] [dict get $run timestamp] [dict get $run run not_for_us] \
+            [dict get $run run first_ts] [dict get $run run last_ts] $order [{*}$store settleRuns]
+    } -result {1 1000000 1 1000000 1000000 {run five six seven} {}}
+
+test history-transfer-settle-runs-moves-a-stale-run {settleRuns puts a run an earlier build left at its old stamp back at the last message it counts, with its counts read again, and names the chat; a run already in place is left} \
+    {*}$ht_env -body {
+        set store [list $::_client message messagestore]
+        foreach ts {1000000 2000000} {
+            {*}$store absorbUnreadable bob@example.com \
+                [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
+        }
+        {*}$store absorbUnreadable carol@example.com \
+            [dict create timestamp 3000000 server_id s3 origin_id o3 from_jid carol@example.com] crypto
+        # What an earlier build left: one counted message taken out, the
+        # run at its old stamp, after a message that came since.
+        set db [ht_db]
+        set a [ht_account]
+        $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$a AND chat_jid='bob@example.com' AND timestamp=2000000}
+        {*}$store store [list [ht_msg 2500000 bob@example.com "came later"]]
+        $db eval {UPDATE chat_message SET timestamp=9000000 WHERE account_id=$a AND chat_jid='bob@example.com' AND unreadable='run'}
+        set moved [{*}$store settleRuns]
+        set run [{*}$store runOf bob@example.com 1000000]
+        list $moved [dict get $run timestamp] [dict get $run run not_for_us] [dict get $run run last_ts] \
+            [dict get [{*}$store runOf carol@example.com 3000000] timestamp] [{*}$store settleRuns]
+    } -result {bob@example.com 1000000 1 1000000 3000000 {}}

@@ -2929,6 +2929,62 @@ snit::type tacky_messagestore {
               AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
     }
 
+    # A day's run row made to say what it still counts, after messages were
+    # taken out of it (adoptTransferred): its counts, its first and last
+    # stamps and last sender read off the messages left, and the row moved
+    # to the last of them, where a run stands -- left at its old stamp it
+    # would sit after messages that were handed over since, at the end of
+    # the day's chat, with nothing unreadable near it. With none left the
+    # row goes. Answers the row's stamp now, "" when it went.
+    proc SettleRun {db account jid runTs lo hi} {
+        set stats [dict create first_ts 0 last_ts 0 not_for_us 0 crypto 0 unknown_sender 0 last_from ""]
+        set n 0
+        $db eval {SELECT timestamp, from_jid, reason FROM chat_unreadable_msg
+            WHERE account_id=$account AND chat_jid=$jid AND timestamp >= $lo AND timestamp < $hi
+            ORDER BY timestamp} r {
+            if {!$n} { dict set stats first_ts $r(timestamp) }
+            dict set stats last_ts $r(timestamp)
+            dict set stats last_from $r(from_jid)
+            if {[dict exists $stats $r(reason)]} { dict incr stats $r(reason) }
+            incr n
+        }
+        if {!$n} {
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND chat_jid=$jid AND timestamp=$runTs AND unreadable='run'}
+            return ""
+        }
+        set last [dict get $stats last_ts]
+        set rowTs $runTs
+        # At the last message's stamp, or the first free one after it: a row
+        # that is there already, a step or two past it, stays.
+        if {$runTs < $last || $runTs - $last > 16} {
+            set rowTs [BumpTs $db $account $jid $last 1]
+        }
+        $db eval {UPDATE chat_message SET timestamp=$rowTs, unreadable_run=$stats
+            WHERE account_id=$account AND chat_jid=$jid AND timestamp=$runTs AND unreadable='run'}
+        return $rowTs
+    }
+
+    # Every run row settled (SettleRun): for runs a build before 1.3.0's
+    # last fixes left at their old stamps. Answers the chats whose run moved
+    # or went.
+    method settleRuns {} {
+        set moved {}
+        $db transaction {
+            foreach {jid ts} [$db eval {SELECT chat_jid, timestamp FROM chat_message
+                    WHERE account_id=$account AND kind='message' AND unreadable='run'}] {
+                # The run's day is the day of the messages it counts, which
+                # its own stamp may have left: read it off its record.
+                set stats [One $db {SELECT unreadable_run FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]
+                set at [expr {[catch {dict get $stats last_ts} v] || $v eq "" ? $ts : $v}]
+                lassign [DayBounds $at] lo hi
+                if {[SettleRun $db $account $jid $ts $lo $hi] ne $ts} { dict set moved $jid 1 }
+            }
+        }
+        dict keys $moved
+    }
+
     # A row our device $device (its OMEMO id) handed over (a row dict of
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
@@ -2995,20 +3051,7 @@ snit::type tacky_messagestore {
                 $db eval {DELETE FROM chat_unreadable_msg WHERE rowid=$rid}
                 lassign [DayBounds $uts] lo hi
                 set run [RunIn $db $account $jid $lo $hi]
-                if {$run ne ""} {
-                    set runTs [dict get $run timestamp]
-                    set stats [dict get $run run]
-                    if {[dict getdef $stats $reason 0] > 0} { dict incr stats $reason -1 }
-                    set left 0
-                    foreach k {not_for_us crypto unknown_sender} { incr left [dict getdef $stats $k 0] }
-                    if {$left <= 0} {
-                        $db eval {DELETE FROM chat_message WHERE account_id=$account
-                            AND chat_jid=$jid AND timestamp=$runTs}
-                    } else {
-                        $db eval {UPDATE chat_message SET unreadable_run=$stats
-                            WHERE account_id=$account AND chat_jid=$jid AND timestamp=$runTs}
-                    }
-                }
+                if {$run ne ""} { SettleRun $db $account $jid [dict get $run timestamp] $lo $hi }
             }
             set stored [BumpTs $db $account $jid $ts 1]
             dict set row timestamp $stored
