@@ -845,6 +845,61 @@ test mls-two-devices-enabling-at-once-end-in-one-group {two devices make the roo
             [xsearch [mls_opened $pa $sent] content body -get body] [xsearch $got body -get body]
     } -result {{0 1} 2 {one group} {both read}}
 
+test mls-a-commit-that-does-not-apply-keeps-ours-pending {a commit for the epoch this device's pending one was made in that does not apply (no commit of this group's: an occupant's garbage) drops nothing: ours comes back from the room and counts, and nobody is asked to be added again} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop mallory mallory@example.com/x]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls_started [list $pa]
+        mls_offer [list $pa $pb]
+        $::_client mls Sync $room 1
+        mls_until {[llength [mls_written commit]] == 2}
+        lassign [mls new ""] mal
+        lappend ::mls_peers $mal
+        mls create $mal $room
+        lassign [mls commit $mal $room 0] u
+        mls merge $mal $room
+        lassign [mls commit $mal $room 0] garbage
+        $::_client mls decryptForwarded [mls_node commit $garbage mallory]
+        set kept [expr {[dict get [$::_client mls Room $room] pending] ne ""}]
+        mls_relay [lindex [mls_written commit] 1]
+        mls join $pb [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [mls_text $pb "in at epoch 2"]
+        set got [$::_client mls decryptForwarded [mls_node application $sent]]
+        list $kept [dict get [$::_client mls status -jid $room] epoch] [dict get [$::_client mls status -jid $room] members] \
+            [llength [mls_written rejoin]] [xsearch $got body -get body]
+    } -result {1 2 3 0 {in at epoch 2}}
+
+test mls-a-commit-that-does-not-apply-while-making-the-group-keeps-it {while this device's first commit of the room's group is pending, a first-epoch commit it cannot apply (another device's group, or an occupant's garbage) neither drops the group nor ends the enable: the first commit is dropped, the device says hello and holds what is sent; with no welcome in time the first commit goes again, and what waited goes sealed} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop mallory mallory@example.com/x]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        lassign [mls new ""] mal
+        lappend ::mls_peers $mal
+        mls create $mal $room
+        lassign [mls commit $mal $room 0] garbage
+        $::_client mls decryptForwarded [mls_node commit $garbage mallory]
+        set st [$::_client mls status -jid $room]
+        set during [list [dict get $st on] [dict get $st ready] [$::_client mls Has $room] [llength [mls_written hello]]]
+        $::_client write [j message -to $room -type groupchat -id g1 { j body -body "waited" }]
+        set waiting [llength [mls_written application]]
+        # Our first commit, relayed back, was dropped: not applied.
+        mls_relay [lindex [mls_written commit] 0]
+        set still [list [dict get [$::_client mls status -jid $room] ready] [llength [mls_written welcome]]]
+        # No welcome came.
+        $::_client mls Uncontested $room
+        mls_until {[llength [mls_written commit]] == 2}
+        mls_relay [lindex [mls_written commit] 1]
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list $during $waiting $still [$::_client mls status -jid $room] [xsearch $sent -get @id] \
+            [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {{1 0 1 1} 0 {0 0} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} g1 waited}
+
 # ---- history before this device ---------------------------------------------
 
 test mls-a-message-from-before-this-device-joined-is-not-for-us {a sealed message of an epoch before this device joined is counted as one it cannot read (not_for_us, for the history relay); one of a room this device is in no group for keeps the sender's line marked unreadable} \

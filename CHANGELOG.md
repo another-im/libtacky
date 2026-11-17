@@ -336,6 +336,11 @@ Host-visible
   leaf of its group for a later epoch); a device says `rejoin` only for a
   message from an occupant of its group that does not open (mls-0.md §3.4,
   §3.5).
+  A commit that does not apply drops nothing: a device's own pending
+  commit still counts when the room hands it back, and a device making the
+  room's group keeps it, says `hello` (`<Status>` `ready` 0, what is sent
+  held) and sends its first commit again when no welcome comes within 2
+  minutes (mls-0.md §3.7).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

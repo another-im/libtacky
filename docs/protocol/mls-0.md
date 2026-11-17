@@ -266,17 +266,25 @@ devices.
 The room relays every message to all in one order, and that order is the
 only one used. A device sends its commit and keeps it pending; when the
 room hands that same commit back, it applies it. If another device's
-commit for the epoch its own was made in is relayed first, it drops its
-own, applies that one, and makes its change again on the new epoch. What
-the user sends while a commit is pending, or before the group exists,
-waits and goes out sealed afterwards. Messages of up to 8 past epochs
-still open.
+commit for the epoch its own was made in is relayed first and applies (a
+valid commit: one of this group's, for this epoch, from a member, which
+the device applies), that one counts: the device's own is dropped and its
+change made again on the new epoch. A commit that does not apply drops
+nothing: it may be anyone's garbage, and the device's own still comes
+back and counts. What the user sends while a commit is pending, or before
+the group exists, waits and goes out sealed afterwards. Messages of up to
+8 past epochs still open.
 
 Two devices that make the room's group at once each send a first commit.
-The device whose commit the room relays second meets a commit it cannot
-apply while its own first commit is unmerged: it drops its group and its
-commit, and says `hello`; the other adds it at its next speak. Two groups
-never persist.
+The device whose commit the room relays second meets, while its own first
+commit is unmerged, a first-epoch commit it cannot apply. A valid commit
+of the other group and garbage look the same to it (the other group is
+closed to it), so it keeps its group, drops its first commit (whose
+welcomes then never go) and says `hello`, holding what is sent. The other
+group's next speaker adds it, and that welcome replaces its group (§3.4).
+If no welcome comes within 2 minutes the commit was not the other group's,
+and it sends its first commit again. Two groups never persist, and an
+occupant's garbage delays an `enable` by 2 minutes but never ends it.
 
 ### 3.8 Turning it on
 
