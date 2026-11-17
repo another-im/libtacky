@@ -426,7 +426,7 @@ test payment-a-message-sent-again-by-hand-takes-its-invoice-at-restart \
     {*}$pay_common -body {
         pay_bot_refuses
         set row [pay_row $BOT]
-        tacky message resend -acc $acc -chat $BOT -timestamp [dict get $row timestamp]
+        tacky message resend -acc $acc -chat $BOT -id [row_id $acc $BOT [dict get $row timestamp]]
         pay_restart
         list [tacky payment invoices -acc $acc] [pay_stored]
     } -result {{} {}}

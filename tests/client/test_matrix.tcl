@@ -811,7 +811,7 @@ test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
         set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]
         ::mxg::pump
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message set_caption -chat $::mxg::BOBJID -timestamp $ts -caption here}] \
+        list [::mxg::code {c message set_caption -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -caption here}] \
             [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
             [string is entier -strict $ts]
     } -result {{MATRIX REFUSED {a caption}} 1 1}
@@ -885,11 +885,11 @@ test matrix-our-reaction-is-taken-back-from-our-other-device \
             set ts [c message send -chat $::mxg::BOBJID -body "react to me ($order)"]
             ::mxg::pump
             set msgEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
-            c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+            c message react -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -emoji 👍
             ::mxg::pump
             set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
             set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
-            e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+            e message react -chat $::mxg::BOBJID -id [row_id_of e $::mxg::BOBJID $ets] -emoji 👍
             ::mxg::pump
             lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
                 [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]]
@@ -911,12 +911,12 @@ test matrix-a-reaction-known-by-its-xmpp-id-asks-its-event-id-first \
         set ev [::mxg::peer::say BOBPHONEAA $room "react to bob"]
         ::mxg::pump
         set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
-        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        c message react -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -emoji 👍
         ::mxg::pump
         set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
         set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
         set before [llength [::mxg::sent e event-id]]
-        e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+        e message react -chat $::mxg::BOBJID -id [row_id_of e $::mxg::BOBJID $ets] -emoji 👍
         ::mxg::pump
         list [expr {[llength [::mxg::sent e event-id]] - $before}] \
             [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
@@ -1179,7 +1179,7 @@ test matrix-a-forward-goes-as-what-was-said \
         ::mxg::pump
         set src [dict get [lindex [::mxg::rows c romeo@montague.lit] end] timestamp]
         set n [llength [::mxg::peer::read BOBPHONEAA]]
-        set ts [c message forward -chat romeo@montague.lit -timestamp $src -to $::mxg::BOBJID]
+        set ts [c message forward -chat romeo@montague.lit -id [row_id_of c romeo@montague.lit $src] -to $::mxg::BOBJID]
         ::mxg::pump
         set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
         set ct [lindex $reads 0 1]
@@ -1192,11 +1192,11 @@ test matrix-a-forward-goes-as-what-was-said \
         ::mxg::pump
         set bts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
         set n [llength [::mxg::peer::read BOBPHONEAA]]
-        c message forward -chat $::mxg::BOBJID -timestamp $bts -to $::mxg::BOBJID
+        c message forward -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $bts] -to $::mxg::BOBJID
         ::mxg::pump
         lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] body] \
             [llength [lrange [::mxg::peer::read BOBPHONEAA] $n end]] \
-            [::mxg::code {c message forward -chat $::mxg::BOBJID -timestamp $bts -to romeo@montague.lit}]
+            [::mxg::code {c message forward -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $bts] -to romeo@montague.lit}]
     } -result {1 m.room.message m.text {a rose by any other name} 0 1 {a rose by any other name} romeo@montague.lit {a rose by any other name} {} {wherefore art thou} 1 {MATRIX REFUSED forward}}
 
 test matrix-a-forwarded-file-is-sent-again-as-its-own-media-event \
@@ -1210,7 +1210,7 @@ test matrix-a-forwarded-file-is-sent-again-as-its-own-media-event \
         set src [lindex [::mxg::rows e $::mxg::BOBJID] end]
         set srcUrl [dict get [lindex [dict get $src attachments] 0] url]
         set n [llength [::mxg::peer::read BOBPHONEAA]]
-        set ts [e message forward -chat $::mxg::BOBJID -timestamp [dict get $src timestamp] -to $::mxg::BOBJID]
+        set ts [e message forward -chat $::mxg::BOBJID -id [row_id_of e $::mxg::BOBJID [dict get $src timestamp]] -to $::mxg::BOBJID]
         ::mxg::pump
         set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
         set ct [lindex $reads 0 1]

@@ -1539,7 +1539,7 @@ test matrixrtc-declining-a-ring-sends-msc4310s-decline-of-it \
         ::mxr::bobJoins $::mxg::BOBJID
         set evid [::mxr::bobRings $::mxg::BOBJID]
         set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
-        c groupcall decline -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        c groupcall decline -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]
         ::mxg::pump
         set d [::mxr::sends org.matrix.msc4310.rtc.decline]
         lassign [lindex $d 0] to key sticky delay content

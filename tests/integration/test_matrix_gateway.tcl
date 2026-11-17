@@ -699,7 +699,7 @@ namespace eval ::test::mx_int {
             dmUp $acc "o happy dagger"
             set echo [lindex [rows $acc [bobJid]] end]
             set n [bobReadCount]
-            $acc message forward -chat [bobJid] -timestamp [dict get $echo timestamp] -to [bobJid]
+            $acc message forward -chat [bobJid] -id [row_id_of $acc [bobJid] [dict get $echo timestamp]] -to [bobJid]
             until { expr {[bobReadCount] > $n} } 1
             set c [bobRead m.room.message]
             set out [list [M jval $c msgtype] [M jval $c body] [M jhas $c m.relates_to] \
@@ -709,7 +709,7 @@ namespace eval ::test::mx_int {
             until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
             set frow [lindex [rows $acc [bobJid]] end]
             set reads [bobReadCount]
-            $acc message forward -chat [bobJid] -timestamp [dict get $frow timestamp] -to [bobJid]
+            $acc message forward -chat [bobJid] -id [row_id_of $acc [bobJid] [dict get $frow timestamp]] -to [bobJid]
             until { expr {[M jval [bobRead m.room.message] msgtype] eq "m.file"} } 1
             set c [bobRead m.room.message]
             lappend out [M jval $c msgtype] [M jval $c body] [string match mxc://example.local/* [M jval $c file url]] \
@@ -804,7 +804,7 @@ namespace eval ::test::mx_int {
             set oidOf {apply {{evid} { dict for {k v} [dict get $::test::mx_int::G sent] { if {$v eq $evid} { return $k } }; return "" }}}
             # One: the <sent/> a gateway sends the account's other devices.
             set before [dict get $G evseq]
-            $acc message react -chat [bobJid] -timestamp $ts -emoji 👍
+            $acc message react -chat [bobJid] -id [row_id_of $acc [bobJid] $ts] -emoji 👍
             until { expr {[dict get $G evseq] > $before} } 1
             set ev1 "\$e[dict get $G evseq]"
             until { $acc matrix Has reactev/$ev1 } 1
@@ -817,12 +817,12 @@ namespace eval ::test::mx_int {
             set out [list [until { $acc matrix Has reactev/$ev1 } 1]]
             # Two: no <sent/>; the take-back asks first.
             set before [dict get $G evseq]
-            $acc message react -chat [bobJid] -timestamp $ts -emoji 🎉
+            $acc message react -chat [bobJid] -id [row_id_of $acc [bobJid] $ts] -emoji 🎉
             until { expr {[dict get $G evseq] > $before} } 1
             set ev2 "\$e[dict get $G evseq]"
             until { $acc matrix Has reactev/$ev2 } 1
             $acc matrix RekeyReaction $ev2 [{*}$oidOf $ev2]
-            $acc message react -chat [bobJid] -timestamp $ts -emoji 🎉
+            $acc message react -chat [bobJid] -id [row_id_of $acc [bobJid] $ts] -emoji 🎉
             lappend out [until { expr {$ev2 in [dict get $G redacts]} } 1] \
                 [lsort [dict keys [$acc message messagestore reactionsForMessage [bobJid] $ts]]]
         } -result {1 1 👍}
