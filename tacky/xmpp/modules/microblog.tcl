@@ -514,6 +514,7 @@ snit::type tacky_microblog {
     typevariable SOCIAL_TYPES {urn:xmpp:pubsub-social-feed:1 urn:xmpp:microblog:0
         urn:xmpp:pubsub-social-feed:gallery:1 urn:xmpp:pubsub-social-feed:stories:0}
     typevariable ACCESS_MODELS {open presence roster authorize whitelist}
+    typevariable GALLERY urn:xmpp:pubsub-social-feed:gallery:1
     typevariable PUBLISH_MODELS {publishers subscribers open}
     typevariable DefaultMax 20
     typevariable MaxPage 200
@@ -743,6 +744,29 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog publish \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        set go [mymethod PublishChecked $service $node $args $command $onerror]
+        set pics [lmap u [dict getdef $args -enclosures {}] { if {$u eq ""} continue; set u }]
+        if {[llength $pics] || ($service eq [$self Own] && $node eq $NS)} {
+            {*}$go
+            return
+        }
+        # XEP-0472 §5.3: every item of a gallery carries a picture, an
+        # enclosure; a text-only post is refused before it goes (since
+        # 1.3.0). The node's disco#info is kept for the session.
+        ::tacky::disco::ask $client $service \
+            [list apply {{go onerror service node stanza} {
+                set type [xsearch $stanza query x field @var pubsub#type value -get body]
+                if {[xsearch $stanza -get @type] eq "result"
+                        && [string trim $type] eq $::tacky_microblog::GALLERY} {
+                    ::tacky_microblog::Fail $onerror \
+                        "microblog publish: $node on $service is a gallery: a post there needs a picture (-enclosures)"
+                    return
+                }
+                {*}$go
+            }} $go $onerror $service $node] -node $node
+    }
+
+    method PublishChecked {service node args command onerror} {
         set id [dict getdef $args -id ""]
         if {$id eq ""} {
             $self PublishPrepared $service $node [NewId] $args "" "" $command $onerror

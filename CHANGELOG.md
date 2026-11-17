@@ -17,6 +17,8 @@ Host-visible
   XEP-0071's recommended elements and safe links, bounded, and comes
   from the content as well as the title (before: the title's markup as
   it came).
+- `microblog publish` refuses a post without enclosures to a gallery
+  feed (XEP-0472's gallery profile, read from the node's disco#info).
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day

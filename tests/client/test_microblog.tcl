@@ -234,15 +234,37 @@ test microblog-publish-to-a-communitys-feed-sends-no-publish-options \
     {a post on a node of a pubsub service goes there as it is, its owner having configured it} \
     {*}$common -body {
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Hi -comments 0
+        mb_disco pubsub.test.example.com
         set pub [mb_last]
         list [mb_what $pub] [llength [xsearch $pub pubsub publish-options]]
     } -result {{pubsub.test.example.com publish news} 0}
+
+test microblog-a-gallery-takes-no-text-only-post \
+    {a post without an enclosure to a feed whose pubsub#type is XEP-0472's gallery profile is refused in words before it goes; one with a picture goes, asking nothing (since 1.3.0)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node pics -title Hi -comments 0
+        set disco [mb_last]
+        set r [mb_answer result {
+            j query -ns http://jabber.org/protocol/disco#info -node pics {
+                j identity -category pubsub -type leaf
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                    j field -var pubsub#type { j value -body urn:xmpp:pubsub-social-feed:gallery:1 }
+                }
+            }
+        }]
+        set n [llength [mb_written]]
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node pics -title Hi -comments 0 \
+            -enclosures https://up.example/p.jpg
+        set pub [mb_last]
+        list [xsearch $disco query -get @node] [lindex $r 0] [string match "*is a gallery*picture*" [lindex $r 1]] \
+            [expr {[llength [mb_written]] - $n}] [mb_what $pub]
+    } -result {pics error 1 1 {pubsub.test.example.com publish pics}}
 
 test microblog-a-community-posts-attachments-node-is-as-open-as-the-feed \
     {M6: a post on a community's feed, -access not given, asks the feed node's disco#info and makes its attachments node with the feed's access model (XEP-0470 4.1.1); with -access given it asks nothing and uses that} \
     {*}$common -body {
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Hi -comments 0
-        mb_answer
         set disco [mb_last]
         mb_answer result {
             j query -ns http://jabber.org/protocol/disco#info -node news {
@@ -253,6 +275,7 @@ test microblog-a-community-posts-attachments-node-is-as-open-as-the-feed \
                 }
             }
         }
+        mb_answer
         set att1 [mb_last]
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Two -comments 0 -access whitelist
         mb_answer
