@@ -175,6 +175,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable OLM_MAX 5
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
     variable THUMB_MAX 65536
+    # Our events' ids other devices sent, remembered for a carbon still to
+    # come (OwnEventId).
+    variable EVOF_MAX 512
     variable QuerySeq 0
     variable QueryState
     array set QueryState {}
@@ -471,7 +474,14 @@ snit::type tacky_matrix {
         set b [Bare $chat]
         set room [dict getdef $JidRoom $b ""]
         if {$room ne ""} {
-            return [dict getdef [$self Get room/$room] encrypted 0]
+            set r [$self Get room/$room]
+            if {$r ne ""} { return [dict getdef $r encrypted 0] }
+            # A room known only by the Megolm session of a carbon of ours
+            # (Open: our own event names no room) has no row yet: it is
+            # encrypted, which a session in it says. Until 1.3.0 such a
+            # chat counted as plain, and a device that had read our other
+            # device's sends alone wrote into it in the clear.
+            if {[llength [$self Keys megolm_in/$room/*]]} { return 1 }
         }
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         return [$self EncryptDms]
@@ -2170,6 +2180,13 @@ snit::type tacky_matrix {
             foreach a [$client message messagestore aliasesOf $chat $own] {
                 if {[string index $a 0] eq "\$"} { return $a }
             }
+            # Our message another device sent, its event id told by a
+            # <sent/> before this row's chat was known (OwnEventId).
+            if {[dict exists $EvOf $own]} {
+                set evid [lindex [dict get $EvOf $own] 1]
+                $self OwnAlias [Bare $chat] $own $evid
+                return $evid
+            }
         }
         return ""
     }
@@ -2300,18 +2317,30 @@ snit::type tacky_matrix {
         # Our own devices also name our message by its XMPP id, all a device
         # that read our send through a carbon knows it by (as an edit's
         # org.tacky.replaces_xmpp_id).
+        $self KnowOwnEvent [Bare $chat] $target
         set xTarget [::tacky::xmpp::matrix::jval $c org.tacky.reacts_to_xmpp_id]
         if {$xTarget ne "" && ![$self TargetIsEvent $chat $target]} { set target $xTarget }
         set kids [Kept $stanza]
         set attrs [dict get $stanza attrs]
         set ns [StanzaNs $stanza]
-        $self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd [Bare $chat]
+        set target [$self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd [Bare $chat]]
         set n [$self ReactionsNode $target $mxid $attrs $kids $ns $senderEd]
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }
 
     method NoteReaction {target mxid key evid attrs kids ns fp {chat ""}} {
+        # Our reaction's carbon (named by its XMPP id) after the gateway
+        # told its event id, or its target ours by its XMPP id once the
+        # event id is a row's (OwnEventId): kept by the event ids.
+        if {[dict exists $EvOf $evid]} { set evid [lindex [dict get $EvOf $evid] 1] }
+        if {[dict exists $EvOf $target]} {
+            set t [lindex [dict get $EvOf $target] 1]
+            if {[$self TargetIsEvent $chat $t] || [$self OwnAlias $chat $target $t]} {
+                if {[$self Has react/$target]} { $self RekeyTarget $target $t }
+                set target $t
+            }
+        }
         set r [$self Get react/$target]
         set mine [dict getdef $r $mxid {}]
         if {![dict exists $mine $key]} { dict set mine $key $evid }
@@ -2319,6 +2348,7 @@ snit::type tacky_matrix {
         $store commit [list [$self PutOp react/$target $r] \
             [$self PutOp reactev/$evid [dict create target $target mxid $mxid key $key \
                 attrs $attrs kids $kids ns $ns fp $fp chat $chat]]]
+        return $target
     }
 
     # MXID's set on TARGET as a message.tcl node: <reactions id=TARGET/>
@@ -2386,9 +2416,28 @@ snit::type tacky_matrix {
             if {$k in $new} continue
             set evid [dict getdef $mine $k ""]
             if {$evid eq ""} continue
+            if {[string index $evid 0] ne "\$"} {
+                # Our reaction another device sent, known here by its XMPP
+                # id only (the gateway's <sent/> did not reach this
+                # device): its event id asked first.
+                $self Iq get [$self A gw] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
+                    [mymethod OnReactionEventId $chat $evid]
+                continue
+            }
             $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
                 [mymethod OnReactionRedacted $chat $evid]
         }
+    }
+
+    method OnReactionEventId {chat oid verdict answer} {
+        set evid [expr {$verdict eq "ok" ? [xsearch $answer event-id -get @event] : ""}]
+        if {[string index $evid 0] ne "\$"} {
+            jlog inform "matrix: taking a reaction back in $chat: the gateway does not know $oid"
+            return
+        }
+        $self OwnEventId [Bare $chat] $oid $evid
+        $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
+            [mymethod OnReactionRedacted $chat $evid]
     }
     variable ReactSeq 0
 
@@ -3283,7 +3332,14 @@ snit::type tacky_matrix {
             set rr [$self Get room/$room]
             if {$rr ne ""} { set chat [dict get $rr jid] }
         }
-        if {$chat eq "" || $oid eq ""} return
+        if {$oid eq ""} return
+        if {$chat eq ""} {
+            # Another device's send in a room this device has not heard of
+            # yet: what it keeps under the XMPP id is known by the event id
+            # all the same, and the row gets its alias when a chat names it.
+            if {$o eq ""} { $self OwnEventId "" $oid $evid }
+            return
+        }
         # A reaction of ours: its event id is what takes it back.
         set react [lindex $o 3]
         if {$react ne ""} {
@@ -3302,7 +3358,101 @@ snit::type tacky_matrix {
                 catch {$client message messagestore addAlias $c $evid $oid}
             }
         }
+        # Not ours in flight here: another device of the account sent it
+        # (since 1.3.0 the gateway's <sent/> goes to each of the account's
+        # devices bound to it, not the sender's alone), or this device
+        # before a restart. A reaction or the reactions to our message that
+        # this device keeps under the XMPP id its carbon named are known by
+        # the event id from now on (OwnEventId).
+        if {$o eq ""} { $self OwnEventId [Bare $chat] $oid $evid }
         $client message ConfirmOwnIds [list $oid]
+    }
+
+    # The XMPP id of our event EVID another device sent, "" when no <sent/>
+    # named it here (EvOf).
+    method OidOfEvent {evid} {
+        if {[string index $evid 0] ne "\$"} { return "" }
+        dict for {oid v} $EvOf {
+            if {[lindex $v 1] eq $evid} { return $oid }
+        }
+        return ""
+    }
+
+    # EVID made an alias of our row of XMPP id OID in CHAT, when CHAT holds
+    # one (a carbon's row; a <sent/> that came before the room was known
+    # left it without): 1 when the row is there.
+    method OwnAlias {chat oid evid} {
+        if {$chat eq "" || $oid eq "" || [catch {$client message messagestore rowByTarget $chat $oid} row]
+                || $row eq "" || [dict get $row own_id] eq ""} { return 0 }
+        catch {$client message messagestore addAlias $chat $evid $oid}
+        return 1
+    }
+
+    # A relation in CHAT names EVID, no row's here: when a <sent/> told it
+    # is our message another device sent, that row takes it as an alias,
+    # and the reactions kept on its XMPP id move onto it.
+    method KnowOwnEvent {chat evid} {
+        if {$evid eq "" || [$self TargetIsEvent $chat $evid]} return
+        set oid [$self OidOfEvent $evid]
+        if {$oid eq "" || ![$self OwnAlias $chat $oid $evid]} return
+        if {[$self Has react/$oid]} { $self RekeyTarget $oid $evid }
+    }
+
+    # Our event of XMPP id OID in CHAT is Matrix's EVID (a <sent/> naming
+    # an id this device did not send just now): our reaction event kept
+    # under OID re-keyed to EVID, so a take-back from here redacts the
+    # right event; the reactions to our message kept under OID (ours read
+    # off its carbon by org.tacky.reacts_to_xmpp_id) moved under EVID,
+    # where a peer's reaction to it is kept; and the pair remembered for a
+    # carbon still to come (NoteReaction).
+    method OwnEventId {chat oid evid} {
+        if {$oid eq "" || [string index $evid 0] ne "\$" || [string index $oid 0] eq "\$"} return
+        if {[$self Has reactev/$oid]} { $self RekeyReaction $oid $evid }
+        if {[$self Has react/$oid]} { $self RekeyTarget $oid $evid }
+        dict set EvOf $oid [list $chat $evid]
+        if {[dict size $EvOf] > $::tacky::xmpp::client::matrix::EVOF_MAX} {
+            set EvOf [dict remove $EvOf [lindex [dict keys $EvOf] 0]]
+        }
+    }
+    # XMPP id -> {chat event id} of our events other devices sent, as the
+    # gateway's <sent/> told them (the newest EVOF_MAX).
+    variable EvOf {}
+
+    # Our reaction event kept as OLD (its XMPP id) known as NEW.
+    method RekeyReaction {old new} {
+        set e [$self Get reactev/$old]
+        set target [dict get $e target]
+        set mxid [dict get $e mxid]
+        set key [dict get $e key]
+        set ops [list [$self DelOp reactev/$old] [$self PutOp reactev/$new $e]]
+        set r [$self Get react/$target]
+        if {[dict exists $r $mxid $key] && [dict get $r $mxid $key] eq $old} {
+            dict set r $mxid $key $new
+            lappend ops [$self PutOp react/$target $r]
+        }
+        $store commit $ops
+    }
+
+    # The reactions kept on target OLD (our message's XMPP id) moved onto
+    # NEW (its event id), beside those kept there; a reaction kept on both
+    # keeps NEW's.
+    method RekeyTarget {old new} {
+        set from [$self Get react/$old]
+        set into [$self Get react/$new]
+        set ops [list [$self DelOp react/$old]]
+        dict for {mxid keys} $from {
+            dict for {k ev} $keys {
+                if {[dict exists $into $mxid $k]} continue
+                dict set into $mxid $k $ev
+                set e [$self Get reactev/$ev]
+                if {$e ne ""} {
+                    dict set e target $new
+                    lappend ops [$self PutOp reactev/$ev $e]
+                }
+            }
+        }
+        lappend ops [$self PutOp react/$new $into]
+        $store commit $ops
     }
 
     # =====================================================================
@@ -3834,6 +3984,7 @@ snit::type tacky_matrix {
         } else {
             set reply [::tacky::xmpp::matrix::jval $rel m.in_reply_to event_id]
             if {$reply ne ""} {
+                $self KnowOwnEvent [Bare $chat] $reply
                 lappend kids [Node reply [dict create id $reply] {} "" urn:xmpp:reply:0]
                 set body [StripReplyFallback $body]
             }

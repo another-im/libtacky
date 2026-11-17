@@ -30,6 +30,15 @@ Host-visible
   encrypted and uploaded anew; the forward header stays on our row. A
   forward out of an encrypted Matrix chat into another chat is still
   refused `{MATRIX REFUSED forward}`.
+- A Matrix reaction is taken back from any of the account's devices:
+  a device keeps our reaction made elsewhere under its carbon's XMPP id
+  until the gateway's `<sent/>` (now sent to every device of the
+  account bound to the gateway) tells its event id, or asks
+  `<event-id/>` before redacting; a peer's reaction or reply to our
+  message sent from another device is matched by that event id.
+- A Matrix chat whose room a device knows only from the Megolm session
+  of our own carbon counts as encrypted (it counted as plain, and that
+  device's next send went the plain way).
 
 ## 1.2.15 — 2026-11-17
 

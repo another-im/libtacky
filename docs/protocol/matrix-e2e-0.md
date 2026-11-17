@@ -127,7 +127,12 @@ Device to gateway, a Megolm event:
 sender's full JID with `<message><sent xmlns='urn:tacky:matrix-e2e:0' id='a1b2'
 event='$evid' room='!…'/><no-store xmlns='urn:xmpp:hints'/></message>`, or an
 error stanza (`not-acceptable` + `<not-encrypted/>` for a plain body into an
-encrypted room). The `<body>` is a fallback for other clients of the
+encrypted room). Since 1.3.0 the gateway sends the same `<sent/>` message
+to each other resource of the account bound to a Matrix device (`<device/>`),
+so the account's other devices, which read the event as a carbon named by
+its XMPP id, learn its event id as Matrix's own devices do from their sync;
+a device takes a `<sent/>` naming an id it did not send as such (below,
+Reactions). The `<body>` is a fallback for other clients of the
 account. The Megolm plaintext is `{type: m.room.message, content: {msgtype:
 m.text, body, m.relates_to?, "net.process-one.xmpp-id": id}, room_id}`; an
 edit's content carries `m.new_content` and `m.relates_to` `m.replace`, and
@@ -341,6 +346,17 @@ emoji alone back. Our own reaction to our own message also carries
 devices, that read the message through a carbon, know it by, as an edit's
 `org.tacky.replaces_xmpp_id`; Matrix clients ignore it.
 
+Since 1.3.0 a reaction is taken back from any device of the account. A
+device keeps our reaction made on another device under the XMPP id of its
+carbon until a `<sent/>` naming that id (Room events, above) tells its
+event id, which it is known by from then on, the `<sent/>` coming before
+the carbon or after it; a device the `<sent/>` did not reach (it was away,
+or the gateway is older) asks `<event-id id='XMPP-ID'/>` before it redacts.
+A `<sent/>` naming our message sent from another device likewise makes its
+event id an alias of the row the carbon made, so a peer's reaction or reply
+naming that event finds it there. Each device applies its own take-back
+when the gateway answers the `<redact/>`; the account's other devices learn
+of it only when the gateway hands them our redaction.
 ## Forwards
 
 Since 1.3.0. A forward into an encrypted room is what Element sends: the

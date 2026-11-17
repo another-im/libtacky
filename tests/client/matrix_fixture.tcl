@@ -72,6 +72,9 @@ proc ::mxg::reset {} {
     # Iqs to domains other than the gateway's, the server's and the store's.
     set ::mxg::Others {}
     set ::mxg::ToDeviceSizes {}
+    # The gateway's <sent/> also to the account's other devices (since
+    # 1.3.0): 0 not, after (after the server's carbon), before (ahead of it).
+    set ::mxg::SentCopies 0
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -530,6 +533,7 @@ proc ::mxg::message {cl s} {
             j no-store -ns urn:xmpp:hints
         }]
         ::mxg::peer::onRoomEvent $room $evid [xsearch $ev -get @type] [::mxg::M jparse [xsearch $ev -get body]]
+        if {$::mxg::SentCopies eq "before"} { ::mxg::sentCopies $cl $id $evid $room }
     }
     if {$::mxg::Carbons} {
         foreach other {c e} {
@@ -543,6 +547,18 @@ proc ::mxg::message {cl s} {
                 }
             }]
         }
+    }
+    if {$ev ne "" && $::mxg::SentCopies eq "after"} { ::mxg::sentCopies $cl $id $evid $room }
+}
+
+# The gateway's <sent/> of CL's event to the account's other online devices.
+proc ::mxg::sentCopies {cl id evid room} {
+    foreach other {c e} {
+        if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf} continue
+        $other conn feed [j message -from $::mxg::GW -to [full $other] {
+            j sent -ns $::mxg::NS -id $id -event $evid -room $room
+            j no-store -ns urn:xmpp:hints
+        }]
     }
 }
 

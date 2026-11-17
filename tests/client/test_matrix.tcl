@@ -874,6 +874,55 @@ test matrix-a-reaction-from-bob-shows-and-goes-when-he-redacts-it \
             [expr {[::mxg::last message <Reactions>] ne ""}]
     } -result {{👍 🎉} 0 1 🎉 0 1 1}
 
+test matrix-our-reaction-is-taken-back-from-our-other-device \
+    {the gateway's <sent/> reaching our other device too (since 1.3.0): our reaction made on c is taken back on e by redacting its event (e kept it under the carbon's XMPP id and re-keyed it), whether the <sent/> comes after the carbon or before it; and bob's reaction to our own message is matched on e, which read that message only as a carbon} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set out {}
+        foreach order {after before} {
+            set ::mxg::SentCopies $order
+            set ts [c message send -chat $::mxg::BOBJID -body "react to me ($order)"]
+            ::mxg::pump
+            set msgEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+            c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+            ::mxg::pump
+            set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+            set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
+            e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+            ::mxg::pump
+            lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+                [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]]
+        }
+        # Bob's reaction to the last message of ours, named by its event id.
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $msgEv] key [::mxg::M jstr 🎉]]] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        lappend out [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]] \
+            [expr {"🎉" in [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]}]
+    } -result {1 {} 1 {} 🎉 1}
+
+test matrix-a-reaction-known-by-its-xmpp-id-asks-its-event-id-first \
+    {with no <sent/> on our other device (an older gateway, or e away when it went), e takes back the reaction c made by asking the gateway the event id of the carbon's XMPP id (<event-id/>) and redacting that event} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "react to bob"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
+        set before [llength [::mxg::sent e event-id]]
+        e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+        ::mxg::pump
+        list [expr {[llength [::mxg::sent e event-id]] - $before}] \
+            [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+            [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]]
+    } -result {1 1 {}}
+
 # ---- files (phase 2) ------------------------------------------------------------
 
 test matrix-a-file-is-encrypted-uploaded-and-sent-as-an-encrypted-file \
