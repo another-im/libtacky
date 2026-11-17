@@ -1707,3 +1707,16 @@ test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state \
         set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
         lappend out [lindex [::mxr::screenEv] end] [dict get $p screen]
     } -result {{{@bob:matrix.org 1 0}} 1 {} {@bob:matrix.org 0 0} {}}
+
+test matrixrtc-a-full-rejoin-says-our-screen-share-ended \
+    {the SFU's Leave RECONNECT (a full rejoin, new pcs) while we share our screen tells <ScreenShare> for us off, since the new publisher carries no screen, and the state's screen reads 0} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type Leave action RECONNECT]
+        ::mxg::pump
+        list [::mxr::screenEv] [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen]
+    } -result {{{@juliet:capulet.lit 1 1} {@juliet:capulet.lit 0 1}} 0}

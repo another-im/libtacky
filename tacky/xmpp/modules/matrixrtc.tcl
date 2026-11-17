@@ -2620,6 +2620,12 @@ snit::type tacky_matrixrtc {
         if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""
         dict set Sess $jid level_sent ""
+        # A full rejoin comes back without our shared screen: said so.
+        if {$rejoin && [dict getdef [dict get $s screen] on 0]} {
+            lassign [$self Me] me
+            $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
+                -sid [dict getdef $s self_identity ""] -enabled 0 -self 1 -kind matrixrtc
+        }
     }
 
     # groupcall decline of a Matrix ring: the row declined, and the room
