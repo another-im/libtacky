@@ -59,6 +59,11 @@ after 3000 {
     check {[string match "*me: hello there*" $log]} "the sent message is drawn: '$log'"
     check {[.body.conv.entry get] eq ""} "the entry cleared"
     check {[.body.chats exists friend@example.invalid]} "the chat list gained the row"
+    # The read watermark names the newest row by its id (-timestamp was
+    # removed in 1.3.0; the example still passed it, FABLE-REVIEW L21).
+    check {[lindex $::conversation::newest 1] ne ""} "the newest row is known by its id"
+    set code [catch conversation::MarkRead err]
+    check {$code == 0} "marking the chat read: $err"
 
     puts "tacky-tk smoke: ok"
     catch {tacky destroy}

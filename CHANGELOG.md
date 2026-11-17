@@ -89,6 +89,9 @@ Host-visible
   a fake gateway only.
 
 Internal
+- The reference Tk client (examples/tacky-tk) marks a chat read by the
+  newest row's id: it still passed `-timestamp` to `message
+  mark_own_read`, refused since 1.3.0; its smoke test marks read too.
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
   over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
   held against libolm's vectors.
