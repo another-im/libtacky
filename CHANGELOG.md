@@ -2,6 +2,12 @@
 
 ## Unreleased (1.3.0)
 
+Host-visible
+- XEP-0495 Happy Eyeballs is on by default: the installation setting
+  `happy_eyeballs` unset (or anything but `0`) now races each SRV
+  priority's targets; `0` turns it off (before, only `1` turned it on).
+  A proxied account still never races: it dials the proxy once.
+
 Internal
 - A connection race (XEP-0495's over an SRV group, RFC 8305's over one
   host's addresses) cuts its losing attempts once it has a winner or is

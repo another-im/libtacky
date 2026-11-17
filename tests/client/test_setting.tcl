@@ -239,44 +239,47 @@ test setting-tls-ca-file-reaches-built-clients {a client built before the settin
 
 # -- happy_eyeballs and iap: how a session dials -----------------------------
 
-test setting-happy-eyeballs-and-iap-reach-conn-options {happy_eyeballs 1 and iap 1 put -happy-eyeballs 1 and -iap 1 in the options every client is built with; unset, neither} \
+test setting-happy-eyeballs-and-iap-reach-conn-options {the options every client is built with carry both: unset, happy eyeballs on (since 1.3.0) and iap off; happy_eyeballs 0 and iap 1 turn them round} \
     {*}$common \
     -body {
         set backend [info object namespace ::tacky]::backend
-        set off [$backend connOptions]
-        tacky setting set -key happy_eyeballs -value 1
+        set unset [$backend connOptions]
+        tacky setting set -key happy_eyeballs -value 0
         tacky setting set -key iap -value 1
-        set on [$backend connOptions]
-        list [dict exists $off -happy-eyeballs] [dict exists $off -iap] \
-            [dict getdef $on -happy-eyeballs ""] [dict getdef $on -iap ""]
-    } -result {0 0 1 1}
+        set set [$backend connOptions]
+        tacky setting set -key happy_eyeballs -value junk
+        set junk [$backend connOptions]
+        list [dict getdef $unset -happy-eyeballs ""] [dict getdef $unset -iap ""] \
+            [dict getdef $set -happy-eyeballs ""] [dict getdef $set -iap ""] \
+            [dict getdef $junk -happy-eyeballs ""]
+    } -result {1 0 0 1 1}
 
-test setting-happy-eyeballs-and-iap-build-into-the-conn {a client built after the settings are on dials with both: its conn holds -happy-eyeballs 1 and -iap 1} \
+test setting-happy-eyeballs-and-iap-build-into-the-conn {a client built after the settings are set dials by them: iap 1 and happy_eyeballs 0 hold its conn at -happy-eyeballs 0 -iap 1, the off path of happy eyeballs} \
     {*}$common \
     -body {
-        tacky setting set -key happy_eyeballs -value 1
+        tacky setting set -key happy_eyeballs -value 0
         tacky setting set -key iap -value 1
         tacky account add -acc user@example.com
         set backend [info object namespace ::tacky]::backend
         set client [$backend client user@example.com]
         list [$client conn cget -happy-eyeballs] [$client conn cget -iap]
-    } -result {1 1}
+    } -result {0 1}
 
-test setting-happy-eyeballs-and-iap-reach-built-clients {a client built before either setting learns it, and the setting taken back (0 or unset) leaves its conn at 0} \
+test setting-happy-eyeballs-and-iap-reach-built-clients {a client built before either setting learns it: happy eyeballs on until happy_eyeballs is 0 and on again once unset (since 1.3.0), iap on at 1 and off again once unset} \
     {*}$common \
     -body {
         tacky account add -acc user@example.com
         set backend [info object namespace ::tacky]::backend
         set client [$backend client user@example.com]
         set before [list [$client conn cget -happy-eyeballs] [$client conn cget -iap]]
-        tacky setting set -key happy_eyeballs -value 1
-        tacky setting set -key iap -value 1
-        set on [list [$client conn cget -happy-eyeballs] [$client conn cget -iap]]
         tacky setting set -key happy_eyeballs -value 0
+        tacky setting set -key iap -value 1
+        set set [list [$client conn cget -happy-eyeballs] [$client conn cget -iap]]
+        tacky setting set -key happy_eyeballs -value ""
         tacky setting set -key iap -value ""
-        set off [list [$client conn cget -happy-eyeballs] [$client conn cget -iap]]
-        list $before $on $off
-    } -result {{0 0} {1 1} {0 0}}
+        set unset [list [$client conn cget -happy-eyeballs] [$client conn cget -iap]]
+        list $before $set $unset
+    } -result {{1 0} {0 1} {1 0}}
 
 # -- get_many --------------------------------------------------------------
 

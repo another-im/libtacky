@@ -1604,6 +1604,17 @@ suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
 (test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
 `test-sqlite3` against `_build/ext/sqlite3/`.
 
+**Happy eyeballs on by default (2026-11-17, 1.3.0).** XEP-0495's race is
+on unless the installation setting `happy_eyeballs` is `0`: unset, or any
+other value, is on, the way `preserve_history` reads (it was on only at
+`1` in 1.2). connOptions hands both `-happy-eyeballs` and `-iap` to every
+client always, since a conn's default is now 1 and an omitted `0` would
+not reach it. The core's own `happy_eyeballs` (the C config's int) stays 0
+by default: the session sets it on every SRV dial, and a zeroed struct is
+off. A losing attempt is cut once the race ends (transport.rs `Losers`, a
+never-drained wakeup the attempts poll beside their socket); on Windows
+the connect is std's and lasts until its bound. A proxy never races.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

@@ -33,8 +33,8 @@ namespace eval ::tacky::xmpp::session {
     # What the session does with a configure option it has no value for:
     # the defaults the Rust session's settings had until 2026-10-07.
     # -iap (XEP-0509, iap.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
-    # are skeleton knobs since 1.1.6: booleans, off by default, read by
-    # nothing yet, so on or off a session dials as before.
+    # are booleans since 1.1.6, spoken since 1.2.0; -iap is off by default,
+    # -happy-eyeballs on since 1.3.0.
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
@@ -47,7 +47,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
-        -iap 0 -happy-eyeballs 0
+        -iap 0 -happy-eyeballs 1
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
