@@ -404,13 +404,14 @@ test history-transfer-every-transfer-has-its-own-code {two transfers between the
         list [expr {$a1 eq $a2}] [expr {$b1 eq $b2}] [expr {$a1 ne $b1}] [llength $a1]
     } -result {1 1 1 7}
 
-test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over are chosen by an allow-list: OMEMO, and no cleartext, OTR, MTProto, Matrix, unreadable or other kind, nor any row of a secret chat} \
+test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over are chosen by an allow-list: OMEMO and MLS, and no cleartext, OTR, MTProto, Matrix, unreadable or other kind, nor any row of a secret chat} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc phone
         ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
-        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
+            [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
         foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
@@ -430,7 +431,7 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
         ht_until {[ht_written ticket] ne ""}
         list [ht_sent_bodies $other $sid] $total \
             [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
-    } -result {omemo 3 2}
+    } -result {{omemo mls} 4 2}
 
 test history-transfer-sender-pages-in-the-primary-key's-order {the export reads a range of the primary key's index per page, never a scan and sort of the table, and a page of a secret chat's rows alone does not end it} \
     {*}$ht_env -body {
@@ -717,12 +718,13 @@ test history-transfer-receiver-skips-what-it-has {a message of the ticket that i
         list [ht_bodies bob@example.com] [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
     } -result {{{secret one} {secret two}} 1 2}
 
-test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kind but OMEMO, or of a chat that is a secret chat here, is not kept} \
+test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kind but OMEMO and MLS, or of a chat that is a secret chat here, is not kept} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
-        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
+            [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
         foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
@@ -735,7 +737,7 @@ test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kin
         ht_until {[ht_event <Done>] ne ""}
         list [ht_bodies bob@example.com] [ht_bodies tg-secret@example.com] [ht_bodies otr@example.com/desk] \
             [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
-    } -result {omemo {} {} 1 8}
+    } -result {{omemo mls} {} {} 2 8}
 
 test history-transfer-receiver-refuses-a-ticket-of-another-device {a ticket signed by another device of ours than the one the code was shown for is refused and nothing is kept} \
     {*}$ht_env -body {
