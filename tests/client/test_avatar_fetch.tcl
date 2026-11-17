@@ -189,7 +189,7 @@ test avatar-metadata-held-for-a-roster-that-fails-is-judged-by-the-store \
         c.conn feed [avf_metadata_push dave@example.com $::avf_h1]
         c roster StoreItem [j item -jid dave@example.com -subscription both]
         set before [c avatar metadata -jid dave@example.com]
-        c roster OnResult "" "" [j iq -type error {
+        c roster OnResult 0 "" "" [j iq -type error {
             j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
         set req [avf_request urn:xmpp:avatar:data]

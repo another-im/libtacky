@@ -5865,6 +5865,8 @@ snit::type tacky_omemo {
     #                     the text to its network and could not read it
     #                     encrypted, so OMEMO is impossible there, as in a
     #                     1:1 chat with a gateway's user
+    #   mix               a XEP-0369 channel (mix.tcl), where OMEMO is not
+    #                     offered (since 1.3.0)
     # The room's privacy is the muc module's (RoomReasons: from its
     # disco#info this connection, else from what it last said, so a message
     # written to a private room before the join is encrypted and waits for
@@ -5872,6 +5874,9 @@ snit::type tacky_omemo {
     method RoomReasons {room} {
         if {[catch {$client muc RoomReasons $room} reasons]} { set reasons {unknown} }
         if {[$self IsGatewayRoom $room]} { lappend reasons gateway }
+        if {[$client has mix] && ![catch {$client mix IsChannel $room} c] && $c} {
+            lappend reasons mix
+        }
         return $reasons
     }
 
@@ -7515,6 +7520,11 @@ snit::type tacky_omemo {
         if {[$self IsRoom $peerJid]} {
             set room [roomOf $peerJid]
             set reasons [$self RoomReasons $room]
+            # A XEP-0369 channel (mix.tcl): OMEMO is not offered there.
+            if {$v && "mix" in $reasons} {
+                return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
+                    "OMEMO is not offered in a MIX channel ($room)"
+            }
             if {$v && "gateway" in $reasons} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
                     "OMEMO is not possible in $room: a gateway serves it, and could not\

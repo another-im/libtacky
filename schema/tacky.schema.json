@@ -316,7 +316,7 @@
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
-        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), `mtproto` (since 1.1.3) for an MTProto secret chat (module `mtproto`, jid <peer>@<gateway>/e2e-<id>, the same shape otherwise: peer, its own history, mute and pin, this device's alone; `mtproto_state`, `mtproto_owner`, `mtproto_ttl`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
+        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `mix` (since 1.3.0) for a XEP-0369 channel's chat (module `mix`; jid `channel?join`, groupchat true, its rows as a room's), `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), `mtproto` (since 1.1.3) for an MTProto secret chat (module `mtproto`, jid <peer>@<gateway>/e2e-<id>, the same shape otherwise: peer, its own history, mute and pin, this device's alone; `mtproto_state`, `mtproto_owner`, `mtproto_ttl`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
         "marked_unread": {"type": "bool", "doc": "Since 1.2.4. The user marked the chat unread (`chatlist mark_unread`): a host draws an unread badge or dot though `unread` may be 0, which stays the real count. Taken away when the chat is read on this device (`message mark_own_read`, `chats view`), when our read point moves past the moment of the mark (a message of ours, a read on another device of ours after it), and by `mark_unread` with `on` false. Synced across the account's devices as the pins are (urn:tacky:chatunread:0); a secret chat's mark stays on this device."},
@@ -349,7 +349,7 @@
         "room_name": {"type": "string", "doc": "A MUC PM's (`pm`): the room's bookmark name, else (since 1.2.1) the name its disco#info identity gives, `\"\"` for a room with neither (a front end falls back to the room's address); absent on other rows."},
         "room_reason": {"type": "string", "doc": "Rooms only: room_error in English words, \"\" unless room_state is `error`."},
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, room_reason and room_error say why. A refusal in a room we are in (a nick change the room turned down) leaves it `joined`."},
-        "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
+        "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), `mix` (since 1.3.0: a XEP-0369 channel the account is in, `mix list`; leave it with `mix leave`), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub in a room that advertises urn:xmpp:spaces:0) once it has answered, kept across restarts; the room's claim, not checked against the space's items; absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
@@ -1262,7 +1262,7 @@
       }
     },
     "MixChannel": {
-      "doc": "A XEP-0369 MIX channel: its information node and, for one the account is in, our place in it. Reserved at 1.1.6; nothing returns it yet.",
+      "doc": "A XEP-0369 MIX channel: its information node and, for one the account is in, our place in it.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1276,7 +1276,7 @@
       }
     },
     "MixParticipant": {
-      "doc": "One participant of a XEP-0369 MIX channel (an item of its participants node). Reserved at 1.1.6; nothing returns it yet.",
+      "doc": "One participant of a XEP-0369 MIX channel (an item of its participants node).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1611,7 +1611,7 @@
         "members": {"type": "list<OmemoMemberKeys>", "required": true, "doc": "Each member a message is encrypted to besides our own devices -- every owner, admin and member -- with their keys counted: those needing attention first, then by JID. Only the room's word makes someone a member; an occupant with no affiliation is never one. Until 1.0.0-beta2 this was the members' bare JIDs (list<jid>); each JID is now the entry's `jid`."},
         "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
-        "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs), `gateway` (a gateway serves it, its service's disco naming a gateway identity: the gateway could not read an encrypted message, so OMEMO is impossible there and cannot be switched on). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
+        "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs), `gateway` (a gateway serves it, its service's disco naming a gateway identity: the gateway could not read an encrypted message, so OMEMO is impossible there and cannot be switched on), `mix` (since 1.3.0: a XEP-0369 channel, where OMEMO is not offered). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
         "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members the last send left out, or who stopped it when it reached no other member (as <MembersUnreachable> told); empty once a message has gone out to every member."},
         "unreachable_sent": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether the send `unreachable` names went to every other member (true: they alone did not get it, as <MembersUnreachable> -sent true told and the row's `omemo_left_out` says) or was not sent (false: they stopped it, the row failed with reason `encrypt`); false when `unreachable` is empty."}
       }
@@ -7918,7 +7918,7 @@
       }
     },
     "mix": {
-      "doc": "The MIX family of channels (XEP-0369 MIX-CORE, XEP-0403 MIX-PRESENCE, XEP-0405 MIX-PAM, XEP-0406 MIX-ADMIN, XEP-0407 MIX-MISC, with XEP-0404 MIX-ANON and XEP-0408 MIX-MUC interop): group chats as channels of pubsub nodes, joined through the account's own server and kept in its roster. A skeleton since 1.1.6, not implemented: every method answers \"not implemented: mix <method> (XEP-NNNN; reserved in the API at 1.1.6)\", nothing is sent and no disco feature (no urn:xmpp:mix:core:1 or urn:xmpp:mix:pam:2) is advertised.",
+      "doc": "The MIX family of channels (XEP-0369 MIX-CORE, XEP-0403 MIX-PRESENCE, XEP-0405 MIX-PAM, XEP-0406 MIX-ADMIN, XEP-0407 MIX-MISC; XEP-0404 MIX-ANON and XEP-0408 MIX-MUC interop as far as a service offers them): group chats as channels of pubsub nodes, joined through the account's own server and kept in its roster. Reserved since 1.1.6, implemented since 1.3.0. A channel's chat is `channel?join`, the shape of a room's: its rows come from the channel's messages (sender `channel/nick`, the participant id as `occupant_id`, the channel's message id as `server_id`), `message send` to it writes to the channel, its history is the channel's MAM archive, and the chat list names its kind `mix`. The roster's channels (marked by the server when the roster get carries <annotate/>, which it does once the account's server names urn:xmpp:mix:pam:2) are no contacts: `roster get` leaves them out. OMEMO is not offered in a channel. urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mix.tcl"],
       "methods": {
@@ -7932,7 +7932,7 @@
             "list": {"type": "string", "required": true, "doc": "`allowed` or `banned`."}
           },
           "reply": "list<string>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix access (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "XEP-0406's allowed or banned node read with a pubsub items get; a service that keeps neither (ejabberd 26.09) refuses it, and the refusal is the error."
         },
         "config": {
           "kind": "request",
@@ -7943,7 +7943,7 @@
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
           },
           "reply": "DataForm",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix config (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "A service that keeps no config node (ejabberd 26.09) refuses it, and the refusal is the error."
         },
         "create": {
           "kind": "request",
@@ -7955,7 +7955,7 @@
             "service": {"type": "jid", "required": true, "doc": "The MIX service's JID (a disco#info identity conference/mix)."}
           },
           "reply": "jid",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix create (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "The service's refusal (not allowed, a name taken) is the error, in its words."
         },
         "describe": {
           "kind": "request",
@@ -7974,7 +7974,7 @@
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix destroy (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Sent to the channel's service; only its owner may (the service's refusal is the error)."
         },
         "destroy_channel": {
           "kind": "request",
@@ -7993,7 +7993,7 @@
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
           },
           "reply": "MixChannel",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix info (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "A channel of ours whose service keeps no information node (ejabberd 26.09: service-unavailable) is answered with what the account knows of it (our nick, participant id and nodes; name and description ''). What the node says is kept and names the channel's chat-list row."
         },
         "invite": {
           "kind": "request",
@@ -8005,7 +8005,7 @@
             "invitee": {"type": "jid", "required": true, "doc": "The invitee's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix invite (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "The channel is asked with an iq get of <invite/>; the invitation it gives goes to the invitee as a message of ours in their chat (stored as any send, body xmpp:<channel>?join), the <invitation/> inside any encryption. ejabberd 26.09 offers no XEP-0407 and refuses it."
         },
         "join": {
           "kind": "request",
@@ -8018,7 +8018,7 @@
             "presence": {"type": "bool", "required": false, "doc": "Whether to share our presence with the channel and follow its participants' (XEP-0403); 1 when left out."}
           },
           "reply": "MixChannel",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix join (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Needs a server that offers XEP-0405: with an account disco#info that names no urn:xmpp:mix:pam:2 the call fails at once. Answers the channel with the nodes the channel took (ejabberd 26.09 takes messages and participants only). The join then reads the channel's archive (its chat's catch-up), its information and participants, and, where it took the presence node, sends our presence to it and every change of ours after."
         },
         "leave": {
           "kind": "request",
@@ -8029,7 +8029,7 @@
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix leave (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "The channel goes from `mix list` and the chat list; its chat's history stays."
         },
         "list": {
           "kind": "request",
@@ -8039,11 +8039,11 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<MixChannel>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix list (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Kept in the account's store, so a versioned roster get that changes nothing keeps them."
         },
         "messages": {
           "kind": "request",
-          "doc": "A channel's history from its MAM archive, newest page first.",
+          "doc": "A channel's history from its MAM archive, a page back from -before (the newest when left out).",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8052,7 +8052,7 @@
             "max": {"type": "int", "required": false, "doc": "At most this many; 50 when left out."}
           },
           "reply": "list<Message>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix messages (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "A MAM query to the channel (XEP-0369 §6.2), -max at most 250; the page's messages are stored as rows of `channel?join` and answered as that chat's rows, oldest first. The channel's refusal is the error."
         },
         "participants": {
           "kind": "request",
@@ -8063,7 +8063,7 @@
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
           },
           "reply": "list<MixParticipant>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix participants (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "A pubsub items get of the participants node; `available` is 1 for a participant a relayed presence (XEP-0403) says is online. A participants event from the channel is told as <ParticipantsChanged>."
         },
         "register_nick": {
           "kind": "request",
@@ -8075,7 +8075,7 @@
             "service": {"type": "jid", "required": true, "doc": "The MIX service's JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix register_nick (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "The service's refusal (a nick taken: conflict) is the error. ejabberd 26.09 offers no XEP-0407."
         },
         "retract": {
           "kind": "request",
@@ -8087,7 +8087,7 @@
             "id": {"type": "string", "required": true, "doc": "The message's id in the channel (its stanza id)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix retract (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "A groupchat message to the channel carrying <retract id xmlns=urn:xmpp:mix:misc:0/>. The channel's copy of a retraction, from the participant who wrote the message, turns the row into a retracted one (\"Message retracted\": the row and its history are kept); one from anyone else changes nothing. An archived <retracted/> tombstone does the same. A channel that does not do XEP-0407 relays the retraction as it is (ejabberd 26.09), and the rule above still holds."
         },
         "set_access": {
           "kind": "request",
@@ -8101,7 +8101,7 @@
             "list": {"type": "string", "required": true, "doc": "`allowed` or `banned`."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_access (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "XEP-0406: a pubsub publish (or retract) of an item whose id is the JID; the service's refusal is the error."
         },
         "set_config": {
           "kind": "request",
@@ -8113,7 +8113,7 @@
             "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it (config's answer, filled)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_config (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "XEP-0406: the form published, type submit, to the config node; the service's refusal is the error."
         },
         "set_nick": {
           "kind": "request",
@@ -8125,23 +8125,20 @@
             "nick": {"type": "string", "required": true, "doc": "The nick, \"\" for the channel's choice."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_nick (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "The channel's answer names the nick it took; our sends then carry it."
         }
       },
       "events": {
         "Changed": {
-          "doc": "The account's channels changed (joined, left, or one's information); mix list has the new state.",
+          "doc": "The account's channels changed (joined, left, one's information or our nick in it, the roster's marks); mix list has the new state.",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
-          },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "Invited": {
           "doc": "A contact sent the account an invitation to a channel (XEP-0407 <invitation/>).",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."},
@@ -8149,22 +8146,19 @@
             "text": {"type": "string", "doc": "The message's body, '' when none."},
             "token": {"type": "string", "required": true, "doc": "The invitation's token, which a join presents."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Told for an <invitation/> (urn:xmpp:mix:misc:0) in a message from anyone the stranger rule lets through, decrypted or not; the message itself is a row of the inviter's chat. Never for one of our own."
         },
         "ParticipantsChanged": {
           "doc": "A channel's participants node changed; mix participants has the new list.",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."}
-          },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "PresenceChanged": {
           "doc": "A participant's presence in a channel changed (XEP-0403).",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "available": {"type": "bool", "required": true, "doc": "Whether that client is online."},
@@ -8176,7 +8170,7 @@
             "show": {"type": "string", "doc": "Its <show/>, '' for plain available."},
             "status": {"type": "string", "doc": "Its <status/> text, '' when none."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Only for a channel the account is in, from a participant's proxy JID (<id>#<channel>), carrying the presence <mix/> of urn:xmpp:mix:presence:0. ejabberd 26.09 relays no presence."
         }
       }
     },
@@ -10937,7 +10931,7 @@
         },
         "get": {
           "kind": "request",
-          "doc": "The roster from the store.",
+          "doc": "The roster from the store. Since 1.3.0 a XEP-0369 channel the server keeps in the roster (XEP-0405) is left out: `mix list` has it.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}

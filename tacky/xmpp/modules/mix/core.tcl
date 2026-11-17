@@ -27,14 +27,18 @@
 #                                            the info node's form ({} when none)
 #   ::tacky::mix::mix_sender NICK JID     -> the <mix><nick/><jid/></mix> a
 #                                            channel adds to a message
-#   ::tacky::mix::parse_mix_sender NODE   -> {nick jid} of a message's <mix/>,
+#   ::tacky::mix::parse_mix_sender NODE   -> {nick jid} of a message's <mix/>
+#                                            (core:1, else core:0: mix_of),
 #                                            {} when it has none
+#   ::tacky::mix::mix_of NODE             -> that <mix/> node, "" for none
 #   ::tacky::mix::proxy_jid ID CHANNEL ?RESOURCE? -> "ID#local@domain[/RESOURCE]"
 #   ::tacky::mix::parse_proxy_jid JID     -> {id channel resource}, {} for a JID
 #                                            that is not one
 
 namespace eval ::tacky::mix {
     variable NS_CORE     urn:xmpp:mix:core:1
+    # The namespace before it (0.13), still on ejabberd 26.09's messages.
+    variable NS_CORE0    urn:xmpp:mix:core:0
     # The service's features (XEP-0369 §6.1, §7.3.1).
     variable FEATURE_CREATE     urn:xmpp:mix:core:1#create-channel
     variable FEATURE_SEARCHABLE urn:xmpp:mix:core:1#searchable
@@ -163,9 +167,18 @@ proc ::tacky::mix::mix_sender {nick jid} {
 }
 
 proc ::tacky::mix::parse_mix_sender {node} {
-    set m [xsearch $node mix -ns $::tacky::mix::NS_CORE -get node]
+    set m [::tacky::mix::mix_of $node]
     if {$m eq ""} { return {} }
     dict create nick [xsearch $m nick -get body] jid [xsearch $m jid -get body]
+}
+
+# A message's <mix/> of urn:xmpp:mix:core:1, else of urn:xmpp:mix:core:0,
+# which ejabberd 26.09's mod_mix writes on every message it sends (its
+# answers to the core:1 requests are core:1); "" when it has neither.
+proc ::tacky::mix::mix_of {node} {
+    set m [xsearch $node mix -ns $::tacky::mix::NS_CORE -get node]
+    if {$m eq ""} { set m [xsearch $node mix -ns $::tacky::mix::NS_CORE0 -get node] }
+    return $m
 }
 
 proc ::tacky::mix::proxy_jid {id channel {resource ""}} {

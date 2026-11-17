@@ -1658,6 +1658,8 @@ snit::type tacky_client {
                 if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
                     $roster OnSubscription $stanza
                 } else {
+                    # A MIX channel's relayed presence (XEP-0403, mix.tcl).
+                    if {$mix ne "" && [$mix OnPresence $stanza]} return
                     $muc OnPresence $stanza
                     $presence OnPresence $stanza
                 }
@@ -1732,6 +1734,9 @@ snit::type tacky_client {
         # A Matrix gateway's call state (matrixrtc.tcl): a room's comes as
         # a groupchat message with no body, which muc would take.
         if {$matrixrtc ne "" && [$matrixrtc OnMessage $stanza]} return
+        # A MIX channel's message (mix.tcl), a groupchat muc would take as
+        # a room's, and a <mix/> from no channel of ours, dropped.
+        if {$mix ne "" && [$mix OnMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).
