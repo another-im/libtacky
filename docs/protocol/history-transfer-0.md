@@ -229,6 +229,8 @@ picks from (`devices`, `OnInfo`): the asking device then shows the name
 device `D` gave itself, its OMEMO 2 label read under the key pinned for
 `D`. The answer proves nothing and nothing rests on it; a device that
 does not answer in five seconds is listed by its resource.
+history-relay-0 §3.1 asks the same question under its namespace; a device
+answers both or neither.
 
 ### 3.7 Cancel
 
