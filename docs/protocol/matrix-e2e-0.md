@@ -301,11 +301,18 @@ plaintext of an encrypted file.
   attachment url is the mxc with the key, iv and hash in its fragment
   (`mxc://server/id#<hex iv><hex key><hex sha256>`, 160 hex digits), the
   shape in which the key is kept on the device and in the account's
-  archive, as an `aesgcm://` url's is; it is redacted from every log. An
-  album is each file as its own event, then its caption as a text.
+  archive, as an `aesgcm://` url's is; it is redacted from every log. A
+  caption is Matrix's own (since 1.3.0; spec v1.10, MSC2530): the file's
+  content carries the caption as `body` and the file's name as `filename`,
+  and a reply goes on that event; an album is each file as its own event,
+  the caption on the last file's `body`. Until 1.2 a caption went as a
+  text after its file (and an album's after its files).
 - Receiving: a media content's `file` (or a plain `url`) becomes a
   XEP-0447 share on the row (the XEP-0446 metadata from `info`, one
-  `url-data` source naming the mxc), fetched when the host asks or
+  `url-data` source naming the mxc; since 1.3.0 a `body` beside a
+  `filename` that is another text is the row's caption, as an album's
+  caption lands; a `body` with no `filename` is the name, as Element wrote
+  it before spec v1.10), fetched when the host asks or
   automatically: the device asks the gateway where its copy is
   (`<media-fetch/>`: the gateway fetches a remote file through the
   federation's authenticated media once and keeps it in the server's upload
@@ -378,8 +385,7 @@ calls in rooms, DTMF, transfer, screen-sharing streams; MatrixRTC calls (Element
 ## Not here
 
 Key backup (Matrix's `m.megolm_backup.v1`), forwards and read receipts
-inside encrypted rooms, Matrix's own media caption (a `body`
-beside `filename`: a caption goes as a text after its file), thumbnails
+inside encrypted rooms, thumbnails
 the gateway would make (the original stands in), MatrixRTC ([matrix-rtc-0.md](matrix-rtc-0.md)). A new device reads history from before it
 existed only when an older device of the account answers its key
 requests.

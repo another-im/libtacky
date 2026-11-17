@@ -987,7 +987,7 @@ test matrix-a-file-at-rest-follows-the-mode \
     -result {1 -1 2 1 0 1 1 1 0 -1 1}
 
 test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
-    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
+    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event, the caption the last one's body beside its filename (MSC2530, since 1.3.0)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set thumb [string repeat "\xff\xd8 jpeg " 20]
@@ -1008,8 +1008,46 @@ test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
         ::mxg::pump
         set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
         lappend out [lmap r $reads { ::mxg::M jval [lindex $r 1] msgtype }] \
-            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }]
-    } -result {2 m.image 800 80 1 {m.file m.file m.text} {a.txt b.txt {two files}}}
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }] \
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] filename }] \
+            [lmap r [lrange [::mxg::rows c $::mxg::BOBJID] end-1 end] { dict get $r body }]
+    } -result {2 m.image 800 80 1 {m.file m.file} {a.txt {two files}} {a.txt b.txt} {{} {two files}}}
+
+test matrix-a-caption-is-the-file-events-body \
+    {send_file -caption in the encrypted DM (MSC2530, since 1.3.0): one m.file whose body is the caption and filename the name, the reply on it as m.in_reply_to, no text after it; the row's body is the caption, and our other device's carbon row too} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set evid [::mxg::peer::say BOBPHONEAA $room "send me the letter"]
+        ::mxg::pump
+        set target [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile letter.txt "dear bob"] \
+            -caption "  here it is " -reply_to_ts $target]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r timestamp] != $ts} continue; set r }] 0]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] [::mxg::M jval $ct filename] \
+            [expr {[::mxg::M jval $ct m.relates_to m.in_reply_to event_id] eq $evid}] \
+            [dict get $row body] [dict get [lindex [dict get $row attachments] 0] name] [dict get $row server_status] \
+            [dict get $erow body] [dict get [lindex [dict get $erow attachments] 0] name]
+    } -result {1 m.file {here it is} letter.txt 1 {here it is} letter.txt {} {here it is} letter.txt}
+
+test matrix-a-peers-caption-is-the-rows-body \
+    {bob's m.image whose body (the caption) differs from its filename: the row's body is the caption, its attachment named by the filename; one whose body is its name has the url as any share} \
+    {*}$::mxg::common -body {
+        ::mxg::up e
+        set room [::mxg::dm]
+        ::mxg::peer::sendFile BOBPHONEAA $room cat.png [string repeat "\x89PNG cat " 20] image/png 1 64 64 "my cat"
+        ::mxg::peer::sendFile BOBPHONEAA $room dog.png [string repeat "\x89PNG dog " 20] image/png 1 64 64
+        ::mxg::pump
+        lassign [lrange [::mxg::rows e $::mxg::BOBJID] end-1 end] r1 r2
+        set a1 [lindex [dict get $r1 attachments] 0]
+        set a2 [lindex [dict get $r2 attachments] 0]
+        list [dict get $r1 body] [dict get $a1 name] [dict get $a2 name] [expr {[dict get $r2 body] in [list "" [dict get $a2 url]]}]
+    } -result {{my cat} cat.png dog.png 1}
 
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \

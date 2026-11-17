@@ -2112,22 +2112,10 @@ snit::type tacky_matrix {
         foreach o {-location -sticker} {
             if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite [string range $o 1 end] }
         }
-        set ts [clock microseconds]
-        set me [$client cget -jid]
-        set row [dict create timestamp $ts chat_jid $chat \
-            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $opts(-body) \
-            server_id "" own_id $ts origin_id $ts reply_id "" reply_to "" raw_xml "" \
-            server_status pending encryption matrix sender_fp "" fail_reason ""]
-        set replyEvid ""
-        if {$opts(-reply_to_ts) ne ""} {
-            set target [$client message messagestore rowAt $chat $opts(-reply_to_ts)]
-            if {$target ne ""} {
-                set replyEvid [$self EventOf $chat $target]
-                dict set row reply_id [expr {$replyEvid ne "" ? $replyEvid : [RowId $target]}]
-                dict set row reply_to [dict get $target from_jid]
-            }
-        }
-        $client message messagestore store [list $row]
+        set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts)]
+        set ts [dict get $row timestamp]
+        set replyEvid [dict get $row reply_evid]
+        $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts]
         $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
         return $ts
@@ -2178,16 +2166,16 @@ snit::type tacky_matrix {
         }
         set row [$client message messagestore rowByOwnId $chat $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending"} return
-        if {[llength [dict getdef $row attachments {}]]} {
-            set content [$self ContentOfRow $row]
-            if {$content ne ""} {
-                $self Enqueue $chat [dict create kind file oid $oid content $content]
-            }
-            return
-        }
         set reply ""
         if {[dict get $row reply_id] ne "" && [string index [dict get $row reply_id] 0] eq "\$"} {
             set reply [dict get $row reply_id]
+        }
+        if {[llength [dict getdef $row attachments {}]]} {
+            set content [$self ContentOfRow $row]
+            if {$content ne ""} {
+                $self Enqueue $chat [dict create kind file oid $oid content $content reply $reply]
+            }
+            return
         }
         $self Enqueue $chat [dict create kind message oid $oid body [dict get $row body] reply $reply]
     }
@@ -2442,28 +2430,46 @@ snit::type tacky_matrix {
             -height $opts(-height) -desc $opts(-desc)]
         if {$opts(-mime) ne ""} { dict set att mime $opts(-mime) }
         if {$opts(-name) ne ""} { dict set att name $opts(-name) }
+        # A caption (send_file -caption, an album's last file) is Matrix's
+        # own since 1.3.0 (MSC2530, spec v1.10): the file event's body, its
+        # name the filename, and the row's body here; a reply goes on that
+        # event. Until 1.2 it was a text of its own after the file.
+        set caption [string trim $opts(-caption)]
+        set row [$self OwnRow $chat $caption $opts(-reply_to_ts)]
+        set ts [dict get $row timestamp]
+        dict set row server_status uploading
+        dict set row attachments [list [dict replace $att url ""]]
+        dict set row thread $opts(-thread)
+        dict set row thread_parent $opts(-thread_parent)
+        $client message messagestore store [list [dict remove $row reply_evid]]
+        $client message HandleInsertion $chat [list $ts]
+        # Its place in the chat's queue is taken now (the job waits for its
+        # content), so what is sent after it follows it on the wire.
+        $self Enqueue $chat [dict create kind file oid $ts content "" reply [dict get $row reply_evid]]
+        $self FileJob $chat $ts $att $opts(-path)
+        return $ts
+    }
+
+    # A row of ours for CHAT saying BODY, pending, in reply to the row at
+    # REPLYTS ("" for none): its reply_evid the event id the reply names
+    # ("" when it names none), which is no column.
+    method OwnRow {chat body replyTs} {
         set ts [clock microseconds]
         set me [$client cget -jid]
         set row [dict create timestamp $ts chat_jid $chat \
-            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body "" \
+            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $body \
             server_id "" own_id $ts origin_id $ts reply_id "" reply_to "" raw_xml "" \
-            server_status uploading encryption matrix sender_fp "" fail_reason "" \
-            attachments [list [dict replace $att url ""]] \
-            thread $opts(-thread) thread_parent $opts(-thread_parent)]
-        $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list $ts]
-        # Its place in the chat's queue is taken now (the job waits for its
-        # content), so a caption sent after it follows it on the wire.
-        $self Enqueue $chat [dict create kind file oid $ts content ""]
-        $self FileJob $chat $ts $att $opts(-path)
-        # A caption (send_file -caption, an album's last file) is a text of
-        # its own after the file, the reply on it: Matrix's own caption
-        # (body beside filename) is not written yet.
-        set caption [string trim $opts(-caption)]
-        if {$caption ne ""} {
-            $client message send -chat $chat -body $caption -reply_to_ts $opts(-reply_to_ts)
+            server_status pending encryption matrix sender_fp "" fail_reason "" reply_evid ""]
+        if {$replyTs ne ""} {
+            set target [$client message messagestore rowAt $chat $replyTs]
+            if {$target ne ""} {
+                set evid [$self EventOf $chat $target]
+                dict set row reply_evid $evid
+                dict set row reply_id [expr {$evid ne "" ? $evid : [RowId $target]}]
+                dict set row reply_to [dict get $target from_jid]
+            }
         }
-        return $ts
+        return $row
     }
 
     # message retry_upload on a failed file of ours: the same row uploading
@@ -2614,8 +2620,11 @@ snit::type tacky_matrix {
                 mime [dict get $t mime] size [dict get $t size]]
             dict set rowAtt thumb_url [::tacky::xmpp::matrix::media_url [dict get $got thumb] $tObj]
         }
-        set content [$self MediaContent $rowAtt $fileObj $thumb]
-        $client message messagestore markUploaded $chat $ts "" "" [list $rowAtt] matrix
+        set row [$client message messagestore rowAt $chat $ts]
+        set caption [expr {$row ne "" ? [string trim [dict get $row body]] : ""}]
+        set content [$self MediaContent $rowAtt $fileObj $thumb $caption]
+        # The row's body stays its caption (markUploaded's body argument).
+        $client message messagestore markUploaded $chat $ts $caption "" [list $rowAtt] matrix
         $client message EmitMessagePatch $chat $ts
         $client emit message <Status> -jid $chat -timestamp $ts -server_status pending
         $self FillFile $chat $ts $content
@@ -2623,12 +2632,10 @@ snit::type tacky_matrix {
 
     # The m.image/m.file/m.audio/m.video content of a row's attachment ATT
     # with its EncryptedFile SRC and THUMB ({src w h mime size} or "").
-    method MediaContent {att src thumb} {
-        set args [list [dict getdef $att type file] [dict get $att name] [dict getdef $att mime ""] \
-            [dict getdef $att size ""] [dict getdef $att width 0] [dict getdef $att height 0] \
-            [dict getdef $att duration 0] $src]
-        if {$thumb ne ""} { lappend args $thumb }
-        ::tacky::xmpp::matrix::media_content {*}$args
+    method MediaContent {att src thumb {caption ""}} {
+        ::tacky::xmpp::matrix::media_content [dict getdef $att type file] [dict get $att name] \
+            [dict getdef $att mime ""] [dict getdef $att size ""] [dict getdef $att width 0] \
+            [dict getdef $att height 0] [dict getdef $att duration 0] $src $thumb $caption
     }
 
     # A row's content again, from its attachment (a resend after a
@@ -2651,7 +2658,7 @@ snit::type tacky_matrix {
                 mime [expr {$tMime ne "" ? $tMime : "image/jpeg"}] \
                 size [expr {$tData ne "" ? [string length [binary decode base64 $tData]] : 0}]]
         }
-        $self MediaContent $att $src $thumb
+        $self MediaContent $att $src $thumb [string trim [dict get $row body]]
     }
 
     # {tmp fileObject}: the bytes (PATH's, or BYTES) encrypted whole under a
@@ -2746,7 +2753,7 @@ snit::type tacky_matrix {
     method MediaNode {stanza f chat m} {
         set kids [Kept $stanza]
         lappend kids [MediaShare $m]
-        lappend kids [Node body {} {} [dict get $m url]]
+        lappend kids [Node body {} {} [expr {[dict get $m caption] ne "" ? [dict get $m caption] : [dict get $m url]}]]
         if {[dict get $f id] ne ""} {
             lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
@@ -3060,6 +3067,10 @@ snit::type tacky_matrix {
                 set etype m.room.message
                 set c [::tacky::xmpp::matrix::jput [dict get $job content] net.process-one.xmpp-id \
                     [::tacky::xmpp::matrix::jstr $oid]]
+                if {[dict getdef $job reply ""] ne ""} {
+                    set c [::tacky::xmpp::matrix::jput $c m.relates_to m.in_reply_to event_id \
+                        [::tacky::xmpp::matrix::jstr [dict get $job reply]]]
+                }
             }
         }
         set g [::tacky::olm group from_bytes [binary decode base64 [dict get $o pickle]]]
@@ -3688,7 +3699,11 @@ snit::type tacky_matrix {
             default {
                 if {$media ne ""} {
                     lappend kids [MediaShare $media]
-                    set body [dict get $media url]
+                    # Its caption (MSC2530: a body beside the filename) is
+                    # the row's body, as an album's one-message caption
+                    # lands; the url otherwise, as any share's.
+                    set body [string trim [StripReplyFallback [dict get $media caption]]]
+                    if {$body eq ""} { set body [dict get $media url] }
                 } else {
                     set body [string trim "\[$msgtype\] $body"]
                 }

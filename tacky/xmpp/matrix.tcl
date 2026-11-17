@@ -145,18 +145,35 @@
 #          sha256 BYTES} (the three "" for plain media), or "" for what is no
 #          such URL (no mxc, a fragment not 160 hex digits)
 #   ::tacky::xmpp::matrix::media_content KIND NAME MIME SIZE W H DURATION SRC
-#          ?THUMB? -> the content: msgtype m.image, m.video or m.audio for
-#          that KIND, for KIND file by MIME's type (image/, video/, audio/),
-#          else m.file; body and filename NAME; url when SRC is an mxc, file
-#          when SRC is an EncryptedFile T with its url; info {mimetype size,
-#          w h duration (ms) when above 0}; THUMB a dict {src MXC|T w h mime
-#          size} -> info.thumbnail_url or thumbnail_file and thumbnail_info.
+#          ?THUMB? ?CAPTION? -> the content: msgtype m.image, m.video or
+#          m.audio for that KIND, for KIND file by MIME's type (image/,
+#          video/, audio/), else m.file; body and filename NAME, or with a
+#          CAPTION (spec v1.10, MSC2530) body the caption and filename NAME;
+#          url when SRC is an mxc, file when SRC is an EncryptedFile T with
+#          its url; info {mimetype size, w h duration (ms) when above 0};
+#          THUMB a dict {src MXC|T w h mime size} ("" for none) ->
+#          info.thumbnail_url or thumbnail_file and thumbnail_info.
 #          {MATRIX MEDIA src} for a SRC that is neither
 #   ::tacky::xmpp::matrix::media_of CONTENT -> {kind name mime size width
-#          height duration url thumb_url} of an m.image, m.video, m.audio or
-#          m.file content with url or a well-formed file (url and thumb_url
-#          as media_url gives them, thumb_url "" without one; name filename,
-#          else body; the numbers "" when absent), "" for any other content
+#          height duration url thumb_url caption} of an m.image, m.video,
+#          m.audio or m.file content with url or a well-formed file (url and
+#          thumb_url as media_url gives them, thumb_url "" without one; name
+#          filename, else body; caption the body when a filename is there
+#          and the body is another text, else ""; the numbers "" when
+#          absent), "" for any other content
+#   ::tacky::xmpp::matrix::sticker_content NAME MIME SIZE W H SRC -> an
+#          m.sticker event's content: body NAME, info {mimetype size w h},
+#          url (an mxc SRC) or file (an EncryptedFile T); {MATRIX MEDIA src}
+#   ::tacky::xmpp::matrix::sticker_of CONTENT -> media_of's dict (kind
+#          image, caption "") of an m.sticker content, "" when it has no
+#          well-formed url or file
+#   ::tacky::xmpp::matrix::location_content GEO BODY ?DESCRIPTION? -> an
+#          m.location content: body BODY, geo_uri GEO (an RFC 5870 geo: URI)
+#          and MSC3488's org.matrix.msc3488.location {uri, description}
+#   ::tacky::xmpp::matrix::location_of CONTENT -> {lat lon accuracy
+#          description} of an m.location content (MSC3488's uri first, else
+#          geo_uri; WGS84 only, accuracy the u= metres or ""), "" for one
+#          with no valid point
 #
 # SAS verification (m.sas.v1, both roles, to-device or in a room):
 #
@@ -992,7 +1009,7 @@ proc ::tacky::xmpp::matrix::MediaSrc {src} {
     list url [jstr $src]
 }
 
-proc ::tacky::xmpp::matrix::media_content {kind name mime size w h duration src {thumb ""}} {
+proc ::tacky::xmpp::matrix::media_content {kind name mime size w h duration src {thumb ""} {caption ""}} {
     set msgtype m.file
     switch -- $kind {
         image { set msgtype m.image }
@@ -1023,7 +1040,53 @@ proc ::tacky::xmpp::matrix::media_content {kind name mime size w h duration src 
         set info [jput $info thumbnail_info $ti]
     }
     lassign [MediaSrc $src] how value
-    jobj msgtype [jstr $msgtype] body [jstr $name] filename [jstr $name] $how $value info $info
+    set body [expr {$caption ne "" ? $caption : $name}]
+    jobj msgtype [jstr $msgtype] body [jstr $body] filename [jstr $name] $how $value info $info
+}
+
+proc ::tacky::xmpp::matrix::sticker_content {name mime size w h src} {
+    set info [jobj]
+    if {$mime ne ""} { set info [jput $info mimetype [jstr $mime]] }
+    if {[string is entier -strict $size] && $size >= 0} { set info [jput $info size [jint $size]] }
+    foreach {k v} [list w $w h $h] {
+        if {[string is entier -strict $v] && $v > 0} { set info [jput $info $k [jint $v]] }
+    }
+    lassign [MediaSrc $src] how value
+    jobj body [jstr $name] info $info $how $value
+}
+
+proc ::tacky::xmpp::matrix::sticker_of {content} {
+    if {[jkind $content] ne "object"} { return "" }
+    set m [media_of [jput [jdel $content filename] msgtype [jstr m.image]]]
+    if {$m ne ""} { dict set m caption "" }
+    return $m
+}
+
+proc ::tacky::xmpp::matrix::location_content {geo body {description ""}} {
+    set loc [jobj uri [jstr $geo]]
+    if {$description ne ""} { set loc [jput $loc description [jstr $description]] }
+    jobj msgtype [jstr m.location] body [jstr $body] geo_uri [jstr $geo] \
+        org.matrix.msc3488.location $loc
+}
+
+proc ::tacky::xmpp::matrix::location_of {content} {
+    if {[jkind $content] ne "object"} { return "" }
+    set uri [JStr $content org.matrix.msc3488.location uri]
+    if {$uri eq ""} { set uri [JStr $content geo_uri] }
+    set num {[+-]?[0-9]+(?:\.[0-9]+)?}
+    set re [string map [list N $num] {^geo:(N),(N)(?:,N)?((?:;[^;\s]*)*)$}]
+    if {![regexp -nocase $re [string trim $uri] -> lat lon params]} { return "" }
+    if {$lat < -90 || $lat > 90 || $lon < -180 || $lon > 180} { return "" }
+    set acc ""
+    foreach p [split [string range $params 1 end] ";"] {
+        lassign [split $p =] k v
+        if {[string tolower $k] eq "crs" && [string tolower $v] ne "wgs84"} { return "" }
+        if {[string tolower $k] eq "u" && [string is double -strict $v] && $v >= 0} {
+            set acc [expr {double($v)}]
+        }
+    }
+    dict create lat [expr {double($lat)}] lon [expr {double($lon)}] accuracy $acc \
+        description [JStr $content org.matrix.msc3488.location description]
 }
 
 # The attachment URL of a content's media at url/file (or thumbnail_url/
@@ -1045,11 +1108,16 @@ proc ::tacky::xmpp::matrix::media_of {content} {
     set url [MediaUrlOf $content url file]
     if {$url eq ""} { return "" }
     set name [JStr $content filename]
-    if {$name eq ""} { set name [JStr $content body] }
+    set body [JStr $content body]
+    # MSC2530 (spec v1.10): a body beside a filename that is another text
+    # is the caption.
+    set caption [expr {$name ne "" && [string trim $body] ne "" && $body ne $name ? $body : ""}]
+    if {$name eq ""} { set name $body }
     dict create kind $kind name $name mime [JStr $content info mimetype] \
         size [JCount $content info size] width [JCount $content info w] \
         height [JCount $content info h] duration [JCount $content info duration] \
-        url $url thumb_url [MediaUrlOf $content {info thumbnail_url} {info thumbnail_file}]
+        url $url thumb_url [MediaUrlOf $content {info thumbnail_url} {info thumbnail_file}] \
+        caption $caption
 }
 
 # =========================================================================

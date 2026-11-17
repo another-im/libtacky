@@ -31,7 +31,7 @@ foreach p {jparse jtext jget jval jhas jput jdel jobj jarr jstr jint jbool jkind
            megolm_check megolm_event megolm_body room_key forwarded_room_key room_key_request
            withheld needs_rotation b64 unb64 device_id txn_id
            encrypt_file decrypt_file media_url media_parse media_content media_of
-           encrypted_file} {
+           encrypted_file sticker_content sticker_of location_content location_of} {
     interp alias {} ::t::$p {} ::tacky::xmpp::matrix::$p
 }
 interp alias {} ::t::sas {} ::tacky::xmpp::matrix::sas
@@ -197,7 +197,7 @@ test matrix-protocol-media-content-image-with-a-thumbnail-both-ways \
         [expr {[dict get $m thumb_url] eq [::t::media_url mxc://example.org/th $th]}]
 } -result [list {body file filename info msgtype} m.image cat.jpg cat.jpg \
     {{"body":"cat.jpg","filename":"cat.jpg","info":{"h":600,"mimetype":"image/jpeg","size":12345,"thumbnail_info":{"h":240,"mimetype":"image/jpeg","size":999,"w":320},"w":800},"msgtype":"m.image"}} \
-    1 1 {kind image name cat.jpg mime image/jpeg size 12345 width 800 height 600 duration {}} 1 1]
+    1 1 {kind image name cat.jpg mime image/jpeg size 12345 width 800 height 600 duration {} caption {}} 1 1]
 
 test matrix-protocol-media-content-plain-file-audio-and-video \
     {a plain file (url), an audio with its duration and a video by MIME under KIND file, each read back by media_of; a plain thumbnail_url} -body {
@@ -214,9 +214,9 @@ test matrix-protocol-media-content-plain-file-audio-and-video \
 } -result [list \
     {{"body":"report.pdf","filename":"report.pdf","info":{"mimetype":"application/pdf","size":4096},"msgtype":"m.file","url":"mxc://example.org/pdf"}} \
     m.audio {{"duration":7300,"mimetype":"audio/ogg","size":2048}} m.video mxc://example.org/mp4t \
-    {kind file name report.pdf mime application/pdf size 4096 width {} height {} duration {} url mxc://example.org/pdf thumb_url {}} \
-    {kind audio name voice.ogg mime audio/ogg size 2048 width {} height {} duration 7300 thumb_url {}} \
-    {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t} \
+    {kind file name report.pdf mime application/pdf size 4096 width {} height {} duration {} url mxc://example.org/pdf thumb_url {} caption {}} \
+    {kind audio name voice.ogg mime audio/ogg size 2048 width {} height {} duration 7300 thumb_url {} caption {}} \
+    {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t caption {}} \
     m.image m.image {{}}]
 
 test matrix-protocol-media-content-refuses-a-bad-source \
@@ -239,7 +239,42 @@ test matrix-protocol-media-of-reads-other-clients-and-refuses-no-media \
         [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":"http://a.org/b"}}]] \
         [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":5}}]] \
         [::t::media_of [::t::jparse {[1]}]] [::t::media_of garbage]
-} -result [list {kind image name IMG_1.png mime image/png size 5 width 10 height 20 duration {} url mxc://matrix.org/AbC thumb_url {}} {} {} {} {} {} {} {} {}]
+} -result [list {kind image name IMG_1.png mime image/png size 5 width 10 height 20 duration {} url mxc://matrix.org/AbC thumb_url {} caption {}} {} {} {} {} {} {} {} {}]
+
+test matrix-protocol-a-caption-is-the-body-beside-the-filename \
+    {MSC2530 (spec v1.10): media_content with a CAPTION writes it as the body and the name as filename; media_of reads a body beside a filename that differs as the caption, none when they are the same, when there is no filename (Element before 1.10: the body is the name) or when the body is empty} -body {
+    set c [::t::media_content file cat.jpg image/jpeg 5 0 0 0 mxc://e.org/a "" "my cat"]
+    list [::t::jval $c body] [::t::jval $c filename] [dict get [::t::media_of $c] name] [dict get [::t::media_of $c] caption] \
+        [dict get [::t::media_of [::t::media_content file cat.jpg image/jpeg 5 0 0 0 mxc://e.org/a]] caption] \
+        [dict get [::t::media_of [::t::jparse {{"msgtype":"m.image","body":"IMG.png","url":"mxc://a.org/b"}}]] caption] \
+        [dict get [::t::media_of [::t::jparse {{"msgtype":"m.image","body":" ","filename":"a.png","url":"mxc://a.org/b"}}]] caption]
+} -result {{my cat} cat.jpg cat.jpg {my cat} {} {} {}}
+
+test matrix-protocol-a-sticker-both-ways \
+    {sticker_content: body, info and file (or url), no msgtype; sticker_of reads it back as an image with no caption, "" without a well-formed source} -body {
+    set f [::t::encFile mxc://e.org/st png]
+    set c [::t::sticker_content "Waving cat" image/png 1234 256 256 $f]
+    set m [::t::sticker_of $c]
+    list [lsort [::t::jkeys $c]] [::t::jtext [::t::jget $c info]] [expr {[::t::jget $c file] eq $f}] \
+        [dict remove $m url] [expr {[dict get $m url] eq [::t::media_url mxc://e.org/st $f]}] \
+        [::t::jtext [::t::sticker_content x "" "" 0 0 mxc://e.org/p]] \
+        [::t::sticker_of [::t::jparse {{"body":"x","url":"https://a/b"}}]] [::t::sticker_of nope]
+} -result [list {body file info} {{"h":256,"mimetype":"image/png","size":1234,"w":256}} 1 \
+    {kind image name {Waving cat} mime image/png size 1234 width 256 height 256 duration {} thumb_url {} caption {}} 1 \
+    {{"body":"x","info":{},"url":"mxc://e.org/p"}} {} {}]
+
+test matrix-protocol-a-location-both-ways \
+    {location_content: m.location with body, geo_uri and MSC3488's location; location_of reads MSC3488's uri first, then geo_uri, with the u= accuracy; "" for a point off the globe, another CRS, no geo: URI} -body {
+    set c [::t::location_content "geo:51.5008,0.1247;u=35" "Big Ben\ngeo:51.5008,0.1247;u=35" "Big Ben"]
+    list [::t::jtext $c] [::t::location_of $c] \
+        [::t::location_of [::t::jparse {{"msgtype":"m.location","body":"x","geo_uri":"geo:-33.86,151.21"}}]] \
+        [::t::location_of [::t::jparse {{"msgtype":"m.location","body":"x","geo_uri":"geo:1,2","org.matrix.msc3488.location":{"uri":"geo:3,4;u=5"}}}]] \
+        [::t::location_of [::t::jparse {{"msgtype":"m.location","body":"x","geo_uri":"geo:91,2"}}]] \
+        [::t::location_of [::t::jparse {{"msgtype":"m.location","body":"x","geo_uri":"geo:1,2;crs=moon"}}]] \
+        [::t::location_of [::t::jparse {{"msgtype":"m.location","body":"geo:1,2"}}]]
+} -result [list {{"body":"Big Ben\ngeo:51.5008,0.1247;u=35","geo_uri":"geo:51.5008,0.1247;u=35","msgtype":"m.location","org.matrix.msc3488.location":{"description":"Big Ben","uri":"geo:51.5008,0.1247;u=35"}}} \
+    {lat 51.5008 lon 0.1247 accuracy 35.0 description {Big Ben}} {lat -33.86 lon 151.21 accuracy {} description {}} \
+    {lat 3.0 lon 4.0 accuracy 5.0 description {}} {} {} {}]
 
 # ---- canonical JSON ------------------------------------------------------------
 

@@ -674,7 +674,7 @@ proc ::mxg::peer::say {dev room text {extra {}} {share 1}} {
 # bytes AES-CTR encrypted under a fresh key, the ciphertext on his
 # homeserver (here a blob the gateway re-hosts under the account's store,
 # mxc -> url) and the EncryptedFile inside the Megolm event; the event id.
-proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
+proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0} {caption ""}} {
     set g [outbound $dev $room $share]
     set enc [::mxg::M encrypt_file $bytes]
     set n [incr ::mxg::NextBlob]
@@ -684,7 +684,7 @@ proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
     dict set ::mxg::MxcUrl $mxc $url
     set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr $mxc]]
     set kind [expr {[string match image/* $mime] ? "image" : "file"}]
-    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj]
+    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj "" $caption]
     sayContent $dev $room m.room.message $content $g
 }
 

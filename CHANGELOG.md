@@ -10,6 +10,11 @@ Host-visible
   found among its server's items or roster transports; `0` still turns
   it all off. The cross-signing seeds still reach only the own devices
   the user verified.
+- A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,
+  spec v1.10): the file event's `body` beside its `filename`, a reply on
+  that event, an album's caption on its last file, where 1.2 sent a text
+  after the file. A received `body` beside a `filename` that differs is
+  the row's body, its caption.
 
 ## 1.2.15 — 2026-11-17
 
