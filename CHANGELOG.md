@@ -122,6 +122,15 @@ Host-visible
   The read mark after a transfer stops below a message the receiving
   device got itself and has not read; `mls` rows go and are kept as
   `omemo` ones are.
+  From asxpi's later review fixes: each chat that gained rows is told
+  message `<CatchupDone>` with the count, so a host reads an open chat
+  again (a handed-over row never alerts); the sender's `<Done>` waits
+  for the receiver's new `<done/>`, that it kept the rows (`<Progress>`
+  phase `wait` until then); a device answers at most 5 requests with
+  its transfer key in 10 minutes, whoever asks (`busy`), and a request
+  not revealed yet gives way to the next; a part is held to the size and
+  rows its ticket names; a run of unreadable messages is read again off
+  what it still counts and stands at the last of them.
 - urn:tacky:history-relay:0 (new module `historyrelay`, spec
   docs/protocol/history-relay-0.md): a device asks the account's other
   devices that the user verified (OMEMO's own verification, both ways)
@@ -133,7 +142,12 @@ Host-visible
   a secret chat's; a kept row has `Message.transferred_from` (the
   holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
   `chats`, `device`); the setting `history_relay` `0` turns both sides
-  off. Contributed (asxpi), with the design's changes.
+  off. Contributed (asxpi), with the design's changes. From asxpi's
+  later commits: it also asks 10 s after each session's start (runs an
+  earlier build left stale settled first), looks again every 15 s, 20
+  times, while there is nobody to ask, asks again for what an answer
+  left out for its size, and tells each chat message `<CatchupDone>`
+  as a transfer does.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
