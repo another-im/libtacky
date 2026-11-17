@@ -91,4 +91,43 @@ namespace eval ::test::stories_int {
                 [lmap x [lindex $kept 1] { dict get $x jid }] \
                 $::test::stories_int::del [expr {[dict get $gone -id] eq $id}]
         } -result {ok 1 {On the balcony} 1 image/jpeg 1 romeo@example.local {ok {}} 1}
+
+    # Since 1.3.0: the node carries XEP-0501's pubsub#type and the
+    # item_expire -expires asked, and a reader takes the story's lifetime
+    # from the node's disco#info meta-data where the server lists
+    # item_expire there; ejabberd 26.09 lists none, so juliet's story is
+    # read as a day's (the reader's default), an hour where one is listed.
+    # Prosody 13's PEP nodes have no item_expire field at all (its form
+    # lacks it): there the node is typed and our own timer alone retracts.
+    test stories-int-the-node-is-typed-and-expires-as-asked \
+        {romeo's story with -expires 3600 leaves his stories node typed urn:xmpp:pubsub-social-feed:stories:0 with item_expire 3600; juliet's Story expires an hour after it was published} \
+        -constraints {withServer httpsUpload} \
+        -setup { ::test::stories_int::setup } \
+        -cleanup { ::test::stories_int::cleanup } \
+        -body {
+            server_befriend $ROMEO $JULIET
+            after 1500 { set ::test::stories_int::settled 1 }
+            vwait ::test::stories_int::settled
+            set path [file join [::tcltest::temporaryDirectory] story-int2-[pid].jpg]
+            set f [open $path wb]
+            puts -nonewline $f "\xff\xd8\xff\xe0 another picture"
+            close $f
+            set told [heard [list stories <Published> -acc $JULIET -jid $ROMEO] {
+                set ::test::stories_int::pub [call stories publish -acc $ROMEO -path $path -expires 3600]
+            }]
+            file delete $path
+            set conf [call pubsub configuration -acc $ROMEO -node urn:xmpp:pubsub-social-feed:stories:0]
+            set fields {}
+            foreach fd [dict get [lindex $conf 1] fields] {
+                if {[dict get $fd var] in {pubsub#type pubsub#item_expire}} {
+                    lappend fields [dict get $fd var] [dict get $fd value]
+                }
+            }
+            set s [dict get $told -story]
+            call stories delete -acc $ROMEO -id [lindex $::test::stories_int::pub 1]
+            list [lindex $::test::stories_int::pub 0] [dict getdef $fields pubsub#type none] \
+                [expr {[dict getdef $fields pubsub#item_expire none] in {3600 none}}] \
+                [expr {[dict get $s expires] - [dict get $s published] in {3600 86400}}]
+        } -result {ok urn:xmpp:pubsub-social-feed:stories:0 1 1}
 }
+

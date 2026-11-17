@@ -181,4 +181,71 @@ namespace eval ::test::microblog_int {
                 [expr {[dict get $p verified] == ([dict get $p publisher] ne "")}] \
                 [llength [lindex $posts 1]] $un
         } -result {{ok montague-news} {{{Montague news} urn:xmpp:pubsub-social-feed:1 1}} {What the family does} {ok subscribed} ok {The ball is on Friday} romeo@example.local 1 1 {ok {}}}
+
+    # Since 1.3.0: the microblog's metadata item, a post's place and its
+    # XHTML, RSM paging with the <set/> echoed, the store answering while
+    # juliet is offline. notMongoose and notOpenfire as the first case
+    # (+notify): juliet's store is filled by romeo's notifications.
+    test microblog-int-metadata-place-xhtml-pages-and-the-store \
+        {romeo's first post writes his microblog's metadata item, read by feed; posts with a place and XHTML read back as such; juliet pages the three by RSM with the <set/> echoed, each once, and offline reads them from her store} \
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+            server_befriend $ROMEO $JULIET
+            after 1500 { set ::test::microblog_int::settled 1 }
+            vwait ::test::microblog_int::settled
+            set ids {}
+            set p1 [heard [list microblog <Post> -acc $JULIET -jid $ROMEO] {
+                lappend ids [lindex [call microblog publish -acc $ROMEO -title One -comments 0 \
+                    -geoloc {48.171761 -3.3667986}] 1]
+            }]
+            set p2 [heard [list microblog <Post> -acc $JULIET -jid $ROMEO] {
+                lappend ids [lindex [call microblog publish -acc $ROMEO -title Two -comments 0 \
+                    -xhtml {<p>at the <strong>Café</strong><script>x()</script></p>}] 1]
+            }]
+            set p3 [heard [list microblog <Post> -acc $JULIET -jid $ROMEO] {
+                lappend ids [lindex [call microblog publish -acc $ROMEO -title Three -comments 0] 1]
+            }]
+            # The metadata item goes up after the first post's answer.
+            after 1000 { set ::test::microblog_int::meta 1 }
+            vwait ::test::microblog_int::meta
+            set feed [lindex [call microblog feed -acc $JULIET -jid $ROMEO] 1]
+            # Pages of two, after each page's last, until one is empty
+            # (item 0, the metadata, takes a place in a page but is no post).
+            # Prosody 13 does not page a node's items (no <set/>): its first
+            # answer holds them all.
+            set first [call microblog posts_page -acc $JULIET -jid $ROMEO -max 2]
+            set seen [lmap q [dict get [lindex $first 1] posts] { dict get $q id }]
+            set last [dict get [lindex $first 1] last]
+            for {set i 0} {$i < 6 && $last ne ""} {incr i} {
+                set next [lindex [call microblog posts_page -acc $JULIET -jid $ROMEO -max 2 -after $last] 1]
+                if {$next eq "" || [dict get $next last] eq ""} break
+                lappend seen {*}[lmap q [dict get $next posts] { dict get $q id }]
+                set last [dict get $next last]
+            }
+            set told [heard [list conn <State> -acc $JULIET -state disconnected] {
+                tacky account disable -acc $JULIET
+            }]
+            set offline [call microblog posts -acc $JULIET -jid $ROMEO]
+            foreach id $ids { call microblog retract -acc $ROMEO -id $id }
+            list [dict get $feed title] [dict get $feed author_jid] \
+                [dict get [dict get $p1 -post] lat] [dict get [dict get $p1 -post] lon] \
+                [dict get [dict get $p2 -post] xhtml] \
+                [lindex $first 0] \
+                [expr {[lsort [lmap x $seen { if {$x ni $ids} continue; set x }]] eq [lsort $ids]}] \
+                [expr {[llength $seen] == [llength [lsort -unique $seen]]}] \
+                [lsort [lmap q [lindex $offline 1] { if {[dict get $q id] ni $ids} continue; dict get $q title }]]
+        } -result [list "romeo's microblog" romeo@example.local 48.171761 -3.3667986 \
+            {<div xmlns='http://www.w3.org/1999/xhtml'><p>at the <strong>Café</strong></p></div>} \
+            ok 1 1 {One Three Two}]
+
+    test microblog-int-a-gallery-takes-no-text-only-post \
+        {a node on pubsub.<domain> typed as XEP-0472's gallery takes a post with a picture and refuses a text-only one before it goes (since 1.3.0)} \
+        {*}$common -constraints {withServer notMongoose} -body {
+            set made [call pubsub create -acc $ROMEO -jid $SERVICE -node capulet-pics \
+                -config {pubsub#type urn:xmpp:pubsub-social-feed:gallery:1 pubsub#access_model open}]
+            set text [call microblog publish -acc $ROMEO -jid $SERVICE -node capulet-pics -title Hi -comments 0]
+            set pic [call microblog publish -acc $ROMEO -jid $SERVICE -node capulet-pics -title Hi \
+                -comments 0 -enclosures https://example.local/p.jpg]
+            call pubsub delete -acc $ROMEO -jid $SERVICE -node capulet-pics
+            list [lindex $made 0] [lindex $text 0] [string match "*gallery*" [lindex $text 1]] [lindex $pic 0]
+        } -result {ok error 1 ok}
 }
