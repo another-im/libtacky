@@ -4901,6 +4901,11 @@ snit::type tacky_muc {
             dict set SubRooms($room) info $info
             $self LearnKind $room $info
             $self LearnName $room $info
+            # XEP-0463: a room followed alone is remembered as one that
+            # versions its affiliations (MavFollowed), its next join asked.
+            if {![info exists Rooms($room)]} {
+                $self MavFeature $room [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
+            }
             # A joined room's own answer has been told already.
             if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
             $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
@@ -4995,6 +5000,7 @@ snit::type tacky_muc {
     method OnSubscribedPresence {room stanza} {
         if {[catch {jid norm [jid bare $room]} room]} return
         if {![$self FromSubscribed $room $stanza]} return
+        $self MavFollowed $room $stanza
         set isPresence [expr {[dict get $stanza tag] eq "presence"}]
         if {$isPresence && [info exists Rooms($room)] && [dict get $Rooms($room) joined]} {
             $self OnPresence $stanza
@@ -5573,7 +5579,10 @@ snit::type tacky_muc {
     # JID, a version we did not reach) forgets the list, so the next join
     # asks for all of it again. While confirmed, `members` answers from it
     # (owners, admins and members) instead of the three XEP-0045 queries.
-    # Nothing is advertised; a room without the feature sees no <mav/>.
+    # Nothing is advertised; a room without the feature sees no <mav/>. A
+    # room followed through MUC/Sub alone is remembered from its disco#info
+    # too, and its kept version moves on from the changes MUC/Sub relays
+    # (MavFollowed, since 1.3.0).
 
     method MavGet {roomJid} {
         set v ""
@@ -5611,7 +5620,7 @@ snit::type tacky_muc {
             $self MavPut $roomJid "" {}
         } elseif {!$has && $kept ne ""} {
             $self MavForget $roomJid
-            dict set Rooms($roomJid) mav confirmed 0
+            if {[info exists Rooms($roomJid)]} { dict set Rooms($roomJid) mav confirmed 0 }
         }
     }
 
@@ -5659,6 +5668,32 @@ snit::type tacky_muc {
         dict set Rooms($roomJid) mav $st
         if {$until ne ""} { $self MavPut $roomJid $until [dict get $st list] }
         return $answer
+    }
+
+    # Since 1.3.0: a room we follow through MUC/Sub without being in it (no
+    # join under way either) moves the version kept from an earlier join
+    # on with each change MUC/Sub relays stamped since our version (§5.2.2,
+    # the broadcast to those not in the room), so the next join asks for
+    # less. XEP-0463 0.2.0 asks only in a join's presence, so a room never
+    # joined has no list to move, and nothing is asked for one; a change
+    # since another version (one missed while away) forgets the list, and
+    # the next join asks for all of it.
+    method MavFollowed {roomJid stanza} {
+        if {[info exists Rooms($roomJid)]} return
+        set d [::tacky::mucaffver::parse $stanza]
+        if {$d eq "" || [dict get $d kind] ne "diff"} return
+        set kept [$self MavGet $roomJid]
+        if {$kept eq "" || [dict get $kept until] eq ""} return
+        set until [dict get $d until]
+        if {$until eq "" || $until eq [dict get $kept until]} return
+        set raw [llength [xsearch [lindex [xsearch $stanza x \
+            -ns http://jabber.org/protocol/muc#user] 0] item]]
+        if {[dict get $d since] ne [dict get $kept until] || $raw != [llength [dict get $d items]]} {
+            jlog debug "$roomJid: followed, a change since [dict get $d since]; all of them next join"
+            $self MavPut $roomJid "" {}
+            return
+        }
+        $self MavPut $roomJid $until [::tacky::mucaffver::apply [dict get $kept list] $d]
     }
 
     method MavLost {roomJid why} {

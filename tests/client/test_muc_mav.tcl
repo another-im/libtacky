@@ -181,3 +181,58 @@ test mav-an-item-that-names-no-jid-is-left-out \
         c.conn feed [self_presence v1]
         list $e [members_now]
     } -result {0 {0 {{alice@x.example member}}}}
+
+# -- MUC/Sub: a room followed without joining (since 1.3.0) ---------------------
+
+# ROOM among the account's MUC/Sub subscriptions, as mucsub keeps them.
+proc follow {} {
+    [c store] commit [list [::tacky::core::storage::op_module_put_text \
+        [c account_id] mucsub $::ROOM [dict create nick me events {messages affiliations}]]]
+}
+
+# The room's MUC/Sub event on the affiliations node wrapping $inner.
+proc sub_event {inner} {
+    c.conn feed [j message -from $::ROOM -to user@test.example.com/res {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:affiliations {
+                j item -id 1 { j #as-is $inner }
+            }
+        }
+    }]
+}
+
+test mav-a-followed-room-moves-its-version-on \
+    {a room followed through MUC/Sub, not joined, kept at v1: the change since v1 it relays moves the list to v2, a repeat changes nothing, and the next join asks since v2} \
+    {*}$mav_env -body {
+        follow
+        seed v1 {alice@x.example member}
+        sub_event [mav_message v1 v2 {bob@x.example admin}]
+        sub_event [mav_message v1 v2 {bob@x.example admin}]
+        set k [kept]
+        c muc join -jid $ROOM -nick me
+        list [dict get $k until] [lsort -stride 2 [dict get $k list]] [xsearch [join_presence] x mav -get @since]
+    } -result {v2 {alice@x.example member bob@x.example admin} v2}
+
+test mav-a-followed-room-that-skipped-a-version-forgets-the-list \
+    {a followed room's change since a version not ours (one missed while away) forgets the list, so the next join asks for all of it} \
+    {*}$mav_env -body {
+        follow
+        seed v1 {alice@x.example member}
+        sub_event [mav_message v4 v5 {mallory@x.example owner}]
+        set k [kept]
+        c muc join -jid $ROOM -nick me
+        set mav [lindex [xsearch [join_presence] x mav] 0]
+        list $k [expr {$mav ne ""}] [xsearch $mav -get @since]
+    } -result {{until {} list {}} 1 {}}
+
+test mav-a-followed-room-is-remembered-from-its-disco-info \
+    {a room followed alone whose disco#info names the feature is remembered, so its first join asks for everything; a full list it relays unasked is not taken} \
+    {*}$mav_env -body {
+        follow
+        set before [kept]
+        c muc SubRoom $ROOM
+        info_answer 1
+        set after [kept]
+        sub_event [mav_message "" v1 {alice@x.example member}]
+        list $before $after [kept]
+    } -result {{} {until {} list {}} {until {} list {}}}

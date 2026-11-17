@@ -3,6 +3,9 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- XEP-0463: a room followed through MUC/Sub without joining keeps its
+  affiliations version moving with the changes the room relays, so its
+  next join asks only for what changed since.
 - With `omemo auto_trust` on, the account's disco#info (and caps ver)
   names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
   no longer does once it is turned off.
