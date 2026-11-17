@@ -1537,7 +1537,7 @@ TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO))
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
 	cd $(TACKY_DIR) && $(TACKY_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
-		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS)' $(TCLSH9) tests/run.tcl -j $(JOBS)
+		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS_REPORTED)' $(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # Coverage. One target per

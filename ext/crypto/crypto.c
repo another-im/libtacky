@@ -112,10 +112,10 @@
  *       lengths alone: for comparing a MAC or a server signature.
  *
  * No state and no JSON: the Tcl byte array is the whole marshalling layer.
- *   tacky::crypto::openpgp SUBCOMMAND ...      (since 1.3.0)
- *       OpenPGP over tacky-crypto's `openpgp` (rPGP), in the shapes Delta
- *       Chat writes (tacky-crypto/src/openpgp.rs), an ensemble:
- *         available                       -> 1, or 0 in a build without it
+ *   tacky::crypto::openpgp available            -> 1, or 0 in a build without it
+ *       OpenPGP (since 1.3.0) over tacky-crypto's `openpgp` (rPGP), in the
+ *       shapes Delta Chat writes (tacky-crypto/src/openpgp.rs), an ensemble
+ *       whose other subcommands are:
  *         keygen NAME ADDR                -> {secret BIN public BIN fpr HEX}
  *         fingerprint KEY                 -> HEX (uppercase)
  *         armor BYTES / dearmor TEXT      -> ASCII armor / its binary
@@ -1356,35 +1356,28 @@ PgpInfoCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* The ensemble ::tacky::crypto::openpgp over ::tacky::crypto::openpgp::*. */
+/* The ensemble ::tacky::crypto::openpgp over ::tacky::crypto::openpgp::*,
+ * each command created by its full name (tools/api/tclref.py reads them). */
 static void
 pgp_init(Tcl_Interp *interp)
 {
-    static const struct { const char *name; Tcl_ObjCmdProc2 *proc; void *cd; } cmds[] = {
-        { "available", PgpAvailableCmd, NULL },
-        { "keygen", PgpKeygenCmd, NULL },
-        { "fingerprint", PgpFingerprintCmd, NULL },
-        { "armor", PgpArmorCmd, (void *) 1 },
-        { "dearmor", PgpArmorCmd, NULL },
-        { "encrypt", PgpEncryptCmd, NULL },
-        { "decrypt", PgpDecryptCmd, NULL },
-        { "sign", PgpSignCmd, NULL },
-        { "verify", PgpVerifyCmd, NULL },
-        { "symmetric_encrypt", PgpSymEncryptCmd, NULL },
-        { "symmetric_decrypt", PgpSymDecryptCmd, NULL },
-        { "secret_encrypt", PgpSecretCmd, (void *) 1 },
-        { "secret_decrypt", PgpSecretCmd, NULL },
-        { "info", PgpInfoCmd, NULL },
-    };
     Tcl_Namespace *ns;
-    size_t i;
-    char name[96];
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::available", PgpAvailableCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::keygen", PgpKeygenCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::fingerprint", PgpFingerprintCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::armor", PgpArmorCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::dearmor", PgpArmorCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::encrypt", PgpEncryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::decrypt", PgpDecryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::sign", PgpSignCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::verify", PgpVerifyCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::symmetric_encrypt", PgpSymEncryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::symmetric_decrypt", PgpSymDecryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::secret_encrypt", PgpSecretCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::secret_decrypt", PgpSecretCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::openpgp::info", PgpInfoCmd, NULL, NULL);
     ns = Tcl_FindNamespace(interp, "::tacky::crypto::openpgp", NULL, 0);
-    if (ns == NULL) ns = Tcl_CreateNamespace(interp, "::tacky::crypto::openpgp", NULL, NULL);
-    for (i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
-        snprintf(name, sizeof name, "::tacky::crypto::openpgp::%s", cmds[i].name);
-        Tcl_CreateObjCommand2(interp, name, cmds[i].proc, cmds[i].cd, NULL);
-    }
+    if (ns == NULL) return;
     Tcl_Export(interp, ns, "*", 0);
     Tcl_CreateEnsemble(interp, "::tacky::crypto::openpgp", ns, 0);
 }

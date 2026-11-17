@@ -41,7 +41,8 @@ WITH_MATRIXRTC ?= $(WITH_OLM)
 # WITH_OPENPGP: OpenPGP (the Delta Chat gateway's chatmail and XEP-0373,
 # since 1.3.0), on by default. Not one of PROTOCOLS_KNOWN: it has no crate
 # or binding of its own but is tacky-crypto's feature `openpgp` and the
-# tacky::crypto::openpgp ensemble in ext/crypto. At 0, tacky-crypto is
+# tacky::crypto::openpgp ensemble in ext/crypto; the library reports it as
+# the protocol `openpgp` all the same (PROTOCOLS_REPORTED below). At 0, tacky-crypto is
 # built without the feature (TACKY_CRYPTO_FEATURES, which deps.mk and the
 # cross builds pass to its cargo), so no rPGP is compiled or linked, and
 # every subcommand of the ensemble answers {TACKY OPENPGP NOT_BUILT}
@@ -78,4 +79,9 @@ PROTO_EXTS_OFF := $(strip $(filter-out matrixrtc,$(PROTOCOLS_OFF)) $(if $(MATRIX
 # protocol left out is not called (embed/extensions.h), and tacky_protocols()
 # answers the set (embed/tacky.c).
 PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
-                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC))
+                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC) \
+                      $(if $(filter 1,$(WITH_OPENPGP)),,-DTACKY_WITHOUT_OPENPGP))
+# What the library reports as built (`library version`, tacky_protocols()):
+# PROTOCOLS and OpenPGP, which is tacky-crypto's feature rather than a crate
+# and binding of its own, last (tacky/core/build.tcl's known order).
+PROTOCOLS_REPORTED := $(strip $(PROTOCOLS) $(if $(filter 1,$(WITH_OPENPGP)),openpgp))

@@ -1,5 +1,5 @@
 # The end-to-end encryption protocols as build options (protocols.mk's WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC; tacky/core/build.tcl,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, WITH_OPENPGP; tacky/core/build.tcl,
 # since 1.3.0). Runs in every build: what the library reports is the set
 # make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
 # and every test of a protocol's absence holds where it is left out, its
@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc openpgp}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -63,7 +63,7 @@ test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc)}}
+    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc, openpgp)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -88,7 +88,7 @@ test build-a-notify-to-a-protocol-not-built-is-dropped \
         set out {}
         try {
             foreach p [::tacky::core::build::known] {
-                if {[::bp::built $p] || $p eq "matrixrtc"} continue
+                if {[::bp::built $p] || $p in {matrixrtc openpgp}} continue
                 set call [dict get $::bp::METHOD $p]
                 set members [list acc [::tacky::core::json::string nobody@example.org]]
                 foreach {k v} [lrange $call 2 end] {
