@@ -274,7 +274,10 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   generation B member until its `sticky_ms` runs out, and only while the
   room's slot is open. Every `<state/>` is checked again for its owner
   (`OwnerOk`) and dropped when it fails; a `<state/>` whose sender is not
-  the chat's gateway is dropped.
+  the chat's gateway is dropped. A generation A state key is read as
+  `_<mxid>_<device>` or the older `<mxid>_<device>` (each with an optional
+  `_<application><slot>`), as the gateway forwards them; the oldest form,
+  `<mxid>` alone with a list of memberships, is not read.
 - **Hashes** (`LivekitRoom`, `RtcIdentity`): the generation B LiveKit room
   is `unpadded_base64(sha256(canonical_json([room_id, slot_id])))`, the
   participant identity `unpadded_base64(sha256(canonical_json([sender,
@@ -307,7 +310,12 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   then the SFU. A
   gateway that answers `<send delay_ms/>` with an error gets no delayed
   leave, and our membership is sent again before `expires` runs out. The
-  write format is `<transports/>`'s, or the live members' under `auto`.
+  write format is `<transports/>`'s, or the live members' under `auto`. A
+  generation B write answered `feature-not-implemented` (a gateway that
+  sends no sticky event, 1.3.0) is written as generation A when the focus
+  is the gateway's generation A one, and fails the join when it is a
+  generation B member's. A `resource-constraint` names its `<limit/>` in
+  the warning.
 - **Leave** (`Leave`): our membership event empty (generation A) or with
   `membership leave` (generation B), the delayed leave cancelled, the SFU
   left. A generation A membership of ours is sent again shortly before its

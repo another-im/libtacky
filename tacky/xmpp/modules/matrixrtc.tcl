@@ -352,9 +352,13 @@ snit::type tacky_matrixrtc {
     # suffix).
     proc StateKeyA {mxid device} { return "_${mxid}_$device" }
 
-    # The user and device a generation A state key names, {} for none.
+    # The user and device a generation A state key names, {} for none:
+    # _<mxid>_<device> and the older clients' <mxid>_<device> (MSC3779's
+    # owned state, which the gateway forwards too), each with an optional
+    # _<application><slot> after it. The oldest form, <mxid> alone, holds a
+    # list of memberships this module does not read.
     proc ParseStateKeyA {key} {
-        if {![regexp {^_(@[^:]+:[^_]+)_([^_]+)(?:_.*)?$} $key -> user dev]} { return {} }
+        if {![regexp {^_?(@[^:]+:[^_]+)_([^_]+)(?:_.*)?$} $key -> user dev]} { return {} }
         list $user $dev
     }
 
@@ -728,7 +732,9 @@ snit::type tacky_matrixrtc {
     # The wire: iqs to the gateway
     # =====================================================================
 
-    # An iq; CMD hears {ok STANZA} or {error {cond app text}}.
+    # An iq; CMD hears {ok STANZA} or {error {cond app limit}}: the XMPP
+    # condition, this extension's application element (`power-level`,
+    # `limit`, ...) and a <limit/>'s name (`state`, `delayed`, `openid`).
     method Iq {kind to payload cmd} {
         $client iq request -type $kind -to $to -payload $payload \
             -command [mymethod OnIqAnswer $cmd]
@@ -741,6 +747,7 @@ snit::type tacky_matrixrtc {
         }
         set cond unknown
         set app ""
+        set limit ""
         set err [xsearch $stanza error -get node]
         if {$err ne ""} {
             foreach ch [dict getdef $err children {}] {
@@ -749,10 +756,22 @@ snit::type tacky_matrixrtc {
                     set cond [dict get $ch tag]
                 } elseif {$ns eq $::tacky::xmpp::client::matrixrtc::NS} {
                     set app [dict get $ch tag]
+                    if {$app eq "limit"} { set limit [xsearch $ch -get @name] }
                 }
             }
         }
-        {*}$cmd error [list $cond $app]
+        {*}$cmd error [list $cond $app $limit]
+    }
+
+    # An error answer's words for the user: a gateway's limit named, else
+    # the condition.
+    proc Why {answer} {
+        lassign $answer cond app limit
+        if {$app eq "limit"} {
+            set what [dict getdef {state "call updates" delayed "delayed events" openid "call tokens"} $limit "requests"]
+            return "the gateway's limit on $what was reached; try again in a minute"
+        }
+        return $cond
     }
 
     proc Ignore {args} {}
@@ -1406,6 +1425,7 @@ snit::type tacky_matrixrtc {
 
     method OnDelayedSent {jid n verdict answer} {
         if {![$self Current $jid $n]} return
+        if {$verdict ne "ok" && [$self StickyRefused $jid $answer]} return
         if {$verdict eq "ok" && [dict get $answer delay_id] ne ""} {
             dict set Sess $jid delay_id [dict get $answer delay_id]
         } else {
@@ -1431,12 +1451,30 @@ snit::type tacky_matrixrtc {
         $self Send $jid [$self MemberType $jid] $content $opts [mymethod OnMemberSent $jid $n]
     }
 
+    # A gateway that sends no sticky event yet (1.3.0) answers a generation
+    # B membership feature-not-implemented: on the gateway's own generation
+    # A focus the membership is written as generation A instead (the
+    # delayed leave first, again); on a generation B member's focus the
+    # call cannot be joined. 1 when it was that refusal.
+    method StickyRefused {jid answer} {
+        if {[lindex $answer 0] ne "feature-not-implemented" || [dict get $Sess $jid gen] ne "B"} { return 0 }
+        if {[dict get $Sess $jid focus gen] eq "B"} {
+            $self Fail $jid "" "the gateway cannot write a membership of this call's kind (MatrixRTC's sticky events) yet"
+            return 1
+        }
+        jlog inform "matrixrtc: no sticky events at $jid's gateway; our membership is written as generation A"
+        dict set Sess $jid gen A
+        $self SendDelayedLeave $jid
+        return 1
+    }
+
     method OnMemberSent {jid n verdict answer} {
         if {![$self Current $jid $n]} return
+        if {$verdict ne "ok" && [$self StickyRefused $jid $answer]} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
             set why [expr {$app eq "power-level" ? "the room does not let you join its calls"
-                : "the gateway refused our membership ($cond)"}]
+                : "the gateway refused our membership ([Why $answer])"}]
             $self Fail $jid "" $why
             return
         }
@@ -1557,7 +1595,7 @@ snit::type tacky_matrixrtc {
     method OnOpenid {jid n verdict answer} {
         if {![$self Current $jid $n]} return
         if {$verdict ne "ok"} {
-            $self Fail $jid "" "the gateway gave no OpenID token ([lindex $answer 0])"
+            $self Fail $jid "" "the gateway gave no OpenID token ([Why $answer])"
             return
         }
         set o [xsearch $answer openid -ns $::tacky::xmpp::client::matrixrtc::NS -get node]

@@ -13,6 +13,10 @@ Host-visible
   MatrixRTC ring declined), told as `groupcall <Warning>` with the new
   code `call-crossed`; our unanswered legacy call gives way to the
   peer's MatrixRTC call, which is joined. Before, the newer call won.
+- MatrixRTC reads an older client's call membership under
+  `<mxid>_<device>`, writes generation A when the gateway refuses a
+  sticky (generation B) membership, and names a gateway's limit in the
+  warning, as matrix-rtc-0.md has the gateway's wire.
 
 ## 1.2.15 — 2026-11-17
 

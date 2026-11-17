@@ -290,7 +290,7 @@ proc ::mxg::gw::send {cl s q to} {
         ::mxg::answer $cl $s error [j error -type cancel {
             j [lindex [dict get $::mxr::Refuse $type] 0] -ns urn:ietf:params:xml:ns:xmpp-stanzas
             set app [lindex [dict get $::mxr::Refuse $type] 1]
-            if {$app ne ""} { j $app -ns $::mxr::NS }
+            if {$app ne ""} { j {*}$app -ns $::mxr::NS }
         }]
         return
     }
@@ -1578,3 +1578,41 @@ test matrixrtc-a-decline-in-a-room-marks-that-member-only \
         set st [lindex [c groupcall get -jid $room] 0]
         list [c groupcall in_call -jid $room] [dict get $st declined] [llength [::mxr::ev <Left>]]
     } -result {1 carol%matrix.org@mx.example 0}
+
+# ---- the gateway's wire as matrix-rtc-0.md has it --------------------------------------
+
+test matrixrtc-an-older-clients-state-key-without-the-underscore-counts \
+    {a generation A membership under an older client's state key <mxid>_<device> (which the gateway's owner check forwards) is a live member, as one under _<mxid>_<device>; <mxid> alone (the memberships list) and someone else's key are not} \
+    -body {
+        set c [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] device_id [::mxg::M jstr DEV]]
+        set now [expr {1000 + 60000}]
+        list [dict get [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org @bob:matrix.org_DEV $c] $now] live] \
+            [dict get [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org _@bob:matrix.org_DEV $c] $now] live] \
+            [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org @bob:matrix.org $c] $now] \
+            [::mxr::P OwnerOk [::mxr::evA @bob:matrix.org @bob:matrix.org_DEV $c]] \
+            [::mxr::P OwnerOk [::mxr::evA @mallory:evil.example @bob:matrix.org_DEV $c]]
+    } -result {1 1 {} 1 0}
+
+test matrixrtc-a-gateway-without-sticky-events-gets-generation-a \
+    {under the gateway's format sticky with nobody in the call, a gateway that answers a sticky send feature-not-implemented (1.3.0) has our delayed leave and membership written as generation A on its generation A focus, and the call goes on} \
+    {*}$::mxr::env -body {
+        set ::mxr::Format sticky
+        dict set ::mxr::Refuse org.matrix.msc4143.rtc.member {feature-not-implemented ""}
+        ::mxr::up
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        set a [::mxr::sends $::mxr::A]
+        list [llength [::mxr::sends org.matrix.msc4143.rtc.member]] [llength $a] [lindex $a 0 3] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::ev <Warning>]]
+    } -result {1 2 8000 1 0}
+
+test matrixrtc-a-gateways-limit-is-named-in-the-warning \
+    {a membership refused resource-constraint with <limit name='state'/> fails the join with a warning naming the limit, as the gateway's limit names say it} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        dict set ::mxr::Refuse $::mxr::A {resource-constraint {limit -name state}}
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        lmap e [::mxr::ev <Warning>] { dict get $e -reason }
+    } -result {{the gateway refused our membership (the gateway's limit on call updates was reached; try again in a minute)}}
