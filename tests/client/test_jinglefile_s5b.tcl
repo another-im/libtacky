@@ -669,6 +669,43 @@ test s5b-through-the-servers-proxy {with no direct candidate, both sides use the
         [::s5t::delivered $path] [::s5t::ends]
 } -result {proxy proxy.capulet.lit proxy proxy.montague.lit 1 1 1 1 1 {socks5/done socks5/done}}
 
+# Since 1.2.18 an accepted offer is `active` from the accept on (the
+# tap in the suite's helpers is the user's accept): the receiver's updates
+# go offered, then active from loaded 0, then done, over SOCKS5 direct and
+# under ice_relay_only alike.
+proc ::s5t::receiver_states {} {
+    set out {}
+    foreach u [::s5t::updates d] {
+        set st [dict get $u -state]
+        if {[lindex $out end] ne $st} { lappend out $st }
+    }
+    set first [lsearch -inline -index 1 -exact [lmap u [::s5t::updates d] {
+        list [dict get $u -loaded] [dict get $u -state]}] active]
+    return [list $out [lindex $first 0]]
+}
+
+test s5b-accepted-offer-is-active {over a direct SOCKS5 stream the receiver's transfer goes offered, active from loaded 0, done} \
+    {*}$::s5t::common -body {
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    set path [::s5t::write_file pic.png 300000]
+    c message send_file -chat $::s5t::RBARE -path $path
+    ::s5t::until {[::s5t::both_idle]} 20000
+    list {*}[::s5t::receiver_states] [::s5t::ends]
+} -result {{offered active done} 0 {socks5/done socks5/done}}
+
+test s5b-relay-only-accepted-offer-is-active {under ice_relay_only the receiver's transfer goes offered, active from loaded 0, done} \
+    {*}$::s5t::common -body {
+    tacky setting set -key ice_relay_only -value 1
+    set ::s5t::ProxyOn 1
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    set path [::s5t::write_file pic.png 20000]
+    c jinglefile send -id 51 -chat $::s5t::RBARE -to $::s5t::RFULL -path $path -encrypt 0
+    ::s5t::until {[::s5t::both_idle]} 20000
+    list {*}[::s5t::receiver_states] [::s5t::ends]
+} -result {{offered active done} 0 {ibb/done ibb/done}}
+
 test s5b-direct-beats-a-proxy {a direct candidate outranks a proxy one, so nothing is activated} \
     {*}$::s5t::common -body {
     set ::s5t::ProxyOn 1

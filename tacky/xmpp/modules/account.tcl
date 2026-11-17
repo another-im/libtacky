@@ -42,13 +42,17 @@
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
 #                            -command $cb ?-onerror $ecb?
 #   learns the account's authorization server and answers {url state flow
-#   redirect_uri}: the URL for the host to open in a browser, `flow` code
+#   redirect_uri oauth_pending}: the URL for the host to open in a browser,
+#   the sign-in for a host restarted before the browser comes back to carry
+#   (secret: it holds the PKCE verifier; since 1.2.16), `flow` code
 #   (XEP-0493: OAUTHBEARER, RFC 8414, PKCE) or implicit (ejabberd's own
 #   page and X-OAUTH2). Errors: the server offers neither OAUTHBEARER nor
 #   X-OAUTH2, its metadata or authorization page cannot be found, client
 #   registration refused.
 # tacky::backend account oauth_finish -acc $jid -url U -command $cb ?-onerror $ecb?
 # tacky::backend account oauth_finish -acc $jid -code C -state S -command $cb ?-onerror $ecb?
+#                            (either form ?-oauth_pending P?: the sign-in oauth_begin answered,
+#                            for a process that did not begin it; since 1.2.16)
 #   takes what the redirect brought back -- the whole URL the browser came
 #   back to, or its code and state -- exchanges a code for the account's
 #   tokens or takes the access token ejabberd's page issued, stores them
@@ -1085,8 +1089,16 @@ snit::type tacky_account {
     # account is new or enabled. Answers -command with the bare JID.
     method oauth_finish {args} {
         set jid [dict get $args -acc]
-        array set o {-command "" -onerror "" -code "" -state "" -url ""}
+        array set o {-command "" -onerror "" -code "" -state "" -url "" -oauth_pending ""}
         array set o $args
+        if {$o(-oauth_pending) ne ""} {
+            # The sign-in the host carried across a reload (a page that went
+            # to the authorization server in its own window): it stands in
+            # for the one this process never had, or replaces the one it has.
+            set p [OAuthPendingDecode $jid $o(-oauth_pending)]
+            $self OAuthDrop $jid
+            set OAuth($jid) $p
+        }
         if {![info exists OAuth($jid)] || ![dict exists $OAuth($jid) state]} {
             error "No OAuth sign-in is under way for $jid: oauth_begin first"
         }
@@ -1373,7 +1385,8 @@ snit::type tacky_account {
             client_secret $clientSecret redirect_uri [dict get $st redirect_uri]]
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow code \
-                redirect_uri [dict get $st redirect_uri]]
+                redirect_uri [dict get $st redirect_uri] \
+                oauth_pending [OAuthPendingEncode $jid $OAuth($jid)]]
         }
     }
 
@@ -1471,7 +1484,8 @@ snit::type tacky_account {
         jlog inform "OAuth: ejabberd's authorization page is $endpoint" -acc $jid
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow implicit \
-                redirect_uri [dict get $st redirect_uri]]
+                redirect_uri [dict get $st redirect_uri] \
+                oauth_pending [OAuthPendingEncode $jid $OAuth($jid)]]
         }
     }
 
@@ -1644,6 +1658,53 @@ snit::type tacky_account {
         set b64 [string map {- + _ /} $text]
         append b64 [string repeat = [expr {(4 - [string length $b64] % 4) % 4}]]
         binary decode base64 -strict $b64
+    }
+
+    # The sign-in under way, as the host may carry it across a reload of
+    # its own (oauth_begin's oauth_pending, oauth_finish -oauth_pending):
+    # "tp1." and the base64url of a JSON object naming the account, the
+    # flow, the state and, in the code flow, the PKCE verifier, the token
+    # endpoint, the client id and secret and the redirect. Not sealed: it
+    # is the host's to keep as it keeps a password, and secret like one
+    # (redact.tcl hides oauth_pending); what it names is checked again
+    # when it comes back (OAuthPendingDecode).
+    proc OAuthPendingEncode {jid p} {
+        set kv [list acc [jid bare $jid]]
+        foreach k {flow state verifier token_endpoint client_id client_secret redirect_uri} {
+            if {[dict exists $p $k]} { lappend kv $k [dict get $p $k] }
+        }
+        set fields {}
+        foreach {k v} $kv { lappend fields $k [::tacky::core::json::string $v] }
+        return tp1.[Base64Url [encoding convertto utf-8 [::tacky::core::json::object {*}$fields]]]
+    }
+
+    # OAuthPendingEncode's inverse, for the account it was made for: a dict
+    # as OAuth($jid) holds it, or an error naming what is wrong (never the
+    # values: they are secrets).
+    proc OAuthPendingDecode {jid text} {
+        if {![string match tp1.* $text]
+                || [catch {encoding convertfrom utf-8 [Base64UrlDecode [string range $text 4 end]]} raw]
+                || [catch {::tacky::core::json::parse $raw} m] || [catch {dict size $m}]} {
+            error "oauth_pending is not one oauth_begin answered"
+        }
+        if {[jid bare [dict getdef $m acc ""]] ne [jid bare $jid]} {
+            error "oauth_pending is another account's sign-in"
+        }
+        set flow [dict getdef $m flow ""]
+        set need [dict create implicit {state redirect_uri} \
+            code {state verifier token_endpoint client_id redirect_uri}]
+        if {![dict exists $need $flow]} { error "oauth_pending names no flow" }
+        set p [dict create seq "" flow $flow]
+        foreach k [dict get $need $flow] {
+            if {[dict getdef $m $k ""] eq ""} { error "oauth_pending names no $k" }
+            dict set p $k [dict get $m $k]
+        }
+        if {$flow eq "code"} {
+            dict set p client_secret [dict getdef $m client_secret ""]
+            set why [tacky_http_url_refusal [dict get $p token_endpoint]]
+            if {$why ne ""} { error "oauth_pending's token_endpoint is refused: $why" }
+        }
+        return $p
     }
 
     # Why a sign-in's client_uri or redirect_uri cannot be registered, ""

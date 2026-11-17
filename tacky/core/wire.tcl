@@ -606,6 +606,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/set_enabled       bool
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool}}
+        push/support            {dict {tacky {list {dict {features list}}}}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
         storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
         storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}

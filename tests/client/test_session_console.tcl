@@ -89,6 +89,25 @@ test console-fields-named-for-a-secret {a field named for a secret hides its val
     list [string match *room-pw* $x] [string match *old-pw* $x] [string match *<value>1</value>* $x] [string match *Balcony* $x]
 } -result {0 0 1 1}
 
+test console-a-built-forms-fields-inherit-its-namespace {a form we build with j (its fields carry no namespace of their own, inheriting jabber:x:data) hides a secret field's value as a parsed one does: a push enable's secret (since 1.2.17)} -body {
+    set node [j iq -type set -id e1 -to me@example.test {
+        j enable -ns urn:xmpp:push:0 -jid push.example.test -node tok {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#publish-options }
+                j field -var pushModule { j value -body webpush }
+                j field -var secret { j value -body 1.the-secret }
+            }
+        }
+    }]
+    namespace eval ::tacky::xmpp::session::console [list set node $node]
+    set x [namespace eval ::tacky::xmpp::session::console {
+        set x [Write $node]
+        if {[NeedsRedaction $node]} { set x [Write [Redact $node]] }
+        set x
+    }]
+    list [string match *the-secret* $x] [string match *webpush* $x] [string match {*\[redacted\]*} $x]
+} -result {0 1 1}
+
 test console-an-invitation-uri-hides-its-token {an xmpp: URI's invitation token (XEP-0401's preauth, an ibr-token, a room's join password) is hidden in a form value, a body or an attribute, the rest of the URI kept, and the element is looked at at all (interop S13)} -body {
     set xml "<iq xmlns='jabber:client' type='result' id='i1'><command xmlns='http://jabber.org/protocol/commands' node='urn:xmpp:invite#create-account' status='completed'><x xmlns='jabber:x:data' type='result'><field var='uri'><value>xmpp:me@example.test?roster;preauth=Tok3nAbc;ibr=y</value></field></x></command></iq>"
     set x [shown $xml]

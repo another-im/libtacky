@@ -316,3 +316,22 @@ snit::type tacky_author {
         return [jid bare $chatJid]
     }
 }
+
+# The sender's name for a line of words (a chat list's me_text, a
+# notification's -nick and its "* <name> <rest>" body), from the author
+# table `names` of the chat: since 1.2.17 a 1:1 peer the table names by
+# the bare JID itself (no roster name, no published or carried nick) is
+# named by the JID's local part, as a host draws them, not by the address.
+# A room's `room/nick` keeps its nick, and our own bare JID ($ownBare)
+# keeps whatever the table gives it.
+proc AuthorShownName {names fromJid ownBare} {
+    if {$fromJid eq ""} { return "" }
+    set name $fromJid
+    if {[dict exists $names $fromJid]} { set name [dict get $names $fromJid] }
+    if {[string first / $fromJid] >= 0} { return $name }
+    if {[string equal -nocase $fromJid $ownBare]} { return $name }
+    if {![string equal -nocase $name $fromJid]} { return $name }
+    set at [string first @ $fromJid]
+    if {$at <= 0} { return $name }
+    return [string range $fromJid 0 [expr {$at - 1}]]
+}

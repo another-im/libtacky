@@ -11,7 +11,9 @@ namespace eval ::tacky::redact {
     # token endpoint's JSON answer names them access_token and
     # refresh_token, the PKCE secret is code_verifier, a registered
     # client's secret is client_secret (oauth_client_secret on the
-    # account), and `account
+    # account), the sign-in a host carries across a reload, verifier and
+    # all, is oauth_pending (oauth_begin's answer, oauth_finish's option,
+    # since 1.2.16), and `account
     # oauth_finish` gets the authorization code as -code, though not Tcl's
     # own `return -code error`), and `storage
     # unlock` the key and device key -- and, on a store split into two
@@ -32,7 +34,7 @@ namespace eval ::tacky::redact {
     # connection is handed as -proxy carry its login: blanked whole. So is
     # `matrix backup_restore`'s -recovery_key (since 1.3.0): it opens every
     # room key in the account's backup.
-    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
+    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), of
@@ -228,7 +230,7 @@ proc ::tacky::redact::options {text keys with} {
 # a frame's source text (`$var`, `[cmd]`) or already redacted. Longest
 # first, so a value inside another is not cut out of it first.
 namespace eval ::tacky::redact {
-    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
+    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
     variable MIN_VALUE 4
 }
 proc ::tacky::redact::values {text} {

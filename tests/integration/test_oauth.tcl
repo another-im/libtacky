@@ -242,6 +242,29 @@ namespace eval ::test::oauth_int {
             list $err [wait_call tacky account exists -acc $TEST]
         } -result {{The state does not match the OAuth sign-in under way} 0}
 
+    test oauth-int-pending-survives-a-restart \
+        {a sign-in begun by one backend is finished by a new one with the oauth_pending the first answered (a page that went to the authorization server in its own window and was loaded again), the code traded with the first one's verifier, the account made and signed in} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
+        -setup { server_tacky } \
+        -cleanup { ::test::oauth_int::cleanup } \
+        -body {
+            variable TEST
+            variable TIMEOUT
+            set begun [call tacky account oauth_begin -acc $TEST]
+            set code [authorize [dict get $begun url] test testpass]
+            # The page is loaded again: a backend that never began.
+            catch {tacky destroy}
+            server_tacky
+            set none [wait_call_error tacky account oauth_finish -acc $TEST \
+                -code $code -state [dict get $begun state]]
+            set seen [expect_events [list [list conn <State> -acc $TEST -state connected]]]
+            set jid [call tacky account oauth_finish -acc $TEST -code $code \
+                -state [dict get $begun state] -oauth_pending [dict get $begun oauth_pending]]
+            wait_expected $seen $TIMEOUT
+            list $none $jid [field $TEST password] [expr {[field $TEST oauth_token] ne ""}] \
+                [expr {[field $TEST oauth_client_secret] ne ""}]
+        } -result [list "No OAuth sign-in is under way for test@example.local: oauth_begin first" test@example.local {} 1 1]
+
     test oauth-int-clients-list-shows-the-session-and-the-grant \
         {clients list shows this device's session under its user-agent id, connected, with its software and no password, and the OAuth grant as an entry of its own with the registered client's uri (see the header for why the two are apart)} \
         -constraints {withServer notEjabberd notMongoose notOpenfire} \
