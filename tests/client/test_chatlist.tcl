@@ -350,6 +350,25 @@ test chatlist-last-message {an entry carries its newest message whole; a quiet c
             [dict exists [dict get $entries quiet@example.com] last_message]
     } -result {200 {type text body latest} 0 200 0}
 
+test chatlist-me-text-localpart {a /me tail names a 1:1 peer with no name by the local part, a named one by the name, a room sender by the nick, our own by the table (since 1.2.17)} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert hornylove@another.im timestamp 100 \
+            from_jid hornylove@another.im body "/me bites"
+        chatlist_chat_insert alice@example.com timestamp 100 \
+            from_jid alice@example.com body "/me waves"
+        roster_insert alice@example.com name Alice
+        chatlist_chat_insert me@example.com timestamp 100 \
+            from_jid user@test.example.com body "/me hums"
+        bookmark_insert room@conf.example.com
+        chatlist_chat_insert room@conf.example.com?join timestamp 100 \
+            from_jid room@conf.example.com/mira body "/me nods"
+        set entries [by_jid [c chatlist get]]
+        lmap jid {hornylove@another.im alice@example.com me@example.com room@conf.example.com?join} {
+            dict get [dict get [dict get $entries $jid] last_message] me_text
+        }
+    } -result {{* hornylove bites} {* Alice waves} {* user@test.example.com hums} {* mira nods}}
+
 test chatlist-last-message-per-chat {get picks each chat's own tail in one pass} \
     {*}$chatlist_common \
     -body {
