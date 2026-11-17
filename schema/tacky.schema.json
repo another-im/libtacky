@@ -1073,7 +1073,7 @@
         "link_metadata": {"type": "list<LinkMetadata>", "doc": "Since 1.1.6 (XEP-0511 Link Metadata): previews of the links in the body as the sender attached them, at most 4, in the order sent; on our own row the one we attached. Absent when none, on a tombstone and while the setting `link_previews` is `never`. Kept as the message first came: a correction leaves them. Not to be confused with `links`."},
         "links": {"type": "list<string>"},
         "me": {"type": "bool", "doc": "Since 1.0.0-beta2. XEP-0245: true when the shown text (a text row's body, a media row's caption) begins with `/me ` -- the space included, so `/me` alone or `/me` and a newline is plain text -- in a 1:1 chat, a room PM or a groupchat; a correction is judged by its new body. The row is a third-person action: the host draws the sender's name (the nick in a room) in the place of `/me`, then the text after `/me `, which is what `styled` is parsed from on such a row; the body keeps the command as sent. Absent otherwise. `message send` sends a body beginning `/me ` as it is."},
-        "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads)."},
+        "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads); since 1.2.17 a 1:1 peer it names by the bare JID (no roster name, no nick) by the JID's local part, our own row as before."},
         "media": {"type": "string"},
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
         "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping) or our nick in the text, or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
@@ -1884,6 +1884,24 @@
         "name": {"type": "string", "doc": "The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks."},
         "nick": {"type": "string", "doc": "A room's message: the occupant's nick."},
         "v": {"type": "int", "required": true, "doc": "The summary's version, 2."}
+      }
+    },
+    "PushService": {
+      "doc": "Since 1.2.17. A push App Server of ours on the account's server (`push support`).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "features": {"type": "list<string>", "required": true, "doc": "Its disco#info features under urn:tacky:push: (urn:tacky:push:webpush:0, urn:tacky:push:fcm:0, ...), those alone."},
+        "jid": {"type": "jid", "required": true, "doc": "The service's JID."}
+      }
+    },
+    "PushSupport": {
+      "doc": "Since 1.2.17. Push on the account (`push support`): standard XEP-0357 apart from our own App Servers.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "standard": {"type": "string", "required": true, "doc": "urn:xmpp:push:0 on the account's bare JID, as `push supported` answers: `supported`, `unsupported`, or `unknown` until the server answered this session."},
+        "tacky": {"type": "list<PushService>", "required": true, "doc": "The services the account's server lists (search's sweep, `search services`) whose features name urn:tacky:push:*; [] when none or the sweep has not answered yet."}
       }
     },
     "QuickAction": {
@@ -9529,7 +9547,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The caller's bare JID, the chat the call belongs to."},
-            "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it, or the JID."},
+            "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it; since 1.2.17 the JID's local part when they have none (before, the JID)."},
             "reason": {"type": "string", "required": true, "doc": "`retracted` (the caller gave up), `timeout` (it rang out here) `busy` (turned away, another call was up; it never rang) or `proxy` (refused: the account's connections go through a proxy or Tor, which a call's media cannot take; it never rang)."},
             "sid": {"type": "string", "required": true, "doc": "The call's session id, as `calls <Ended>` and the chat's call row carry it."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it was missed, in microseconds since the epoch."},
@@ -9546,7 +9564,7 @@
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "message_id": {"type": "string", "doc": "Since 1.2.0. The stored message's own id (Message.id), for opening it; `id` stays the wire id push summaries are matched by."},
-            "nick": {"type": "string"},
+            "nick": {"type": "string", "doc": "Who sent it: the nick in a room, the contact's name in a 1:1; since 1.2.17 a 1:1 peer with no roster name and no nick by the JID's local part (before, the bare JID), and the /me `body` with it."},
             "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "timestamp": {"type": "int"},
@@ -10750,6 +10768,20 @@
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}
           }
         },
+        "set_public_target": {
+          "kind": "request",
+          "doc": "Declare a push target at a public App Server (apushd's public path, push.another.im) for an account whose own server has XEP-0357 but no App Server of ours.",
+          "since": "1.2.17",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "module": {"type": "string", "required": true, "doc": "The App Server's module the token is for (push-module of its urn:tacky:push:webpush:0 or urn:tacky:push:fcm:0 form); sent as push-module and pushModule."},
+            "node": {"type": "string", "required": true, "doc": "The device's token or subscription, the enable's node."},
+            "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."},
+            "tag": {"type": "string", "required": false, "doc": "The account's opaque tag the App Server hands back with every push (apushTag), at most 64 of A-Z a-z 0-9 - _; \"\" or absent sends none."}
+          },
+          "reply": "string",
+          "notes": "Runs the App Server's ad-hoc command urn:tacky:push:register:0 (push-module, node, tag) and takes the `secret` it answers, then declares the target as set_target does: persisted, enabled now and with every other target on each fresh session. Its enable's publish-options are pushModule, secret and apushTag (left out without a tag) and nothing else: never the mute lists, apushEncryptionPublicKey, apushCalls, apushRead or any other field, since the account's server forwards the form to the App Server (XEP-0357 §5). Answers \"\" once declared. An error when the account's server answered without urn:xmpp:push:0, when the command is refused (its text, the condition in parentheses, e.g. resource-constraint) or answers no secret; a refused command while the same target (service, node, module, tag) is declared keeps that one and its stored secret and answers \"\". Declaring it again runs the command again; an unchanged secret sends no second enable that session. `remove_target` withdraws it; `set_target` on the same service and node replaces it, and it replaces one."
+        },
         "set_target": {
           "kind": "request",
           "doc": "Declare a push target this device wants registered, persistently.",
@@ -10763,6 +10795,16 @@
           },
           "reply": "string",
           "notes": "Answers \"\" once the target is persisted (a tackymethod since 0.18.0-alpha1; before, a request sent with a token was answered only on an error)."
+        },
+        "support": {
+          "kind": "request",
+          "doc": "Push on the account: standard XEP-0357 on the account apart from our own App Servers on its server.",
+          "since": "1.2.17",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "PushSupport",
+          "notes": "A server with ejabberd's mod_push or Prosody's mod_cloud_notify and no App Server of ours answers standard `supported` and tacky []: `set_public_target` is the way to push there."
         },
         "supported": {
           "kind": "request",

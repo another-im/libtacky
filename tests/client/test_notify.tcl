@@ -262,6 +262,28 @@ test notify-carries-contact-name {a 1:1 notification names the contact} \
         lindex [lindex $::alerts 0] 3
     } -result {Alice R}
 
+test notify-me-localpart {a 1:1 /me from a peer with no name reads by the local part, nick and body (since 1.2.17)} \
+    {*}$notify_common -body {
+        notify_incoming "/me bites"
+        lrange [lindex $::alerts 0] 3 4
+    } -result {alice {* alice bites}}
+
+test notify-me-contact-name {a 1:1 /me from a named contact reads by the name} \
+    {*}$notify_common -body {
+        $::_client roster StoreItem \
+            [j item -jid alice@example.com -name "Alice R" -subscription both]
+        notify_incoming "/me bites"
+        lrange [lindex $::alerts 0] 3 4
+    } -result {{Alice R} {* Alice R bites}}
+
+test notify-me-room-nick {a room /me keeps the nick} \
+    {*}$notify_common -body {
+        notify_join room@conf.example.com me
+        tacky notify set -acc $acc -chat room@conf.example.com?join -muted 0
+        notify_room_message room@conf.example.com bob "/me waves"
+        lrange [lindex $::alerts 0] 3 4
+    } -result {bob {* bob waves}}
+
 test notify-carries-body {the alert carries the message text} \
     {*}$notify_common -body {
         notify_incoming "are you around later?"
@@ -650,7 +672,7 @@ test notify-missed-call-alerts {a call the caller gave up on alerts as missed, a
         notify_jmi propose tk-m1
         notify_jmi retract tk-m1
         set ::missed
-    } -result {{alice@example.com alice@example.com tk-m1 retracted 0 1}}
+    } -result {{alice@example.com alice tk-m1 retracted 0 1}}
 
 test notify-missed-call-names-the-contact {the alert carries the contact's name, as a message's does} \
     {*}$notify_calls -body {
@@ -683,7 +705,7 @@ test notify-rang-out-call-alerts {a ring that ran out alerts, saying so} \
             after 120 {set ::rang 1}; vwait ::rang
             set ::missed
         } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
-    } -result {{alice@example.com alice@example.com tk-m4 timeout 0 1}}
+    } -result {{alice@example.com alice tk-m4 timeout 0 1}}
 
 test notify-busy-call-alerts {a call turned away because another was up alerts, saying so} \
     {*}$notify_calls -body {
@@ -695,7 +717,7 @@ test notify-busy-call-alerts {a call turned away because another was up alerts, 
             }
         }]
         set ::missed
-    } -result {{bob@example.com bob@example.com tk-m6 busy 1 1}}
+    } -result {{bob@example.com bob tk-m6 busy 1 1}}
 
 test notify-logged-call-row-is-no-alert {the call's row in the chat alerts as no message} \
     {*}$notify_calls -body {

@@ -379,12 +379,12 @@ snit::type tacky_notify {
     }
 
     # Who to put on the notification: the room nick, or the contact's name
-    # in a 1:1. The author module already owns that rule.
+    # in a 1:1. The author module already owns that rule; since 1.2.17 a
+    # 1:1 peer with no name is named by its local part (AuthorShownName).
     method SenderName {chatJid fromJid} {
         if {$fromJid eq ""} { return "" }
         set names [$client author get -chat $chatJid]
-        if {[dict exists $names $fromJid]} { return [dict get $names $fromJid] }
-        return $fromJid
+        return [AuthorShownName $names $fromJid [jid bare [$client cget -jid]]]
     }
 
     # Reading cancels anything still waiting out its delay. Dismissing an

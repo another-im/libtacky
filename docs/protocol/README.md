@@ -61,6 +61,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:live-location:0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
 | `urn:tacky:service:0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
 | `urn:tacky:spans:0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
+| `urn:tacky:push:register:0` | The XEP-0357 `secret` for a push through a public App Server of ours (push.another.im) from an account on another server: an ad-hoc command, then the enable's publish-options | Implemented (the client side) | v1.2.17 | [push-register-0.md](push-register-0.md) |
 | `urn:tacky:push-hint:0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
 
 ## Gateways

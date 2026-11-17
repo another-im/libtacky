@@ -701,14 +701,12 @@ snit::type tacky_chatlist {
 
     # The closed chat JIDs, read from the store each time as the pins are.
     # The sender's name as the author module words it (the nick in a room,
-    # the contact's name in a 1:1), the stored from_jid when it has none.
+    # the contact's name in a 1:1), else the stored from_jid -- since 1.2.17
+    # a 1:1 peer with no name by its local part (AuthorShownName).
     method AuthorName {chatJid fromJid} {
         if {$fromJid eq ""} { return "" }
-        if {![catch {$client author get -chat $chatJid} names]
-                && [dict exists $names $fromJid]} {
-            return [dict get $names $fromJid]
-        }
-        return $fromJid
+        if {[catch {$client author get -chat $chatJid} names]} { set names {} }
+        return [AuthorShownName $names $fromJid [jid bare [$client cget -jid]]]
     }
 
     method Closed {} {
