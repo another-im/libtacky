@@ -1,5 +1,35 @@
 # Changes
 
+## 1.2.18 — 2026-11-17
+
+Built on 1.2.17 (b051de68). A patch of the 1.2 line.
+
+Host-visible
+- An accepted direct file offer reports `active` and its progress from
+  the accept on, not `offered` until it is done.
+
+## 1.2.17 — 2026-11-17
+
+Built on 1.2.16 (db2a901b). A patch of the 1.2 line: an account on a
+server without an App Server of ours can push through a public one,
+and a peer with no name reads as the local part of their address.
+
+Host-visible
+- `push support` answers the account's standard XEP-0357 (`supported`)
+  apart from the App Servers of ours its server lists, so a host tells
+  "no XEP-0357" from "no App Server".
+- `push set_public_target -serviceJid -node -module ?-tag?` registers
+  with a public App Server (its command urn:tacky:push:register:0) and
+  declares the target with the secret it answers; its enable carries
+  pushModule, the secret and apushTag only, never the mute lists. A
+  refused command names its condition; `remove_target` withdraws it.
+- A 1:1 peer with no roster name and no nick is named by the local
+  part of their JID, not the bare JID, in chatlist's `me_text` and in
+  `<Notify>`'s and `<MissedCall>`'s `-nick` (and a /me body). The
+  author table itself is unchanged.
+- The XML console blanks a secret or password field in a data form we
+  send.
+
 ## 1.2.16 — 2026-11-17
 
 Built on 1.2.15 (1bc86866). A patch of the 1.2 line: an OAuth sign-in

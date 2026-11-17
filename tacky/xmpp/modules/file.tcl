@@ -572,12 +572,14 @@ snit::type tacky_file {
     # A direct transfer's registry entry, under the caller's id (the row
     # timestamp of a send) or a fresh one (an offer). -message is the row
     # the host keys it by, at its stamp in -chat, whose id (Message.id) the
-    # events carry as well.
+    # events carry as well. -state is the first state the host is told
+    # (`offered` for an incoming offer).
     method p2p_open {args} {
         array set opts {-id "" -direction download -transport p2p -peer "" \
-            -total 0 -path "" -sid "" -message 0 -chat ""}
+            -total 0 -path "" -sid "" -message 0 -chat "" -state active}
         array set opts $args
         set id [$self NewTransfer $opts(-direction) "" $opts(-id)]
+        dict set Transfers($id) state $opts(-state)
         dict set Transfers($id) total $opts(-total)
         dict set Transfers($id) transport $opts(-transport)
         dict set Transfers($id) peer $opts(-peer)
