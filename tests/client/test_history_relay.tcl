@@ -26,7 +26,7 @@ set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     }}]
 } -extra-cleanup {
     ::drafts_h::cleanup
-    unset -nocomplain ::hr_events ::hr_online
+    unset -nocomplain ::hr_events ::hr_online ::hr_keys
 }]
 
 proc hr_until {script} {
@@ -74,27 +74,39 @@ proc hr_bodies {chat} {
 }
 
 # $text sealed by the other device $o to this client under $rid, at $ts
-# (now by default).
-proc hr_seal {o rid text {ts ""}} {
+# (now by default): to this client's seal key, or to $pub when given.
+proc hr_seal {o rid text {ts ""} {pub ""}} {
     if {$ts eq ""} { set ts [clock microseconds] }
     set me [::drafts_h::self $::_client]
+    if {$pub eq ""} { set pub [dict get $me pub] }
     ::xmpp::client::pte_seal::seal [list $::NS_HR $rid] $ts $text \
-        [list [list [dict get $me dev] [dict get $me pub]]] [dict get $o h] $::NS_S1
+        [list [list [dict get $me dev] $pub]] [dict get $o h] $::NS_S1
 }
 
-# What this client sealed to the other device $o under $rid.
+# What this client sealed to the other device $o under $rid: to its seal
+# key, or for a request $o made (hr_ask) to that request's one-time key.
 proc hr_open {o rid sealed} {
+    set priv [expr {[info exists ::hr_keys($rid)] ? $::hr_keys($rid) : [dict get $o priv]}]
     ::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $::NS_HR $rid] \
-        [::xmpp::client::pte_seal::stampOf $sealed] $sealed [dict get $o dev] [dict get $o priv]]
+        [::xmpp::client::pte_seal::stampOf $sealed] $sealed [dict get $o dev] $priv]
 }
 
 # The other device $o asks for $msgs ({chat id origin from} each) in the
 # iq $id: the request's id.
+# -key: the <ask/>'s key attribute as written, a fresh one-time key's
+# public half by default (its secret kept in ::hr_keys for hr_open).
 proc hr_ask {id o msgs args} {
-    array set opt {-ts "" -rid "" -from ""}
+    array set opt {-ts "" -rid "" -from "" -key ""}
     array set opt $args
     set rid [expr {$opt(-rid) ne "" ? $opt(-rid) : [hr_rid]}]
-    set text [::tacky::core::xml::write [j ask -ns $::NS_HR -id $rid {
+    set key $opt(-key)
+    if {$key eq ""} {
+        lassign [tacky::crypto::generate_keypair] secret pub
+        set ::hr_keys($rid) $secret
+        set key [binary encode base64 $pub]
+    }
+    set attrs [expr {$key eq "-" ? {} : [list -key $key]}]
+    set text [::tacky::core::xml::write [j ask -ns $::NS_HR -id $rid {*}$attrs {
         foreach m $msgs {
             lassign $m chat mid origin sender
             j msg -chat $chat -id $mid -origin $origin -from $sender
@@ -116,10 +128,14 @@ proc hr_result {row} {
 }
 
 # The other device $o answers this client's request with $rows and
-# $missing ({chat id origin}), signed by $signer ($o by default).
-proc hr_tell {o rows {missing {}} {signer ""}} {
+# $missing ({chat id origin}), signed by $signer ($o by default), sealed
+# to the request's one-time key (to this client's seal key with $toSeal).
+proc hr_tell {o rows {missing {}} {signer ""} {toSeal 0}} {
     set req [hr_written request]
-    set rid [xsearch $req request -get @id]
+    set node [lindex [xsearch $req request -ns $::NS_HR] 0]
+    set rid [xsearch $node -get @id]
+    set ask [hr_open $o $rid [lindex [xsearch $node sealed -ns $::NS_S1] 0]]
+    set pub [expr {$toSeal ? "" : [binary decode base64 [xsearch $ask -get @key]]}]
     set text [::tacky::core::xml::write [j told -ns $::NS_HR -id $rid {
         foreach r $rows { j #as-is [hr_result $r] }
         foreach m $missing {
@@ -128,7 +144,7 @@ proc hr_tell {o rows {missing {}} {signer ""}} {
         }
     }]]
     set by [expr {$signer eq "" ? $o : $signer}]
-    hr_iq result [xsearch $req -get @id] [list j relay -ns $::NS_HR -id $rid [list j #as-is [hr_seal $by $rid $text]]]
+    hr_iq result [xsearch $req -get @id] [list j relay -ns $::NS_HR -id $rid [list j #as-is [hr_seal $by $rid $text "" $pub]]]
 }
 
 # This client's question is put to the other device $o, which says which
@@ -214,6 +230,27 @@ test history-relay-holder-tells-nobody-else {a device nobody verified, another a
         hr_iq get i1 [list j info -ns $NS_HR]
         lappend out [apply $no u6] [xsearch [hr_answer i1] error service-unavailable -get tag]
     } -result {forbidden forbidden forbidden forbidden result forbidden forbidden service-unavailable}
+
+test history-relay-holder-wants-a-one-time-key {a request without a key, or with one that is not 32 bytes, is refused; an answer is sealed to the request's key alone and does not open with the asker's seal key} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        $::_client message messagestore store [list [hr_msg 1000000 bob@example.com "secret one"]]
+        set one {{bob@example.com s1000000 o1000000 bob@example.com}}
+        set out {}
+        hr_ask k1 $other $one -key -
+        lappend out [xsearch [hr_answer k1] error forbidden -get tag]
+        hr_ask k2 $other $one -key [binary encode base64 [tacky::crypto::random 31]]
+        lappend out [xsearch [hr_answer k2] error forbidden -get tag]
+        set rid [hr_ask k3 $other $one]
+        set sealed [lindex [xsearch [lindex [xsearch [hr_answer k3] relay -ns $NS_HR] 0] sealed -ns $NS_S1] 0]
+        set ts [::xmpp::client::pte_seal::stampOf $sealed]
+        lappend out [catch {::xmpp::client::pte_seal::open [list $NS_HR $rid] $ts $sealed \
+            [dict get $other dev] [dict get $other priv]}]
+        lappend out [string match "*secret one*" [::tacky::core::xml::write [hr_open $other $rid $sealed]]]
+    } -result {forbidden forbidden 1 1}
 
 test history-relay-holder-leaves-the-secret-chats-out {a message of a secret chat is not handed over, whoever asks} \
     {*}$hr_env -body {
@@ -324,6 +361,19 @@ test history-relay-asker-asks-only-a-verified-device {a device nobody verified h
         update
         list $unverified [dict get $ask tag] [hr_bodies bob@example.com] $::hr_events
     } -result {{} ask {{}} {}}
+
+test history-relay-asker-opens-with-the-one-time-key {the request carries a fresh 32-byte key; an answer sealed to the asker's seal key instead of it is not kept} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set ask [hr_asked $other]
+        hr_tell $other [list [hr_msg 1000000 bob@example.com "secret one"]] {} "" 1
+        update
+        list [string length [binary decode base64 [xsearch $ask -get @key]]] [hr_bodies bob@example.com] $::hr_events
+    } -result {32 {{}} {}}
 
 test history-relay-asks-after-a-catch-up {a catch-up that stored something starts the asking by itself; with the setting off nothing is asked} \
     {*}$hr_env -body {

@@ -22,10 +22,12 @@
 #   holder -> asker   <relay xmlns=NS id='R'><sealed xmlns='urn:tacky:sealed:1' .../></relay>       (the result)
 #
 # R is the asker's, 32 hex digits. Both envelopes are pte_seal.tcl's under
-# the context {NS R}: sealed to the other device's seal key alone
-# (urn:tacky:drafts-keys:0, checked under the identity OMEMO pinned for
-# it) and signed by the sender's OMEMO identity. The request's text:
-#   <ask xmlns=NS id='R'>
+# the context {NS R}, signed by the sender's OMEMO identity. The request
+# is sealed to the holder's seal key alone (urn:tacky:drafts-keys:0,
+# checked under the identity OMEMO pinned for it); the answer to `key`, a
+# one-time X25519 key the asker drew for this request and forgets when it
+# ends, so a kept answer cannot be opened later. The request's text:
+#   <ask xmlns=NS id='R' key='B64'>
 #     <msg chat='JID' id='STANZA-ID' origin='ORIGIN-ID' from='JID'/>...
 #   </ask>
 # at most ASK_MAX of them; the answer's:
@@ -136,10 +138,11 @@ snit::type tacky_historyrelay {
             && [::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev]}
     }
 
-    # The text sealed to our device $dev under the request $rid, "" when it
-    # has no seal key that verifies.
-    method Seal {h dev rid text} {
-        set pub [$client pte_seal VerifiedKey $h $dev]
+    # The text sealed to our device $dev under the request $rid: to its
+    # seal key, "" when it has none that verifies, or to $pub when given
+    # (the request's one-time key, for the answer).
+    method Seal {h dev rid text {pub ""}} {
+        if {$pub eq ""} { set pub [$client pte_seal VerifiedKey $h $dev] }
         if {$pub eq ""} { return "" }
         ::xmpp::client::pte_seal::seal [list $NS $rid] [clock microseconds] $text \
             [list [list $dev $pub]] $h $NS_SEALED1
@@ -147,15 +150,16 @@ snit::type tacky_historyrelay {
 
     # What a sealed envelope under $rid holds: {device text stamp}, an error
     # when it is not signed by a device of ours under its pinned key or not
-    # sealed to this one.
-    method Unseal {h rid sealed} {
+    # sealed to this one: to its seal key, or to the one-time key whose
+    # secret is $priv when given (an answer).
+    method Unseal {h rid sealed {priv ""}} {
         set acc [$h account_jid]
         set context [list $NS $rid]
         set ts [::xmpp::client::pte_seal::stampOf $sealed]
         lassign [::xmpp::client::pte_seal::signature $acc $context $ts $sealed] dev msg sig
         if {[$h verify $acc $dev $msg $sig] ne "ok"} { error "the signature does not verify" }
-        set text [::xmpp::client::pte_seal::open $context $ts $sealed [$h device_id] \
-            [lindex [$client pte_seal DraftKeypair] 0]]
+        if {$priv eq ""} { set priv [lindex [$client pte_seal DraftKeypair] 0] }
+        set text [::xmpp::client::pte_seal::open $context $ts $sealed [$h device_id] $priv]
         list $dev $text $ts
     }
 
@@ -206,7 +210,9 @@ snit::type tacky_historyrelay {
         if {![$self Verified $h $dev] || abs([clock microseconds] - $ts) > $FRESH_MS * 1000
                 || [catch {::tacky::core::xml::parse $text} doc]
                 || [dict get $doc tag] ne "ask" || [dict get $doc ns] ne $NS
-                || [xsearch $doc -get @id] ne $rid} { ::tacky::xmpp::fail forbidden }
+                || [xsearch $doc -get @id] ne $rid
+                || [catch {binary decode base64 -strict [xsearch $doc -get @key]} answerKey]
+                || [string length $answerKey] != 32} { ::tacky::xmpp::fail forbidden }
         set asks {}
         xsearch $doc msg -script m {
             lassign [xsearch $m -get {@chat @id @origin @from}] chat id origin sender
@@ -253,8 +259,9 @@ snit::type tacky_historyrelay {
                 j missing -chat $chat -id $id -origin $origin
             }
         }]]
-        set envelope [$self Seal $h $dev $rid $told]
-        if {$envelope eq ""} { ::tacky::xmpp::fail forbidden }
+        # To the request's one-time key, not to the asker's seal key: an
+        # answer somebody kept is dead once the asker forgot the secret.
+        set envelope [$self Seal $h $dev $rid $told $answerKey]
         jlog inform "historyrelay: [llength $results] messages to our device $dev, [llength $missing] it asked for are not here"
         $client iq respond -for $stanza -payload [j relay -ns $NS -id $rid { j #as-is $envelope }]
     }
@@ -343,7 +350,10 @@ snit::type tacky_historyrelay {
         }
         set wanted [$self Wanted $jid $ASK_MAX]
         set rid [binary encode hex [tacky::crypto::random 16]]
-        set text [::tacky::core::xml::write [j ask -ns $NS -id $rid {
+        # The answer is sealed to this one-time key; its secret lives in
+        # Out until the request ends.
+        lassign [tacky::crypto::generate_keypair] secret pub
+        set text [::tacky::core::xml::write [j ask -ns $NS -id $rid -key [binary encode base64 $pub] {
             foreach m $wanted {
                 lassign $m chat id origin sender
                 j msg -chat $chat -id $id -origin $origin -from $sender
@@ -359,7 +369,7 @@ snit::type tacky_historyrelay {
             lassign $m chat id origin
             dict set asked [Key $chat $id $origin] 1
         }
-        set Out [dict create rid $rid jid $jid device $dev asked $asked]
+        set Out [dict create rid $rid jid $jid device $dev asked $asked secret $secret]
         # Asked now, whatever comes of it: the same question is not put to
         # this device twice in a session.
         dict set Asked $jid [dict merge [dict getdef $Asked $jid {}] $asked]
@@ -373,12 +383,13 @@ snit::type tacky_historyrelay {
         set jid [dict get $Out jid]
         set dev [dict get $Out device]
         set h [$self Handle]
+        set secret [dict get $Out secret]
         set node [lindex [xsearch $stanza relay -ns $NS] 0]
         set sealed [expr {$node eq "" ? "" : [lindex [xsearch $node sealed -ns $NS_SEALED1] 0]}]
         if {$h eq "" || [xsearch $stanza -get @type] ne "result" || $sealed eq ""
                 || [catch {jid norm [xsearch $stanza -get @from]} from] || $from ne $jid
                 || [xsearch $node -get @id] ne $rid
-                || [catch {$self Unseal $h $rid $sealed} opened]
+                || [catch {$self Unseal $h $rid $sealed $secret} opened]
                 || [lindex $opened 0] != $dev || ![$self Verified $h $dev]
                 || [catch {::tacky::core::xml::parse [lindex $opened 1]} doc]
                 || [dict get $doc tag] ne "told" || [dict get $doc ns] ne $NS
