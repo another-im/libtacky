@@ -65,6 +65,13 @@
 # adoptTransferred), in place of the runs that counted them. What was
 # handed over counts as read.
 #
+#   receiver -> sender   <done xmlns=NS sid='S'/>
+#
+# once every part is in and its rows are kept: only then does the sender
+# say the history went (<Done>). The answer to the ticket says no more than
+# that it arrived; until <done/> the sender waits (<Progress> -phase wait),
+# and a cancel or the transfer's hour ends it as not handed over.
+#
 #   either -> the other  <cancel xmlns=NS sid='S'/>
 #
 # Before any of it a device may ask another which OMEMO device it is, an iq
@@ -74,13 +81,18 @@
 # proves nothing; the code does.
 #
 # Nothing is asked twice at once: a device answers one request at a time
-# (resource-constraint), and after a request that was cancelled or ran out
+# (resource-constraint; one not revealed yet gives way to the next), and after a request that was cancelled or ran out
 # unconfirmed the next one is refused for PROMPT_GAP_MS, and the next from
 # the same requesting device for a gap that doubles with each such request
 # (PROMPT_GAP_MS, then twice that, up to PROMPT_MAX_MS; forgotten when a
-# transfer from it ends well, and with the session), so a device that
-# keeps asking cannot keep putting the question to the person. A request nobody confirmed ends
-# after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
+# transfer from it ends well, and with the session; kept for BACKOFF_MAX
+# devices, the one whose wait ends first making room), so a device that
+# keeps asking cannot keep putting the question to the person. Whoever
+# asks, under whichever device id, this device answers at most
+# EXCHANGES_MAX requests with its transfer key in EXCHANGES_WINDOW_MS:
+# each is one blind guess at the code for a party in the middle, and one
+# that is never revealed shows nobody anything. A request nobody confirmed
+# ends after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
 #
 # The uploaded parts stay on the upload service until it expires them; the
 # key is in the ticket alone.
@@ -96,7 +108,7 @@
 #               -sas_emoji -sas_names -label   (receiver; -sas the seven
 #               indices, as calls <Security> has them)
 #   <Requested> the same   (sender)
-#   <Progress>  -id -role -phase export|upload|download|import -done -total
+#   <Progress>  -id -role -phase export|upload|wait|download|import -done -total
 #   Where the backend moves no files (the browser worker) the host moves the
 #   parts: <Upload> -id -index -url -headers -data, <Download> -id -index
 #   -url -max_bytes, answered part_uploaded -id -index, part_fetched -id
@@ -115,6 +127,12 @@ snit::type tacky_historytransfer {
     typevariable TRANSFER_TTL_MS 3600000
     typevariable PROMPT_GAP_MS 30000
     typevariable PROMPT_MAX_MS 3600000
+    # The most requests this device answers with a transfer key in the
+    # window, each one a blind guess at the code for whoever stands in the
+    # middle; and the most requesting devices it keeps a back-off for.
+    typevariable EXCHANGES_MAX 5
+    typevariable EXCHANGES_WINDOW_MS 600000
+    typevariable BACKOFF_MAX 64
     # A part's plaintext before gzip, the rows read per turn of the event
     # loop, the most a part may be on the wire or inflate to, and the most
     # parts a ticket may name.
@@ -139,6 +157,9 @@ snit::type tacky_historytransfer {
     # Per requesting OMEMO device: {gap MS until MS}, the back-off after its
     # requests that ended unconfirmed.
     variable Backoff {}
+    # When this device sent its transfer key in answer to a request, within
+    # the last EXCHANGES_WINDOW_MS.
+    variable Exchanged {}
     # `devices` calls waiting for the devices' answers: token -> {command
     # C rows L left N}.
     variable Info -array {}
@@ -280,8 +301,9 @@ snit::type tacky_historytransfer {
     }
 
     # End the transfer of $role (out|in) for $reason; $notify tells the
-    # other device.
-    method Fail {role reason {notify 0}} {
+    # other device. $hold 0: a request that gives way to the next one, which
+    # the gap after an unconfirmed request must not then refuse.
+    method Fail {role reason {notify 0} {hold 1}} {
         upvar 0 [expr {$role eq "out" ? "Out" : "In"}] t
         if {$t eq ""} return
         set sid [dict get $t sid]
@@ -296,11 +318,20 @@ snit::type tacky_historytransfer {
         }
         $self Sweep $t
         if {$role eq "in" && [dict get $t state] in {committed asked}} {
-            set Refused [clock milliseconds]
+            if {$hold} { set Refused [clock milliseconds] }
             set dev [dict get $t device]
             set gap [expr {[dict exists $Backoff $dev]
                 ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
-            dict set Backoff $dev [dict create gap $gap until [expr {$Refused + $gap}]]
+            # Full: the device whose wait ends first makes room, never all
+            # of them, so made-up device ids cannot wipe the waits there are.
+            if {[dict size $Backoff] >= $BACKOFF_MAX && ![dict exists $Backoff $dev]} {
+                set first ""
+                dict for {d b} $Backoff {
+                    if {$first eq "" || [dict get $b until] < [dict get $Backoff $first until]} { set first $d }
+                }
+                dict unset Backoff $first
+            }
+            dict set Backoff $dev [dict create gap $gap until [expr {[clock milliseconds] + $gap}]]
         }
         set t ""
         if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
@@ -486,7 +517,7 @@ snit::type tacky_historytransfer {
         set from [xsearch $stanza -get @from]
         if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
         set from [jid norm $from]
-        foreach tag {request reveal ticket cancel} {
+        foreach tag {request reveal ticket done cancel} {
             set node [lindex [xsearch $stanza $tag -ns $NS] 0]
             if {$node ne ""} {
                 $self On[string totitle $tag] $stanza $from $node
@@ -504,6 +535,11 @@ snit::type tacky_historytransfer {
         if {![regexp {^[0-9a-f]{32}$} $sid] || ![::xmpp::client::omemo::isDeviceId $dev]
                 || $dev == [$h device_id] || [catch {binary decode base64 -strict $commit} commit]
                 || [string length $commit] != 32} { ::tacky::xmpp::fail bad-request }
+        # A request not revealed yet was shown to nobody: it gives way to
+        # this one (cancelled, its device backed off), or asking again and
+        # never revealing would keep every other device out, unseen. The
+        # count of exchanges bounds how often that can be done.
+        if {$In ne "" && [dict get $In state] eq "committed"} { $self Fail in cancelled 1 0 }
         if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
         set now [clock milliseconds]
         if {$now - $Refused < $PROMPT_GAP_MS
@@ -512,6 +548,16 @@ snit::type tacky_historytransfer {
         }
         set fp [$self Pinned $h $dev]
         if {$fp eq ""} { ::tacky::xmpp::fail item-not-found -text "no key known for that device" }
+        # Counted where our transfer key goes out, whatever then becomes of
+        # the request: one that is never revealed is shown to nobody, so
+        # without the count whoever sits in the middle could ask again and
+        # again and reveal only for the exchange whose code it wants.
+        set since [expr {$now - $EXCHANGES_WINDOW_MS}]
+        set Exchanged [lmap at $Exchanged { if {$at <= $since} continue; set at }]
+        if {[llength $Exchanged] >= $EXCHANGES_MAX} {
+            ::tacky::xmpp::fail resource-constraint -text "asked too often"
+        }
+        lappend Exchanged $now
         lassign [tacky::crypto::generate_keypair] secret pub
         set In [dict create sid $sid jid $from state committed device $dev fingerprint $fp files {} \
             commit $commit secret $secret pub $pub]
@@ -663,10 +709,17 @@ snit::type tacky_historytransfer {
             set bytes [encoding convertto utf-8 [::tacky::core::xml::write $el]]
             append buffer [string length $bytes] \n $bytes
             incr n
+            # Written as soon as it is full, not once a page: a page of
+            # long rows would pass the bound the receiver inflates to.
+            if {[string length $buffer] >= $PART_BYTES} {
+                $self WritePart $buffer $n
+                set buffer ""
+                set n 0
+            }
         }
         dict set In cursor [dict get $page cursor]
         set more [dict get $page more]
-        if {$n && (!$more || [string length $buffer] >= $PART_BYTES)} {
+        if {$n && !$more} {
             $self WritePart $buffer $n
             set buffer ""
             set n 0
@@ -749,6 +802,8 @@ snit::type tacky_historytransfer {
     }
 
     method OnHostSlot {id bytes command onerror slot} {
+        # The transfer ended while the slot was asked for: nothing to move.
+        if {$In eq "" || [dict getdef $In upload ""] ne $id} return
         set Host($id) [dict create command $command onerror $onerror url [dict get $slot get_url]]
         lassign [HostKey $id] sid index
         $client emit historytransfer <Upload> -id $sid -index $index \
@@ -862,6 +917,17 @@ snit::type tacky_historytransfer {
             $self Fail in refused
             return
         }
+        # The ticket is there; whether it was taken is the other device's
+        # to say, once its person confirmed and the rows are kept (<done/>).
+        $self Progress in $In wait 0 0
+    }
+
+    # The sender: the asking device kept what the ticket named.
+    method OnDone {stanza from node} {
+        set sid [xsearch $node -get @sid]
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In jid] ne $from
+                || [dict get $In state] ne "sent"} { ::tacky::xmpp::fail item-not-found }
+        $client iq respond -for $stanza
         set count [dict get $In rows]
         dict unset Backoff [dict get $In device]
         after cancel $InTimer
@@ -908,13 +974,14 @@ snit::type tacky_historytransfer {
             if {[string length $key] != 32} { error "no key" }
             set parts {}
             xsearch $doc part -script p {
-                lassign [xsearch $p -get {@url @iv @size}] url iv size
+                lassign [xsearch $p -get {@url @iv @size @rows}] url iv size rows
                 set iv [binary decode base64 -strict $iv]
                 if {![string match https://* $url] || [string length $iv] != 12
-                        || ![string is entier -strict $size] || $size <= 0 || $size > $PART_MAX} {
+                        || ![string is entier -strict $size] || $size <= 0 || $size > $PART_MAX
+                        || ![string is entier -strict $rows] || $rows < 0} {
                     error "a malformed part"
                 }
-                lappend parts [dict create url $url iv $iv size $size]
+                lappend parts [dict create url $url iv $iv size $size rows $rows]
             }
             if {[llength $parts] > $PARTS_MAX} { error "too many parts" }
         } err]} {
@@ -931,6 +998,7 @@ snit::type tacky_historytransfer {
         dict set Out count 0
         dict set Out skipped 0
         dict set Out chats {}
+        dict set Out kept {}
         $self FetchNext
     }
 
@@ -993,8 +1061,11 @@ snit::type tacky_historytransfer {
             try { set ct [read $fh] } finally { close $fh }
             file delete -- $path
             set part [lindex [dict get $Out parts] $i]
+            # Held to what the signed ticket names: its size, then its rows.
+            if {[string length $ct] != [dict get $part size]} { error "not the size the ticket names" }
             set gz [tacky::crypto::aead_open [dict get $Out key] [dict get $part iv] [Aad $sid $i] $ct]
             set records [Records [Gunzip $gz $PART_MAX]]
+            if {[llength $records] != [dict get $part rows]} { error "not the rows the ticket names" }
         } err]} {
             jlog warn "historytransfer: part $i does not open: $err"
             $self Fail out bad_part 1
@@ -1054,6 +1125,7 @@ snit::type tacky_historytransfer {
         set count 0
         set skipped 0
         set chats [dict get $Out chats]
+        set kept [dict get $Out kept]
         set rows {}
         foreach bytes $page {
             set row ""
@@ -1080,10 +1152,12 @@ snit::type tacky_historytransfer {
             incr count
             set chat [dict get $row chat_jid]
             if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
+            dict set kept $chat [expr {[dict getdef $kept $chat 0] + 1}]
         }
         dict incr Out count $count
         dict incr Out skipped $skipped
         dict set Out chats $chats
+        dict set Out kept $kept
         $self Progress out $Out import [dict get $Out count] \
             [expr {[dict get $Out count] + [dict get $Out skipped] + [llength $records]}]
         if {[llength $records]} {
@@ -1099,15 +1173,24 @@ snit::type tacky_historytransfer {
         set count [dict get $Out count]
         set skipped [dict get $Out skipped]
         set chats [dict get $Out chats]
+        set kept [dict get $Out kept]
+        set jid [dict get $Out jid]
         after cancel $OutTimer
         $self Sweep $Out
         set Out ""
+        # The sender says the history went only now.
+        catch {$self Tell $jid [j done -ns $NS -sid $sid]}
         # What was handed over was read on the device that had it; a
         # message that reached this device itself and is unread stays so.
+        # Each chat is then told as a catch-up tells it (message
+        # <CatchupDone> with the count): the rows were stored beneath the
+        # ones an open chat shows, in place of the runs it shows, and a
+        # host reads that chat's page again on it (HANDBOOK).
         dict for {chat ts} $chats {
             catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
             catch {$client chatlist EmitEntry $chat}
+            $client emit message <CatchupDone> -jid $chat -count [dict getdef $kept $chat 0]
         }
         jlog inform "historytransfer: $count messages kept, $skipped here already"
         $client emit historytransfer <Done> -id $sid -role receiver -count $count \

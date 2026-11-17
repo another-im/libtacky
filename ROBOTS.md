@@ -1068,7 +1068,10 @@ nothing maps a resource to its OMEMO device before it answers
 (r13/QUESTIONS.md RL-1). The relay waits while a history transfer runs
 (`historytransfer active`) and asks once when it ends. Kept rows carry
 `transferred_from` (the holder, last hop only) and the chats are told as a
-transfer tells them, never by a second message <CatchupDone>.
+transfer tells them, message <CatchupDone> with the count included (lane PT,
+after asxpi's field report that an open chat did not reload on the chats and
+chatlist events alone); the relay does not take a <CatchupDone> it tells
+itself as a catch-up to ask after.
 
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".

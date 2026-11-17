@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
+| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<done/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and a two-client rig case; not tried between two real devices, nor in a browser) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/historytransfer.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferRows`, `adoptTransferred`) |
@@ -73,7 +73,8 @@ receiver once its `<reveal/>` was answered (`<Accepted>`).
 The sender refuses the request (`OnRequest`): `<service-unavailable/>`
 with no OMEMO identity, `<bad-request/>` for a malformed `sid`, `device` or
 `commit` or its own device id, `<resource-constraint/>` while another
-request waits or too soon after one that ended unconfirmed (section 3.8),
+request that was revealed is under way, too soon after one that ended unconfirmed, or past the count
+of exchanges (section 3.8),
 `<item-not-found/>` when OMEMO pinned no key for device `R` of this
 account (its bundle is then asked for). A `<reveal/>` for no transfer
 waiting on one, or from another JID than the request's, is
@@ -102,9 +103,13 @@ The two screens show the same seven only when nothing sits between the two
 devices and each holds the other's real identity key. Since the receiver
 committed to `P_R` before it saw `P_D`, and the sender chose `P_D` before
 it saw `P_R`, a party between them cannot pick its keys to make two
-exchanges show one code: each attempt matches with a chance of 2^-42, and
-each one puts a prompt on the user's screens. Every transfer has a code of
-its own. The user compares and confirms on both. A confirmation is this
+exchanges show one code: each exchange matches with a chance of 2^-42.
+An exchange that missed is not seen, though: a request never revealed is
+shown to nobody, so such a party could run the exchange with the receiver,
+read the code off what it sent, and ask the sender again and again,
+revealing only for the exchange whose code is the same. The sender
+therefore counts the exchanges it answers (section 3.8): at most 5 guesses
+in 10 minutes. Every transfer has a code of its own. The user compares and confirms on both. A confirmation is this
 transfer's check
 alone: it does not change OMEMO trust (the other device is not marked
 verified, and the account's other devices that rely on blind trust keep
@@ -196,8 +201,10 @@ ticket, for the transfer it asked for, from the JID it asked, after its
 there: the signing device must be `D`, its pinned key the one the code was
 shown for, the signature good, the envelope open with this device's seal
 key; the `sid` must match, the key be 32 bytes, each part an `https:` URL
-with a 12-byte IV and a size of at most 64 MiB, at most 4096 parts. A part
-that does not open, or inflates past 64 MiB, ends the transfer.
+with a 12-byte IV, a size of at most 64 MiB and a count of rows, at most
+4096 parts. A part that is not of the size the ticket names, does not open,
+inflates past 64 MiB or holds another number of records than its `rows`
+ends the transfer (`bad_part`).
 
 ### 3.5 Keeping the rows
 
@@ -212,10 +219,31 @@ is read from it) and it is marked with the sending device's id
 handed over and not with the mark of a message it decrypted. The mark is
 not in the backup's `urn:tacky:pie:0` row.
 A placeholder for the same message is replaced. A message counted in a run
-of unreadable messages is taken out of the count, and the run goes with
-its last one. A chat's read mark moves up to its newest kept message, but
+of unreadable messages is taken out of the count; the run is read again off
+the messages it still counts (its counts, first and last stamps, last
+sender) and stands at the last of them, or goes with its last one
+(`messagestore SettleRun`; `settleRuns` does it for every run, for a store
+an earlier build left with a run at its old stamp). A chat's read mark moves up to its newest kept message, but
 not past a message this device received itself and has not read
-(`messagestore markTransferredRead`).
+(`messagestore markTransferredRead`). Each chat that gained rows is then
+told as a catch-up tells it, message `<CatchupDone>` with the count kept
+there, so a host reads an open chat's page again; a kept row never
+alerts.
+
+When every part is in and its rows are kept the receiver says so
+(`Finish`):
+
+```xml
+<iq type='set' from='a@x/new' to='a@x/old'><done xmlns='urn:tacky:history-transfer:0' sid='S'/></iq>
+```
+
+Only then does the sender tell its user the history went (`OnDone`,
+`<Done>`). The answer to the ticket's iq says no more than that the ticket
+arrived: the receiver's user may not have confirmed yet, and a part may
+still fail. Until `<done/>` the sender waits (`<Progress>` phase `wait`)
+and is busy (3.8); a `<cancel/>` or the end of the transfer's hour ends it
+as not handed over. A `<done/>` for anything but the transfer whose ticket
+went, from the JID it went to, is `<item-not-found/>`.
 
 ### 3.6 Which device
 
@@ -243,12 +271,31 @@ minutes, a confirmed transfer after an hour; both tell the other side so.
 
 ### 3.8 Asking again
 
-A device answers one request at a time. After a request that was
-cancelled or ran out before both confirmed, the sender refuses every
-request for 30 s, and the next one from the same requesting device for a
-gap that starts at 30 s and doubles with each such request, up to an hour
-(`<resource-constraint/>`). A transfer from that device that ends well
-forgets its gap; the gaps last as long as the sender's session.
+One rule, in three parts, all answered `<resource-constraint/>` before any
+transfer key goes out (`OnRequest`):
+
+- A device answers one request at a time. A request whose key was not
+  revealed yet was shown to nobody: a new request takes its place, and
+  the one it displaced is cancelled (`<cancel/>`) with its device backed
+  off as below, though the 30 s for every device does not then refuse
+  the new one. Without that, asking again and never revealing would keep
+  every other device out, unseen; the count of exchanges bounds it.
+- After a request that was cancelled or ran out before both confirmed, the
+  sender refuses every request for 30 s, and the next one from the same
+  requesting device for a gap that starts at 30 s and doubles with each
+  such request, up to an hour. A transfer from that device that ends well
+  forgets its gap; the gaps last as long as the sender's session. The
+  sender keeps a gap for 64 devices; a 65th takes the place of the one
+  whose gap ends first, never of all of them.
+- Whoever asks, under whichever device id, the sender answers at most 5
+  requests with its transfer key in 10 minutes, whether they are then
+  revealed, cancelled or left to run out (`Exchanged`): each is one guess
+  at the code for a party in the middle (section 3.2).
+
+The device id in a request is the asker's word, so whoever can send a
+request in the account's name (the server, a device signed in with the
+password) can make a device of the account wait by asking as it and
+letting the request lapse; asking under new ids meets the count instead.
 
 ## 4. Security considerations
 
@@ -256,12 +303,15 @@ forgets its gap; the gaps last as long as the sender's session.
   shows a code no screen of the user's shows; the host must make the
   comparison explicit, and should ask for the store's unlock before
   `confirm` on the sender. Such a device cannot keep the question on the
-  user's screens: its requests back off (section 3.8).
+  user's screens: its requests back off (section 3.8), and it can hold the
+  user's other devices off for as long as its own gaps last.
 - The server can serve another key for either device id, or answer in
   the other device's place: the two codes then differ. It cannot search
   for keys that make them agree: the commitment fixes the receiver's
   transfer key before the sender's is known, and the sender's is chosen
-  before the receiver's is revealed (section 3.2).
+  before the receiver's is revealed (section 3.2). It gets one chance in
+  2^42 per exchange, and the sender answers 5 exchanges in 10 minutes
+  (section 3.8).
 - A confirmation verifies nothing for OMEMO: the account's trust and its
   other devices' blind trust stay as they were.
 - The parts stay on the upload service until it expires them. They are

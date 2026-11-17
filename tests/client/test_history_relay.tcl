@@ -37,6 +37,8 @@ set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     ::drafts_h::cleanup
     unset -nocomplain ::hr_catchups ::hr_events ::hr_online ::hr_keys ::hr_show ::hr_busy
     set ::tacky_historyrelay::Skew 0
+    set ::tacky_historyrelay::RETRY_MS 15000
+    set ::tacky_historyrelay::RETRY_MAX 20
     set ::hr_peer $::acc/laptop
 }]
 
@@ -380,7 +382,7 @@ test history-relay-holder-answers-only-so-much {a device that asks more often th
 
 # -- the device that asks ----------------------------------------------------
 
-test history-relay-asker-keeps-what-it-asked-for {a device asks a verified device of ours for the messages it cannot read, by their ids, and keeps the answer in place of the run, marked as handed over by that device (transferred_from); a message it did not ask for is not kept, and what is missing is not asked for again; <Relayed> names the device and no message <CatchupDone> is told} \
+test history-relay-asker-keeps-what-it-asked-for {a device asks a verified device of ours for the messages it cannot read, by their ids, and keeps the answer in place of the run, marked as handed over by that device (transferred_from); a message it did not ask for is not kept, and what is missing is not asked for again; <Relayed> names the device, and the chat is told message <CatchupDone> with the count kept, which this module does not take for a catch-up to ask after} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -394,6 +396,9 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [hr_msg 7000000 bob@example.com "nobody asked for this"]] \
             {{bob@example.com s3000000 o3000000}}
         hr_until {[llength $::hr_events]}
+        # The next look is NEXT_MS away, not a catch-up's START_MS: it
+        # finds nobody left to ask and counts that.
+        hr_until {[set [$::_client historyrelay info vars Idle]] > 0}
         set store [list $::_client message messagestore]
         set rows [lmap m [{*}$store rows bob@example.com] {
             if {[dict get $m body] eq ""} continue
@@ -406,7 +411,7 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [lindex $::hr_events 0] $again \
             [llength [lsearch -all -inline [lrange [$::_client conn get_written] $before end] *request*]] $::hr_catchups
     } -result [list ask {s1000000 s2000000 s3000000} {{{secret one} {} 777} {{secret two} {} 777}} 1 \
-        {-count 2 -chats bob@example.com -device 777} 1 0 {}]
+        {-count 2 -chats bob@example.com -device 777} 1 0 {{-jid bob@example.com -count 2}}]
 
 test history-relay-asker-skips-what-no-device-read {a secret chat's unreadable messages and one from a sender the room did not name are never asked for} \
     {*}$hr_env -body {
@@ -657,3 +662,87 @@ test history-relay-asks-after-a-catch-up {a catch-up that stored something start
         }
         list $off [xsearch [hr_written info] -get @to] [catch {$::_client historyrelay ask}]
     } -result [list {} $hr_peer 0]
+
+test history-relay-looks-again-when-nobody-is-there {with something to ask for and no device to ask, it looks again a while later, so a device whose presence comes after the first look is asked; with nobody ever there it stops after so many looks} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set ::tacky_historyrelay::RETRY_MS 20
+        set ::tacky_historyrelay::RETRY_MAX 3
+        set idle [$::_client historyrelay info vars Idle]
+        set timer [$::_client historyrelay info vars Timer]
+        # Nobody online: three looks, then nothing pending.
+        set ::hr_online {}
+        $::_client historyrelay ask
+        hr_until {[set $idle] == 3 && [set $timer] eq ""}
+        after 60
+        update
+        set out [list [set $idle] [set $timer] [llength [hr_infos]]]
+        # Nobody at the first look; the laptop's presence (not its event)
+        # comes before the next.
+        $::_client historyrelay ask
+        set ::hr_online [list $::hr_peer]
+        hr_until {[llength [hr_infos]] > 0}
+        lappend out [hr_infos] [set $idle]
+    } -result [list 3 {} 0 user@example.com/laptop 0]
+
+test history-relay-asks-again-for-what-was-left-out {what an answer named neither as a result nor as missing (left out for its size) is asked of that device again in the next request, and nothing else is; an answer that names nothing it was asked lets the device be a while} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        foreach ts {1000000 2000000 3000000} { hr_unreadable bob@example.com $ts }
+        set first [lsort [lmap m [xsearch [hr_asked $other] msg] { xsearch $m -get @id }]]
+        # 3000000 kept, 2000000 missing, 1000000 left out.
+        hr_tell $other [list [hr_msg 3000000 bob@example.com "three"]] {{bob@example.com s2000000 o2000000}}
+        hr_until {[llength $::hr_events]}
+        hr_quiet
+        $::_client conn clear
+        set second [lmap m [xsearch [hr_asked $other] msg] { xsearch $m -get @id }]
+        # An answer naming nothing that was asked.
+        hr_tell $other {} {{bob@example.com s9 o9}}
+        update
+        list $first $second [llength [$::_client historyrelay Candidates]]
+    } -result {{s1000000 s2000000 s3000000} s1000000 0}
+
+test history-relay-asks-at-a-session's-start {a session's start starts the asking by itself, though no catch-up stored anything} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        hr_quiet
+        set var ::tacky_historyrelay::START_MS
+        set was [set $var]
+        set $var 10
+        try {
+            $::_client bus publish <Ready>
+            set early [llength [hr_infos]]
+            hr_until {[hr_written info] ne ""}
+        } finally {
+            set $var $was
+        }
+        list $early [xsearch [hr_written info] -get @to]
+    } -result [list 0 $hr_peer]
+
+test history-relay-settles-the-runs-at-a-session's-start {a run an earlier build left at its old stamp is put back at the last message it counts when a session starts, and its chat's row is told} \
+    {*}$hr_env -body {
+        set ms [list $::_client message messagestore]
+        set db [set [{*}$ms info vars db]]
+        set a [set [{*}$ms info vars account]]
+        hr_unreadable bob@example.com 1000000
+        $db eval {UPDATE chat_message SET timestamp=9000000 WHERE account_id=$a AND chat_jid='bob@example.com' AND unreadable='run'}
+        set ::hr_items {}
+        tacky listen chatlist <Item> [list apply {{ev} { lappend ::hr_items [dict get $ev -jid] }}]
+        hr_quiet
+        $::_client bus publish <Ready>
+        hr_quiet
+        set out [list [dict get [{*}$ms runOf bob@example.com 1000000] timestamp] [lsort -unique $::hr_items]]
+        unset ::hr_items
+        set out
+    } -result {1000000 bob@example.com}

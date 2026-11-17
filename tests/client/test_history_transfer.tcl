@@ -47,7 +47,7 @@ set ht_env [tacky_env -mock conn -account $acc -extra-setup {
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told ::ht_phases
 }]
 
 # Turn the event loop until $script is true, three seconds at most.
@@ -220,13 +220,14 @@ proc ht_record {row} {
 proc ht_ticket {o sid rows {signer ""}} {
     set plain ""
     foreach r $rows { append plain [ht_record $r] }
-    ht_ticket_parts $o $sid [list [dict create plain $plain]] $signer
+    ht_ticket_parts $o $sid [list [dict create plain $plain rows [llength $rows]]] $signer
 }
 
 # The same with parts of one's own: each a dict {plain BYTES ?aad I?
-# ?tamper 1? ?url U? ?raw 1?}, sealed under the AAD of index I (its own by
-# default), a byte of its ciphertext flipped with tamper, named by U, and
-# BYTES not gzipped first with raw.
+# ?tamper 1? ?url U? ?raw 1? ?rows N? ?size D?}, sealed under the AAD of
+# index I (its own by default), a byte of its ciphertext flipped with
+# tamper, named by U, BYTES not gzipped first with raw, named as N records
+# (1 by default) and D bytes more than it is (0 by default).
 proc ht_ticket_parts {o sid parts {signer ""}} {
     if {$signer eq ""} { set signer [dict get $o h] }
     set key [tacky::crypto::random 32]
@@ -246,14 +247,15 @@ proc ht_ticket_parts {o sid parts {signer ""}} {
         set fh [open [file join $::ht_dir $sid-$i.bin] wb]
         puts -nonewline $fh $ct
         close $fh
-        lappend elems [list [dict getdef $p url https://up.example.com/$sid-$i.bin] $iv [string length $ct]]
+        lappend elems [list [dict getdef $p url https://up.example.com/$sid-$i.bin] $iv \
+            [expr {[string length $ct] + [dict getdef $p size 0]}] [dict getdef $p rows 1]]
         incr i
     }
     set text [::tacky::core::xml::write [j transfer -ns $::NS_HT -sid $sid \
             -key [binary encode base64 $key] -rows 1 {
         foreach e $elems {
-            lassign $e url iv size
-            j part -url $url -iv [binary encode base64 $iv] -size $size -rows 1
+            lassign $e url iv size rows
+            j part -url $url -iv [binary encode base64 $iv] -size $size -rows $rows
         }
     }]]
     set me [::drafts_h::self $::_client]
@@ -326,6 +328,9 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
         set plain [zlib gunzip [tacky::crypto::aead_open [ht_partkey $sid [binary decode base64 [xsearch $doc -get @key]]] \
             [binary decode base64 [xsearch $part -get @iv]] [binary format a*ca*ca* $NS_HT 0 $sid 0 0] $ct]]
         ht_iq result [xsearch $ticket -get @id] {}
+        # The ticket arrived; the history went only once the other says so.
+        set before [ht_event <Done>]
+        ht_iq set d1 [list j done -ns $NS_HT -sid $sid]
         list [xsearch $accepted -get @type] \
             [expr {[xsearch $accepted accepted -get @device] == [$::_client omemo device_id]}] \
             [dict get $asked -device] [expr {[dict get $asked -sas] eq [dict get $::ht_x($sid) sas]
@@ -333,8 +338,8 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
             [dict get $asked -verified] [xsearch $ticket -get @to] [xsearch $doc -get @rows] \
             [string match "*secret one*secret two*" $plain] [string match "*in the clear*" $plain] \
             [ht_row 777] [::tacky_pte_seal::OwnDeviceTrusted [$::_client omemo handle] $acc 888] \
-            [ht_event <Done>]
-    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 \
+            $before [xsearch [ht_answer d1] -get @type] [ht_event <Done>]
+    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 {} result \
         [list -id * -role sender -count 2 -skipped 0 -chats {}]] -match glob
 
 test history-transfer-sender-wants-a-commitment {a request with no commitment to the asking device's key, or one of the wrong size, is refused and nobody is asked} \
@@ -433,6 +438,24 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
             [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
     } -result {{omemo mls} 4 2}
 
+test history-transfer-sender-writes-a-part-when-it-is-full {a part is written as soon as its rows reach the part's size, not once a page of rows was read, so no part passes the bound by more than one row} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [lmap i {1 2 3 4 5} { ht_msg ${i}000000 bob@example.com "secret $i" }]
+        ht_with PART_BYTES 1 {
+            set sid [ht_sid]
+            ht_requested $other $sid
+            $::_client historytransfer confirm -id $sid
+            ht_until {[ht_written ticket] ne ""}
+        }
+        set sealed [lindex [xsearch [ht_written ticket] ticket sealed -ns $NS_S1] 0]
+        set doc [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $NS_HT $sid] \
+            [::xmpp::client::pte_seal::stampOf $sealed] $sealed 777 [dict get $other priv]]]
+        list [llength [xsearch $doc part]] [lmap p [xsearch $doc part] { xsearch $p -get @rows }] [ht_sent_bodies $other $sid]
+    } -result {5 {1 1 1 1 1} {{secret 1} {secret 2} {secret 3} {secret 4} {secret 5}}}
+
 test history-transfer-sender-pages-in-the-primary-key's-order {the export reads a range of the primary key's index per page, never a scan and sort of the table, and a page of a secret chat's rows alone does not end it} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
@@ -495,6 +518,22 @@ test history-transfer-sender-answers-one-request-at-a-time {a second request whi
             [xsearch [ht_answer r3] error resource-constraint -get tag] [ht_row 777]
     } -result [list resource-constraint * 1 resource-constraint {undecided 0}] -match glob
 
+test history-transfer-sender-lets-an-unrevealed-request-give-way {a request whose key was not revealed yet was shown to nobody: the next request takes its place, from another device at once, and the first is cancelled with its device backed off} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set first [ht_sid]
+        ht_iq set r1 [ht_request $first 777]
+        set second [ht_sid]
+        ht_iq set r2 [ht_request $second 888] $acc/desk
+        list [xsearch [ht_answer r1] -get @type] [xsearch [ht_answer r2] -get @type] \
+            [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $first}] [xsearch [ht_written cancel] -get @to] \
+            [expr {[ht_event <Failed>] eq [list -id $first -role sender -reason cancelled]}] \
+            [dict exists [set [lindex [$::_client historytransfer info vars Backoff] 0]] 777] \
+            [$::_client historytransfer active]
+    } -result [list result result 1 $ht_peer 1 1 1]
+
 test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each request of a device that ended unconfirmed its next one waits twice as long, up to an hour, while another device of ours is not held back} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
@@ -502,11 +541,13 @@ test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each re
         ::drafts_h::up $::_client $acc phone
         set refused [lindex [$::_client historytransfer info vars Refused] 0]
         set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set exchanged [lindex [$::_client historytransfer info vars Exchanged] 0]
         set gaps {}
         set out {}
         for {set n 0} {$n < 9} {incr n} {
-            # What the clock would do: the gaps behind us.
+            # What the clock would do: the gaps and the count's window behind us.
             set $refused 0
+            set $exchanged {}
             if {[dict exists [set $backoff] 777]} { dict set $backoff 777 until 0 }
             set sid [ht_sid]
             ht_requested $other $sid r$n
@@ -520,6 +561,72 @@ test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each re
         list $gaps [xsearch [ht_answer again] error resource-constraint -get tag] \
             [xsearch [ht_answer r888] -get @type]
     } -result {{30000 60000 120000 240000 480000 960000 1920000 3600000 3600000} resource-constraint result}
+
+test history-transfer-sender-counts-the-exchanges-it-answers {whoever asks and under whichever device id, at most five requests in ten minutes are answered with this device's transfer key; the sixth is refused before any key goes out, and one is answered again once the window moved on} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set refused [lindex [$::_client historytransfer info vars Refused] 0]
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set exchanged [lindex [$::_client historytransfer info vars Exchanged] 0]
+        set out {}
+        for {set n 0} {$n < 5} {incr n} {
+            # The waits after an unconfirmed request behind us, the count not.
+            set $refused 0
+            set $backoff {}
+            set sid [ht_sid]
+            lappend out [xsearch [ht_requested $other $sid r$n] -get @type]
+            $::_client historytransfer cancel -id $sid
+        }
+        set $refused 0
+        set $backoff {}
+        ht_iq set r5 [ht_request [ht_sid] 888]
+        set sixth [ht_answer r5]
+        lappend out [xsearch $sixth error resource-constraint -get tag] [xsearch $sixth accepted -get @key]
+        set $exchanged [lmap at [set $exchanged] { expr {$at - 600001} }]
+        lappend out [xsearch [ht_requested $third [ht_sid] r6] -get @type]
+    } -result {result result result result result resource-constraint {} result}
+
+test history-transfer-sender-keeps-so-many-waits {the back-off is kept for 64 requesting devices; a new one takes the place of the one whose wait ends first, not of all of them} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set far [expr {[clock milliseconds] + 3000000}]
+        for {set d 1000} {$d < 1064} {incr d} {
+            dict set $backoff $d [dict create gap 3600000 until [expr {$far + $d}]]
+        }
+        # 1005 is the one whose wait ends first.
+        dict set $backoff 1005 until [expr {$far - 1}]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer cancel -id $sid
+        list [dict size [set $backoff]] [dict exists [set $backoff] 1005] [dict exists [set $backoff] 777] \
+            [dict exists [set $backoff] 1000] [dict exists [set $backoff] 1063]
+    } -result {64 0 1 1 1}
+
+test history-transfer-sender-waits-for-the-other-to-keep-it {once the ticket is answered the sender waits (<Progress> wait) and says nothing went; a <done/> for another transfer or from another device of ours is refused, and a cancel while it waits ends it as not handed over} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        set ::ht_phases {}
+        tacky listen historytransfer <Progress> [list apply {{ev} { lappend ::ht_phases [dict get $ev -phase] }}]
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_written ticket] ne ""}
+        ht_iq result [xsearch [ht_written ticket] -get @id] {}
+        set out [list [lindex $::ht_phases end] [ht_event <Done>]]
+        ht_iq set d1 [list j done -ns $NS_HT -sid [ht_sid]]
+        ht_iq set d2 [list j done -ns $NS_HT -sid $sid] $acc/desk
+        lappend out [xsearch [ht_answer d1] error item-not-found -get tag] \
+            [xsearch [ht_answer d2] error item-not-found -get tag] [$::_client historytransfer active]
+        ht_iq set c1 [list j cancel -ns $NS_HT -sid $sid]
+        lappend out [ht_event <Done>] [ht_event <Failed>] [$::_client historytransfer active]
+    } -result [list wait {} item-not-found item-not-found 1 {} [list -id * -role sender -reason cancelled] 0] -match glob
 
 test history-transfer-sender-needs-the-asking-device's-seal-key {a device that published no seal key gets nothing: the transfer ends and says so} \
     {*}$ht_env -body {
@@ -543,7 +650,12 @@ test history-transfer-says-which-device-it-is {another device of ours is told th
 # -- a backend that moves no files ------------------------------------------
 
 # The slot, without the disco and the iq: file.tcl's own suites have those.
+# With ::ht_slot_hold set the answer waits in ::ht_slot_held.
 snit::method tacky_file slot {args} {
+    if {[info exists ::ht_slot_hold]} {
+        set ::ht_slot_held $args
+        return
+    }
     after 0 [list {*}[dict get $args -command] [dict create \
         put_url https://up.example.com/put/[dict get $args -name] \
         get_url https://up.example.com/[dict get $args -name] headers {Authorization tok} max_file_size 0]]
@@ -560,7 +672,7 @@ set ht_mem_env [tacky_env -mock conn -account $acc -backend-args {-transfer memo
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told ::ht_phases
 }]
 
 test history-transfer-host-uploads-the-parts {where the backend moves no files the sender hands each part to the host with its slot, and the ticket names the slot's GET URL once the host says it is up} \
@@ -601,6 +713,26 @@ test history-transfer-host-upload-that-fails-ends-the-transfer {a part the host 
         list [ht_event <Failed>] [ht_written ticket]
     } -result [list [list -id * -role sender -reason upload] {}] -match glob
 
+test history-transfer-host-hears-of-no-slot-for-a-transfer-that-ended {a slot that comes after the transfer ended is not handed to the host and nothing waits on it} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set ::ht_slot_hold 1
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer confirm -id $sid
+        ht_until {[info exists ::ht_slot_held]}
+        $::_client historytransfer cancel -id $sid
+        {*}[dict get $::ht_slot_held -command] [dict create put_url https://up.example.com/put/x \
+            get_url https://up.example.com/x headers {} max_file_size 0]
+        update
+        unset -nocomplain ::ht_slot_hold ::ht_slot_held
+        list [ht_event <Upload>] [array size [lindex [$::_client historytransfer info vars Host] 0]] \
+            [dict get [ht_event <Failed>] -reason]
+    } -result {{} 0 cancelled}
+
 test history-transfer-host-fetches-the-parts {where the backend moves no files the receiver asks the host for each part and keeps its rows from the bytes it is given} \
     {*}$ht_mem_env -body {
         set other [::drafts_h::other $acc 777]
@@ -634,7 +766,7 @@ test history-transfer-host-fetch-that-fails-ends-the-transfer {a part the host c
 
 # -- the device that asks ----------------------------------------------------
 
-test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read; OMEMO trust is left as it was} \
+test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read, and tells each chat as a catch-up does (message <CatchupDone> with the count kept there), so an open one reads its page again; OMEMO trust is left as it was} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
@@ -643,6 +775,8 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             {*}$store absorbUnreadable bob@example.com \
                 [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
         }
+        set ::ht_told {}
+        tacky listen message <CatchupDone> [list apply {{ev} { lappend ::ht_told [dict get $ev -jid] [dict get $ev -count] }}]
         set sid [ht_asked $other]
         set shown [ht_event <Accepted>]
         $::_client historytransfer confirm -id $sid
@@ -653,8 +787,10 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             [expr {[dict get $shown -sas] eq [dict get $::ht_x($sid) sas] && [dict get $shown -sas_emoji] eq [ht_code $sid]
                 && $::ht_revealed}] [xsearch [ht_answer t1] -get @type] \
             [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] \
-            [{*}$store unreadCount bob@example.com] [ht_row 777] [ht_event <Done>]
-    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} \
+            [{*}$store unreadCount bob@example.com] [ht_row 777] $::ht_told \
+            [xsearch [ht_written done] -get @to] [expr {[xsearch [ht_written done] done -get @sid] eq $sid}] \
+            [ht_event <Done>]
+    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} {bob@example.com 2} $ht_peer 1 \
         [list -id * -role receiver -count 2 -skipped 0 -chats bob@example.com]] -match glob
 
 test history-transfer-receiver-marks-what-was-handed-over {a kept row carries the sending device's id and no sender fingerprint: it is not shown as read and trusted here} \
@@ -686,9 +822,11 @@ test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the rea
         ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
             [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"]]]]]
         ht_until {[ht_event <Done>] ne ""}
+        # What a catch-up's <CatchupDone> would alert for: the live message
+        # alone, never a handed-over one above the mark.
         list [ht_bodies bob@example.com] [dict get [{*}$store ownRead bob@example.com] read_ts] \
-            [{*}$store unreadCount bob@example.com]
-    } -result {{{secret one} {live, unread} {secret two}} 1000000 2}
+            [{*}$store unreadCount bob@example.com] [lmap r [{*}$store unreadTail bob@example.com 0 10] { lindex $r 3 }]
+    } -result {{{secret one} {live, unread} {secret two}} 1000000 2 {{live, unread}}}
 
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {
@@ -845,7 +983,9 @@ test history-transfer-active-while-one-runs {`active` answers 1 from a request u
         lappend out [{*}$ht active]
         ht_iq result [xsearch [ht_written ticket] -get @id] {}
         lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
-    } -result {0 1 1 0 1 0 1 1 1 0}
+        ht_iq set d2 [list j done -ns $NS_HT -sid $sid]
+        lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
+    } -result {0 1 1 0 1 0 1 1 0 1 1 0}
 
 # -- what may go wrong on the way -------------------------------------------
 
@@ -873,11 +1013,54 @@ test history-transfer-receiver-refuses-a-gzip-bomb {a part that inflates past th
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         ht_with PART_MAX 1048576 {
-            set sid [ht_received $other [list [dict create plain [string repeat 0 [expr {4 * 1048576}]]]]]
+            # One well-formed record past the bound: without the bound on
+            # what a part inflates to it would parse.
+            set n [expr {4 * 1048576}]
+            set sid [ht_received $other [list [dict create plain "$n\n[string repeat 0 $n]"]]]
             ht_until {[ht_event <Failed>] ne ""}
         }
         list [ht_event <Failed>] [ht_bodies bob@example.com]
     } -result [list [list -id * -role receiver -reason bad_part] {}] -match glob
+
+test history-transfer-receiver-holds-a-part-to-its-ticket {a part of another size than the ticket names, or with another number of records, ends the transfer and nothing of it is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set rec [ht_record [ht_msg 1000000 bob@example.com "secret one"]]
+        set out {}
+        foreach flaw [list {size 1} {rows 2} {rows 0}] {
+            set ::ht_events {}
+            set sid [ht_received $other [list [dict create plain $rec {*}$flaw]]]
+            ht_until {[ht_event <Failed>] ne ""}
+            lappend out [dict get [ht_event <Failed>] -reason] [ht_bodies bob@example.com]
+        }
+        set out
+    } -result {bad_part {} bad_part {} bad_part {}}
+
+test history-transfer-receiver-refuses-a-ticket-not-made-for-it {a ticket the right device signed and sealed for another transfer, and one it sealed to another device, are both refused and nothing is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set out {}
+        foreach flaw {context to} {
+            set ::ht_events {}
+            set sid [ht_asked $other]
+            $::_client historytransfer confirm -id $sid
+            set text [::tacky::core::xml::write [j transfer -ns $NS_HT -sid $sid \
+                -key [binary encode base64 [tacky::crypto::random 32]] -rows 0]]
+            set me [::drafts_h::self $::_client]
+            set to [expr {$flaw eq "to" ? [list [dict get $third dev] [dict get $third pub]]
+                : [list [dict get $me dev] [dict get $me pub]]}]
+            set context [list $NS_HT [expr {$flaw eq "context" ? [ht_sid] : $sid}]]
+            set sealed [::xmpp::client::pte_seal::seal $context [clock microseconds] $text [list $to] \
+                [dict get $other h] $NS_S1]
+            ht_iq set t-$flaw [list j ticket -ns $NS_HT -sid $sid [list j #as-is $sealed]]
+            ht_until {[ht_event <Failed>] ne ""}
+            lappend out [dict get [ht_event <Failed>] -reason] [ht_bodies bob@example.com]
+        }
+        set out
+    } -result {bad_ticket {} bad_ticket {}}
 
 test history-transfer-receiver-refuses-a-malformed-record {a part whose records do not parse as length and bytes is refused} \
     {*}$ht_env -body {
@@ -1084,3 +1267,48 @@ test history-transfer-sender-ends-on-an-upload-that-fails {a part the account's 
         } finally { unset ::ht_upload_fails }
         list [ht_event <Failed>] [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $sid}] [ht_written ticket]
     } -result [list [list -id * -role sender -reason upload] 1 {}] -match glob
+
+test history-transfer-run-stands-where-what-it-counts-is {after some of a day's unreadable messages were handed over, the run that still counts the rest says how many and stands at the last of them, not after the messages that came; with none left it goes} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        # One day: an unreadable message early, then three more later.
+        foreach ts {1000000 5000000 6000000 7000000} {
+            {*}$store absorbUnreadable bob@example.com \
+                [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
+        }
+        set before [dict get [{*}$store runOf bob@example.com 1000000] timestamp]
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 5000000 bob@example.com "five"] [ht_msg 6000000 bob@example.com "six"] \
+            [ht_msg 7000000 bob@example.com "seven"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        set run [{*}$store runOf bob@example.com 1000000]
+        set order [lmap m [{*}$store rows bob@example.com] { expr {[dict get $m body] eq "" ? "run" : [dict get $m body]} }]
+        list [expr {$before >= 7000000}] [dict get $run timestamp] [dict get $run run not_for_us] \
+            [dict get $run run first_ts] [dict get $run run last_ts] $order [{*}$store settleRuns]
+    } -result {1 1000000 1 1000000 1000000 {run five six seven} {}}
+
+test history-transfer-settle-runs-moves-a-stale-run {settleRuns puts a run an earlier build left at its old stamp back at the last message it counts, with its counts read again, and names the chat; a run already in place is left} \
+    {*}$ht_env -body {
+        set store [list $::_client message messagestore]
+        foreach ts {1000000 2000000} {
+            {*}$store absorbUnreadable bob@example.com \
+                [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
+        }
+        {*}$store absorbUnreadable carol@example.com \
+            [dict create timestamp 3000000 server_id s3 origin_id o3 from_jid carol@example.com] crypto
+        # What an earlier build left: one counted message taken out, the
+        # run at its old stamp, after a message that came since.
+        set db [ht_db]
+        set a [ht_account]
+        $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$a AND chat_jid='bob@example.com' AND timestamp=2000000}
+        {*}$store store [list [ht_msg 2500000 bob@example.com "came later"]]
+        $db eval {UPDATE chat_message SET timestamp=9000000 WHERE account_id=$a AND chat_jid='bob@example.com' AND unreadable='run'}
+        set moved [{*}$store settleRuns]
+        set run [{*}$store runOf bob@example.com 1000000]
+        list $moved [dict get $run timestamp] [dict get $run run not_for_us] [dict get $run run last_ts] \
+            [dict get [{*}$store runOf carol@example.com 3000000] timestamp] [{*}$store settleRuns]
+    } -result {bob@example.com 1000000 1 1000000 3000000 {}}

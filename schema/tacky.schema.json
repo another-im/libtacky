@@ -6295,7 +6295,7 @@
       },
       "events": {
         "Relayed": {
-          "doc": "Another device of the account handed over messages this one could not read; they are stored in place of the runs that counted them, and each chat has been told as a history transfer tells it (chats and chatlist events; no message <CatchupDone>). One per answer that brought any.",
+          "doc": "Another device of the account handed over messages this one could not read; they are stored in place of the runs that counted them, and each chat has been told as a history transfer tells it (chats and chatlist events, and message <CatchupDone> with the count kept there, on which a host reads an open chat again). One per answer that brought any.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -6408,7 +6408,7 @@
           }
         },
         "Done": {
-          "doc": "The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.",
+          "doc": "The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device said it kept the rows (its <done/>), not when the ticket merely arrived.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -6436,7 +6436,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "doc": "The transfer's id."},
-            "reason": {"type": "string", "doc": "One word: `cancelled` (here or there), `expired` (nobody confirmed in five minutes, or the transfer took over an hour), `busy` (the other device is answering another request, or was asked too soon after one that ended unconfirmed: 30 s after any, and from the same device a gap that doubles each time, up to an hour), `unsupported` (it has no OMEMO identity or does not speak this), `offline`, `refused`, `unknown_device` (no key pinned for the other device yet; its bundle is asked for, try again), `key_changed`, `bad_commit` (sender: the key the asking device revealed is not the one it committed to; the asking device hears `refused`), `no_seal_key` (the asking device has published no seal key yet), `export`, `upload`, `download`, `bad_ticket`, `bad_part`, `import`."},
+            "reason": {"type": "string", "doc": "One word: `cancelled` (here or there), `expired` (nobody confirmed in five minutes, or the transfer took over an hour), `busy` (the other device is answering another request, was asked too soon after one that ended unconfirmed: 30 s after any, and from the same device a gap that doubles each time, up to an hour, or answered 5 requests in the last 10 minutes), `unsupported` (it has no OMEMO identity or does not speak this), `offline`, `refused`, `unknown_device` (no key pinned for the other device yet; its bundle is asked for, try again), `key_changed`, `bad_commit` (sender: the key the asking device revealed is not the one it committed to; the asking device hears `refused`), `no_seal_key` (the asking device has published no seal key yet), `export`, `upload`, `download`, `bad_ticket`, `bad_part`, `import`."},
             "role": {"type": "string", "doc": "`receiver` or `sender`, as in <Done>."}
           }
         },
@@ -6447,7 +6447,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "done": {"type": "int"},
             "id": {"type": "string", "doc": "The transfer's id."},
-            "phase": {"type": "string", "doc": "Sender: `export` (messages written), `upload` (parts uploaded). Receiver: `download` (parts fetched), `import` (messages stored)."},
+            "phase": {"type": "string", "doc": "Sender: `export` (messages written), `upload` (parts uploaded), `wait` (since 1.3.0: the ticket is with the other device, which has yet to confirm, fetch and keep; <Done> follows only when it says it did). Receiver: `download` (parts fetched), `import` (messages stored)."},
             "role": {"type": "string", "doc": "`receiver` or `sender`."},
             "total": {"type": "int", "doc": "0 while not known."}
           }

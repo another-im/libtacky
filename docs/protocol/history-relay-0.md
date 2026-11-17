@@ -148,7 +148,8 @@ user still verifies. It keeps only messages it asked for in this request,
 as a transfer's rows are kept (history-transfer-0.md 3.5: in place of the
 run, `transferred_from` set to the holder's device id, without the sending
 device's fingerprint, the read mark moved no further than a transfer moves
-it), and tells each chat as a transfer does.
+it), and tells each chat as a transfer does (message `<CatchupDone>` with
+the count kept there; one it tells itself starts no asking).
 
 ### 3.4 When a device asks, and whom
 
@@ -166,15 +167,24 @@ device of its own is matched to no resource online. Present devices first
 (away, xa and dnd after), then the one whose OMEMO messages were read here
 last. One device at a time, one request at a time, 500 ms between two.
 
-When: 10 s after the last catch-up that stored something (a catch-up of many
-chats tells many); when an own device that speaks this comes online; when
+When: 10 s after a session starts (a device that still holds messages it
+cannot read asks though nothing new came; first its runs are settled where
+an earlier build left them, history-transfer-0.md 3.5), and 10 s after the last catch-up
+that stored something (a catch-up of many chats tells many); when an own device that speaks this comes online; when
 the user verifies an own device; when the host says so (`historyrelay
 ask`); once when a history transfer on this device ends. Never while a
 history transfer is under way here (it would fetch twice); what the
-transfer did not bring is asked of the others when it ends.
+transfer did not bring is asked of the others when it ends. While there is
+something to ask for and no device to ask (right after a sign-in the other
+devices' presence and caps are often not in yet, or the ones there are
+deaf), it looks again every 15 s, 20 times in a row at most, counted from
+the last of the above or the last request.
 
-A message asked of a device is not asked of that device again in the
-session, whatever came of it. A device that refused, did not answer within
+A message a device answered, with a `<result/>` or a `<missing/>`, is not
+asked of that device again in the session, nor one asked in a request that
+failed; one the answer left out of both lists (3.3) is asked for again in a
+later request. An answer that names nothing it was asked counts as one
+that gave nothing to keep. A device that refused, did not answer within
 5 s (`<info/>`) or 30 s (the request), or gave nothing to keep is not asked
 for 10 minutes; one that answered `<resource-constraint/>` for an hour. A
 device asleep answers nothing (servers push for messages with a body, not

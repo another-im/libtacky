@@ -47,7 +47,8 @@
 # WINDOW_MS per device. The setting `history_relay` "0" turns the answering
 # off (the asking too).
 #
-# The asker asks START_MS after the last catch-up that stored something,
+# The asker asks START_MS after a session starts and after the last
+# catch-up that stored something,
 # when an own device that speaks this comes online or is verified, once
 # when a history transfer here ends (never while one runs), and when told
 # to (`ask`): the messages its runs count and its placeholders, newest
@@ -56,9 +57,11 @@
 # the one active last). It keeps what comes as a transfer's rows are kept
 # (messagestore adoptTransferred: in place of the run, `transferred_from`
 # the holder's device id, no sender_fp) and tells the chats as a transfer
-# does. What a device said it has not, or left out, is not asked of it
-# again in this session; a device that answered nothing usable is not
-# asked for DEAF_MS, one at its bound for BOUND_MS.
+# does. What a device said it has not is not asked of it again in this
+# session; what it left out for its answer's size is, in a later request.
+# A device that answered nothing usable is not asked for DEAF_MS, one at
+# its bound for BOUND_MS. With something to ask
+# for and nobody to ask it looks again every RETRY_MS, RETRY_MAX times.
 #
 # Tacky API (historyrelay):
 #   ask                        ask now; -> how many messages are asked for
@@ -90,6 +93,12 @@ snit::type tacky_historyrelay {
     # requests.
     typevariable START_MS 10000
     typevariable NEXT_MS 500
+    # How often, and how many times in a row, it looks again for a device
+    # to ask while there is something to ask for and nobody to ask: right
+    # after a sign-in the other devices' presence and caps are often not in
+    # yet, and a device may be deaf for a while.
+    typevariable RETRY_MS 15000
+    typevariable RETRY_MAX 20
     # How long a device that answered nothing usable is not asked again,
     # and one that said it answered us enough this hour.
     typevariable DEAF_MS 600000
@@ -115,6 +124,11 @@ snit::type tacky_historyrelay {
     variable Served {}
     # Request ids answered, the last few hundred: a request is answered once.
     variable Seen {}
+    # 1 while this module tells a chat what it kept (message <CatchupDone>),
+    # which is not a catch-up to ask after.
+    variable Telling 0
+    # How many times in a row Pump found nobody to ask.
+    variable Idle 0
 
     constructor args {
         $self configurelist $args
@@ -123,6 +137,9 @@ snit::type tacky_historyrelay {
         $client iq handler get $NS [mymethod OnInfo]
         $client caps addFeature $NS
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchup]
+        # And at every session's start: a device that still holds messages
+        # it cannot read asks, though no catch-up stored anything this time.
+        $client bus subscribe $self <Ready> [mymethod OnSession]
         $client bus subscribe $self presence:<Changed> [mymethod OnPresence]
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrust]
         $client bus subscribe $self historytransfer:<Done> [mymethod OnTransferEnd]
@@ -315,8 +332,22 @@ snit::type tacky_historyrelay {
     # A catch-up that stored something: asked START_MS after the last one,
     # when the walk has settled (a catch-up of many chats tells many).
     method OnCatchup {args} {
+        if {$Telling} return
         if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
+        set Idle 0
+        after cancel $Timer
+        set Timer [after $START_MS [mymethod Pump]]
+    }
+
+    # A session started: asked START_MS later, as after a catch-up. Runs
+    # an earlier build left at their old stamps are put where they belong
+    # first (messagestore settleRuns), and their chats' rows told.
+    method OnSession {args} {
+        if {![catch {$client message messagestore settleRuns} moved]} {
+            foreach chat $moved { catch {$client chatlist EmitEntry $chat} }
+        }
+        set Idle 0
         after cancel $Timer
         set Timer [after $START_MS [mymethod Pump]]
     }
@@ -360,6 +391,7 @@ snit::type tacky_historyrelay {
         set n [llength [$self Wanted "" $ASK_MAX]]
         after cancel $Timer
         set Timer ""
+        set Idle 0
         $self Pump
         return $n
     }
@@ -442,9 +474,18 @@ snit::type tacky_historyrelay {
         foreach jid [$self Candidates] {
             if {![llength [$self Wanted $jid 1]]} continue
             set Out [dict create rid "" jid $jid device "" asked {}]
+            set Idle 0
             $client iq request -type get -to $jid -timeout $INFO_TIMEOUT_MS \
                 -payload [j info -ns $NS] -command [mymethod OnInfoAnswer $jid]
             return
+        }
+        # Nobody to ask now. While there is something to ask for, look
+        # again: a device of ours may come online, its caps arrive or its
+        # deafness end. RETRY_MAX times, counted from the last catch-up,
+        # session start, `ask` or request.
+        if {$Idle < $RETRY_MAX && [llength [$self Wanted "" 1]]} {
+            incr Idle
+            $self Soon $RETRY_MS
         }
     }
 
@@ -525,20 +566,46 @@ snit::type tacky_historyrelay {
         set me [$self Me]
         set asked [dict get $Out asked]
         set rows {}
+        # What the answer named, as a result or as missing.
+        set answered {}
         xsearch $doc result -ns urn:xmpp:mam:2 -script el {
             set row ""
             catch {set row [::tacky_backup::RowFromResult $el $me]}
             if {$row eq ""} continue
             # Only what was asked for is kept: a device answers questions,
             # it does not get to add to the store what it likes.
-            if {![dict exists $asked [Key [dict get $row chat_jid] [dict get $row server_id] [dict get $row origin_id]]]
-                    && ![dict exists $asked [Key [dict get $row chat_jid] [dict get $row server_id] ""]]
-                    && ![dict exists $asked [Key [dict get $row chat_jid] "" [dict get $row origin_id]]]} continue
+            set hit ""
+            set chat [dict get $row chat_jid]
+            foreach key [list [Key $chat [dict get $row server_id] [dict get $row origin_id]] \
+                    [Key $chat [dict get $row server_id] ""] [Key $chat "" [dict get $row origin_id]]] {
+                if {[dict exists $asked $key]} { set hit $key; break }
+            }
+            if {$hit eq ""} continue
+            dict set answered $hit 1
             lappend rows $row
         }
+        xsearch $doc missing -script m {
+            set key [Key {*}[xsearch $m -get {@chat @id @origin}]]
+            if {[dict exists $asked $key]} { dict set answered $key 1 }
+        }
         set Out ""
+        # What the holder named in neither list it left out for the size of
+        # its answer: asked of it again in a later request. An answer that
+        # names nothing it was asked would have the same asked forever: the
+        # device is let be a while instead.
+        if {![dict size $answered]} {
+            jlog inform "historyrelay: our device at $jid answered nothing it was asked"
+            $self Drop $jid
+            return
+        }
+        set mine [dict getdef $Asked $jid {}]
+        dict for {key -} $asked {
+            if {![dict exists $answered $key]} { dict unset mine $key }
+        }
+        dict set Asked $jid $mine
         set count 0
         set chats {}
+        set kept {}
         set stamps {}
         if {[llength $rows] && [catch {$client message messagestore adoptAllTransferred $rows $dev} stamps]} {
             # The store's fault, not the device's: it stays askable.
@@ -552,16 +619,23 @@ snit::type tacky_historyrelay {
                 incr count
                 set chat [dict get $row chat_jid]
                 if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
+                dict incr kept $chat
             }
         }
+        # Told as a history transfer tells them (historytransfer Finish):
+        # the read mark no further than markTransferredRead moves it, the
+        # chat list, and message <CatchupDone> with the count, on which a
+        # host reads an open chat's page again.
         dict for {chat ts} $chats {
-            # T2: the history-transfer lane's read mark; without it the
-            # mark stays (markOwnRead would read live unread messages).
             catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
-            # Told as a history transfer tells them (historytransfer Finish):
-            # an open chat reloads on these, not on a catch-up of ours.
             catch {$client chatlist EmitEntry $chat}
+            set Telling 1
+            try {
+                $client emit message <CatchupDone> -jid $chat -count [dict get $kept $chat]
+            } finally {
+                set Telling 0
+            }
         }
         if {!$count} {
             # Nothing to keep: let it be a while.
