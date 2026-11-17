@@ -309,7 +309,9 @@ check "a backup key of 31 bytes is refused before the ABI" {[ecode {tacky::olm b
 set rk [tacky::olm backup recovery_key $bk]
 check "the recovery key: twelve groups of four, Es first" {[regexp {^Es[1-9A-HJ-NP-Za-km-z]{2}( [1-9A-HJ-NP-Za-km-z]{4}){11}$} $rk]}
 check "  reads back to the key, spaces or none" {[tacky::olm backup recovery_secret $rk] eq $bk && [tacky::olm backup recovery_secret [string map {" " ""} $rk]] eq $bk}
-set typo [string replace $rk 5 5 [expr {[string index $rk 5] eq "a" ? "b" : "a"}]]
+# A typo that is no base58 digit (0 is not in the alphabet): a flipped digit
+# can land on another key whose parity byte happens to hold, once in 256 runs.
+set typo [string replace $rk 5 5 0]
 check "  a typo is ENCODING, in words" {[ecode {tacky::olm backup recovery_secret $typo}] eq $OLM_ENCODING && [string match "*not a recovery key" [errmsg {tacky::olm backup recovery_secret $typo}]]}
 
 # =============================================================================
