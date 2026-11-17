@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- MatrixRTC: `groupcall decline` of a Matrix ring sends MSC4310's
+  decline to the room, and the callee's decline of a call we started in
+  a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
+  row `declined`); in a room the decliners are listed in the state's new
+  `declined`.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

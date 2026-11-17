@@ -59,7 +59,9 @@
 # call is the chat's call-invite row (XEP-0482's shape: kind call, room
 # the chat's bare JID, id <room_id>#m.call) and groupcall <Invited>; its
 # lifetime running out makes it missed, the call ending (no live member
-# left) ended, our joining joined, our decline declined. A legacy
+# left) ended, our joining joined, our decline declined (and the room told
+# with MSC4310's decline of the ring, SendDecline). A decline of our own
+# ring (OnDecline) ends our call in a DM and marks the member in a room. A legacy
 # m.call.invite still ringing in the same DM is ended by the ring
 # (SupersedeLegacy: rejected busy; the newer call wins, design §6).
 #
@@ -1110,6 +1112,8 @@ snit::type tacky_matrixrtc {
         set from [expr {[RoomShaped $jid] ? "$jid/[string range $sender 1 end]" : $inviter}]
         set invite [dict create kind call room $jid id [$self InviteId $jid] video $video \
             inviter $inviter matrixrtc 1]
+        # The ring's event id, what our decline relates to (MSC4310).
+        if {$evid ne ""} { dict set invite ring $evid }
         set ts [clock microseconds]
         set msg [dict create timestamp $ts chat_jid $chat from_jid $from \
             body [expr {$video ? "Group video call" : "Group call"}] server_status "" \
@@ -1137,11 +1141,44 @@ snit::type tacky_matrixrtc {
         }
     }
 
-    # A decline (MSC4310): our own other device's settles our ring.
+    # A decline (MSC4310, `m.relates_to` the ring it turns down). Our own
+    # other device's settles our ring here. Someone else's of the ring we
+    # sent: in a DM the peer's ends our call (nobody else is coming: the
+    # ring stops, <Left> and the ended <State> say `declined`, the chat's
+    # call row reads declined), unless the peer is in the call already; in
+    # a room it marks that member only (the state's `declined`), the call
+    # going on for whoever joins.
     method OnDecline {jid ev} {
         lassign [$self Me] me
-        if {[dict get $ev sender] ne $me} return
-        $self SettleRows $jid declined
+        set c [dict get $ev content]
+        set relates [expr {$c eq "" ? "" : [J jval $c m.relates_to event_id]}]
+        set sender [dict get $ev sender]
+        if {$sender eq $me} {
+            $self SettleRows $jid declined
+            return
+        }
+        if {![dict exists $Sess $jid] || ![dict get $Sess $jid ours]} return
+        set ring [dict getdef [dict get $Sess $jid] ring_id ""]
+        if {$ring eq "" || $relates ne $ring} {
+            jlog inform "matrixrtc: a decline in $jid of no ring of ours ($relates) ignored"
+            return
+        }
+        foreach {k m} [$self Live $jid] {
+            if {[dict get $m user] eq $sender} {
+                jlog inform "matrixrtc: a decline in $jid from $sender, who is in the call, ignored"
+                return
+            }
+        }
+        if {[RoomShaped $jid]} {
+            dict set Sess $jid declined $sender 1
+            $self Touch $jid
+            return
+        }
+        set peer ""
+        catch {set peer [[$self Matrix] PeerMxid $jid]}
+        if {$sender ne $peer} return
+        jlog inform "matrixrtc: $sender declined our call in $jid"
+        $self Leave $jid declined
     }
 
     # =====================================================================
@@ -1357,9 +1394,15 @@ snit::type tacky_matrixrtc {
             dict set Sess $jid rang 1
             set peer [expr {[RoomShaped $jid] ? "" : [[$self Matrix] PeerMxid $jid]}]
             $self Send $jid [V W_NOTIFY] [RingContent $peer [dict get $Sess $jid event_id] \
-                [dict get $Sess $jid video] [clock milliseconds]] {} [myproc Ignore]
+                [dict get $Sess $jid video] [clock milliseconds]] {} [mymethod OnRingSent $jid $n]
         }
         $self WaitRoom $jid $n 0
+    }
+
+    # Our ring's event id, what a decline of it relates to (MSC4310).
+    method OnRingSent {jid n verdict answer} {
+        if {![$self Current $jid $n] || $verdict ne "ok"} return
+        dict set Sess $jid ring_id [dict get $answer event]
     }
 
     # The room id, needed for the token and the keys: a DM made by our
@@ -2350,9 +2393,11 @@ snit::type tacky_matrixrtc {
         foreach k [dict keys [dict get $s peers]] { $self PeerLeft $jid $k "session ended" }
         $self Teardown $jid
         set since [dict get $s since]
-        if {$since > 0 && [$client has message]} {
-            set call [dict create state ended direction [expr {[dict get $s ours] ? "out" : "in"}] \
-                duration_ms [expr {([clock microseconds] - $since) / 1000}] \
+        set declined [expr {$reason eq "declined"}]
+        if {($since > 0 || $declined) && [$client has message]} {
+            set call [dict create state [expr {$declined ? "declined" : "ended"}] \
+                direction [expr {[dict get $s ours] ? "out" : "in"}] \
+                duration_ms [expr {$declined || $since <= 0 ? 0 : ([clock microseconds] - $since) / 1000}] \
                 video [dict get $s video] sid [$self InviteId $jid] reason ""]
             catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
         }
@@ -2415,8 +2460,11 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid level_sent ""
     }
 
-    # groupcall decline of a Matrix ring: the row declined (the MSC4310
-    # decline event is for 1.3.x).
+    # groupcall decline of a Matrix ring: the row declined, and the room
+    # told with MSC4310's decline (org.matrix.msc4310.rtc.decline,
+    # `m.relates_to` an m.reference to the ring), a timeline event sent
+    # in the clear as our ring is (the caller's client stops ringing and,
+    # in a DM, ends its call; our other devices settle their rows).
     method Decline {args} {
         array set opts {-chat "" -timestamp ""}
         array set opts $args
@@ -2425,7 +2473,19 @@ snit::type tacky_matrixrtc {
                 || [dict get $at state] ne ""} return
         $self Ms setInviteState $opts(-chat) $opts(-timestamp) declined
         $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        set inv [dict get $at invite]
+        $self SendDecline [Bare [dict getdef $inv room $opts(-chat)]] [dict getdef $inv ring ""]
         return
+    }
+
+    # MSC4310's decline of the ring RING (its event id) into the chat JID;
+    # nothing for a ring we know no id of.
+    method SendDecline {jid ring} {
+        if {$ring eq ""} return
+        set c [J jobj m.relates_to [J jobj rel_type [J jstr m.reference] event_id [J jstr $ring]]]
+        if {[catch {$self Send $jid [V T_DECLINE] $c {} [myproc Ignore]} err]} {
+            jlog inform "matrixrtc: the decline of $ring in $jid not sent: $err"
+        }
     }
 
     # groupcall set_video: our camera on or off.
@@ -2647,8 +2707,12 @@ snit::type tacky_matrixrtc {
         set since 0
         set warning ""
         set preview {}
+        set declined {}
         if {$in} {
             set s [dict get $Sess $jid]
+            foreach who [dict keys [dict getdef $s declined {}]] {
+                lappend declined [MxidJid $who [$self Gateway $jid]]
+            }
             set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
             set video [dict get $s video]
             set camera [dict get $s camera]
@@ -2658,7 +2722,8 @@ snit::type tacky_matrixrtc {
         }
         dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
             warning $warning since $since video $video camera $camera preview $preview \
-            count $count participants $people kind matrixrtc focus [$self FocusView $jid]
+            count $count participants $people kind matrixrtc focus [$self FocusView $jid] \
+            declined $declined
     }
 
     method Touch {jid} {

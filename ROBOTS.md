@@ -1399,6 +1399,14 @@ pcs' sids are `<chat>#sub` and `<chat>#pub`; calls.tcl's RemotePc asks
 stubs the native parts in the real shapes over the matrix fixture, whose
 gateway it extends with this extension's iqs; test_matrixrtc_frames.tcl
 runs the real cryptor through the webrtc backend's hook end to end.
+MSC4310 decline (2026-11-17): `org.matrix.msc4310.rtc.decline` with
+`m.relates_to` an m.reference to the ring (js-sdk's IRTCDeclineContent),
+sent in the clear through `<send/>` as our ring is, with no
+`msc4354_sticky_key` (the gateway sends no sticky event in 1.3.0); the
+ring's event id rides in the invite row's dict (`ring`), ours in the
+session (`ring_id`, from `<sent/>`). A DM peer's decline of our ring
+ends our call with reason `declined` (call row declined, outgoing), a
+room member's only marks them (`declined` in the state).
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

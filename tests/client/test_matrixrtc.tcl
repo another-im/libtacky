@@ -200,6 +200,7 @@ proc ::mxr::reset {} {
     set ::mxr::Room [dict create]
     set ::mxr::Delayed [dict create]
     set ::mxr::Sends {}
+    set ::mxr::LastEv [dict create]
     set ::mxr::Refuse [dict create]
     set ::mxr::Transports [list [dict create type livekit livekit_service_url https://rtc.example.org/livekit/jwt]]
     set ::mxr::Format auto
@@ -302,6 +303,7 @@ proc ::mxg::gw::send {cl s q to} {
     }
     set room [::mxg::roomOfJid $to]
     set evid "\$m[incr ::mxr::Seq]"
+    dict set ::mxr::LastEv $type $evid
     ::mxr::rtcAnswer $cl $s [j sent -ns $::mxr::NS -event $evid]
     set content [::mxg::M jparse [xsearch $q -get body]]
     set attrs {}
@@ -1462,3 +1464,59 @@ test matrixrtc-the-camera-on-where-the-backend-cannot-renegotiate-warns \
             [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] \
             [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] camera]
     } -result {audio {{this device's media cannot add the camera to a call under way}} 0}
+
+# ---- MSC4310 decline -----------------------------------------------------------------
+
+proc ::mxr::decline {jid sender ring} {
+    ::mxr::roomEvent $jid org.matrix.msc4310.rtc.decline $sender \
+        [::mxg::M jobj m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.reference] event_id [::mxg::M jstr $ring]]]
+}
+
+test matrixrtc-declining-a-ring-sends-msc4310s-decline-of-it \
+    {groupcall decline of bob's ring row reads declined and sends one org.matrix.msc4310.rtc.decline to the chat, a timeline event (no state key, stickiness or delay) whose m.relates_to is an m.reference to the ring's event} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set evid [::mxr::bobRings $::mxg::BOBJID]
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
+        c groupcall decline -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        ::mxg::pump
+        set d [::mxr::sends org.matrix.msc4310.rtc.decline]
+        lassign [lindex $d 0] to key sticky delay content
+        list [llength $d] $to $key $sticky $delay [::mxg::M jval $content m.relates_to rel_type] \
+            [expr {[::mxg::M jval $content m.relates_to event_id] eq $evid}] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+    } -result {1 bob%matrix.org@mx.example {} {} {} m.reference 1 declined}
+
+test matrixrtc-bobs-decline-of-our-ring-ends-our-dm-call \
+    {bob's decline of the ring we sent in the DM ends our call: our membership left, <Left> -reason declined, the ended <State> reason declined, and the chat's call row declined, outgoing; a decline of another event before it changes nothing} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        set ring [dict get $::mxr::LastEv org.matrix.msc4075.rtc.notification]
+        ::mxr::decline $::mxg::BOBJID $::mxg::BOB {$other}
+        set before [list [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::ev <Left>]]]
+        ::mxr::decline $::mxg::BOBJID $::mxg::BOB $ring
+        ::mxg::pump
+        set ended [lindex [lmap e [::mxr::ev <State>] { if {[dict get $e -phase] ne "ended"} continue; set e }] end]
+        set calls [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r call] eq ""} continue; dict get $r call }]
+        list $before [c groupcall in_call -jid $::mxg::BOBJID] [lmap e [::mxr::ev <Left>] { dict get $e -reason }] \
+            [dict get $ended -reason] [lmap c $calls { list [dict get $c state] [dict get $c direction] }] \
+            [::mxg::M jkeys [lindex [::mxr::sends $::mxr::A] end end]]
+    } -result {{1 0} 0 declined declined {{declined out}} {}}
+
+test matrixrtc-a-decline-in-a-room-marks-that-member-only \
+    {in a room, a member's decline of the ring we sent marks them in the state's declined and the call goes on; someone in the call declining is not marked} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set room !grp%matrix.org@mx.example
+        ::mxg::newRoom $room 0 0 [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+        c groupcall start -chat $room
+        ::mxg::pump
+        set ring [dict get $::mxr::LastEv org.matrix.msc4075.rtc.notification]
+        ::mxr::decline $room @carol:matrix.org $ring
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $room] 0]
+        list [c groupcall in_call -jid $room] [dict get $st declined] [llength [::mxr::ev <Left>]]
+    } -result {1 carol%matrix.org@mx.example 0}

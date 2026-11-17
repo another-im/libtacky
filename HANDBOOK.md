@@ -2405,7 +2405,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     GroupcallState = {camera: bool, chat: jid, count: int, hosted: bool, jid: jid,
                       participants: [GroupcallStateParticipant], phase: string,
                       preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
-                      warning: string, focus?: GroupcallFocus, kind?: string, ...}
+                      warning: string, declined?: [jid], focus?: GroupcallFocus, kind?: string, ...}
     GroupcallFocus = {type: string, url: string, server_name?: string, ...}
     GroupcallStateParticipant = {jid: jid, joined: bool, leg: string, nick: string, reason: string,
                                  stream: string, video: bool, warning: string, audio_muted?: bool,
@@ -2420,7 +2420,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     GroupcallStatus = {active: bool, count: int, joined: bool, mode: string, kind?: string, ...}
     GroupcallLevel = {jid: jid, level: double, nick: string, ...}
 
-- `decline`: Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall \<Warning\> saying so.
+- `decline`: Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall \<Warning\> saying so. Since 1.3.0 a MatrixRTC ring's row sends MSC4310's decline (`org.matrix.msc4310.rtc.decline`, an m.reference to the ring) to the Matrix room instead of a reject, which stops the caller ringing and, in a DM, ends its call.
 - `get`: The \<State\> of every call with something to show, as it stands: what a host re-seeds from after a restart or a reattach. A room with nothing to show (no call, or one we never saw) is left out.
 - `in_call`: Whether we are in (or joining) the room's call.
 - `invite`: Invite someone to a call (XEP-0482, a message to their bare JID; a courtesy, not a ring). For a hosted call they are first made a member of its room, which only works while we may (we started it). Since 1.2.1, when OMEMO is on for the chat with them the invite goes inside an OMEMO 2 envelope to their OMEMO 2 devices alone; with none it is refused (errorcode {TACKY GROUPCALL ENCRYPTED}), never sent in the clear.
@@ -2434,7 +2434,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
 
 Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`.
 
-`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `since`: When we announced ourselves, 0 before. `video`: We joined with video. `warning`: The call's last \<Warning\>, `""` when none.
+`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `declined`: Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call. `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call. `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `since`: When we announced ourselves, 0 before. `video`: We joined with video. `warning`: The call's last \<Warning\>, `""` when none.
 
 `GroupcallFocus`: Since 1.3.0. The server a MatrixRTC call runs on, as the call's members name it: a LiveKit SFU behind an lk-jwt-service (generation A) or a MatrixRTC transport (generation B). `server_name`: Generation B: the Matrix server that owns the transport. `type`: `livekit` (generation A: `url` the SFU the JWT service named, its own URL before that) or `m.livekit` (generation B). `url`: The SFU's (or the JWT service's) URL.
 
@@ -2469,7 +2469,7 @@ Events:
     groupcall <State> {acc: jid, camera: bool, chat: jid, count: int, hosted: bool, jid: jid,
                        participants: [GroupcallStateParticipant], phase: string,
                        preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
-                       warning: string, focus?: GroupcallFocus, kind?: string}
+                       warning: string, declined?: [jid], focus?: GroupcallFocus, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
     groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string}
 

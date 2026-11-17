@@ -695,6 +695,7 @@
         "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it."},
         "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
         "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+        "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
         "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
         "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
@@ -5644,7 +5645,7 @@
         },
         "decline": {
           "kind": "request",
-          "doc": "Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall <Warning> saying so.",
+          "doc": "Turn down a stored call invite: the chat hears an XEP-0482 reject, the row reads `declined`. Does nothing for a row that is not a pending call invite. Since 1.2.1 the reject goes inside an OMEMO 2 envelope in a chat whose OMEMO is on; where nothing can read it sealed it is withheld, the row declined all the same and a groupcall <Warning> saying so. Since 1.3.0 a MatrixRTC ring's row sends MSC4310's decline (`org.matrix.msc4310.rtc.decline`, an m.reference to the ring) to the Matrix room instead of a reject, which stops the caller ringing and, in a DM, ends its call.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5821,7 +5822,7 @@
             "chat": {"type": "jid", "doc": "The chat the call belongs to (see GroupcallCall.chat); absent when none."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
             "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC); absent for a Muji call."},
-            "reason": {"type": "string", "required": true, "doc": "`left`, `left the room`, `disconnected`, or why the join failed: `not connected`, `you are not on this call's guest list`, `the call has ended`, `you are not allowed into this call`, `the room never showed our call presence`, `media backend failed: ...`, ..."}
+            "reason": {"type": "string", "required": true, "doc": "`left`, `left the room`, `disconnected`, or why the join failed: `not connected`, `you are not on this call's guest list`, `the call has ended`, `you are not allowed into this call`, `the room never showed our call presence`, `media backend failed: ...`, ...; since 1.3.0 `declined` when the peer of a MatrixRTC call we started in a Matrix DM declined our ring (MSC4310; the chat's call row reads declined)."}
           }
         },
         "PeerJoined": {
@@ -5879,6 +5880,7 @@
             "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
             "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+            "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
             "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},

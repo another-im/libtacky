@@ -324,6 +324,16 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   (`org.matrix.msc4075.rtc.notification`, `notification_type ring`,
   `lifetime 30000`, `m.mentions` `{user_ids: [peer]}` in a DM and `{room:
   true}` in a room, `m.relates_to` our member event, `call_intent`).
+- **Decline** (`Decline`, `OnDecline`): declining a ring sends
+  `org.matrix.msc4310.rtc.decline` with `m.relates_to {rel_type
+  m.reference, event_id <the ring>}` as a timeline `<send/>` (no
+  `state_key`, `sticky_ms` or `delay_ms`; no `msc4354_sticky_key`, as the
+  gateway sends no sticky event), and the row reads `declined`. A decline
+  from our own other device settles our row. A decline of the ring we sent
+  (its event id from our `<sent/>`), from someone not in the call: in a DM,
+  from the peer, it ends our call (`groupcall <Left>` and the ended
+  `<State>` with reason `declined`, the chat's call row `declined`,
+  outgoing); in a room it only marks that member (`<State>` `declined`).
 - **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,
