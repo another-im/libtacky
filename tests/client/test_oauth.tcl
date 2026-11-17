@@ -619,6 +619,75 @@ tacky_test oauth-finish-url-in-the-code-flow {in the code flow oauth_finish -url
             [wait_call tacky account get -acc o@example.com -field oauth_token]
     } -result {code http://127.0.0.1:9/cb o@example.com CODE9 AT1}
 
+# --- the sign-in carried across a reload (oauth_pending, since 1.2.16) ----------
+#
+# A page that goes to the authorization server in its own window (a web app
+# on an iPhone's home screen) is a new process when it comes back: the host
+# keeps oauth_begin's oauth_pending and hands it to oauth_finish. Here the
+# process "forgets" by an error redirect, which ends the sign-in it held.
+
+proc forget {jid redirect} {
+    catch {wait_call_error tacky account oauth_finish -acc $jid \
+        -url "$redirect?error=access_denied&state=[dict get $::_begin state]"}
+}
+
+tacky_test oauth-pending-carries-the-code-flow {oauth_begin answers oauth_pending; with it, oauth_finish trades the code with the verifier whose S256 was the challenge, the client id and secret and the redirect, though this process holds no sign-in} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com -redirect_uri https://web.example/oauth/callback -client_uri https://web.example]
+        set q [qparse [lindex [split [dict get $::_begin url] ?] 1]]
+        set pending [dict get $::_begin oauth_pending]
+        forget o@example.com https://web.example/oauth/callback
+        set none [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state [dict get $::_begin state]]
+        set jid [wait_call tacky account oauth_finish -acc o@example.com -oauth_pending $pending \
+            -url "https://web.example/oauth/callback?code=CODE7&state=[dict get $::_begin state]"]
+        set form [qparse [lindex [seen /token] 0 1]]
+        list [string match tp1.* $pending] [string match "*[dict get $form code_verifier]*" $pending] $none $jid \
+            [dict get $form code] [dict get $form redirect_uri] [dict get $form client_id] [dict get $form client_secret] \
+            [expr {[s256 [dict get $form code_verifier]] eq [dict get $q code_challenge]}] \
+            [wait_call tacky account get -acc o@example.com -field oauth_token] \
+            [wait_call tacky account get -acc o@example.com -field enabled]
+    } -result {1 0 {No OAuth sign-in is under way for o@example.com: oauth_begin first} o@example.com CODE7 https://web.example/oauth/callback cid-1 cs-1 1 AT1 1}
+
+tacky_test oauth-pending-carries-ejabberds-flow {ejabberd's implicit grant is carried too, and the token taken as without a reload} \
+    {*}$flow \
+    -body {
+        ejabberd_begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        set pending [dict get $::_begin oauth_pending]
+        forget o@example.com http://127.0.0.1:9/callback
+        set jid [wait_call tacky account oauth_finish -acc o@example.com -oauth_pending $pending \
+            -url "http://127.0.0.1:9/callback?access_token=TOK3&token_type=bearer&scope=sasl_auth&state=[dict get $::_begin state]"]
+        list $jid [wait_call tacky account get -acc o@example.com -field oauth_token] [llength [seen /token]]
+    } -result {o@example.com TOK3 0}
+
+tacky_test oauth-pending-refusals {oauth_pending that is not one, another account's, one whose state the redirect does not carry, or one naming a token endpoint the HTTP refuses, signs nobody in and sends no code} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com -redirect_uri http://127.0.0.1:9/cb]
+        set st [dict get $::_begin state]
+        set pending [dict get $::_begin oauth_pending]
+        set back "http://127.0.0.1:9/cb?code=C&state=$st"
+        set out {}
+        foreach junk [list garbage tp1.!! tp1.[string map {+ - / _ = ""} [binary encode base64 {{"acc":"o@example.com","flow":"code","state":"s"}}]]] {
+            lappend out [wait_call_error tacky account oauth_finish -acc o@example.com -oauth_pending $junk -url $back]
+        }
+        lappend out [wait_call_error tacky account oauth_finish -acc p@example.com -oauth_pending $pending -url [string map {cb cb} $back]]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com -oauth_pending $pending \
+            -url "http://127.0.0.1:9/cb?code=C&state=forged"]
+        set raw [encoding convertfrom utf-8 [binary decode base64 [string map {- + _ /} [string range $pending 4 end]][string repeat = [expr {(4 - [string length $pending] % 4) % 4}]]]]
+        set bad [string map [list "http://127.0.0.1:$::_port/token" http://evil.example/token] $raw]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -oauth_pending tp1.[string map {+ - / _ = ""} [binary encode base64 [encoding convertto utf-8 $bad]]] -url $back]
+        lappend out [llength [seen /token]] [wait_call tacky account exists -acc o@example.com]
+    } -result {{oauth_pending is not one oauth_begin answered} {oauth_pending is not one oauth_begin answered} {oauth_pending names no verifier} {oauth_pending is another account's sign-in} {The state does not match the OAuth sign-in under way} {oauth_pending's token_endpoint is refused: plain http only to this machine: http://evil.example/token} 0 0}
+
+tacky_test oauth-pending-is-redacted {oauth_pending, the verifier inside it, is blanked in a trace as an option and as a JSON key} \
+    -modes direct \
+    -body {
+        list [::tacky::redact::trace {oauth_finish -acc o@example.com -oauth_pending tp1.SECRETBLOB -url x}] \
+            [string match *SECRETBLOB* [::tacky::redact::trace {{"oauth_pending":"tp1.SECRETBLOB","state":"s"}}]]
+    } -result {{oauth_finish -acc o@example.com -oauth_pending <redacted> -url x} 0}
+
 tacky_test oauth-redirect-url-credentials-are-redacted {an access token or code in a redirect URL is blanked in a log line or trace, the rest of the URL kept} \
     -modes direct \
     -body {

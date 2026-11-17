@@ -1479,6 +1479,7 @@
       "open": false,
       "fields": {
         "flow": {"type": "string", "required": true, "doc": "`code` (XEP-0493: a code and PKCE) or `implicit` (ejabberd: an access token in the redirect) (since 1.0.0-beta7)."},
+        "oauth_pending": {"type": "string", "required": true, "doc": "The sign-in under way, opaque, for a host that may be restarted before the browser comes back (a page that goes to the authorization server in its own window): kept by the host and given back to oauth_finish as oauth_pending. It carries the PKCE verifier and the registered client's secret, so it is kept as a password is and dropped once the sign-in is over; never logged (since 1.2.16)."},
         "redirect_uri": {"type": "string", "required": true, "doc": "The redirect the URL names, which the host watches for (since 1.0.0-beta7)."},
         "state": {"type": "string", "required": true},
         "url": {"type": "string", "required": true}
@@ -2685,11 +2686,12 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "code": {"type": "string", "required": false, "doc": "The authorization code the redirect carried (the code flow), when url is not given."},
+            "oauth_pending": {"type": "string", "required": false, "doc": "The oauth_pending oauth_begin answered, for a process that is not the one that began (since 1.2.16): it stands in for the sign-in under way, replacing any this process holds for the account. Refused when it is not one oauth_begin made, is another account's or names a token endpoint the HTTP refuses; the state is checked against it as against the one held."},
             "state": {"type": "string", "required": false, "doc": "The state the redirect carried, when url is not given; must be the one oauth_begin answered."},
             "url": {"type": "string", "required": false, "doc": "The URL the browser was sent back to, whole (since 1.0.0-beta7): code or access_token, state, or error and error_description, in its query or fragment."}
           },
           "reply": "string",
-          "notes": "Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code."
+          "notes": "Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code, an oauth_pending refused."
         },
         "outage_status": {
           "kind": "request",
