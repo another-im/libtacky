@@ -805,16 +805,16 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
     } -result {1000 1 0 1000 1 0}
 
 test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
-    {a location into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file and (since 1.2.0) a reaction are carried} \
+    {a sticker into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file, (since 1.2.0) a reaction and (since 1.3.0) a location are carried} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set ts [c message send -chat $::mxg::BOBJID -body "x"]
         ::mxg::pump
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -location {lat 1 lon 2 accuracy {} text {}}}] \
+        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -sticker {pack p attachment {url https://x/y.png}}}] \
             [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
             [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
-    } -result {{MATRIX REFUSED location} 1 1}
+    } -result {{MATRIX REFUSED sticker} 1 1}
 
 # ---- reactions (since 1.2.0) --------------------------------------------------------
 
@@ -1048,6 +1048,36 @@ test matrix-a-peers-caption-is-the-rows-body \
         set a2 [lindex [dict get $r2 attachments] 0]
         list [dict get $r1 body] [dict get $a1 name] [dict get $a2 name] [expr {[dict get $r2 body] in [list "" [dict get $a2 url]]}]
     } -result {{my cat} cat.png dog.png 1}
+
+test matrix-a-location-goes-as-m-location-and-comes-back-as-geoloc \
+    {send_location in the encrypted DM (since 1.3.0): an m.location in Megolm with the place's geo: URI as geo_uri, MSC3488's location with its name and our body; the row a location on both devices; bob's m.location (Element's shape, its uri in MSC3488's) is a location row with its name; one with no valid point is named as a msgtype} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message send_location -acc [c account_id] -jid $::mxg::BOBJID -lat 52.52 -lon 13.405 -accuracy 20 -name "Brandenburg Gate"
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set latest {apply {{cl chat} { lindex [dict get [$cl message messagestore get latest $chat] messages] end }}}
+        set own [dict get [{*}$latest c $::mxg::BOBJID] content]
+        set carb [dict get [{*}$latest e $::mxg::BOBJID] content]
+        set out [list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct geo_uri] \
+            [::mxg::M jval $ct org.matrix.msc3488.location uri] [::mxg::M jval $ct org.matrix.msc3488.location description] \
+            [::mxg::M jval $ct body] [dict get $own type] [dict get $own lat] [dict get $own lon] \
+            [dict get $carb type] [dict get $carb lat] [dict get $carb name]]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.room.message [::mxg::M jparse {{"msgtype":"m.location","body":"Location geo:48.85,2.35;u=10 at 2026-11-17","geo_uri":"geo:48.85,2.35;u=10","org.matrix.msc3488.location":{"uri":"geo:48.85,2.35;u=10","description":"Louvre"},"org.matrix.msc3488.asset":{"type":"m.pin"}}}] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set got [dict get [{*}$latest e $::mxg::BOBJID] content]
+        lappend out [dict get $got type] [dict get $got lat] [dict get $got lon] [dict get $got accuracy] [dict get $got name]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.room.message [::mxg::M jparse {{"msgtype":"m.location","body":"somewhere","geo_uri":"geo:99,2"}}] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set bad [{*}$latest e $::mxg::BOBJID]
+        lappend out [dict get $bad content type] [dict get $bad content body]
+    } -result {1 m.location {geo:52.52,13.405;u=20.0} {geo:52.52,13.405;u=20.0} {Brandenburg Gate} {Brandenburg Gate
+geo:52.52,13.405;u=20.0} location 52.52 13.405 location 52.52 {Brandenburg Gate} location 48.85 2.35 10.0 Louvre text {[m.location] somewhere}}
 
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \

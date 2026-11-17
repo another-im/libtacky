@@ -2109,16 +2109,32 @@ snit::type tacky_matrix {
         array set opts {-body "" -reply_to_ts ""}
         array set opts $args
         set chat $opts(-chat)
-        foreach o {-location -sticker} {
+        foreach o {-sticker} {
             if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite [string range $o 1 end] }
         }
         set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts)]
         set ts [dict get $row timestamp]
         set replyEvid [dict get $row reply_evid]
+        # send_location's place (since 1.3.0): an m.location (LocationJob).
+        set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
+        if {$loc ne ""} { dict set row location $loc }
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts]
-        $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
+        if {$loc ne ""} {
+            $self Enqueue $chat [$self LocationJob $ts $opts(-body) $loc $replyEvid]
+        } else {
+            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
+        }
         return $ts
+    }
+
+    # The job of our location LOC (send_location's dict {lat lon accuracy
+    # text description}) under the row OID saying BODY: an m.location whose
+    # geo_uri is the place's RFC 5870 URI, MSC3488's
+    # org.matrix.msc3488.location beside it with the place's name.
+    method LocationJob {oid body loc reply} {
+        dict create kind location oid $oid body $body geo [GeoUri $loc] \
+            description [dict getdef $loc description ""] reply $reply
     }
 
     # message.tcl's words for what it refuses, as the errorcode's last word.
@@ -2169,6 +2185,10 @@ snit::type tacky_matrix {
         set reply ""
         if {[dict get $row reply_id] ne "" && [string index [dict get $row reply_id] 0] eq "\$"} {
             set reply [dict get $row reply_id]
+        }
+        if {[dict getdef $row location ""] ne ""} {
+            $self Enqueue $chat [$self LocationJob $oid [dict get $row body] [dict get $row location] $reply]
+            return
         }
         if {[llength [dict getdef $row attachments {}]]} {
             set content [$self ContentOfRow $row]
@@ -2785,7 +2805,7 @@ snit::type tacky_matrix {
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
         dict set SendBusy $chat 0
-        if {$why ne "" && [dict get $job kind] in {message file}} {
+        if {$why ne "" && [dict get $job kind] in {message file location}} {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
         }
@@ -2871,7 +2891,9 @@ snit::type tacky_matrix {
             $self Done $chat $job "the chat is not end-to-end encrypted; send the file again"
             return
         }
-        if {[dict get $job kind] ne "message"} {
+        # A location in a room that turned out unencrypted goes as its body,
+        # the geo: URI the gateway maps.
+        if {[dict get $job kind] ni {message location}} {
             $self Done $chat $job
             return
         }
@@ -3063,6 +3085,16 @@ snit::type tacky_matrix {
                 set etype [dict get $job type]
                 set c [dict get $job content]
             }
+            location {
+                set etype m.room.message
+                set c [::tacky::xmpp::matrix::jput [::tacky::xmpp::matrix::location_content \
+                    [dict get $job geo] [dict get $job body] [dict get $job description]] \
+                    net.process-one.xmpp-id [::tacky::xmpp::matrix::jstr $oid]]
+                if {[dict get $job reply] ne ""} {
+                    set c [::tacky::xmpp::matrix::jput $c m.relates_to m.in_reply_to event_id \
+                        [::tacky::xmpp::matrix::jstr [dict get $job reply]]]
+                }
+            }
             file {
                 set etype m.room.message
                 set c [::tacky::xmpp::matrix::jput [dict get $job content] net.process-one.xmpp-id \
@@ -3098,12 +3130,12 @@ snit::type tacky_matrix {
         # the gateway's <sent/> or SM's ack (RetryPending) leaves it alone.
         # Until 1.2.1 it found the row pending and not wired and sent the
         # event again: the peer read it twice.
-        if {[dict get $job kind] in {message file}} { $client message MarkWired $oid }
+        if {[dict get $job kind] in {message file location}} { $client message MarkWired $oid }
         if {[catch {$client write $stanza} err]} {
             $self Done $chat $job "not written: $err"
             return
         }
-        if {[dict get $job kind] in {message file}} {
+        if {[dict get $job kind] in {message file location}} {
             set row [$client message messagestore rowByOwnId $chat $oid]
             if {$row ne ""} {
                 $client message messagestore setRawXml $chat $oid [::tacky::core::xml::write $stanza]
@@ -3696,6 +3728,19 @@ snit::type tacky_matrix {
         switch -- $msgtype {
             m.text - m.notice - "" {}
             m.emote { set body "/me $body" }
+            m.location {
+                # A place (since 1.3.0): a XEP-0080 <geoloc/> as from an
+                # XMPP peer, the body our own form of it (LocationBody);
+                # one with no valid point is named as any other msgtype.
+                set loc [::tacky::xmpp::matrix::location_of $c]
+                if {$loc ne ""} {
+                    if {[dict get $loc description] eq ""} { dict unset loc description }
+                    lappend kids [GeolocNode $loc]
+                    set body [LocationBody $loc]
+                } else {
+                    set body [string trim "\[$msgtype\] $body"]
+                }
+            }
             default {
                 if {$media ne ""} {
                     lappend kids [MediaShare $media]
@@ -3813,8 +3858,11 @@ snit::type tacky_matrix {
         }
         set body [xsearch $node body -get body]
         set replyId [xsearch $node reply -ns urn:xmpp:reply:0 -get @id]
+        # A place or a sticker it opened to (since 1.3.0) on the row too.
+        set columns [dict create location [ParseLocation $node $body] \
+            sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
-            [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId]
+            [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]

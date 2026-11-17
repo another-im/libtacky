@@ -15,6 +15,11 @@ Host-visible
   that event, an album's caption on its last file, where 1.2 sent a text
   after the file. A received `body` beside a `filename` that differs is
   the row's body, its caption.
+- `message send_location` into an encrypted Matrix chat sends an
+  `m.location` (geo_uri and MSC3488's location, the place's name) where
+  it was refused `{MATRIX REFUSED location}`; an `m.location` received
+  is a location row as an XMPP peer's `<geoloc/>` makes, also when its
+  key comes late.
 
 ## 1.2.15 — 2026-11-17
 

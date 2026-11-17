@@ -341,6 +341,18 @@ emoji alone back. Our own reaction to our own message also carries
 devices, that read the message through a carbon, know it by, as an edit's
 `org.tacky.replaces_xmpp_id`; Matrix clients ignore it.
 
+## Locations
+
+Since 1.3.0. A place in an encrypted room is Matrix's `m.location` inside
+Megolm: `body` the device's text for it (the place's name, when it has
+one, over its geo: URI), `geo_uri` an RFC 5870 `geo:LAT,LON;u=METRES` URI
+and MSC3488's `org.matrix.msc3488.location` `{uri, description?}` (the
+same URI, the place's name), with `m.relates_to` `m.in_reply_to` on a
+reply. An `m.location` received is read from MSC3488's `uri` first, else
+`geo_uri` (WGS84 only, `u=` the accuracy), and becomes the row an XMPP
+peer's XEP-0080 `<geoloc/>` makes (its `description` the place's name);
+one with no valid point is text naming its msgtype.
+
 ## Calls
 
 A 1:1 call with a Matrix user is the call module's call (XEP-0166 Jingle
