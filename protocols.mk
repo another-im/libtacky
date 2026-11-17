@@ -10,7 +10,7 @@ TACKY_DIR ?= .
 # The end-to-end encryption protocols, each its own knob
 # (the user, 2026-11-11: "make all the e2ee protocols optional ... during
 # configuration/building, and it should report enabled protocols"), all on
-# by default:
+# by default but WITH_MLS:
 #
 #   WITH_OMEMO      OMEMO (XEP-0384): tacky-omemo, ext/omemo
 #   WITH_OLM        Matrix's Olm and Megolm (through a gateway): tacky-olm, ext/olm
@@ -22,6 +22,11 @@ TACKY_DIR ?= .
 #                   and WITH_MATRIXRTC=1 with WITH_OLM=0 is an error. Built
 #                   only once the crate and its binding are in the tree
 #                   (MATRIXRTC_IN_TREE); until then it is reported absent.
+#   WITH_MLS        MLS (RFC 9420) for group chats, experimental (since
+#                   1.3.0): tacky-mls, ext/mls. The one knob OFF by default
+#                   (WITH_MLS=1 asks for it), and native and Android only
+#                   for now: the browser, iOS and Windows builds have no
+#                   rules for it yet.
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
@@ -52,8 +57,13 @@ ifneq ($(filter-out 0 1,$(WITH_OPENPGP)),)
 $(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
 endif
 TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
-PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc
-$(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\
+# MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls. Off unless
+# asked for (WITH_MLS=1), and then in the native and Android builds only:
+# the browser, iOS and Windows builds have no rules for it yet
+# (platforms/*.mk), so they must stay at 0.
+WITH_MLS       ?= 0
+PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc mls
+$(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))
 ifeq ($(WITH_MATRIXRTC)$(WITH_OLM),10)
 $(error WITH_MATRIXRTC=1 needs WITH_OLM=1: MatrixRTC's call keys go to the other devices over Olm (to-device), so a build without Olm has no MatrixRTC -- say WITH_OLM=1, or WITH_MATRIXRTC=0 too)
@@ -62,13 +72,14 @@ endif
 # lane. Until both are in the tree the protocol is absent whatever
 # WITH_MATRIXRTC says; once they are, their rules hang on PROTO_MATRIXRTC
 # like the others' on PROTO_<P>.
-proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst t,T,$(subst x,X,$(1))))))))))))
+proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst s,S,$(subst t,T,$(subst x,X,$(1)))))))))))))
 MATRIXRTC_IN_TREE := $(and $(wildcard $(TACKY_DIR)/tacky-matrixrtc/Cargo.toml),$(wildcard $(TACKY_DIR)/ext/matrixrtc/matrixrtc.c))
 PROTO_OMEMO     := $(filter 1,$(WITH_OMEMO))
 PROTO_OLM       := $(filter 1,$(WITH_OLM))
 PROTO_OTR       := $(filter 1,$(WITH_OTR))
 PROTO_MTPROTO   := $(filter 1,$(WITH_MTPROTO))
 PROTO_MATRIXRTC := $(if $(MATRIXRTC_IN_TREE),$(filter 1,$(WITH_MATRIXRTC)))
+PROTO_MLS       := $(filter 1,$(WITH_MLS))
 # The protocols built, and the ones left out, in PROTOCOLS_KNOWN's order;
 # PROTO_EXTS are their bindings' names under ext/ and _build/ext/.
 PROTOCOLS     := $(strip $(foreach p,$(PROTOCOLS_KNOWN),$(if $(PROTO_$(call proto-upper,$(p))),$(p))))
@@ -80,6 +91,7 @@ PROTO_EXTS_OFF := $(strip $(filter-out matrixrtc,$(PROTOCOLS_OFF)) $(if $(MATRIX
 # answers the set (embed/tacky.c).
 PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
                       $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC) \
+                      $(if $(PROTO_MLS),-DTACKY_WITH_MLS) \
                       $(if $(filter 1,$(WITH_OPENPGP)),,-DTACKY_WITHOUT_OPENPGP))
 # What the library reports as built (`library version`, tacky_protocols()):
 # PROTOCOLS and OpenPGP, which is tacky-crypto's feature rather than a crate

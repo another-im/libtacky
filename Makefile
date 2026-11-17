@@ -177,6 +177,7 @@ TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
 TACKY_OTR_LIB_A ?= $(TACKY_OTR_A)
 TACKY_MTPROTO_LIB_A ?= $(TACKY_MTPROTO_A)
 TACKY_MATRIXRTC_LIB_A ?= $(TACKY_MATRIXRTC_A)
+TACKY_MLS_LIB_A ?= $(TACKY_MLS_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
@@ -255,6 +256,13 @@ $(EXT_STATIC_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY_
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymatrixrtc.o
+
+# mls: MLS for group chats (tacky::mls), over tacky-mls's own archive, merged
+# below; only with WITH_MLS=1 (protocols.mk).
+$(EXT_STATIC_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_mls.h $(EXT_COMMON_H) $(TCLSH)
+	mkdir -p $(@D)
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackymls.o
 
 $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
@@ -594,6 +602,7 @@ ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 ANDROID_OTR_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_otr.a)
 ANDROID_MTPROTO_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mtproto.a)
 ANDROID_MATRIXRTC_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_matrixrtc.a)
+ANDROID_MLS_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mls.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -653,6 +662,12 @@ $(A_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymatrixrtc.o
+
+# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS).
+$(A_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
+	mkdir -p $(@D)
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymls.o
 
 $(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)

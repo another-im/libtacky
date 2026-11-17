@@ -439,7 +439,7 @@ static int protocols(void) {
     static const struct { unsigned int bit; const char *name; } known[] = {
         {TACKY_PROTOCOL_OMEMO, "omemo"}, {TACKY_PROTOCOL_OLM, "olm"}, {TACKY_PROTOCOL_OTR, "otr"},
         {TACKY_PROTOCOL_MTPROTO, "mtproto"}, {TACKY_PROTOCOL_MATRIXRTC, "matrixrtc"},
-        {TACKY_PROTOCOL_OPENPGP, "openpgp"},
+        {TACKY_PROTOCOL_MLS, "mls"}, {TACKY_PROTOCOL_OPENPGP, "openpgp"},
     };
     char want[128] = "", wire[160];
     unsigned int bits = tacky_protocols();
@@ -449,7 +449,7 @@ static int protocols(void) {
         if (!(bits & known[i].bit)) continue;
         snprintf(want + strlen(want), sizeof want - strlen(want), "%s\"%s\"", *want ? "," : "", known[i].name);
     }
-    CHECK(!(bits & ~0x3fu), "tacky_protocols() sets a bit no protocol has: %#x", bits);
+    CHECK(!(bits & ~0x7fu), "tacky_protocols() sets a bit no protocol has: %#x", bits);
 #ifdef TACKY_EXPECT_PROTOCOLS
     {
         char expect[128] = "", list[] = TACKY_EXPECT_PROTOCOLS;

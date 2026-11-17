@@ -36,7 +36,7 @@ The media backend is chosen with `MEDIA_BACKEND`:
 | `none` | no media |
 
 Each end-to-end encryption protocol can be left out (since 1.3.0); all
-are on by default:
+are on by default but MLS, which is asked for:
 
 | variable | protocol |
 |---|---|
@@ -46,6 +46,7 @@ are on by default:
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm; not built yet) |
 | `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
+| `WITH_MLS=1` | MLS for rooms, experimental: the one protocol off by default (native and Android builds only) |
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it

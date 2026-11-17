@@ -5932,6 +5932,11 @@ snit::type tacky_message {
     # fails -- never goes in clear on a guess (the user's rule,
     # 2026-09-25: an error and a retry).
     method OutgoingEncMode {chatJid msgType} {
+        # A room MLS is on for (mls.tcl, since 1.3.0) is sealed by MLS at
+        # the write, never OMEMO inside it as well.
+        if {$msgType eq "groupchat" && [$client has mls] && [$client mls seals $chatJid]} {
+            return ""
+        }
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
             return omemo
         }
@@ -12380,6 +12385,17 @@ snit::type tacky_message {
                 return [dict create verdict new timestamp $ts msg $msg]
             }
         }
+        # An MLS message of a room (mls.tcl; after Matrix: MLS rows come
+        # from XMPP rooms only; after chatmail, whose opened mail it leaves
+        # alone): the message it held, the node
+        # as it is when this device cannot open it (its body says what it
+        # is), or "" for a commit or a welcome, which are no row.
+        if {[$client has mls] && ![dict exists $msgNode openpgp_decrypted]} {
+            set msgNode [$client mls decryptForwarded $msgNode $ts]
+            if {$msgNode eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
         set msgNode [$client omemo decryptForwarded $msgNode $ts \
             [expr {[$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
         if {$msgNode eq ""} {
@@ -12769,9 +12785,7 @@ snit::type tacky_message {
             return [dict create drop 1]
         }
         dict set sender from [xsearch $msgNode -get @from]
-        set enc [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
-            : [dict exists $plainNode openpgp_decrypted] ? "openpgp"
-            : [dict exists $plainNode decrypted] ? "omemo" : ""}]
+        set enc [OpenedBy $plainNode]
         set senderFp [expr {[dict exists $plainNode sender_fp] \
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
@@ -13433,6 +13447,18 @@ snit::type tacky_message {
     # supplies -chat_jid, -timestamp and the envelope ids
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
+    # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
+    # `openpgp` (chatmail.tcl, since 1.3.0), `mls` (mls.tcl, since 1.3.0),
+    # `omemo`, or "" for one that came in the
+    # clear. Flags on the node dict alone, never serialised, so no peer can
+    # set them.
+    proc OpenedBy {node} {
+        expr {[dict exists $node matrix_decrypted] ? "matrix"
+            : [dict exists $node openpgp_decrypted] ? "openpgp"
+            : [dict exists $node mls_decrypted] ? "mls"
+            : [dict exists $node decrypted] ? "omemo" : ""}
+    }
+
     method ParseMessage {msgNode args} {
         set chatJid [dict get $args -chat_jid]
         lassign [reply::parse $msgNode] replyId replyTo
@@ -13542,9 +13568,7 @@ snit::type tacky_message {
                 # it in the clear (groupcall InviteClear): the invite told
                 # the room and the call already, and a peer with OMEMO 0.3
                 # alone cannot read a sealed one (interop vm/batch-2 G).
-                if {![dict exists $msgNode decrypted]
-                        && ![dict exists $msgNode matrix_decrypted]
-                        && ![dict exists $msgNode openpgp_decrypted]} {
+                if {[OpenedBy $msgNode] eq ""} {
                     dict set invite clear 1
                 }
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
@@ -13679,9 +13703,8 @@ snit::type tacky_message {
         # attach to an unencrypted body, so it must not be read here.
         # (`unreadable:<namespace>`: a message encrypted with a method we
         # cannot read, which tacky_omemo replaced by a notice; no lock.)
-        set enc [expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
-            : [dict exists $msgNode openpgp_decrypted] ? "openpgp"
-            : [dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
+        set enc [OpenedBy $msgNode]
+        if {$enc eq ""} { set enc [dict getdef $msgNode unreadable ""] }
         set senderFp [dict getdef $msgNode sender_fp ""]
         set originId [dict getdef $args -origin_id ""]
         # The id attribute of a one-to-one or private message that is not
@@ -13786,7 +13809,7 @@ snit::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted openpgp_decrypted mls_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0
@@ -13898,9 +13921,7 @@ snit::type tacky_message {
         set author [dict create own_id [expr {[dict get $sender is_own] ? "own" : ""}] \
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
-            encryption [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
-                : [dict exists $plainNode openpgp_decrypted] ? "openpgp"
-                : [dict exists $plainNode decrypted] ? "omemo" : ""}] \
+            encryption [OpenedBy $plainNode] \
             sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
         set v [dict create target_id $targetId sources $sources author $author \
             sender [dict replace $sender from $rawFrom]]

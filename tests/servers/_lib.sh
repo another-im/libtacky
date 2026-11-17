@@ -168,6 +168,9 @@ USERS=(
   # test_history_transfer.tcl: an account whose two devices hand its
   # history from one to the other.
   "htdev:htdevpass"
+  # test_mls.tcl: the member of htdev's MLS room (htdev owns it; a third
+  # device of htdev joins late).
+  "mlsb:mlsbpass"
   # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
   "pepa:pepapass"
   "pepb:pepbpass"

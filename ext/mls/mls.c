@@ -1,0 +1,127 @@
+/*
+ * mls.c - the Tcl 9 binding of tacky-mls (tacky-mls, include/tacky_mls.h),
+ * the package `tacky::mls`: Messaging Layer Security (RFC 9420) for group
+ * chats, one device's state behind a handle.
+ *
+ *   tacky::mls::call OP ?ARG ...?   -> a list of byte strings
+ *
+ * the crate's one entry, its words passed through:
+ *
+ *   new IDENTITY | load STATE          -> {H}
+ *   free H
+ *   save H                             -> {STATE}  (every secret is in it)
+ *   identity H | signature_key H       -> {BYTES}
+ *   set_identity H IDENTITY            (for what is made from now on)
+ *   key_package H ?LAST?               -> {KEYPACKAGE REF}  (LAST 1: a last-resort one)
+ *   forget_key_package H REF           (one replaced: its welcome opens no more)
+ *   key_package_identity KEYPACKAGE    -> {IDENTITY KEY}  (it verifies)
+ *   key_package_ref KEYPACKAGE         -> {REF}
+ *   welcome_refs WELCOME               -> {REF ...}  (the packages it is for)
+ *   create H GROUP
+ *   has H GROUP                        -> {1|0}
+ *   epoch H GROUP                      -> {N}
+ *   members H GROUP                    -> {IDENTITY KEY ...}
+ *   leaves H GROUP                     -> {INDEX IDENTITY KEY ...}
+ *   own_leaf H GROUP                   -> {INDEX}
+ *   commit H GROUP N KEYPACKAGE*N LEAF ...
+ *                                      -> {COMMIT WELCOME}  (pending; adds, or
+ *                                         removes, or neither: an update;
+ *                                         WELCOME empty when nobody is added)
+ *   delete H GROUP                     (the group forgotten)
+ *   add H GROUP KEYPACKAGE ...         -> {COMMIT WELCOME}  (pending)
+ *   remove H GROUP IDENTITY ...        -> {COMMIT}          (pending)
+ *   merge H GROUP                      -> {EPOCH}  (our pending commit counts)
+ *   discard H GROUP                    (another commit came first)
+ *   join H WELCOME                     -> {GROUP}  (replaces a group of that id)
+ *   encrypt H GROUP PLAINTEXT          -> {MESSAGE}
+ *   peek MESSAGE                       -> {GROUP EPOCH HANDSHAKE}
+ *   process H MESSAGE                  -> {application SENDER PLAINTEXT}
+ *                                       | {commit EPOCH ACTIVE COMMITTER} | {proposal}
+ *
+ * tacky/xmpp/mls.tcl gives them names. An operation that fails raises with
+ * -errorcode {TACKY tacky::mls 2 CRYPTO} and the crate's reason; a call that
+ * cannot be read at all, {TACKY tacky::mls 1 ARG}.
+ *
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and
+ * libtacky_mls.a (deps.mk); an embedder that links it statically compiles
+ * it without the define and registers Tackymls_Init.
+ */
+#include <stdint.h>
+#include <string.h>
+
+#include "../common.h"
+#include "tacky_mls.h"
+
+#define PKG "tacky::mls"
+#define PKG_VERSION "0.1"
+
+static int
+fail(Tcl_Interp *interp, int code, const char *msg)
+{
+    static const char *names[] = { "OK", "ARG", "CRYPTO" };
+    return atcl_error(interp, PKG, code, names[code], msg);
+}
+
+static int
+CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    TackyMlsBytes *args;
+    uint8_t *out = NULL;
+    size_t outLen = 0, pos = 0;
+    Tcl_Size i, argc;
+    Tcl_Obj *list;
+    int rc;
+    (void) cd;
+
+    if (objc < 2) return atcl_wrong_args(interp, 1, objv, "op ?arg ...?");
+    argc = objc - 2;
+    args = (TackyMlsBytes *) Tcl_Alloc(sizeof(TackyMlsBytes) * (size_t) (argc + 1));
+    for (i = 0; i < argc; i++) {
+        Tcl_Size len;
+        const unsigned char *p = atcl_bytes(interp, objv[i + 2], &len);
+        if (p == NULL) {
+            Tcl_Free((char *) args);
+            return TCL_ERROR;
+        }
+        args[i].ptr = p;
+        args[i].len = (size_t) len;
+    }
+    rc = tacky_mls_call(Tcl_GetString(objv[1]), args, (size_t) argc, &out, &outLen);
+    Tcl_Free((char *) args);
+    if (rc != 0 && rc != 1) return fail(interp, 1, "the call could not be read");
+
+    list = Tcl_NewListObj(0, NULL);
+    while (pos + 4 <= outLen) {
+        size_t n = ((size_t) out[pos] << 24) | ((size_t) out[pos + 1] << 16) | ((size_t) out[pos + 2] << 8) | (size_t) out[pos + 3];
+        pos += 4;
+        if (n > outLen - pos) break;
+        Tcl_ListObjAppendElement(NULL, list, atcl_new_bytes(out + pos, (Tcl_Size) n));
+        pos += n;
+    }
+    tacky_mls_free(out, outLen);
+    if (rc == 1) {
+        Tcl_Obj *why = NULL;
+        int code;
+        Tcl_IncrRefCount(list);
+        Tcl_ListObjIndex(NULL, list, 0, &why);
+        code = fail(interp, 2, why != NULL ? Tcl_GetString(why) : "failed");
+        Tcl_DecrRefCount(list);
+        return code;
+    }
+    Tcl_SetObjResult(interp, list);
+    return TCL_OK;
+}
+
+#ifdef USE_TCL_STUBS
+#define TACKYMLS_EXPORT DLLEXPORT
+#else
+#define TACKYMLS_EXPORT
+#endif
+
+TACKYMLS_EXPORT int
+Tackymls_Init(Tcl_Interp *interp)
+{
+    TACKY_INIT_STUBS(interp, "9.0");
+    Tcl_CreateObjCommand2(interp, "::tacky::mls::call", CallCmd, NULL, NULL);
+    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+}

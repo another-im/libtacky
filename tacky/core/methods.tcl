@@ -163,6 +163,9 @@ namespace eval ::tacky::core::wire {
             access config create destroy info invite join leave list messages
             participants register_nick retract set_access set_config set_nick
         }
+        mls {
+            available disable enable members status
+        }
         mood {
             clear get list set
         }
@@ -594,6 +597,11 @@ namespace eval ::tacky::core::wire {
         mix/set_access {acc channel jid list}
         mix/set_config {acc channel form}
         mix/set_nick {acc channel nick}
+        mls/available {acc}
+        mls/disable {acc jid}
+        mls/enable {acc jid}
+        mls/members {acc jid}
+        mls/status {acc jid}
         mood/clear {acc}
         mood/get {acc jid}
         mood/list {acc}
@@ -1314,6 +1322,11 @@ namespace eval ::tacky::core::wire {
         mix/set_access {acc jid channel jid}
         mix/set_config {acc jid channel jid}
         mix/set_nick {acc jid channel jid}
+        mls/available {acc jid}
+        mls/disable {acc jid jid jid}
+        mls/enable {acc jid jid jid}
+        mls/members {acc jid jid jid}
+        mls/status {acc jid jid jid}
         mood/clear {acc jid}
         mood/get {acc jid jid jid}
         mood/list {acc jid}

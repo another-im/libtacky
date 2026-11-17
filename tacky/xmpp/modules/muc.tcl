@@ -4074,8 +4074,10 @@ snit::type tacky_muc {
             # far they read (message.tcl RoomMarker, chat_reader).
             set hasMarker [expr {$nick ne "" && [llength \
                 [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
+            # An MLS message of the room (mls.tcl): a commit has no body.
+            set hasMls [expr {[llength [xsearch $stanza mls -ns urn:tacky:mls:0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent || $hasMarker} {
+                    || $hasContent || $hasMarker || $hasMls} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }
@@ -4566,8 +4568,16 @@ snit::type tacky_muc {
             if {$stanza eq ""} return
         }
         # A Delta Chat group's mail (chatmail.tcl): opened, or nothing.
+        # Before MLS: chatmail claims only a mail gateway's <mail/>, and
+        # what it opened is no MLS message, so MLS leaves it alone.
         if {[$client has chatmail]} {
             set stanza [$client chatmail decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
+        # An MLS message of the room (mls.tcl): the message it held, or
+        # nothing for a commit, which is no row.
+        if {[$client has mls] && ![dict exists $stanza openpgp_decrypted]} {
+            set stanza [$client mls decryptForwarded $stanza]
             if {$stanza eq ""} return
         }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]

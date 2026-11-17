@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc openpgp}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc mls openpgp}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -63,7 +63,7 @@ test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc, openpgp)}}
+    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc, mls, openpgp)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -88,7 +88,10 @@ test build-a-notify-to-a-protocol-not-built-is-dropped \
         set out {}
         try {
             foreach p [::tacky::core::build::known] {
-                if {[::bp::built $p] || $p in {matrixrtc openpgp}} continue
+                # MLS's module answers for itself where its binding is left
+                # out (available 0, enable not_available), as a client
+                # without it would: there is no method of it to refuse.
+                if {[::bp::built $p] || $p in {matrixrtc mls openpgp}} continue
                 set call [dict get $::bp::METHOD $p]
                 set members [list acc [::tacky::core::json::string nobody@example.org]]
                 foreach {k v} [lrange $call 2 end] {
@@ -206,3 +209,15 @@ test build-an-mtproto-direct-iq-without-mtproto-is-not-understood \
         set iq [lindex [c conn get_written] end]
         list [xsearch $iq -get @type] [xsearch $iq -get @id] [c has mtproto]
     } -result {error mt1 0}
+
+test build-mls-without-mls-answers-as-a-client-without-it {where MLS is not built (WITH_MLS=0, the default) its module says unavailable, refuses enable not_available, advertises nothing, and a room's sealed message keeps its sender's line marked unreadable} \
+    -constraints mlsOff {*}$::bp::client -body {
+        c conn fire_ready 0
+        set refused [list [catch {c mls enable -jid den@conference.capulet.lit} err] $err]
+        set node [c mls decryptForwarded [j message -from den@conference.capulet.lit/romeo -type groupchat -id ml1 {
+            j mls -ns urn:tacky:mls:0 -type application -body [binary encode base64 sealed]
+            j body -body "This message is encrypted with MLS, which this app cannot read."
+        }]]
+        list [c mls available] $refused [expr {"urn:tacky:mls:0" in [::bp::features c]}] \
+            [dict get $node unreadable] [xsearch $node body -get body] [llength [xsearch $node mls -ns urn:tacky:mls:0]]
+    } -result {0 {1 not_available} 0 unreadable:urn:tacky:mls:0 {This message is encrypted with MLS, which this app cannot read.} 0}
