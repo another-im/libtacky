@@ -168,7 +168,8 @@ device of its own is matched to no resource online. Present devices first
 last. One device at a time, one request at a time, 500 ms between two.
 
 When: 10 s after a session starts (a device that still holds messages it
-cannot read asks though nothing new came), and 10 s after the last catch-up
+cannot read asks though nothing new came; first its runs are settled where
+an earlier build left them, history-transfer-0.md 3.5), and 10 s after the last catch-up
 that stored something (a catch-up of many chats tells many); when an own device that speaks this comes online; when
 the user verifies an own device; when the host says so (`historyrelay
 ask`); once when a history transfer on this device ends. Never while a

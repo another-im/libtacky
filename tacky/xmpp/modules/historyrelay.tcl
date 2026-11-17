@@ -340,8 +340,13 @@ snit::type tacky_historyrelay {
         set Timer [after $START_MS [mymethod Pump]]
     }
 
-    # A session started: asked START_MS later, as after a catch-up.
+    # A session started: asked START_MS later, as after a catch-up. Runs
+    # an earlier build left at their old stamps are put where they belong
+    # first (messagestore settleRuns), and their chats' rows told.
     method OnSession {args} {
+        if {![catch {$client message messagestore settleRuns} moved]} {
+            foreach chat $moved { catch {$client chatlist EmitEntry $chat} }
+        }
         set Idle 0
         after cancel $Timer
         set Timer [after $START_MS [mymethod Pump]]

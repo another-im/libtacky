@@ -729,3 +729,20 @@ test history-relay-asks-at-a-session's-start {a session's start starts the askin
         }
         list $early [xsearch [hr_written info] -get @to]
     } -result [list 0 $hr_peer]
+
+test history-relay-settles-the-runs-at-a-session's-start {a run an earlier build left at its old stamp is put back at the last message it counts when a session starts, and its chat's row is told} \
+    {*}$hr_env -body {
+        set ms [list $::_client message messagestore]
+        set db [set [{*}$ms info vars db]]
+        set a [set [{*}$ms info vars account]]
+        hr_unreadable bob@example.com 1000000
+        $db eval {UPDATE chat_message SET timestamp=9000000 WHERE account_id=$a AND chat_jid='bob@example.com' AND unreadable='run'}
+        set ::hr_items {}
+        tacky listen chatlist <Item> [list apply {{ev} { lappend ::hr_items [dict get $ev -jid] }}]
+        hr_quiet
+        $::_client bus publish <Ready>
+        hr_quiet
+        set out [list [dict get [{*}$ms runOf bob@example.com 1000000] timestamp] [lsort -unique $::hr_items]]
+        unset ::hr_items
+        set out
+    } -result {1000000 bob@example.com}
