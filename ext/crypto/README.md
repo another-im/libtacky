@@ -103,6 +103,31 @@ set k [tacky::crypto::hkdf $salt $ikm $info 32]              ;# RFC 5869 HKDF-SH
   comparing a MAC, a SCRAM server signature or any other secret-derived
   value. Strings of different lengths are unequal.
 
+## OpenPGP
+
+Since 1.3.0, the ensemble `tacky::crypto::openpgp`, over tacky-crypto's
+`openpgp` (rPGP), for the Delta Chat gateway's devices (chatmail) and
+XEP-0373. Keys, messages and data are byte arrays (keys and messages read
+binary or armored); names, addresses and passphrases are text, sent as UTF-8.
+
+```tcl
+set k [tacky::crypto::openpgp keygen "" ann@example.org]   ;# {secret public fpr}; "" = Delta Chat's "<addr>"
+set m [tacky::crypto::openpgp encrypt $plain -to [list $bobPub $annPub] -sign $annSec]
+set d [tacky::crypto::openpgp decrypt $m -key $bobSec -verify [list $annPub]]  ;# {plain signed_by valid}
+set s [tacky::crypto::openpgp symmetric_encrypt $data $secret -sign $annSec] ;# SecureJoin
+set b [tacky::crypto::openpgp secret_encrypt $annSec $backupCode]            ;# XEP-0373 §5
+```
+
+Also `available`, `fingerprint KEY`, `armor BYTES`, `dearmor TEXT`, `sign
+DATA -key SECRET`, `verify DATA SIG PUB`, `symmetric_decrypt`,
+`secret_decrypt` and `info KEY`; `-passphrase` unlocks a protected secret
+key, `-compress 0` leaves a message uncompressed. crypto.c's header has every
+form. Errors raise with `-errorcode {TACKY OPENPGP <NAME>}`: `ARG`, `KEY`,
+`MESSAGE`, `DECRYPT`, `PASSPHRASE`, `NOT_BUILT` (a build with
+`WITH_OPENPGP=0`) or `INTERNAL`. Its suite is `tests/test_openpgp.tcl`.
+
+## Errors
+
 Errors raise with `-errorcode {TACKY tacky::crypto <code> <NAME>}`, NAME one of
 `ARG` (1), `CRYPTO` (2) and `NOTFOUND` (3). Every `CRYPTO` error leaves no
 bytes behind: nothing half-made is returned.

@@ -38,6 +38,19 @@ WITH_OLM       ?= 1
 WITH_OTR       ?= 1
 WITH_MTPROTO   ?= 1
 WITH_MATRIXRTC ?= $(WITH_OLM)
+# WITH_OPENPGP: OpenPGP (the Delta Chat gateway's chatmail and XEP-0373,
+# since 1.3.0), on by default. Not one of PROTOCOLS_KNOWN: it has no crate
+# or binding of its own but is tacky-crypto's feature `openpgp` and the
+# tacky::crypto::openpgp ensemble in ext/crypto. At 0, tacky-crypto is
+# built without the feature (TACKY_CRYPTO_FEATURES, which deps.mk and the
+# cross builds pass to its cargo), so no rPGP is compiled or linked, and
+# every subcommand of the ensemble answers {TACKY OPENPGP NOT_BUILT}
+# (`tacky::crypto::openpgp available` says 0).
+WITH_OPENPGP   ?= 1
+ifneq ($(filter-out 0 1,$(WITH_OPENPGP)),)
+$(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
+endif
+TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
 PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc
 $(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))

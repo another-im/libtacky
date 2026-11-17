@@ -415,7 +415,7 @@ $(RUST_A): $(RUST_SRCS) | $(EM_READY)
 $(CRYPTO_A): $(wildcard $(CRYPTO_RS)/src/*.rs) $(CRYPTO_RS)/Cargo.toml $(CRYPTO_RS)/Cargo.lock | $(EM_READY)
 	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
 	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
-	    $(WASM_CARGO) rustc $(CARGO_LOCKED) --manifest-path $(CRYPTO_RS)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(WASM_CARGO) rustc $(CARGO_LOCKED) --manifest-path $(CRYPTO_RS)/Cargo.toml $(TACKY_CRYPTO_FEATURES) --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release) --crate-type staticlib
 
 # The OMEMO ratchet, a workspace of its own (tacky-crypto beside it by
