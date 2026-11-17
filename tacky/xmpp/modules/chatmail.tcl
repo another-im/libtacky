@@ -559,7 +559,9 @@ snit::type tacky_chatmail {
         set step [dict get $r securejoin step]
         if {$step ne ""} {
             if {!$own && $ctx ne "archive"} { $self EncStep $sender $r $signer $valid }
-            return ""
+            # vg-member-added is also the group's member-added mail: a row,
+            # and the group's bookkeeping below.
+            if {$step ne "member-added"} { return "" }
         }
         # Groups: the headers' bookkeeping.
         set gid [dict getdef [dict get $r group] id ""]
@@ -1198,7 +1200,7 @@ snit::type tacky_chatmail {
         set g [$self Group $gid]
         set opts [dict create from [dict create addr $me name [$self OwnName]] to $to msgid $msgid \
             autocrypt [::tacky::xmpp::chatmail::autocrypt header $me $own]]
-        foreach k {text quote edit_of delete_of mdn_for location voice duration files} {
+        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin} {
             if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
         }
         if {[dict exists $job reaction]} { dict set opts reaction [dict get $job reaction] }
@@ -1375,8 +1377,9 @@ snit::type tacky_chatmail {
         set job [dict create kind member chat $gid@$domain msgid [::tacky::xmpp::chatmail::groups msgid \
             [jid domain [$self Me]] $gid] text "Member $addr added." member_added $addr]
         if {$sj} {
-            # vg-member-added rides on the member-added mail itself.
-            dict set job text "Member $addr added."
+            # SecureJoin's vg-member-added rides on the member-added mail
+            # itself (older chatmail cores look for the step's header).
+            dict set job securejoin [list Secure-Join vg-member-added]
         }
         $self Deliver $job
     }

@@ -206,6 +206,23 @@ test chatmail-securejoin-refuses-a-wrong-fingerprint {
         [lsearch -inline [lmap e [::mf::events chatmail <SecureJoin>] { dict get $e -step }] failed]
 } -result {0 failed}
 
+test chatmail-securejoin-into-a-group {
+    ann's group invite; bob joins: vg-request, vg-auth-required, vg-request-with-auth with the group id, then ann's member-added mail (Secure-Join vg-member-added) to the group: bob is a member, ann verified, the group known on bob's side
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    c chatmail Put group/abcdefghijk [dict create id abcdefghijk name Team members {ann@another.im}]
+    set code [dict get [c chatmail invite -room abcdefghijk@delta.another.im] code]
+    set room [e chatmail join -code $code]
+    ::mf::pump
+    set g [e chatmail Group abcdefghijk]
+    list [string match "*&g=Team&x=abcdefghijk*" $code] $room \
+        [lsort [dict get [c chatmail Group abcdefghijk] members]] \
+        [lsort [dict getdef $g members {}]] [dict getdef $g name ""] \
+        [dict get [e chatmail contact -jid [::mf::annJid]] verified] \
+        [lsearch -inline [lmap e [::mf::events chatmail <SecureJoin>] { list [dict get $e -role] [dict get $e -step] [dict get $e -group] }] {joiner done *}]
+} -result {1 abcdefghijk@delta.example.org {ann@another.im bob@example.org} {ann@another.im bob@example.org} Team 1 {joiner done abcdefghijk}}
+
 # ---- groups ------------------------------------------------------------------------
 
 test chatmail-group-mail-with-gossip {

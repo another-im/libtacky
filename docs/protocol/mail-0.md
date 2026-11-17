@@ -1,6 +1,6 @@
 # urn:tacky:mail:0 — Delta Chat (chatmail) mail relayed by a gateway
 
-Status: Draft (1.3). Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
+Status: Implemented on the device (since 1.3.0); the gateway is deltagram. Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
 `tacky/xmpp/chatmail/` (the chatmail MIME, Autocrypt, SecureJoin and groups,
 no XMPP), `tacky/xmpp/modules/ox.tcl` (the user's OpenPGP key, XEP-0373),
 `tacky::crypto::openpgp` (the cryptography). A gateway that relays this
@@ -140,7 +140,9 @@ or the room (`type='groupchat'`):
   device also put it inside the encrypted part, RFC 9788, and the user's
   other devices learn it from the carbon). A gateway refuses another shape
   or a Message-ID it has sent already (`bad-request`), and writes its own
-  when `<mail>` has no `id`.
+  when `<mail>` has no `id`. A device retrying a mail that failed sends the
+  same Message-ID again (the row is keyed by it on every device of the
+  user); the gateway takes it as a new attempt, since the first one ended.
 - `<to>`: the recipients' addresses, one each. For a 1:1 mail it may be left
   out (the contact). In a group: every member but the user, own-domain
   members included (the gateway delivers those over XMPP or drops them, never
@@ -257,7 +259,25 @@ first step is cleartext, so it gets in only for an announced INVITENUMBER.
 Every encrypted step carries `Autocrypt-Gossip` for its recipient (Delta
 Chat ignores a step without the recipient's own key gossiped). A device
 answers each step only once per invite; every step is a `chatmail
-<SecureJoin>` event for the host.
+<SecureJoin>` event for the host, and no step is a row in the chat: the
+cleartext `vc-request` reaches the device with its `Secure-Join` and
+`Secure-Join-Invitenumber` headers among the `<mail>`'s and its body is not
+stored. For a group the joiner's steps go to the inviter's contact JID (not
+the room), and the inviter's `vg-member-added` is the group's member-added
+mail itself (encrypted, to the room, every member gossiped), which also
+carries `Secure-Join: vg-member-added` for older chatmail cores. A code with
+`v=3` and an `i=` is answered with this classic exchange (Delta Chat still
+takes it); one without an INVITENUMBER needs SecureJoin v3's symmetric
+first step, which this version does not speak (`{CHATMAIL REFUSED v3}`).
+
+## Receipts
+
+A Delta Chat read receipt is an RFC 8098 MDN. For cleartext mail the gateway
+turns XEP-0333 `<displayed/>` into one and back. An encrypted mail's MDN is
+the device's: an encrypted `multipart/report` mail it sends when the user
+displays a message that asked (`Chat-Disposition-Notification-To` inside),
+never a XEP-0333 marker; an incoming one becomes the `<displayed/>` of the
+message it names on the device.
 
 ## Files
 
