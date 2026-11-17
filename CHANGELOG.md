@@ -329,6 +329,13 @@ Host-visible
   affiliation. `library version` lists `mls` in `known` always and in
   `protocols` when built; `tacky_protocols()` has `TACKY_PROTOCOL_MLS`
   (0x40; OpenPGP's is 0x20).
+  A welcome is taken only for a room the client is in, for that room's
+  group, made by the account that sent it, a member of the room, and only
+  when the device asked for one (no group yet, its own group's first
+  commit unapplied, or a `rejoin` it said, the welcome then coming from a
+  leaf of its group for a later epoch); a device says `rejoin` only for a
+  message from an occupant of its group that does not open (mls-0.md §3.4,
+  §3.5).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 
@@ -349,6 +356,9 @@ Internal
 
 - tacky-mls (OpenMLS 0.9 with RustCrypto) and ext/mls (`tacky::mls`),
   `make mls` / `make test-mls`, built by `all` with `WITH_MLS=1`.
+  `join H WELCOME GROUP` refuses a welcome for another group before
+  anything changes, and `welcome_sender H WELCOME GROUP` says who signed a
+  welcome and its epoch without taking it (nothing used up).
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`

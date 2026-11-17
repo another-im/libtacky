@@ -383,24 +383,74 @@ impl Device {
         })
     }
 
-    /// Join the group a welcome names; its id. A group of that id this
-    /// device was in is dropped first, once the welcome opened: the welcome
-    /// replaces it (a device that fell out of step and asked to be added
-    /// again; the caller decides whether a welcome is one to take).
-    pub fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, Error> {
+    /// A welcome opened and staged for `group_id`, the group of that id
+    /// this device holds (if any) left as it is: refused when the welcome
+    /// names another group. Opening a welcome uses up the one-time key
+    /// package it was made for, so a caller restores the store after one
+    /// it does not take.
+    fn stage(&self, welcome: &[u8], group_id: &[u8]) -> Result<StagedWelcome, Error> {
         let message = MlsMessageIn::tls_deserialize_exact(welcome).map_err(err("the welcome"))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(Error("not a welcome".into()));
         };
         let processed =
             ProcessedWelcome::new_from_welcome(&self.provider, &Self::join_config(), welcome).map_err(err("the welcome"))?;
-        let id = processed.unverified_group_info().group_id().as_slice().to_vec();
-        self.delete(&id)?;
-        let staged = processed.into_staged_welcome(&self.provider, None).map_err(err("the welcome"))?;
-        let group = staged.into_group(&self.provider).map_err(err("joining"))?;
-        let id = group.group_id().as_slice().to_vec();
-        self.groups.lock().map_err(err("the groups"))?.insert(id.clone(), group);
-        Ok(id)
+        if processed.unverified_group_info().group_id().as_slice() != group_id {
+            return Err(Error("the welcome is for another group".into()));
+        }
+        JoinBuilder::new(&self.provider, processed).replace_old_group().build().map_err(err("the welcome"))
+    }
+
+    /// The store as it is now, for [`Device::restore`].
+    fn snapshot(&self) -> Result<HashMap<Vec<u8>, Vec<u8>>, Error> {
+        Ok(self.provider.storage().values.read().map_err(err("the store"))?.clone())
+    }
+
+    /// The store put back as [`Device::snapshot`] took it. The groups in
+    /// use stay as they are: between the two only a welcome was opened.
+    fn restore(&self, before: HashMap<Vec<u8>, Vec<u8>>) -> Result<(), Error> {
+        *self.provider.storage().values.write().map_err(err("the store"))? = before;
+        Ok(())
+    }
+
+    /// Who made a welcome for `group_id`, without taking it: the identity
+    /// and signature key of the member that signed its group info (the
+    /// signature verified against the welcome's tree), and the epoch it
+    /// would join at. Changes nothing, the key package it would use up
+    /// included; refused when the welcome names another group.
+    pub fn welcome_sender(&self, welcome: &[u8], group_id: &[u8]) -> Result<(Vec<u8>, Vec<u8>, u64), Error> {
+        let before = self.snapshot()?;
+        let result = self.stage(welcome, group_id).and_then(|staged| {
+            let sender = staged.welcome_sender().map_err(err("the welcome's sender"))?;
+            Ok((
+                sender.credential().serialized_content().to_vec(),
+                sender.signature_key().as_slice().to_vec(),
+                staged.group_context().epoch().as_u64(),
+            ))
+        });
+        self.restore(before)?;
+        result
+    }
+
+    /// Join the group `group_id` by a welcome; its id. Refused, before
+    /// anything changes, when the welcome names another group. A group of
+    /// that id this device was in is dropped once the welcome opened: the
+    /// welcome replaces it (a device that fell out of step and asked to be
+    /// added again; the caller decides whether a welcome is one to take).
+    /// A welcome that does not open changes nothing.
+    pub fn join(&self, welcome: &[u8], group_id: &[u8]) -> Result<Vec<u8>, Error> {
+        let before = self.snapshot()?;
+        let result = self.stage(welcome, group_id).and_then(|staged| {
+            self.delete(group_id)?;
+            let group = staged.into_group(&self.provider).map_err(err("joining"))?;
+            let id = group.group_id().as_slice().to_vec();
+            self.groups.lock().map_err(err("the groups"))?.insert(id.clone(), group);
+            Ok(id)
+        });
+        if result.is_err() {
+            self.restore(before)?;
+        }
+        result
     }
 
     /// Encrypt an application message to the group.

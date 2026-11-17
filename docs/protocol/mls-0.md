@@ -184,12 +184,32 @@ A welcome, once the room relayed the commit that added the devices:
 </message>
 ```
 
-to the bare JID of each account a commit added a device of. Every device
-of the account tries it; the one whose key package it was made for joins
-and seals what it sends to the room from then on. A welcome for a room
-this device shares a group in with anyone else is not taken, unless the
-device asked to be added again (`rejoin`): then the welcome's group
-replaces the one it held.
+to the bare JID of each account a commit added a device of, sent by the
+device that made the commit. Every device of the account tries it; the
+one whose key package it was made for joins and seals what it sends to
+the room from then on.
+
+Who may send one, and when one is taken. A device takes a welcome only
+when all of these hold:
+
+1. the `room` is one its client is in (or joining: a welcome from offline
+   storage waits for the join);
+2. the welcome's group (its GroupInfo's group id) is that room's bare
+   JID; one naming another group is refused before anything changes;
+3. the member whose signature the welcome's GroupInfo carries (its
+   `signer` leaf, verified against the welcome's tree) has a credential
+   that checks (§3.1), and its JID is the bare JID the welcome came from;
+4. that JID has an affiliation in the room (its owner, admin or member
+   list);
+5. the device asked for one: it holds no group for the room; or it is
+   making the room's group and its first commit is not applied yet (§3.7);
+   or it said `rejoin` less than 2 minutes ago and the welcome carries its
+   group on: its signer is a leaf of the group the device holds, for a
+   later epoch.
+
+A welcome that passes replaces a group of that id the device held; a group
+shared with others is replaced in no other case. Looking at a welcome uses
+nothing up: a one-time key package is spent only by the welcome taken.
 
 ### 3.5 Markers
 
@@ -207,7 +227,11 @@ them, `device` its OMEMO device id:
   after 2 minutes if no welcome came, then at most hourly. The next
   speaker adds it, if its JID has an affiliation and it passes §3.1.
 - `rejoin`: a device of the group that met a message of an epoch it never
-  had (a lost commit) says it. The next speaker removes its old leaf and
+  had (a lost commit) says it. The epoch a message states is read before
+  anything is checked, so it alone is not enough: the message must not
+  open, and the room must name its sender as an occupant whose JID is one
+  of the group's leaves. A commit of the device's epoch that applies
+  afterwards ends the wait for a welcome. The next speaker removes its old leaf and
   adds it with a fresh key package in one commit, and sends a welcome.
 - `leave`: a device that turned MLS off for the room says it, then sends
   in the clear. The next speaker removes its leaf and does not add it back
@@ -279,7 +303,9 @@ says `leave` and sends in the clear from then on (§3.5).
   pinned OMEMO identity), re-attribute one to another occupant (§3.3's
   check), or replay one (its keys are used up, and the replay list). It
   can drop or delay commits and welcomes: a device then falls out of step
-  and says `rejoin`, or holds no group and says `hello`.
+  and says `rejoin`, or holds no group and says `hello`. It can make a
+  device say `rejoin` by a message stating a later epoch; the welcome
+  that device then takes must still come from a leaf of its group (§3.4).
 - **Trust** is OMEMO's: a device the user declined, or one whose key
   changed, is removed at the next speak, and its messages until then are
   shown as from an untrusted device (`untrusted_sender`). Under blind trust
@@ -300,6 +326,14 @@ says `leave` and sends in the clear from then on (§3.5).
     package of someone else's (each package's credential is checked for
     the JID and device whose item it is).
   - flood the room with markers or commits, as any member can flood a room.
+  - make a device say `rejoin` by a message stating a later epoch, and
+    then, being a leaf of its group, send it a welcome to a group of their
+    own that it takes (§3.4): the device seals to that group until the
+    next legitimate speaker removes and re-adds it. A member reads the
+    room anyway; the others see the fallback line meanwhile.
+  - not make a device take a welcome while it holds a group shared with
+    others and did not say `rejoin`, nor for a room the welcome does not
+    name (§3.4).
 - **Forward secrecy** per message is the secret tree's (RFC 9420 §9),
   except for the keys of the last 8 epochs kept for messages that crossed
   a commit, and what the store holds in clear (the rows). A last-resort
