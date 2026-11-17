@@ -58,3 +58,12 @@ test matrixrtc-off-a-plain-chat-is-a-muji-call-still \
         set code [catch {c groupcall start -chat romeo@montague.lit} msg opts]
         expr {!$code || [lrange [dict getdef $opts -errorcode {}] 0 1] ne {TACKY NOT_BUILT}}
     } -result 1
+
+test matrixrtc-off-screen-share-on-a-matrix-chat-is-not-built \
+    {groupcall set_screen_share on a Matrix DM's JID answers {TACKY NOT_BUILT matrixrtc} (since 1.3.0)} \
+    -constraints matrixrtcOff {*}$::mxo::env -body {
+        ::mxg::up c
+        ::mxg::dm
+        set code [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} msg opts]
+        list $code [dict get $opts -errorcode]
+    } -result {1 {TACKY NOT_BUILT matrixrtc}}

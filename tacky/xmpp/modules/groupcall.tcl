@@ -532,6 +532,7 @@ snit::type tacky_groupcall {
         array set opts {-jid "" -enabled 1}
         array set opts $args
         if {![jid valid $opts(-jid)]} { error "set_screen_share: -jid required" }
+        $self RtcNotBuilt set_screen_share $opts(-jid)
         if {[$self RtcRoute $opts(-jid)]} {
             return [$client matrixrtc SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
         }
