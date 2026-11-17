@@ -18,6 +18,11 @@ set NS_S1 urn:tacky:sealed:1
 set ht_peer $acc/laptop
 
 snit::method tacky_historytransfer FileUpload {id path command onerror} {
+    # As file upload fails: -onerror hears why, -command nothing.
+    if {[info exists ::ht_upload_fails]} {
+        after 0 [list {*}$onerror "slot refused"]
+        return
+    }
     file copy -force $path [file join $::ht_dir [file tail $path]]
     after 0 [list {*}$command https://up.example.com/[file tail $path]]
 }
@@ -1011,3 +1016,18 @@ test history-transfer-cancel-of-no-transfer-is-nothing {a cancel naming no trans
         list [$::_client historytransfer cancel -id [ht_sid]] [ht_written cancel] $::ht_events
     } -result {{} {} {}}
 
+test history-transfer-sender-ends-on-an-upload-that-fails {a part the account's upload service would not take ends the transfer and tells the other device, no ticket sent} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        set ::ht_upload_fails 1
+        try {
+            $::_client historytransfer confirm -id $sid
+            ht_until {[ht_event <Failed>] ne ""}
+        } finally { unset ::ht_upload_fails }
+        list [ht_event <Failed>] [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $sid}] [ht_written ticket]
+    } -result [list [list -id * -role sender -reason upload] 1 {}] -match glob

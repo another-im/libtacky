@@ -795,9 +795,14 @@ snit::type tacky_historytransfer {
         return ""
     }
 
+    # A part that did not go up ends the transfer: with -onerror given,
+    # file upload's -command hears nothing of a failure.
     method OnUploadError {sid i why} {
-        if {$In eq "" || [dict get $In sid] ne $sid} return
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In state] ne "uploading"
+                || [dict get $In index] != $i} return
         jlog inform "historytransfer: part $i was not uploaded: $why"
+        dict unset In upload
+        $self Fail in upload 1
     }
 
     method OnUploaded {sid i url} {
@@ -930,11 +935,11 @@ snit::type tacky_historytransfer {
             return
         }
         set sid [dict get $Out sid]
-        set path [file join [$self Dir] "$sid-$i.part"]
         set id ht-$sid-$i
-        dict lappend Out files $path
-        dict set Out download $id
         if {[catch {
+            set path [file join [$self Dir] "$sid-$i.part"]
+            dict lappend Out files $path
+            dict set Out download $id
             $self Download $id [dict get [lindex $parts $i] url] $path \
                 [mymethod OnPart $sid $i $path] [mymethod OnPartError $sid $i]
         } err]} {
