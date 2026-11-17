@@ -683,9 +683,62 @@ test microblog-feed-reads-the-nodes-metadata \
     {*}$common -body {
         mb_call feed -acc $acc -jid pubsub.test.example.com -node news
         set q [mb_last]
-        set r [mb_answer result [mb_meta news urn:xmpp:pubsub-social-feed:1 News]]
-        list [xsearch $q query -get @node] $r
-    } -result {news {ok {jid pubsub.test.example.com node news title News description {} type urn:xmpp:pubsub-social-feed:1 access_model open publish_model {} owners romeo@test.example.com social 1}}}
+        mb_answer result [mb_meta news urn:xmpp:pubsub-social-feed:1 News]
+        set get [mb_last]
+        set r [mb_refuse item-not-found]
+        list [xsearch $q query -get @node] [mb_what $get] [xsearch $get pubsub items item -get @id] $r
+    } -result {news {pubsub.test.example.com items news} 0 {ok {jid pubsub.test.example.com node news title News description {} type urn:xmpp:pubsub-social-feed:1 access_model open publish_model {} owners romeo@test.example.com social 1 atom_id {} author {} author_jid {} updated 0}}}
+
+test microblog-feed-reads-the-microblogs-metadata-item \
+    {feed of a person's microblog also reads its XEP-0277 §5 metadata item (id 0, a <feed/>), whose title stands in for the pubsub#title the node lacks, with its id, author and updated (since 1.3.0)} \
+    {*}$common -body {
+        mb_call feed -acc $acc -jid alice@test.example.com
+        mb_answer result {
+            j query -ns http://jabber.org/protocol/disco#info -node urn:xmpp:microblog:0 { j identity -category pubsub -type leaf }
+        }
+        set r [mb_answer result [mb_items $::MB [list [mb_wire [j item -id 0 {
+            j #as-is [microblog::feed_node [dict create title "Alice's Microblog" atom_id tag:test,2008:home \
+                updated 2026-11-01T10:00:00Z author Alice author_jid alice@test.example.com]]
+        }]]]]]
+        set f [lindex $r 1]
+        lmap k {title atom_id author author_jid updated social} { dict get $f $k }
+    } -result {{Alice's Microblog} tag:test,2008:home Alice alice@test.example.com 1793527200 1}
+
+test microblog-the-first-post-writes-the-feeds-metadata-item-once \
+    {after our first new post the microblog's item 0 is read and, absent, published as a <feed/> with our name, id, updated and author (XEP-0277 §5, since 1.3.0); later posts ask nothing; a node holding one is left as it is} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        mb_answer
+        set get ""
+        foreach w [mb_written] { if {[xsearch $w pubsub items item -get @id] eq "0"} { set get $w } }
+        mb_refuse item-not-found $get
+        set pub [mb_last]
+        mb_answer
+        set f [microblog::parse_feed [lindex [xsearch [mb_wire $pub] pubsub publish item feed] 0]]
+        set n [llength [mb_written]]
+        mb_call publish -acc $acc -title Two -comments 0
+        mb_answer
+        set asked 0
+        foreach w [lrange [mb_written] $n end] { if {[xsearch $w pubsub items item -get @id] eq "0"} { incr asked } }
+        list [mb_what $get] [mb_what $pub] [xsearch $pub pubsub publish item -get @id] \
+            [dict get $f title] [dict get $f author_jid] [string match tag:test.example.com,*:microblog [dict get $f atom_id]] \
+            [expr {[dict get $f updated] ne ""}] $asked
+    } -result {{user@test.example.com items urn:xmpp:microblog:0} {{} publish urn:xmpp:microblog:0} 0 {user's microblog} user@test.example.com 1 1 0}
+
+test microblog-a-metadata-item-there-already-is-kept \
+    {a microblog whose item 0 is there already (another client's) is not written over (since 1.3.0)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        mb_answer
+        set get ""
+        foreach w [mb_written] { if {[xsearch $w pubsub items item -get @id] eq "0"} { set get $w } }
+        set n [llength [mb_written]]
+        mb_answer result [mb_items $::MB [list [mb_wire [j item -id 0 {
+            j #as-is [microblog::feed_node [dict create title Theirs]] }]]]] $get
+        set pubs 0
+        foreach w [lrange [mb_written] $n end] { if {[xsearch $w pubsub publish -get @node] ne ""} { incr pubs } }
+        list $pubs [[$::_client store] module_get_text [$::_client account_id] microblog feed_meta]
+    } -result {0 1}
 
 test microblog-feeds-lists-a-services-social-feeds \
     {feeds asks pubsub.<domain>'s disco#items, leaves out comments and attachments nodes, asks each node's metadata and keeps the social feeds, by title} \

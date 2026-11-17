@@ -1224,14 +1224,18 @@
       "open": true,
       "fields": {
         "access_model": {"type": "string", "required": true, "doc": "pubsub#access_model, '' when not told."},
+        "atom_id": {"type": "string", "doc": "Since 1.3.0, `feed` only: the Atom <id/> of the node's metadata item (XEP-0277 §5), '' when none."},
+        "author": {"type": "string", "doc": "Since 1.3.0, `feed` only: the metadata item's <author><name/>, '' when none."},
+        "author_jid": {"type": "jid", "doc": "Since 1.3.0, `feed` only: the metadata item's author (<author><uri/>, xmpp:), '' when none or no bare JID."},
         "description": {"type": "string", "required": true, "doc": "pubsub#description, '' when none."},
         "jid": {"type": "jid", "required": true, "doc": "The service."},
         "node": {"type": "string", "required": true, "doc": "The node."},
         "owners": {"type": "list<string>", "required": true, "doc": "pubsub#owner, the owners' JIDs as the service lists them."},
         "publish_model": {"type": "string", "required": true, "doc": "pubsub#publish_model, '' when not told."},
         "social": {"type": "bool", "required": true, "doc": "Whether pubsub#type is a social feed's, or the node is urn:xmpp:microblog:0."},
-        "title": {"type": "string", "required": true, "doc": "pubsub#title, '' when none."},
-        "type": {"type": "string", "required": true, "doc": "pubsub#type, '' when none."}
+        "title": {"type": "string", "required": true, "doc": "pubsub#title, '' when none; since 1.3.0 on `feed` the metadata item's <title/> when the node has no pubsub#title."},
+        "type": {"type": "string", "required": true, "doc": "pubsub#type, '' when none."},
+        "updated": {"type": "timestamp_s", "doc": "Since 1.3.0, `feed` only: the metadata item's <updated/>, 0 when none."}
       }
     },
     "MicroblogPost": {
@@ -7746,7 +7750,7 @@
         },
         "feed": {
           "kind": "request",
-          "doc": "A feed's metadata (XEP-0060 §5.4's pubsub#meta-data, XEP-0472 §5): its title, description, pubsub#type, access and publish models and owners.",
+          "doc": "A feed's metadata (XEP-0060 §5.4's pubsub#meta-data, XEP-0472 §5): its title, description, pubsub#type, access and publish models and owners. Since 1.3.0 also its XEP-0277 §5 metadata item (id 0, an Atom <feed/>): its id, author and updated, and its title where the node has no pubsub#title; a node without one answers the meta-data alone.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7780,7 +7784,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish a post on a feed as an Atom entry (XEP-0472 §4.2): the account's own microblog by default, whose node is made or kept at -access with persist_items and max_items max through publish-options (configured and published again where the node differs). Unless -comments 0, a comments node urn:xmpp:microblog:0:comments/<id> is made on pubsub.<domain> (access and publish model open) and linked from the entry (<link rel='replies' title='comments'/>); a service that will not make it leaves the post without one. After it is published an attachments node is made for it on the feed's service (XEP-0470 §5.1; a service that makes its own refuses, which is fine), and the account follows both. Given -id it replaces that post, keeping its <published/> and its comments node (an edit). Answers the item id.",
+          "doc": "Publish a post on a feed as an Atom entry (XEP-0472 §4.2): the account's own microblog by default, whose node is made or kept at -access with persist_items and max_items max through publish-options (configured and published again where the node differs). Unless -comments 0, a comments node urn:xmpp:microblog:0:comments/<id> is made on pubsub.<domain> (access and publish model open) and linked from the entry (<link rel='replies' title='comments'/>); a service that will not make it leaves the post without one. After it is published an attachments node is made for it on the feed's service (XEP-0470 §5.1; a service that makes its own refuses, which is fine), and the account follows both. Given -id it replaces that post, keeping its <published/> and its comments node (an edit). Answers the item id. Since 1.3.0 the account's first new post on its own microblog also writes the node's XEP-0277 §5 metadata item (id 0, a <feed/> titled \"<localpart>'s microblog\", the account its author) when the node lacks one, once (kept in the store).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

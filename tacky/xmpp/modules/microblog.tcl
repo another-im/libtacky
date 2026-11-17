@@ -25,7 +25,9 @@ if 0 {
     comments node of a post we comment on. Retracting a post deletes both.
     Our own microblog is published with publish-options (access model,
     persist_items, notify_retract, send_last_published_item never,
-    max_items max) through pubsub publishItem's recovery.
+    max_items max) through pubsub publishItem's recovery, and after our
+    first new post there its XEP-0277 §5 metadata item (id 0, a <feed/>)
+    when the node lacks one (since 1.3.0); `feed` reads that item.
     Nothing is stored here: the services hold the posts, and their
     notifications are told as events.
 
@@ -715,6 +717,7 @@ snit::type tacky_microblog {
     # conflict (the node is there) as made.
     method OnPostPublished {service node id access askFeed edit command given} {
         if {$given ne ""} { set id $given }
+        if {!$edit && $service eq [$self Own] && $node eq $NS} { $self FeedMeta $access }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
         if {$edit && [$client pubsub subscribed $service $anode] ne "-"} {
@@ -751,6 +754,48 @@ snit::type tacky_microblog {
             [list apply {{uri msg} {
                 jlog inform "microblog: no attachments node for $uri ($msg)"
             }} $uri] {pubsub#itemreply pubsub#max_items}
+    }
+
+    # XEP-0277 §5: our microblog holds its metadata as item 0, a <feed/>
+    # with its title, id, updated and author. Asked once after our first
+    # new post (kept in the module store when done, since 1.3.0): written
+    # when the node lacks it, left as it is when it holds one (another
+    # client's, or ours from another device).
+    method FeedMeta {access} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {![catch {$store module_get_text $acc microblog feed_meta} done] && $done eq "1"} return
+        set me [$self Own]
+        $client pubsub Items $me $NS {} [list 0] \
+            [mymethod OnFeedMetaRead $access] \
+            [list apply {{self access msg} {
+                if {[::tacky_microblog::Absent $msg]} { $self OnFeedMetaRead $access {items {}} }
+            }} $self $access]
+    }
+
+    method OnFeedMetaRead {access page} {
+        foreach i [dict get $page items] {
+            if {[dict get $i id] eq "0" && [dict get $i payload] ne ""} {
+                $self FeedMetaDone
+                return
+            }
+        }
+        set me [$self Own]
+        set now [Now]
+        set name [jid username $me]
+        set feed [microblog::feed_node [dict create title "$name's microblog" \
+            atom_id "tag:[jid domain $me],[string range $now 0 3]:microblog" \
+            updated $now author $name author_jid $me]]
+        $client pubsub Publish $me $NS 0 $feed \
+            [list pubsub#access_model $access pubsub#persist_items true pubsub#notify_retract true \
+                pubsub#send_last_published_item never pubsub#max_items max] \
+            [list apply {{self id} { $self FeedMetaDone }} $self] \
+            [list apply {{msg} { jlog inform "microblog: the feed's metadata not published: $msg" }}]
+    }
+
+    method FeedMetaDone {} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] microblog feed_meta 1]]}
     }
 
     method retract {args} {
@@ -1121,9 +1166,47 @@ snit::type tacky_microblog {
 
     # -- XEP-0472 feeds ------------------------------------------------------------
 
+    # The node's meta-data, then its XEP-0277 §5 metadata item (id 0, a
+    # <feed/>), whose title stands in for a pubsub#title the node lacks
+    # (since 1.3.0); a node without one answers the meta-data alone.
     method feed {args} {
         lassign [$self FeedOf feed {*}$args] service node
-        $self FeedInfo $service $node [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        set command [dict getdef $args -command ""]
+        $self FeedInfo $service $node [mymethod OnFeedMetaData $service $node $command] \
+            [dict getdef $args -onerror ""]
+    }
+
+    method OnFeedMetaData {service node command info} {
+        $client pubsub Items $service $node {} [list 0] \
+            [list apply {{command info page} {
+                ::tacky_microblog::Answer $command [::tacky_microblog::WithAtomFeed $info $page]
+            }} $command $info] \
+            [list apply {{command info msg} {
+                ::tacky_microblog::Answer $command [::tacky_microblog::WithAtomFeed $info {items {}}]
+            }} $command $info]
+    }
+
+    # A MicroblogFeed with the <feed/> of item 0 in $page: atom_id, author,
+    # author_jid, updated, and its title where pubsub#title says none.
+    proc WithAtomFeed {info page} {
+        dict set info atom_id ""
+        dict set info author ""
+        dict set info author_jid ""
+        dict set info updated 0
+        foreach i [dict get $page items] {
+            if {[dict get $i id] ne "0" || [dict get $i payload] eq ""} continue
+            if {[catch {::tacky::core::xml::parse [dict get $i payload]} n]} continue
+            if {[dict get $n tag] ne "feed" || [dict getdef $n ns ""] ne $::microblog::NS_ATOM} continue
+            set f [microblog::parse_feed $n]
+            if {[dict get $info title] eq ""} { dict set info title [dict get $f title] }
+            foreach k {atom_id author} { dict set info $k [dict get $f $k] }
+            set a [dict get $f author_jid]
+            if {$a ne "" && [jid valid $a] && [jid resource $a] eq ""} {
+                dict set info author_jid [jid norm $a]
+            }
+            dict set info updated [Seconds [dict get $f updated]]
+        }
+        return $info
     }
 
     method FeedInfo {service node command onerror} {

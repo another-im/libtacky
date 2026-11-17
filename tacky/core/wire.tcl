@@ -281,7 +281,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list enclosures list verified bool}
         microblog_attachment {noticed bool noticed_at int reactions list verified bool}
-        microblog_feed {owners list social bool}
+        microblog_feed {owners list social bool updated int}
         conference_info {focus bool version int user_count int users {list conference_user}}
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
