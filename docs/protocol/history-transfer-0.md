@@ -201,8 +201,10 @@ ticket, for the transfer it asked for, from the JID it asked, after its
 there: the signing device must be `D`, its pinned key the one the code was
 shown for, the signature good, the envelope open with this device's seal
 key; the `sid` must match, the key be 32 bytes, each part an `https:` URL
-with a 12-byte IV and a size of at most 64 MiB, at most 4096 parts. A part
-that does not open, or inflates past 64 MiB, ends the transfer.
+with a 12-byte IV, a size of at most 64 MiB and a count of rows, at most
+4096 parts. A part that is not of the size the ticket names, does not open,
+inflates past 64 MiB or holds another number of records than its `rows`
+ends the transfer (`bad_part`).
 
 ### 3.5 Keeping the rows
 

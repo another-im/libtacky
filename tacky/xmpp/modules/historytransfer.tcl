@@ -972,13 +972,14 @@ snit::type tacky_historytransfer {
             if {[string length $key] != 32} { error "no key" }
             set parts {}
             xsearch $doc part -script p {
-                lassign [xsearch $p -get {@url @iv @size}] url iv size
+                lassign [xsearch $p -get {@url @iv @size @rows}] url iv size rows
                 set iv [binary decode base64 -strict $iv]
                 if {![string match https://* $url] || [string length $iv] != 12
-                        || ![string is entier -strict $size] || $size <= 0 || $size > $PART_MAX} {
+                        || ![string is entier -strict $size] || $size <= 0 || $size > $PART_MAX
+                        || ![string is entier -strict $rows] || $rows < 0} {
                     error "a malformed part"
                 }
-                lappend parts [dict create url $url iv $iv size $size]
+                lappend parts [dict create url $url iv $iv size $size rows $rows]
             }
             if {[llength $parts] > $PARTS_MAX} { error "too many parts" }
         } err]} {
@@ -1058,8 +1059,11 @@ snit::type tacky_historytransfer {
             try { set ct [read $fh] } finally { close $fh }
             file delete -- $path
             set part [lindex [dict get $Out parts] $i]
+            # Held to what the signed ticket names: its size, then its rows.
+            if {[string length $ct] != [dict get $part size]} { error "not the size the ticket names" }
             set gz [tacky::crypto::aead_open [dict get $Out key] [dict get $part iv] [Aad $sid $i] $ct]
             set records [Records [Gunzip $gz $PART_MAX]]
+            if {[llength $records] != [dict get $part rows]} { error "not the rows the ticket names" }
         } err]} {
             jlog warn "historytransfer: part $i does not open: $err"
             $self Fail out bad_part 1

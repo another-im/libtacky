@@ -220,13 +220,14 @@ proc ht_record {row} {
 proc ht_ticket {o sid rows {signer ""}} {
     set plain ""
     foreach r $rows { append plain [ht_record $r] }
-    ht_ticket_parts $o $sid [list [dict create plain $plain]] $signer
+    ht_ticket_parts $o $sid [list [dict create plain $plain rows [llength $rows]]] $signer
 }
 
 # The same with parts of one's own: each a dict {plain BYTES ?aad I?
-# ?tamper 1? ?url U? ?raw 1?}, sealed under the AAD of index I (its own by
-# default), a byte of its ciphertext flipped with tamper, named by U, and
-# BYTES not gzipped first with raw.
+# ?tamper 1? ?url U? ?raw 1? ?rows N? ?size D?}, sealed under the AAD of
+# index I (its own by default), a byte of its ciphertext flipped with
+# tamper, named by U, BYTES not gzipped first with raw, named as N records
+# (1 by default) and D bytes more than it is (0 by default).
 proc ht_ticket_parts {o sid parts {signer ""}} {
     if {$signer eq ""} { set signer [dict get $o h] }
     set key [tacky::crypto::random 32]
@@ -246,14 +247,15 @@ proc ht_ticket_parts {o sid parts {signer ""}} {
         set fh [open [file join $::ht_dir $sid-$i.bin] wb]
         puts -nonewline $fh $ct
         close $fh
-        lappend elems [list [dict getdef $p url https://up.example.com/$sid-$i.bin] $iv [string length $ct]]
+        lappend elems [list [dict getdef $p url https://up.example.com/$sid-$i.bin] $iv \
+            [expr {[string length $ct] + [dict getdef $p size 0]}] [dict getdef $p rows 1]]
         incr i
     }
     set text [::tacky::core::xml::write [j transfer -ns $::NS_HT -sid $sid \
             -key [binary encode base64 $key] -rows 1 {
         foreach e $elems {
-            lassign $e url iv size
-            j part -url $url -iv [binary encode base64 $iv] -size $size -rows 1
+            lassign $e url iv size rows
+            j part -url $url -iv [binary encode base64 $iv] -size $size -rows $rows
         }
     }]]
     set me [::drafts_h::self $::_client]
@@ -986,11 +988,54 @@ test history-transfer-receiver-refuses-a-gzip-bomb {a part that inflates past th
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         ht_with PART_MAX 1048576 {
-            set sid [ht_received $other [list [dict create plain [string repeat 0 [expr {4 * 1048576}]]]]]
+            # One well-formed record past the bound: without the bound on
+            # what a part inflates to it would parse.
+            set n [expr {4 * 1048576}]
+            set sid [ht_received $other [list [dict create plain "$n\n[string repeat 0 $n]"]]]
             ht_until {[ht_event <Failed>] ne ""}
         }
         list [ht_event <Failed>] [ht_bodies bob@example.com]
     } -result [list [list -id * -role receiver -reason bad_part] {}] -match glob
+
+test history-transfer-receiver-holds-a-part-to-its-ticket {a part of another size than the ticket names, or with another number of records, ends the transfer and nothing of it is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set rec [ht_record [ht_msg 1000000 bob@example.com "secret one"]]
+        set out {}
+        foreach flaw [list {size 1} {rows 2} {rows 0}] {
+            set ::ht_events {}
+            set sid [ht_received $other [list [dict create plain $rec {*}$flaw]]]
+            ht_until {[ht_event <Failed>] ne ""}
+            lappend out [dict get [ht_event <Failed>] -reason] [ht_bodies bob@example.com]
+        }
+        set out
+    } -result {bad_part {} bad_part {} bad_part {}}
+
+test history-transfer-receiver-refuses-a-ticket-not-made-for-it {a ticket the right device signed and sealed for another transfer, and one it sealed to another device, are both refused and nothing is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set out {}
+        foreach flaw {context to} {
+            set ::ht_events {}
+            set sid [ht_asked $other]
+            $::_client historytransfer confirm -id $sid
+            set text [::tacky::core::xml::write [j transfer -ns $NS_HT -sid $sid \
+                -key [binary encode base64 [tacky::crypto::random 32]] -rows 0]]
+            set me [::drafts_h::self $::_client]
+            set to [expr {$flaw eq "to" ? [list [dict get $third dev] [dict get $third pub]]
+                : [list [dict get $me dev] [dict get $me pub]]}]
+            set context [list $NS_HT [expr {$flaw eq "context" ? [ht_sid] : $sid}]]
+            set sealed [::xmpp::client::pte_seal::seal $context [clock microseconds] $text [list $to] \
+                [dict get $other h] $NS_S1]
+            ht_iq set t-$flaw [list j ticket -ns $NS_HT -sid $sid [list j #as-is $sealed]]
+            ht_until {[ht_event <Failed>] ne ""}
+            lappend out [dict get [ht_event <Failed>] -reason] [ht_bodies bob@example.com]
+        }
+        set out
+    } -result {bad_ticket {} bad_ticket {}}
 
 test history-transfer-receiver-refuses-a-malformed-record {a part whose records do not parse as length and bytes is refused} \
     {*}$ht_env -body {
