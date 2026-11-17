@@ -161,6 +161,14 @@ catch {package require tacky::crypto}
 # of its own (message UploadPeer), and never for a scheduled file, which
 # the gateway would have to keep until it goes.
 
+# The read cache's byte bound (tacky_file ReadCachePut): 256 MiB, but 32 MiB
+# in the wasm build, whose heap is capped (the browser client's 1 GiB) and
+# whose tab an iPhone kills as a whole when page and worker together run past
+# its budget ("A problem repeatedly occurred", 2026-11-17).
+proc read_cache_bytes {os} {
+    expr {$os eq "Emscripten" ? 33554432 : 268435456}
+}
+
 snit::type tacky_file {
     option -client -readonly yes
 
@@ -201,7 +209,14 @@ snit::type tacky_file {
     variable ReadCache        ;# array: hash -> plaintext bytes (`read`, MEDIA.md §2)
     variable ReadOrder {}     ;# hashes, least recently read first
     variable ReadBytes 0
+    # Smaller in a browser (read_cache_bytes): there the cache is wasm heap,
+    # which on an iPhone shares one tab's memory budget with the page.
+    # (Set by the typeconstructor: a typevariable's value is read in snit's
+    # compiler, which has none of this file's procs.)
     typevariable FILE_READ_CACHE_BYTES 268435456
+    typeconstructor {
+        set FILE_READ_CACHE_BYTES [read_cache_bytes $::tcl_platform(os)]
+    }
     typevariable FILE_READ_CACHE_COUNT 32
     variable ThumbMeta        ;# array: hash -> {size stamp}, the thumbnails kept
     variable ThumbLoaded 0
