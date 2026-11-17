@@ -3,6 +3,8 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
+  deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 - XEP-0503 §5.5: a room's claimed space is checked only against our own
   server's pubsub service or a space we keep; a claim naming another
   service is left `space_verified` false and nothing is sent to it.
