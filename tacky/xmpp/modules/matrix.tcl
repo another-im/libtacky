@@ -2513,36 +2513,84 @@ snit::type tacky_matrix {
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts]
         $self Enqueue $chat [dict create kind file oid $ts content "" etype m.sticker]
-        set url [dict getdef $att url ""]
-        if {![catch {$client file plain_copy -url $url} held] && [file isfile $held]} {
-            $self OnStickerHeld $chat $ts $att $url
-        } elseif {[catch {$client file download -url $url -command [mymethod OnStickerHeld $chat $ts $att $url] \
-                -onerror [mymethod FailFile $chat $ts]} err]} {
-            $self FailFile $chat $ts "the sticker's picture could not be fetched: $err"
-        }
+        $self Fetched $chat $ts $att [dict getdef $att url ""] "" m.sticker
         return $ts
     }
 
-    # The sticker's picture is here: a copy of its own for the row (the
-    # cache's may be swept), encrypted and sent as a file job is.
-    method OnStickerHeld {chat ts att url args} {
+    # The bytes of URL for the file job of row TS (a sticker's picture, a
+    # forwarded file): where the device holds them (file plain_copy), else
+    # downloaded once; then a copy of the row's own (the cache's may be
+    # swept), named NAME (the url's file name when ""), encrypted and sent
+    # as a file job of event type ETYPE is.
+    method Fetched {chat ts att url name etype args} {
         if {[catch {$client file plain_copy -url $url} held] || ![file isfile $held]} {
-            $self FailFile $chat $ts "the sticker's picture is not here"
+            if {[llength $args]} {
+                $self FailFile $chat $ts "the file is not here"
+            } elseif {[catch {$client file download -url $url \
+                    -command [mymethod Fetched $chat $ts $att $url $name $etype done] \
+                    -onerror [mymethod FailFile $chat $ts]} err]} {
+                $self FailFile $chat $ts "the file could not be fetched: $err"
+            }
             return
         }
-        set ext [string tolower [file extension $held]]
-        if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} { set ext .png }
-        set path [file join [$client cget -cache-dir] attachments matrix-out $ts sticker$ext]
+        if {$name eq ""} {
+            set ext [string tolower [file extension $held]]
+            if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} { set ext .png }
+            set name sticker$ext
+        }
+        set path [file join [$client cget -cache-dir] attachments matrix-out $ts [file tail $name]]
         if {[catch {
             file mkdir [file dirname $path]
             file copy -force -- $held $path
         } err]} {
-            $self FailFile $chat $ts "the sticker's picture could not be copied: $err"
+            $self FailFile $chat $ts "the file could not be copied: $err"
             return
         }
         dict set att path $path
         if {[dict getdef $att size ""] eq ""} { dict set att size [file size $path] }
-        $self FileJob $chat $ts $att $path m.sticker
+        $self FileJob $chat $ts $att $path $etype
+    }
+
+    # message forward into an encrypted Matrix chat (since 1.3.0; from any
+    # chat but a private one): what was said goes as it is, as Element
+    # forwards -- an m.text of the original's words, no quote header, no
+    # m.relates_to -- and a file as a media event of its own (its bytes
+    # encrypted and uploaded anew, the original's words its caption).
+    # HEADER, message.tcl's forward header (who wrote it, when, its ids),
+    # stays on our row alone: nothing of it goes on the wire. TEXT is the
+    # original's body, SHARE its share ({} for none).
+    method Forward {chat header text share} {
+        if {[dict size $share]} {
+            set url [dict get $share url]
+            set text [string trim [string map [list $url ""] $text]]
+            regsub -all -nocase {(?:aes(?:gcm|cbc)|mxc)://[^\s<>"']+#[0-9a-f]{64,}} $text "" text
+            set text [string trim $text]
+        }
+        set row [$self OwnRow $chat $text ""]
+        set ts [dict get $row timestamp]
+        dict set row forward $header
+        if {![dict size $share]} {
+            $client message messagestore store [list [dict remove $row reply_evid]]
+            $client message HandleInsertion $chat [list $ts]
+            $self Enqueue $chat [dict create kind message oid $ts body $text reply ""]
+            return $ts
+        }
+        set path [dict getdef $share path ""]
+        set att [dict replace $share url ""]
+        dict set row server_status uploading
+        dict set row attachments [list $att]
+        $client message messagestore store [list [dict remove $row reply_evid]]
+        $client message HandleInsertion $chat [list $ts]
+        $self Enqueue $chat [dict create kind file oid $ts content "" reply ""]
+        if {$path ne "" && [file isfile $path]} {
+            $self FileJob $chat $ts $att $path
+        } else {
+            set name [dict getdef $share name ""]
+            if {$name eq ""} { set name [file tail [lindex [split $url #?] 0]] }
+            if {$name eq ""} { set name file }
+            $self Fetched $chat $ts $att $url $name m.room.message
+        }
+        return $ts
     }
 
     # message retry_upload on a failed file of ours: the same row uploading

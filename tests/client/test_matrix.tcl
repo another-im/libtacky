@@ -1118,6 +1118,62 @@ test matrix-a-sticker-goes-as-m-sticker-and-comes-back-as-a-sticker \
             [expr {[::mxg::fetchBytes e [dict get $batt url]] eq $pic}]
     } -result {1 m.sticker Waving image/png 128 0 1 1 p1 Waving 1 1 Waving 1 {} Cat image/png 1}
 
+test matrix-a-forward-goes-as-what-was-said \
+    {message forward into the encrypted DM (since 1.3.0): a contact's text as an m.text of its words alone (no quote header, no m.relates_to), the forward header on our row only, a plain text on our other device; a Matrix message forwarded within Matrix likewise; out of the Matrix chat into another chat it stays refused} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] romeo@montague.lit -subscription both -name Romeo]]
+        c conn feed [j message -type chat -from romeo@montague.lit/phone -to juliet@capulet.lit/balcony -id m1 {
+            j body -body "a rose by any other name"
+        }]
+        ::mxg::pump
+        set src [dict get [lindex [::mxg::rows c romeo@montague.lit] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [c message forward -chat romeo@montague.lit -timestamp $src -to $::mxg::BOBJID]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set out [list [llength $reads] [lindex $reads 0 0] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] \
+            [::mxg::M jhas $ct m.relates_to] [expr {[dict get $row timestamp] == $ts}] [dict get $row body] \
+            [dict get [dict get $row forward] from] [dict get $erow body] [dict get $erow forward]]
+        ::mxg::peer::say BOBPHONEAA $room "wherefore art thou"
+        ::mxg::pump
+        set bts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message forward -chat $::mxg::BOBJID -timestamp $bts -to $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] body] \
+            [llength [lrange [::mxg::peer::read BOBPHONEAA] $n end]] \
+            [::mxg::code {c message forward -chat $::mxg::BOBJID -timestamp $bts -to romeo@montague.lit}]
+    } -result {1 m.room.message m.text {a rose by any other name} 0 1 {a rose by any other name} romeo@montague.lit {a rose by any other name} {} {wherefore art thou} 1 {MATRIX REFUSED forward}}
+
+test matrix-a-forwarded-file-is-sent-again-as-its-own-media-event \
+    {bob's file forwarded into the encrypted DM (since 1.3.0): its bytes fetched and decrypted here, encrypted under a new key, uploaded anew and sent as an m.file of its own that bob decrypts to the same bytes, its own mxc; the row an attachment row with the forward header} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set bytes [string repeat "a pound of flesh " 30]
+        ::mxg::peer::sendFile BOBPHONEAA $room bond.txt $bytes text/plain
+        ::mxg::pump
+        set src [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set srcUrl [dict get [lindex [dict get $src attachments] 0] url]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [e message forward -chat $::mxg::BOBJID -timestamp [dict get $src timestamp] -to $::mxg::BOBJID]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set fo [::mxg::M jget $ct file]
+        set got [::mxg::M decrypt_file $fo $::mxg::Blobs([dict get $::mxg::MxcUrl [::mxg::M jval $fo url]])]
+        set row [lindex [lmap r [::mxg::rows e $::mxg::BOBJID] { if {[dict get $r timestamp] != $ts} continue; set r }] 0]
+        set att [lindex [dict get $row attachments] 0]
+        list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] [expr {$got eq $bytes}] \
+            [expr {[dict get [::mxg::M media_parse [dict get $att url]] mxc] ne [dict get [::mxg::M media_parse $srcUrl] mxc]}] \
+            [dict get $att name] [expr {[dict get $row forward] ne ""}] [dict get $row server_status]
+    } -result {1 m.file bond.txt 1 1 bond.txt 1 {}}
+
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \
     {*}$::mxg::common -body {

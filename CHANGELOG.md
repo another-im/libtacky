@@ -24,6 +24,12 @@ Host-visible
   (body the sticker's name, info its type and size, the picture an
   EncryptedFile uploaded as a file's) where it was refused; an
   `m.sticker` received is a XEP-0449 sticker row with no pack.
+- `message forward` into an encrypted Matrix chat (from any chat but an
+  OTR or MTProto one) sends what was said as it is, as Element forwards:
+  an `m.text` of its words, a file as a media event of its own,
+  encrypted and uploaded anew; the forward header stays on our row. A
+  forward out of an encrypted Matrix chat into another chat is still
+  refused `{MATRIX REFUSED forward}`.
 
 ## 1.2.15 — 2026-11-17
 

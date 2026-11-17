@@ -341,6 +341,19 @@ emoji alone back. Our own reaction to our own message also carries
 devices, that read the message through a carbon, know it by, as an edit's
 `org.tacky.replaces_xmpp_id`; Matrix clients ignore it.
 
+## Forwards
+
+Since 1.3.0. A forward into an encrypted room is what Element sends: the
+content as it is, with no quote header ("Forwarded from ..." is not
+Matrix's) and no `m.relates_to` -- an `m.text` of the original's words,
+and a file as a media event of its own (Media, above: its bytes,
+decrypted here when they came encrypted, encrypted under a fresh key and
+uploaded anew; the original's words its caption). The XEP-0297 meaning
+(who wrote it, when, its ids) stays on the device's own row; nothing of it
+goes on the wire, so the account's other devices read the event as a
+message of ours. A forward out of an encrypted room into an XMPP chat is
+refused (a file's key rides in its mxc url).
+
 ## Locations
 
 Since 1.3.0. A place in an encrypted room is Matrix's `m.location` inside
@@ -408,8 +421,8 @@ calls in rooms, DTMF, transfer, screen-sharing streams; MatrixRTC calls (Element
 
 ## Not here
 
-Key backup (Matrix's `m.megolm_backup.v1`), forwards and read receipts
-inside encrypted rooms, thumbnails
+Key backup (Matrix's `m.megolm_backup.v1`), read receipts inside
+encrypted rooms, thumbnails
 the gateway would make (the original stands in), MatrixRTC ([matrix-rtc-0.md](matrix-rtc-0.md)). A new device reads history from before it
 existed only when an older device of the account answers its key
 requests.
