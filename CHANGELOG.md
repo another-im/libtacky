@@ -119,6 +119,16 @@ Host-visible
   `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
   `Message.transferred_from` (the sending device's id) and no
   `sender_fp`. Contributed (PR #40), with the review's changes.
+- urn:tacky:history-relay:0 (new module `historyrelay`, spec
+  docs/protocol/history-relay-0.md): a device asks the account's other
+  devices that the user verified (OMEMO's own verification, both ways)
+  for the messages it cannot read, by their ids, after a catch-up or on
+  `historyrelay ask`, and a verified device answers by itself; an
+  unverified device is told nothing. OMEMO rows only, never a secret
+  chat's; a kept row has `Message.transferred_from` (the holder's device
+  id) and no `sender_fp`. Event `<Relayed>`; the setting `history_relay`
+  `0` turns both sides off. Contributed (asxpi), with the design's
+  changes.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
