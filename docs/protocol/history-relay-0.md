@@ -178,8 +178,11 @@ devices' presence and caps are often not in yet, or the ones there are
 deaf), it looks again every 15 s, 20 times in a row at most, counted from
 the last of the above or the last request.
 
-A message asked of a device is not asked of that device again in the
-session, whatever came of it. A device that refused, did not answer within
+A message a device answered, with a `<result/>` or a `<missing/>`, is not
+asked of that device again in the session, nor one asked in a request that
+failed; one the answer left out of both lists (3.3) is asked for again in a
+later request. An answer that names nothing it was asked counts as one
+that gave nothing to keep. A device that refused, did not answer within
 5 s (`<info/>`) or 30 s (the request), or gave nothing to keep is not asked
 for 10 minutes; one that answered `<resource-constraint/>` for an hour. A
 device asleep answers nothing (servers push for messages with a body, not

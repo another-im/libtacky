@@ -688,3 +688,23 @@ test history-relay-looks-again-when-nobody-is-there {with something to ask for a
         hr_until {[llength [hr_infos]] > 0}
         lappend out [hr_infos] [set $idle]
     } -result [list 3 {} 0 user@example.com/laptop 0]
+
+test history-relay-asks-again-for-what-was-left-out {what an answer named neither as a result nor as missing (left out for its size) is asked of that device again in the next request, and nothing else is; an answer that names nothing it was asked lets the device be a while} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        foreach ts {1000000 2000000 3000000} { hr_unreadable bob@example.com $ts }
+        set first [lsort [lmap m [xsearch [hr_asked $other] msg] { xsearch $m -get @id }]]
+        # 3000000 kept, 2000000 missing, 1000000 left out.
+        hr_tell $other [list [hr_msg 3000000 bob@example.com "three"]] {{bob@example.com s2000000 o2000000}}
+        hr_until {[llength $::hr_events]}
+        hr_quiet
+        $::_client conn clear
+        set second [lmap m [xsearch [hr_asked $other] msg] { xsearch $m -get @id }]
+        # An answer naming nothing that was asked.
+        hr_tell $other {} {{bob@example.com s9 o9}}
+        update
+        list $first $second [llength [$::_client historyrelay Candidates]]
+    } -result {{s1000000 s2000000 s3000000} s1000000 0}

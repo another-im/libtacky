@@ -56,9 +56,10 @@
 # the one active last). It keeps what comes as a transfer's rows are kept
 # (messagestore adoptTransferred: in place of the run, `transferred_from`
 # the holder's device id, no sender_fp) and tells the chats as a transfer
-# does. What a device said it has not, or left out, is not asked of it
-# again in this session; a device that answered nothing usable is not
-# asked for DEAF_MS, one at its bound for BOUND_MS. With something to ask
+# does. What a device said it has not is not asked of it again in this
+# session; what it left out for its answer's size is, in a later request.
+# A device that answered nothing usable is not asked for DEAF_MS, one at
+# its bound for BOUND_MS. With something to ask
 # for and nobody to ask it looks again every RETRY_MS, RETRY_MAX times.
 #
 # Tacky API (historyrelay):
@@ -549,18 +550,43 @@ snit::type tacky_historyrelay {
         set me [$self Me]
         set asked [dict get $Out asked]
         set rows {}
+        # What the answer named, as a result or as missing.
+        set answered {}
         xsearch $doc result -ns urn:xmpp:mam:2 -script el {
             set row ""
             catch {set row [::tacky_backup::RowFromResult $el $me]}
             if {$row eq ""} continue
             # Only what was asked for is kept: a device answers questions,
             # it does not get to add to the store what it likes.
-            if {![dict exists $asked [Key [dict get $row chat_jid] [dict get $row server_id] [dict get $row origin_id]]]
-                    && ![dict exists $asked [Key [dict get $row chat_jid] [dict get $row server_id] ""]]
-                    && ![dict exists $asked [Key [dict get $row chat_jid] "" [dict get $row origin_id]]]} continue
+            set hit ""
+            set chat [dict get $row chat_jid]
+            foreach key [list [Key $chat [dict get $row server_id] [dict get $row origin_id]] \
+                    [Key $chat [dict get $row server_id] ""] [Key $chat "" [dict get $row origin_id]]] {
+                if {[dict exists $asked $key]} { set hit $key; break }
+            }
+            if {$hit eq ""} continue
+            dict set answered $hit 1
             lappend rows $row
         }
+        xsearch $doc missing -script m {
+            set key [Key {*}[xsearch $m -get {@chat @id @origin}]]
+            if {[dict exists $asked $key]} { dict set answered $key 1 }
+        }
         set Out ""
+        # What the holder named in neither list it left out for the size of
+        # its answer: asked of it again in a later request. An answer that
+        # names nothing it was asked would have the same asked forever: the
+        # device is let be a while instead.
+        if {![dict size $answered]} {
+            jlog inform "historyrelay: our device at $jid answered nothing it was asked"
+            $self Drop $jid
+            return
+        }
+        set mine [dict getdef $Asked $jid {}]
+        dict for {key -} $asked {
+            if {![dict exists $answered $key]} { dict unset mine $key }
+        }
+        dict set Asked $jid $mine
         set count 0
         set chats {}
         set kept {}
