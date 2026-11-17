@@ -73,7 +73,7 @@ receiver once its `<reveal/>` was answered (`<Accepted>`).
 The sender refuses the request (`OnRequest`): `<service-unavailable/>`
 with no OMEMO identity, `<bad-request/>` for a malformed `sid`, `device` or
 `commit` or its own device id, `<resource-constraint/>` while another
-request waits or within 30 s of one that ended unconfirmed,
+request waits or too soon after one that ended unconfirmed (section 3.8),
 `<item-not-found/>` when OMEMO pinned no key for device `R` of this
 account (its bundle is then asked for). A `<reveal/>` for no transfer
 waiting on one, or from another JID than the request's, is
@@ -235,12 +235,22 @@ does not answer in five seconds is listed by its resource.
 Either side, at any stage. A request nobody confirmed ends after five
 minutes, a confirmed transfer after an hour; both tell the other side so.
 
+### 3.8 Asking again
+
+A device answers one request at a time. After a request that was
+cancelled or ran out before both confirmed, the sender refuses every
+request for 30 s, and the next one from the same requesting device for a
+gap that starts at 30 s and doubles with each such request, up to an hour
+(`<resource-constraint/>`). A transfer from that device that ends well
+forgets its gap; the gaps last as long as the sender's session.
+
 ## 4. Security considerations
 
 - A device signed in by somebody else can ask. The sender's screen then
   shows a code no screen of the user's shows; the host must make the
   comparison explicit, and should ask for the store's unlock before
-  `confirm` on the sender.
+  `confirm` on the sender. Such a device cannot keep the question on the
+  user's screens: its requests back off (section 3.8).
 - The server can serve another key for either device id, or answer in
   the other device's place: the two codes then differ. It cannot search
   for keys that make them agree: the commitment fixes the receiver's

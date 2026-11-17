@@ -342,16 +342,19 @@ test history-transfer-every-transfer-has-its-own-code {two transfers between the
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         set codes {}
-        foreach n {1 2} {
-            set sid [ht_sid]
-            ht_requested $other $sid r$n
-            lappend codes [dict get [lrange [lindex $::ht_events end] 1 end] -sas]
-            lappend codes [dict get $::ht_x($sid) sas]
-            $::_client historytransfer cancel -id $sid
-            # The next request past the gap after a cancelled one.
-            set ::tacky_historytransfer::PROMPT_GAP_MS 0
+        # No gap after the cancelled first one.
+        set ::tacky_historytransfer::PROMPT_GAP_MS 0
+        try {
+            foreach n {1 2} {
+                set sid [ht_sid]
+                ht_requested $other $sid r$n
+                lappend codes [dict get [lrange [lindex $::ht_events end] 1 end] -sas]
+                lappend codes [dict get $::ht_x($sid) sas]
+                $::_client historytransfer cancel -id $sid
+            }
+        } finally {
+            set ::tacky_historytransfer::PROMPT_GAP_MS 30000
         }
-        set ::tacky_historytransfer::PROMPT_GAP_MS 30000
         lassign $codes a1 a2 b1 b2
         list [expr {$a1 eq $a2}] [expr {$b1 eq $b2}] [expr {$a1 ne $b1}] [llength $a1]
     } -result {1 1 1 7}
@@ -445,6 +448,32 @@ test history-transfer-sender-answers-one-request-at-a-time {a second request whi
             [expr {[ht_event <Failed>] eq [list -id $sid -role sender -reason cancelled]}] \
             [xsearch [ht_answer r3] error resource-constraint -get tag] [ht_row 777]
     } -result [list resource-constraint * 1 resource-constraint {undecided 0}] -match glob
+
+test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each request of a device that ended unconfirmed its next one waits twice as long, up to an hour, while another device of ours is not held back} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set refused [lindex [$::_client historytransfer info vars Refused] 0]
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set gaps {}
+        set out {}
+        for {set n 0} {$n < 9} {incr n} {
+            # What the clock would do: the gaps behind us.
+            set $refused 0
+            if {[dict exists [set $backoff] 777]} { dict set $backoff 777 until 0 }
+            set sid [ht_sid]
+            ht_requested $other $sid r$n
+            $::_client historytransfer cancel -id $sid
+            lappend gaps [dict get [set $backoff] 777 gap]
+        }
+        set $refused 0
+        ht_iq set again [ht_request [ht_sid] 777]
+        set sid [ht_sid]
+        ht_requested $third $sid r888
+        list $gaps [xsearch [ht_answer again] error resource-constraint -get tag] \
+            [xsearch [ht_answer r888] -get @type]
+    } -result {{30000 60000 120000 240000 480000 960000 1920000 3600000 3600000} resource-constraint result}
 
 test history-transfer-sender-needs-the-asking-device's-seal-key {a device that published no seal key gets nothing: the transfer ends and says so} \
     {*}$ht_env -body {

@@ -75,8 +75,11 @@
 #
 # Nothing is asked twice at once: a device answers one request at a time
 # (resource-constraint), and after a request that was cancelled or ran out
-# the next one is refused for PROMPT_GAP_MS, so a device that keeps asking
-# cannot flood the person with questions. A request nobody confirmed ends
+# unconfirmed the next one is refused for PROMPT_GAP_MS, and the next from
+# the same requesting device for a gap that doubles with each such request
+# (PROMPT_GAP_MS, then twice that, up to PROMPT_MAX_MS; forgotten when a
+# transfer from it ends well, and with the session), so a device that
+# keeps asking cannot keep putting the question to the person. A request nobody confirmed ends
 # after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
 #
 # The uploaded parts stay on the upload service until it expires them; the
@@ -111,6 +114,7 @@ snit::type tacky_historytransfer {
     typevariable CONFIRM_TTL_MS 300000
     typevariable TRANSFER_TTL_MS 3600000
     typevariable PROMPT_GAP_MS 30000
+    typevariable PROMPT_MAX_MS 3600000
     # A part's plaintext before gzip, the rows read per turn of the event
     # loop, the most a part may be on the wire or inflate to, and the most
     # parts a ticket may name.
@@ -132,6 +136,9 @@ snit::type tacky_historytransfer {
     variable InTimer ""
     # When the last request of another device ended unanswered or refused.
     variable Refused 0
+    # Per requesting OMEMO device: {gap MS until MS}, the back-off after its
+    # requests that ended unconfirmed.
+    variable Backoff {}
     # `devices` calls waiting for the devices' answers: token -> {command
     # C rows L left N}.
     variable Info -array {}
@@ -288,7 +295,13 @@ snit::type tacky_historytransfer {
             catch {[$client cget -owner] http cancel -id [dict get $t download]}
         }
         $self Sweep $t
-        if {$role eq "in" && [dict get $t state] in {committed asked}} { set Refused [clock milliseconds] }
+        if {$role eq "in" && [dict get $t state] in {committed asked}} {
+            set Refused [clock milliseconds]
+            set dev [dict get $t device]
+            set gap [expr {[dict exists $Backoff $dev]
+                ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
+            dict set Backoff $dev [dict create gap $gap until [expr {$Refused + $gap}]]
+        }
         set t ""
         if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
         jlog inform "historytransfer: the transfer ended: $reason"
@@ -484,7 +497,9 @@ snit::type tacky_historytransfer {
                 || $dev == [$h device_id] || [catch {binary decode base64 -strict $commit} commit]
                 || [string length $commit] != 32} { ::tacky::xmpp::fail bad-request }
         if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
-        if {[clock milliseconds] - $Refused < $PROMPT_GAP_MS} {
+        set now [clock milliseconds]
+        if {$now - $Refused < $PROMPT_GAP_MS
+                || ([dict exists $Backoff $dev] && $now < [dict get $Backoff $dev until])} {
             ::tacky::xmpp::fail resource-constraint -text "asked too soon"
         }
         set fp [$self Pinned $h $dev]
@@ -835,6 +850,7 @@ snit::type tacky_historytransfer {
             return
         }
         set count [dict get $In rows]
+        dict unset Backoff [dict get $In device]
         after cancel $InTimer
         $self Sweep $In
         set In ""
