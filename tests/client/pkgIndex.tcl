@@ -20,3 +20,4 @@ package ifneeded tacky::omemov2standin 0.1 [list source [file join $dir omemo_v2
 package ifneeded tacky::matrixolmstandin 0.1 [list source [file join $dir matrix_olm_standin.tcl]]
 # The Matrix suites' fixture: the fake gateway and the scripted peer.
 package ifneeded tacky::matrixfixture 0.1 [list source [file join $dir matrix_fixture.tcl]]
+package ifneeded tacky::openpgpstandin 0.1 [list source [file join $dir openpgp_standin.tcl]]

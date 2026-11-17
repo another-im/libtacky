@@ -1,0 +1,11 @@
+Content-Type: text/plain; charset="utf-8"; protected-headers="v1"; hp="cipher"
+From: "Carol" <carol@example.net>
+To: ann@another.im, bob@example.org, dave@example.com
+Message-ID: <Gr.12345uvwxyZ.0002@example.net>
+Subject: =?utf-8?B?TXkgR3LDvHBwZQ==?=
+Chat-Version: 1.0
+Chat-Group-ID: 12345uvwxyZ
+Chat-Group-Name: =?utf-8?B?TXkgR3LDvHBwZQ==?=
+Chat-Group-Member-Added: dave@example.com
+
+I added dave@example.com.

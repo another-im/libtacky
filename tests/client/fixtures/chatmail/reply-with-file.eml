@@ -1,0 +1,34 @@
+Content-Type: multipart/mixed; boundary="Pm3HfXwqEqTgRdV7cKnaWv"; protected-headers="v1"; hp="cipher"
+Date: Mon, 17 Nov 2026 10:00:00 +0000
+From: "Bob Example" <bob@example.org>
+To: <ann@another.im>
+Message-ID: <Mr.aB3dE6gH9jK@example.org>
+Subject: Message from Bob Example
+Chat-Version: 1.0
+In-Reply-To: <Mr.Qz9rT2wX5yZ@another.im>
+References: <Mr.Qz9rT2wX5yZ@another.im>
+Chat-Disposition-Notification-To: bob@example.org
+Autocrypt-Gossip: addr=ann@another.im; keydata=VFBHUFBhYmNkZWZnaGlqa2xtbm9wcXJzdA==
+HP-Outer: Message-ID: <Mr.aB3dE6gH9jK@example.org>
+HP-Outer: Subject: [...]
+MIME-Version: 1.0
+
+--Pm3HfXwqEqTgRdV7cKnaWv
+Content-Type: text/plain; charset="utf-8"; format=flowed; delsp=no
+Chat-User-Avatar: base64:iVBORw0KGgo=
+
+> what about
+> tomorrow?
+
+Sure, let's meet at 
+noon. =
+
+-- 
+Sent with my Delta Chat Messenger: https://delta.chat
+--Pm3HfXwqEqTgRdV7cKnaWv
+Content-Type: image/png
+Content-Disposition: attachment; filename="map.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUg==
+--Pm3HfXwqEqTgRdV7cKnaWv--
