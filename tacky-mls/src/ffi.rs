@@ -52,6 +52,16 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             held.1.remove(&number(arg(args, 0)?)?);
             return Ok(vec![]);
         }
+        "set_identity" => {
+            let id = number(arg(args, 0)?)?;
+            let identity = arg(args, 1)?;
+            held.1.get_mut(&id).ok_or_else(|| Error("no such device".into()))?.set_identity(identity);
+            return Ok(vec![]);
+        }
+        "key_package_identity" => {
+            let (identity, key) = Device::key_package_identity(arg(args, 0)?)?;
+            return Ok(vec![identity, key]);
+        }
         "peek" => {
             let (group, epoch, handshake) = Device::peek(arg(args, 0)?)?;
             return Ok(vec![group, dec(epoch), flag(handshake)]);

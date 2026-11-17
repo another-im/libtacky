@@ -7,7 +7,7 @@ snit::type tacky_client {
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
-        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer blocking clients push
+        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer mls blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
         stickers stories spaces otr mtproto matrix matrixrtc signal payment microblog schedule mix
@@ -986,6 +986,13 @@ snit::type tacky_client {
             }
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
+        }
+        # A room MLS is on for (mls.tcl): a groupchat message with content
+        # goes out sealed to the group, or waits for the group and is
+        # written by the module once it is there.
+        if {[dict get $stanza tag] eq "message" && [$self has mls]} {
+            set stanza [$self mls outgoing $stanza]
+            if {$stanza eq ""} return
         }
         # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
         # payment the user made rides on the stanza it is for.

@@ -12326,6 +12326,15 @@ snit::type tacky_message {
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
         set wireNode $msgNode
+        # An MLS message of a room (mls.tcl): the message it held, the node
+        # as it is when this device cannot open it (its body says what it
+        # is), or "" for a commit or a welcome, which are no row.
+        if {[$client has mls]} {
+            set msgNode [$client mls decryptForwarded $msgNode $ts]
+            if {$msgNode eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
         # A Matrix event (matrix.tcl) opened first: a plaintext node, a
         # placeholder waiting for its key, or "" for what is no row.
         if {[$client has matrix]} {

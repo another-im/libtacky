@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc mls}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -63,7 +63,7 @@ test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc)}}
+    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc, mls)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 

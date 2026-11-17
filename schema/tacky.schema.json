@@ -1350,6 +1350,17 @@
         "nick": {"type": "string", "doc": "Their nick, '' when none."}
       }
     },
+    "MlsStatus": {
+      "doc": "Since 1.3.0. Where a room stands with MLS (`mls status`).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "epoch": {"type": "int", "required": true, "doc": "The group's epoch, 0 until this device is in it."},
+        "members": {"type": "int", "required": true, "doc": "The devices in the group, this one included; 0 until it is ready."},
+        "on": {"type": "bool", "required": true, "doc": "Whether messages to the room are sealed."},
+        "ready": {"type": "bool", "required": true, "doc": "Whether this device is in the room's group."}
+      }
+    },
     "Mood": {
       "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list, <Changed>); a mood past its expiry is none.",
       "kind": "object",
@@ -8547,6 +8558,68 @@
             "status": {"type": "string", "doc": "Its <status/> text, '' when none."}
           },
           "notes": "Only for a channel the account is in, from a participant's proxy JID (<id>#<channel>), carrying the presence <mix/> of urn:xmpp:mix:presence:0. ejabberd 26.09 relays no presence."
+        }
+      }
+    },
+    "mls": {
+      "doc": "Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (urn:tacky:mls:0, docs/protocol/mls-0.md): one group secret every member derives, so a message costs nothing per member, where OMEMO wraps a key for every device. The room stays an ordinary XEP-0045 room; a client that does not speak this sees a line saying so in place of each message. `enable` turns it on for a room: this device makes the group and adds the members' devices that published key packages, or waits for the welcome of a device that did. From then on a message, a correction, a reaction and a retraction to that room go out sealed, and what comes is opened before it is stored. A member is known by their OMEMO identity, which signs their MLS key. Only where the build carries it (`available`): a native build with `make mls`; not the browser, Android or iOS builds yet.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mls.tcl"],
+      "methods": {
+        "available": {
+          "kind": "request",
+          "doc": "Whether this build carries MLS and the account has the OMEMO identity it needs.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool"
+        },
+        "disable": {
+          "kind": "request",
+          "doc": "Messages to the room go as they did before. The group is kept, and what others send sealed is still opened.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room."}
+          },
+          "reply": "string",
+          "notes": "\"\"."
+        },
+        "enable": {
+          "kind": "request",
+          "doc": "Turn MLS on for a room. The members are looked up, and their devices that published key packages added by a commit; <Status> says when the group is ready. What is sent meanwhile waits for it. Messages sealed this way are unreadable to a member whose client does not speak this: warn the user.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room."}
+          },
+          "reply": "string",
+          "notes": "\"\"."
+        },
+        "status": {
+          "kind": "request",
+          "doc": "Where a room stands.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room."}
+          },
+          "reply": "MlsStatus"
+        }
+      },
+      "events": {
+        "Status": {
+          "doc": "A room's MLS state changed: turned on or off, the group made or joined, a member added.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "epoch": {"type": "int", "doc": "The group's epoch; it grows with every change of membership."},
+            "jid": {"type": "jid", "required": true, "doc": "The room."},
+            "members": {"type": "int", "doc": "The devices in the group, this one included; 0 until it is ready."},
+            "on": {"type": "bool", "doc": "Whether messages to the room are sealed."},
+            "ready": {"type": "bool", "doc": "Whether this device is in the room's group."}
+          }
         }
       }
     },

@@ -11,7 +11,9 @@
  *   free H
  *   save H                             -> {STATE}  (every secret is in it)
  *   identity H | signature_key H       -> {BYTES}
+ *   set_identity H IDENTITY            (for what is made from now on)
  *   key_package H                      -> {KEYPACKAGE}
+ *   key_package_identity KEYPACKAGE    -> {IDENTITY KEY}  (it verifies)
  *   create H GROUP
  *   has H GROUP                        -> {1|0}
  *   epoch H GROUP                      -> {N}

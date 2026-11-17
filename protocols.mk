@@ -38,8 +38,13 @@ WITH_OLM       ?= 1
 WITH_OTR       ?= 1
 WITH_MTPROTO   ?= 1
 WITH_MATRIXRTC ?= $(WITH_OLM)
-PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc
-$(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\
+# MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls. Off unless
+# asked for (WITH_MLS=1), and then in the native builds only: the cross and
+# browser builds have no rules for it yet (platforms/*.mk), so they must
+# stay at 0.
+WITH_MLS       ?= 0
+PROTOCOLS_KNOWN := omemo olm otr mtproto matrixrtc mls
+$(foreach p,OMEMO OLM OTR MTPROTO MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))
 ifeq ($(WITH_MATRIXRTC)$(WITH_OLM),10)
 $(error WITH_MATRIXRTC=1 needs WITH_OLM=1: MatrixRTC's call keys go to the other devices over Olm (to-device), so a build without Olm has no MatrixRTC -- say WITH_OLM=1, or WITH_MATRIXRTC=0 too)
@@ -48,13 +53,14 @@ endif
 # lane. Until both are in the tree the protocol is absent whatever
 # WITH_MATRIXRTC says; once they are, their rules hang on PROTO_MATRIXRTC
 # like the others' on PROTO_<P>.
-proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst t,T,$(subst x,X,$(1))))))))))))
+proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst s,S,$(subst t,T,$(subst x,X,$(1)))))))))))))
 MATRIXRTC_IN_TREE := $(and $(wildcard $(TACKY_DIR)/tacky-matrixrtc/Cargo.toml),$(wildcard $(TACKY_DIR)/ext/matrixrtc/matrixrtc.c))
 PROTO_OMEMO     := $(filter 1,$(WITH_OMEMO))
 PROTO_OLM       := $(filter 1,$(WITH_OLM))
 PROTO_OTR       := $(filter 1,$(WITH_OTR))
 PROTO_MTPROTO   := $(filter 1,$(WITH_MTPROTO))
 PROTO_MATRIXRTC := $(if $(MATRIXRTC_IN_TREE),$(filter 1,$(WITH_MATRIXRTC)))
+PROTO_MLS       := $(filter 1,$(WITH_MLS))
 # The protocols built, and the ones left out, in PROTOCOLS_KNOWN's order;
 # PROTO_EXTS are their bindings' names under ext/ and _build/ext/.
 PROTOCOLS     := $(strip $(foreach p,$(PROTOCOLS_KNOWN),$(if $(PROTO_$(call proto-upper,$(p))),$(p))))
@@ -65,4 +71,5 @@ PROTO_EXTS_OFF := $(strip $(filter-out matrixrtc,$(PROTOCOLS_OFF)) $(if $(MATRIX
 # protocol left out is not called (embed/extensions.h), and tacky_protocols()
 # answers the set (embed/tacky.c).
 PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
-                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC))
+                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC) \
+                      $(if $(PROTO_MLS),-DTACKY_WITH_MLS))

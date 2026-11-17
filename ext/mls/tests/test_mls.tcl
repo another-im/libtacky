@@ -16,6 +16,12 @@ check "two devices, two handles" {$a ne $b}
 check "identity" {[lindex [mls identity $a] 0] eq "alice@example.org/1"}
 check "a signature key of 32 bytes" {[string length [lindex [mls signature_key $a] 0]] == 32}
 
+lassign [mls new ""] c
+mls set_identity $c "carol@example.org/3/vouched"
+check "a key package states the identity set before it was made" {[lindex [mls key_package_identity [lindex [mls key_package $c] 0]] 0] eq "carol@example.org/3/vouched"}
+check "and the device's signature key" {[lindex [mls key_package_identity [lindex [mls key_package $c] 0]] 1] eq [lindex [mls signature_key $c] 0]}
+check "garbage is no key package" {[catch {mls key_package_identity "nothing"}]}
+
 mls create $a $room
 check "the creator is in its group" {[mls has $a $room] eq "1" && [mls has $b $room] eq "0"}
 lassign [mls add $a $room [lindex [mls key_package $b] 0]] commit welcome

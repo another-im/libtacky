@@ -177,6 +177,7 @@ TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
 TACKY_OTR_LIB_A ?= $(TACKY_OTR_A)
 TACKY_MTPROTO_LIB_A ?= $(TACKY_MTPROTO_A)
 TACKY_MATRIXRTC_LIB_A ?= $(TACKY_MATRIXRTC_A)
+TACKY_MLS_LIB_A ?= $(TACKY_MLS_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
@@ -255,6 +256,13 @@ $(EXT_STATIC_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY_
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymatrixrtc.o
+
+# mls: MLS for group chats (tacky::mls), over tacky-mls's own archive, merged
+# below; only with WITH_MLS=1 (protocols.mk).
+$(EXT_STATIC_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_mls.h $(EXT_COMMON_H) $(TCLSH)
+	mkdir -p $(@D)
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackymls.o
 
 $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)

@@ -5,7 +5,7 @@
 # out has no crate and no binding in the build, and the modules over it
 # answer as a client without it would.
 #
-#   ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc}, every
+#   ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc mls}, every
 #                                            protocol a build may carry, in this order
 #   ::tacky::core::build::protocols       -> the ones this build carries, in that order
 #   ::tacky::core::build::has PROTOCOL    -> 0|1
@@ -23,13 +23,14 @@
 package provide tacky::core::build 0.1
 
 namespace eval ::tacky::core::build {
-    variable KNOWN {omemo olm otr mtproto matrixrtc}
+    variable KNOWN {omemo olm otr mtproto matrixrtc mls}
     variable BINDING {
         omemo     tacky::omemo
         olm       tacky::olm
         otr       tacky::otr
         mtproto   tacky::mtproto
         matrixrtc tacky::matrixrtc
+        mls       tacky::mls
     }
     variable NAME {
         omemo     OMEMO
@@ -37,6 +38,7 @@ namespace eval ::tacky::core::build {
         otr       OTR
         mtproto   {MTProto secret chats}
         matrixrtc MatrixRTC
+        mls       {MLS group encryption}
     }
     # protocol -> 0|1, worked out once per interpreter (Detect).
     variable Have {}

@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 670 methods, 230 events, 209 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 75 modules, 674 methods, 231 events, 210 types.
 
 ## Contents
 
@@ -68,6 +68,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [meetings](#meetings)
   - [microblog](#microblog)
   - [mix](#mix)
+  - [mls](#mls)
   - [mood](#mood)
   - [mtproto](#mtproto)
   - [omemolink](#omemolink)
@@ -3415,6 +3416,30 @@ Events:
 - `<ParticipantsChanged>`: A channel's participants node changed; mix participants has the new list.
 - `<PresenceChanged>`: A participant's presence in a channel changed (XEP-0403). Only for a channel the account is in, from a participant's proxy JID (\<id\>#\<channel\>), carrying the presence \<mix/\> of urn:xmpp:mix:presence:0. ejabberd 26.09 relays no presence.
 
+## mls
+
+Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (urn:tacky:mls:0, docs/protocol/mls-0.md): one group secret every member derives, so a message costs nothing per member, where OMEMO wraps a key for every device. The room stays an ordinary XEP-0045 room; a client that does not speak this sees a line saying so in place of each message. `enable` turns it on for a room: this device makes the group and adds the members' devices that published key packages, or waits for the welcome of a device that did. From then on a message, a correction, a reaction and a retraction to that room go out sealed, and what comes is opened before it is stored. A member is known by their OMEMO identity, which signs their MLS key. Only where the build carries it (`available`): a native build with `make mls`; not the browser, Android or iOS builds yet.
+
+    mls available {acc: jid}                                    -> bool
+    mls disable {acc: jid, jid: jid}                            -> string
+    mls enable {acc: jid, jid: jid}                             -> string
+    mls status {acc: jid, jid: jid}                             -> MlsStatus
+
+    MlsStatus = {epoch: int, members: int, on: bool, ready: bool}
+
+- `available`: Whether this build carries MLS and the account has the OMEMO identity it needs.
+- `disable`: Messages to the room go as they did before. The group is kept, and what others send sealed is still opened. "".
+- `enable`: Turn MLS on for a room. The members are looked up, and their devices that published key packages added by a commit; \<Status\> says when the group is ready. What is sent meanwhile waits for it. Messages sealed this way are unreadable to a member whose client does not speak this: warn the user. "".
+- `status`: Where a room stands.
+
+`MlsStatus`: Since 1.3.0. Where a room stands with MLS (`mls status`). `epoch`: The group's epoch, 0 until this device is in it. `members`: The devices in the group, this one included; 0 until it is ready. `on`: Whether messages to the room are sealed. `ready`: Whether this device is in the room's group.
+
+Events:
+
+    mls <Status> {acc: jid, jid: jid, epoch?: int, members?: int, on?: bool, ready?: bool}
+
+- `<Status>`: A room's MLS state changed: turned on or off, the group made or joined, a member added.
+
 ## mood
 
 XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).
@@ -5437,7 +5462,7 @@ Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::clear_slot`, 
 build.tcl - the package `tacky::core::build`: what this build of libtacky carries, as the modules ask it and `library version` answers it (since 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left out has no crate and no binding in the build, and the modules over it answer as a client without it would.
 
 ```
-  ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc}, every
+  ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc mls}, every
                                            protocol a build may carry, in this order
   ::tacky::core::build::protocols       -> the ones this build carries, in that order
   ::tacky::core::build::has PROTOCOL    -> 0|1
@@ -6902,6 +6927,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | urn:tacky:omemo-trust:0 | **OMEMO trust decisions, no XEP.** What the user decided about a device (`omemo trust` without `-blind`: trusted, untrusted, undecided; `accept_identity`: a new key accepted; since 1.2.5 a verified key moved to blind trust, as `undecided` with `blind='1'`, which leaves the key trusted but no longer verified on the other devices), each bound to the key's fingerprint and stamped, on the private node `urn:tacky:omemo-trust:0` sealed under `urn:tacky:sealed:1` as a draft is (pte_seal.tcl): read only sealed, signed by this device or another of ours the user verified (not one blind trust alone takes: the server can add such a device to our list) and newer than the last list; merged per device, the newest stamp winning; applied on another device only to the same key and only once that device has pinned it (or seen it claimed, for an accepted key) itself, waiting until then; a synced verification ends blind trust for the contact. Missing: not verified against a second device by hand. Specification: `docs/protocol/omemo-trust-0.md`. | 🔵 MOSTLY |
 | urn:tacky:omemo-link:0 | **OMEMO verification through a device link, no XEP.** `account link_device` puts this device's OMEMO device id, fingerprint and a one-time secret in the QR link (`omemo`, `ofp`, `osec`); the device made from it (`add_from_uri`) verifies the showing device when our server serves exactly that key, and publishes its own id and key under an HMAC-SHA-256 of the secret on the private node `urn:tacky:omemo-link:0`; the showing device verifies it when the MAC is one of its secrets' (spent at once, kept a day) and the key matches (omemolink.tcl). Told as `omemo <LinkVerified>` on both, `<LinkVerifyFailed>` for a key that differs. Missing: not tried on two phones by hand. Specification: `docs/protocol/omemo-link-0.md`. | 🔵 MOSTLY |
 | urn:tacky:history-transfer:0 | **Encrypted history handed to another device of the account, no XEP.** `historytransfer request` asks another device of ours for the OMEMO messages it read; both devices show the same seven emoji from a committed per-transfer X25519 exchange (indices, emoji and names, as calls show theirs), and after `confirm` on both (which leaves OMEMO trust alone) the asked device uploads gzipped, AES-256-GCM sealed parts (XEP-0363) under a key bound to that exchange and to a ticket sealed to the asking device's seal key and signed by its identity; the asking device keeps what it lacks in place of its runs of unreadable messages, marked `transferred_from` with no `sender_fp`. Rows by an allow-list (OMEMO only, never a secret chat); a device that keeps asking is backed off; integration/test_history_transfer.tcl hands three messages between two libtacky clients of one account on the ejabberd rig (historytransfer.tcl). Missing: not tried between two real devices with a person at each; in the browser worker the page moves the parts (`<Upload>`, `<Download>`), not tried against an upload service in a browser (CORS); reactions, receipts and unencrypted messages are not handed over; the handed-over mark is not in backups. Specification: `docs/protocol/history-transfer-0.md`. | 🔵 MOSTLY |
+| urn:tacky:mls:0 | **MLS (RFC 9420) for a group chat's messages, no XEP.** `mls enable` runs an MLS group beside an ordinary XEP-0045 room (tacky-mls over OpenMLS, the RFC's mandatory ciphersuite): key packages in the PEP node `urn:tacky:mls:0`, a member's MLS key signed by their OMEMO identity, commits and sealed messages as groupchat stanzas with a line for clients that cannot read them, a welcome to each added member, and the room's order deciding between two commits for one epoch (mls.tcl). A message, correction, reaction or retraction to the room goes out sealed. Missing: removal of members, a way back in for a device out of step, a copy for members without MLS, the browser, Android and iOS builds (native `make mls` only), `Message.encryption` on its rows; not tried between two real devices. Specification: `docs/protocol/mls-0.md`. | 🟡 WIP |
 | urn:tacky:jingle:jet-omemo:2 | **JET-OMEMO 2, a XEP-0391 envelope of ours.** XEP-0396 needs an OMEMO 0.3 key-transport message, which OMEMO 2 has not (its payload-less message is the empty one, and its header no `<iv/>`): the transport secret (key and IV) goes as `<secret xmlns='urn:tacky:jingle:jet-omemo:2' sid name cipher>` in the XEP-0420 envelope of a full OMEMO 2 message, bound to the Jingle session, the content and the cipher, the envelope's `<from/>`/`<to/>` checked; `<security type='urn:tacky:jingle:jet-omemo:2'>`; advertised only when the omemo module speaks OMEMO 2 with XEP-0420; used when the chat writes OMEMO 2 and the device advertises it, AES-256-GCM when it advertises that cipher. Written up as a proposal for the XSF: docs/proposals/jet-omemo-2.md. Missing: no other implementation. Specification: `docs/protocol/jingle-jet-omemo-2.md`. | 🔵 MOSTLY |
 | urn:tacky:jingle:dtls-omemo:0 | **Sealed DTLS fingerprints for direct file transfers, no XEP.** A data-channel session's DTLS fingerprints sealed with OMEMO as a one-to-one call's are (the `http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification` element), with the device advertising this feature: whatever the chat's OMEMO switch and under JET too; OMEMO 2 to a device advertising JET-OMEMO 2 in a chat that writes it, else OMEMO 0.3; a sealed fingerprint from anyone opened and answered sealed; a seal that will not open, one from a device the user declined, a plain fingerprint (or one both plain and sealed) from a device advertising the feature end the session security-error, and a send goes by upload. Not advertised by Conversations or older libtacky, which get plain fingerprints. Specification: `docs/protocol/jingle-dtls-omemo-0.md`. | 🔵 MOSTLY |
 | urn:tacky:pep-expiry:0 | **A status that ends by itself, no XEP.** `<expires xmlns='urn:tacky:pep-expiry:0' at='DateTime'/>` inside a XEP-0107 `<mood/>` or XEP-0108 `<activity/>` (`mood set -expires`, `activity set -expires`): our readers take a status past its `at` as none (one arriving expired is none, one kept reads as none after it, and `<Changed>` says so at that moment, also after a restart); the publishing device clears its node at the expiry when online, else at its next sign-in, and only when the item there is still the one it published. Other clients ignore the element and see a normal status until the next publish. Specification: `docs/protocol/pep-expiry-0.md`. | 🔵 MOSTLY |

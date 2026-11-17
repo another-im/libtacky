@@ -23,6 +23,10 @@ pub mod ffi;
 /// The one ciphersuite spoken: the RFC's mandatory one.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
+/// How many epochs back a message is still opened: a message sent just
+/// before a commit, which the room relays just after it.
+const PAST_EPOCHS: usize = 8;
+
 /// Why an operation failed, in words for a log.
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -122,6 +126,27 @@ impl Device {
         &self.identity
     }
 
+    /// State another identity from now on: for a caller whose identity
+    /// vouches for [`Device::signature_key`], which exists only once the
+    /// device does. What was made before (key packages, groups joined)
+    /// keeps the identity it was made with.
+    pub fn set_identity(&mut self, identity: &[u8]) {
+        self.identity = identity.to_vec();
+    }
+
+    /// The identity and signature key a key package states, once the
+    /// package itself verifies: who would be added with it.
+    pub fn key_package_identity(key_package: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        let message = MlsMessageIn::tls_deserialize_exact(key_package).map_err(err("the key package"))?;
+        let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+            return Err(Error("not a key package".into()));
+        };
+        let crypto = openmls_rust_crypto::RustCrypto::default();
+        let package = package.validate(&crypto, ProtocolVersion::Mls10).map_err(err("the key package"))?;
+        let leaf = package.leaf_node();
+        Ok((leaf.credential().serialized_content().to_vec(), leaf.signature_key().as_slice().to_vec()))
+    }
+
     /// The public half of the signature key: what another party pins, or
     /// has vouched for, to know this device.
     pub fn signature_key(&self) -> Vec<u8> {
@@ -136,11 +161,15 @@ impl Device {
     }
 
     fn create_config() -> MlsGroupCreateConfig {
-        MlsGroupCreateConfig::builder().ciphersuite(CIPHERSUITE).use_ratchet_tree_extension(true).build()
+        MlsGroupCreateConfig::builder()
+            .ciphersuite(CIPHERSUITE)
+            .use_ratchet_tree_extension(true)
+            .max_past_epochs(PAST_EPOCHS)
+            .build()
     }
 
     fn join_config() -> MlsGroupJoinConfig {
-        MlsGroupJoinConfig::builder().use_ratchet_tree_extension(true).build()
+        MlsGroupJoinConfig::builder().use_ratchet_tree_extension(true).max_past_epochs(PAST_EPOCHS).build()
     }
 
     /// Do `f` with the group, read from the store the first time.
