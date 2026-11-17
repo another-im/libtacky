@@ -816,10 +816,11 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "challenge": {"type": "string", "doc": "Since 1.3.0, for kind captcha: the XEP-0158 challenge's id (captcha <Challenge> -id) whose form offers the payment; '' otherwise."},
         "description": {"type": "string", "doc": "The invoice's longer description, '' when none."},
         "expires": {"type": "timestamp_s", "required": true, "doc": "When it lapses, 0 when it names no expiry."},
         "from": {"type": "jid", "required": true, "doc": "The entity that issued it."},
-        "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind (message, presence or iq), '' for a get_invoice answer."},
+        "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind (message, presence or iq), since 1.3.0 captcha for a CAPTCHA form's payment field (XEP-0518 section 7), '' for a get_invoice answer."},
         "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
         "purpose": {"type": "string", "required": true, "doc": "What it is for, as the service words it; '' when none."},
         "session": {"type": "string", "required": true, "doc": "The service's session id, what pay and dismiss take."},
@@ -10292,7 +10293,7 @@
       }
     },
     "payment": {
-      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0), as the payer, since 1.2.0 (reserved at 0.9.9-alpha6): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses a message, presence or IQ of ours with an invoice; it is held under its session and told as <InvoiceRequired> (a refused message's row fails with fail_reason `payment-required`); the user pays out of band through one of its options (Tacky never opens or parses a payment URI), and `pay` retries the refused stanza carrying the proof. Nothing is paid or retried unasked. We advertise urn:xmpp:payment:0. Missing: invoices are held in memory only (a restart forgets them), an IQ's retry is written again and its answer reaches no caller, and XEP-0158's payment field in a CAPTCHA form is not read.",
+      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0), as the payer, since 1.2.0 (reserved at 0.9.9-alpha6): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses a message, presence or IQ of ours with an invoice; it is held under its session and told as <InvoiceRequired> (a refused message's row fails with fail_reason `payment-required`); the user pays out of band through one of its options (Tacky never opens or parses a payment URI), and `pay` retries the refused stanza carrying the proof. Nothing is paid or retried unasked. We advertise urn:xmpp:payment:0. Since 1.3.0 the held invoices are kept in the account's store (at most 64; lapsed ones dropped), so a restart lists them and `pay` takes them; a refused IQ's caller waits for the paid retry's answer; and a XEP-0158 CAPTCHA form with the payment field is an invoice of kind captcha that `pay` answers.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/payment.tcl"],
       "methods": {
@@ -10320,7 +10321,7 @@
         },
         "invoices": {
           "kind": "request",
-          "doc": "The invoices held for the account, unpaid and not expired: each refused stanza waiting for `pay` or `dismiss`, and each `get_invoice` answer. Held in memory: a restart forgets them.",
+          "doc": "The invoices held for the account, unpaid and not expired: each refused stanza waiting for `pay` or `dismiss`, each `get_invoice` answer and, since 1.3.0, each CAPTCHA challenge offering a payment. Since 1.3.0 kept in the account's store (at most 64, the oldest going first; a lapsed one dropped): a restart lists them again, and a refused message's invoice goes once its row is no longer failed payment-required (sent again by hand, deleted). A CAPTCHA's lives with its challenge, on its stream alone.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -10329,7 +10330,7 @@
         },
         "pay": {
           "kind": "request",
-          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment>, once the user has paid through one of its options: a message row of ours goes again under its id (back to pending, as `message resend`), a room join is made again, anything else is written again as it went; for an invoice `get_invoice` answered, the next stanza to its target carries the payment. A retry answered payment-pending is <PaymentPending> and goes again by itself after its retry-after; one refused again is <InvoiceRequired> again with the reason; a <Receipt> ends it. An unknown session, or one past its expiry, is an error.",
+          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment>, once the user has paid through one of its options: a message row of ours goes again under its id (back to pending, as `message resend`), a room join is made again, since 1.3.0 an IQ is asked again under its id and its answer (result or error) goes to the request's caller, which waited since the refusal (after a restart, with nobody waiting, a result is <Receipt>), and a CAPTCHA (kind captcha) is answered with the session in the form's payment field and the <payment/> beside the form (an error when the challenge is gone); anything else is written again as it went; for an invoice `get_invoice` answered, the next stanza to its target carries the payment. A `dismiss`, or an invoice lapsing, answers a waiting IQ caller with the refusal. A retry answered payment-pending is <PaymentPending> and goes again by itself after its retry-after; one refused again is <InvoiceRequired> again with the reason; a <Receipt> ends it. An unknown session, or one past its expiry, is an error.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10346,8 +10347,9 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "challenge": {"type": "string", "doc": "Since 1.3.0, for kind captcha: the XEP-0158 challenge's id (captcha <Challenge> -id) whose form offers this payment in its urn:xmpp:payment:0 field; '' otherwise."},
             "expires": {"type": "timestamp_s", "doc": "When the invoice lapses, 0 when it names no expiry."},
-            "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind: message, presence or iq."},
+            "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind: message, presence or iq; since 1.3.0 captcha for a CAPTCHA form offering a payment instead of an answer (XEP-0518 section 7), whose other fields stay the host's to answer (captcha answer)."},
             "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
             "purpose": {"type": "string", "doc": "What the payment is for, as the service words it; '' when none."},
             "reason": {"type": "string", "doc": "The <payment-required/> reason: payment-required, invalid-session, payment-expired, verification-failed or payment-insufficient."},
@@ -10366,7 +10368,7 @@
           }
         },
         "Receipt": {
-          "doc": "The service that issued a paid invoice sent its <receipt/>: the payment settled and the invoice is no longer held.",
+          "doc": "The service that issued a paid invoice sent its <receipt/>: the payment settled and the invoice is no longer held. Since 1.3.0 also a paid IQ retry or CAPTCHA answer the service took (a result) with no caller waiting for it: reference '' and settled 0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -12654,7 +12656,7 @@
       }
     },
     "webxdc": {
-      "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored. In a chat whose OMEMO is on, send_update and send_realtime refuse (error code WEBXDC ENCRYPTED) rather than go in the clear, as they do (with that module's error) in an OTR or MTProto secret chat or an encrypted Matrix chat. Missing: updates and realtime data in an OMEMO chat (no envelope for them); the host renders and sandboxes the app.",
+      "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored. Since 1.3.0, in a chat (or a room) whose OMEMO is on, updates and realtime data go inside an OMEMO 2 envelope (XEP-0420) to its :2 devices and ours, nothing of the app beside the ciphertext, and are read back after decryption; a chat none of whose devices reads OMEMO 2 (0.3 alone) refuses them (error code WEBXDC ENCRYPTED) rather than go in the clear, as they are refused (with that module's error) in an OTR or MTProto secret chat or an encrypted Matrix chat. Missing: the host renders and sandboxes the app.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/webxdc.tcl"],
       "methods": {
@@ -12672,7 +12674,7 @@
         },
         "send_realtime": {
           "kind": "request",
-          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 section 8): a headline message (a groupchat one in a room) of the instance's thread with <no-store/> and the data in base64, never archived or stored. Answers the message's id. Refused (WEBXDC ENCRYPTED) in a chat whose OMEMO is on, and with the module's own error in an OTR or MTProto secret chat or an encrypted Matrix chat.",
+          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 section 8): a headline message (a groupchat one in a room) of the instance's thread with <no-store/> and the data in base64, never archived or stored. Answers the message's id. Since 1.3.0 in a chat whose OMEMO is on the thread and the data go inside an OMEMO 2 envelope (<no-store/> beside it); dropped when the chat's keys are still being fetched (realtime data is worth nothing late). Refused (WEBXDC ENCRYPTED) in an OMEMO chat none of whose devices reads OMEMO 2, and with the module's own error in an OTR or MTProto secret chat or an encrypted Matrix chat.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12684,7 +12686,7 @@
         },
         "send_update": {
           "kind": "request",
-          "doc": "Send a state update of an app instance to the chat: a message of the instance's thread carrying <x xmlns='urn:xmpp:webxdc:0'/> with the payload in XEP-0335 <json/>, the document and summary, and the info as its body. It is filed as ours at once (<Update>). Answers the message's id. Refused (WEBXDC ENCRYPTED) in a chat whose OMEMO is on, and with the module's own error in an OTR or MTProto secret chat or an encrypted Matrix chat: nothing is sent in the clear there.",
+          "doc": "Send a state update of an app instance to the chat: a message of the instance's thread carrying <x xmlns='urn:xmpp:webxdc:0'/> with the payload in XEP-0335 <json/>, the document and summary, and the info as its body. It is filed as ours at once (<Update>). Answers the message's id. Since 1.3.0 in a chat (or room) whose OMEMO is on it goes inside an OMEMO 2 envelope to the chat's :2 devices and ours, bodiless, its origin-id and <store/> beside the ciphertext; one sent while the chat's keys are being fetched waits for them (about 10 s) and is then dropped, never sent in the clear. Refused (WEBXDC ENCRYPTED) in an OMEMO chat none of whose devices reads OMEMO 2 (devices on 0.3 alone, or the chat set to 0.3 alone), and with the module's own error in an OTR or MTProto secret chat or an encrypted Matrix chat: nothing is sent in the clear there.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

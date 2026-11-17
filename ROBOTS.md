@@ -1657,6 +1657,27 @@ a session (at most MaxChecks 200 spaces), on muc's `<RoomInfo>` and
 be another server's: it is the room's own word that sends us there, as a
 room's disco#info does. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
+**XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
+OTH of r13).** Held invoices are module_state rows (module payment, key
+inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
+read at <Ready> (payment.tcl Load); a refused message's goes once its row
+is no longer failed payment-required, and a CAPTCHA's is never written. A
+refused IQ's handler is taken from iq.tcl (`iq take`, the same answer keys
+as feed) and held with the invoice: the caller hears the paid retry's
+answer, or the refusal on dismiss, lapse or the bound; nothing else waits
+on an invoice. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
+`pay` with the session in it and the <payment/> inside <captcha/>
+(captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
+
+**WebXDC under OMEMO 2 (2026-11-17, since 1.3.0, lane OTH of r13).** An
+app's updates and realtime data in a chat or room whose OMEMO is on go in
+an OMEMO 2 envelope (omemo encrypt_envelope, keyed for :2 devices alone,
+as groupcall.tcl's), bodiless, the hints and origin-id outside; a chat with
+no :2 device to reach refuses them (`WEBXDC ENCRYPTED`), never the clear.
+An update waits for keys being fetched as a call message does, realtime
+data is dropped. The bodiless OMEMO 2 message may still wake a push
+service that counts every OMEMO payload as a message (see "Bodyless
+signals under OMEMO 2"); an app's updates are rare enough to accept it.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

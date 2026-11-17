@@ -686,3 +686,19 @@ test iq-failall-withdraws-every-request "failAll withdraws every request it answ
     .iq failAll "account closed"
     lsort $::iq_test_withdrawn
 } -result {{1 {}} {2 room@muc.example.org}}
+
+test iq-take-hands-over-a-pending-request-uncalled "take answers the handler an answer is for, from the entity asked or our server for a request to it, and leaves feed nobody to call; a stranger's answer, a request and an unknown id take nothing" {*}$common -body {
+    set ::took 0
+    .iq request -type get -to bot@example.org -id t1 -payload [j query -ns urn:test] \
+        -command {apply {{s} { incr ::took }}}
+    .iq request -type get -id t2 -payload [j query -ns urn:test] \
+        -command {apply {{s} { incr ::took 10 }}}
+    set out [list [.iq take [j iq -type error -id t1 -from mallory@example.org]] \
+        [.iq take [j iq -type get -id t1 -from bot@example.org]] \
+        [.iq take [j iq -type result -id nope -from bot@example.org]]]
+    lappend out [expr {[.iq take [j iq -type error -id t1 -from bot@example.org]] ne ""}] \
+        [expr {[.iq take [j iq -type result -id t2 -from server.example.org]] ne ""}]
+    .iq feed [j iq -type result -id t1 -from bot@example.org]
+    .iq feed [j iq -type result -id t2]
+    lappend out $::took
+} -result {{} {} {} 1 1 0}

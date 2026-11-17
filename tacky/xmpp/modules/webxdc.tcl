@@ -32,16 +32,28 @@ if 0 {
     else room/nick; ours is our bare JID everywhere. Updates are bounded: MAX_PAYLOAD bytes of payload and
     MAX_UPDATES per instance; past either an update is dropped.
 
-    Our updates and realtime data cannot be encrypted (OMEMO 0.3 seals a
-    <body/> alone): in a chat whose OMEMO is on, send_update and
-    send_realtime refuse ({WEBXDC ENCRYPTED}) rather than put the app's
-    state in the clear beside the chat's sealed messages, and in an OTR or
-    MTProto secret chat or an encrypted Matrix chat they are refused with
-    that module's error (message RefuseSecret).
+    Sealed (since 1.3.0). In a chat or room whose OMEMO is on, an update
+    and realtime data go inside an OMEMO 2 envelope (XEP-0420 <content/>:
+    the <thread/>, the <x/> or <data/>, the info's <body/>; omemo
+    encrypt_envelope, as groupcall.tcl's call messages) to the chat's
+    devices on a :2 list and ours, with nothing of the app beside the
+    ciphertext: the XEP-0380 marker, the origin-id and <store/> (an
+    update, archived as the clear one is) or <no-store/> (realtime data).
+    Bodiless: no XEP-0384 fallback body, an update being the app's and no
+    message to push for. They are read back as any enveloped payload is
+    (omemo SynthesisePlain, then message.tcl Classify hands them here). A
+    send while the keys are being fetched waits for them (SEAL_RETRY_MS,
+    SEAL_TRIES times; realtime data is dropped at once) and is then
+    dropped, never sent in the clear; the update stays filed as ours. A
+    chat none of whose devices reads OMEMO 2 (0.3 seals a <body/>'s text
+    alone) refuses both ({WEBXDC ENCRYPTED}); a contact with no OMEMO at
+    all where the default turned it on (omemo DefaultPlaintext) gets them
+    in the clear, as a message would. In an OTR or MTProto secret chat or
+    an encrypted Matrix chat they are refused with that module's error
+    (message RefuseSecret).
 
-    Missing (WIP): updates in an OMEMO chat (an envelope for them); no
-    disco feature (the XEP defines none); the host renders and sandboxes
-    the app.
+    Missing (WIP): no disco feature (the XEP defines none); the host
+    renders and sandboxes the app.
 
     Tacky API:
         tacky webxdc send_app    -acc $acc -jid $chat -path $xdcFile
@@ -197,6 +209,10 @@ proc webxdc::parse_realtime {msgNode} {
 snit::type tacky_webxdc {
     option -client -readonly yes
     variable client
+    # A sealed update whose keys are being fetched is tried again every
+    # SEAL_RETRY_MS, SEAL_TRIES times (as groupcall.tcl's call messages).
+    typevariable SEAL_RETRY_MS 500
+    typevariable SEAL_TRIES 20
 
     constructor args {
         $self configurelist $args
@@ -236,19 +252,83 @@ snit::type tacky_webxdc {
         return wx-$id
     }
 
-    # An update or realtime data goes in the clear: never into a secret
-    # chat (an OTR or MTProto one, an encrypted Matrix chat: message.tcl
-    # RefuseSecret, whose module's own error is raised) nor a chat whose
-    # messages OMEMO seals (message.tcl OutgoingEncMode's test), where the
-    # user takes everything said for encrypted.
-    method RefuseEncrypted {what chat} {
+    # How an update or realtime data goes to $chat: clear (no OMEMO for
+    # the chat, or a contact with no OMEMO at all where the chat's default
+    # turned it on: omemo DefaultPlaintext), seal (inside an OMEMO 2
+    # envelope to the chat's :2 devices and ours, omemo envelope_check) or
+    # wait (the keys are being fetched). Never into a secret chat (an OTR
+    # or MTProto one, an encrypted Matrix chat: message.tcl RefuseSecret,
+    # whose module's own error is raised), and never in the clear into a
+    # chat whose messages OMEMO seals: one nothing of which reads OMEMO 2
+    # (its devices on 0.3 alone, set to 0.3 alone) is refused
+    # ({WEBXDC ENCRYPTED}), 0.3 sealing a body's text and nothing else.
+    method Seal {what chat} {
         if {[$client has message]} {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
         }
-        if {![$client has omemo]} return
-        if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
+        if {![$client has omemo]} { return clear }
+        if {[catch {$client omemo IsEnabled $chat} on] || !$on} { return clear }
+        set why [$client omemo envelope_check $chat]
+        if {$why eq ""} { return seal }
+        lassign $why code msg
+        if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
+        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return clear }
         return -code error -errorcode {WEBXDC ENCRYPTED} \
-            "webxdc $what: $chat is encrypted, and an app's updates would go in the clear"
+            "webxdc $what: $chat is encrypted and none of its devices reads an OMEMO 2 envelope, and an app's [expr {$what eq "send_update" ? "updates" : "data"}] would go in the clear ($msg)"
+    }
+
+    # Write the message to $to of $msgType with id $id carrying $content (the
+    # update's or the data's children) and $outside (hints, origin-id,
+    # which are the server's and stand beside a ciphertext): in the clear,
+    # or sealed in an OMEMO 2 envelope with nothing of the app's outside
+    # it. A send whose keys are being fetched waits for them (SEAL_RETRY_MS,
+    # at most SEAL_TRIES times; realtime data, worth nothing late, not at
+    # all) and is then dropped, never sent in the clear.
+    method Deliver {chat how to msgType id content outside {tries 0}} {
+        if {$how eq "wait"} {
+            set realtime [expr {"no-store" in [lmap k $outside { dict get $k tag }]}]
+            if {$tries >= ($realtime ? 0 : $SEAL_TRIES)} {
+                jlog warn "webxdc: $id to $chat dropped: its OMEMO keys did not come"
+                return
+            }
+            if {$tries > 0 && [catch {$self Seal deliver $chat} how]} {
+                jlog warn "webxdc: $id to $chat dropped: $how"
+                return
+            }
+            if {$how eq "wait"} {
+                after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside [incr tries]]
+                return
+            }
+        }
+        set stanza [j message -to $to -type $msgType -id $id]
+        if {$how eq "clear"} {
+            dict set stanza children [list {*}$content {*}$outside]
+            $client write $stanza
+            return
+        }
+        # Inside the envelope every element names its namespace (XEP-0420):
+        # <thread/> and the info's <body/> are jabber:client's.
+        set content [lmap c $content {
+            if {[dict getdef $c ns ""] eq ""} { dict set c ns jabber:client }
+            set c
+        }]
+        try {
+            set enc [$client omemo encrypt_envelope $chat $content]
+        } trap TACKY_OMEMO_NOT_READY {} {
+            $self Deliver $chat wait $to $msgType $id $content $outside [incr tries]
+            return
+        } trap TACKY_OMEMO_TERMINAL {err} {
+            jlog warn "webxdc: $id to $chat dropped, not sent in the clear: $err"
+            return
+        }
+        # XEP-0420 section 9: only the server's elements beside the
+        # envelope, XEP-0380's marker naming OMEMO 2; bodiless (an update is
+        # the app's, never a chat message to push for), the hints as the
+        # clear form has them (<store/> keeps an update archived, realtime
+        # data's <no-store/> keeps it out).
+        dict set stanza children [list $enc \
+            [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2] {*}$outside]
+        $client write $stanza
     }
 
     # The stanza's to and type for a chat: a room's groupchat, else $other
@@ -280,7 +360,7 @@ snit::type tacky_webxdc {
         set chat [$self Chat [dict get $opts -jid]]
         set appId [string trim [dict get $opts -app_id]]
         if {$appId eq ""} { error "webxdc send_update: -app_id is required" }
-        $self RefuseEncrypted send_update $chat
+        set how [$self Seal send_update $chat]
         set payload [dict get $opts -payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_update: the payload is over $::webxdc::MAX_PAYLOAD bytes"
@@ -290,10 +370,8 @@ snit::type tacky_webxdc {
             payload $payload has_payload [expr {$payload ne ""}]]
         lassign [$self Address $chat chat] to type
         set id [NewId]
-        set stanza [j message -to $to -type $type -id $id]
-        dict set stanza children [list {*}[webxdc::update_children $update] \
-            [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]]
-        $client write $stanza
+        $self Deliver $chat $how $to $type $id [webxdc::update_children $update] \
+            [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]]
         $self StoreUpdate $chat $appId [jid bare [$client cget -jid]] 1 $id \
             [clock microseconds] $update
         return $id
@@ -321,16 +399,18 @@ snit::type tacky_webxdc {
         set chat [$self Chat [dict get $args -jid]]
         set appId [string trim [dict get $args -app_id]]
         if {$appId eq ""} { error "webxdc send_realtime: -app_id is required" }
-        $self RefuseEncrypted send_realtime $chat
+        set how [$self Seal send_realtime $chat]
         set data [dict get $args -data]
         if {[string length $data] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_realtime: the data is over $::webxdc::MAX_PAYLOAD bytes"
         }
         lassign [$self Address $chat headline] to type
         set id [NewId]
-        set stanza [j message -to $to -type $type -id $id]
-        dict set stanza children [webxdc::realtime_children $appId $data]
-        $client write $stanza
+        set kids [webxdc::realtime_children $appId $data]
+        # <no-store/> is the server's: beside the envelope, not in it.
+        set outside [lmap k $kids { if {[dict get $k tag] ne "no-store"} continue; set k }]
+        set content [lmap k $kids { if {[dict get $k tag] eq "no-store"} continue; set k }]
+        $self Deliver $chat $how $to $type $id $content $outside
         return $id
     }
 

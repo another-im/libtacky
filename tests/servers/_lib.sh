@@ -130,6 +130,10 @@ USERS=(
   "trustdb:trustdbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
+  # test_webxdc.tcl: a pair whose apps' updates go clear and under OMEMO 2,
+  # on no other suite's roster or archive.
+  "wxa:wxapass"
+  "wxb:wxbpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
   # omemo-bot smoke test's three clients (one per OMEMO mode).
   "omemo2:omemo2pass"

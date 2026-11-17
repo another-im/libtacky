@@ -41,6 +41,25 @@ Host-visible
   `<mxid>_<device>`, writes generation A when the gateway refuses a
   sticky (generation B) membership, and names a gateway's limit in the
   warning, as matrix-rtc-0.md has the gateway's wire.
+- XEP-0518: held invoices outlive a restart (`payment invoices` lists
+  them again, `pay` takes them, a pending retry is armed again); at
+  most 64 are held, the oldest going first, a lapsed one dropped; a
+  refused message's invoice goes once its row is no longer failed
+  `payment-required`.
+- XEP-0518: a refused IQ's caller waits while its invoice is held, and
+  the paid retry's answer (result or error) is its; `dismiss` or a
+  lapse answers it with the refusal. After a restart, with nobody
+  waiting, the retry's result is `<Receipt>` (reference "").
+- XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
+  `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
+  with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
+  answers the form with the session in that field. The other fields
+  stay the host's (`captcha answer`, which drops the invoice).
+- XEP-0491: in a chat or room whose OMEMO is on, `webxdc send_update`
+  and `send_realtime` seal the update or data in an OMEMO 2 envelope
+  instead of refusing; `WEBXDC ENCRYPTED` is left for a chat none of
+  whose devices reads OMEMO 2. An update sent while the keys are being
+  fetched waits for them, realtime data does not.
 
 ## 1.2.15 — 2026-11-17
 

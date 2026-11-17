@@ -48,6 +48,16 @@
 # or the challenger refuses the answer; it then answers the other fields
 # (a CAPTCHA beside the proof) or cancels.
 #
+# A payment instead of an answer (since 1.3.0, XEP-0518 §7): a form with the
+# field urn:xmpp:payment:0 and an <invoice/> beside its <x/> (inside
+# <captcha/> or beside it in the message) is told as <Challenge> as ever and
+# its invoice handed to payment.tcl (OfferPayment), which holds it as kind
+# captcha under the challenge's id. `payment pay` answers the form with the
+# session in that field, the hidden fields and the <payment/> beside the
+# form (AnswerPaid), the answer fields left out; the host's own `answer`,
+# `cancel` or the challenge's expiry drops the invoice (Gone). A proof of
+# work solved here offers no invoice.
+#
 # A room's challenge to our MUC/Sub subscribe (mucsub.tcl), no join of ours
 # to it in flight, is neither solved nor the host's (since 1.2.15): ejabberd
 # 26.09 lets a subscriber through its CAPTCHA by taking the subscribe's reply
@@ -86,6 +96,8 @@ snit::type tacky_captcha {
     typevariable NS urn:xmpp:captcha
     typevariable NS_DATA jabber:x:data
     typevariable NS_BOB urn:xmpp:bob
+    # XEP-0518 §7's field, and the namespace of the invoice beside the form.
+    typevariable PAYMENT_FIELD urn:xmpp:payment:0
     typevariable MAX_PENDING 16
     typevariable MAX_PER_SENDER 4
     typevariable EXPIRE_MS 900000
@@ -171,6 +183,13 @@ snit::type tacky_captcha {
             ::tacky::hashcash::cancel [dict get $Pending($id) solve]
         }
         unset Pending($id)
+        $self Gone $id
+    }
+
+    # The challenge $id is spent or dropped: an invoice offered in its form
+    # (payment.tcl OfferChallenge) goes with it.
+    method Gone {id} {
+        if {[$client has payment]} { catch {$client payment ChallengeGone $id} }
     }
 
     # 1 when the message was a challenge (it is claimed, valid or not: a
@@ -282,6 +301,48 @@ snit::type tacky_captcha {
             -text $text -form [dict get $Pending($id) form] -media $media]
         if {$known && [$self SolvesFor $from] && [$self StartPow $id $form $from $about $tell]} { return 1 }
         $client emit captcha <Challenge> {*}$tell
+        $self OfferPayment $id $from $stanza $captcha $values
+        return 1
+    }
+
+    # XEP-0518 §7: a form with the payment field (var urn:xmpp:payment:0)
+    # and an <invoice/> beside its <x/> (in <captcha/>, or beside it in the
+    # message as the XEP's example has it) offers to take a payment for an
+    # answer. The invoice is payment.tcl's, held under this challenge's id
+    # (<InvoiceRequired> -kind captcha -challenge); `payment pay` answers
+    # the form with the session in that field (AnswerPaid). The other
+    # fields stay the host's, answered by `answer` as ever.
+    method OfferPayment {id from stanza captcha values} {
+        if {![dict exists $values $PAYMENT_FIELD] || ![$client has payment]} return
+        set inv [lindex [concat [xsearch $captcha invoice -ns $PAYMENT_FIELD] \
+            [xsearch $stanza invoice -ns $PAYMENT_FIELD]] 0]
+        if {$inv eq ""} {
+            jlog debug "captcha from $from: a payment field and no invoice"
+            return
+        }
+        $client payment OfferChallenge $from $id $inv
+    }
+
+    # The challenge $id answered by a payment (payment.tcl pay): the form
+    # with $session in its payment field $field and the hidden fields, the
+    # answer fields left out (as a proof of work's, PowSolved), $paymentNode (the <payment/>, its proof)
+    # beside the form; the answer to $command. 0 when the challenge is gone
+    # (answered, cancelled, expired) or its proof of work is being solved.
+    method AnswerPaid {id field session paymentNode command} {
+        $self Prune
+        if {![info exists Pending($id)] || [dict exists $Pending($id) solve]} { return 0 }
+        set challenge $Pending($id)
+        unset Pending($id)
+        set filled [::tacky::forms::apply [dict get $challenge form] [list $field $session]]
+        dict set filled fields [lmap f [dict get $filled fields] {
+            if {[dict get $f type] ne "hidden" && [dict get $f var] ne $field} continue
+            set f
+        }]
+        set x [::tacky::forms::serialize $filled]
+        $self ResumeJoin [dict get $challenge from]
+        $client iq request -type set -to [dict get $challenge from] \
+            -payload [j captcha -ns $NS { j #as-is $x; j #as-is $paymentNode }] \
+            -command $command
         return 1
     }
 
@@ -554,6 +615,7 @@ snit::type tacky_captcha {
         }
         set x [::tacky::forms::serialize $filled]
         $self ResumeJoin [dict get $challenge from]
+        $self Gone $id
         $client iq request -type set -to [dict get $challenge from] \
             -payload [j captcha -ns $NS { j #as-is $x }] \
             -command [mymethod OnAnswered $opts(-command) $opts(-onerror)]
