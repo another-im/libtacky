@@ -708,3 +708,24 @@ test history-relay-asks-again-for-what-was-left-out {what an answer named neithe
         update
         list $first $second [llength [$::_client historyrelay Candidates]]
     } -result {{s1000000 s2000000 s3000000} s1000000 0}
+
+test history-relay-asks-at-a-session's-start {a session's start starts the asking by itself, though no catch-up stored anything} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        hr_quiet
+        set var ::tacky_historyrelay::START_MS
+        set was [set $var]
+        set $var 10
+        try {
+            $::_client bus publish <Ready>
+            set early [llength [hr_infos]]
+            hr_until {[hr_written info] ne ""}
+        } finally {
+            set $var $was
+        }
+        list $early [xsearch [hr_written info] -get @to]
+    } -result [list 0 $hr_peer]

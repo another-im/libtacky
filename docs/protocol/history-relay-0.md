@@ -167,8 +167,9 @@ device of its own is matched to no resource online. Present devices first
 (away, xa and dnd after), then the one whose OMEMO messages were read here
 last. One device at a time, one request at a time, 500 ms between two.
 
-When: 10 s after the last catch-up that stored something (a catch-up of many
-chats tells many); when an own device that speaks this comes online; when
+When: 10 s after a session starts (a device that still holds messages it
+cannot read asks though nothing new came), and 10 s after the last catch-up
+that stored something (a catch-up of many chats tells many); when an own device that speaks this comes online; when
 the user verifies an own device; when the host says so (`historyrelay
 ask`); once when a history transfer on this device ends. Never while a
 history transfer is under way here (it would fetch twice); what the

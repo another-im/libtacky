@@ -47,7 +47,8 @@
 # WINDOW_MS per device. The setting `history_relay` "0" turns the answering
 # off (the asking too).
 #
-# The asker asks START_MS after the last catch-up that stored something,
+# The asker asks START_MS after a session starts and after the last
+# catch-up that stored something,
 # when an own device that speaks this comes online or is verified, once
 # when a history transfer here ends (never while one runs), and when told
 # to (`ask`): the messages its runs count and its placeholders, newest
@@ -136,6 +137,9 @@ snit::type tacky_historyrelay {
         $client iq handler get $NS [mymethod OnInfo]
         $client caps addFeature $NS
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchup]
+        # And at every session's start: a device that still holds messages
+        # it cannot read asks, though no catch-up stored anything this time.
+        $client bus subscribe $self <Ready> [mymethod OnSession]
         $client bus subscribe $self presence:<Changed> [mymethod OnPresence]
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrust]
         $client bus subscribe $self historytransfer:<Done> [mymethod OnTransferEnd]
@@ -331,6 +335,13 @@ snit::type tacky_historyrelay {
         if {$Telling} return
         if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
+        set Idle 0
+        after cancel $Timer
+        set Timer [after $START_MS [mymethod Pump]]
+    }
+
+    # A session started: asked START_MS later, as after a catch-up.
+    method OnSession {args} {
         set Idle 0
         after cancel $Timer
         set Timer [after $START_MS [mymethod Pump]]
