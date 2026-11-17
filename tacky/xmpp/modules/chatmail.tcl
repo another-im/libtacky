@@ -433,6 +433,8 @@ snit::type tacky_chatmail {
         set h [OuterHeaders $mail]
         set date [RfcTime [xsearch $mail -get @date]]
         set ac [expr {[dict exists $h autocrypt] ? [::tacky::xmpp::chatmail::autocrypt parse [dict get $h autocrypt]] : ""}]
+        # The keydata must be a key, or sends to the contact would fail.
+        if {$ac ne "" && $Crypto && [catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]}]} { set ac "" }
         set st [$self Peer $from]
         set st [::tacky::xmpp::chatmail::autocrypt update $st $from $ac $date [clock seconds]]
         $self SavePeer $from $st
@@ -570,10 +572,12 @@ snit::type tacky_chatmail {
         # The keys a signature may be by: ours for our own mail, else the
         # sender's verified and Autocrypt keys -- never a gossiped one (H3).
         set verify {}
+        set verified ""
         if {$own || $sender eq [$self Me]} {
             lappend verify [$client ox public]
         } else {
             set st [$self Peer $sender]
+            set verified [dict get $st verified_key]
             foreach k {verified_key public_key} {
                 if {[dict get $st $k] ne ""} { lappend verify [dict get $st $k] }
             }
@@ -581,6 +585,10 @@ snit::type tacky_chatmail {
         if {[catch {::tacky::crypto::openpgp decrypt $ct -key $sec -max $::tacky::xmpp::chatmail::mime::MAX_BYTES -verify $verify} d]} {
             jlog inform "chatmail: a mail from $sender does not open"
             return [$self Unreadable $stanza "the message could not be decrypted"]
+        }
+        # A stored key that is no key (the binding's `skipped`) goes.
+        if {!$own && $sender ne [$self Me]} {
+            foreach i [dict getdef $d skipped {}] { $self DropKey $sender [lindex $verify $i] }
         }
         # H1: an encrypted mail's headers are the inner ones alone; nothing
         # the gateway wrote outside fills one in.
@@ -602,12 +610,19 @@ snit::type tacky_chatmail {
             }
             if {$signerKey eq ""} { set signer "" }
         }
-        # A first contact's (or a changed) key: the mail's own inner,
-        # signed Autocrypt header for the sender, checked by opening the
-        # mail again against that key alone.
-        if {$signer eq "" && !$own} {
+        # AUTHORIZED: the signer is a key known before this mail (the
+        # verified one, or the Autocrypt key we held): only such a mail may
+        # change a group or gossip keys (N1).
+        set authorized [expr {$signer ne ""}]
+        # A first contact's (or an unverified contact's changed) key: the
+        # mail's own inner, signed Autocrypt header for the sender, checked
+        # by opening the mail again against that key alone -- never for a
+        # sender with a verified key (only that key speaks for them), and
+        # only for a key not tried already (N2). Such a signer is a plain
+        # Autocrypt key change: it signs the row, it authorizes nothing.
+        if {$signer eq "" && !$own && $verified eq ""} {
             set ac [::tacky::xmpp::chatmail::autocrypt parse [dict get $r autocrypt]]
-            if {$ac ne "" && [dict get $ac addr] eq $sender
+            if {$ac ne "" && [dict get $ac addr] eq $sender && [dict get $ac keydata] ni $verify
                     && ![catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]} f]
                     && ![catch {::tacky::crypto::openpgp decrypt $ct -key $sec -max $::tacky::xmpp::chatmail::mime::MAX_BYTES -verify [list [dict get $ac keydata]]} d2]
                     && [dict get $d2 valid]} {
@@ -620,6 +635,7 @@ snit::type tacky_chatmail {
         if {!$own && [dict get $r from addr] ne $sender} {
             set signer ""
             set signerKey ""
+            set authorized 0
         }
         # M1 in a room: a nick that is an address must be the signer's.
         if {!$own && [xsearch $stanza -get @type] eq "groupchat"} {
@@ -627,9 +643,10 @@ snit::type tacky_chatmail {
             if {[string first @ $nick] > 0 && [string tolower $nick] ne $sender} {
                 set signer ""
                 set signerKey ""
+                set authorized 0
             }
         }
-        if {!$own && $ctx ne "archive"} { $self LearnInner $sender $r $signer $signerKey }
+        if {!$own && $ctx ne "archive"} { $self LearnInner $sender $r $signer $signerKey $authorized }
         # SecureJoin steps: acted on live, never a row.
         set step [dict get $r securejoin step]
         if {$step ne ""} {
@@ -640,9 +657,28 @@ snit::type tacky_chatmail {
         }
         # Groups: the headers' bookkeeping (H2: signed mail of members only).
         set gid [dict getdef [dict get $r group] id ""]
-        if {$gid ne "" && $ctx ne "archive"} { $self GroupHeaders $gid $sender $r $own $signer }
+        if {$gid ne "" && $ctx ne "archive"} { $self GroupHeaders $gid $sender $r $own $signer $authorized }
         if {[dict get $r request_mdn] && !$own} { $self Put mdn/[dict get $r msgid] 1 }
+        # M1 in a room: a plain display nick is the gateway's word; one that
+        # is not the sender's known name shows as the address instead.
+        if {!$own && [xsearch $stanza -get @type] eq "groupchat"} {
+            set from [xsearch $stanza -get @from]
+            set nick [Unescape [jid resource $from]]
+            if {[string tolower $nick] ne $sender && $nick ne [dict get [$self Peer $sender] name]} {
+                dict set stanza attrs from "[jid bare $from]/[Escape $sender]"
+            }
+        }
         $self Render $stanza $r [expr {$signer ne "" ? "pgp:$signer" : ""}]
+    }
+
+    # A stored key of ADDR that turned out to be no key: dropped.
+    method DropKey {addr key} {
+        set st [$self Peer $addr]
+        foreach k {verified_key public_key gossip_key} {
+            if {[dict get $st $k] eq $key} { dict set st $k "" }
+        }
+        jlog inform "chatmail: a stored key of $addr that does not parse was dropped"
+        $self SavePeer $addr $st
     }
 
     # A placeholder row for a mail that does not open: the stanza with its
@@ -664,7 +700,7 @@ snit::type tacky_chatmail {
     # Autocrypt header when the signature is by that very key (M2), the
     # gossip for the mail's other inner recipients and the keys of contact
     # cards (H3), the name and the picture.
-    method LearnInner {sender r signer signerKey} {
+    method LearnInner {sender r signer signerKey authorized} {
         if {$signer eq ""} return
         set now [clock seconds]
         set date [dict get $r date]
@@ -680,6 +716,8 @@ snit::type tacky_chatmail {
         }
         $self SavePeer $sender $st
         set rcpts [dict get $r to]
+        # Gossip and cards only from a signer known before this mail (N1).
+        if {!$authorized} { set rcpts {} }
         foreach g [dict get $r gossip] {
             set gh [::tacky::xmpp::chatmail::autocrypt parse $g]
             if {$gh eq ""} continue
@@ -688,7 +726,7 @@ snit::type tacky_chatmail {
             if {[catch {::tacky::crypto::openpgp fingerprint [dict get $gh keydata]}]} continue
             $self SavePeer $a [::tacky::xmpp::chatmail::autocrypt gossip [$self Peer $a] $gh $date $now]
         }
-        foreach v [dict get $r vcards] {
+        foreach v [expr {$authorized ? [dict get $r vcards] : {}}] {
             set a [dict get $v email]
             if {$a eq "" || [dict get $v key] eq "" || $a eq [$self Me]} continue
             if {[catch {::tacky::crypto::openpgp fingerprint [dict get $v key]}]} continue
@@ -839,10 +877,16 @@ snit::type tacky_chatmail {
     # once per Message-ID, and a member change only when its signed Date is
     # not older than the last one taken (a replayed old member-added cannot
     # add back a member removed since).
-    method GroupHeaders {gid sender r own signer} {
+    method GroupHeaders {gid sender r own signer authorized} {
         if {!$own && $signer eq ""} return
         set g [$self Group $gid]
         set first [expr {$g eq ""}]
+        # A known group changes only by a member's known key (N1): a key the
+        # mail itself brought speaks for nobody's group.
+        if {!$first && !$own && !$authorized} {
+            jlog inform "chatmail: a group change signed by a key first seen in it ignored"
+            return
+        }
         if {!$first && !$own && $sender ni [dict getdef $g members {}]} {
             jlog inform "chatmail: a group change from a non-member ignored"
             return
@@ -1005,7 +1049,14 @@ snit::type tacky_chatmail {
             }
             member-added {
                 # A group join ends on the inviter's signed vg-member-added
-                # naming us, for the group the code named (C2).
+                # naming us, for the group the code named (C2). Current
+                # chatmail core still sends it so: securejoin.rs (Alice, the
+                # inviter, on vg-request-with-auth) calls
+                # add_contact_to_chat_ext(..., from_handshake = true), and
+                # mimefactory.rs writes for SystemMessage::MemberAddedToGroup
+                # with DC_FROM_HANDSHAKE `Secure-Join: vg-member-added` beside
+                # Chat-Group-Member-Added (and Chat-Group-Member-Added-Fpr)
+                # on the group's member-added mail (core main, 2026-11-17).
                 set j [$self Get join/$sender]
                 set gid [dict getdef [dict get $r group] id ""]
                 if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] eq ""

@@ -317,8 +317,15 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   mail only; two `Autocrypt` headers count for none.
 - A signature counts only when it verified (`valid`), against the sender's
   verified or Autocrypt key, or else against the mail's own inner
-  `Autocrypt` key for the sender (a first contact, a changed key); never a
-  gossiped key. Unsigned mail is shown without the lock and teaches no key.
+  `Autocrypt` key for the sender (a first contact, a changed key) -- that
+  fallback never for a sender with a verified key, and a key first seen in
+  the mail signs only that row: it authorizes no group change and no
+  gossip. Never a gossiped key. Unsigned mail is shown without the lock and
+  teaches no key.
+- A Delta Chat row is retracted only by an encrypted `Chat-Delete` signed
+  by the row's signer, never by a plain XEP-0424 `<retract/>`.
+- In a room a display nick that is not the signer's known name shows as
+  the address.
 - Gossip and contact-card keys come only from signed mail, and gossip only
   for the mail's inner recipients.
 - In a 1:1 chat `<mail from>` must be the chat's contact; a room nick that

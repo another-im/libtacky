@@ -30,6 +30,10 @@ package require tacky::crypto
 
 namespace eval ::tacky::crypto::openpgp_standin {
     variable installed 0
+    # 1: decrypt answers as the binding did before LT1's d21caa9f, signed_by
+    # the issuer a signature claims even when it does not verify (valid 0):
+    # what a suite sets to show the Tcl side never trusts signed_by alone.
+    variable OldContract 0
 }
 
 proc ::tacky::crypto::openpgp_standin::Fail {name text} {
@@ -72,7 +76,7 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
         }
         encrypt {
             set plain [lindex $args 0]
-            set o [dict merge {-to {} -sign "" -compress 1} [lrange $args 1 end]]
+            set o [dict merge {-to {} -sign "" -compress 1 -claim ""} [lrange $args 1 end]]
             if {![llength [dict get $o -to]]} { Fail ARG "no recipient" }
             set rcpts [lmap p [dict get $o -to] { dict get [Key $p] id }]
             set signer ""
@@ -81,6 +85,9 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
                 if {[dict get $s kind] ne "S"} { Fail KEY "-sign needs a secret key" }
                 set signer [dict get $s id]
             }
+            # -claim FPR (the stand-in's alone): a signature that does not
+            # verify but whose issuer subpacket names FPR.
+            if {[dict get $o -claim] ne ""} { set signer "claim:[string toupper [dict get $o -claim]]" }
             return "TPGM[list $rcpts $signer $plain]"
         }
         decrypt {
@@ -93,12 +100,17 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
             set k [Key [dict get $o -key]]
             if {[dict get $k kind] ne "S"} { Fail KEY "-key needs a secret key" }
             if {[dict get $k id] ni $rcpts} { Fail DECRYPT "no key to open the message" }
-            if {[string length $plain] > [dict get $o -max]} { Fail TOO_LARGE "the plaintext is over -max" }
+            if {[string length $plain] > [dict get $o -max]} { Fail MESSAGE "the plaintext is over -max" }
             # LT1's contract (d21caa9f): signed_by only for a signature that
             # verified, valid 1 exactly then; skipped the -verify keys that
             # do not parse.
             set valid 0
             set skipped {}
+            if {[string match claim:* $signer]} {
+                set claimed [string range $signer 6 end]
+                return [dict create plain $plain valid 0 skipped {} \
+                    signed_by [expr {$::tacky::crypto::openpgp_standin::OldContract ? $claimed : ""}]]
+            }
             set i -1
             foreach p [dict get $o -verify] {
                 incr i
