@@ -24,15 +24,23 @@
 #               control character and no noncharacter (RFC 8264 9.14)
 #               anywhere, no space or " & ' / : < > @ in a localpart
 #               (3.3.1), no space in a domain, and a domain's xn-- labels
-#               decode as Punycode. With the core's tables (since 1.3.0),
-#               each prepared part also holds only code points PRECIS
+#               decode as Punycode. The receive gate: no PRECIS check,
+#               since the servers prepare with stringprep (nodeprep,
+#               resourceprep), which lets through what PRECIS refuses (a
+#               middle dot, a lone katakana middle dot, a tatweel, a
+#               Hangul filler, a code point newer than the tables), and
+#               an occupant or contact named so is not to vanish.
+#   why         why a string is not a JID WE may write, "" when it is one:
+#               what `valid` checks and, with the core's tables (since
+#               1.3.0), each prepared part holding only code points PRECIS
 #               FreeformClass allows (RFC 8264 9: no unassigned, default-
 #               ignorable or control code point, no unjoined Hangul jamo,
 #               RFC 5892's exceptions and contextual rules), and a
 #               localpart no compatibility form (HasCompat: its NFKC is
 #               itself). A localpart's symbols and punctuation, which
 #               IdentifierClass also refuses, are let through: the servers
-#               (nodeprep) register and send such names.
+#               (nodeprep) register such names. For what a user types (an
+#               account's JID: valid-account; our nick in a room).
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
 #                            ASCII (width mapping), Unicode lower case,
@@ -70,7 +78,9 @@
 #   jid forMe TO MYJID            -> 1 when a stanza to TO is ours ("" counts)
 #   jid fromMe FROM MYJID         -> 1 when FROM is "" or our own bare JID
 #   jid valid JID                 -> 1 when it parses and every part is allowed
-#   jid why JID                   -> why it is not a JID, "" when it is one
+#                                    (the receive gate: no PRECIS check)
+#   jid why JID                   -> why it is not a JID we may write (PRECIS
+#                                    too), "" when it is one
 #   jid valid-account JID         -> 1 when it is a bare local@host a user may sign in as
 
 namespace eval ::jid {
@@ -311,8 +321,10 @@ proc ::jid::PunyAdapt {delta numpoints first} {
     expr {$k + (36 * $delta) / ($delta + 38)}
 }
 
-# Why the parts of a parsed JID are not a JID, or "".
-proc ::jid::Problem {local domain resource} {
+# Why the parts of a parsed JID are not a JID, or "". With strict 1 the
+# PRECIS check too (`why`: what we write), else not (`valid`: what we
+# receive; see the header).
+proc ::jid::Problem {local domain resource {strict 0}} {
     variable MAX_PART
     variable NONCHAR
     foreach part [list $local $domain $resource] name {localpart domain resource} {
@@ -347,6 +359,7 @@ proc ::jid::Problem {local domain resource} {
             && [regexp {[/@?[:space:]]} $prepped]} {
         return "the domain has a separator once prepared"
     }
+    if {!$strict} { return "" }
     # PRECIS, on the prepared forms (RFC 8264 7: the check follows the
     # mappings and the normalisation).
     if {![string is ascii $local] && [set why [Precis localpart [PrepLocal $local]]] ne ""} { return $why }
@@ -479,7 +492,7 @@ proc jid {cmd args} {
             if {![regexp $pattern $jid -> local domain resource]} {
                 return {it does not parse as [local@]domain[/resource]}
             }
-            ::jid::Problem $local $domain $resource
+            ::jid::Problem $local $domain $resource 1
         }
 
         valid-account {lassign $args jid
@@ -494,7 +507,8 @@ proc jid {cmd args} {
             # Judged prepared (norm), the form account add keys the account
             # by and backup names its store after: what the user typed may
             # pass as written and still prepare to something else.
-            if {[catch {jid norm $jid} normed] || ![jid valid $normed]} {
+            if {[catch {jid norm $jid} normed] || ![jid valid $normed]
+                    || [jid why $normed] ne ""} {
                 return 0
             }
             jid explode $normed e

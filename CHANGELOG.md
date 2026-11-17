@@ -3,6 +3,11 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- RFC 7622: a received JID is no longer held to PRECIS, so an occupant
+  or contact whose name a stringprep server let through (a middle dot,
+  a katakana middle dot, a tatweel, a Hangul filler) is shown again as
+  in 1.2; the PRECIS check applies to what we write (`account add` and
+  sign-in, invitation links, our nick at `muc join`).
 - MIX: a channel message is ours only from our own participant id; a
   `<submission-id/>` only picks which pending send it confirms, so
   another participant's forged one stays their row under their nick.
