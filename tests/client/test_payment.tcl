@@ -204,7 +204,7 @@ test payment-payment-pending-forever-is-held-for-the-user-again \
             set r [set [$::_client.payment info vars Retries]]
             if {[dict exists $r $BOT_SESSION]} {
                 after cancel [dict get $r $BOT_SESSION]
-                $::_client.payment Retry $BOT_SESSION [lindex [pay_written message] end]
+                $::_client.payment Retry $BOT_SESSION
                 update
             }
         }
@@ -367,3 +367,249 @@ test payment-the-wire-answers-invoices-typed \
         set j [::tacky::core::wire::jsonify convert payment/invoices [tacky payment invoices -acc $acc] string]
         list [string match {*"expires":4077613200,*} $j] [string match {*"options":\[\{"label":*} $j]
     } -result {1 1}
+
+# -- Since 1.3.0: held invoices kept in the store, an IQ's caller answered by
+# the paid retry, XEP-0158's payment field --
+
+# What a restart leaves: the module's memory emptied (the store kept), as a
+# new client over the same account's store starts.
+proc pay_restart {} {
+    set p $::_client.payment
+    dict for {s id} [set [$p info vars Retries]] { after cancel $id }
+    set [$p info vars Retries] {}
+    set [$p info vars Invoices] {}
+    set [$p info vars Sent] {}
+    set [$p info vars Armed] {}
+    set [$p info vars Loaded] 0
+}
+proc pay_stored {} {
+    lsort [dict keys [[$::_client store] module_prefix [$::_client account_id] payment inv/]]
+}
+
+# The example's refusal of a message, as the refusal of the IQ we sent ($iq).
+proc pay_iq_refusal {iq} {
+    set e [pay_fx xep0518-message-error.xml [xsearch $iq -get @id]]
+    dict set e tag iq
+    dict set e attrs from [xsearch $iq -get @to]
+    dict set e children [lmap c [dict get $e children] {
+        if {[dict get $c tag] eq "body"} continue
+        set c
+    }]
+    return $e
+}
+
+# Ask the bot something by IQ, the caller's answers going to ::pay_iq_got.
+proc pay_ask_bot {} {
+    set ::pay_iq_got {}
+    $::_client iq request -type set -to $::BOT -payload [j query -ns urn:example:summary {
+        j topic -body Verona
+    }] -command {apply {{s} { lappend ::pay_iq_got [xsearch $s -get @type] }}}
+    lindex [pay_written iq] end
+}
+
+test payment-a-held-invoice-outlives-a-restart \
+    {the refused message's invoice is in the store; after a restart invoices lists it again and pay sends the message again with the proof} \
+    {*}$pay_common -body {
+        set id [pay_bot_refuses]
+        set stored [pay_stored]
+        pay_restart
+        set listed [lmap i [tacky payment invoices -acc $acc] { dict get $i session }]
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set m [lindex [pay_written message] end]
+        list $stored $listed [expr {[xsearch $m -get @id] eq $id}] \
+            [xsearch $m payment -ns $NS_PAY -get @session] [dict get [pay_row $BOT] server_status]
+    } -result [list [list inv/$BOT_SESSION] [list $BOT_SESSION] 1 $BOT_SESSION pending]
+
+test payment-a-message-sent-again-by-hand-takes-its-invoice-at-restart \
+    {a refused message the user sent again without paying is no longer failed payment-required: after a restart its invoice is not listed and is gone from the store} \
+    {*}$pay_common -body {
+        pay_bot_refuses
+        set row [pay_row $BOT]
+        tacky message resend -acc $acc -chat $BOT -timestamp [dict get $row timestamp]
+        pay_restart
+        list [tacky payment invoices -acc $acc] [pay_stored]
+    } -result {{} {}}
+
+test payment-dismiss-and-a-receipt-clear-the-store \
+    {a dismissed invoice and one a receipt ended are no longer in the store} \
+    {*}$pay_common -body {
+        pay_bot_refuses
+        tacky payment dismiss -acc $acc -session $BOT_SESSION
+        set a [pay_stored]
+        pay_bot_refuses
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set b [pay_stored]
+        $::_client conn feed [pay_fx xep0518-receipt.xml]
+        update
+        list $a $b [pay_stored]
+    } -result [list {} [list inv/$BOT_SESSION] {}]
+
+test payment-at-most-64-invoices-are-held \
+    {past 64 held invoices the oldest goes, from memory and from the store} \
+    {*}$pay_common -body {
+        set inv [payreq::invoice [lindex [xsearch [pay_fx xep0518-message-error.xml] error invoice] 0]]
+        for {set i 0} {$i < 70} {incr i} {
+            dict set inv session s-[format %02d $i]
+            $::_client.payment Hold $inv $BOT "" $BOT {reason "" retry_after 0} ""
+        }
+        set s [pay_stored]
+        list [llength [tacky payment invoices -acc $acc]] [llength $s] [lindex $s 0]
+    } -result {64 64 inv/s-06}
+
+test payment-a-pending-retry-is-armed-again-after-a-restart \
+    {a paid message answered payment-pending is retried after a restart too, the payment kept with it} \
+    {*}$pay_common -body {
+        set id [pay_bot_refuses]
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof x
+        $::_client conn feed [j message -type error -id $id -from $BOT {
+            j error -type wait {
+                j payment-required -ns $::NS_PAY -reason payment-pending -retry-after 60
+            }
+        }]
+        update
+        pay_restart
+        tacky payment invoices -acc $acc
+        set armed [dict keys [set [$::_client.payment info vars Retries]]]
+        after cancel [dict get [set [$::_client.payment info vars Retries]] $BOT_SESSION]
+        $::_client conn clear
+        $::_client.payment Retry $BOT_SESSION
+        set m [lindex [pay_written message] end]
+        list $armed [expr {[xsearch $m -get @id] eq $id}] \
+            [xsearch $m payment -ns $NS_PAY proof -ns $NS_PAY -get body]
+    } -result [list [list $BOT_SESSION] 1 x]
+
+test payment-a-refused-iq-waits-and-its-paid-retry-answers-the-caller \
+    {an IQ refused with an invoice is <InvoiceRequired> kind iq and its caller hears nothing yet; pay asks it again under its id with the payload and the payment, and the result reaches the caller} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        set before $::pay_iq_got
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set r [lindex [pay_written iq] end]
+        $::_client conn feed [j iq -type result -id [xsearch $r -get @id] -from $BOT]
+        update
+        list [pay_event InvoiceRequired -kind] $before \
+            [expr {[xsearch $r -get @id] eq [xsearch $iq -get @id]}] [xsearch $r -get @type] \
+            [xsearch $r query -ns urn:example:summary topic -get body] \
+            [xsearch $r payment -ns $NS_PAY -get @session] $::pay_iq_got [tacky payment invoices -acc $acc]
+    } -result [list iq {} 1 set Verona $BOT_SESSION result {}]
+
+test payment-a-paid-iq-refused-again-keeps-its-caller-waiting \
+    {a paid IQ refused verification-failed is held again, its caller still waiting; the second pay's error answer reaches the caller once} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof bad
+        set again [::tacky::core::xml::write [pay_iq_refusal $iq]]
+        set again [string map [list "<payment-required xmlns='urn:xmpp:payment:0'/>" \
+            "<payment-required xmlns='urn:xmpp:payment:0' reason='verification-failed'/>"] $again]
+        $::_client conn feed [::tacky::core::xml::parse $again]
+        update
+        set mid $::pay_iq_got
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof good
+        $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from $BOT {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list $mid [lindex [lmap e $::pay_events { dict get [lrange $e 1 end] -reason }] end] $::pay_iq_got
+    } -result {{} verification-failed error}
+
+test payment-dismissing-an-iq-invoice-answers-its-caller-with-the-refusal \
+    {dismiss on a refused IQ's invoice gives its caller the refusal it was held on} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        tacky payment dismiss -acc $acc -session $BOT_SESSION
+        update
+        set ::pay_iq_got
+    } -result error
+
+test payment-a-paid-iq-after-a-restart-is-a-receipt \
+    {after a restart nobody waits on the refused IQ: pay asks it again and its result is <Receipt> for the session} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        pay_restart
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set r [lindex [pay_written iq] end]
+        $::_client conn feed [j iq -type result -id [xsearch $r -get @id] -from $BOT]
+        update
+        list [pay_names] [pay_event Receipt -session] [pay_event Receipt -reference] $::pay_iq_got
+    } -result [list {InvoiceRequired Receipt} $BOT_SESSION {} {}]
+
+# XEP-0518 §7's example, its <x/> inside XEP-0158's <captcha/> (the
+# example leaves the wrapper out, which XEP-0158 4.1 asks for) and its
+# challenge field repeating the message's id (3.3); the invoice beside it.
+proc pay_captcha {} {
+    set m [pay_fx xep0518-captcha.xml challenge-abc-123]
+    set x ""
+    set rest {}
+    foreach c [dict get $m children] {
+        if {[dict get $c tag] eq "x"} { set x $c } else { lappend rest $c }
+    }
+    dict set m children [list [j captcha -ns urn:xmpp:captcha { j #as-is $x }] {*}$rest]
+    $::_client conn feed $m
+    update
+}
+set CAPTCHA_SESSION 9d4e2c01-5b8f-4a3e-b796-0f1e28d7c589
+
+test payment-a-captcha-with-a-payment-field-is-an-invoice-pay-answers \
+    {the example's challenge from our server is <Challenge> and <InvoiceRequired> kind captcha naming the challenge; pay answers the form with the session in the payment field, the hidden fields, no answer field and the <payment/> beside the form; the result is <Receipt>} \
+    {*}$pay_common -body {
+        set ::pay_ch ""
+        tacky listen -tag payCh captcha <Challenge> {apply {{ev} { set ::pay_ch [dict get $ev -id] }}}
+        pay_captcha
+        set listed [lmap i [tacky payment invoices -acc $acc] { list [dict get $i kind] [dict get $i challenge] }]
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $CAPTCHA_SESSION -proof_type reference -proof R1
+        set r [lindex [pay_written iq] end]
+        set fields {}
+        foreach f [xsearch $r captcha -ns urn:xmpp:captcha x -ns jabber:x:data field] {
+            lappend fields [xsearch $f -get @var] [xsearch $f value -get body]
+        }
+        set paid [xsearch $r captcha -ns urn:xmpp:captcha payment -ns $NS_PAY proof -ns $NS_PAY -get body]
+        $::_client conn feed [j iq -type result -id [xsearch $r -get @id] -from security.shakespeare.lit]
+        update
+        list $::pay_ch [pay_event InvoiceRequired -kind] [pay_event InvoiceRequired -challenge] \
+            [pay_event InvoiceRequired -target] $listed [xsearch $r -get @to] $fields $paid \
+            [pay_names] [pay_stored]
+    } -result [list challenge-abc-123 captcha challenge-abc-123 security.shakespeare.lit \
+        {{captcha challenge-abc-123}} security.shakespeare.lit \
+        [list FORM_TYPE urn:xmpp:captcha challenge challenge-abc-123 urn:xmpp:payment:0 $CAPTCHA_SESSION] \
+        R1 {InvoiceRequired Receipt} {}]
+
+test payment-a-captcha-answered-by-hand-takes-its-invoice \
+    {the host answering the challenge's fields itself drops its invoice, and pay on it is then an error} \
+    {*}$pay_common -body {
+        pay_captcha
+        tacky captcha answer -acc $acc -id challenge-abc-123 -values {ocr x} \
+            -command {apply {{r} {}}} -onerror {apply {{e} {}}}
+        set c [catch {tacky payment pay -acc $acc -session $CAPTCHA_SESSION -proof_type reference -proof R1} e]
+        list [tacky payment invoices -acc $acc] $c $e
+    } -result [list {} 1 "payment pay: no invoice held under $CAPTCHA_SESSION"]
+
+test payment-a-captcha-without-the-payment-field-holds-no-invoice \
+    {an invoice beside a form that has no urn:xmpp:payment:0 field is not read} \
+    {*}$pay_common -body {
+        set m [pay_fx xep0518-captcha.xml challenge-abc-123]
+        set x ""
+        set rest {}
+        foreach c [dict get $m children] {
+            if {[dict get $c tag] eq "x"} { set x $c } else { lappend rest $c }
+        }
+        dict set x children [lmap f [dict get $x children] {
+            if {[dict getdef [dict get $f attrs] var ""] eq "urn:xmpp:payment:0"} continue
+            set f
+        }]
+        dict set m children [list [j captcha -ns urn:xmpp:captcha { j #as-is $x }] {*}$rest]
+        $::_client conn feed $m
+        update
+        list [pay_names] [tacky payment invoices -acc $acc]
+    } -result {{} {}}

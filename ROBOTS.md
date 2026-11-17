@@ -1604,6 +1604,18 @@ suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
 (test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
 `test-sqlite3` against `_build/ext/sqlite3/`.
 
+**XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
+OTH of r13).** Held invoices are module_state rows (module payment, key
+inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
+read at <Ready> (payment.tcl Load); a refused message's goes once its row
+is no longer failed payment-required, and a CAPTCHA's is never written. A
+refused IQ's handler is taken from iq.tcl (`iq take`, the same answer keys
+as feed) and held with the invoice: the caller hears the paid retry's
+answer, or the refusal on dismiss, lapse or the bound; nothing else waits
+on an invoice. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
+`pay` with the session in it and the <payment/> inside <captcha/>
+(captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

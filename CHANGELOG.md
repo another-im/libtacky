@@ -1,5 +1,23 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- XEP-0518: held invoices outlive a restart (`payment invoices` lists
+  them again, `pay` takes them, a pending retry is armed again); at
+  most 64 are held, the oldest going first, a lapsed one dropped; a
+  refused message's invoice goes once its row is no longer failed
+  `payment-required`.
+- XEP-0518: a refused IQ's caller waits while its invoice is held, and
+  the paid retry's answer (result or error) is its; `dismiss` or a
+  lapse answers it with the refusal. After a restart, with nobody
+  waiting, the retry's result is `<Receipt>` (reference "").
+- XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
+  `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
+  with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
+  answers the form with the session in that field. The other fields
+  stay the host's (`captcha answer`, which drops the invoice).
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

@@ -10,36 +10,66 @@ if 0 {
     payment options. client.tcl hands every error stanza and every message
     carrying a <receipt/> here (Observe) before its own handling, which
     goes on as before (a refused message's row fails with fail_reason
-    payment-required, a refused join is the room's error); and every
+    payment-required, a refused join is the room's error; since 1.3.0 a
+    refused IQ's caller waits for the paid retry instead, below); and every
     stanza we write passes through Outgoing, which keeps the last
     SENT_KEEP of them (in memory only) so a refusal finds what it refused:
     by its id (message, iq) or its to (presence).
 
-    The invoice is held under its session (at most MAX_INVOICES) with the
-    stanza it refused and told as <InvoiceRequired>; the user pays out of
-    band through one option's URI (Tacky never opens or parses it), and
-    `pay` retries the stanza carrying <payment session><proof type/></payment>:
-    a message row of ours through `message resend` (back to pending, the
-    same id), a room join through `muc join` again, anything else (another
-    presence, an IQ) written again as it went. An invoice `get_invoice`
-    asked for refused nothing: `pay` arms it for the next message or
-    available presence we send to its target (a join, a first message
-    with a body or an encrypted payload: never a chat state, receipt or
-    marker ahead of it). A retry answered type wait, reason
-    payment-pending, is <PaymentPending> and goes again by itself after
-    retry-after seconds (RETRY_MIN to RETRY_MAX), PENDING_MAX times
-    running at most, then is <InvoiceRequired> again with that reason, for
-    the user to `pay` again or dismiss; one refused again (verification-failed,
-    payment-expired, ...) is <InvoiceRequired> again with the reason, under
-    the new invoice when the service sent one; a <receipt/> naming a paid
-    session, from the entity that issued it, is <Receipt> and ends it.
-    Nothing is paid or retried unasked (XEP-0518 Client Behavior): only
-    `pay` sends a proof. We advertise urn:xmpp:payment:0.
+    The invoice is held under its session (at most MAX_INVOICES, the oldest
+    going first) with the stanza it refused and told as <InvoiceRequired>;
+    the user pays out of band through one option's URI (Tacky never opens
+    or parses it), and `pay` retries the stanza carrying
+    <payment session><proof type/></payment>: a message row of ours
+    through `message resend` (back to pending, the same id), a room join
+    through `muc join` again, an IQ through iq.tcl again under its id (its
+    one payload, the payment armed for it), anything else (another
+    presence) written again as it went. An invoice `get_invoice` asked for
+    refused nothing: `pay` arms it for the next message or available
+    presence we send to its target (a join, a first message with a body or
+    an encrypted payload: never a chat state, receipt or marker ahead of
+    it). A retry answered type wait, reason payment-pending, is
+    <PaymentPending> and goes again by itself after retry-after seconds
+    (RETRY_MIN to RETRY_MAX), PENDING_MAX times running at most, then is
+    <InvoiceRequired> again with that reason, for the user to `pay` again
+    or dismiss; one refused again (verification-failed, payment-expired,
+    ...) is <InvoiceRequired> again with the reason, under the new invoice
+    when the service sent one; a <receipt/> naming a paid session, from the
+    entity that issued it, is <Receipt> and ends it. Nothing is paid or
+    retried unasked (XEP-0518 Client Behavior): only `pay` sends a proof.
+    We advertise urn:xmpp:payment:0.
 
-    Missing (WIP): invoices live in memory (a restart forgets them); an
-    IQ's retry is written again and its answer reaches no caller (only a
-    second refusal is seen); XEP-0158's payment field in a CAPTCHA form is
-    not read; invoices are not kept per language (xml:lang).
+    Kept (since 1.3.0). Every held or paid invoice is written through to
+    module_state (module payment, key inv/<session>: its fields, the
+    refused stanza and the <payment/> as XML), read back at <Ready> or the
+    first use (Load): a restart lists them again, `pay` takes them, and a
+    pending retry is armed again for when it was due. The refused message's
+    row (failed payment-required, message.tcl) is the user's handle on the
+    same thing: an invoice whose row is gone or no longer failed so (sent
+    again by hand, deleted) is dropped at the load. A lapsed invoice goes
+    at the next look (Trim). What is not kept: Sent (a refusal after a
+    restart names nothing we know) and Armed (a get_invoice payment not
+    yet spent).
+
+    An IQ's caller (since 1.3.0). A refusal of an IQ of ours that holds an
+    invoice takes the request's handler from iq.tcl (iq take) before iq.tcl
+    hands it the error: the caller waits while the invoice is held, and the
+    paid retry's answer -- result or error -- is its (OnIqAnswer); a retry
+    refused again or answered payment-pending keeps it waiting. `dismiss`,
+    a lapse or the bound answer it with the refusal it was held on. With
+    nobody waiting (after a restart) a result is <Receipt> (reference "",
+    settled 0) and an error only logged.
+
+    XEP-0158 (since 1.3.0, XEP-0518 §7). A CAPTCHA form with the field
+    urn:xmpp:payment:0 and an <invoice/> beside its <x/> (captcha.tcl
+    OfferPayment) is held as kind captcha under the challenge's id
+    (<InvoiceRequired> -challenge), not kept in the store (a challenge
+    lives on its stream). `pay` answers the form with the session in that
+    field, its hidden fields and the <payment/> beside the form (captcha
+    AnswerPaid); the challenge's other fields stay the host's, and its
+    answer, cancel or expiry drops the invoice (ChallengeGone).
+
+    Missing (WIP): invoices are not kept per language (xml:lang).
 
     Tacky API:
         tacky payment invoices -acc $acc                         -> list of Invoice
@@ -49,7 +79,7 @@ if 0 {
         tacky payment dismiss -acc $acc -session $s
 
     Events:
-        payment <InvoiceRequired> -session -purpose -expires -options -kind -target -reason -retry_after
+        payment <InvoiceRequired> -session -purpose -expires -options -kind -target -reason -retry_after -challenge
         payment <PaymentPending>  -session -retry_after
         payment <Receipt>         -session -reference -settled
 
@@ -200,12 +230,21 @@ snit::type tacky_payment {
     # SENT_KEEP of them.
     variable Sent {}
     # session -> the held invoice: Invoice's fields (from kind target
-    # session expires purpose description options) and reason,
-    # retry_after, stanza (what it refused, "" for get_invoice's), state
-    # held|paid, at (when it was held or paid, seconds).
+    # session expires purpose description options challenge) and reason,
+    # retry_after, stanza (what it refused, "" for get_invoice's and a
+    # CAPTCHA's), state held|paid, at (when it was held or paid, seconds),
+    # pending (payment-pending answers running), payment (the <payment/>
+    # `pay` made, while paid), retry_at (when a pending retry is due, 0
+    # for none); and, in memory alone, caller (the command an IQ's
+    # requester waits on, taken from iq.tcl) and refusal (the error stanza
+    # that refused it, the caller's answer should the invoice go unpaid).
+    # Kept in module_state (module payment, key inv/<session>) as it
+    # changes; loaded at the first use or <Ready> (Load).
     variable Invoices {}
+    variable Loaded 0
     # One-shot payments for the next stanza out: {kind key node} each, kind
-    # message (key its id), presence (key its full to) or any (key a bare
+    # message (key its id), presence (key its full to), iq (key its id: a
+    # retried IQ, whose payload iq.tcl writes alone) or any (key a bare
     # JID: get_invoice's target; the next message or available presence to
     # it, never an IQ such as a room's disco#info before a join).
     variable Armed {}
@@ -215,7 +254,7 @@ snit::type tacky_payment {
     # Each kept stanza is the wire form, a file share or a ciphertext up to
     # the stream's bound: few are kept.
     typevariable SENT_KEEP 32
-    typevariable MAX_INVOICES 32
+    typevariable MAX_INVOICES 64
     typevariable RETRY_MIN 5
     typevariable RETRY_MAX 86400
     # A paid session answered payment-pending this many times running is
@@ -223,15 +262,139 @@ snit::type tacky_payment {
     typevariable PENDING_MAX 8
     # A paid invoice no receipt or refusal followed is forgotten after this.
     typevariable PAID_KEEP 86400
+    typevariable MODULE payment
+    # The XEP-0158 form field a challenger offers a payment in (XEP-0518 §7).
+    typevariable CAPTCHA_FIELD urn:xmpp:payment:0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $client caps addFeature $::payreq::NS
+        catch {$client bus subscribe $self <Ready> [mymethod OnReady]}
     }
 
     destructor {
         dict for {s id} $Retries { after cancel $id }
+        catch {$client bus unsubscribe $self}
+    }
+
+    # --- the store -------------------------------------------------------
+
+    # The held invoices from module_state, once: a restart lists them
+    # again and `pay` takes them; a pending retry is armed again for when
+    # it was due. A refused message whose row is gone or no longer failed
+    # payment-required (sent again by hand, deleted) takes its invoice
+    # with it: the row is what the user pays for.
+    method Load {} {
+        if {$Loaded} return
+        if {[catch {
+            set acc [$client account_id]
+            set rows [[$client store] module_prefix $acc $MODULE inv/]
+        } err]} {
+            jlog debug "payment: the held invoices not read yet: $err"
+            return
+        }
+        set Loaded 1
+        set now [clock seconds]
+        foreach {key bytes} $rows {
+            set session [string range $key 4 end]
+            if {[catch {
+                set d [encoding convertfrom utf-8 $bytes]
+                dict size $d
+                foreach k {stanza payment} {
+                    set x [dict getdef $d $k ""]
+                    dict set d $k [expr {$x eq "" ? "" : [::tacky::core::xml::parse $x]}]
+                }
+                set d
+            } inv] || [dict getdef $inv session ""] ne $session} {
+                jlog warn "payment: a held invoice that does not read dropped: $inv" -session $session
+                $self Forget $session
+                continue
+            }
+            if {[dict exists $Invoices $session]} continue
+            dict set inv caller ""
+            dict set inv refusal ""
+            if {![$self StillRefused $inv]} {
+                jlog debug "payment: $session's message is no longer refused; its invoice dropped"
+                $self Forget $session
+                continue
+            }
+            dict set Invoices $session $inv
+            if {[dict get $inv state] eq "paid" && [dict getdef $inv retry_at 0] > 0} {
+                $self ScheduleRetry $session [expr {max(0, [dict get $inv retry_at] - $now)}]
+            }
+        }
+        $self Trim
+    }
+
+    method OnReady {args} { $self Load }
+
+    # Whether a message's invoice still has a row to pay for: one of ours
+    # under its id, failed payment-required (held) or sent again (paid).
+    # Anything else answers 1.
+    method StillRefused {inv} {
+        if {[dict get $inv kind] ne "message" || [dict get $inv stanza] eq ""} { return 1 }
+        set row [$self RowOf [dict get $inv stanza]]
+        if {$row eq ""} { return 0 }
+        if {[dict get $inv state] eq "paid"} { return 1 }
+        expr {[dict getdef $row server_status ""] eq "failed"
+            && [dict getdef $row fail_reason ""] eq "payment-required"}
+    }
+
+    # The row of a message stanza of ours, {chat row} folded into the row
+    # (key chat), or "".
+    method RowOf {stanza} {
+        set to [dict getdef [dict get $stanza attrs] to ""]
+        set id [dict getdef [dict get $stanza attrs] id ""]
+        set type [dict getdef [dict get $stanza attrs] type ""]
+        if {$id eq "" || $to eq "" || ![$client has message]} { return "" }
+        if {[catch {
+            set chat [expr {$type eq "groupchat" ? "[jid norm [jid bare $to]]?join"
+                : [$client message PeerChat $to $stanza]}]
+            set row [$client message messagestore rowByOwnId $chat $id]
+        }]} { return "" }
+        if {$row eq ""} { return "" }
+        dict set row chat $chat
+        return $row
+    }
+
+    # Hold $inv under its session and write it through (a CAPTCHA's is not
+    # written: the challenge lives on its stream alone).
+    method Put {session inv} {
+        dict set Invoices $session $inv
+        if {[dict get $inv kind] eq "captcha"} return
+        set d [dict remove $inv caller refusal]
+        foreach k {stanza payment} {
+            set n [dict getdef $d $k ""]
+            # A stanza built here names no namespace: the stream's.
+            if {$n ne "" && [dict getdef $n ns ""] eq ""} { dict set n ns jabber:client }
+            dict set d $k [expr {$n eq "" ? "" : [::tacky::core::xml::write $n]}]
+        }
+        if {[catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $MODULE inv/$session $d]]
+        } err]} {
+            jlog warn "payment: the invoice $session not kept: $err"
+        }
+    }
+
+    # Let go of a held invoice; its IQ's caller, when one waits and
+    # $answer, hears the refusal it was held on (after this call).
+    method Drop {session {answer 1}} {
+        if {![dict exists $Invoices $session]} { $self Forget $session; return }
+        set inv [dict get $Invoices $session]
+        dict unset Invoices $session
+        $self Forget $session
+        if {$answer && [dict getdef $inv caller ""] ne "" && [dict getdef $inv refusal ""] ne ""} {
+            after idle [list {*}[dict get $inv caller] [dict get $inv refusal]]
+        }
+    }
+
+    method Forget {session} {
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] $MODULE inv/$session]]
+        }
     }
 
     # --- the client's hooks ------------------------------------------------
@@ -257,7 +420,7 @@ snit::type tacky_payment {
             set i 0
             foreach a $Armed {
                 lassign $a akind key node
-                if {($akind eq $kind && $kind eq "message" && $key eq [dict getdef $attrs id ""])
+                if {($akind eq $kind && $kind in {message iq} && $key eq [dict getdef $attrs id ""])
                         || ($akind eq $kind && $kind eq "presence" && $to ne ""
                             && [jid norm $to] eq $key)
                         || ($akind eq "any" && $kind ne "iq" && $to ne ""
@@ -274,7 +437,8 @@ snit::type tacky_payment {
                 incr i
             }
         }
-        if {$to ne "" && [dict getdef $attrs type ""] ni {error result}} {
+        if {[dict getdef $attrs type ""] ni {error result}
+                && ($to ne "" || $kind eq "iq")} {
             lappend Sent [list $kind [dict getdef $attrs id ""] $to $stanza]
             if {[llength $Sent] > $SENT_KEEP} { set Sent [lrange $Sent end-[expr {$SENT_KEEP - 1}] end] }
         }
@@ -288,13 +452,19 @@ snit::type tacky_payment {
         set type [dict getdef [dict get $stanza attrs] type ""]
         if {$type eq "error"} {
             set req [payreq::required $stanza]
-            if {$req ne ""} { $self OnRefused $stanza $req }
+            if {$req ne ""} {
+                $self Load
+                $self OnRefused $stanza $req
+            }
             return
         }
         if {[dict get $stanza tag] eq "message"} {
             foreach c [dict getdef $stanza children {}] {
                 set r [payreq::receipt $c]
-                if {$r ne ""} { $self OnReceipt $stanza $r }
+                if {$r ne ""} {
+                    $self Load
+                    $self OnReceipt $stanza $r
+                }
             }
         }
     }
@@ -312,7 +482,7 @@ snit::type tacky_payment {
         foreach s [lreverse $Sent] {
             lassign $s skind sid sto sstanza
             if {$skind ne $kind} continue
-            set toBare [jid norm [jid bare $sto]]
+            set toBare [expr {$sto eq "" ? [jid domain $ours] : [jid norm [jid bare $sto]]}]
             # An error from our own server (no from, or its domain, or our
             # bare JID) may answer anything we sent; else it must come from
             # where it went.
@@ -328,6 +498,16 @@ snit::type tacky_payment {
         return ""
     }
 
+    # The caller an IQ refusal answers, taken from iq.tcl (iq take) for the
+    # retry to answer: "" for another kind, for a request nobody waits on
+    # and for our own retry's answer, whose caller the invoice holds.
+    method TakeCaller {stanza} {
+        if {[dict get $stanza tag] ne "iq"} { return "" }
+        set h [$client iq take $stanza]
+        if {$h eq "control::no-op" || [lrange $h 0 end-1] eq [mymethod OnIqAnswer]} { return "" }
+        return $h
+    }
+
     method OnRefused {stanza req} {
         # Only a refusal of something we sent: an error naming nothing of
         # ours is anyone's to forge, and would ask the user to pay for it.
@@ -339,6 +519,7 @@ snit::type tacky_payment {
         lassign $sent - - target sentStanza
         set from [dict getdef [dict get $stanza attrs] from ""]
         if {$from eq ""} { set from [jid domain [jid bare [$client cget -jid]]] }
+        if {$target eq ""} { set target $from }
         set paid ""
         set p [lindex [xsearch $sentStanza payment -ns $::payreq::NS] 0]
         if {$p ne ""} { set paid [xsearch $p -get @session] }
@@ -347,12 +528,18 @@ snit::type tacky_payment {
         if {$paid ne "" && [dict exists $Invoices $paid]
                 && [dict get $Invoices $paid state] eq "paid"} {
             set inv [dict get $Invoices $paid]
+            set caller [$self TakeCaller $stanza]
+            if {$caller eq ""} { set caller [dict getdef $inv caller ""] }
+            dict set inv caller $caller
+            dict set inv refusal $stanza
             if {[dict get $req type] eq "wait" && [dict get $req reason] eq "payment-pending"
                     && [dict getdef $inv pending 0] < $PENDING_MAX} {
                 set after [dict get $req retry_after]
-                dict set Invoices $paid pending [expr {[dict getdef $inv pending 0] + 1}]
+                dict set inv pending [expr {[dict getdef $inv pending 0] + 1}]
+                dict set inv retry_at [expr {[clock seconds] + [Delay $after]}]
+                $self Put $paid $inv
                 $client emit payment <PaymentPending> -session $paid -retry_after $after
-                $self ScheduleRetry $paid $sentStanza $after
+                $self ScheduleRetry $paid $after
                 return
             }
             # Past PENDING_MAX the session is held again (reason
@@ -361,13 +548,14 @@ snit::type tacky_payment {
             # write the stanza every RETRY_MIN seconds for good.
             set new [dict get $req invoice]
             dict unset Invoices $paid
+            $self Forget $paid
             if {$new eq ""} {
                 # Refused with no fresh invoice: the old one is held again,
                 # with the reason, for the user to pay or dismiss.
                 set new [dict filter $inv key session expires purpose description options]
             }
             $self Hold $new $from [dict get $inv kind] [dict get $inv target] \
-                $req [dict get $inv stanza]
+                $req [dict get $inv stanza] $caller $stanza [dict getdef $inv challenge ""]
             return
         }
         set inv [dict get $req invoice]
@@ -379,21 +567,31 @@ snit::type tacky_payment {
             jlog debug "payment: an invoice of $from with no option ignored"
             return
         }
-        $self Hold $inv $from [dict get $stanza tag] $target $req $sentStanza
+        $self Hold $inv $from [dict get $stanza tag] $target $req $sentStanza \
+            [$self TakeCaller $stanza] $stanza
     }
 
-    method Hold {inv from kind target req stanza} {
+    method Hold {inv from kind target req stanza {caller ""} {refusal ""} {challenge ""}} {
         set session [dict get $inv session]
+        # The same session refused again (a duplicate error): its caller,
+        # when this refusal took none, waits on.
+        if {[dict exists $Invoices $session]} {
+            if {$caller eq ""} { set caller [dict getdef [dict get $Invoices $session] caller ""] }
+            $self CancelRetry $session
+            dict unset Invoices $session
+        }
         set held [dict merge $inv [dict create from [jid norm [jid bare $from]] kind $kind \
             target $target reason [dict get $req reason] retry_after [dict get $req retry_after] \
-            stanza $stanza state held at [clock seconds]]]
+            stanza $stanza state held at [clock seconds] challenge $challenge \
+            pending 0 payment "" retry_at 0 caller $caller refusal $refusal]]
         if {[dict get $held reason] eq ""} { dict set held reason payment-required }
-        dict set Invoices $session $held
+        $self Put $session $held
         $self Trim 0
         $client emit payment <InvoiceRequired> -session $session \
             -purpose [dict get $held purpose] -expires [dict get $held expires] \
             -options [dict get $held options] -kind $kind -target $target \
-            -reason [dict get $held reason] -retry_after [dict get $held retry_after]
+            -reason [dict get $held reason] -retry_after [dict get $held retry_after] \
+            -challenge $challenge
     }
 
     # Lapsed invoices ($lapsed) and paid ones past PAID_KEEP go; then the
@@ -405,11 +603,14 @@ snit::type tacky_payment {
             set exp [dict get $inv expires]
             if {($lapsed && $exp > 0 && $exp < $now && [dict get $inv state] eq "held")
                     || ([dict get $inv state] eq "paid" && $now - [dict get $inv at] > $PAID_KEEP)} {
-                dict unset Invoices $s
+                $self CancelRetry $s
+                $self Drop $s
             }
         }
         while {[dict size $Invoices] > $MAX_INVOICES} {
-            set Invoices [dict remove $Invoices [lindex [dict keys $Invoices] 0]]
+            set s [lindex [dict keys $Invoices] 0]
+            $self CancelRetry $s
+            $self Drop $s
         }
     }
 
@@ -422,17 +623,21 @@ snit::type tacky_payment {
             jlog debug "payment: a receipt for $s from $from, not its issuer, ignored"
             return
         }
-        dict unset Invoices $s
         $self CancelRetry $s
+        $self Drop $s 0
         $client emit payment <Receipt> -session $s -reference [dict get $r reference] \
             -settled [dict get $r settled]
     }
 
-    method ScheduleRetry {session stanza after} {
+    proc Delay {after} {
         if {![string is entier -strict $after]} { set after 0 }
-        set after [expr {min(max($after, $RETRY_MIN), $RETRY_MAX)}]
+        expr {min(max($after, $RETRY_MIN), $RETRY_MAX)}
+    }
+
+    method ScheduleRetry {session after} {
+        set after [Delay $after]
         $self CancelRetry $session
-        dict set Retries $session [after [expr {$after * 1000}] [mymethod Retry $session $stanza]]
+        dict set Retries $session [after [expr {$after * 1000}] [mymethod Retry $session]]
     }
 
     method CancelRetry {session} {
@@ -442,30 +647,28 @@ snit::type tacky_payment {
         }
     }
 
-    method Retry {session stanza} {
+    method Retry {session} {
         dict unset Retries $session
         if {![dict exists $Invoices $session]} return
-        $self Resend [dict get $Invoices $session] \
-            [lindex [xsearch $stanza payment -ns $::payreq::NS] 0]
+        set inv [dict get $Invoices $session]
+        if {[dict get $inv payment] eq ""} return
+        dict set inv retry_at 0
+        $self Put $session $inv
+        $self Resend $inv [dict get $inv payment]
     }
 
     # Send the refused stanza of $inv again carrying $node (its <payment/>).
     method Resend {inv node} {
         set stanza [dict get $inv stanza]
+        set session [dict get $inv session]
         set to [dict getdef [dict get $stanza attrs] to ""]
+        set id [dict getdef [dict get $stanza attrs] id ""]
         switch -- [dict get $inv kind] {
             message {
-                set id [dict getdef [dict get $stanza attrs] id ""]
-                set type [dict getdef [dict get $stanza attrs] type ""]
-                set chat [expr {$type eq "groupchat" ? "[jid norm [jid bare $to]]?join"
-                    : [$client message PeerChat $to $stanza]}]
-                set row ""
-                if {$id ne ""} {
-                    catch {set row [$client message messagestore rowByOwnId $chat $id]}
-                }
+                set row [$self RowOf $stanza]
                 if {$row ne ""} {
                     lappend Armed [list message $id $node]
-                    $client message resend -chat $chat -timestamp [dict get $row timestamp]
+                    $client message resend -chat [dict get $row chat] -timestamp [dict get $row timestamp]
                     return
                 }
             }
@@ -474,6 +677,22 @@ snit::type tacky_payment {
                         && [jid resource $to] ne ""} {
                     lappend Armed [list presence [jid norm $to] $node]
                     $client muc join -jid [jid bare $to] -nick [jid resource $to]
+                    return
+                }
+            }
+            iq {
+                # Through iq.tcl again under its id, the payment armed for
+                # it (a request carries one payload): its answer goes to
+                # the caller the refusal was taken from (OnIqAnswer).
+                set payload [lmap c [dict getdef $stanza children {}] {
+                    if {[dict get $c tag] eq "payment" && [dict get $c ns] eq $::payreq::NS} continue
+                    set c
+                }]
+                set type [dict getdef [dict get $stanza attrs] type get]
+                if {[llength $payload] == 1 && $id ne "" && $type in {get set}} {
+                    lappend Armed [list iq $id $node]
+                    $client iq request -type $type -to $to -id $id -payload [lindex $payload 0] \
+                        -command [mymethod OnIqAnswer $session]
                     return
                 }
             }
@@ -487,16 +706,67 @@ snit::type tacky_payment {
         $client write $out
     }
 
+    # The answer to a paid IQ (or a CAPTCHA form answered with the
+    # payment) that asked no payment again (a refusal asking one is
+    # OnRefused's, which holds the caller on): the session ends, and the
+    # caller hears the answer. With nobody waiting (a restart since, a
+    # request nobody waited on) a result is <Receipt>, the service having
+    # taken the payment; an error is only logged, the stanza's failure
+    # being no invoice's.
+    method OnIqAnswer {session stanza} {
+        if {![dict exists $Invoices $session]} return
+        set caller [dict getdef [dict get $Invoices $session] caller ""]
+        $self CancelRetry $session
+        $self Drop $session 0
+        if {$caller ne ""} {
+            {*}$caller $stanza
+            return
+        }
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $client emit payment <Receipt> -session $session -reference "" -settled 0
+        } else {
+            jlog warn "payment: the paid retry of $session failed: [stanza_error_text $stanza]"
+        }
+    }
+
+    # --- XEP-0158 (captcha.tcl) --------------------------------------------
+
+    # A CAPTCHA challenge $id from $from whose form has the payment field
+    # (XEP-0518 §7), the <invoice/> beside its <x/>: held as kind captcha
+    # under the challenge, for `pay` to answer the form with the session.
+    # The challenge's other fields stay the host's (captcha <Challenge>).
+    method OfferChallenge {from id invNode} {
+        set inv [payreq::invoice $invNode]
+        if {$inv eq "" || [llength [dict get $inv options]] == 0} {
+            jlog debug "payment: a CAPTCHA of $from with a payment field and no usable invoice"
+            return
+        }
+        $self Load
+        $self Hold $inv $from captcha $from {reason "" retry_after 0} "" "" "" $id
+    }
+
+    # The challenge $id is spent or gone (captcha.tcl): its invoice goes.
+    method ChallengeGone {id} {
+        dict for {s inv} $Invoices {
+            if {[dict get $inv kind] eq "captcha" && [dict get $inv challenge] eq $id} {
+                $self CancelRetry $s
+                $self Drop $s 0
+            }
+        }
+    }
+
     # --- the wire API ----------------------------------------------------
 
     method InvoiceDict {inv} {
         dict create session [dict get $inv session] from [dict get $inv from] \
             kind [dict get $inv kind] target [dict get $inv target] \
             expires [dict get $inv expires] purpose [dict get $inv purpose] \
-            description [dict get $inv description] options [dict get $inv options]
+            description [dict get $inv description] options [dict get $inv options] \
+            challenge [dict getdef $inv challenge ""]
     }
 
     tackymethod invoices {args} {
+        $self Load
         $self Trim
         set out {}
         dict for {s inv} $Invoices {
@@ -552,10 +822,12 @@ snit::type tacky_payment {
         }
         set from [xsearch $stanza -get @from]
         if {$from eq ""} { set from $jid }
+        $self Load
         set held [dict merge $inv [dict create from [jid norm [jid bare $from]] kind "" \
             target [expr {$target ne "" ? $target : $jid}] reason "" retry_after 0 \
-            stanza "" state held at [clock seconds]]]
-        dict set Invoices [dict get $inv session] $held
+            stanza "" state held at [clock seconds] challenge "" pending 0 payment "" \
+            retry_at 0 caller "" refusal ""]]
+        $self Put [dict get $inv session] $held
         $self Trim 0
         if {$command ne ""} { {*}$command [$self InvoiceDict $held] }
     }
@@ -563,18 +835,31 @@ snit::type tacky_payment {
     tackymethod pay {args} {
         set opts [dict merge {-proof_type "" -proof ""} $args]
         set session [dict get $opts -session]
+        $self Load
         if {![dict exists $Invoices $session] || [dict get $Invoices $session state] ne "held"} {
             error "payment pay: no invoice held under $session"
         }
         set inv [dict get $Invoices $session]
         if {[dict get $inv expires] > 0 && [dict get $inv expires] < [clock seconds]} {
-            dict unset Invoices $session
+            $self Drop $session
             error "payment pay: the invoice $session has expired; ask for a fresh one"
         }
         set node [payreq::payment $session [dict get $opts -proof_type] [dict get $opts -proof]]
+        if {[dict get $inv kind] eq "captcha"} {
+            # The form answered with the session in its payment field, the
+            # proof beside the form; refused when the challenge is gone.
+            if {![$client has captcha]
+                    || ![$client captcha AnswerPaid [dict get $inv challenge] $CAPTCHA_FIELD \
+                        $session $node [mymethod OnIqAnswer $session]]} {
+                $self Drop $session 0
+                error "payment pay: the CAPTCHA challenge of $session is gone (answered, cancelled or expired)"
+            }
+        }
         dict set inv state paid
         dict set inv at [clock seconds]
-        dict set Invoices $session $inv
+        dict set inv payment $node
+        $self Put $session $inv
+        if {[dict get $inv kind] eq "captcha"} { return "" }
         if {[dict get $inv stanza] eq ""} {
             # Asked for ahead (get_invoice): the next stanza to its target
             # carries the payment.
@@ -587,8 +872,9 @@ snit::type tacky_payment {
 
     tackymethod dismiss {args} {
         set session [dict get $args -session]
+        $self Load
         $self CancelRetry $session
-        dict unset Invoices $session
+        $self Drop $session
         set Armed [lmap a $Armed {
             if {[xsearch [lindex $a 2] -get @session] eq $session} continue
             set a

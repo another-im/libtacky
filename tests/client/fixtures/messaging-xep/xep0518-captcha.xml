@@ -1,0 +1,36 @@
+<!-- xep0518-captcha.xml: from the specification's example (XEP-0158 CAPTCHA integration), version XEP-0518 0.1.0. -->
+<message from='security.shakespeare.lit'
+         id='challenge-001'
+         to='romeo@shakespeare.lit/orchard'>
+  <x type='form' xmlns='jabber:x:data'>
+    <title>Verify your intent</title>
+    <field type='hidden' var='FORM_TYPE'>
+      <value>urn:xmpp:captcha</value>
+    </field>
+    <field type='hidden' var='challenge'>
+      <value>challenge-abc-123</value>
+    </field>
+    <field label='Enter the text you see:'
+           type='text-single'
+           var='ocr'>
+      <media xmlns='urn:xmpp:media-element'>
+        <uri type='image/jpeg'>https://security.shakespeare.lit/captcha/abc123.jpg</uri>
+      </media>
+      <required/>
+    </field>
+    <field label='Or pay the verification fee (enter session ID after payment):'
+           type='text-single'
+           var='urn:xmpp:payment:0'/>
+  </x>
+  <invoice expires='2026-03-19T14:30:00Z'
+           purpose='Account verification fee'
+           session='9d4e2c01-5b8f-4a3e-b796-0f1e28d7c589'
+           xmlns='urn:xmpp:payment:0'>
+    <option label='Bank transfer (SEPA)'
+            proof='reference'>payto://iban/DE02200400300200270112?amount=EUR:0.01&amp;message=9d4e2c01
+    </option>
+    <option label='Lightning'
+            proof='preimage'>lightning:lnbc10p1pn2s6azpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq
+    </option>
+  </invoice>
+</message>
