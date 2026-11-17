@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
-| **Status** | Implemented. features.md: 🟡 WIP (unit suite only; not tried between two real devices) |
+| **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and a two-client rig case; not tried between two real devices, nor in a browser) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/historytransfer.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferRows`, `adoptTransferred`) |
 | **Disco feature** | `urn:tacky:history-transfer:0` (historytransfer.tcl constructor, `caps addFeature`) |

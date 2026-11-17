@@ -1027,6 +1027,18 @@ for every other own device (omemo Usable, pte_seal OwnDeviceTrusted), so
 a transfer between two devices would quietly cut a third out of messages
 and sealed drafts; the transfer leaves OMEMO trust and the other devices'
 blind state untouched.
+The rest of the list, decided here: the code is a Matrix-style SAS over a
+committed per-transfer X25519 exchange (`<request commit/>`, `<accepted
+key/>`, `<reveal key/>`; HKDF-SHA256 with the sid, both device ids, both
+identity fingerprints and both transfer keys in its info), the parts' key
+bound to that exchange; tacky::crypto gained `x25519` and `hkdf` for it
+(the olm package's SAS is optional, crypto is everywhere). The events
+carry the code as calls <Security> does (`sas` indices, `sas_emoji`,
+`sas_names`). Rows go by an allow-list (`encryption = 'omemo'`, no secret
+chat on either side); a kept row has `transferred_from` and no
+`sender_fp`, so it never wears a trust mark. A device whose requests end
+unconfirmed is backed off, 30 s doubling to an hour, per device and per
+session. Still `:0`: none of the PR's wire ever shipped.
 
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
