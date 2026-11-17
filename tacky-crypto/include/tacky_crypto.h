@@ -59,11 +59,26 @@ extern "C" {
 #define TACKY_CRYPTO_E_INVALID (-3)
 /* A NULL pointer where bytes were expected. */
 #define TACKY_CRYPTO_E_NULL    (-4)
-/* A hash or mode number not defined below. */
+/* A hash or mode number not defined below; for OpenPGP, an argument the
+ * call does not take (no recipients, a user id with `<`, an empty
+ * passphrase). */
 #define TACKY_CRYPTO_E_ARG     (-5)
 /* An internal failure: a Rust panic, caught before it reaches the caller.
  * TACKY_CRYPTO_E_INVALID until 2026-10-07, which read as a forgery. */
 #define TACKY_CRYPTO_E_INTERNAL (-6)
+/* OpenPGP's (below; since 1.3.0): the build has no OpenPGP (tacky-crypto
+ * without its feature `openpgp`, libtacky's WITH_OPENPGP=0); a key that
+ * does not parse, whose self-signatures do not verify, or that cannot do
+ * the operation (a public key where a secret one is wanted, no encryption
+ * subkey); data that is not the message, signature or armor the call reads,
+ * or a plaintext over 256 MiB; a message that does not decrypt with the key
+ * or passphrase (not to it, or its integrity check fails: the two are not
+ * told apart); a passphrase that does not unlock a protected secret key. */
+#define TACKY_CRYPTO_E_NOT_BUILT  (-7)
+#define TACKY_CRYPTO_E_KEY        (-8)
+#define TACKY_CRYPTO_E_MESSAGE    (-9)
+#define TACKY_CRYPTO_E_DECRYPT    (-10)
+#define TACKY_CRYPTO_E_PASSPHRASE (-11)
 
 /* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
  * SHA3-256 (32), SHA3-512 (64), BLAKE2b-256 (32) and BLAKE2b-512 (64), the
@@ -226,6 +241,122 @@ int tacky_crypto_ct_eq(const uint8_t *a, size_t a_len,
 /* Zero `len` bytes at `buf` in a way the compiler does not remove as a dead
  * store. NULL is ignored. */
 void tacky_crypto_memzero(uint8_t *buf, size_t len);
+
+/* ---- OpenPGP (since 1.3.0) ------------------------------------------------
+ *
+ * RFC 9580 / RFC 4880 over rPGP, in the shapes chatmail core (Delta Chat)
+ * writes, for the Delta Chat gateway's devices and XEP-0373: src/openpgp.rs
+ * says which. Keys, messages and signatures are bytes, read binary or
+ * ASCII-armored and written binary (tacky_crypto_openpgp_armor makes the
+ * text). A passphrase is bytes (UTF-8 for a text one); an empty one is
+ * none, which an unprotected key takes.
+ *
+ * The exception to the conventions above: a result's size is known only
+ * once it is made, and a second call would make another (fresh session keys
+ * and salts), so each call stores in `*out` an object this library
+ * allocates, NULL on every failure. Read it with the accessors, free it with
+ * tacky_crypto_openpgp_free, which wipes it. Lists of keys are an array of
+ * pointers and one of lengths, `n` each (both NULL when `n` is 0). */
+typedef struct tacky_crypto_openpgp tacky_crypto_openpgp_t;
+
+/* 1 when this build carries OpenPGP, 0 when every call below answers
+ * TACKY_CRYPTO_E_NOT_BUILT. */
+int tacky_crypto_openpgp_available(void);
+
+/* A fresh key: Ed25519 (legacy EdDSA) primary, Curve25519 ECDH encryption
+ * subkey, v4, no expiry, user id "NAME <ADDR>" or "<ADDR>" for an empty NAME
+ * (UTF-8; neither with a control character, `<` or `>`). data: the
+ * transferable secret key; public: the public key; fpr: the fingerprint. */
+int tacky_crypto_openpgp_keygen(const uint8_t *name, size_t name_len,
+                                const uint8_t *addr, size_t addr_len,
+                                tacky_crypto_openpgp_t **out);
+/* fpr: the primary fingerprint of a public or secret key, uppercase hex. */
+int tacky_crypto_openpgp_fingerprint(const uint8_t *key, size_t len,
+                                     tacky_crypto_openpgp_t **out);
+/* data: the ASCII armor of binary OpenPGP data (its block type from the
+ * first packet), and the binary inside armor. */
+int tacky_crypto_openpgp_armor(const uint8_t *data, size_t len, tacky_crypto_openpgp_t **out);
+int tacky_crypto_openpgp_dearmor(const uint8_t *text, size_t len, tacky_crypto_openpgp_t **out);
+/* data: `plain` signed by `sign` (unlocked with `pass`; none when
+ * `sign_len` is 0), ZLIB-compressed when `compress`, encrypted to the `n_to`
+ * public keys at `to` (at least one; the sender's own among them for the
+ * sender to read it). SEIPDv2 when every recipient's key advertises it,
+ * SEIPDv1 otherwise. */
+int tacky_crypto_openpgp_encrypt(const uint8_t *plain, size_t plain_len,
+                                 const uint8_t *const *to, const size_t *to_lens, size_t n_to,
+                                 const uint8_t *sign, size_t sign_len,
+                                 const uint8_t *pass, size_t pass_len, int compress,
+                                 tacky_crypto_openpgp_t **out);
+/* data: the plaintext of `msg` under the secret key (unlocked with `pass`);
+ * fpr: the primary fingerprint of the verifying key whose signature checked,
+ * else the issuer fingerprint the signature names (unverified), else "";
+ * valid: 1 when a signature checked against one of the `n_verify` keys. */
+int tacky_crypto_openpgp_decrypt(const uint8_t *msg, size_t msg_len,
+                                 const uint8_t *secret, size_t secret_len,
+                                 const uint8_t *pass, size_t pass_len,
+                                 const uint8_t *const *verify, const size_t *verify_lens, size_t n_verify,
+                                 tacky_crypto_openpgp_t **out);
+/* data: a detached binary signature over `data` by the secret key's
+ * primary; valid: 1 when `sig` is one by the public key's primary or a
+ * signing subkey (a malformed `sig` is TACKY_CRYPTO_E_MESSAGE). */
+int tacky_crypto_openpgp_sign(const uint8_t *data, size_t len,
+                              const uint8_t *secret, size_t secret_len,
+                              const uint8_t *pass, size_t pass_len,
+                              tacky_crypto_openpgp_t **out);
+int tacky_crypto_openpgp_verify(const uint8_t *data, size_t len,
+                                const uint8_t *sig, size_t sig_len,
+                                const uint8_t *pub, size_t pub_len,
+                                tacky_crypto_openpgp_t **out);
+/* data: `data` encrypted under the passphrase `pass` (not empty), SecureJoin's
+ * shape (SEIPDv2, OCB, salted S2K, never compressed), signed by `sign`
+ * (unlocked with `sign_pass`) when `sign_len` is above 0; and its reading,
+ * as tacky_crypto_openpgp_decrypt answers. */
+int tacky_crypto_openpgp_symmetric_encrypt(const uint8_t *data, size_t len,
+                                           const uint8_t *pass, size_t pass_len,
+                                           const uint8_t *sign, size_t sign_len,
+                                           const uint8_t *sign_pass, size_t sign_pass_len,
+                                           tacky_crypto_openpgp_t **out);
+int tacky_crypto_openpgp_symmetric_decrypt(const uint8_t *msg, size_t msg_len,
+                                           const uint8_t *pass, size_t pass_len,
+                                           const uint8_t *const *verify, const size_t *verify_lens, size_t n_verify,
+                                           tacky_crypto_openpgp_t **out);
+/* XEP-0373's secret key backup: data: the secret key under the backup code
+ * (SKESK v4, iterated and salted S2K, SEIPDv1 AES-256), and the secret key
+ * a backup holds (TACKY_CRYPTO_E_KEY when what decrypts is none). */
+int tacky_crypto_openpgp_secret_encrypt(const uint8_t *secret, size_t len,
+                                        const uint8_t *pass, size_t pass_len,
+                                        tacky_crypto_openpgp_t **out);
+int tacky_crypto_openpgp_secret_decrypt(const uint8_t *blob, size_t len,
+                                        const uint8_t *pass, size_t pass_len,
+                                        tacky_crypto_openpgp_t **out);
+
+/* A result's parts: its bytes (data; *len their length), keygen's public
+ * key (empty otherwise), its fingerprint (NUL-terminated, "" when none) and
+ * its flag. The pointers live until the result is freed; NULL is an empty
+ * result. */
+const uint8_t *tacky_crypto_openpgp_data(const tacky_crypto_openpgp_t *r, size_t *len);
+const uint8_t *tacky_crypto_openpgp_public(const tacky_crypto_openpgp_t *r, size_t *len);
+const char *tacky_crypto_openpgp_fpr(const tacky_crypto_openpgp_t *r);
+int tacky_crypto_openpgp_valid(const tacky_crypto_openpgp_t *r);
+void tacky_crypto_openpgp_free(tacky_crypto_openpgp_t *r);
+
+/* What a public or secret key says about itself, read with the accessors
+ * (strings NUL-terminated, "" past the end, alive until _info_free): _get
+ * answers the primary fingerprint and stores the creation time (seconds
+ * since the epoch), whether the key read was secret and the counts of user
+ * ids and subkeys; _algo the primary's algorithm ("ed25519", "cv25519",
+ * "rsa", ...); _userid the user id at `index` (UTF-8); _subkey the subkey's
+ * fingerprint, storing its algorithm, creation time and usage
+ * ("certify sign encrypt authenticate", the ones its binding allows). */
+typedef struct tacky_crypto_openpgp_info tacky_crypto_openpgp_info_t;
+int tacky_crypto_openpgp_info(const uint8_t *key, size_t len, tacky_crypto_openpgp_info_t **out);
+const char *tacky_crypto_openpgp_info_get(const tacky_crypto_openpgp_info_t *i, uint32_t *created,
+                                          int *secret, size_t *n_userids, size_t *n_subkeys);
+const char *tacky_crypto_openpgp_info_algo(const tacky_crypto_openpgp_info_t *i);
+const char *tacky_crypto_openpgp_info_userid(const tacky_crypto_openpgp_info_t *i, size_t index);
+const char *tacky_crypto_openpgp_info_subkey(const tacky_crypto_openpgp_info_t *i, size_t index,
+                                             const char **algo, uint32_t *created, const char **usage);
+void tacky_crypto_openpgp_info_free(tacky_crypto_openpgp_info_t *i);
 
 #ifdef __cplusplus
 }

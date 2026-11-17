@@ -34,6 +34,11 @@ pub mod curve;
 #[cfg(feature = "capi")]
 pub mod ffi;
 pub mod hash;
+#[cfg(feature = "openpgp")]
+#[cfg_attr(docsrs, doc(cfg(feature = "openpgp")))]
+pub mod openpgp;
+#[cfg(feature = "capi")]
+pub mod openpgp_ffi;
 pub mod random;
 
 /// What can go wrong. Primitives do not fail for other reasons: a wrong
