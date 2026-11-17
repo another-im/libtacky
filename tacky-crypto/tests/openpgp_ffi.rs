@@ -48,11 +48,27 @@ fn round_trip_through_the_c_abi() {
         let msg = take(m);
 
         let mut d = null_mut();
-        let rc = tacky_crypto_openpgp_decrypt(msg.as_ptr(), msg.len(), secret.as_ptr(), secret.len(), null(), 0, to.as_ptr(), lens.as_ptr(), 1, &mut d);
+        let rc = tacky_crypto_openpgp_decrypt(msg.as_ptr(), msg.len(), secret.as_ptr(), secret.len(), null(), 0, to.as_ptr(), lens.as_ptr(), 1, 0, &mut d);
         assert_eq!(rc, 0);
         assert_eq!(tacky_crypto_openpgp_valid(d), 1);
         assert_eq!(CStr::from_ptr(tacky_crypto_openpgp_fpr(d)).to_str().unwrap(), fpr);
+        let mut n = 9;
+        tacky_crypto_openpgp_skipped(d, &mut n);
+        assert_eq!(n, 0);
         assert_eq!(take(d), b"hi");
+        // A bad verifying key beside the good one: skipped, reported.
+        let vs = [b"junk".as_ptr(), public.as_ptr()];
+        let vl = [4usize, public.len()];
+        let mut d = null_mut();
+        assert_eq!(tacky_crypto_openpgp_decrypt(msg.as_ptr(), msg.len(), secret.as_ptr(), secret.len(), null(), 0, vs.as_ptr(), vl.as_ptr(), 2, 0, &mut d), 0);
+        assert_eq!(tacky_crypto_openpgp_valid(d), 1);
+        let p = tacky_crypto_openpgp_skipped(d, &mut n);
+        assert_eq!(std::slice::from_raw_parts(p, n), [0]);
+        tacky_crypto_openpgp_free(d);
+        // A limit below the plaintext.
+        let mut d = null_mut();
+        assert_eq!(tacky_crypto_openpgp_decrypt(msg.as_ptr(), msg.len(), secret.as_ptr(), secret.len(), null(), 0, null(), null(), 0, 1, &mut d), TACKY_CRYPTO_E_MESSAGE);
+        assert!(d.is_null());
 
         let mut s = null_mut();
         assert_eq!(tacky_crypto_openpgp_sign(b"x".as_ptr(), 1, secret.as_ptr(), secret.len(), null(), 0, &mut s), 0);
@@ -66,7 +82,7 @@ fn round_trip_through_the_c_abi() {
         assert_eq!(tacky_crypto_openpgp_symmetric_encrypt(b"sj".as_ptr(), 2, b"pw".as_ptr(), 2, secret.as_ptr(), secret.len(), null(), 0, &mut e), 0);
         let sym = take(e);
         let mut o = null_mut();
-        assert_eq!(tacky_crypto_openpgp_symmetric_decrypt(sym.as_ptr(), sym.len(), b"pw".as_ptr(), 2, to.as_ptr(), lens.as_ptr(), 1, &mut o), 0);
+        assert_eq!(tacky_crypto_openpgp_symmetric_decrypt(sym.as_ptr(), sym.len(), b"pw".as_ptr(), 2, to.as_ptr(), lens.as_ptr(), 1, 0, &mut o), 0);
         assert_eq!(tacky_crypto_openpgp_valid(o), 1);
         assert_eq!(take(o), b"sj");
 
@@ -132,7 +148,7 @@ fn every_code_once() {
         assert_eq!(tacky_crypto_openpgp_encrypt(b"x".as_ptr(), 1, to.as_ptr(), lens.as_ptr(), 1, null(), 0, null(), 0, 0, &mut m), 0);
         let msg = take(m);
         let mut o = null_mut();
-        assert_eq!(tacky_crypto_openpgp_symmetric_decrypt(msg.as_ptr(), msg.len(), b"pw".as_ptr(), 2, null(), null(), 0, &mut o), TACKY_CRYPTO_E_DECRYPT);
+        assert_eq!(tacky_crypto_openpgp_symmetric_decrypt(msg.as_ptr(), msg.len(), b"pw".as_ptr(), 2, null(), null(), 0, 0, &mut o), TACKY_CRYPTO_E_DECRYPT);
         assert!(o.is_null());
         let _ = secret;
         // Accessors take NULL as the empty result.

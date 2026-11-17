@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use pgp::composed::{Deserializable, Message};
-use tacky_crypto::openpgp::{self, Error, Keypair};
+use tacky_crypto::openpgp::{self, DEFAULT_PLAIN, Error, Keypair, MAX_PLAIN};
 
 const BOB: &[u8] = include_bytes!("openpgp/bob.pub.asc");
 const LEGACY_TSK: &[u8] = include_bytes!("openpgp/rfc9580-v4-legacy.tsk.asc");
@@ -140,19 +140,20 @@ fn signed_and_encrypted_round_trip() {
     let msg = openpgp::encrypt(b"hello bob", &[&b.public, &a.public], Some((&a.secret, b"")), true).unwrap();
     assert_eq!(seipd_version(&msg), Some(2), "both keys advertise SEIPDv2");
     for reader in [&b.secret, &a.secret] {
-        let d = openpgp::decrypt(&msg, reader, b"", &[&b.public, &a.public]).unwrap();
+        let d = openpgp::decrypt(&msg, reader, b"", &[&b.public, &a.public], 0).unwrap();
         assert_eq!(&*d.plain, b"hello bob");
         assert_eq!(d.signed_by, a.fpr);
         assert!(d.valid);
     }
     // Armored reads as binary does.
     let text = openpgp::armor(&msg).unwrap();
-    assert!(openpgp::decrypt(text.as_bytes(), &b.secret, b"", &[&a.public]).unwrap().valid);
-    // Not knowing the signer: its fingerprint, unverified.
-    let d = openpgp::decrypt(&msg, &b.secret, b"", &[]).unwrap();
-    assert_eq!((d.signed_by.as_str(), d.valid), (a.fpr.as_str(), false));
-    let d = openpgp::decrypt(&msg, &b.secret, b"", &[&b.public]).unwrap();
-    assert_eq!((d.signed_by.as_str(), d.valid), (a.fpr.as_str(), false), "a wrong verifying key");
+    assert!(openpgp::decrypt(text.as_bytes(), &b.secret, b"", &[&a.public], 0).unwrap().valid);
+    // Not knowing the signer: no signer at all, never the issuer the
+    // signature claims (review of 2026-11-17: callers took it for proof).
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[], 0).unwrap();
+    assert_eq!((d.signed_by.as_str(), d.valid), ("", false));
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[&b.public], 0).unwrap();
+    assert_eq!((d.signed_by.as_str(), d.valid), ("", false), "a wrong verifying key");
 }
 
 #[test]
@@ -163,7 +164,7 @@ fn compression_and_signature_as_asked() {
     let loose = openpgp::encrypt(&plain, &[&b.public], Some((&a.secret, b"")), false).unwrap();
     assert!(packed.len() + 1000 < loose.len(), "ZLIB shrinks 4 KiB of one byte: {} vs {}", packed.len(), loose.len());
     let unsigned = openpgp::encrypt(b"hi", &[&b.public], None, false).unwrap();
-    let d = openpgp::decrypt(&unsigned, &b.secret, b"", &[&a.public]).unwrap();
+    let d = openpgp::decrypt(&unsigned, &b.secret, b"", &[&a.public], 0).unwrap();
     assert_eq!((d.plain.as_slice(), d.signed_by.as_str(), d.valid), (&b"hi"[..], "", false));
     // rPGP itself sees the layers: decrypted, the compressed one first.
     let key = pgp::composed::SignedSecretKey::from_bytes(&b.secret[..]).unwrap();
@@ -200,7 +201,7 @@ fn seipd_v1_for_a_key_without_v2() {
     let msg = openpgp::encrypt(b"v1", &[&b.public, &old_public], Some((&a.secret, b"")), true).unwrap();
     assert_eq!(seipd_version(&msg), Some(1), "one recipient without SEIPDv2: all get v1");
     for reader in [&b.secret[..], &old_secret[..]] {
-        let d = openpgp::decrypt(&msg, reader, b"", &[&a.public]).unwrap();
+        let d = openpgp::decrypt(&msg, reader, b"", &[&a.public], 0).unwrap();
         assert_eq!((d.plain.as_slice(), d.valid), (&b"v1"[..], true));
     }
 }
@@ -214,17 +215,17 @@ fn encrypt_and_decrypt_refuse_cleanly() {
     // Bob's draft certificate is RSA with an encryption subkey: it works.
     assert!(openpgp::encrypt(b"x", &[BOB], None, true).is_ok());
     let msg = openpgp::encrypt(b"for bob", &[&b.public], None, true).unwrap();
-    assert_eq!(openpgp::decrypt(&msg, &a.secret, b"", &[]).unwrap_err(), Error::Decrypt, "not to ann");
-    assert_eq!(openpgp::decrypt(&msg, &b.public, b"", &[]).unwrap_err(), Error::Key);
-    assert_eq!(openpgp::decrypt(b"junk", &b.secret, b"", &[]).unwrap_err(), Error::Message);
-    assert_eq!(openpgp::decrypt(&msg, &b.secret, b"", &[b"junk"]).unwrap_err(), Error::Key);
+    assert_eq!(openpgp::decrypt(&msg, &a.secret, b"", &[], 0).unwrap_err(), Error::Decrypt, "not to ann");
+    assert_eq!(openpgp::decrypt(&msg, &b.public, b"", &[], 0).unwrap_err(), Error::Key);
+    assert_eq!(openpgp::decrypt(b"junk", &b.secret, b"", &[], 0).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::decrypt(&msg, &b.secret, b"", &[], MAX_PLAIN + 1).unwrap_err(), Error::Arg);
     let sig = openpgp::sign(b"x", &a.secret, b"").unwrap();
-    assert_eq!(openpgp::decrypt(&sig, &b.secret, b"", &[]).unwrap_err(), Error::Message, "not an encrypted message");
+    assert_eq!(openpgp::decrypt(&sig, &b.secret, b"", &[], 0).unwrap_err(), Error::Message, "not an encrypted message");
     // A flipped byte anywhere in the encrypted data: refused, nothing out.
     for at in [msg.len() - 1, msg.len() - 20, msg.len() / 2] {
         let mut bad = msg.clone();
         bad[at] ^= 0x01;
-        let e = openpgp::decrypt(&bad, &b.secret, b"", &[]).unwrap_err();
+        let e = openpgp::decrypt(&bad, &b.secret, b"", &[], 0).unwrap_err();
         assert!(matches!(e, Error::Decrypt | Error::Message), "{at}: {e:?}");
     }
 }
@@ -235,7 +236,7 @@ fn a_mebibyte_round_trips() {
     let plain: Vec<u8> = (0..1 << 20).map(|i: u32| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
     let t = Instant::now();
     let msg = openpgp::encrypt(&plain, &[&b.public], Some((&a.secret, b"")), true).unwrap();
-    let d = openpgp::decrypt(&msg, &b.secret, b"", &[&a.public]).unwrap();
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[&a.public], 0).unwrap();
     eprintln!("1 MiB signed, encrypted and back: {:?}", t.elapsed());
     assert!(d.valid);
     assert_eq!(*d.plain, plain);
@@ -243,11 +244,11 @@ fn a_mebibyte_round_trips() {
 
 #[test]
 fn interop_messages_decrypt() {
-    let d = openpgp::decrypt(LEGACY_MSG, LEGACY_TSK, b"", &[]).unwrap();
+    let d = openpgp::decrypt(LEGACY_MSG, LEGACY_TSK, b"", &[], 0).unwrap();
     assert_eq!(&*d.plain, b"hello world\n");
-    let d = openpgp::symmetric_decrypt(SYM_MSG, b"password", &[]).unwrap();
+    let d = openpgp::symmetric_decrypt(SYM_MSG, b"password", &[], 0).unwrap();
     assert_eq!(&*d.plain, b"hello world");
-    assert_eq!(openpgp::symmetric_decrypt(SYM_MSG, b"Password", &[]).unwrap_err(), Error::Decrypt);
+    assert_eq!(openpgp::symmetric_decrypt(SYM_MSG, b"Password", &[], 0).unwrap_err(), Error::Decrypt);
 }
 
 #[test]
@@ -268,19 +269,19 @@ fn symmetric_messages_for_securejoin() {
     let (a, b) = keys();
     let msg = openpgp::symmetric_encrypt(b"vc-request-pubkey", b"auth-token", Some((&a.secret, b""))).unwrap();
     assert_eq!(seipd_version(&msg), Some(2), "chatmail's shape: SEIPDv2");
-    let d = openpgp::symmetric_decrypt(&msg, b"auth-token", &[&b.public, &a.public]).unwrap();
+    let d = openpgp::symmetric_decrypt(&msg, b"auth-token", &[&b.public, &a.public], 0).unwrap();
     assert_eq!((d.plain.as_slice(), d.signed_by.as_str(), d.valid), (&b"vc-request-pubkey"[..], a.fpr.as_str(), true));
-    let d = openpgp::symmetric_decrypt(&msg, b"auth-token", &[]).unwrap();
-    assert_eq!((d.signed_by.as_str(), d.valid), (a.fpr.as_str(), false));
+    let d = openpgp::symmetric_decrypt(&msg, b"auth-token", &[], 0).unwrap();
+    assert_eq!((d.signed_by.as_str(), d.valid), ("", false), "unverified: no signer");
     let plain = openpgp::symmetric_encrypt(b"x", b"pw", None).unwrap();
-    let d = openpgp::symmetric_decrypt(&plain, b"pw", &[&a.public]).unwrap();
+    let d = openpgp::symmetric_decrypt(&plain, b"pw", &[&a.public], 0).unwrap();
     assert_eq!((d.plain.as_slice(), d.signed_by.as_str(), d.valid), (&b"x"[..], "", false));
-    assert_eq!(openpgp::symmetric_decrypt(&msg, b"wrong", &[]).unwrap_err(), Error::Decrypt);
+    assert_eq!(openpgp::symmetric_decrypt(&msg, b"wrong", &[], 0).unwrap_err(), Error::Decrypt);
     assert_eq!(openpgp::symmetric_encrypt(b"x", b"", None).unwrap_err(), Error::Arg);
-    assert_eq!(openpgp::symmetric_decrypt(b"junk", b"pw", &[]).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::symmetric_decrypt(b"junk", b"pw", &[], 0).unwrap_err(), Error::Message);
     // A public-key message does not open with a passphrase.
     let pk = openpgp::encrypt(b"x", &[&b.public], None, false).unwrap();
-    assert_eq!(openpgp::symmetric_decrypt(&pk, b"pw", &[]).unwrap_err(), Error::Decrypt);
+    assert_eq!(openpgp::symmetric_decrypt(&pk, b"pw", &[], 0).unwrap_err(), Error::Decrypt);
 }
 
 #[test]
@@ -330,11 +331,67 @@ fn protected_keys_want_their_passphrase() {
     let sig = openpgp::sign(b"x", &secret, b"sesame").unwrap();
     assert!(openpgp::verify(b"x", &sig, &public).unwrap());
     let msg = openpgp::encrypt(b"locked", &[&public], Some((&secret, b"sesame")), true).unwrap();
-    assert_eq!(openpgp::decrypt(&msg, &secret, b"nope", &[]).unwrap_err(), Error::Passphrase);
-    let d = openpgp::decrypt(&msg, &secret, b"sesame", &[&public]).unwrap();
+    assert_eq!(openpgp::decrypt(&msg, &secret, b"nope", &[], 0).unwrap_err(), Error::Passphrase);
+    let d = openpgp::decrypt(&msg, &secret, b"sesame", &[&public], 0).unwrap();
     assert_eq!((d.plain.as_slice(), d.valid), (&b"locked"[..], true));
     assert_eq!(
         openpgp::symmetric_encrypt(b"x", b"pw", Some((&secret, b"no"))).unwrap_err(),
         Error::Passphrase
     );
+}
+
+#[test]
+fn an_unverified_signature_names_no_signer() {
+    // Signed by ann; bob verifies against carol's key, an unrelated one, and
+    // against nothing: either way no fingerprint comes back, ann's least.
+    let (a, b) = keys();
+    let carol = openpgp::keygen("", "carol@example.com").unwrap();
+    let msg = openpgp::encrypt(b"claims ann", &[&b.public], Some((&a.secret, b"")), true).unwrap();
+    for verify in [&[][..], &[&carol.public[..]][..], &[&b.public[..], &carol.public[..]][..]] {
+        let d = openpgp::decrypt(&msg, &b.secret, b"", verify, 0).unwrap();
+        assert_eq!(&*d.plain, b"claims ann");
+        assert_eq!((d.signed_by.as_str(), d.valid), ("", false), "{} keys", verify.len());
+    }
+    let sym = openpgp::symmetric_encrypt(b"x", b"pw", Some((&a.secret, b""))).unwrap();
+    let d = openpgp::symmetric_decrypt(&sym, b"pw", &[&carol.public], 0).unwrap();
+    assert_eq!((d.signed_by.as_str(), d.valid), ("", false));
+}
+
+#[test]
+fn a_bad_verifying_key_beside_a_good_one_is_skipped() {
+    let (a, b) = keys();
+    let msg = openpgp::encrypt(b"hi", &[&b.public], Some((&a.secret, b"")), true).unwrap();
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[b"junk", &a.public, b""], 0).unwrap();
+    assert_eq!((d.plain.as_slice(), d.signed_by.as_str(), d.valid), (&b"hi"[..], a.fpr.as_str(), true));
+    assert_eq!(d.skipped, [0, 2]);
+    // Only bad keys: decrypted all the same, unverified, both reported.
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[b"junk", b"also junk"], 0).unwrap();
+    assert_eq!((d.signed_by.as_str(), d.valid, d.skipped.as_slice()), ("", false, &[0usize, 1][..]));
+    let sym = openpgp::symmetric_encrypt(b"x", b"pw", Some((&a.secret, b""))).unwrap();
+    let d = openpgp::symmetric_decrypt(&sym, b"pw", &[b"junk", &a.public], 0).unwrap();
+    assert_eq!((d.valid, d.skipped.as_slice()), (true, &[0usize][..]));
+}
+
+#[test]
+fn a_zip_bomb_stops_at_the_limit() {
+    let (a, b) = keys();
+    // 2 MiB of zeros: a few KiB once ZLIB-compressed.
+    let zeros = vec![0u8; 2 << 20];
+    let bomb = openpgp::encrypt(&zeros, &[&b.public], Some((&a.secret, b"")), true).unwrap();
+    assert!(bomb.len() < 16 << 10, "{} bytes", bomb.len());
+    assert_eq!(openpgp::decrypt(&bomb, &b.secret, b"", &[], 1 << 20).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::decrypt(&bomb, &b.secret, b"", &[], (2 << 20) - 1).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::decrypt(&bomb, &b.secret, b"", &[], 2 << 20).unwrap().plain.len(), 2 << 20, "exactly the limit passes");
+    let sym = openpgp::symmetric_encrypt(&zeros, b"pw", None).unwrap();
+    assert_eq!(openpgp::symmetric_decrypt(&sym, b"pw", &[], 1 << 20).unwrap_err(), Error::Message);
+    assert_eq!(DEFAULT_PLAIN, 64 << 20);
+}
+
+#[test]
+fn the_default_limit_is_64_mib() {
+    let (_, b) = keys();
+    let zeros = vec![0u8; DEFAULT_PLAIN + 1];
+    let bomb = openpgp::encrypt(&zeros, &[&b.public], None, true).unwrap();
+    assert!(bomb.len() < 1 << 20, "{} bytes of ciphertext", bomb.len());
+    assert_eq!(openpgp::decrypt(&bomb, &b.secret, b"", &[], 0).unwrap_err(), Error::Message);
 }

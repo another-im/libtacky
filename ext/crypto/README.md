@@ -113,7 +113,7 @@ binary or armored); names, addresses and passphrases are text, sent as UTF-8.
 ```tcl
 set k [tacky::crypto::openpgp keygen "" ann@example.org]   ;# {secret public fpr}; "" = Delta Chat's "<addr>"
 set m [tacky::crypto::openpgp encrypt $plain -to [list $bobPub $annPub] -sign $annSec]
-set d [tacky::crypto::openpgp decrypt $m -key $bobSec -verify [list $annPub]]  ;# {plain signed_by valid}
+set d [tacky::crypto::openpgp decrypt $m -key $bobSec -verify [list $annPub]]  ;# {plain signed_by valid skipped}
 set s [tacky::crypto::openpgp symmetric_encrypt $data $secret -sign $annSec] ;# SecureJoin
 set b [tacky::crypto::openpgp secret_encrypt $annSec $backupCode]            ;# XEP-0373 §5
 ```
@@ -121,7 +121,10 @@ set b [tacky::crypto::openpgp secret_encrypt $annSec $backupCode]            ;# 
 Also `available`, `fingerprint KEY`, `armor BYTES`, `dearmor TEXT`, `sign
 DATA -key SECRET`, `verify DATA SIG PUB`, `symmetric_decrypt`,
 `secret_decrypt` and `info KEY`; `-passphrase` unlocks a protected secret
-key, `-compress 0` leaves a message uncompressed. crypto.c's header has every
+key, `-compress 0` leaves a message uncompressed, `-max` bounds a
+decryption's plaintext (64 MiB by default, a ZLIB bomb included).
+`signed_by` is only ever a verified signer (empty otherwise), and
+`skipped` lists the `-verify` keys that were no keys. crypto.c's header has every
 form. Errors raise with `-errorcode {TACKY OPENPGP <NAME>}`: `ARG`, `KEY`,
 `MESSAGE`, `DECRYPT`, `PASSPHRASE`, `NOT_BUILT` (a build with
 `WITH_OPENPGP=0`) or `INTERNAL`. Its suite is `tests/test_openpgp.tcl`.

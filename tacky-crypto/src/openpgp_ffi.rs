@@ -44,6 +44,8 @@ pub struct PgpResult {
     /// NUL-terminated, empty when none.
     fpr: Vec<u8>,
     valid: c_int,
+    /// decrypt's verifying keys that did not read as keys, by index.
+    skipped: Vec<usize>,
 }
 
 fn fpr_c(fpr: &str) -> Vec<u8> {
@@ -112,7 +114,13 @@ mod imp {
 
     pub(super) fn decrypted(r: Result<openpgp::Decrypted, Error>) -> Result<PgpResult, c_int> {
         let d = r.map_err(code)?;
-        Ok(PgpResult { data: d.plain, fpr: fpr_c(&d.signed_by), valid: c_int::from(d.valid), ..Default::default() })
+        Ok(PgpResult {
+            data: d.plain,
+            fpr: fpr_c(&d.signed_by),
+            valid: c_int::from(d.valid),
+            skipped: d.skipped,
+            ..Default::default()
+        })
     }
 
     pub(super) fn utf8(b: &[u8]) -> Result<&str, c_int> {
@@ -153,7 +161,7 @@ pub unsafe extern "C" fn tacky_crypto_openpgp_keygen(name: *const u8, name_len: 
             let (name, addr) = (bytes(name, name_len)?, bytes(addr, addr_len)?);
             with_pgp!({
                 let k = crate::openpgp::keygen(imp::utf8(name)?, imp::utf8(addr)?).map_err(imp::code)?;
-                Ok(PgpResult { data: k.secret, public: Zeroizing::new(k.public), fpr: fpr_c(&k.fpr), valid: 0 })
+                Ok(PgpResult { data: k.secret, public: Zeroizing::new(k.public), fpr: fpr_c(&k.fpr), ..Default::default() })
             })
         })
     }
@@ -215,13 +223,13 @@ pub unsafe extern "C" fn tacky_crypto_openpgp_encrypt(plain: *const u8, plain_le
 
 /// As the header states for `tacky_crypto_openpgp_decrypt`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_crypto_openpgp_decrypt(msg: *const u8, msg_len: usize, secret: *const u8, secret_len: usize, pass: *const u8, pass_len: usize, verify: *const *const u8, verify_lens: *const usize, n_verify: usize, out: *mut *mut PgpResult) -> c_int {
+pub unsafe extern "C" fn tacky_crypto_openpgp_decrypt(msg: *const u8, msg_len: usize, secret: *const u8, secret_len: usize, pass: *const u8, pass_len: usize, verify: *const *const u8, verify_lens: *const usize, n_verify: usize, max: usize, out: *mut *mut PgpResult) -> c_int {
     // SAFETY: the header's contract for each pointer.
     unsafe {
         produce(out, || {
             let (msg, secret, pw) = (bytes(msg, msg_len)?, bytes(secret, secret_len)?, bytes(pass, pass_len)?);
             let verify = byte_list(verify, verify_lens, n_verify)?;
-            with_pgp!({ imp::decrypted(crate::openpgp::decrypt(msg, secret, pw, &verify)) })
+            with_pgp!({ imp::decrypted(crate::openpgp::decrypt(msg, secret, pw, &verify, max)) })
         })
     }
 }
@@ -270,13 +278,13 @@ pub unsafe extern "C" fn tacky_crypto_openpgp_symmetric_encrypt(data: *const u8,
 
 /// As the header states for `tacky_crypto_openpgp_symmetric_decrypt`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_crypto_openpgp_symmetric_decrypt(msg: *const u8, msg_len: usize, pass: *const u8, pass_len: usize, verify: *const *const u8, verify_lens: *const usize, n_verify: usize, out: *mut *mut PgpResult) -> c_int {
+pub unsafe extern "C" fn tacky_crypto_openpgp_symmetric_decrypt(msg: *const u8, msg_len: usize, pass: *const u8, pass_len: usize, verify: *const *const u8, verify_lens: *const usize, n_verify: usize, max: usize, out: *mut *mut PgpResult) -> c_int {
     // SAFETY: the header's contract for each pointer.
     unsafe {
         produce(out, || {
             let (msg, pw) = (bytes(msg, msg_len)?, bytes(pass, pass_len)?);
             let verify = byte_list(verify, verify_lens, n_verify)?;
-            with_pgp!({ imp::decrypted(crate::openpgp::symmetric_decrypt(msg, pw, &verify)) })
+            with_pgp!({ imp::decrypted(crate::openpgp::symmetric_decrypt(msg, pw, &verify, max)) })
         })
     }
 }
@@ -347,6 +355,18 @@ pub unsafe extern "C" fn tacky_crypto_openpgp_fpr(r: *const PgpResult) -> *const
 pub unsafe extern "C" fn tacky_crypto_openpgp_valid(r: *const PgpResult) -> c_int {
     // SAFETY: a live result or null.
     unsafe { r.as_ref() }.map_or(0, |r| r.valid)
+}
+
+/// As the header states for `tacky_crypto_openpgp_skipped`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_openpgp_skipped(r: *const PgpResult, n: *mut usize) -> *const usize {
+    // SAFETY: a live result or null, and a writable size_t or null.
+    let (r, n) = unsafe { (r.as_ref(), n.as_mut()) };
+    let (p, len) = r.map_or((ptr::null(), 0), |r| (r.skipped.as_ptr(), r.skipped.len()));
+    if let Some(n) = n {
+        *n = len;
+    }
+    p
 }
 
 /// As the header states for `tacky_crypto_openpgp_free`.
