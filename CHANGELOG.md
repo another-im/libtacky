@@ -17,6 +17,11 @@ Host-visible
   with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
   answers the form with the session in that field. The other fields
   stay the host's (`captcha answer`, which drops the invoice).
+- XEP-0491: in a chat or room whose OMEMO is on, `webxdc send_update`
+  and `send_realtime` seal the update or data in an OMEMO 2 envelope
+  instead of refusing; `WEBXDC ENCRYPTED` is left for a chat none of
+  whose devices reads OMEMO 2. An update sent while the keys are being
+  fetched waits for them, realtime data does not.
 
 ## 1.2.15 — 2026-11-17
 

@@ -1616,6 +1616,16 @@ on an invoice. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
 `pay` with the session in it and the <payment/> inside <captcha/>
 (captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
 
+**WebXDC under OMEMO 2 (2026-11-17, since 1.3.0, lane OTH of r13).** An
+app's updates and realtime data in a chat or room whose OMEMO is on go in
+an OMEMO 2 envelope (omemo encrypt_envelope, keyed for :2 devices alone,
+as groupcall.tcl's), bodiless, the hints and origin-id outside; a chat with
+no :2 device to reach refuses them (`WEBXDC ENCRYPTED`), never the clear.
+An update waits for keys being fetched as a call message does, realtime
+data is dropped. The bodiless OMEMO 2 message may still wake a push
+service that counts every OMEMO payload as a message (see "Bodyless
+signals under OMEMO 2"); an app's updates are rare enough to accept it.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

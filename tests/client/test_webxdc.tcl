@@ -154,21 +154,27 @@ test webxdc-an-update-past-the-payload-bound-is-dropped \
     } -result {0 1 0 {}}
 
 test webxdc-an-encrypted-chat-gets-no-update-in-the-clear \
-    {with OMEMO on for the chat, send_update and send_realtime refuse ({WEBXDC ENCRYPTED}) and write nothing, file nothing; OMEMO off again, the update goes (audit 2026-11-02 W3-1)} -constraints omemoBuilt \
+    {with OMEMO on for the chat and its keys never coming, send_update and send_realtime write nothing in the clear: the update waits for the keys and is dropped, the data at once; OMEMO off again, the update goes (audit 2026-11-02 W3-1; sealed since 1.3.0, test_webxdc_omemo.tcl)} -constraints omemoBuilt \
     {*}$wx_common -body {
         $::_client omemo set_enabled -jid juliet@capulet.lit -value 1
+        set ::tacky_webxdc::SEAL_RETRY_MS 1
         set before [llength [wx_written]]
         set c1 [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP \
-            -payload {{"secret":1}} -info "Romeo moved."} e1 o1]
+            -payload {{"secret":1}} -info "Romeo moved."}]
         set c2 [catch {tacky webxdc send_realtime -acc $acc -jid juliet@capulet.lit -app_id $APP \
-            -data secret} e2 o2]
-        set wrote [expr {[llength [wx_written]] - $before}]
-        set filed [llength [wx_updates juliet@capulet.lit]]
+            -data secret}]
+        after 100 { set ::wx_wait 1 }
+        vwait ::wx_wait
+        set ::tacky_webxdc::SEAL_RETRY_MS 500
+        set clear [lmap m [lrange [wx_written] $before end] {
+            if {[xsearch $m x -ns $NS_WX] eq "" && [xsearch $m data -ns $NS_WX] eq ""} continue
+            set m
+        }]
         $::_client omemo set_enabled -jid juliet@capulet.lit -value 0
         set c3 [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{}}}]
-        list $c1 [dict get $o1 -errorcode] $c2 [dict get $o2 -errorcode] $wrote $filed $c3 \
-            [llength [wx_updates juliet@capulet.lit]]
-    } -result {1 {WEBXDC ENCRYPTED} 1 {WEBXDC ENCRYPTED} 0 0 0 1}
+        set m [lindex [wx_written] end]
+        list $c1 $c2 [llength $clear] $c3 [llength [xsearch $m x -ns $NS_WX]]
+    } -result {0 0 0 0 1}
 
 test webxdc-a-secret-chat-gets-no-update-in-the-clear \
     {an OTR secret chat (the peer's full JID), an MTProto one and an encrypted Matrix chat refuse send_update and send_realtime with their module's error, and nothing is written (audit 2026-11-02 W3-1)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \

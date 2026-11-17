@@ -1930,3 +1930,53 @@ test omemo-muc-ephemeral-sealed-negotiation-from-an-admin-sets-the-room-timer \
         ::t::settle
         list $byMember [c ephemeral get_timer -jid $::t::ROOM?join] [::t::bodies]
     } -result {0 900 {}}
+
+# -- XEP-0491 WebXDC in an OMEMO room (webxdc.tcl, since 1.3.0) -------------
+
+set ::t::APP 018fe972-ea89-7f4b-90f8-729b85b7f32d
+
+test omemo-muc-webxdc-update-goes-sealed-to-the-members {a WebXDC update to a room whose OMEMO 2 is on is a groupchat sealed for every member's :2 device, nothing of the app beside the ciphertext; a member reads its thread and <x/>; realtime data goes the same way with <no-store/>} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c webxdc send_update -jid $::t::ROOM -app_id $::t::APP -payload {{"n":1}}
+        ::t::settle
+        set s [lindex [::t::sent] end]
+        c webxdc send_realtime -jid $::t::ROOM -app_id $::t::APP -data hi
+        ::t::settle
+        set r [lindex [::t::sent] end]
+        set h $::t::H($::t::MERC,21)
+        ::t::learnJuliet $h v2
+        set out {}
+        foreach m [list $s $r] {
+            set enc [lindex [xsearch $m encrypted] 0]
+            set d [$h decrypt $::t::JBARE [::xmpp::client::omemo::encFromNode $enc]]
+            set sce [::tacky::xmpp::sce::unwrap [dict get $d plaintext] -from $::t::JBARE -to $::t::ROOM]
+            lappend out [lmap c [dict get $m children] { dict get $c tag }] \
+                [expr {[::t::keyed $m] eq {11 12 21}}] [lmap c [dict get $sce content] { dict get $c tag }]
+        }
+        set out
+    } -result {{encrypted encryption origin-id store} 1 {thread x} {encrypted encryption no-store} 1 {thread data}}
+
+test omemo-muc-webxdc-sealed-update-of-a-member-is-filed-under-its-occupant-id {a member's update inside a :2 envelope in the room is filed under room?join with the occupant id as its sender, and makes no row} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list \
+            [j thread -ns jabber:client -body $::t::APP] \
+            [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"move":"e4"}} }]] \
+            -to $::t::ROOM -from $::t::ROMEO]]
+        set r [$h encrypt v2 [list $::t::JBARE] $envb]
+        set before [llength [::t::rows]]
+        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gwx1 {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+            j stanza-id -ns urn:xmpp:sid:0 -id rswx1 -by $::t::ROOM
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+        }]
+        ::t::settle
+        list [lmap u [c webxdc updates -jid $::t::ROOM?join -app_id $::t::APP] {
+                list [dict get $u sender] [dict get $u payload]
+            }] [expr {[llength [::t::rows]] - $before}]
+    } -result {{{occ-romeo {{"move":"e4"}}}} 0}

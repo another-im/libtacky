@@ -278,7 +278,7 @@ snit::type tacky_meetings {
     # <body/> alone, and these messages bypass message.tcl's envelope), so
     # in a chat whose OMEMO is on every meeting message is refused
     # ({MEETINGS ENCRYPTED}) rather than sent in the clear beside the
-    # chat's sealed ones, as webxdc.tcl RefuseEncrypted does.
+    # chat's sealed ones, as webxdc.tcl did before it sealed its own (1.3.0).
     method RefuseEncrypted {what chat} {
         if {![$client has omemo]} return
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
