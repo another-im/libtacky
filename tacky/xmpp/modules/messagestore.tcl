@@ -4804,6 +4804,14 @@ snit::type tacky_messagestore {
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
+        # A Delta Chat row (chatmail.tcl): trusted only when signed by the
+        # sender's SecureJoin-verified key (sender_fp pgp:<fpr>); an unsigned
+        # one, or one whose signer is not the verified key, is untrusted.
+        if {[dict get $d encryption] eq "openpgp"
+                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
+            dict set d untrusted_sender 1
+        }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
         # Reactions someone gave the caption's own id (a client that shows

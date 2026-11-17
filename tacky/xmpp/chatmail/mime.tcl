@@ -46,6 +46,7 @@ namespace eval ::tacky::xmpp::chatmail::mime {
     variable MAX_PARTS 128
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
     variable MAX_HEADERS 512
+    variable MAX_HEADER_BYTES [expr {1024 * 1024}]
 }
 
 proc ::tacky::xmpp::chatmail::mime::Fail {what text} {
@@ -74,15 +75,30 @@ proc ::tacky::xmpp::chatmail::mime::SplitHead {bytes} {
 # The header block into {{Name value} ...}, unfolded (RFC 5322 2.2.3).
 proc ::tacky::xmpp::chatmail::mime::Headers {text} {
     variable MAX_HEADERS
+    variable MAX_HEADER_BYTES
+    # Bounded before anything is split (M4): a header block over 1 MiB, or
+    # more than MAX_HEADERS fields, is refused as it is read.
+    if {[string length $text] > $MAX_HEADER_BYTES} {
+        Fail TOO_LARGE "a header block over $MAX_HEADER_BYTES bytes"
+    }
     set out {}
     set cur ""
-    foreach line [split [string map {"\r\n" "\n"} $text] "\n"] {
+    set start 0
+    set n [string length $text]
+    while {$start < $n} {
+        set nl [string first "\n" $text $start]
+        if {$nl < 0} { set nl $n }
+        set line [string trimright [string range $text $start [expr {$nl - 1}]] "\r"]
+        set start [expr {$nl + 1}]
         if {$line eq ""} continue
         if {[string index $line 0] in {" " "\t"}} {
             if {$cur ne ""} { append cur " " [string trim $line] }
             continue
         }
-        if {$cur ne ""} { lappend out $cur }
+        if {$cur ne ""} {
+            lappend out $cur
+            if {[llength $out] > $MAX_HEADERS} { Fail TOO_MANY "more than $MAX_HEADERS header fields" }
+        }
         set cur [string trimright $line]
     }
     if {$cur ne ""} { lappend out $cur }
@@ -392,19 +408,27 @@ proc ::tacky::xmpp::chatmail::mime::words {value} {
     return $out
 }
 
+# A msg-id's characters: printable ASCII but space, <, >, quotes and
+# parentheses.
+proc ::tacky::xmpp::chatmail::mime::IdOk {id} {
+    regexp {^[!#-'*-;=?-~]+$} $id
+}
+
 proc ::tacky::xmpp::chatmail::mime::msgid {value} {
     set v [string trim $value]
-    if {[regexp {<([^<>\s]+)>} $v -> id]} { return $id }
+    if {[regexp {<([^<>\s]+)>} $v -> id]} {
+        return [expr {[IdOk $id] ? $id : ""}]
+    }
     regsub -all {\s} $v "" v
-    return $v
+    expr {[IdOk $v] ? $v : ""}
 }
 
 proc ::tacky::xmpp::chatmail::mime::msgids {value} {
     set out [lmap m [regexp -all -inline {<[^<>\s]+>} $value] { string range $m 1 end-1 }]
     if {![llength $out]} {
-        foreach t [split $value " ,\t"] { if {[string first @ $t] > 0} { lappend out $t } }
+        foreach t [split $value " ,\t\r\n"] { if {[string first @ $t] > 0} { lappend out $t } }
     }
-    return $out
+    lmap id $out { if {![IdOk $id]} continue; set id }
 }
 
 # One mailbox: {name addr}, the address lower-cased; {} when VALUE holds
@@ -494,6 +518,9 @@ proc ::tacky::xmpp::chatmail::mime::mailbox {name addr} {
 }
 
 proc ::tacky::xmpp::chatmail::mime::fold {name value} {
+    # No CR, LF or other control in a header we write (no injected lines).
+    set name [regsub -all {[^!-9;-~]} $name ""]
+    set value [regsub -all {[\x00-\x08\x0a-\x1f\x7f]} $value " "]
     set line "$name: "
     set out ""
     set first 1
@@ -530,6 +557,7 @@ proc ::tacky::xmpp::chatmail::mime::Wrap76 {b64} {
 }
 
 proc ::tacky::xmpp::chatmail::mime::Quote {v} {
+    set v [regsub -all {[\x00-\x1f\x7f]} $v " "]
     if {[regexp {^[A-Za-z0-9!#$%&'*+.^_`|~-]+$} $v]} { return $v }
     return "\"[string map {\\ \\\\ \" \\\"} $v]\""
 }

@@ -306,6 +306,31 @@ message it names on the device.
 - An `<encrypted url>` is always https (or what the user's own upload
   service hands out) and names ciphertext only.
 
+## What the device trusts
+
+The gateway is the adversary the device defends against, so on an
+encrypted mail the device takes nothing of the gateway's but the envelope:
+
+- The headers are the inner, protected ones alone (RFC 9788); the outer
+  `<header>`s of an encrypted mail fill in nothing, and its outer
+  `Autocrypt` header is not read. Outer `Autocrypt` counts for cleartext
+  mail only; two `Autocrypt` headers count for none.
+- A signature counts only when it verified (`valid`), against the sender's
+  verified or Autocrypt key, or else against the mail's own inner
+  `Autocrypt` key for the sender (a first contact, a changed key); never a
+  gossiped key. Unsigned mail is shown without the lock and teaches no key.
+- Gossip and contact-card keys come only from signed mail, and gossip only
+  for the mail's inner recipients.
+- In a 1:1 chat `<mail from>` must be the chat's contact; a room nick that
+  is an address must be the signer's.
+- SecureJoin: every encrypted step must be signed by the expected key
+  (the code's fingerprint, or the joiner's announced one); the key that
+  ends up verified is the one whose fingerprint was checked, and a group
+  join ends only on the inviter's signed `vg-member-added`.
+- Group members, name and picture change only by signed mail of a current
+  member, once per Message-ID, and a member change older (by its signed
+  Date) than the last one taken is ignored.
+
 ## What the gateway sees
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
