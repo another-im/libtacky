@@ -10,6 +10,11 @@ Host-visible
   holding a compatibility form, is no JID. New core commands
   `tacky::core::text::normalize` and `tacky::core::text::precis`, and
   the C calls `tacky_text_*` (tacky_ffi.h).
+- A `<delay/>` naming our server or account in the offline flush or a
+  resumed stream's queue is believed only from a minute before the
+  previous stream was last heard alive (on the server's clock; five
+  minutes when its offset is unknown); an earlier one is a peer's
+  backdating and the row takes the arrival time.
 
 ## 1.2.15 — 2026-11-17
 

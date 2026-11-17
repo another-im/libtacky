@@ -710,6 +710,79 @@ test message-live-offline-floor-is-stored-across-sessions \
         list $forged $genuine [expr {$stored >= $before}]
     } -result {1 1 1}
 
+# The backdating bound of the offline and resume windows (HeardFloorUs,
+# since 1.3.0): what the server held for us came after the previous stream
+# was last heard (module_state message/link_heard, which the drop stores),
+# so a stamp naming our server from more than BackdateMarginUs before it,
+# on the server's clock, is a peer's. A fresh session over a stored moment
+# $heardAgo seconds back and a server offset (or none), and one flushed
+# message stamped $stampAgo seconds back: 1 when its stamp is the row time.
+proc msg_heard_floor_case {heardAgo offsetUs stampAgo} {
+    set ops [list [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+        message link_heard [expr {[clock microseconds] - $heardAgo * 1000000}]]]
+    if {$offsetUs ne ""} {
+        lappend ops [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            message server_offset $offsetUs]
+    }
+    [$::_client store] commit $ops
+    msg_ready
+    set stamp [msg_recent_stamp $stampAgo]
+    $::_client conn feed [j message -type chat -id hf1 -from alice@example.com/phone {
+        j body -body "flushed"
+        j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+    }]
+    expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+}
+
+test message-live-offline-stamp-before-the-link-was-last-heard-is-the-peers \
+    {in the offline window a server-looking stamp from more than a minute before the previous stream was last heard is a peer's backdating, though the activity floor (a first session: 30 days) would let it through} \
+    {*}$msg_common \
+    -body { msg_heard_floor_case 600 0 720 } -result 0
+
+test message-live-offline-stamp-after-the-link-was-last-heard-is-kept \
+    {a flushed stamp after the previous stream was last heard (less the minute) is the row time} \
+    {*}$msg_common \
+    -body { msg_heard_floor_case 600 0 630 } -result 1
+
+test message-live-offline-heard-floor-follows-the-server-clock \
+    {the bound is on the server's clock: a server five minutes behind moves it back by as much} \
+    {*}$msg_common \
+    -body { msg_heard_floor_case 600 -300000000 720 } -result 1
+
+test message-live-offline-heard-floor-with-no-offset-takes-the-skew \
+    {with no server offset learnt the bound is the five minutes' skew instead of the minute: a stamp four minutes before the moment is kept} \
+    {*}$msg_common \
+    -body { msg_heard_floor_case 600 "" 840 } -result 1
+
+test message-live-offline-heard-floor-with-no-offset-still-bounds \
+    {with no server offset learnt a stamp six minutes before the moment is still a peer's} \
+    {*}$msg_common \
+    -body { msg_heard_floor_case 600 "" 960 } -result 0
+
+test message-live-resumed-stamp-before-the-link-was-last-heard-is-the-peers \
+    {in the resume window a stamp from more than a minute before the dropped stream was last heard is a peer's, though the drop's own floor (less five minutes' skew) would keep it; one after is the queue's} \
+    {*}$msg_common \
+    -body {
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message server_offset 0]]
+        msg_ready
+        $::_client conn set_heard [expr {[clock milliseconds] - 180000}] 0
+        $::_client conn fire_disconnect gone
+        msg_ready_resumed
+        set queued [msg_recent_stamp 120]
+        $::_client conn feed [j message -type chat -id hr1 -from bob@example.com/phone {
+            j body -body "queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $queued -body Resent
+        }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id hr2 -from alice@example.com/phone {
+            j body -body "said to be queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 270] -body Resent
+        }]
+        list [expr {[dict get [lindex [msg_store_latest bob@example.com] 0] timestamp] == [ParseTimestamp $queued]}] \
+            [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}]
+    } -result {1 1}
+
 # The `start` a MAM query's form asks from, "" for none.
 proc msg_mam_start {iq} {
     foreach f [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {

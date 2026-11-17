@@ -342,6 +342,15 @@ snit::type tacky_message {
     # (the user, 2026-10-13: "while catch-up - the dates of messages,
     # they all current").
     variable OfflineFloorUs ""
+    # The backdating bound of both windows (TrustedStamp, since 1.3.0):
+    # when the previous stream was last heard alive (StoredLinkHeard, what
+    # the drop stored), moved onto the server's clock by its offset and less
+    # BackdateMarginUs, or less ResumeSkewUs with no offset learnt; "" with
+    # no stored moment. What the server stored offline or queued for a
+    # resume came after the link last spoke, so a stamp naming our server
+    # or account from before it is a peer's (HeardFloor).
+    variable HeardFloorUs ""
+    typevariable BackdateMarginUs [expr {60 * 1000000}]
     variable ActivityStoredUs 0
     typevariable OfflineFloorBoundUs [expr {30 * 86400 * 1000000}]
     # Rows stored at their arrival time while the process slept -- the
@@ -656,6 +665,7 @@ snit::type tacky_message {
         set ResumeFloorUs ""
         set floor [$self StoredActivity]
         set OfflineFloorUs [expr {$floor eq "" ? $SessionStartUs - $OfflineFloorBoundUs : $floor}]
+        set HeardFloorUs [$self HeardFloor]
         $self NoteActivity 1
         $self OpenOfflineWindow
         # A bracket left open by a run whose link died -- the rooms rejoin
@@ -698,6 +708,7 @@ snit::type tacky_message {
         # under its own <delay/> (LiveStamp).
         $self NoteActivity 1
         set ResumeFloorUs $DropUs
+        set HeardFloorUs [$self HeardFloor]
         set DropUs ""
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
@@ -1271,6 +1282,16 @@ snit::type tacky_message {
         }
         set came [expr {$anchorTs + max(0, -$off)}]
         expr {$heard - $came > $ReorderMarginUs}
+    }
+
+    # HeardFloorUs for the windows a <Ready> or a <Resumed> opens: the
+    # stored last-heard moment on the server's clock, less the margin.
+    method HeardFloor {} {
+        set heard [$self StoredLinkHeard]
+        if {$heard eq ""} { return "" }
+        set off [$self ServerOffset]
+        if {$off eq ""} { return [expr {$heard - $ResumeSkewUs}] }
+        expr {$heard + $off - $BackdateMarginUs}
     }
 
     # The moment NoteLinkHeard last stored, in microseconds, or "".
@@ -3993,6 +4014,12 @@ snit::type tacky_message {
     #                        than the resumed session began, nor than the
     #                        drop the resume ends (ResumeFloorUs), each less
     #                        ResumeSkewUs, as nothing older was queued for it
+    #                        In both windows, since 1.3.0, never earlier than
+    #                        the previous stream was last heard alive less a
+    #                        minute (HeardFloorUs, on the server's clock), as
+    #                        what the server held for us came after it: a
+    #                        peer could otherwise still backdate its message
+    #                        to anywhere after the floors above
     #   the room             only for a room's own groupchat during its join
     #                        history (JoinHistory), between our self-presence
     #                        and the subject that ends the history (XEP-0045
@@ -4052,7 +4079,8 @@ snit::type tacky_message {
         dict create chat $chatJid \
             offline $OfflineWindow offline_floor_us $OfflineFloorUs \
             resume $ResumeWindow session_start_us $SessionStartUs \
-            resume_floor_us $ResumeFloorUs join [dict keys $JoinHistory]
+            resume_floor_us $ResumeFloorUs heard_floor_us $HeardFloorUs \
+            join [dict keys $JoinHistory]
     }
 
     # The rule of LiveStamp's header as a proc of the stanza, our own bare
@@ -4068,13 +4096,16 @@ snit::type tacky_message {
     #   resume            1 while the resume window is open, with
     #   session_start_us  when the resumed session began, and
     #   resume_floor_us   the drop the resume ends ("" for either: none)
+    #   heard_floor_us    the server-clock moment no stamp of either window
+    #                     may precede (the previous stream last heard, less
+    #                     the margin; "" none), since 1.3.0
     #   join              the rooms whose join history is still arriving
     # An empty one believes only our own account's stamp on its own stanza.
     proc trusted_stamp {stanza ownBare {window {}}} {
         set now [clock microseconds]
         if {$ownBare eq ""} { return "" }
         set w [dict merge {chat "" offline 0 offline_floor_us "" resume 0
-            session_start_us "" resume_floor_us "" join {}} $window]
+            session_start_us "" resume_floor_us "" heard_floor_us "" join {}} $window]
         set skew $::tacky_message::ResumeSkewUs
         set myBare [jid norm [jid bare $ownBare]]
         set domain [string tolower [jid domain $ownBare]]
@@ -4086,6 +4117,7 @@ snit::type tacky_message {
         set offlineFloor [dict get $w offline_floor_us]
         set sessionStart [dict get $w session_start_us]
         set resumeFloor [dict get $w resume_floor_us]
+        set heardFloor [dict get $w heard_floor_us]
         set trusted {}
         if {[string match {*\?join} $chatJid]} {
             # Only the MUC module hands in a room chat (?join).
@@ -4114,10 +4146,13 @@ snit::type tacky_message {
                 if {$by ni $resumed} continue
                 if {$sessionStart ne "" && $ts < $sessionStart - $skew} continue
                 if {$resumeFloor ne "" && $ts < $resumeFloor - $skew} continue
+                if {$heardFloor ne "" && $ts < $heardFloor} continue
             } elseif {$by eq $domain && $offline
-                      && $offlineFloor ne "" && $ts < $offlineFloor - $skew} {
-                # Before the previous session's last activity: not the
-                # flush's, so a peer's. The next <delay/> may still be.
+                      && (($offlineFloor ne "" && $ts < $offlineFloor - $skew)
+                          || ($heardFloor ne "" && $ts < $heardFloor))} {
+                # Before the previous session's last activity, or before
+                # its stream was last heard: not the flush's, so a peer's.
+                # The next <delay/> may still be.
                 continue
             }
             return [expr {min($ts, $now)}]
