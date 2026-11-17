@@ -47,7 +47,7 @@ set ht_env [tacky_env -mock conn -account $acc -extra-setup {
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told
 }]
 
 # Turn the event loop until $script is true, three seconds at most.
@@ -560,7 +560,7 @@ set ht_mem_env [tacky_env -mock conn -account $acc -backend-args {-transfer memo
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told
 }]
 
 test history-transfer-host-uploads-the-parts {where the backend moves no files the sender hands each part to the host with its slot, and the ticket names the slot's GET URL once the host says it is up} \
@@ -634,7 +634,7 @@ test history-transfer-host-fetch-that-fails-ends-the-transfer {a part the host c
 
 # -- the device that asks ----------------------------------------------------
 
-test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read; OMEMO trust is left as it was} \
+test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read, and tells each chat as a catch-up does (message <CatchupDone> with the count kept there), so an open one reads its page again; OMEMO trust is left as it was} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
@@ -643,6 +643,8 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             {*}$store absorbUnreadable bob@example.com \
                 [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid bob@example.com] not_for_us
         }
+        set ::ht_told {}
+        tacky listen message <CatchupDone> [list apply {{ev} { lappend ::ht_told [dict get $ev -jid] [dict get $ev -count] }}]
         set sid [ht_asked $other]
         set shown [ht_event <Accepted>]
         $::_client historytransfer confirm -id $sid
@@ -653,8 +655,8 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             [expr {[dict get $shown -sas] eq [dict get $::ht_x($sid) sas] && [dict get $shown -sas_emoji] eq [ht_code $sid]
                 && $::ht_revealed}] [xsearch [ht_answer t1] -get @type] \
             [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] \
-            [{*}$store unreadCount bob@example.com] [ht_row 777] [ht_event <Done>]
-    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} \
+            [{*}$store unreadCount bob@example.com] [ht_row 777] $::ht_told [ht_event <Done>]
+    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} {bob@example.com 2} \
         [list -id * -role receiver -count 2 -skipped 0 -chats bob@example.com]] -match glob
 
 test history-transfer-receiver-marks-what-was-handed-over {a kept row carries the sending device's id and no sender fingerprint: it is not shown as read and trusted here} \
@@ -686,9 +688,11 @@ test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the rea
         ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
             [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"]]]]]
         ht_until {[ht_event <Done>] ne ""}
+        # What a catch-up's <CatchupDone> would alert for: the live message
+        # alone, never a handed-over one above the mark.
         list [ht_bodies bob@example.com] [dict get [{*}$store ownRead bob@example.com] read_ts] \
-            [{*}$store unreadCount bob@example.com]
-    } -result {{{secret one} {live, unread} {secret two}} 1000000 2}
+            [{*}$store unreadCount bob@example.com] [lmap r [{*}$store unreadTail bob@example.com 0 10] { lindex $r 3 }]
+    } -result {{{secret one} {live, unread} {secret two}} 1000000 2 {{live, unread}}}
 
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {

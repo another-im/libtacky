@@ -1603,13 +1603,17 @@ snit::type tacky_messagestore {
     }
 
     # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments silent}.
+    # A row another device of ours handed over (transferred_from) was read
+    # there and never alerts here, though it may stand above the read mark
+    # (markTransferredRead stops below a live unread message).
     method unreadTail {chatJid floorTs limit} {
         set floorTs [Int $floorTs]
         set limit [Int $limit]
         set out {}
         $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
-              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND timestamp > $floorTs
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
+              AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
             ORDER BY timestamp DESC LIMIT $limit} r {

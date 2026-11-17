@@ -215,7 +215,10 @@ A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
 its last one. A chat's read mark moves up to its newest kept message, but
 not past a message this device received itself and has not read
-(`messagestore markTransferredRead`).
+(`messagestore markTransferredRead`). Each chat that gained rows is then
+told as a catch-up tells it, message `<CatchupDone>` with the count kept
+there, so a host reads an open chat's page again; a kept row never
+alerts.
 
 ### 3.6 Which device
 

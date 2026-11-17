@@ -931,6 +931,7 @@ snit::type tacky_historytransfer {
         dict set Out count 0
         dict set Out skipped 0
         dict set Out chats {}
+        dict set Out kept {}
         $self FetchNext
     }
 
@@ -1054,6 +1055,7 @@ snit::type tacky_historytransfer {
         set count 0
         set skipped 0
         set chats [dict get $Out chats]
+        set kept [dict get $Out kept]
         set rows {}
         foreach bytes $page {
             set row ""
@@ -1080,10 +1082,12 @@ snit::type tacky_historytransfer {
             incr count
             set chat [dict get $row chat_jid]
             if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
+            dict set kept $chat [expr {[dict getdef $kept $chat 0] + 1}]
         }
         dict incr Out count $count
         dict incr Out skipped $skipped
         dict set Out chats $chats
+        dict set Out kept $kept
         $self Progress out $Out import [dict get $Out count] \
             [expr {[dict get $Out count] + [dict get $Out skipped] + [llength $records]}]
         if {[llength $records]} {
@@ -1099,15 +1103,21 @@ snit::type tacky_historytransfer {
         set count [dict get $Out count]
         set skipped [dict get $Out skipped]
         set chats [dict get $Out chats]
+        set kept [dict get $Out kept]
         after cancel $OutTimer
         $self Sweep $Out
         set Out ""
         # What was handed over was read on the device that had it; a
         # message that reached this device itself and is unread stays so.
+        # Each chat is then told as a catch-up tells it (message
+        # <CatchupDone> with the count): the rows were stored beneath the
+        # ones an open chat shows, in place of the runs it shows, and a
+        # host reads that chat's page again on it (HANDBOOK).
         dict for {chat ts} $chats {
             catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
             catch {$client chatlist EmitEntry $chat}
+            $client emit message <CatchupDone> -jid $chat -count [dict getdef $kept $chat 0]
         }
         jlog inform "historytransfer: $count messages kept, $skipped here already"
         $client emit historytransfer <Done> -id $sid -role receiver -count $count \
