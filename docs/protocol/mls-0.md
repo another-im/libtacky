@@ -368,5 +368,12 @@ says `leave` and sends in the clear from then on (§3.5).
 - A message from a member whose OMEMO identity this device has not
   fetched yet when the message arrives is not opened, and not tried again
   once the identity is there.
+- A device that joined by a welcome and has not spoken yet has not looked
+  the room's members up: a stranger a member adds is applied there with no
+  notice and not counted in `strangers` until it speaks. No notice names
+  the member who removed this device.
+- A message to a room MLS is on for waits while the device holds no group
+  (until a welcome, or `disable`), with no event saying so and no time
+  limit.
 - An owner's room-wide off: `disable` is per device.
 - One-to-one chats.
