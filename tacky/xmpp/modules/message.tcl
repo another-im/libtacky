@@ -4282,8 +4282,15 @@ snit::type tacky_message {
                             && [dict getdef $msg invite_state ""] eq ""
                             && ![dict getdef $verdict delayed 0]
                             && [llength [dict get $result inserted]]} {
-                        catch {$client groupcall OnInvited $chatJid \
-                            [lindex [dict get $result inserted] 0]}
+                        # An invite to a direct Jingle session rings as a
+                        # 1:1 call does (calls <Incoming>, since 1.3.0).
+                        if {[dict getdef $inv room ""] eq ""} {
+                            catch {$client calls OnInviteRing $chatJid \
+                                [lindex [dict get $result inserted] 0]}
+                        } else {
+                            catch {$client groupcall OnInvited $chatJid \
+                                [lindex [dict get $result inserted] 0]}
+                        }
                     }
                 }
             }
@@ -4480,6 +4487,12 @@ snit::type tacky_message {
                     video [dict getdef $inv video 0] \
                     state [expr {$state eq "" ? "pending" : $state}] \
                     active [$self InCall $room] body [dict get $row body]]
+                # An invite to a direct Jingle session (since 1.3.0): its
+                # sid, the 1:1 call's (calls <Incoming>), and no room.
+                if {[dict getdef $inv sid ""] ne ""} {
+                    dict set content sid [dict get $inv sid]
+                    return $content
+                }
                 # Whether anyone is in the call: known only once its room
                 # has answered, so absent until then.
                 set live [$self CallLive [dict get $row chat_jid] [dict get $row timestamp] $room]
@@ -4502,6 +4515,16 @@ snit::type tacky_message {
     # (accept, reject, retract, left) are no messages: they patch its row
     # (ApplyCallVerdict). Someone else's, arriving live and not from
     # history, rings (groupcall OnInvited, <Invited>).
+
+    # A call invite's row moved by calls.tcl (since 1.3.0, an invite to a
+    # direct Jingle session answered there): $state joined or declined,
+    # only while it is pending, and the row re-sent.
+    method SetCallInviteState {chat ts state} {
+        set at [$messagestore inviteAt $chat $ts]
+        if {$at eq "" || [dict get $at state] ne ""} return
+        $messagestore setInviteState $chat $ts $state
+        $self EmitMessagePatch $chat $ts
+    }
 
     # Whether we are in the call in $room, as a call invite's `active` reads it.
     method InCall {room} {
@@ -4553,13 +4576,19 @@ snit::type tacky_message {
             set to ""
             switch -- $tag {
                 retract {
-                    if {!$own && [$self FromInviter $chatJid $ts $r]} { set to missed }
+                    if {!$own && [$self FromInviter $chatJid $ts $r]} {
+                        set to missed
+                        # A direct Jingle session's ring stops (since 1.3.0).
+                        if {$room eq ""} {
+                            catch {$client calls OnInviteRetracted $chatJid [dict get $r id]}
+                        }
+                    }
                 }
                 accept  { if {$own} { set to elsewhere } }
                 reject  { if {$own} { set to declined } }
             }
             set moved [expr {$tag in {accept left retract}}]
-            if {$moved} { catch {$client groupcall ForgetLiveness $room} }
+            if {$moved && $room ne ""} { catch {$client groupcall ForgetLiveness $room} }
             if {$to ne "" && $state eq ""} {
                 $messagestore setInviteState $chatJid $ts $to
                 set moved 1
@@ -14641,10 +14670,27 @@ proc ParseInvite {msgNode} {
 proc ParseCallInvite {msgNode} {
     set inv [lindex [xsearch $msgNode invite -ns urn:xmpp:call-invites:0] 0]
     if {$inv eq ""} { return "" }
+    set video [expr {[xsearch $inv -get @video] in {true 1}}]
     set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
-    if {$room eq "" || ![jid valid $room] || [jid username $room] eq ""} { return "" }
+    if {$room eq ""} {
+        # Since 1.3.0, an invite to a direct Jingle session (XEP-0482
+        # section 3.2.1): <jingle sid/> and the JID the session-initiate
+        # will come from, the sender when it names none. A 1:1 call, with
+        # no room; its sid what the session will carry (calls OnInviteRing).
+        set jn [lindex [xsearch $inv jingle -ns urn:xmpp:call-invites:0] 0]
+        if {$jn eq ""} { return "" }
+        set sid [xsearch $jn -get @sid]
+        if {![regexp {^[A-Za-z0-9._~:@+=/-]{1,128}$} $sid]} { return "" }
+        set peer [xsearch $jn -get @jid]
+        if {$peer ne "" && [jid resource $peer] eq ""} { return "" }
+        if {$peer eq ""} { set peer [xsearch $msgNode -get @from] }
+        if {$peer eq "" || ![jid valid $peer]} { return "" }
+        return [dict create kind call room "" id [xsearch $inv -get @id] \
+            video $video sid $sid peer $peer jingle_jid [xsearch $jn -get @jid]]
+    }
+    if {![jid valid $room] || [jid username $room] eq ""} { return "" }
     dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
-        video [expr {[xsearch $inv -get @video] in {true 1}}]
+        video $video
 }
 
 # XEP-0439 Quick Responses (urn:xmpp:tmp:quick-response, version 0.1.0):
@@ -14922,6 +14968,10 @@ proc LocationBody {loc} {
 
 proc CallBody {call own} {
     set what [expr {[dict get $call video] ? "video call" : "call"}]
+    if {[dict getdef $call room ""] eq ""} {
+        # A direct Jingle session's invite (since 1.3.0): no group.
+        return [expr {$own ? "You started a $what" : [string totitle $what 0 0]}]
+    }
     return [expr {$own ? "You started a group $what" : "Group $what"}]
 }
 

@@ -919,6 +919,17 @@ InviteClear), `decline` and the leave's `<left/>` answer it in the clear
 call we started (invite, retract, left), stay sealed or withheld as
 before. Rows stored before 1.2.6 carry no mark and answer as before.
 
+**A Jingle call invite rings as a propose (2026-11-17, since 1.3.0, round
+r13 lane CAL).** XEP-0482's `<invite><jingle sid jid?/></invite>` is a 1:1
+call, not a group call: message.tcl stores it as a `call_invite` row with
+the sid and no room, and calls.tcl (OnInviteRing) rings it as a XEP-0353
+propose would, through `calls <Incoming>` (the event a host already rings
+1:1 calls by), not groupcall's `<Invited>`, which names a room. `accept`
+answers XEP-0482's `<accept/>` instead of `<proceed/>` and waits for the
+initiate the same way; nothing answers a ring that does not happen (no
+busy word in XEP-0482). Inbound only: an outbound one would need the
+peer's `<accept/>` read as a proceed, and no client sends or reads them.
+
 **Meeting invitations sealed as call invites are (2026-11-17, since 1.3.0,
 round r13 lane CAL).** XEP-0483's invitations and answers in a chat whose
 OMEMO is on were refused (`MEETINGS ENCRYPTED`) since 1.2.1. They now go

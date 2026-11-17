@@ -396,6 +396,9 @@ snit::type tacky_groupcall {
             if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"} {
                 error "join: no call invite at $opts(-timestamp) in $opts(-chat)"
             }
+            if {[dict getdef [dict get $at invite] sid ""] ne ""} {
+                error "join: the invite at $opts(-timestamp) is to a one-to-one call (calls accept -sid [dict get $at invite sid])"
+            }
             set opts(-jid) [dict get $at invite room]
             set opts(-id) [dict getdef [dict get $at invite] id ""]
         }

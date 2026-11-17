@@ -3,6 +3,12 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- XEP-0482: an invite to a direct Jingle session (`<invite><jingle
+  sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
+  live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and
+  `calls reject` answer it with XEP-0482's `<accept/>` and `<reject/>`
+  and the session-initiate with that sid is taken as after a proceed.
+  `groupcall join` on such a row says to use `calls accept`.
 - XEP-0298: a conference-info user whose entity is not an `xmpp:`,
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
