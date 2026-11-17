@@ -20,7 +20,8 @@
 #   public SECRET -> P   (the real binding derives it with info; here too)
 #   armor BYTES / dearmor TEXT
 #   encrypt PLAIN -to {P ...} -sign S ?-compress 0|1? -> MESSAGE
-#   decrypt MESSAGE -key S ?-verify {P ...}? -> {plain B signed_by F valid 0|1}
+#   decrypt MESSAGE -key S ?-verify {P ...}? ?-max BYTES? -> {plain B signed_by F valid 0|1 skipped {I ...}}
+#       (signed_by "" unless the signature verified)
 #   sign DATA -key S -> SIG ; verify DATA SIG P -> 0|1
 #   secret_encrypt S PASS -> BLOB ; secret_decrypt BLOB PASS -> S
 #   info P -> {fpr F userids {U} created 0 algo ed25519 subkeys {cv25519}}
@@ -29,6 +30,10 @@ package require tacky::crypto
 
 namespace eval ::tacky::crypto::openpgp_standin {
     variable installed 0
+    # 1: decrypt answers as the binding did before LT1's d21caa9f, signed_by
+    # the issuer a signature claims even when it does not verify (valid 0):
+    # what a suite sets to show the Tcl side never trusts signed_by alone.
+    variable OldContract 0
 }
 
 proc ::tacky::crypto::openpgp_standin::Fail {name text} {
@@ -71,7 +76,7 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
         }
         encrypt {
             set plain [lindex $args 0]
-            set o [dict merge {-to {} -sign "" -compress 1} [lrange $args 1 end]]
+            set o [dict merge {-to {} -sign "" -compress 1 -claim ""} [lrange $args 1 end]]
             if {![llength [dict get $o -to]]} { Fail ARG "no recipient" }
             set rcpts [lmap p [dict get $o -to] { dict get [Key $p] id }]
             set signer ""
@@ -80,11 +85,14 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
                 if {[dict get $s kind] ne "S"} { Fail KEY "-sign needs a secret key" }
                 set signer [dict get $s id]
             }
+            # -claim FPR (the stand-in's alone): a signature that does not
+            # verify but whose issuer subpacket names FPR.
+            if {[dict get $o -claim] ne ""} { set signer "claim:[string toupper [dict get $o -claim]]" }
             return "TPGM[list $rcpts $signer $plain]"
         }
         decrypt {
             set msg [lindex $args 0]
-            set o [dict merge {-key "" -verify {}} [lrange $args 1 end]]
+            set o [dict merge {-key "" -verify {} -max 67108864} [lrange $args 1 end]]
             if {[string range $msg 0 3] ne "TPGM" || [catch {lassign [string range $msg 4 end] rcpts signer plain}]
                     || [catch {llength [string range $msg 4 end]} n] || $n != 3} {
                 Fail MESSAGE "not an OpenPGP message"
@@ -92,11 +100,24 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
             set k [Key [dict get $o -key]]
             if {[dict get $k kind] ne "S"} { Fail KEY "-key needs a secret key" }
             if {[dict get $k id] ni $rcpts} { Fail DECRYPT "no key to open the message" }
+            if {[string length $plain] > [dict get $o -max]} { Fail MESSAGE "the plaintext is over -max" }
+            # LT1's contract (d21caa9f): signed_by only for a signature that
+            # verified, valid 1 exactly then; skipped the -verify keys that
+            # do not parse.
             set valid 0
-            foreach p [dict get $o -verify] {
-                if {[dict get [Key $p] id] eq $signer && $signer ne ""} { set valid 1 }
+            set skipped {}
+            if {[string match claim:* $signer]} {
+                set claimed [string range $signer 6 end]
+                return [dict create plain $plain valid 0 skipped {} \
+                    signed_by [expr {$::tacky::crypto::openpgp_standin::OldContract ? $claimed : ""}]]
             }
-            return [dict create plain $plain signed_by [expr {$signer eq "" ? "" : [Hex $signer]}] valid $valid]
+            set i -1
+            foreach p [dict get $o -verify] {
+                incr i
+                if {[catch {Key $p} pk]} { lappend skipped $i; continue }
+                if {[dict get $pk id] eq $signer && $signer ne ""} { set valid 1 }
+            }
+            return [dict create plain $plain signed_by [expr {$valid ? [Hex $signer] : ""}] valid $valid skipped $skipped]
         }
         sign {
             set k [Key [dict get [lrange $args 1 end] -key]]

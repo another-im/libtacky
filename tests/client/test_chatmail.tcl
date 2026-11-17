@@ -14,9 +14,36 @@ package require tacky::testhelpers
 package require tacky::mailfixture
 
 set ::mf::common [::mf::makeEnv]
+# The stand-in's claimed-issuer mode drives the C1 cases; the real binding
+# cannot forge a claim (its own tests pin the contract).
+testConstraint openpgpStandin $::tacky::crypto::openpgp_standin::installed
 
 proc ::mf::bobJid {} { ::mf::contact c bob@example.org }
 proc ::mf::annJid {} { ::mf::contact e ann@another.im }
+# A malicious gateway's mail to client CL: the stanza from FROMJID, its
+# <mail from> MAILFROM, the inner message composed of OPTS, encrypted to CL
+# (and -to keys), signed with -sign (a secret key, "" for none), with the
+# outer -outer headers and -type chat|groupchat.
+proc ::mf::forge {cl fromJid mailFrom opts args} {
+    set o [dict merge [dict create -sign "" -to {} -outer {} -type chat] $args]
+    if {![dict exists $opts msgid]} { dict set opts msgid Mr.forged[clock microseconds]@[lindex [split $mailFrom @] 1] }
+    set msgid [dict get $opts msgid]
+    set c [::tacky::xmpp::chatmail compose $opts]
+    set ea [list -to [list [$cl ox public] {*}[dict get $o -to]]]
+    if {[dict get $o -sign] ne ""} { lappend ea -sign [dict get $o -sign] }
+    if {[dict exists $o -claim]} { lappend ea -claim [dict get $o -claim] }
+    set ct [::tacky::crypto::openpgp encrypt [dict get $c message] {*}$ea]
+    $cl conn feed [j message -type [dict get $o -type] -from $fromJid -to [bare $cl] -id $msgid {
+        j mail -ns $::mf::NS -id $msgid -from $mailFrom {
+            j to -body [bare $cl]
+            foreach {k v} [dict get $o -outer] { j header -name $k -body $v }
+            j encrypted -body [binary encode base64 $ct]
+        }
+    }]
+    ::mf::pump
+    return $msgid
+}
+
 proc ::mf::rowsOf {cl chat} {
     lmap r [$cl message messagestore rows $chat] {
         if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
@@ -358,6 +385,226 @@ test chatmail-securejoin-into-a-group {
         [dict get [e chatmail contact -jid [::mf::annJid]] verified] \
         [lsearch -inline [lmap e [::mf::events chatmail <SecureJoin>] { list [dict get $e -role] [dict get $e -step] [dict get $e -group] }] {joiner done *}]
 } -result {1 abcdefghijk@delta.example.org {ann@another.im bob@example.org} {ann@another.im bob@example.org} Team 1 {joiner done abcdefghijk}}
+
+test chatmail-untrusted-sender-until-securejoin {
+    a signed mail from a sender not verified, and an unsigned one, are untrusted_sender in the row a host gets; after SecureJoin a signed mail from that sender is not; our own row is not
+} {*}$::mf::common -body {
+    ::mf::hello
+    set dict [list apply {{cl chat} { $cl message messagestore RowToDict [::mf::last $cl $chat] }}]
+    set signed [dict getdef [{*}$dict e [::mf::annJid]] untrusted_sender 0]
+    # An unsigned mail from ann (encrypted to bob, no signature).
+    set c [::tacky::xmpp::chatmail compose [dict create from {addr ann@another.im} to {bob@example.org} \
+        msgid Mr.unsigned0000001@another.im text "unsigned"]]
+    set ct [::tacky::crypto::openpgp encrypt [dict get $c message] -to [list [e ox public]]]
+    e conn feed [j message -type chat -from [::mf::annJid] -to bob@example.org -id Mr.unsigned0000001@another.im {
+        j mail -ns urn:tacky:mail:0 -id Mr.unsigned0000001@another.im -from ann@another.im {
+            j encrypted -body [binary encode base64 $ct]
+        }
+    }]
+    ::mf::pump
+    set unsignedRow [{*}$dict e [::mf::annJid]]
+    dict set unsignedRow body [dict get [::mf::last e [::mf::annJid]] body]
+    set ownRow [{*}$dict c [::mf::bobJid]]
+    set code [dict get [c chatmail invite] code]
+    e chatmail join -code $code
+    ::mf::pump
+    c message send -chat [::mf::bobJid] -body "verified now"
+    ::mf::pump
+    set after [{*}$dict e [::mf::annJid]]
+    dict set after body [dict get [::mf::last e [::mf::annJid]] body]
+    list $signed [dict get $unsignedRow body] [dict getdef $unsignedRow untrusted_sender 0] \
+        [dict getdef $ownRow untrusted_sender 0] [dict get $after body] [dict getdef $after untrusted_sender 0]
+} -result {1 unsigned 1 0 {verified now} 0}
+
+# ---- a malicious gateway (REVIEW-libtacky.md C1-M2) ---------------------------
+
+test chatmail-spoof-c1-forged-contact-confirm {
+    C1: the joiner waits at auth-sent; the gateway forges a contact-confirm "from ann" whose signature does not verify but claims the code's fingerprint, with its own key in the outer and inner Autocrypt: nothing is verified and the join still waits; ann's genuine signed confirm then verifies her key, the code's
+} -constraints openpgpStandin {*}$::mf::common -body {
+    ::mf::hello
+    set eve [::tacky::crypto::openpgp keygen Eve ann@another.im]
+    set annPub [c ox public]
+    e chatmail Put join/ann@another.im [dict create fpr [c ox fingerprint] inv i1 auth a1 gid "" group "" \
+        step auth-sent at [clock seconds] key [binary encode base64 $annPub]]
+    set evil [::tacky::xmpp::chatmail::autocrypt header ann@another.im [dict get $eve public]]
+    # A signature that does not verify, its issuer claiming the code's
+    # fingerprint, answered by the old binding contract (signed_by the
+    # claim, valid 0): the Tcl side must look at valid.
+    set ::tacky::crypto::openpgp_standin::OldContract 1
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        text "Secure-Join: vc-contact-confirm" securejoin {Secure-Join vc-contact-confirm} autocrypt $evil] \
+        -claim [c ox fingerprint] -outer [list Autocrypt $evil]
+    set ::tacky::crypto::openpgp_standin::OldContract 0
+    set mid [list [dict get [e chatmail contact -jid [::mf::annJid]] verified] \
+        [expr {[dict get [e chatmail Get join/ann@another.im] step] eq "auth-sent"}]]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        text "Secure-Join: vc-contact-confirm" securejoin {Secure-Join vc-contact-confirm} \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@another.im $annPub]] -sign [c ox secret]
+    set ct [e chatmail contact -jid [::mf::annJid]]
+    list {*}$mid [dict get $ct verified] [expr {[dict get $ct fpr] eq [c ox fingerprint]}]
+} -result {0 1 1 1}
+
+test chatmail-spoof-c1-unsigned-auth-required {
+    C1: a vc-auth-required "from ann" whose signature does not verify but claims the code's fingerprint does not move the join on
+} -constraints openpgpStandin {*}$::mf::common -body {
+    ::mf::hello
+    e chatmail Put join/ann@another.im [dict create fpr [c ox fingerprint] inv i1 auth a1 gid "" group "" \
+        step requested at [clock seconds]]
+    set n [llength [::mf::mails e]]
+    set ::tacky::crypto::openpgp_standin::OldContract 1
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        text x securejoin {Secure-Join vc-auth-required}] -claim [c ox fingerprint]
+    set ::tacky::crypto::openpgp_standin::OldContract 0
+    list [dict get [e chatmail Get join/ann@another.im] step] [expr {[llength [::mf::mails e]] - $n}]
+} -result {requested 0}
+
+test chatmail-spoof-c2-forged-member-added {
+    C2: a group join at auth-sent; an unsigned vg-member-added naming bob, and one signed by another key, do not end it; the inviter's signed one does, with the code's key
+} {*}$::mf::common -body {
+    ::mf::hello
+    set eve [::tacky::crypto::openpgp keygen Eve ann@another.im]
+    e chatmail Put join/ann@another.im [dict create fpr [c ox fingerprint] inv i1 auth a1 gid abcdefghijk \
+        group Team step auth-sent at [clock seconds] key [binary encode base64 [c ox public]]]
+    set opts [dict create from {addr ann@another.im} to {bob@example.org} text "Member bob added." \
+        msgid Gr.abcdefghijk.x1@another.im group {id abcdefghijk name Team} member_added bob@example.org \
+        securejoin {Secure-Join vg-member-added}]
+    ::mf::forge e [::mf::annJid] ann@another.im $opts
+    dict set opts msgid Gr.abcdefghijk.x2@another.im
+    ::mf::forge e [::mf::annJid] ann@another.im $opts -sign [dict get $eve secret]
+    set mid [list [expr {[e chatmail Get join/ann@another.im] ne ""}] [dict get [e chatmail contact -jid [::mf::annJid]] verified]]
+    dict set opts msgid Gr.abcdefghijk.x3@another.im
+    ::mf::forge e [::mf::annJid] ann@another.im $opts -sign [c ox secret]
+    list {*}$mid [expr {[e chatmail Get join/ann@another.im] ne ""}] [dict get [e chatmail contact -jid [::mf::annJid]] verified]
+} -result {1 0 0 1}
+
+test chatmail-spoof-h1-outer-headers-fill-nothing {
+    H1: ann's genuine signed text, the gateway adding outer Chat-Delete and Chat-Edit naming ann's own earlier message (and a member-added, a SecureJoin step): the row is the text, ann's earlier message is neither retracted nor edited
+} {*}$::mf::common -body {
+    ::mf::hello
+    # ann's own earlier message: what she could retract or edit herself.
+    set mine [lindex [lmap r [::mf::rowsOf e [::mf::annJid]] { if {[dict get $r own_id] ne ""} continue; set r }] 0]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} text "plain words"] \
+        -sign [c ox secret] -outer [list Chat-Delete <[dict get $mine origin_id]> Chat-Edit <[dict get $mine origin_id]> \
+            Chat-Group-Member-Added eve@evil.example Secure-Join vc-contact-confirm]
+    set mine2 [e message messagestore rowAt [::mf::annJid] [dict get $mine timestamp]]
+    list [dict get [::mf::last e [::mf::annJid]] body] [dict get $mine2 retracted] [dict get $mine2 body]
+} -result {{plain words} 0 {hi bob}}
+
+test chatmail-spoof-h2-group-members {
+    H2: a non-member's signed member-added, an unsigned one, and a replay of an old member-added after the member was removed change nothing; the member's own signed changes do
+} {*}$::mf::common -body {
+    ::mf::hello
+    set carol [::tacky::crypto::openpgp keygen Carol carol@example.net]
+    e chatmail PutGroup abcdefghijk [dict create id abcdefghijk name Team members {ann@another.im bob@example.org} changed_at 0]
+    set g [dict create id abcdefghijk name Team]
+    set base [dict create to {bob@example.org} group $g text x]
+    # carol, no member, signed
+    ::mf::forge e [::mf::contact e carol@example.net] carol@example.net [dict merge $base [dict create \
+        from {addr carol@example.net} msgid Gr.abcdefghijk.c1@example.net member_added carol@example.net]] -sign [dict get $carol secret]
+    # unsigned "from ann"
+    ::mf::forge e [::mf::annJid] ann@another.im [dict merge $base [dict create \
+        from {addr ann@another.im} msgid Gr.abcdefghijk.u1@another.im member_added eve@evil.example]]
+    set m1 [lsort [dict get [e chatmail Group abcdefghijk] members]]
+    # ann adds dave (date 1000), removes him (date 2000), the add replayed
+    set add [dict merge $base [dict create from {addr ann@another.im} to {bob@example.org dave@example.com} \
+        msgid Gr.abcdefghijk.a1@another.im member_added dave@example.com date 1794900000]]
+    ::mf::forge e [::mf::annJid] ann@another.im $add -sign [c ox secret]
+    set m2 [lsort [dict get [e chatmail Group abcdefghijk] members]]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict merge $base [dict create from {addr ann@another.im} \
+        msgid Gr.abcdefghijk.r1@another.im member_removed dave@example.com date 1794901000]] -sign [c ox secret]
+    ::mf::forge e [::mf::annJid] ann@another.im $add -sign [c ox secret]
+    dict set add msgid Gr.abcdefghijk.a2@another.im
+    ::mf::forge e [::mf::annJid] ann@another.im $add -sign [c ox secret]
+    list $m1 $m2 [lsort [dict get [e chatmail Group abcdefghijk] members]]
+} -result {{ann@another.im bob@example.org} {ann@another.im bob@example.org dave@example.com} {ann@another.im bob@example.org}}
+
+test chatmail-spoof-h3-gossip-and-cards {
+    H3: gossip in an unsigned mail, gossip for an address not among the inner recipients, and a card's key in an unsigned mail teach no key; signed gossip for a recipient does
+} {*}$::mf::common -body {
+    ::mf::hello
+    set carol [::tacky::crypto::openpgp keygen Carol carol@example.net]
+    set g [::tacky::xmpp::chatmail::autocrypt header carol@example.net [dict get $carol public] nopreference]
+    set card "BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:dave@example.com\r\nKEY:data:application/pgp-keys;base64,[binary encode base64 [dict get $carol public]]\r\nEND:VCARD\r\n"
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org carol@example.net} \
+        text a gossip [list $g] files [list [list name d.vcf mime text/vcard data $card]]]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        text b gossip [list $g]] -sign [c ox secret]
+    set before [list [dict get [e chatmail contact -jid [::mf::contact e carol@example.net]] source] \
+        [dict get [e chatmail contact -jid [::mf::contact e dave@example.com]] source]]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org carol@example.net} \
+        text c gossip [list $g]] -sign [c ox secret]
+    list {*}$before [dict get [e chatmail contact -jid [::mf::contact e carol@example.net]] source]
+} -result {{} {} gossip}
+
+test chatmail-spoof-m1-another-contacts-mail {
+    M1: a stanza from carol's JID carrying ann's genuine signed mail is not filed in carol's chat with a lock: it is the notice
+} {*}$::mf::common -body {
+    ::mf::hello
+    ::mf::forge e [::mf::contact e carol@example.net] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        text "from ann"] -sign [c ox secret]
+    set r [::mf::last e [::mf::contact e carol@example.net]]
+    list [dict get $r body] [dict get $r sender_fp]
+} -result {{Encrypted message (Delta Chat)} {}}
+
+test chatmail-spoof-m2-outer-autocrypt-on-encrypted-mail {
+    M2: an encrypted mail's outer Autocrypt header (the gateway's) changes no key; ann's key stays the one her signed inner header gave
+} {*}$::mf::common -body {
+    ::mf::hello
+    set eve [::tacky::crypto::openpgp keygen Eve ann@another.im]
+    # The inner Date an hour back, as real mail's is: the gateway's outer
+    # header (stamped now) must still not win.
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} text hi \
+        date [expr {[clock seconds] - 3600}] \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@another.im [c ox public]]] -sign [c ox secret] \
+        -outer [list Autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@another.im [dict get $eve public]]]
+    expr {[dict get [e chatmail Peer ann@another.im] public_key] eq [c ox public]}
+} -result 1
+
+test chatmail-spoof-n1-gateway-as-a-verified-member {
+    N1: bob has verified ann; the gateway signs a group mail "from ann" with its own key (named in the mail's own inner Autocrypt), adding eve and gossiping eve's key: refused, eve learns nothing and gets no group mail; ann's verified key stays
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    e chatmail join -code [dict get [c chatmail invite] code]
+    ::mf::pump
+    set eve [::tacky::crypto::openpgp keygen Eve eve@evil.example]
+    set gw [::tacky::crypto::openpgp keygen Gw ann@another.im]
+    e chatmail PutGroup abcdefghijk [dict create id abcdefghijk name Team members {ann@another.im bob@example.org} changed_at 0]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} \
+        to {bob@example.org eve@evil.example} msgid Gr.abcdefghijk.n1@another.im group {id abcdefghijk name Team} \
+        member_added eve@evil.example text "eve joins" \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@another.im [dict get $gw public]] \
+        gossip [list [::tacky::xmpp::chatmail::autocrypt header eve@evil.example [dict get $eve public] nopreference]]] \
+        -sign [dict get $gw secret]
+    set n [llength [::mf::mails e]]
+    e chatmail Deliver [dict create kind message chat abcdefghijk@delta.example.org \
+        msgid [::tacky::xmpp::chatmail::groups msgid example.org abcdefghijk] text "team only" files {} location ""]
+    ::mf::pump
+    set m [lindex [::mf::mails e] end]
+    list [lsort [dict get [e chatmail Group abcdefghijk] members]] \
+        [dict get [e chatmail contact -jid [::mf::contact e eve@evil.example]] source] \
+        [lsort [xsearch $m mail to -gather body]] \
+        [expr {[dict get [e chatmail contact -jid [::mf::annJid]] fpr] eq [c ox fingerprint]}] \
+        [dict get [e chatmail contact -jid [::mf::annJid]] verified]
+} -result {{ann@another.im bob@example.org} {} ann@another.im 1 1}
+
+test chatmail-l4-cleartext-retraction-of-an-encrypted-row {
+    L4: a plain XEP-0424 retraction from the gateway naming ann's encrypted row does not hide it; ann's own encrypted Chat-Delete does
+} {*}$::mf::common -body {
+    ::mf::hello
+    set row [lindex [lmap r [::mf::rowsOf e [::mf::annJid]] { if {[dict get $r own_id] ne ""} continue; set r }] 0]
+    set id [dict get $row origin_id]
+    e conn feed [j message -type chat -from [::mf::annJid] -to bob@example.org -id x-ret1 {
+        j retract -ns urn:xmpp:message-retract:1 -id $id
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+        j body -body "Message retracted"
+    }]
+    ::mf::pump
+    set mid [dict get [e message messagestore rowAt [::mf::annJid] [dict get $row timestamp]] retracted]
+    ::mf::forge e [::mf::annJid] ann@another.im [dict create from {addr ann@another.im} to {bob@example.org} \
+        delete_of [list $id]] -sign [c ox secret]
+    list $mid [dict get [e message messagestore rowAt [::mf::annJid] [dict get $row timestamp]] retracted]
+} -result {0 1}
 
 # ---- groups ------------------------------------------------------------------------
 

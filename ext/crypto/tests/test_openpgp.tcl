@@ -101,7 +101,8 @@ check "decrypt: signed by ann" {[dict get $d signed_by] eq $aFpr}
 check "decrypt: valid" {[dict get $d valid] == 1}
 check "decrypt: the sender reads her own copy" {[dict get [tacky::crypto::openpgp decrypt $msg -key $aSec] plain] eq $plain}
 set d [tacky::crypto::openpgp decrypt $msg -key $bSec]
-check "decrypt: no verifying keys: signer named, not valid" {[dict get $d signed_by] eq $aFpr && [dict get $d valid] == 0}
+check "decrypt: no verifying keys: no signer, not valid" {[dict get $d signed_by] eq "" && [dict get $d valid] == 0}
+check "decrypt: the answer's keys" {[lsort [dict keys $d]] eq {plain signed_by skipped valid}}
 set d [tacky::crypto::openpgp decrypt [tacky::crypto::openpgp armor $msg] -key $bSec -verify [list $aPub]]
 check "decrypt: an armored message" {[dict get $d valid] == 1}
 set u [tacky::crypto::openpgp encrypt abc -to [list $bPub] -compress 0]
@@ -119,6 +120,30 @@ check "encrypt: an unknown option is a Tcl error" {[string match "other:*" [errn
 check "encrypt: an option without a value" {[errname {tacky::crypto::openpgp encrypt x -to}] ne ""}
 check "decrypt: not to this key is DECRYPT" {[errname {tacky::crypto::openpgp decrypt $u -key $aSec}] eq "DECRYPT"}
 check "decrypt: junk is MESSAGE" {[errname {tacky::crypto::openpgp decrypt junk -key $bSec}] eq "MESSAGE"}
+# Review of 2026-11-17: an unverified signature names no signer.
+set carol [tacky::crypto::openpgp keygen "" carol@example.com]
+set d [tacky::crypto::openpgp decrypt $msg -key $bSec -verify [list [dict get $carol public]]]
+check "decrypt: a signer not among -verify: signed_by empty, not ann's" {[dict get $d signed_by] eq "" && [dict get $d valid] == 0}
+# M3: a bad stored key beside a good one is skipped and reported.
+set d [tacky::crypto::openpgp decrypt $msg -key $bSec -verify [list junk $aPub ""]]
+check "decrypt: a bad key beside a good one: verified, skipped {0 2}" {[dict get $d valid] == 1 && [dict get $d signed_by] eq $aFpr && [dict get $d skipped] eq {0 2}}
+set d [tacky::crypto::openpgp decrypt $msg -key $bSec -verify [list junk]]
+check "decrypt: only a bad key: still decrypts, unverified" {[dict get $d plain] eq $plain && [dict get $d valid] == 0 && [dict get $d skipped] eq {0}}
+# M4: a ZLIB bomb stops at -max, and at 64 MiB by default.
+set bomb [tacky::crypto::openpgp encrypt [string repeat \0 [expr {2 << 20}]] -to [list $bPub]]
+check "a 2 MiB bomb is a few KiB" {[string length $bomb] < 16384}
+check "decrypt: past -max is MESSAGE" {[errname {tacky::crypto::openpgp decrypt $bomb -key $bSec -max 1048576}] eq "MESSAGE"}
+check "decrypt: at -max passes" {[string length [dict get [tacky::crypto::openpgp decrypt $bomb -key $bSec -max [expr {2 << 20}]] plain]] == 2 << 20}
+check "decrypt: -max 0 is ARG" {[errname {tacky::crypto::openpgp decrypt $bomb -key $bSec -max 0}] eq "ARG"}
+check "decrypt: -max over 256 MiB is ARG" {[errname {tacky::crypto::openpgp decrypt $bomb -key $bSec -max 268435457}] eq "ARG"}
+set t [clock microseconds]
+set bigbomb [tacky::crypto::openpgp encrypt [string repeat \0 [expr {(64 << 20) + 1}]] -to [list $bPub]]
+check "a 64 MiB + 1 bomb is under 1 MiB" {[string length $bigbomb] < 1048576}
+check "decrypt: 64 MiB + 1 is refused by default" {[errname {tacky::crypto::openpgp decrypt $bigbomb -key $bSec}] eq "MESSAGE"}
+puts "64 MiB bomb made and refused: [expr {[clock microseconds] - $t}] us"
+unset bigbomb
+set sbomb [tacky::crypto::openpgp symmetric_encrypt [string repeat \0 [expr {2 << 20}]] pw]
+check "symmetric_decrypt: past -max is MESSAGE" {[errname {tacky::crypto::openpgp symmetric_decrypt $sbomb pw -max 1048576}] eq "MESSAGE"}
 check "decrypt: no -key is ARG" {[errname {tacky::crypto::openpgp decrypt $u}] eq "ARG"}
 check "decrypt: a public key is KEY" {[errname {tacky::crypto::openpgp decrypt $u -key $bPub}] eq "KEY"}
 binary scan $msg c* vals
@@ -152,6 +177,8 @@ check "sign: a public key is KEY" {[errname {tacky::crypto::openpgp sign data -k
 set s [tacky::crypto::openpgp symmetric_encrypt vc-request-pubkey "auth token" -sign $aSec]
 set d [tacky::crypto::openpgp symmetric_decrypt $s "auth token" -verify [list $bPub $aPub]]
 check "symmetric: round trip, signed" {[dict get $d plain] eq "vc-request-pubkey" && [dict get $d signed_by] eq $aFpr && [dict get $d valid] == 1}
+set d [tacky::crypto::openpgp symmetric_decrypt $s "auth token" -verify [list [dict get $carol public] junk]]
+check "symmetric: unverified names no signer, bad key skipped" {[dict get $d signed_by] eq "" && [dict get $d valid] == 0 && [dict get $d skipped] eq {1}}
 set d [tacky::crypto::openpgp symmetric_decrypt [tacky::crypto::openpgp symmetric_encrypt x pw] pw]
 check "symmetric: unsigned" {[dict get $d plain] eq "x" && [dict get $d signed_by] eq "" && [dict get $d valid] == 0}
 check "symmetric: wrong passphrase is DECRYPT" {[errname {tacky::crypto::openpgp symmetric_decrypt $s "auth tokem"}] eq "DECRYPT"}

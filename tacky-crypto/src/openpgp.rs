@@ -36,7 +36,7 @@
 //!
 //! Decryption reads both SEIPD versions (never the malleable SED packet),
 //! checks a SEIPDv1 message's MDC before any plaintext is released, and
-//! stops at [`MAX_PLAIN`] bytes of plaintext. Secret key material is zeroed
+//! stops at a caller's limit of plaintext ([`DEFAULT_PLAIN`] unless named). Secret key material is zeroed
 //! when dropped (rPGP's key types do it themselves; the plaintexts this
 //! module returns are [`Zeroizing`]).
 //!
@@ -67,10 +67,15 @@ use pgp::types::{
 use rand_core_06::OsRng;
 use zeroize::Zeroizing;
 
-/// The most plaintext a decryption returns: 256 MiB. A compressed message
-/// can claim any size; one that inflates past this is refused, and nothing
-/// of it is returned.
+/// The most plaintext a decryption may be asked to return: 256 MiB.
 pub const MAX_PLAIN: usize = 256 << 20;
+
+/// The plaintext a decryption returns when its caller names no limit:
+/// 64 MiB, what the chatmail MIME reader takes. A compressed message can
+/// claim any size; inflating stops one byte past the limit, the message is
+/// refused ([`Error::Message`]) and nothing of it is returned (review of
+/// 2026-11-17, M4: a ZLIB bomb held 256 MiB before).
+pub const DEFAULT_PLAIN: usize = 64 << 20;
 
 /// The symmetric cipher of every message this module writes but the
 /// backup's, chatmail core's choice.
@@ -88,7 +93,7 @@ pub enum Error {
     /// the operation with (no encryption subkey).
     Key,
     /// Data that is not the OpenPGP message, signature or armor the call
-    /// reads, or a plaintext over [`MAX_PLAIN`].
+    /// reads, or a plaintext over the caller's limit.
     Message,
     /// The message is not encrypted to this key or passphrase, or does not
     /// decrypt (its integrity check fails).
@@ -130,12 +135,18 @@ pub struct Keypair {
 pub struct Decrypted {
     /// The literal data.
     pub plain: Zeroizing<Vec<u8>>,
-    /// The fingerprint of the key that signed it: the primary fingerprint of
-    /// the verifying key whose signature checked, else the issuer
-    /// fingerprint the first signature names (unverified), else empty.
+    /// The primary fingerprint of the verifying key whose signature checked,
+    /// else empty. Never the issuer an unverified signature claims (review
+    /// of 2026-11-17: callers took a claimed issuer for proof).
     pub signed_by: String,
-    /// Whether a signature checked against one of the verifying keys.
+    /// Whether a signature checked against one of the verifying keys: 1
+    /// exactly when `signed_by` is not empty.
     pub valid: bool,
+    /// The indexes (0-based) of the verifying keys that did not read as
+    /// keys and were skipped: one bad stored key does not make a sender's
+    /// mail undecryptable (review of 2026-11-17, M3), and the caller learns
+    /// which one to drop.
+    pub skipped: Vec<usize>,
 }
 
 /// One subkey of [`KeyInfo`].
@@ -512,10 +523,27 @@ fn verifiers(key: &SignedPublicKey) -> Vec<&dyn pgp::types::VerifyingKey> {
     out
 }
 
-/// Reads a decrypted message to its end (at most [`MAX_PLAIN`] bytes) and
-/// checks its signatures against `verify`.
-fn finish_read(msg: Message<'_>, verify: &[&[u8]]) -> Result<Decrypted> {
-    let keys = verify.iter().map(|k| read_public(k)).collect::<Result<Vec<_>>>()?;
+/// A caller's plaintext limit: 0 is [`DEFAULT_PLAIN`]; over [`MAX_PLAIN`]
+/// is refused.
+fn plain_limit(max: usize) -> Result<usize> {
+    match max {
+        0 => Ok(DEFAULT_PLAIN),
+        n if n <= MAX_PLAIN => Ok(n),
+        _ => Err(Error::Arg),
+    }
+}
+
+/// Reads a decrypted message to its end (at most `max` bytes) and checks
+/// its signatures against the keys of `verify` that read as keys.
+fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypted> {
+    let mut keys = Vec::with_capacity(verify.len());
+    let mut skipped = Vec::new();
+    for (i, k) in verify.iter().enumerate() {
+        match read_public(k) {
+            Ok(key) => keys.push(key),
+            Err(_) => skipped.push(i),
+        }
+    }
     let mut msg = msg.decompress().map_err(|_| Error::Message)?;
     // A compressed packet inside another (no writer of ours makes one, but
     // the grammar allows it), a few levels deep.
@@ -529,9 +557,9 @@ fn finish_read(msg: Message<'_>, verify: &[&[u8]]) -> Result<Decrypted> {
         return Err(Error::Message);
     }
     let mut plain = Zeroizing::new(Vec::new());
-    let read = (&mut msg).take(MAX_PLAIN as u64 + 1).read_to_end(&mut plain);
+    let read = (&mut msg).take(max as u64 + 1).read_to_end(&mut plain);
     match read {
-        Ok(n) if n <= MAX_PLAIN => {}
+        Ok(n) if n <= max => {}
         _ => return Err(Error::Message),
     }
     let (mut signed_by, mut valid) = (String::new(), false);
@@ -547,19 +575,15 @@ fn finish_read(msg: Message<'_>, verify: &[&[u8]]) -> Result<Decrypted> {
                 }
             }
         }
-        if !valid {
-            if let Some(fpr) = reader.signature(0).and_then(|s| s.issuer_fingerprint().first().copied()) {
-                signed_by = hex(fpr);
-            }
-        }
     }
-    Ok(Decrypted { plain, signed_by, valid })
+    Ok(Decrypted { plain, signed_by, valid, skipped })
 }
 
 /// Decrypts `message` (binary or armored) with `secret` (unlocked with
 /// `passphrase` when protected) and checks its signature against each key of
-/// `verify`.
-pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]]) -> Result<Decrypted> {
+/// `verify`, returning at most `max` bytes of plaintext (0: [`DEFAULT_PLAIN`]).
+pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]], max: usize) -> Result<Decrypted> {
+    let max = plain_limit(max)?;
     let key = read_secret(secret)?;
     let pw = Password::from(passphrase);
     unlock(&key, &pw)?;
@@ -568,7 +592,7 @@ pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]
         return Err(Error::Message);
     }
     let msg = msg.decrypt(&pw, &key).map_err(|_| Error::Decrypt)?;
-    finish_read(msg, verify)
+    finish_read(msg, verify, max)
 }
 
 /// A detached signature (binary, type 0x00: binary data) over `data` by the
@@ -629,14 +653,16 @@ pub fn symmetric_encrypt(data: &[u8], passphrase: &[u8], sign: Option<(&[u8], &[
 }
 
 /// Decrypts a message encrypted under `passphrase` (either SEIPD version,
-/// any S2K rPGP reads) and checks its signature against `verify`.
-pub fn symmetric_decrypt(message: &[u8], passphrase: &[u8], verify: &[&[u8]]) -> Result<Decrypted> {
+/// any S2K rPGP reads) and checks its signature against `verify`, at most
+/// `max` bytes of plaintext (0: [`DEFAULT_PLAIN`]).
+pub fn symmetric_decrypt(message: &[u8], passphrase: &[u8], verify: &[&[u8]], max: usize) -> Result<Decrypted> {
+    let max = plain_limit(max)?;
     let msg = read_message(message)?;
     if !msg.is_encrypted() {
         return Err(Error::Message);
     }
     let msg = msg.decrypt_with_password(&Password::from(passphrase)).map_err(|_| Error::Decrypt)?;
-    finish_read(msg, verify)
+    finish_read(msg, verify, max)
 }
 
 /// XEP-0373 §5.4's secret key backup: `secret` (a transferable secret key)
@@ -659,7 +685,8 @@ pub fn secret_encrypt(secret: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
 /// The secret key inside a [`secret_encrypt`] backup (or another
 /// client's), binary; [`Error::Key`] when what decrypts is no secret key.
 pub fn secret_decrypt(blob: &[u8], passphrase: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    let d = symmetric_decrypt(blob, passphrase, &[])?;
+    // A transferable secret key is kilobytes; 1 MiB is room for any.
+    let d = symmetric_decrypt(blob, passphrase, &[], 1 << 20)?;
     let key = read_secret(&d.plain)?;
     Ok(Zeroizing::new(key.to_bytes().map_err(|_| Error::Key)?))
 }

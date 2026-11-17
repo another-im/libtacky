@@ -12905,7 +12905,9 @@ snit::type tacky_message {
         if {$by ne "" && ![jid valid $by]} { set by "" }
         set r [dict create target_id $targetId from $rawFrom \
             sender [$self resolveSender $chatJid $msgNode] \
-            moderated_by $by reason $reason]
+            moderated_by $by reason $reason \
+            encryption [expr {[dict exists $msgNode openpgp_decrypted] ? "openpgp" : ""}] \
+            sender_fp [dict getdef $msgNode sender_fp ""]]
         lassign [$self PatchTarget $chatJid retract $r] found row
         if {!$found} {
             dict set r pending 1
@@ -12932,6 +12934,17 @@ snit::type tacky_message {
     # equal to that id is an occupant's choice and names nothing of the
     # room's.
     method RetractionAllowed {chatJid r row} {
+        # A Delta Chat row (chatmail.tcl, encryption openpgp) is retracted
+        # only by a mail that came encrypted itself (a decrypted
+        # Chat-Delete) and, when the row was signed, signed by the same
+        # key: a cleartext <retract/> (the gateway's rendering) or one from
+        # another key does not hide it (REVIEW-libtacky L4). Our own
+        # retraction is applied locally, never through here.
+        if {[dict get $row encryption] eq "openpgp"} {
+            if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
+            set fp [dict get $row sender_fp]
+            if {$fp ne "" && [dict getdef $r sender_fp ""] ne $fp} { return 0 }
+        }
         set rawFrom [dict get $r from]
         set targetFrom [dict get $row from_jid]
         set targetOwn [expr {[dict get $row own_id] ne ""}]
