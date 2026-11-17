@@ -309,7 +309,7 @@ Internal
   given up: their sockets are closed then, not at their own 10 s bound
   (Unix; Windows' connect cannot be cut yet).
 
-- tacky-mls (OpenMLS 0.6 with RustCrypto) and ext/mls (`tacky::mls`),
+- tacky-mls (OpenMLS 0.9 with RustCrypto) and ext/mls (`tacky::mls`),
   `make mls` / `make test-mls`, built by `all` with `WITH_MLS=1`.
 
 Rigs

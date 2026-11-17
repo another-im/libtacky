@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:mls:0` (the `<mls/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
 | **Status** | Implemented, experimental: built only with `WITH_MLS=1` (off by default), native and Android builds. features.md: 🔵 MOSTLY (rig suite on Prosody 13 and ejabberd 26.09; not tried between two real devices) |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS 0.6), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`, after Matrix's and before OMEMO's) |
+| **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS 0.9), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`, after Matrix's and before OMEMO's) |
 | **Disco feature** | `urn:tacky:mls:0`, by a build that carries `tacky::mls` |
 | **Depends on** | RFC 9420 (MLS), XEP-0045 (the room), XEP-0163 (the key packages), XEP-0384 OMEMO (the identity that vouches for a device's MLS key, and its trust), XEP-0420 (the envelope), XEP-0380 (the hint), XEP-0334 (`<store/>`) |
 
@@ -171,9 +171,9 @@ A commit:
 </message>
 ```
 
-no body, no row. A commit adds devices (at most 32, by value, with the
-committer's path), or removes leaves, or is empty (its path alone, an
-update); adds and removes are two commits in a row.
+no body, no row. A commit removes leaves and adds devices (at most 32,
+both by value, RFC 9420 §12.4.1, with the committer's path), or is empty
+(its path alone, an update).
 
 A welcome, once the room relayed the commit that added the devices:
 
@@ -207,8 +207,8 @@ them, `device` its OMEMO device id:
   after 2 minutes if no welcome came, then at most hourly. The next
   speaker adds it, if its JID has an affiliation and it passes §3.1.
 - `rejoin`: a device of the group that met a message of an epoch it never
-  had (a lost commit) says it. The next speaker removes its old leaf, then
-  adds it with a fresh key package and sends a welcome.
+  had (a lost commit) says it. The next speaker removes its old leaf and
+  adds it with a fresh key package in one commit, and sends a welcome.
 - `leave`: a device that turned MLS off for the room says it, then sends
   in the clear. The next speaker removes its leaf and does not add it back
   until it says `hello`.
@@ -222,9 +222,9 @@ nothing but its own devices.
 Before a message is sealed the sending device reconciles the group with
 the room: the room's member JIDs (its owner, admin and member lists) ×
 each JID's devices' key packages × OMEMO's trust (§3.1) × the markers
-seen → leaves to remove and devices to add. If there are leaves to remove
-it commits their removal; else, if devices to add, a commit adding at most
-32 (the group holds at most 128 devices); it waits for the room to hand
+seen → leaves to remove and devices to add. If there are either, it
+commits them in one commit (at most 32 adds; the group holds at most 128
+devices); it waits for the room to hand
 the commit back, sends the welcomes, and goes on until nothing is left to
 do; then it seals and sends the message. The members are looked up at
 most once a minute, sooner after a marker or a change of membership. Any
@@ -318,7 +318,6 @@ says `leave` and sends in the clear from then on (§3.5).
   built for native and Android only, and only with `WITH_MLS=1`.
 - External commits (RFC 9420 §12.4.3.2) and GroupInfo publication: a
   device out of step waits for the next speaker instead.
-- Removes and adds in one commit (OpenMLS 0.6 makes them two).
 - Files beyond their metadata in the envelope: the file itself is
   uploaded as the chat's other settings say.
 - Our own sent messages are stored without `encryption` `mls` (what

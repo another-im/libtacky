@@ -1471,7 +1471,7 @@ turns `::mxg::BackupOn` on; `tests/integration/test_matrix_key_backup.tcl`
 on the rigs.
 
 **MLS for rooms (2026-11-17, since 1.3.0, experimental, WIP).** asxpi's
-`feat/mls` (tacky-mls over OpenMLS 0.6, ext/mls, mls.tcl) rebased onto
+`feat/mls` (tacky-mls over OpenMLS, ext/mls, mls.tcl; PR #43) rebased onto
 integ/1.3 and brought to /data/another-im/mls-relay-transfer-design-1.3.md
 §4 (lane ML of r13). Decided: **`WITH_MLS` off by default**, the one
 protocol knob that is, native and Android builds only (wasm, iOS and
@@ -1489,8 +1489,9 @@ published in the room, which shows the ratchet tree to everyone there.
 **No split rooms**: `enable` is refused while a member has no device that
 could be added, and no OMEMO copy is made beside MLS. **Caps**: 32 adds a
 commit, 128 devices a group (`full`), a daily empty commit per device
-(weekly over 50). Adds and removes are two commits (OpenMLS 0.6 has no
-mixed inline commit). The envelope is XEP-0420's, through tacky::xmpp::sce,
+(weekly over 50). One commit removes and adds (OpenMLS 0.9's commit
+builder; 0.6, the fork's, had no mixed inline commit and an hpke-rs the
+audit refuses). The envelope is XEP-0420's, through tacky::xmpp::sce,
 and a reader checks its `<from/>`, the credential's JID and the room's
 real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
 `mls` (message.tcl's OpenedBy), `sender_fp` the OMEMO fingerprint,
