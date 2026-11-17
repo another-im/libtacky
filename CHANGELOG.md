@@ -3,6 +3,9 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- XEP-0503 §5.5: a room's claimed space is checked only against our own
+  server's pubsub service or a space we keep; a claim naming another
+  service is left `space_verified` false and nothing is sent to it.
 - RFC 7622: a received JID is no longer held to PRECIS, so an occupant
   or contact whose name a stringprep server let through (a middle dot,
   a katakana middle dot, a tatweel, a Hangul filler) is shown again as

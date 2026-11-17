@@ -1738,9 +1738,12 @@ not instead of it: `ChatEntry.space` stays the room's word (so a host that
 showed it still does) and `space_verified` says whether the space's items
 list the room; the check reads a kept space or asks the space's items once
 a session (at most MaxChecks 200 spaces), on muc's `<RoomInfo>` and
-`<Space>`. Those items are asked of the service the room names, which may
-be another server's: it is the room's own word that sends us there, as a
-room's disco#info does. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
+`<Space>`. Those items are asked only of our own server's pubsub service
+(FABLE-REVIEW M9, overturning RMT-2): the claim is the room owner's to
+write, and asking the service it names, on every connection, would show
+any JID they chose our full JID and each time we come online (no
+phone-home). A claim of another service's space is decided from a kept
+space alone, else stays `space_verified` false with nothing sent. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
 **XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
 OTH of r13).** Held invoices are module_state rows (module payment, key

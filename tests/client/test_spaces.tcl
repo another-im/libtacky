@@ -441,7 +441,8 @@ test spaces-banner-and-subnodes-are-handed-over \
     } -result {https://example.com/b.png {{xmpp:pubsub.other.example?;node=news}}}
 
 # A room's disco#info naming space $space; muc learns it.
-proc room_claims {room space} {
+proc room_claims {room space {service ""}} {
+    if {$service eq ""} { set service $::SERVICE }
     $::_client muc join -jid $room -nick me
     set q ""
     foreach st [$::_client.conn get_written] {
@@ -455,7 +456,7 @@ proc room_claims {room space} {
             j feature -var urn:xmpp:spaces:0
             j x -ns jabber:x:data -type result {
                 j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:spaces:0 }
-                j field -var parent { j value -body "xmpp:$::SERVICE?;node=$space" }
+                j field -var parent { j value -body "xmpp:$service?;node=$space" }
             }
         }
     }]
@@ -486,6 +487,21 @@ test spaces-a-rooms-claim-is-checked-against-its-space \
         list $before [verified_row lobby@conference.example.com] \
             [verified_row impostor@conference.example.com] $asks $::told
     } -result {0 1 0 1 lobby@conference.example.com}
+
+test spaces-a-claim-naming-another-service-is-not-asked \
+    {§5.5: a room whose disco#info names a space on a service other than our own server's is left unverified and nothing is sent to that service, on this connection or the next (FABLE-REVIEW M9)} \
+    {*}$sp_env -body {
+        room_claims lobby@conference.example.com x beacon.attacker.example
+        fake_run
+        $::_client bus publish <Disconnect>
+        room_claims lobby@conference.example.com x beacon.attacker.example
+        fake_run
+        set sent 0
+        foreach st [$::_client.conn get_written] {
+            if {[string match *attacker.example [xsearch $st -get @to]]} { incr sent }
+        }
+        list $sent [verified_row lobby@conference.example.com]
+    } -result {0 0}
 
 test spaces-a-kept-space-that-drops-a-room-unverifies-it \
     {a room verified against a kept space is no longer once the space's notification retracts it} \

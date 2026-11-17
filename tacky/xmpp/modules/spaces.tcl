@@ -751,6 +751,15 @@ snit::type tacky_spaces {
         }
         if {[dict size $Checked] + [dict size $Checking] >= $MaxChecks} return
         if {[catch {::tacky::spaces::ref $space} r]} return
+        # Only our own server's pubsub service is asked (FABLE-REVIEW M9):
+        # the claim is the room owner's to write, and asking the service it
+        # names would tell any JID they chose our full JID each time we
+        # come online. A claim of another service's space stays unverified
+        # unless that space is one we keep (above).
+        if {[catch {jid norm [dict get $r service]} svc] || $svc ne [jid norm [$self Service]]} {
+            $self Decide $room 0
+            return
+        }
         dict set Checking $space [list $room]
         $client iq request -type get -to [dict get $r service] \
             -payload [lindex [dict get [::tacky::spaces::content_request \
