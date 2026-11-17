@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- With `omemo auto_trust` on, the account's disco#info (and caps ver)
+  names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
+  no longer does once it is turned off.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

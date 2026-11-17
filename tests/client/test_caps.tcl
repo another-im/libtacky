@@ -531,6 +531,24 @@ test caps-softwareinfo-public-publishes-the-form {software_info_public 1 puts a 
         [string match "*<urn:xmpp:dataforms:softwareinfo<software<Tacky<software_version<*" $verString]
 } -result {urn:xmpp:dataforms:softwareinfo Tacky 1 0 Tacky 1 1 {} 1}
 
+# -- XEP-0434 / XEP-0450: advertised with auto trust ------------------------------
+
+test caps-trust-messages-advertised-with-auto-trust {since 1.3.0, urn:xmpp:tm:1 and urn:xmpp:atm:1 are in our disco#info exactly while the account's omemo auto trust is on, and the caps ver moves with them; off again they go and the ver is what it was} {*}$caps_account -body {
+    proc caps_trust_features {} {
+        lsearch -all -inline -regexp [xsearch [$::_client caps BuildQueryNode] feature -gather @var] \
+            {^urn:xmpp:(tm|atm):1$}
+    }
+    $::_client omemo set_auto_trust -enabled 0
+    set off [caps_trust_features]
+    set ver0 [xsearch [$::_client caps cNode] -get @ver]
+    $::_client omemo set_auto_trust -enabled 1
+    set on [caps_trust_features]
+    set ver1 [xsearch [$::_client caps cNode] -get @ver]
+    $::_client omemo set_auto_trust -enabled 0
+    set ver2 [xsearch [$::_client caps cNode] -get @ver]
+    list $off $on [expr {$ver1 ne $ver0}] [expr {$ver2 eq $ver0}] [caps_trust_features]
+} -result {{} {urn:xmpp:atm:1 urn:xmpp:tm:1} 1 1 {}}
+
 test caps-software-version-parses-the-answer {software_version hands -command the name, version and os, trimmed, with "" for what is missing} {*}$caps_common -body {
     set ::sv {}
     c.conn clear
