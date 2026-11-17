@@ -123,7 +123,7 @@ test stubs-social-the-meetings-module-names-the-same-methods-everywhere \
         }]]
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] \
             $schema [dict get [ss_schema] modules meetings scope]
-    } -result {1 1 {accept create invite leave reject retract services} account}
+    } -result {1 1 {accept create invite leave providers reject retract services} account}
 
 test stubs-social-the-new-events-are-reserved \
     {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
