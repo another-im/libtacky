@@ -382,6 +382,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- '' on every other row, a sender's own retraction included.
         moderated_by   TEXT   NOT NULL DEFAULT '',
         retract_reason TEXT   NOT NULL DEFAULT '',
+        -- The OMEMO device id of our own device that handed the row over
+        -- (urn:tacky:history-transfer:0, historytransfer.tcl;
+        -- TRANSFER_COLUMNS, since 1.3.0), 0 on every row this device
+        -- received or wrote itself.
+        transferred_from INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @MESSAGE_ID_INDEX@
@@ -672,6 +677,13 @@ set ::tacky::core::storage::WIRE_ID_COLUMNS {
 set ::tacky::core::storage::MODERATION_COLUMNS {
     moderated_by   {TEXT NOT NULL DEFAULT ''}
     retract_reason {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's transferred_from (HISTORY_SQL), added in place the same
+# way (1.3.0): the own device a row came from in a history transfer, so a
+# host tells it from a row this device decrypted (messagestore
+# adoptTransferred clears its sender_fp).
+set ::tacky::core::storage::TRANSFER_COLUMNS {
+    transferred_from {INTEGER NOT NULL DEFAULT 0}
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -1705,12 +1717,13 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
-        variable MODERATION_COLUMNS
+        variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
         $db transaction immediate {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                    $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
-                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS] {
+                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
+                                   $TRANSFER_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

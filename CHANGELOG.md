@@ -78,6 +78,22 @@ Host-visible
   `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
   not authenticated, so it names no sending device. Such a session never
   replaces one that came over Olm or from a verified device.
+- urn:tacky:history-transfer:0 (new module `historytransfer`, spec
+  docs/protocol/history-transfer-0.md): a device of the account that
+  read the OMEMO history hands it to another device of the account
+  that could not, after both screens showed the same seven emoji (a
+  code from a committed per-transfer key exchange, `sas` indices,
+  `sas_emoji`, `sas_names`) and both users said yes; OMEMO trust is
+  left as it was, secret chats and non-OMEMO rows never go, and a
+  device that keeps asking is backed off. Methods `devices`, `request`,
+  `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
+  events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
+  `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
+  `Message.transferred_from` (the sending device's id) and no
+  `sender_fp`. Contributed (PR #40), with the review's changes.
+- Internal: `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
+  `absorbUnreadable` no longer counts in a run a message the chat holds
+  readable under the same ids.
 
 Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
