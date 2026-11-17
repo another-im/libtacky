@@ -1,7 +1,7 @@
 /*
  * tacky_mls.h - the C ABI of tacky-mls: Messaging Layer Security (RFC 9420)
  * over OpenMLS. One call, by name; the operations and what each takes and
- * answers are listed in ext/mls/mls.c and src/ffi.rs.
+ * answers are listed in src/ffi.rs.
  */
 #ifndef TACKY_MLS_H
 #define TACKY_MLS_H

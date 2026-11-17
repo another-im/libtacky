@@ -32,8 +32,8 @@
 # devices' key packages x OMEMO's trust -> devices to add (at most ADD_MAX a
 # commit, the group at most DEVICES_MAX) and leaves to remove. Either is a
 # commit to the room, applied when the room hands it back; the message then
-# goes. Not more than once a SYNC_GAP_MS unless a marker came. Removes and
-# adds are two commits (OpenMLS 0.6 puts one kind of proposal inline).
+# goes. Not more than once a SYNC_GAP_MS unless a marker came. One commit
+# removes and adds (by value, OpenMLS's commit builder).
 #
 # Key packages. One package per item of the PEP node NS (open, max items,
 # persistent): `kp-<16 hex of its reference>`, KP_COUNT of them, and the
@@ -807,7 +807,7 @@ snit::type tacky_mls {
             foreach dev [dict keys $devs] {
                 set key $jid/$dev
                 if {[dict exists $have $key] || ($jid eq $me && $dev == $mine)
-                        || [dict exists $r left $key] || [dict exists $r rejoins $key]} continue
+                        || [dict exists $r left $key]} continue
                 if {![$self Allowed $jid $dev]} continue
                 set kp [$self Pick $jid $dev [dict get $items $jid]]
                 if {$kp eq ""} continue
@@ -856,21 +856,21 @@ snit::type tacky_mls {
         set plan [$self Plan $room]
         dict set Rooms $room strangers [dict get $plan strangers]
         dict set Rooms $room full [dict get $plan full]
-        if {[llength [dict get $plan remove]]} {
+        set remove [dict get $plan remove]
+        set adds [dict get $plan add]
+        if {[llength $remove] || [llength $adds]} {
+            # One commit: the leaves out, the devices in (a device that asked
+            # to be added again is both), the welcome for those added.
             set gone {}
             foreach {i jid dev} [$self Leaves $room] {
-                if {$i in [dict get $plan remove]} { lappend gone $jid/$dev }
+                if {$i in $remove} { lappend gone $jid/$dev }
             }
-            lassign [tacky::mls::call commit $d $room 0 {*}[dict get $plan remove]] commit
+            lassign [tacky::mls::call commit $d $room [llength $adds] {*}$adds {*}$remove] commit welcome
             dict set Rooms $room removing $gone
-            $self SendCommit $room remove $commit
-            return 1
-        }
-        if {[llength [dict get $plan add]]} {
-            set adds [dict get $plan add]
-            lassign [tacky::mls::call commit $d $room [llength $adds] {*}$adds] commit welcome
-            dict set Rooms $room welcome [list [binary encode base64 $welcome] [dict get $plan to]]
-            $self SendCommit $room add $commit
+            if {[llength $adds]} {
+                dict set Rooms $room welcome [list [binary encode base64 $welcome] [dict get $plan to]]
+            }
+            $self SendCommit $room [expr {[llength $adds] ? "add" : "remove"}] $commit
             return 1
         }
         if {[$self UpdateDue $room]} {

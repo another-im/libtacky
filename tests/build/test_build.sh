@@ -28,7 +28,10 @@ unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT W
 SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
-database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
+# WITH_MLS=0 unless a case names it: the gate's WITH_MLS=1 lane runs these
+# with the knob in its make's environment, and the cases ask of the
+# defaults.
+database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=0 "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
@@ -361,6 +364,24 @@ test_matrixrtc_is_on_with_its_crate_and_off_on_its_own() {
     case $floor in *matrixrtc*) echo "floor builds MatrixRTC's binding: $floor"; return 1 ;; esac
     fuzz=$(printf '%s\n' "$db" | sed -n 's/^FUZZ_RUST_TARGETS := //p')
     case $fuzz in *matrixrtc*) echo "a MatrixRTC fuzz target is left: $fuzz"; return 1 ;; esac
+    return 0
+}
+
+test_mls_is_off_by_default_and_on_when_asked() {
+    out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *'mls             off  (WITH_MLS=0)'*) ;; *) echo "WITH_MLS=0: $out"; return 1 ;; esac
+    out=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *'mls             off  (WITH_MLS=0)'*) ;; *) echo "mls is not off by default: $out"; return 1 ;; esac
+    db=$(database WITH_MLS=1)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackymls.a*libtacky_mls.a*) ;; *) echo "MLS is not merged: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    case " $flags " in *' -DTACKY_WITH_MLS '*) ;; *) echo "the shim's flags with MLS: $flags"; return 1 ;; esac
+    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
+    case "$floor " in *' mls '*) ;; *) echo "floor does not build MLS's binding: $floor"; return 1 ;; esac
+    db=$(database)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *mls*) echo "the default archive merges MLS: $libs"; return 1 ;; esac
     return 0
 }
 

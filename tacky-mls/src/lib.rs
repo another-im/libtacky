@@ -314,36 +314,43 @@ impl Device {
         commit.tls_serialize_detached().map_err(err("writing the commit"))
     }
 
-    /// A commit that adds the devices of `key_packages` (and the welcome
-    /// for them), or one that removes the leaves `remove` (by index), or
-    /// with neither an empty commit whose path alone refreshes this
-    /// device's leaf (RFC 9420 §12.4: a commit with no proposals carries a
-    /// path). Pending, as [`Device::add`]'s. Adds and removes are two
-    /// commits: OpenMLS 0.6 puts only one kind of proposal inline in a
-    /// commit, and a proposal by reference would have to travel beside it.
+    /// One commit that removes the leaves `remove` (by index) and adds the
+    /// devices of `key_packages` (by value, RFC 9420 §12.4.1), with the
+    /// committer's path, and the welcome for those added (none when nobody
+    /// is); with neither, an empty commit whose path alone refreshes this
+    /// device's leaf (RFC 9420 §12.4). Pending, as [`Device::add`]'s.
     pub fn commit(&self, group_id: &[u8], key_packages: &[Vec<u8>], remove: &[u32]) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
-        if !key_packages.is_empty() && !remove.is_empty() {
-            return Err(Error("adds and removes are two commits".into()));
+        let mut packages = Vec::with_capacity(key_packages.len());
+        for bytes in key_packages {
+            let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(err("a key package"))?;
+            let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+                return Err(Error("not a key package".into()));
+            };
+            packages.push(package.validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(err("a key package"))?);
         }
-        if !key_packages.is_empty() {
-            let (commit, welcome) = self.add(group_id, key_packages)?;
-            return Ok((commit, Some(welcome)));
-        }
-        let commit = self.with(group_id, |group| {
-            if remove.is_empty() {
-                let (commit, _, _) = group
-                    .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
-                    .map_err(err("updating"))?;
-                return Ok(commit);
-            }
-            let own = group.own_leaf_index().u32();
-            if remove.contains(&own) {
+        let bundle = self.with(group_id, |group| {
+            if remove.contains(&group.own_leaf_index().u32()) {
                 return Err(Error("a device cannot remove itself".into()));
             }
-            let leaves: Vec<LeafNodeIndex> = remove.iter().map(|&l| LeafNodeIndex::new(l)).collect();
-            Ok(group.remove_members(&self.provider, &self.signer, &leaves).map_err(err("removing"))?.0)
+            group.clear_pending_proposals(self.provider.storage()).map_err(err("clearing the proposals"))?;
+            group
+                .commit_builder()
+                .force_self_update(true)
+                .propose_removals(remove.iter().map(|&l| LeafNodeIndex::new(l)))
+                .propose_adds(packages)
+                .load_psks(self.provider.storage())
+                .map_err(err("committing"))?
+                .build(self.provider.rand(), self.provider.crypto(), &self.signer, |_| true)
+                .map_err(err("committing"))?
+                .stage_commit(&self.provider)
+                .map_err(err("committing"))
         })?;
-        Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, None))
+        let (commit, welcome, _) = bundle.into_messages();
+        let welcome = match welcome {
+            Some(w) => Some(w.tls_serialize_detached().map_err(err("writing the welcome"))?),
+            None => None,
+        };
+        Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, welcome))
     }
 
     /// Forget the group: this device is out of it (it dropped a group the
@@ -377,8 +384,9 @@ impl Device {
     }
 
     /// Join the group a welcome names; its id. A group of that id this
-    /// device was in is dropped first: the welcome replaces it (a device
-    /// that fell out of step and asked to be added again).
+    /// device was in is dropped first, once the welcome opened: the welcome
+    /// replaces it (a device that fell out of step and asked to be added
+    /// again; the caller decides whether a welcome is one to take).
     pub fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, Error> {
         let message = MlsMessageIn::tls_deserialize_exact(welcome).map_err(err("the welcome"))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
@@ -387,8 +395,8 @@ impl Device {
         let processed =
             ProcessedWelcome::new_from_welcome(&self.provider, &Self::join_config(), welcome).map_err(err("the welcome"))?;
         let id = processed.unverified_group_info().group_id().as_slice().to_vec();
-        let staged = processed.into_staged_welcome(&self.provider, None).map_err(err("the welcome"))?;
         self.delete(&id)?;
+        let staged = processed.into_staged_welcome(&self.provider, None).map_err(err("the welcome"))?;
         let group = staged.into_group(&self.provider).map_err(err("joining"))?;
         let id = group.group_id().as_slice().to_vec();
         self.groups.lock().map_err(err("the groups"))?.insert(id.clone(), group);
@@ -430,6 +438,10 @@ impl Device {
                     Ok(Processed::Proposal)
                 }
                 ProcessedMessageContent::ExternalJoinProposalMessage(_) => Ok(Processed::Proposal),
+                // This device's own message or pending commit, handed back:
+                // the caller knows its own (it matches its pending commit
+                // and remembers what it sealed).
+                _ => Err(Error("this device's own message".into())),
             }
         })
     }

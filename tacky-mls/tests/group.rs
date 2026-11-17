@@ -97,7 +97,7 @@ fn a_removed_device_reads_nothing_after() {
 }
 
 #[test]
-fn a_commit_adds_or_removes_and_an_empty_one_updates() {
+fn one_commit_adds_and_removes_and_an_empty_one_updates() {
     let alice = Device::new(b"alice@example.org/1").unwrap();
     let bob = Device::new(b"bob@example.org/2").unwrap();
     let carol = Device::new(b"carol@example.org/3").unwrap();
@@ -107,14 +107,10 @@ fn a_commit_adds_or_removes_and_an_empty_one_updates() {
     bob.join(&welcome.unwrap()).unwrap();
     let bob_leaf = bob.own_leaf(ROOM).unwrap();
     assert!(alice.leaves(ROOM).unwrap().iter().any(|(i, id, _)| *i == bob_leaf && id == b"bob@example.org/2"));
-    // Adds and removes are two commits.
-    assert!(alice.commit(ROOM, &[carol.key_package().unwrap()], &[bob_leaf]).is_err());
-    let (commit, none) = alice.commit(ROOM, &[], &[bob_leaf]).unwrap();
-    assert!(none.is_none());
+    // Bob out, Carol in, in one commit.
+    let (commit, welcome) = alice.commit(ROOM, &[carol.key_package().unwrap()], &[bob_leaf]).unwrap();
     alice.merge(ROOM).unwrap();
     assert!(matches!(bob.process(&commit).unwrap(), Processed::Commit { active: false, ref committer, .. } if committer == b"alice@example.org/1"));
-    let (_, welcome) = alice.commit(ROOM, &[carol.key_package().unwrap()], &[]).unwrap();
-    alice.merge(ROOM).unwrap();
     carol.join(&welcome.unwrap()).unwrap();
     assert_eq!(alice.members(ROOM).unwrap().len(), 2);
     // Nobody can remove itself.
@@ -122,8 +118,8 @@ fn a_commit_adds_or_removes_and_an_empty_one_updates() {
     // An empty commit: a new epoch, nobody added, no welcome.
     let (update, none) = carol.commit(ROOM, &[], &[]).unwrap();
     assert!(none.is_none());
-    assert_eq!(carol.merge(ROOM).unwrap(), 4);
-    assert!(matches!(alice.process(&update).unwrap(), Processed::Commit { epoch: 4, active: true, .. }));
+    assert_eq!(carol.merge(ROOM).unwrap(), 3);
+    assert!(matches!(alice.process(&update).unwrap(), Processed::Commit { epoch: 3, active: true, .. }));
     let m = alice.encrypt(ROOM, b"after the update").unwrap();
     assert_eq!(said(carol.process(&m).unwrap()).1, b"after the update");
 }
@@ -169,13 +165,12 @@ fn a_welcome_for_a_group_held_replaces_it() {
     alice.merge(ROOM).unwrap();
     bob.join(&w).unwrap();
     let bob_leaf = alice.leaves(ROOM).unwrap().into_iter().find(|(_, id, _)| id == b"bob@example.org/2").unwrap().0;
-    // Bob fell out of step; Alice takes the old leaf out and adds it anew.
-    alice.commit(ROOM, &[], &[bob_leaf]).unwrap();
-    alice.merge(ROOM).unwrap();
-    let (_, w) = alice.commit(ROOM, &[bob.key_package().unwrap()], &[]).unwrap();
+    // Bob fell out of step; Alice takes the old leaf out and adds it anew,
+    // in one commit.
+    let (_, w) = alice.commit(ROOM, &[bob.key_package().unwrap()], &[bob_leaf]).unwrap();
     alice.merge(ROOM).unwrap();
     assert_eq!(bob.join(&w.unwrap()).unwrap(), ROOM);
-    assert_eq!(bob.epoch(ROOM).unwrap(), 3);
+    assert_eq!(bob.epoch(ROOM).unwrap(), 2);
     let m = alice.encrypt(ROOM, b"back").unwrap();
     assert_eq!(said(bob.process(&m).unwrap()).1, b"back");
     // Gone, the group is not there.

@@ -616,7 +616,7 @@ test mls-a-member-out-of-the-room-is-removed-and-a-stranger-flagged {a device ad
             [llength [mls_written application]]
     } -result [list 1 3 mls_stranger eve@example.com $acc 0 [list $acc] 1]
 
-test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin marker (it missed a commit): the next speak removes its old leaf, then adds it with a fresh key package; it joins by the welcome and reads the room again} \
+test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin marker (it missed a commit): the next speak removes its old leaf and adds it with a fresh key package in one commit; it joins by the welcome and reads the room again} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
         set pa [mls_peer [mls_other $acc 777]]
@@ -626,13 +626,12 @@ test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin 
         $::_client write [j message -to $room -type groupchat -id r1 { j body -body "back with us" }]
         mls_until {[llength [mls_written commit]] == 2}
         mls_relay [lindex [mls_written commit] end]
-        mls_until {[llength [mls_written commit]] == 3}
-        mls_relay [lindex [mls_written commit] end]
         mls join $pa [mls_bytes [lindex [mls_written welcome] end]]
         set sent [lindex [mls_written application] end]
-        list [llength [mls_written welcome]] [dict get [$::_client mls status -jid $room] members] \
+        list [llength [mls_written commit]] [llength [mls_written welcome]] \
+            [dict get [$::_client mls status -jid $room] members] \
             [xsearch [mls_opened $pa $sent] content body -get body]
-    } -result {2 2 {back with us}}
+    } -result {2 2 2 {back with us}}
 
 test mls-a-device-that-missed-a-commit-says-rejoin {a commit of an epoch past the next one (the one between was lost) cannot be applied: the device says rejoin, once} \
     -constraints mls {*}$mls_env -body {

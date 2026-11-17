@@ -2,8 +2,8 @@
 # (MIT), the Rust implementation of the RFC, with RustCrypto underneath.
 # Nothing of XMPP is here -- where key packages are published, how a room's
 # stanzas carry the messages and in which order commits count are the
-# caller's (tacky/xmpp/modules/mls.tcl); this crate holds one device's MLS
-# state and turns bytes into calls on it.
+# caller's; this crate holds one device's MLS state and turns bytes into
+# calls on it.
 #
 # Its own workspace root, like the other crates of this repository.
 [workspace]
@@ -25,10 +25,10 @@ default = ["capi"]
 capi = []
 
 [dependencies]
-openmls = "0.6"
-openmls_rust_crypto = "0.3"
-openmls_basic_credential = "0.3"
-openmls_traits = "0.3"
+openmls = "0.9"
+openmls_rust_crypto = "0.6"
+openmls_basic_credential = "0.6"
+openmls_traits = "0.6"
 tls_codec = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

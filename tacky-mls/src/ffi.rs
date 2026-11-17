@@ -1,8 +1,7 @@
 //! The C ABI: one call, by name, over devices kept here under a number.
 //!
-//! The binding above this (ext/mls) is a single Tcl command that passes its
-//! words through, so an operation added to [`crate::Device`] needs a line
-//! in [`dispatch`] and nothing in C. Arguments and results are byte
+//! A caller's binding passes its words through, so an operation added to
+//! [`crate::Device`] needs a line in `dispatch` and nothing in C. Arguments and results are byte
 //! strings; a result is written as items of a 4-byte big-endian length and
 //! that many bytes.
 
