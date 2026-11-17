@@ -302,7 +302,8 @@ snit::type tacky_historytransfer {
 
     # End the transfer of $role (out|in) for $reason; $notify tells the
     # other device. $hold 0: a request that gives way to the next one, which
-    # the gap after an unconfirmed request must not then refuse.
+    # the gap after an unconfirmed request must not then refuse, and whose
+    # device did nothing to be backed off for (review r13p2 M2).
     method Fail {role reason {notify 0} {hold 1}} {
         upvar 0 [expr {$role eq "out" ? "Out" : "In"}] t
         if {$t eq ""} return
@@ -317,8 +318,8 @@ snit::type tacky_historytransfer {
             catch {[$client cget -owner] http cancel -id [dict get $t download]}
         }
         $self Sweep $t
-        if {$role eq "in" && [dict get $t state] in {committed asked}} {
-            if {$hold} { set Refused [clock milliseconds] }
+        if {$hold && $role eq "in" && [dict get $t state] in {committed asked}} {
+            set Refused [clock milliseconds]
             set dev [dict get $t device]
             set gap [expr {[dict exists $Backoff $dev]
                 ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
@@ -536,11 +537,14 @@ snit::type tacky_historytransfer {
                 || $dev == [$h device_id] || [catch {binary decode base64 -strict $commit} commit]
                 || [string length $commit] != 32} { ::tacky::xmpp::fail bad-request }
         # A request not revealed yet was shown to nobody: it gives way to
-        # this one (cancelled, its device backed off), or asking again and
-        # never revealing would keep every other device out, unseen. The
-        # count of exchanges bounds how often that can be done.
-        if {$In ne "" && [dict get $In state] eq "committed"} { $self Fail in cancelled 1 0 }
-        if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
+        # this one, or asking again and never revealing would keep every
+        # other device out, unseen. The count of exchanges bounds how often
+        # that can be done, so every check comes first: a request that is
+        # refused displaces nothing, and the displaced device is not backed
+        # off (it did nothing; review r13p2 M2).
+        if {$In ne "" && [dict get $In state] ne "committed"} {
+            ::tacky::xmpp::fail resource-constraint -text "another transfer is under way"
+        }
         set now [clock milliseconds]
         if {$now - $Refused < $PROMPT_GAP_MS
                 || ([dict exists $Backoff $dev] && $now < [dict get $Backoff $dev until])} {
@@ -558,6 +562,7 @@ snit::type tacky_historytransfer {
             ::tacky::xmpp::fail resource-constraint -text "asked too often"
         }
         lappend Exchanged $now
+        if {$In ne ""} { $self Fail in cancelled 1 0 }
         lassign [tacky::crypto::generate_keypair] secret pub
         set In [dict create sid $sid jid $from state committed device $dev fingerprint $fp files {} \
             commit $commit secret $secret pub $pub]

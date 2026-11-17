@@ -136,7 +136,8 @@ Host-visible
   for the receiver's new `<done/>`, that it kept the rows (`<Progress>`
   phase `wait` until then); a device answers at most 5 requests with
   its transfer key in 10 minutes, whoever asks (`busy`), and a request
-  not revealed yet gives way to the next; a part is held to the size and
+  not revealed yet gives way to the next (its device not backed off; a
+  request refused for the gap or the count displaces nothing); a part is held to the size and
   rows its ticket names; a run of unreadable messages is read again off
   what it still counts and stands at the last of them.
 - urn:tacky:history-relay:0 (new module `historyrelay`, spec

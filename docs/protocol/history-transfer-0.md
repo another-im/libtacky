@@ -276,10 +276,12 @@ transfer key goes out (`OnRequest`):
 
 - A device answers one request at a time. A request whose key was not
   revealed yet was shown to nobody: a new request takes its place, and
-  the one it displaced is cancelled (`<cancel/>`) with its device backed
-  off as below, though the 30 s for every device does not then refuse
-  the new one. Without that, asking again and never revealing would keep
-  every other device out, unseen; the count of exchanges bounds it.
+  the one it displaced is cancelled (`<cancel/>`); its device did
+  nothing and is not backed off, nor does the 30 s for every device
+  start. Without that, asking again and never revealing would keep
+  every other device out, unseen; the count of exchanges bounds it. The
+  new request meets the two parts below first: one they refuse displaces
+  nothing.
 - After a request that was cancelled or ran out before both confirmed, the
   sender refuses every request for 30 s, and the next one from the same
   requesting device for a gap that starts at 30 s and doubles with each
