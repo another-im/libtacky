@@ -156,6 +156,18 @@ test atm-auto-trust-is-off-until-set {auto_trust answers 0 until set_auto_trust 
         list $a $b $row [c omemo auto_trust]
     } -result {0 1 1 0}
 
+test atm-a-start-with-auto-trust-on-advertises-it {since 1.3.0: a module started on a store whose auto trust is on advertises urn:xmpp:tm:1 and urn:xmpp:atm:1 at once; one with it off touches no feature of theirs} \
+    {*}$common -body {
+        c ready
+        ::test::atm::settle
+        set off [lsearch -all -inline -regexp [c features] {^urn:xmpp:(tm|atm):1$}]
+        c omemo set_auto_trust -enabled 1
+        omemo_test_client create c2 -jid $::test::atm::JULIET -store [c store]
+        set on [lsearch -all -inline -regexp [c2 features] {^urn:xmpp:(tm|atm):1$}]
+        c2 destroy
+        list $off $on
+    } -result {{} {urn:xmpp:tm:1 urn:xmpp:atm:1}}
+
 # -- XEP-0434 §8: the URI --------------------------------------------------------
 
 test atm-trust-uri-names-the-authenticated-and-distrusted-keys {trust_uri of romeo names his verified device's OMEMO 2 key as trust and his refused one's as distrust; of juliet herself, this device's key first; a JID with nothing decided is refused} \

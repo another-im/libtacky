@@ -1376,7 +1376,7 @@ snit::type tacky_omemo {
             $client caps addFeature ${node}+notify
         }
         # XEP-0434 and XEP-0450 advertised while auto trust is on (since 1.3.0).
-        $self AtmAdvertise
+        $self AtmAdvertise 1
         $client bus subscribe $self <Ready>        [mymethod OnReady]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
@@ -8503,8 +8503,11 @@ snit::type tacky_omemo {
     # Since 1.3.0: urn:xmpp:tm:1 and urn:xmpp:atm:1 in our disco#info (and
     # so our caps ver) exactly while the account's auto trust is on, so a
     # peer's client can tell we read and send trust messages.
-    method AtmAdvertise {} {
-        set how [expr {[$self AtmText enabled] eq "1" ? "addFeature" : "removeFeature"}]
+    # $start: the module's own start, where off has nothing to take back.
+    method AtmAdvertise {{start 0}} {
+        set on [expr {[$self AtmText enabled] eq "1"}]
+        if {!$on && $start} return
+        set how [expr {$on ? "addFeature" : "removeFeature"}]
         foreach ns [list $::tacky::tm::NS $::tacky::atm::NS] {
             catch {$client caps $how $ns}
         }
