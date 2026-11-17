@@ -3036,7 +3036,7 @@ Events:
                               index?: int, url?: string}
 
 - `<Accepted>`: On the device that asked: the other device took the request and is asking its user (the key exchange is done: the other device has \<Requested\>). Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.
-- `<Done>`: The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.
+- `<Done>`: The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device said it kept the rows (its \<done/\>), not when the ticket merely arrived.
 - `<Download>`: Only where the backend moves no files (the browser worker, `-transfer memory` or `none`): fetch this part with the host's own HTTP and answer `part_fetched` with its bytes, or `part_failed`.
 - `<Failed>`: The transfer ended without one.
 - `<Progress>`: How far a confirmed transfer is.

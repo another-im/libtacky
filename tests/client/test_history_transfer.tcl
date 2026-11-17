@@ -47,7 +47,7 @@ set ht_env [tacky_env -mock conn -account $acc -extra-setup {
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told ::ht_phases
 }]
 
 # Turn the event loop until $script is true, three seconds at most.
@@ -326,6 +326,9 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
         set plain [zlib gunzip [tacky::crypto::aead_open [ht_partkey $sid [binary decode base64 [xsearch $doc -get @key]]] \
             [binary decode base64 [xsearch $part -get @iv]] [binary format a*ca*ca* $NS_HT 0 $sid 0 0] $ct]]
         ht_iq result [xsearch $ticket -get @id] {}
+        # The ticket arrived; the history went only once the other says so.
+        set before [ht_event <Done>]
+        ht_iq set d1 [list j done -ns $NS_HT -sid $sid]
         list [xsearch $accepted -get @type] \
             [expr {[xsearch $accepted accepted -get @device] == [$::_client omemo device_id]}] \
             [dict get $asked -device] [expr {[dict get $asked -sas] eq [dict get $::ht_x($sid) sas]
@@ -333,8 +336,8 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
             [dict get $asked -verified] [xsearch $ticket -get @to] [xsearch $doc -get @rows] \
             [string match "*secret one*secret two*" $plain] [string match "*in the clear*" $plain] \
             [ht_row 777] [::tacky_pte_seal::OwnDeviceTrusted [$::_client omemo handle] $acc 888] \
-            [ht_event <Done>]
-    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 \
+            $before [xsearch [ht_answer d1] -get @type] [ht_event <Done>]
+    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 {} result \
         [list -id * -role sender -count 2 -skipped 0 -chats {}]] -match glob
 
 test history-transfer-sender-wants-a-commitment {a request with no commitment to the asking device's key, or one of the wrong size, is refused and nobody is asked} \
@@ -567,6 +570,28 @@ test history-transfer-sender-keeps-so-many-waits {the back-off is kept for 64 re
             [dict exists [set $backoff] 1000] [dict exists [set $backoff] 1063]
     } -result {64 0 1 1 1}
 
+test history-transfer-sender-waits-for-the-other-to-keep-it {once the ticket is answered the sender waits (<Progress> wait) and says nothing went; a <done/> for another transfer or from another device of ours is refused, and a cancel while it waits ends it as not handed over} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        set ::ht_phases {}
+        tacky listen historytransfer <Progress> [list apply {{ev} { lappend ::ht_phases [dict get $ev -phase] }}]
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_written ticket] ne ""}
+        ht_iq result [xsearch [ht_written ticket] -get @id] {}
+        set out [list [lindex $::ht_phases end] [ht_event <Done>]]
+        ht_iq set d1 [list j done -ns $NS_HT -sid [ht_sid]]
+        ht_iq set d2 [list j done -ns $NS_HT -sid $sid] $acc/desk
+        lappend out [xsearch [ht_answer d1] error item-not-found -get tag] \
+            [xsearch [ht_answer d2] error item-not-found -get tag] [$::_client historytransfer active]
+        ht_iq set c1 [list j cancel -ns $NS_HT -sid $sid]
+        lappend out [ht_event <Done>] [ht_event <Failed>] [$::_client historytransfer active]
+    } -result [list wait {} item-not-found item-not-found 1 {} [list -id * -role sender -reason cancelled] 0] -match glob
+
 test history-transfer-sender-needs-the-asking-device's-seal-key {a device that published no seal key gets nothing: the transfer ends and says so} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
@@ -606,7 +631,7 @@ set ht_mem_env [tacky_env -mock conn -account $acc -backend-args {-transfer memo
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed ::ht_told ::ht_phases
 }]
 
 test history-transfer-host-uploads-the-parts {where the backend moves no files the sender hands each part to the host with its slot, and the ticket names the slot's GET URL once the host says it is up} \
@@ -701,8 +726,10 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             [expr {[dict get $shown -sas] eq [dict get $::ht_x($sid) sas] && [dict get $shown -sas_emoji] eq [ht_code $sid]
                 && $::ht_revealed}] [xsearch [ht_answer t1] -get @type] \
             [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] \
-            [{*}$store unreadCount bob@example.com] [ht_row 777] $::ht_told [ht_event <Done>]
-    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} {bob@example.com 2} \
+            [{*}$store unreadCount bob@example.com] [ht_row 777] $::ht_told \
+            [xsearch [ht_written done] -get @to] [expr {[xsearch [ht_written done] done -get @sid] eq $sid}] \
+            [ht_event <Done>]
+    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} {bob@example.com 2} $ht_peer 1 \
         [list -id * -role receiver -count 2 -skipped 0 -chats bob@example.com]] -match glob
 
 test history-transfer-receiver-marks-what-was-handed-over {a kept row carries the sending device's id and no sender fingerprint: it is not shown as read and trusted here} \
@@ -895,7 +922,9 @@ test history-transfer-active-while-one-runs {`active` answers 1 from a request u
         lappend out [{*}$ht active]
         ht_iq result [xsearch [ht_written ticket] -get @id] {}
         lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
-    } -result {0 1 1 0 1 0 1 1 1 0}
+        ht_iq set d2 [list j done -ns $NS_HT -sid $sid]
+        lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
+    } -result {0 1 1 0 1 0 1 1 0 1 1 0}
 
 # -- what may go wrong on the way -------------------------------------------
 

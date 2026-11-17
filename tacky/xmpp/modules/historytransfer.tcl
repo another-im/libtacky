@@ -65,6 +65,13 @@
 # adoptTransferred), in place of the runs that counted them. What was
 # handed over counts as read.
 #
+#   receiver -> sender   <done xmlns=NS sid='S'/>
+#
+# once every part is in and its rows are kept: only then does the sender
+# say the history went (<Done>). The answer to the ticket says no more than
+# that it arrived; until <done/> the sender waits (<Progress> -phase wait),
+# and a cancel or the transfer's hour ends it as not handed over.
+#
 #   either -> the other  <cancel xmlns=NS sid='S'/>
 #
 # Before any of it a device may ask another which OMEMO device it is, an iq
@@ -101,7 +108,7 @@
 #               -sas_emoji -sas_names -label   (receiver; -sas the seven
 #               indices, as calls <Security> has them)
 #   <Requested> the same   (sender)
-#   <Progress>  -id -role -phase export|upload|download|import -done -total
+#   <Progress>  -id -role -phase export|upload|wait|download|import -done -total
 #   Where the backend moves no files (the browser worker) the host moves the
 #   parts: <Upload> -id -index -url -headers -data, <Download> -id -index
 #   -url -max_bytes, answered part_uploaded -id -index, part_fetched -id
@@ -509,7 +516,7 @@ snit::type tacky_historytransfer {
         set from [xsearch $stanza -get @from]
         if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
         set from [jid norm $from]
-        foreach tag {request reveal ticket cancel} {
+        foreach tag {request reveal ticket done cancel} {
             set node [lindex [xsearch $stanza $tag -ns $NS] 0]
             if {$node ne ""} {
                 $self On[string totitle $tag] $stanza $from $node
@@ -895,6 +902,17 @@ snit::type tacky_historytransfer {
             $self Fail in refused
             return
         }
+        # The ticket is there; whether it was taken is the other device's
+        # to say, once its person confirmed and the rows are kept (<done/>).
+        $self Progress in $In wait 0 0
+    }
+
+    # The sender: the asking device kept what the ticket named.
+    method OnDone {stanza from node} {
+        set sid [xsearch $node -get @sid]
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In jid] ne $from
+                || [dict get $In state] ne "sent"} { ::tacky::xmpp::fail item-not-found }
+        $client iq respond -for $stanza
         set count [dict get $In rows]
         dict unset Backoff [dict get $In device]
         after cancel $InTimer
@@ -1137,9 +1155,12 @@ snit::type tacky_historytransfer {
         set skipped [dict get $Out skipped]
         set chats [dict get $Out chats]
         set kept [dict get $Out kept]
+        set jid [dict get $Out jid]
         after cancel $OutTimer
         $self Sweep $Out
         set Out ""
+        # The sender says the history went only now.
+        catch {$self Tell $jid [j done -ns $NS -sid $sid]}
         # What was handed over was read on the device that had it; a
         # message that reached this device itself and is unread stays so.
         # Each chat is then told as a catch-up tells it (message

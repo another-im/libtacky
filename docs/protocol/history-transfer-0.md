@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
+| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<done/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and a two-client rig case; not tried between two real devices, nor in a browser) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/historytransfer.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferRows`, `adoptTransferred`) |
@@ -224,6 +224,21 @@ not past a message this device received itself and has not read
 told as a catch-up tells it, message `<CatchupDone>` with the count kept
 there, so a host reads an open chat's page again; a kept row never
 alerts.
+
+When every part is in and its rows are kept the receiver says so
+(`Finish`):
+
+```xml
+<iq type='set' from='a@x/new' to='a@x/old'><done xmlns='urn:tacky:history-transfer:0' sid='S'/></iq>
+```
+
+Only then does the sender tell its user the history went (`OnDone`,
+`<Done>`). The answer to the ticket's iq says no more than that the ticket
+arrived: the receiver's user may not have confirmed yet, and a part may
+still fail. Until `<done/>` the sender waits (`<Progress>` phase `wait`)
+and is busy (3.8); a `<cancel/>` or the end of the transfer's hour ends it
+as not handed over. A `<done/>` for anything but the transfer whose ticket
+went, from the JID it went to, is `<item-not-found/>`.
 
 ### 3.6 Which device
 
