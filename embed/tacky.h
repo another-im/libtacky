@@ -83,6 +83,7 @@ void tacky_destroy_wait(tacky *t, unsigned int max_ms);
 #define TACKY_PROTOCOL_OTR       0x04u /* [otr] OTR version 3 secret chats */
 #define TACKY_PROTOCOL_MTPROTO   0x08u /* [mtproto] MTProto 2.0 secret chats */
 #define TACKY_PROTOCOL_MATRIXRTC 0x10u /* [matrixrtc] MatrixRTC calls' frame encryption */
+#define TACKY_PROTOCOL_OPENPGP   0x20u /* [openpgp] OpenPGP: Delta Chat (chatmail), XEP-0373 */
 unsigned int tacky_protocols(void);
 
 #ifdef __cplusplus

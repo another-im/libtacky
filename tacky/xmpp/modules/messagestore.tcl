@@ -1390,6 +1390,26 @@ snit::type tacky_messagestore {
         return $moved
     }
 
+    # What another device of ours handed over was read there: the read
+    # mark moves up to $ts, the newest row kept, but never past a message
+    # that reached this device itself and is unread -- that one was not
+    # handed over, and neither it nor what follows it is read by this
+    # (historytransfer.tcl Finish, review L1). Answers markOwnRead's.
+    method markTransferredRead {chatJid ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
+        set ts [Int $ts]
+        set prev [dict get [$self ownRead $chatJid] read_ts]
+        set first [One $db {SELECT MIN(timestamp) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id='' AND transferred_from=0 AND unreadable='' AND timestamp > $prev}]
+        if {$first ne "" && $first <= $ts} {
+            set ts [One $db {SELECT MAX(timestamp) FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp < $first}]
+            if {$ts eq ""} { return 0 }
+        }
+        $self markOwnRead $chatJid $ts
+    }
+
     # --- XEP-0466 expiry (ephemeral.tcl) -------------------------------------
 
     # A gateway's chat (ephemeral fromSend): its received rows still
@@ -2858,7 +2878,7 @@ snit::type tacky_messagestore {
     # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
     # cursor of the last row read, more whether a page was full (the rows
     # of a secret chat are read and left out, so R may be shorter). Only
-    # OMEMO rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
+    # OMEMO and MLS rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
     # method and any kind added later stay out, and so does every row of a
     # secret chat), not a run or a placeholder (this device could not read
     # those either), a notice, a call, a send still on its way or failed,
@@ -2890,7 +2910,7 @@ snit::type tacky_messagestore {
         set where [expr {$after ? {AND (chat_jid, timestamp) > ($curChat, $curTs)} : ""}]
         return "SELECT [join $cols {, }] FROM chat_message
             WHERE account_id=\$account $where AND kind='message' AND unreadable=''
-              AND encryption='omemo' AND notice='' AND call=''
+              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
             ORDER BY chat_jid, timestamp LIMIT \$limit"
     }
@@ -2901,7 +2921,7 @@ snit::type tacky_messagestore {
         set now [clock microseconds]
         One $db {SELECT COUNT(*) FROM chat_message
             WHERE account_id=$account AND kind='message' AND unreadable=''
-              AND encryption='omemo' AND notice='' AND call=''
+              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
     }
 
@@ -2909,7 +2929,7 @@ snit::type tacky_messagestore {
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
     # device has (IsDuplicate), one the user deleted here (IsDeleted) or
-    # one that is no OMEMO message (the allow-list transferRows has) or is
+    # one that is no OMEMO or MLS message (the allow-list transferRows has) or is
     # in a secret chat here. A placeholder of the
     # same message goes, and a message counted in a run of unreadable ones
     # is taken out of the count, the run with it when it was the last.
@@ -2924,7 +2944,7 @@ snit::type tacky_messagestore {
         set jid [dict get $row chat_jid]
         set ts [dict get $row timestamp]
         if {$jid eq "" || ![string is entier -strict $ts] || $ts <= 0
-                || [dict get $row encryption] ne "omemo"
+                || [dict get $row encryption] ni {omemo mls}
                 || [dict get $row kind] ne "message" || [dict get $row call] ne ""
                 || [dict get $row notice] ne "" || $jid in $secret || [$self OtrOnly $jid]} { return "" }
         set ts [Int $ts]
@@ -3009,6 +3029,70 @@ snit::type tacky_messagestore {
         $db transaction {
             set secret [::tacky_backup::SecretChats $db $account]
             foreach row $rows { lappend out [$self adoptTransferred $row $device $secret] }
+        }
+        return $out
+    }
+
+    # One message of transferRows' kind, for a device of ours that asks
+    # for it by its ids (historyrelay.tcl): the row in $chatJid the archive
+    # names $serverId, or without one the row of $originId from $from; ""
+    # when this device has no such row it may hand over. TransferSql's
+    # WHERE, so a row handed over to this device is handed on.
+    method transferLookup {chatJid serverId originId from} {
+        if {$serverId eq "" && $originId eq ""} { return "" }
+        if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
+        set now [clock microseconds]
+        set cols $::tacky_backup::RowColumns
+        set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
+        set out ""
+        # The TR lane widens encryption to ('omemo','mls').
+        $db eval "SELECT [join $cols {, }] FROM chat_message
+            WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
+              AND kind='message' AND unreadable='' AND encryption='omemo'
+              AND notice='' AND call='' AND server_status=''
+              AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+            LIMIT 1" r {
+            set out [dict create]
+            foreach c $cols { dict set out $c $r($c) }
+        }
+        return $out
+    }
+
+    # The messages this device holds and cannot read, newest first, at most
+    # $limit: {chat server_id origin_id from_jid} each, the ones its runs
+    # count and then its placeholders (historyrelay.tcl asks for them).
+    # Never a secret chat's, nor one from a sender the room did not name
+    # (unknown_sender): no device of ours could have read those.
+    method unreadableList {limit} {
+        set limit [Int $limit]
+        set secret [::tacky_backup::SecretChats $db $account]
+        set out {}
+        set skip [dict create]
+        set page [expr {max($limit, 1) * 2}]
+        foreach sql {
+            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_unreadable_msg
+                WHERE account_id=$account AND (server_id != '' OR origin_id != '')
+                  AND reason != 'unknown_sender'
+                ORDER BY timestamp DESC LIMIT $page OFFSET $at}
+            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_message
+                WHERE account_id=$account AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
+                  AND (server_id != '' OR origin_id != '')
+                ORDER BY timestamp DESC LIMIT $page OFFSET $at}
+        } {
+            set at 0
+            while {[llength $out] < $limit} {
+                set rows [$db eval $sql]
+                foreach {chat sid oid from} $rows {
+                    if {![dict exists $skip $chat]} {
+                        dict set skip $chat [expr {$chat in $secret || [$self OtrOnly $chat]}]
+                    }
+                    if {[dict get $skip $chat]} continue
+                    lappend out [list $chat $sid $oid $from]
+                    if {[llength $out] >= $limit} break
+                }
+                if {[llength $rows] < $page * 4} break
+                incr at $page
+            }
         }
         return $out
     }
@@ -4782,6 +4866,14 @@ snit::type tacky_messagestore {
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
+            dict set d untrusted_sender 1
+        }
+        # A Delta Chat row (chatmail.tcl): trusted only when signed by the
+        # sender's SecureJoin-verified key (sender_fp pgp:<fpr>); an unsigned
+        # one, or one whose signer is not the verified key, is untrusted.
+        if {[dict get $d encryption] eq "openpgp"
+                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
         set reactions [$self reactionsForMessage \

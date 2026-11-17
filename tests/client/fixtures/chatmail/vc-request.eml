@@ -1,0 +1,9 @@
+Content-Type: multipart/mixed; boundary="sj"
+Secure-Join: vc-request
+Secure-Join-Invitenumber: k8Fq2mZx-Lw_9Rt4Yp1aBcDe
+
+--sj
+Content-Type: text/plain; charset=utf-8
+
+Secure-Join: vc-request
+--sj--

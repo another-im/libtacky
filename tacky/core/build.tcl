@@ -1,11 +1,11 @@
 # build.tcl - the package `tacky::core::build`: what this build of libtacky
 # carries, as the modules ask it and `library version` answers it (since
 # 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's
-# WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left
+# WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC and WITH_OPENPGP): one left
 # out has no crate and no binding in the build, and the modules over it
 # answer as a client without it would.
 #
-#   ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc}, every
+#   ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc openpgp}, every
 #                                            protocol a build may carry, in this order
 #   ::tacky::core::build::protocols       -> the ones this build carries, in that order
 #   ::tacky::core::build::has PROTOCOL    -> 0|1
@@ -18,18 +18,21 @@
 # from what it was compiled with, before anything loads). A Tcl program over
 # the shared extensions in _build/ext/ (the suites, tclsh) has no such word:
 # there a protocol is built when its binding loads, which a build without
-# it leaves out of _build/ext/ (deps.mk prune-off-exts).
+# it leaves out of _build/ext/ (deps.mk prune-off-exts). OpenPGP is no
+# binding of its own but tacky-crypto's feature in tacky::crypto (since
+# 1.3.0, WITH_OPENPGP): there it is built when the ensemble says so.
 
 package provide tacky::core::build 0.1
 
 namespace eval ::tacky::core::build {
-    variable KNOWN {omemo olm otr mtproto matrixrtc}
+    variable KNOWN {omemo olm otr mtproto matrixrtc openpgp}
     variable BINDING {
         omemo     tacky::omemo
         olm       tacky::olm
         otr       tacky::otr
         mtproto   tacky::mtproto
         matrixrtc tacky::matrixrtc
+        openpgp   tacky::crypto
     }
     variable NAME {
         omemo     OMEMO
@@ -37,6 +40,7 @@ namespace eval ::tacky::core::build {
         otr       OTR
         mtproto   {MTProto secret chats}
         matrixrtc MatrixRTC
+        openpgp   OpenPGP
     }
     # protocol -> 0|1, worked out once per interpreter (Detect).
     variable Have {}
@@ -85,5 +89,9 @@ proc ::tacky::core::build::Detect {protocol} {
     if {[info exists ::tacky::core::build::compiled]} {
         return [expr {$protocol in $::tacky::core::build::compiled}]
     }
-    expr {![catch {package require [binding $protocol]}]}
+    if {[catch {package require [binding $protocol]}]} { return 0 }
+    if {$protocol eq "openpgp"} {
+        return [expr {![catch {::tacky::crypto::openpgp available} a] && $a == 1}]
+    }
+    return 1
 }

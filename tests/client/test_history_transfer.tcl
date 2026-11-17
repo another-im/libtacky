@@ -404,13 +404,14 @@ test history-transfer-every-transfer-has-its-own-code {two transfers between the
         list [expr {$a1 eq $a2}] [expr {$b1 eq $b2}] [expr {$a1 ne $b1}] [llength $a1]
     } -result {1 1 1 7}
 
-test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over are chosen by an allow-list: OMEMO, and no cleartext, OTR, MTProto, Matrix, unreadable or other kind, nor any row of a secret chat} \
+test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over are chosen by an allow-list: OMEMO and MLS, and no cleartext, OTR, MTProto, Matrix, unreadable or other kind, nor any row of a secret chat} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc phone
         ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
-        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
+            [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
         foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
@@ -430,7 +431,7 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
         ht_until {[ht_written ticket] ne ""}
         list [ht_sent_bodies $other $sid] $total \
             [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
-    } -result {omemo 3 2}
+    } -result {{omemo mls} 4 2}
 
 test history-transfer-sender-pages-in-the-primary-key's-order {the export reads a range of the primary key's index per page, never a scan and sort of the table, and a page of a secret chat's rows alone does not end it} \
     {*}$ht_env -body {
@@ -674,6 +675,21 @@ test history-transfer-receiver-marks-what-was-handed-over {a kept row carries th
         set wire
     } -result {{{secret one} 777 {} 0} {{read here} - {} 0}}
 
+test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the read mark moves up to the newest message kept, but not past a message that reached this device itself and is unread: that one and what follows stay unread} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        {*}$store store [list [ht_msg 1500000 bob@example.com "live, unread"]]
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        list [ht_bodies bob@example.com] [dict get [{*}$store ownRead bob@example.com] read_ts] \
+            [{*}$store unreadCount bob@example.com]
+    } -result {{{secret one} {live, unread} {secret two}} 1000000 2}
+
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
@@ -702,12 +718,13 @@ test history-transfer-receiver-skips-what-it-has {a message of the ticket that i
         list [ht_bodies bob@example.com] [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
     } -result {{{secret one} {secret two}} 1 2}
 
-test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kind but OMEMO, or of a chat that is a secret chat here, is not kept} \
+test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kind but OMEMO and MLS, or of a chat that is a secret chat here, is not kept} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         ht_secret_chats {tg-secret@example.com} {otr@example.com/desk}
-        set rows [list [ht_msg 1000000 bob@example.com "omemo"]]
+        set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
+            [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
         foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
@@ -720,7 +737,7 @@ test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kin
         ht_until {[ht_event <Done>] ne ""}
         list [ht_bodies bob@example.com] [ht_bodies tg-secret@example.com] [ht_bodies otr@example.com/desk] \
             [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
-    } -result {omemo {} {} 1 8}
+    } -result {{omemo mls} {} {} 2 8}
 
 test history-transfer-receiver-refuses-a-ticket-of-another-device {a ticket signed by another device of ours than the one the code was shown for is refused and nothing is kept} \
     {*}$ht_env -body {
@@ -793,6 +810,42 @@ test history-transfer-receiver-hears-a-refusal {a device that answers the reques
         list [expr {[ht_event <Failed>] eq [list -id $sid -role receiver -reason busy]}] \
             [catch {$::_client historytransfer request -jid mallory@example.com/x}]
     } -result {1 1}
+
+test history-transfer-active-while-one-runs {`active` answers 1 from a request until <Done> or <Failed>, on the asking side and on the asked one, and 0 otherwise} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        set ht [list $::_client historytransfer]
+        set out [{*}$ht active]
+        # Asking, refused.
+        set sid [{*}$ht request -jid $ht_peer]
+        lappend out [{*}$ht active]
+        ht_iq error [xsearch [ht_written request] -get @id] {
+            j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        lappend out [expr {[ht_event <Failed>] ne ""}] [{*}$ht active]
+        # Asking, done.
+        set ::ht_events {}
+        set sid [ht_asked $other]
+        lappend out [{*}$ht active]
+        {*}$ht confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        lappend out [{*}$ht active]
+        # Asked, done.
+        set ::ht_events {}
+        $::_client message messagestore store [list [ht_msg 2000000 bob@example.com "secret two"]]
+        set sid [ht_sid]
+        ht_requested $other $sid r2
+        lappend out [{*}$ht active]
+        {*}$ht confirm -id $sid
+        ht_until {[ht_written ticket] ne ""}
+        lappend out [{*}$ht active]
+        ht_iq result [xsearch [ht_written ticket] -get @id] {}
+        lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
+    } -result {0 1 1 0 1 0 1 1 1 0}
 
 # -- what may go wrong on the way -------------------------------------------
 

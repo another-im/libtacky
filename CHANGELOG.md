@@ -3,6 +3,14 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- Delta Chat through the domain's mail gateway (urn:tacky:mail:0,
+  docs/protocol/mail-0.md): module `chatmail` (`status`, `contact`,
+  `invite`, `join`, `prefs`, `create_group`, `add_member`,
+  `remove_member`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
+  the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
+  `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
+  their rows carry `encryption` `openpgp`. Installation setting
+  `mail_enabled` (unset is on).
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
@@ -119,6 +127,21 @@ Host-visible
   `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
   `Message.transferred_from` (the sending device's id) and no
   `sender_fp`. Contributed (PR #40), with the review's changes.
+  The read mark after a transfer stops below a message the receiving
+  device got itself and has not read; `mls` rows go and are kept as
+  `omemo` ones are.
+- urn:tacky:history-relay:0 (new module `historyrelay`, spec
+  docs/protocol/history-relay-0.md): a device asks the account's other
+  devices that the user verified (OMEMO's own verification, both ways)
+  for the messages it cannot read, by their ids, after a catch-up, when
+  such a device comes online or is verified, after a history transfer,
+  or on `historyrelay ask`; a verified device answers by itself, at most
+  2000 messages an hour, sealed to a one-time key of the request and
+  padded; an unverified device is told nothing. OMEMO rows only, never
+  a secret chat's; a kept row has `Message.transferred_from` (the
+  holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
+  `chats`, `device`); the setting `history_relay` `0` turns both sides
+  off. Contributed (asxpi), with the design's changes.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

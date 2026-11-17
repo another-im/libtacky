@@ -398,6 +398,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/set_ttl         int
         mtproto/devices         {list {dict {}}}
         mtproto/verify          bool
+        ox/status               {dict {backup bool built bool}}
+        ox/backup               {dict {}}
+        chatmail/status         {dict {enabled bool built bool}}
+        chatmail/contact        {dict {verified bool}}
+        chatmail/invite         {dict {expires int}}
+        chatmail/prefs          {dict {strangers bool mdn bool}}
         matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}
@@ -589,6 +595,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/room_status       omemo_room_status
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
+        historyrelay/ask int
         historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
@@ -702,6 +709,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustChanged>       {dict {device int}}
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
+        historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}

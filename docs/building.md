@@ -45,6 +45,7 @@ are on by default:
 | `WITH_OTR=0` | OTR secret chats |
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm; not built yet) |
+| `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it

@@ -126,7 +126,7 @@ namespace eval ::test::history_transfer_int {
     }
 
     test history-transfer-int-hands-the-history-to-another-device \
-        {device B finds device A among the account's devices, both show the same code, and once both confirm B keeps A's OMEMO messages it never had, marked as handed over by A} \
+        {device B finds device A among the account's devices, both show the same code, and once both confirm B keeps A's OMEMO messages it never had, marked as handed over by A, its read mark at the newest of them} \
         {*}$common \
         -body {
             variable ME
@@ -170,6 +170,7 @@ namespace eval ::test::history_transfer_int {
                 [expr {[dict get $shownA -sas] eq [dict get $shownB -sas]}] [llength [dict get $shownB -sas]] \
                 [expr {[dict get $shownA -device] == $devB && [dict get $shownB -device] == $devA}] \
                 [event <Failed>] [dict get [event <Done> receiver] -count] [expr {$kept eq $want}] \
-                [expr {[dict get [event <Done> sender] -count] == 3}]
-        } -result {1 1 1 7 1 {} 3 1 1}
+                [expr {[dict get [event <Done> sender] -count] == 3}] \
+                [dict get [$B message messagestore ownRead $chat] read_ts] [$B message messagestore unreadCount $chat]
+        } -result {1 1 1 7 1 {} 3 1 1 3000000 0}
 }

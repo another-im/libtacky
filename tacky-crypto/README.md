@@ -55,6 +55,22 @@ crates' own stack temporaries (HMAC's finishing copy of its outer state,
 HKDF's per-block clone, PBKDF2's keyed HMAC for the whole derivation); the
 heap, where a freed block keeps its bytes until reused, is clean.
 
+## OpenPGP
+
+`src/openpgp.rs` (feature `openpgp`, on by default since 1.3.0) is OpenPGP
+over rPGP (`pgp` 0.21.1, chatmail core's pin) for the Delta Chat gateway's
+devices and XEP-0373: keys, messages, detached signatures, SecureJoin's
+symmetric messages and the secret-key backup, in the shapes Delta Chat
+writes (the module's header says which). It is the one whole-format module
+here, kept in this crate so that every binding of tacky-crypto carries it
+without a crate and extension of its own. `src/openpgp_ffi.rs` is its C ABI
+(`tacky_crypto_openpgp_*` in the header); its results are objects the
+library allocates and wipes on free. libtacky's `WITH_OPENPGP=0` builds
+the archive without the feature, and every call then answers
+`TACKY_CRYPTO_E_NOT_BUILT`. The crates over this one take it without the
+feature. Tests: `tests/openpgp.rs`, `tests/openpgp_ffi.rs`, with fixtures
+from other implementations in `tests/openpgp/`.
+
 ## Building and testing
 
 Its own workspace root, deliberately: there is no Cargo workspace in this
@@ -78,7 +94,8 @@ over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
 vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
 `deps.mk`'s `coverage-rust` measures this crate, among the four
 (`-C instrument-coverage`, `llvm-profdata-19`, `llvm-cov-19`) and is 100 %
-of lines in every file.
+of lines in every file but the OpenPGP pair (`src/openpgp.rs`,
+`src/openpgp_ffi.rs`, 1.3.0), not yet measured.
 
 ## Not yet
 
