@@ -96,6 +96,9 @@ snit::type tacky_mix {
     # channel -> {proxy full JID -> presence dict}: who is online in it
     # (XEP-0403), this session.
     variable Online {}
+    # channel -> the <mix/> namespace it stamps its messages in, learnt from
+    # a message of it carrying one namespace alone (mix/core.tcl mix_of).
+    variable Stamp {}
 
     typevariable MODULE mix
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
@@ -620,7 +623,7 @@ snit::type tacky_mix {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set bare [jid norm [jid bare $from]]
         set type [xsearch $stanza -get @type]
-        set hasMix [expr {[::tacky::mix::mix_of $stanza] ne ""}]
+        set hasMix [expr {[llength [::tacky::mix::mix_namespaces $stanza]] > 0}]
         if {![$self IsChannel $bare]} {
             # A sender in a channel's shape that is no channel of ours.
             if {$type eq "groupchat" && $hasMix} {
@@ -663,7 +666,14 @@ snit::type tacky_mix {
     # <mix/>, no one to name). $archived 1 for an archive's copy, whose
     # ownership message.tcl judges by the occupant id (ArchivedOwnIdOf).
     method Normalize {channel node {archived 0}} {
-        set sender [::tacky::mix::parse_mix_sender $node]
+        set nss [::tacky::mix::mix_namespaces $node]
+        if {[llength $nss] == 1 && [dict size $Stamp] < $MaxChannels} {
+            # A channel stamps every message it relays: a lone namespace is
+            # its own.
+            dict set Stamp $channel [lindex $nss 0]
+        }
+        set stamp [dict getdef $Stamp $channel ""]
+        set sender [::tacky::mix::parse_mix_sender $node $stamp]
         if {$sender eq ""} { return "" }
         set from [xsearch $node -get @from]
         set pid [jid resource $from]
@@ -682,7 +692,7 @@ snit::type tacky_mix {
             return ""
         }
         set id [xsearch $node -get @id]
-        set mix [::tacky::mix::mix_of $node]
+        set mix [::tacky::mix::mix_of $node $stamp]
         set submission [xsearch $mix submission-id -get body]
         set kids {}
         foreach c [dict get $node children] {
@@ -711,16 +721,20 @@ snit::type tacky_mix {
         if {$id ne ""} { lappend kids [j stanza-id -ns urn:xmpp:sid:0 -by $channel -id $id] }
         dict set node children $kids
         dict set node attrs from $full
+        # Ours only from our own participant id, the channel's: a
+        # <submission-id/> picks which pending send it confirms, never
+        # whose message it is (another participant can write one).
         set mine [$self ParticipantIdOf $channel]
         set own 0
         set ownId ""
-        if {!$archived && $submission ne ""} {
+        if {$pid ne "" && $mine ne "" && $pid eq $mine} {
             set own 1
-            set ownId $submission
-        } elseif {$pid ne "" && $mine ne "" && $pid eq $mine} {
-            set own 1
-            set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
-            if {$ownId eq ""} { set ownId $id }
+            if {!$archived && $submission ne ""} {
+                set ownId $submission
+            } else {
+                set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$ownId eq ""} { set ownId $id }
+            }
         }
         list $node $own $ownId
     }

@@ -3,6 +3,12 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- MIX: a channel message is ours only from our own participant id; a
+  `<submission-id/>` only picks which pending send it confirms, so
+  another participant's forged one stays their row under their nick.
+  Only the channel's own `<mix/>` stamp is read (core:0 beside a
+  sender's core:1 on ejabberd 26.09, else the namespace the channel is
+  seen to stamp alone).
 - XEP-0503 spaces: `spaces list` keeps what it read and follows the
   space nodes' notifications (`<Changed>` on each), answering later
   calls with nothing sent; `spaces browse -jid SERVICE` lists another

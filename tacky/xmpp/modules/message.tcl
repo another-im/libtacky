@@ -12236,8 +12236,14 @@ snit::type tacky_message {
                 set nick [jid resource [xsearch $msgNode -get @from]]
                 set myNick [expr {[catch {$self MyNickFor $roomBare} n] ? "" : $n}]
                 set myOcc [expr {[catch {$self MyOccupantIdFor $roomBare} o] ? "" : $o}]
-                set fromRoom [expr {($myNick ne "" && $nick eq $myNick)
-                    || ($myOcc ne "" && $occ ne "" && $occ eq $myOcc)}]
+                set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
+                if {[$self MixChannel $roomBare]} {
+                    # A channel's nick is the sender's to write; its
+                    # participant id (the from's resource) is the channel's.
+                    set fromRoom $byOcc
+                } else {
+                    set fromRoom [expr {($myNick ne "" && $nick eq $myNick) || $byOcc}]
+                }
             }
         }
         set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn $fromRoom]

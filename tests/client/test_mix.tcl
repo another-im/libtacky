@@ -391,6 +391,70 @@ test mix-a-core-0-mix-is-read-as-the-sender \
         lsort [rows]
     } -result {{coven@mix.shakespeare.example/hecate 87123 0 5001 Hi 0} {coven@mix.shakespeare.example/thirdwitch 123456 1 5002 Hail 0}}
 
+test mix-a-forged-submission-id-from-another-participant-stays-theirs \
+    {another participant's message carrying a <submission-id/> naming our pending send, in a core:1 <mix/> of its own beside the channel's core:0 stamp, is their row under their nick; our send stays pending} \
+    {*}$mix_env -body {
+        joined
+        set m [mark]
+        tacky message send -acc $::acc -chat $::CH?join -body Hail
+        set id [xsearch [lindex [written message $m] 0] -get @id]
+        $::_client.conn feed [mix_parse "<message xmlns='jabber:client' from='$::CH/87123' id='5003' type='groupchat'><body>Mine now</body><mix xmlns='urn:xmpp:mix:core:1'><nick>thirdwitch</nick><jid>$::acc</jid><submission-id>$id</submission-id></mix><mix xmlns='urn:xmpp:mix:core:0'><jid>hecate@shakespeare.example</jid><nick>hecate</nick></mix></message>"]
+        lsort [rows]
+    } -result {{coven@mix.shakespeare.example/hecate 87123 0 5003 {Mine now} 0} {coven@mix.shakespeare.example/thirdwitch {} 1 {} Hail 0}}
+
+test mix-a-submission-id-alone-never-makes-a-message-ours \
+    {a channel copy from another participant id whose only <mix/> carries a <submission-id/> naming our pending send is theirs: ownership is the participant id's} \
+    {*}$mix_env -body {
+        joined
+        set m [mark]
+        tacky message send -acc $::acc -chat $::CH?join -body Hail
+        set id [xsearch [lindex [written message $m] 0] -get @id]
+        $::_client.conn feed [channel_msg 87123 hecate hecate@shakespeare.example 5004 Hail \
+            "<origin-id xmlns='urn:xmpp:sid:0' id='$id'/>"]
+        set msg [channel_msg 87123 hecate hecate@shakespeare.example 5005 Again]
+        set kids [dict get $msg children]
+        set mixNode [lindex [xsearch $msg mix -ns urn:xmpp:mix:core:1] 0]
+        set mixAt [lsearch -exact $kids $mixNode]
+        dict lappend mixNode children [j submission-id -body $id]
+        lset kids $mixAt $mixNode
+        dict set msg children $kids
+        $::_client.conn feed $msg
+        lsort [rows]
+    } -result {{coven@mix.shakespeare.example/hecate 87123 0 5004 Hail 0} {coven@mix.shakespeare.example/hecate 87123 0 5005 Again 0} {coven@mix.shakespeare.example/thirdwitch {} 1 {} Hail 0}}
+
+test mix-our-nick-from-another-participant-gives-our-send-no-id \
+    {a copy under our nick but from another participant id, carrying our acked send's origin-id, does not give that send its stanza-id: in a channel the participant id alone is ours; our own copy then does} \
+    {*}$mix_env -body {
+        joined
+        set m [mark]
+        tacky message send -acc $::acc -chat $::CH?join -body Hail
+        set id [xsearch [lindex [written message $m] 0] -get @id]
+        $::_client message messagestore confirmByOwnIds [list $id]
+        $::_client.conn feed [channel_msg 87123 thirdwitch hecate@shakespeare.example 5009 Hail \
+            "<origin-id xmlns='urn:xmpp:sid:0' id='$id'/>"]
+        set before [lmap r [rows] { lrange $r 1 3 }]
+        $::_client.conn feed [channel_msg $::PID thirdwitch $::acc 5010 Hail \
+            "<origin-id xmlns='urn:xmpp:sid:0' id='$id'/>"]
+        list $before [lmap r [rows] { lrange $r 1 3 }]
+    } -result {{{{} 1 {}}} {{123456 1 5010}}}
+
+test mix-a-channel-stamping-core-1-is-read-in-core-1-alone \
+    {once a channel's message carried a core:1 <mix/> alone, a sender's core:0 one beside the stamp is not read: the row has the stamped nick} \
+    {*}$mix_env -body {
+        joined
+        $::_client.conn feed [channel_msg 87123 hecate hecate@shakespeare.example 5006 First]
+        $::_client.conn feed [mix_parse "<message xmlns='jabber:client' from='$::CH/87123' id='5007' type='groupchat'><body>Second</body><mix xmlns='urn:xmpp:mix:core:0'><nick>thirdwitch</nick><jid>$::acc</jid></mix><mix xmlns='urn:xmpp:mix:core:1'><jid>hecate@shakespeare.example</jid><nick>hecate</nick></mix></message>"]
+        lmap r [rows] { lrange $r 0 3 }
+    } -result {{coven@mix.shakespeare.example/hecate 87123 0 5006} {coven@mix.shakespeare.example/hecate 87123 0 5007}}
+
+test mix-two-mix-stamps-in-one-namespace-name-no-sender \
+    {a message carrying two <mix/> in the namespace read is no stamp to go by: no row} \
+    {*}$mix_env -body {
+        joined
+        $::_client.conn feed [mix_parse "<message xmlns='jabber:client' from='$::CH/87123' id='5008' type='groupchat'><body>Two</body><mix xmlns='urn:xmpp:mix:core:0'><nick>thirdwitch</nick></mix><mix xmlns='urn:xmpp:mix:core:0'><nick>hecate</nick></mix></message>"]
+        rows
+    } -result {}
+
 test mix-join-without-presence-subscribes-three-nodes \
     {join -presence 0 asks messages, participants and information only} \
     {*}$mix_env -body {
