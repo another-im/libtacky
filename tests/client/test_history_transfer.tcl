@@ -154,9 +154,10 @@ proc ht_asked {o} {
 
 # -- the device that is asked ------------------------------------------------
 
-test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a request of another device of ours is answered with this device's id and shown with the code; once confirmed the encrypted messages, and no others, go into a part only the asking device opens, and the device is verified} \
+test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a request of another device of ours is answered with this device's id and shown with the code; once confirmed the encrypted messages, and no others, go into a part only the asking device opens; OMEMO trust is left as it was} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc phone
         $::_client message messagestore store [list \
@@ -185,8 +186,9 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
             [dict get $asked -device] [expr {[dict get $asked -sas] eq [ht_code $other]}] \
             [dict get $asked -verified] [xsearch $ticket -get @to] [xsearch $doc -get @rows] \
             [string match "*secret one*secret two*" $plain] [string match "*in the clear*" $plain] \
-            [ht_row 777] [ht_event <Done>]
-    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {trusted 1} \
+            [ht_row 777] [::tacky_pte_seal::OwnDeviceTrusted [$::_client omemo handle] $acc 888] \
+            [ht_event <Done>]
+    } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 \
         [list -id * -role sender -count 2 -skipped 0 -chats {}]] -match glob
 
 test history-transfer-sender-refuses-another-account {a request from another bare JID is refused and nobody is asked} \
@@ -331,7 +333,7 @@ test history-transfer-host-fetch-that-fails-ends-the-transfer {a part the host c
 
 # -- the device that asks ----------------------------------------------------
 
-test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read} \
+test history-transfer-receiver-keeps-what-it-could-not-read {the asking device shows the same code, and once confirmed keeps the messages of the ticket in place of the run that counted them, read; OMEMO trust is left as it was} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
@@ -350,7 +352,7 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             [expr {[dict get $shown -sas] eq [ht_code $other]}] [xsearch [ht_answer t1] -get @type] \
             [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] \
             [{*}$store unreadCount bob@example.com] [ht_row 777] [ht_event <Done>]
-    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {trusted 1} \
+    } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} \
         [list -id * -role receiver -count 2 -skipped 0 -chats bob@example.com]] -match glob
 
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \

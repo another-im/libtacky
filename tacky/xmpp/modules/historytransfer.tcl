@@ -25,8 +25,9 @@
 # the other -- so a key the server or a device signed in by somebody else
 # put in the other's place shows as two different codes. <Requested> on the
 # sender and <Accepted> on the receiver carry them; the person compares and
-# calls `confirm` on each, or `cancel` on either. A confirmation is the
-# user's own verification of the other device (omemo trust).
+# calls `confirm` on each, or `cancel` on either. A confirmation is this
+# transfer's alone: it never touches OMEMO trust (no `omemo trust`), so the
+# account's other devices stay as blind trust or the user left them.
 #
 # Once the sender is confirmed it writes the rows (messagestore
 # transferRows: the end-to-end encrypted messages it read; never a secret
@@ -185,13 +186,6 @@ snit::type tacky_historytransfer {
         if {![::xmpp::client::omemo::isDeviceId $dev]} { return "" }
         if {[catch {$client omemo device_label -jid [$h account_jid] -device $dev} label]} { return "" }
         return $label
-    }
-
-    # The person's yes is their verification of the other device.
-    method Trust {h dev} {
-        if {[catch {$client omemo trust -jid [$h account_jid] -device $dev -state trusted} err]} {
-            jlog warn "historytransfer: own device $dev could not be marked verified: $err"
-        }
     }
 
     method Dir {} {
@@ -354,7 +348,6 @@ snit::type tacky_historytransfer {
                 $self Fail out key_changed 1
                 return ""
             }
-            $self Trust $h [dict get $Out device]
             dict set Out confirmed 1
             $self Arm out $TRANSFER_TTL_MS
             if {[dict get $Out ticket] ne ""} { $self Open }
@@ -372,7 +365,6 @@ snit::type tacky_historytransfer {
                 $self Fail in no_seal_key 1
                 return ""
             }
-            $self Trust $h $dev
             dict set In state exporting
             dict set In pub $pub
             dict set In key [tacky::crypto::random 32]

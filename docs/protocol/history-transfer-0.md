@@ -62,8 +62,11 @@ the account's own devices and its own fingerprint, and shows the SAS of the
 two (`sas.tcl:calls_sas`: the fingerprints normalised and sorted, SHA-256,
 seven of Matrix's sixty-four emoji). The two screens show the same seven
 only when each device holds the other's real identity key. The user
-compares and confirms on both; a confirmation marks the other device
-verified (`omemo trust`). A key that is no longer the pinned one when the
+compares and confirms on both. A confirmation is this transfer's check
+alone: it does not change OMEMO trust (the other device is not marked
+verified, and the account's other devices that rely on blind trust keep
+it; marking one own device verified would end blind trust for all the
+others). A key that is no longer the pinned one when the
 user confirms ends the transfer.
 
 ### 3.3 The parts

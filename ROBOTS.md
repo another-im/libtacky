@@ -1017,6 +1017,17 @@ than last-writer-wins, since a view is never taken back; a reader's story
 lifetime is the publisher node's pubsub#item_expire from its disco#info
 meta-data (the configuration is the owner's to read), a day without it.
 
+**History handed to another own device (2026-11-17, since 1.3.0, round
+r13 lane HT13).** Contributed as PR #40 (urn:tacky:history-transfer:0,
+historytransfer.tcl, docs/protocol/history-transfer-0.md) and taken into
+1.3 with the review's must-fix list (round-notes/r12/HT-REVIEW.md). The
+coordinator's ruling on its H2: "They match" is the transfer's own check
+and never calls `omemo trust`. One verified own device ends blind trust
+for every other own device (omemo Usable, pte_seal OwnDeviceTrusted), so
+a transfer between two devices would quietly cut a third out of messages
+and sealed drafts; the transfer leaves OMEMO trust and the other devices'
+blind state untouched.
+
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
 Under `attachment_autofetch` `contacts` a sender must be at subscription
