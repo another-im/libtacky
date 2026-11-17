@@ -172,6 +172,26 @@ test chatmail-reply-edit-reaction-retraction-mdn-semantics {
     lappend out [dict get $gone retracted]
 } -result [list "a reply" 1 "an edited reply" 1 read 1]
 
+test chatmail-a-file-in-an-encrypted-mail {
+    bob sends a picture with a caption: one encrypted mail; ann's row has the caption and the file at rest under a p2p: url (sealed as an OMEMO file is), its bytes read back whole
+} {*}$::mf::common -body {
+    ::mf::hello
+    set bytes [binary format a*c* "\x89PNG" {13 10 26 10 0 1 2 3 255}]
+    set path [makeFile "" pic.png]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    e message send_file -chat [::mf::annJid] -path $path -name pic.png -mime image/png -caption "look"
+    ::mf::pump
+    set r [::mf::last c [::mf::bobJid]]
+    set att [lindex [dict get $r attachments] 0]
+    set ::got ""
+    c file read -url [dict get $att url] -command [list set ::got]
+    ::mf::pump
+    set data [expr {[catch {dict get $::got data} d] ? $::got : $d}]
+    list [dict get $r body] [dict get $r encryption] [string match p2p:* [dict get $att url]] \
+        [dict get $att name] [expr {[binary decode base64 $data] eq $bytes || $data eq $bytes}] \
+        [llength [xsearch [lindex [::mf::mails e] end] mail encrypted -gather node]]
+} -result {look openpgp 1 pic.png 1 1}
+
 # ---- SecureJoin ------------------------------------------------------------------
 
 test chatmail-securejoin-verifies-both-sides {

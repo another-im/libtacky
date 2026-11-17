@@ -282,9 +282,11 @@ proc ::mf::keys {} {
 proc ::mf::owner {args} { [info object namespace ::tacky]::backend {*}$args }
 
 proc ::mf::makeEnv {{setup {}}} {
+    set cdir [file join [::tcltest::temporaryDirectory] chatmail-c]
+    file mkdir [file join $cdir data] [file join $cdir cache]
     tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
-        -backend-client {-host another.im -port 5222 -username ann -password pass -resource phone \
-            -owner ::mf::owner} \
+        -backend-client [list -host another.im -port 5222 -username ann -password pass -resource phone \
+            -owner ::mf::owner -data-dir [file join $cdir data] -cache-dir [file join $cdir cache]] \
         -extra-setup [string cat {
         set ::mf::dir [makeDirectory chatmail]
         file mkdir [file join $::mf::dir e data] [file join $::mf::dir e cache]
@@ -298,5 +300,9 @@ proc ::mf::makeEnv {{setup {}}} {
         } "\n" $setup] -extra-cleanup {
         catch {e destroy}
         removeDirectory chatmail
+        # Client c's files go with the test: the next starts empty.
+        set cdir [file join [::tcltest::temporaryDirectory] chatmail-c]
+        catch {file delete -force -- $cdir}
+        file mkdir [file join $cdir data] [file join $cdir cache]
     }
 }
