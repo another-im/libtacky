@@ -39,7 +39,7 @@ set ARG          {TACKY tacky::olm 1 ARG}
 # =============================================================================
 puts "-- package and command surface"
 check "package version" {[package present tacky::olm] eq "0.1"}
-check "tacky::olm is an ensemble of seven" {[namespace ensemble exists ::tacky::olm] && [lsort [namespace eval ::tacky::olm {namespace export}]] eq {account group inbound keypair sas session verify}}
+check "tacky::olm is an ensemble of eight" {[namespace ensemble exists ::tacky::olm] && [lsort [namespace eval ::tacky::olm {namespace export}]] eq {account backup group inbound keypair sas session verify}}
 proc cmds {ns} { lsort [lmap c [info commands ::tacky::olm::${ns}::*] {namespace tail $c}] }
 check "account has thirteen" {[cmds account] eq {fallback_key forget_fallback_key free from_bytes generate_fallback_key generate_one_time_keys identity mark_published max_one_time_keys new one_time_keys sign to_bytes}}
 check "session has nine" {[cmds session] eq {decrypt encrypt free from_bytes has_received id inbound outbound to_bytes}}
@@ -47,6 +47,7 @@ check "group has eight" {[cmds group] eq {encrypt free from_bytes id index new s
 check "inbound has nine" {[cmds inbound] eq {decrypt export first_index free from_bytes id import new to_bytes}}
 check "sas has seven" {[cmds sas] eq {bytes establish free mac new public_key verify_mac}}
 check "keypair has five" {[cmds keypair] eq {free from_seed new public sign}}
+check "backup has six" {[cmds backup] eq {decrypt encrypt new public recovery_key recovery_secret}}
 
 set arities {
     {account new x} {account from_bytes} {account to_bytes} {account free} {account identity}
@@ -62,6 +63,8 @@ set arities {
     {verify a b} {sas new x} {sas public_key} {sas establish x} {sas bytes x} {sas mac a b}
     {sas verify_mac a b c} {sas free} {keypair new x} {keypair from_seed} {keypair public}
     {keypair sign x} {keypair free}
+    {backup new x} {backup public} {backup encrypt x} {backup decrypt a b c} {backup recovery_key}
+    {backup recovery_secret}
 }
 set wrong {}
 foreach a $arities {
@@ -290,6 +293,26 @@ interp delete $child
 check "an interpreter deleted with live handles frees them and leaves ours" {[tacky::olm account identity $alice] eq $ida}
 
 # =============================================================================
+puts "-- key backup"
+set bk [tacky::olm backup new]
+check "a backup key is 32 bytes, fresh each time" {[string length $bk] == 32 && $bk ne [tacky::olm backup new]}
+set bpub [tacky::olm backup public $bk]
+check "its public key is 43 characters of base64" {[is_b64 $bpub 43]}
+set sd [tacky::olm backup encrypt $bpub [utf8 {{"session_key":"é"}}]]
+check "a session_data is the JSON of three base64 fields in canonical order" {[regexp {^\{"ciphertext":"[A-Za-z0-9+/]+","ephemeral":"[A-Za-z0-9+/]{43}","mac":"[A-Za-z0-9+/]{11}"\}$} $sd]}
+regexp {"ciphertext":"([^"]+)","ephemeral":"([^"]+)","mac":"([^"]+)"} $sd -> sct seph smac
+check "  opens with the key" {[tacky::olm backup decrypt $bk $seph $smac $sct] eq [utf8 {{"session_key":"é"}}]}
+check "  and with no other" {[ecode {tacky::olm backup decrypt [tacky::olm backup new] $seph $smac $sct}] eq $OLM_CRYPTO}
+check "  a field that is no base64 is ENCODING" {[ecode {tacky::olm backup decrypt $bk $seph $smac !!}] eq $OLM_ENCODING}
+check "a public key that does not decode is ENCODING" {[ecode {tacky::olm backup encrypt nope x}] eq $OLM_ENCODING}
+check "a backup key of 31 bytes is refused before the ABI" {[ecode {tacky::olm backup public [string range $bk 1 end]}] eq $ARG && [ecode {tacky::olm backup recovery_key x}] eq $ARG}
+set rk [tacky::olm backup recovery_key $bk]
+check "the recovery key: twelve groups of four, Es first" {[regexp {^Es[1-9A-HJ-NP-Za-km-z]{2}( [1-9A-HJ-NP-Za-km-z]{4}){11}$} $rk]}
+check "  reads back to the key, spaces or none" {[tacky::olm backup recovery_secret $rk] eq $bk && [tacky::olm backup recovery_secret [string map {" " ""} $rk]] eq $bk}
+set typo [string replace $rk 5 5 [expr {[string index $rk 5] eq "a" ? "b" : "a"}]]
+check "  a typo is ENCODING, in words" {[ecode {tacky::olm backup recovery_secret $typo}] eq $OLM_ENCODING && [string match "*not a recovery key" [errmsg {tacky::olm backup recovery_secret $typo}]]}
+
+# =============================================================================
 puts "-- libolm's vectors (tests/client/fixtures/matrix)"
 if {![file readable [file join $fixtures vectors.txt]]} {
     puts "FAIL no vectors at $fixtures"
@@ -369,6 +392,14 @@ if {![file readable [file join $fixtures vectors.txt]]} {
     set mg [tacky::olm group from_bytes [dict get $P megolm_pickle]]
     check "the outbound session restored gives libolm's key at 10" {[tacky::olm group index $mg] == 10 && [tacky::olm group session_key $mg] eq [v megolm key10 key]}
     check "and encrypts on, read with the key from 0" {[dict get [tacky::olm inbound decrypt $mi [tacky::olm group encrypt $mg [utf8 ten]]] index] == 10}
+
+    set lk [unhex [v backup key secret]]
+    check "libolm's backup key has libolm's public key and the spec's recovery key" {[tacky::olm backup public $lk] eq [v backup key public] && [string map {" " ""} [tacky::olm backup recovery_key $lk]] eq [v backup key recovery]}
+    set lplain [tacky::olm backup decrypt $lk [v backup session ephemeral] [v backup session mac] [v backup session ciphertext]]
+    check "libolm's session_data opens to its BackupSessionData" {$lplain eq [unhex [v backup session plain]]}
+    regexp {"session_key":"([^"]+)"} $lplain -> lexp
+    set limp [tacky::olm inbound import $lexp]
+    check "  whose key imports to the Megolm session at index 0" {[tacky::olm inbound id $limp] eq [v backup session id] && [tacky::olm inbound first_index $limp] == 0}
 }
 
 puts ""

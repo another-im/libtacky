@@ -68,6 +68,16 @@ Kinds:
            MACs (hkdf-hmac-sha256.v2, libolm's calculate_mac_fixed_base64)
            of a key and of a key-id list; `secrets` the two private keys
            (hex), which no SAS API takes in, for a test to derive from
+  backup   NAME ...             server-side key backup
+           (m.megolm_backup.v1.curve25519-aes-sha2, libolm's PkEncryption):
+           `key` the backup's private key (hex, the stream's bytes libolm
+           drew, recorded), its public key and the recovery key the spec
+           derives from it (base58 of 0x8B 0x01, the key and a parity byte,
+           written here without the spaces between its groups); `session`
+           one session_data, the room key of the Megolm session above
+           exported at index 0 as the spec's BackupSessionData, encrypted
+           by libolm to that public key (ephemeral, mac, ciphertext, the
+           plaintext in hex)
 """
 
 import hashlib
@@ -78,6 +88,7 @@ import sys
 import olm
 import olm.account
 import olm.group_session
+import olm.pk
 import olm.sas
 import olm.session
 
@@ -101,7 +112,7 @@ class Stream:
 
 
 stream = Stream(SEED)
-for module in (olm.account, olm.session, olm.group_session, olm.sas):
+for module in (olm.account, olm.session, olm.group_session, olm.pk, olm.sas):
     module.URANDOM = stream
 
 lines = []
@@ -280,6 +291,59 @@ emit("sas", "mac_key", input=alice.identity_keys["ed25519"].encode().hex(), info
 keys_info = mac_base + "KEY_IDS"
 keys_mac = sas_a.calculate_mac_fixed_base64(key_id, keys_info)
 emit("sas", "mac_key_ids", input=key_id.encode().hex(), info=keys_info.encode().hex(), mac=keys_mac)
+
+# ---- Key backup --------------------------------------------------------------
+
+# The backup's private key is the stream's next 32 bytes, recorded as the
+# SAS keys are; the ephemeral key of the encryption is drawn after it.
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def recovery_key(secret):
+    """The spec's recovery key: base58 of 0x8B 0x01, the key and the XOR of
+    all those bytes (bitcoin's alphabet), without the spaces."""
+    raw = bytes([0x8B, 0x01]) + secret
+    parity = 0
+    for b in raw:
+        parity ^= b
+    raw += bytes([parity])
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = BASE58[r] + out
+    for b in raw:
+        if b != 0:
+            break
+        out = "1" + out
+    return out
+
+
+drawn_pk = []
+
+
+def recorded_pk(n):
+    out = stream(n)
+    drawn_pk.append(out)
+    return out
+
+
+olm.pk.URANDOM = recorded_pk
+backup = olm.pk.PkDecryption()
+olm.pk.URANDOM = stream
+assert len(drawn_pk) == 1 and len(drawn_pk[0]) == 32, drawn_pk
+emit("backup", "key", secret=drawn_pk[0].hex(), public=backup.public_key, recovery=recovery_key(drawn_pk[0]))
+session_data = canonical({
+    "algorithm": "m.megolm.v1.aes-sha2",
+    "forwarding_curve25519_key_chain": [],
+    "sender_claimed_keys": {"ed25519": alice.identity_keys["ed25519"]},
+    "sender_key": alice.identity_keys["curve25519"],
+    "session_key": inbound.export_session(0),
+})
+sealed = olm.pk.PkEncryption(backup.public_key).encrypt(session_data.decode("utf-8"))
+assert backup.decrypt(sealed).encode("utf-8") == session_data
+emit("backup", "session", id=outbound.id, ephemeral=sealed.ephemeral_key, mac=sealed.mac,
+     ciphertext=sealed.ciphertext, plain=session_data.hex())
 
 text = "\n".join(lines) + "\n"
 for directory in sys.argv[1:] or [os.path.dirname(os.path.abspath(__file__))]:

@@ -44,10 +44,17 @@
  *   tacky::olm keypair public KEYPAIR                              -> B64
  *   tacky::olm keypair sign KEYPAIR BYTES                          -> B64
  *   tacky::olm keypair free KEYPAIR
+ *   tacky::olm backup new                                          -> SECRET
+ *   tacky::olm backup public SECRET                                -> B64
+ *   tacky::olm backup encrypt PUBLIC BYTES          -> session_data's JSON
+ *   tacky::olm backup decrypt SECRET EPHEMERAL MAC CIPHERTEXT      -> BYTES
+ *   tacky::olm backup recovery_key SECRET                          -> TEXT
+ *   tacky::olm backup recovery_secret TEXT                         -> SECRET
  *
  * B64 is Matrix's unpadded base64, passed and returned as text; BYTES,
  * INFO and INPUT are byte arrays (a caller hands text through `encoding
- * convertto utf-8`); SEED is 32 bytes. The handles are olmaccountN,
+ * convertto utf-8`); SEED and SECRET (a key backup's private key, since
+ * 1.3.0) are 32 bytes. The handles are olmaccountN,
  * olmsessionN, olmgroupN, olminboundN, olmsasN and olmkeypairN, freed by
  * their `free` or with the interpreter. The contract, what changes a handle
  * and when to persist it, is the header's and README.md's here; everything
@@ -58,7 +65,7 @@
  * ENCODING, CRYPTO, STATE, NULL, LENGTH, INTERNAL; OTHER for a status this
  * file does not know), and {TACKY tacky::olm 1 ARG} for an argument the
  * glue refuses before the ABI sees it (a handle this interpreter does not
- * have, a seed of another length, a count or index out of range).
+ * have, a seed or backup key of another length, a count or index out of range).
  *
  * A result of a length only the ABI knows is fetched by the header's probe:
  * asked into `room` first, and on TACKY_OLM_E_LENGTH again into the size the
@@ -1001,6 +1008,121 @@ KeypairFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return free_handle(interp, objc, objv, &KEYPAIR);
 }
 
+/* ---- key backup ---------------------------------------------------------- */
+
+/* A backup private key argument: 32 bytes. */
+static const unsigned char *
+secret_arg(Tcl_Interp *interp, Tcl_Obj *obj)
+{
+    Tcl_Size n;
+    const unsigned char *p = atcl_bytes(interp, obj, &n);
+    if (p == NULL) return NULL;
+    if (n != 32) {
+        bad_arg(interp, "a backup key is 32 bytes");
+        return NULL;
+    }
+    return p;
+}
+
+/* tacky::olm backup new -> SECRET (32 bytes) */
+static int
+BackupNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    uint8_t secret[32];
+    int rc;
+    (void) cd;
+    if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
+    if ((rc = tacky_olm_backup_new(secret)) != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_bytes(secret, sizeof secret));
+    wipe(secret, sizeof secret);
+    return TCL_OK;
+}
+
+/* tacky::olm backup public SECRET -> B64 */
+static int
+BackupPublicCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *secret;
+    char key[KEY_B64];
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "secret");
+    if ((secret = secret_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if ((rc = tacky_olm_backup_public(secret, key)) != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, fixed_text(key, KEY_B64));
+    return TCL_OK;
+}
+
+/* tacky::olm backup encrypt PUBLIC BYTES -> the session_data's JSON text */
+static int
+BackupEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *p;
+    Tcl_Size n;
+    Tcl_Obj *out = NULL;
+    size_t len = 0;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "public bytes");
+    if ((p = atcl_bytes(interp, objv[2], &n)) == NULL) return TCL_ERROR;
+    FETCH(rc, out, len, sealed_guess((size_t) n) + 128,
+          tacky_olm_backup_encrypt(b64_arg(objv[1]), p, (size_t) n, out_, cap_, &len));
+    if (rc != 0) return fail_fetch(interp, objv, rc, out);
+    Tcl_SetObjResult(interp, fetched_text(out, len));
+    return TCL_OK;
+}
+
+/* tacky::olm backup decrypt SECRET EPHEMERAL MAC CIPHERTEXT -> BYTES */
+static int
+BackupDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *secret;
+    Tcl_Obj *out = NULL;
+    size_t len = 0;
+    int rc;
+    (void) cd;
+    if (objc != 5) return atcl_wrong_args(interp, 1, objv, "secret ephemeral mac ciphertext");
+    if ((secret = secret_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    FETCH(rc, out, len, opened_guess((size_t) Tcl_GetCharLength(objv[4])),
+          tacky_olm_backup_decrypt(secret, b64_arg(objv[2]), b64_arg(objv[3]), b64_arg(objv[4]), out_, cap_, &len));
+    if (rc != 0) return fail_fetch(interp, objv, rc, out);
+    Tcl_SetObjResult(interp, fetched(out, len));
+    return TCL_OK;
+}
+
+/* tacky::olm backup recovery_key SECRET -> the recovery key's text */
+static int
+BackupRecoveryKeyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *secret;
+    Tcl_Obj *out = NULL;
+    size_t len = 0;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "secret");
+    if ((secret = secret_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    FETCH(rc, out, len, 64, tacky_olm_recovery_key_encode(secret, out_, cap_, &len));
+    if (rc != 0) return fail_fetch(interp, objv, rc, out);
+    Tcl_SetObjResult(interp, fetched_text(out, len));
+    return TCL_OK;
+}
+
+/* tacky::olm backup recovery_secret TEXT -> SECRET; ENCODING for a typo */
+static int
+BackupRecoverySecretCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    uint8_t secret[32];
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "text");
+    rc = tacky_olm_recovery_key_decode(Tcl_GetString(objv[1]), secret);
+    if (rc == TACKY_OLM_E_ENCODING) return fail_text(interp, objv, rc, "not a recovery key");
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_bytes(secret, sizeof secret));
+    wipe(secret, sizeof secret);
+    return TCL_OK;
+}
+
 /* ---- SAS ----------------------------------------------------------------- */
 
 static int
@@ -1167,6 +1289,12 @@ Tackyolm_Init(Tcl_Interp *interp)
         {"::tacky::olm::keypair::public",                 KeypairPublicCmd},
         {"::tacky::olm::keypair::sign",                   KeypairSignCmd},
         {"::tacky::olm::keypair::free",                   KeypairFreeCmd},
+        {"::tacky::olm::backup::new",                     BackupNewCmd},
+        {"::tacky::olm::backup::public",                  BackupPublicCmd},
+        {"::tacky::olm::backup::encrypt",                 BackupEncryptCmd},
+        {"::tacky::olm::backup::decrypt",                 BackupDecryptCmd},
+        {"::tacky::olm::backup::recovery_key",            BackupRecoveryKeyCmd},
+        {"::tacky::olm::backup::recovery_secret",         BackupRecoverySecretCmd},
         {"::tacky::olm::sas::new",                        SasNewCmd},
         {"::tacky::olm::sas::public_key",                 SasPublicKeyCmd},
         {"::tacky::olm::sas::establish",                  SasEstablishCmd},
@@ -1182,10 +1310,10 @@ Tackyolm_Init(Tcl_Interp *interp)
     }
     if (Tcl_EvalEx(interp,
             "namespace eval ::tacky::olm {"
-            " foreach e {account session group inbound sas keypair} {"
+            " foreach e {account session group inbound sas keypair backup} {"
             "  namespace eval $e {namespace export *; namespace ensemble create} };"
             " unset e;"
-            " namespace export account session group inbound sas keypair verify;"
+            " namespace export account session group inbound sas keypair backup verify;"
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
