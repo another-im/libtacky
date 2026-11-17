@@ -622,7 +622,8 @@ snit::type tacky_historytransfer {
 
     method ExportStep {} {
         set me [$self Me]
-        set rows [$client message messagestore transferRows [dict get $In cursor] $PAGE_ROWS]
+        set page [$client message messagestore transferRows [dict get $In cursor] $PAGE_ROWS]
+        set rows [dict get $page rows]
         set buffer [dict get $In buffer]
         set n [dict get $In buffered]
         foreach row $rows {
@@ -639,9 +640,9 @@ snit::type tacky_historytransfer {
             set bytes [encoding convertto utf-8 [::tacky::core::xml::write $el]]
             append buffer [string length $bytes] \n $bytes
             incr n
-            dict set In cursor [list [dict get $row timestamp] [dict get $row chat_jid]]
         }
-        set more [expr {[llength $rows] == $PAGE_ROWS}]
+        dict set In cursor [dict get $page cursor]
+        set more [dict get $page more]
         if {$n && (!$more || [string length $buffer] >= $PART_BYTES)} {
             $self WritePart $buffer $n
             set buffer ""

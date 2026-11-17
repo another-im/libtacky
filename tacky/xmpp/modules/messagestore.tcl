@@ -2842,35 +2842,49 @@ snit::type tacky_messagestore {
     # --- history from another device of ours (historytransfer.tcl) ----------
 
     # What this device hands another device of ours: the end-to-end
-    # encrypted messages it read, a page of at most $limit row dicts
-    # (::tacky_backup::RowColumns) after the cursor {timestamp chat_jid}
-    # ("" from the start), oldest first. Only OMEMO rows (an allow-list:
-    # OTR, MTProto, Matrix, an unreadable:<ns> method and any kind added
-    # later stay out, and so does every row of a secret chat), not a run or
-    # a placeholder (this device could not read those either), a notice, a
-    # call, a send still on its way or failed, nor an ephemeral row whose
-    # end has passed.
+    # encrypted messages it read, a page of the chat_message rows after the
+    # cursor {chat_jid timestamp} ("" from the start), at most $limit of
+    # them read, in the table's primary-key order (chat by chat, oldest
+    # first), so each page is one range of the key's index and not a scan
+    # and sort of the whole table (the review's M3). Answers {rows R
+    # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
+    # cursor of the last row read, more whether a page was full (the rows
+    # of a secret chat are read and left out, so R may be shorter). Only
+    # OMEMO rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
+    # method and any kind added later stay out, and so does every row of a
+    # secret chat), not a run or a placeholder (this device could not read
+    # those either), a notice, a call, a send still on its way or failed,
+    # nor an ephemeral row whose end has passed.
     method transferRows {cursor limit} {
         set limit [Int $limit]
-        lassign $cursor curTs curChat
-        if {$curTs eq ""} { set curTs -1; set curChat "" }
-        set curTs [Int $curTs]
+        lassign $cursor curChat curTs
         set now [clock microseconds]
         set secret [::tacky_backup::SecretChats $db $account]
         set cols $::tacky_backup::RowColumns
         set out {}
-        $db eval "SELECT [join $cols {, }] FROM chat_message
-            WHERE account_id=\$account AND kind='message' AND unreadable=''
-              AND encryption='omemo' AND notice='' AND call=''
-              AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
-              AND (timestamp > \$curTs OR (timestamp = \$curTs AND chat_jid > \$curChat))
-            ORDER BY timestamp, chat_jid LIMIT \$limit" r {
+        set n 0
+        set last $cursor
+        $db eval [TransferSql $cols [expr {$cursor ne ""}]] r {
+            incr n
+            set last [list $r(chat_jid) $r(timestamp)]
             if {$r(chat_jid) in $secret} continue
             set row [dict create]
             foreach c $cols { dict set row $c $r($c) }
             lappend out $row
         }
-        return $out
+        dict create rows $out cursor $last more [expr {$n == $limit}]
+    }
+
+    # transferRows' statement: $cols, after the cursor ($curChat, $curTs)
+    # when $after, in the primary key's order ($account, $now and $limit
+    # the caller's variables).
+    proc TransferSql {cols after} {
+        set where [expr {$after ? {AND (chat_jid, timestamp) > ($curChat, $curTs)} : ""}]
+        return "SELECT [join $cols {, }] FROM chat_message
+            WHERE account_id=\$account $where AND kind='message' AND unreadable=''
+              AND encryption='omemo' AND notice='' AND call=''
+              AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+            ORDER BY chat_jid, timestamp LIMIT \$limit"
     }
 
     # How many rows transferRows hands out in all, the secret chats' few

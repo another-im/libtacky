@@ -384,6 +384,39 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
             [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
     } -result {omemo 3 2}
 
+test history-transfer-sender-pages-in-the-primary-key's-order {the export reads a range of the primary key's index per page, never a scan and sort of the table, and a page of a secret chat's rows alone does not end it} \
+    {*}$ht_env -body {
+        ::drafts_h::up $::_client $acc phone
+        ht_secret_chats {b-secret@example.com} {}
+        set store [list $::_client message messagestore]
+        foreach chat {a@example.com b-secret@example.com c@example.com} n {150 250 100} {
+            set rows {}
+            for {set i 1} {$i <= $n} {incr i} { lappend rows [ht_msg [expr {$i * 1000000}] $chat "$chat $i"] }
+            {*}$store store $rows
+        }
+        set cursor ""
+        set got {}
+        set pages 0
+        while 1 {
+            set page [{*}$store transferRows $cursor 200]
+            foreach r [dict get $page rows] { lappend got [list [dict get $r chat_jid] [dict get $r timestamp]] }
+            set cursor [dict get $page cursor]
+            incr pages
+            if {![dict get $page more]} break
+        }
+        set db [ht_db]
+        set account [ht_account]
+        set now 0
+        set limit 200
+        set curChat a@example.com
+        set curTs 5
+        set plan [$db eval "EXPLAIN QUERY PLAN [::tacky_messagestore::TransferSql $::tacky_backup::RowColumns 1]"]
+        list [llength $got] [expr {$got eq [lsort -index 0 [lsort -index 1 -integer $got]]}] \
+            [lsearch -all -inline -exact [lsort -unique [lmap g $got {lindex $g 0}]] b-secret@example.com] $pages \
+            [string match "*SCAN chat_message*" $plan] [string match "*TEMP B-TREE*" $plan] \
+            [string match "*SEARCH chat_message USING*(account_id=? AND *" $plan]
+    } -result {250 1 {} 3 0 0 1}
+
 test history-transfer-sender-refuses-another-account {a request from another bare JID is refused and nobody is asked} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
