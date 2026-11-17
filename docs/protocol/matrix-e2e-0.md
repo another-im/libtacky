@@ -353,6 +353,18 @@ reply. An `m.location` received is read from MSC3488's `uri` first, else
 peer's XEP-0080 `<geoloc/>` makes (its `description` the place's name);
 one with no valid point is text naming its msgtype.
 
+## Stickers
+
+Since 1.3.0. A sticker in an encrypted room is Matrix's `m.sticker` event
+inside Megolm (an event type, no msgtype): `body` the sticker's name,
+`info` its `mimetype`, `size`, `w` and `h`, and its picture as an
+EncryptedFile in `file`, encrypted and uploaded as a file's (Media, above;
+the device takes the picture's bytes from where it holds them, or fetches
+them from the sticker's url once). The pack stays ours: the row keeps it,
+the event names none. An `m.sticker` received (its `file`, or a plain
+`url`) becomes the row a XEP-0449 sticker makes, its picture the share, no
+pack; one with no well-formed picture is text naming it.
+
 ## Calls
 
 A 1:1 call with a Matrix user is the call module's call (XEP-0166 Jingle

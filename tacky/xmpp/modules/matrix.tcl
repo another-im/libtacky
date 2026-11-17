@@ -2109,8 +2109,9 @@ snit::type tacky_matrix {
         array set opts {-body "" -reply_to_ts ""}
         array set opts $args
         set chat $opts(-chat)
-        foreach o {-sticker} {
-            if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite [string range $o 1 end] }
+        # stickers send's sticker (since 1.3.0): an m.sticker (SendSticker).
+        if {[info exists opts(-sticker)] && $opts(-sticker) ne ""} {
+            return [$self SendSticker $chat $opts(-body) $opts(-sticker)]
         }
         set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts)]
         set ts [dict get $row timestamp]
@@ -2193,7 +2194,8 @@ snit::type tacky_matrix {
         if {[llength [dict getdef $row attachments {}]]} {
             set content [$self ContentOfRow $row]
             if {$content ne ""} {
-                $self Enqueue $chat [dict create kind file oid $oid content $content reply $reply]
+                $self Enqueue $chat [dict create kind file oid $oid content $content reply $reply \
+                    etype [expr {[dict getdef $row sticker 0] ? "m.sticker" : "m.room.message"}]]
             }
             return
         }
@@ -2492,6 +2494,57 @@ snit::type tacky_matrix {
         return $row
     }
 
+    # stickers send on an encrypted Matrix chat (message send's -sticker
+    # {pack ID attachment ATT}, NAME the sticker's): an m.sticker event
+    # whose picture is an EncryptedFile as any file's (the picture's bytes,
+    # held here or fetched from its url once, encrypted and uploaded),
+    # body the sticker's name, info its type, size and dimensions. The row
+    # is a sticker row of ours (sticker 1, its pack), its attachment the
+    # mxc once up, the local copy its path.
+    method SendSticker {chat name sticker} {
+        set att [dict get $sticker attachment]
+        dict set att type image
+        set row [$self OwnRow $chat $name ""]
+        set ts [dict get $row timestamp]
+        dict set row server_status uploading
+        dict set row attachments [list $att]
+        dict set row sticker 1
+        dict set row sticker_pack [dict getdef $sticker pack ""]
+        $client message messagestore store [list [dict remove $row reply_evid]]
+        $client message HandleInsertion $chat [list $ts]
+        $self Enqueue $chat [dict create kind file oid $ts content "" etype m.sticker]
+        set url [dict getdef $att url ""]
+        if {![catch {$client file plain_copy -url $url} held] && [file isfile $held]} {
+            $self OnStickerHeld $chat $ts $att $url
+        } elseif {[catch {$client file download -url $url -command [mymethod OnStickerHeld $chat $ts $att $url] \
+                -onerror [mymethod FailFile $chat $ts]} err]} {
+            $self FailFile $chat $ts "the sticker's picture could not be fetched: $err"
+        }
+        return $ts
+    }
+
+    # The sticker's picture is here: a copy of its own for the row (the
+    # cache's may be swept), encrypted and sent as a file job is.
+    method OnStickerHeld {chat ts att url args} {
+        if {[catch {$client file plain_copy -url $url} held] || ![file isfile $held]} {
+            $self FailFile $chat $ts "the sticker's picture is not here"
+            return
+        }
+        set ext [string tolower [file extension $held]]
+        if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} { set ext .png }
+        set path [file join [$client cget -cache-dir] attachments matrix-out $ts sticker$ext]
+        if {[catch {
+            file mkdir [file dirname $path]
+            file copy -force -- $held $path
+        } err]} {
+            $self FailFile $chat $ts "the sticker's picture could not be copied: $err"
+            return
+        }
+        dict set att path $path
+        if {[dict getdef $att size ""] eq ""} { dict set att size [file size $path] }
+        $self FileJob $chat $ts $att $path m.sticker
+    }
+
     # message retry_upload on a failed file of ours: the same row uploading
     # again from its local copy (nothing is deleted).
     method RetryUpload {chat ts} {
@@ -2504,8 +2557,9 @@ snit::type tacky_matrix {
         }
         $client message messagestore markUploading $chat [dict get $row own_id]
         $client emit message <Status> -jid $chat -timestamp $ts -server_status uploading -fail_reason ""
-        $self Enqueue $chat [dict create kind file oid $ts content ""]
-        $self FileJob $chat $ts $att $path
+        set etype [expr {[dict getdef $row sticker 0] ? "m.sticker" : "m.room.message"}]
+        $self Enqueue $chat [dict create kind file oid $ts content "" etype $etype]
+        $self FileJob $chat $ts $att $path $etype
     }
 
     # A file job's upload failed: the row is failed (FailUpload), the job
@@ -2536,13 +2590,14 @@ snit::type tacky_matrix {
 
     # The file at PATH encrypted and, with the thumbnail ATT carries when it
     # is small enough, uploaded: the thumbnail first.
-    method FileJob {chat ts att path} {
+    method FileJob {chat ts att path {etype m.room.message}} {
         if {[catch {$self EncryptToTemp $path} enc]} {
             $self FailFile $chat $ts "encrypt: $enc"
             return
         }
         lassign $enc tmp fileObj
-        set job [dict create ts $ts att $att path $path tmp $tmp file $fileObj thumb "" thumb_url ""]
+        set job [dict create ts $ts att $att path $path tmp $tmp file $fileObj thumb "" thumb_url "" \
+            etype $etype]
         lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
         if {$tData ne "" && ![catch {binary decode base64 $tData} tBytes] && [string length $tBytes] > 0
                 && [string length $tBytes] <= $::tacky::xmpp::client::matrix::THUMB_MAX
@@ -2642,8 +2697,13 @@ snit::type tacky_matrix {
         }
         set row [$client message messagestore rowAt $chat $ts]
         set caption [expr {$row ne "" ? [string trim [dict get $row body]] : ""}]
-        set content [$self MediaContent $rowAtt $fileObj $thumb $caption]
-        # The row's body stays its caption (markUploaded's body argument).
+        if {[dict get $job etype] eq "m.sticker"} {
+            set content [$self StickerContent $rowAtt $fileObj]
+        } else {
+            set content [$self MediaContent $rowAtt $fileObj $thumb $caption]
+        }
+        # The row's body stays its caption, a sticker's its name
+        # (markUploaded's body argument).
         $client message messagestore markUploaded $chat $ts $caption "" [list $rowAtt] matrix
         $client message EmitMessagePatch $chat $ts
         $client emit message <Status> -jid $chat -timestamp $ts -server_status pending
@@ -2652,6 +2712,13 @@ snit::type tacky_matrix {
 
     # The m.image/m.file/m.audio/m.video content of a row's attachment ATT
     # with its EncryptedFile SRC and THUMB ({src w h mime size} or "").
+    # An m.sticker's content: the sticker's name, its picture SRC.
+    method StickerContent {att src} {
+        ::tacky::xmpp::matrix::sticker_content [dict getdef $att desc [dict getdef $att name ""]] \
+            [dict getdef $att mime ""] [dict getdef $att size ""] [dict getdef $att width 0] \
+            [dict getdef $att height 0] $src
+    }
+
     method MediaContent {att src thumb {caption ""}} {
         ::tacky::xmpp::matrix::media_content [dict getdef $att type file] [dict get $att name] \
             [dict getdef $att mime ""] [dict getdef $att size ""] [dict getdef $att width 0] \
@@ -2678,6 +2745,7 @@ snit::type tacky_matrix {
                 mime [expr {$tMime ne "" ? $tMime : "image/jpeg"}] \
                 size [expr {$tData ne "" ? [string length [binary decode base64 $tData]] : 0}]]
         }
+        if {[dict getdef $row sticker 0]} { return [$self StickerContent $att $src] }
         $self MediaContent $att $src $thumb [string trim [dict get $row body]]
     }
 
@@ -3096,7 +3164,7 @@ snit::type tacky_matrix {
                 }
             }
             file {
-                set etype m.room.message
+                set etype [dict getdef $job etype m.room.message]
                 set c [::tacky::xmpp::matrix::jput [dict get $job content] net.process-one.xmpp-id \
                     [::tacky::xmpp::matrix::jstr $oid]]
                 if {[dict getdef $job reply ""] ne ""} {
@@ -3668,6 +3736,9 @@ snit::type tacky_matrix {
             m.reaction {
                 return [$self ReactionNode $stanza $f $chat $c $senderEd]
             }
+            m.sticker {
+                return [$self StickerNode $stanza $f $c $senderEd]
+            }
             m.key.verification.* {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $c }
                 return ""
@@ -3759,6 +3830,33 @@ snit::type tacky_matrix {
             {} "" $::tacky::xmpp::client::matrix::NS_EME]
         if {$evid ne ""} {
             lappend kids [Node origin-id [dict create id $evid] {} "" urn:xmpp:sid:0]
+        }
+        set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
+        dict set n matrix_decrypted 1
+        dict set n sender_fp $senderEd
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # An m.sticker opened (since 1.3.0): a XEP-0449 sticker row as from an
+    # XMPP peer -- the picture its share (EncryptedFile or plain mxc), no
+    # pack, the body its name -- or, with no well-formed picture, text
+    # naming it.
+    method StickerNode {stanza f c senderEd} {
+        set kids [Kept $stanza]
+        set m [::tacky::xmpp::matrix::sticker_of $c]
+        set name [::tacky::xmpp::matrix::jval $c body]
+        if {$m ne ""} {
+            lappend kids [Node sticker {} {} "" urn:xmpp:stickers:0] [MediaShare $m]
+            set body $name
+        } else {
+            set body [string trim "\[m.sticker\] $name"]
+        }
+        lappend kids [Node body {} {} $body]
+        lappend kids [Node encryption [dict create namespace $::tacky::xmpp::client::matrix::NS name Matrix] \
+            {} "" $::tacky::xmpp::client::matrix::NS_EME]
+        if {[dict get $f id] ne ""} {
+            lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
         set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
         dict set n matrix_decrypted 1

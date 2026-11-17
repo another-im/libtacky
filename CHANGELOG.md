@@ -20,6 +20,10 @@ Host-visible
   it was refused `{MATRIX REFUSED location}`; an `m.location` received
   is a location row as an XMPP peer's `<geoloc/>` makes, also when its
   key comes late.
+- `stickers send` into an encrypted Matrix chat sends an `m.sticker`
+  (body the sticker's name, info its type and size, the picture an
+  EncryptedFile uploaded as a file's) where it was refused; an
+  `m.sticker` received is a XEP-0449 sticker row with no pack.
 
 ## 1.2.15 — 2026-11-17
 

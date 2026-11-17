@@ -805,16 +805,16 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
     } -result {1000 1 0 1000 1 0}
 
 test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
-    {a sticker into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file, (since 1.2.0) a reaction and (since 1.3.0) a location are carried} \
+    {a caption set on a file afterwards (set_caption) in an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file, (since 1.2.0) a reaction and (since 1.3.0) a location, a sticker and a forward are carried} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        set ts [c message send -chat $::mxg::BOBJID -body "x"]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]
         ::mxg::pump
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -sticker {pack p attachment {url https://x/y.png}}}] \
+        list [::mxg::code {c message set_caption -chat $::mxg::BOBJID -timestamp $ts -caption here}] \
             [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
-            [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
-    } -result {{MATRIX REFUSED sticker} 1 1}
+            [string is entier -strict $ts]
+    } -result {{MATRIX REFUSED {a caption}} 1 1}
 
 # ---- reactions (since 1.2.0) --------------------------------------------------------
 
@@ -1078,6 +1078,45 @@ test matrix-a-location-goes-as-m-location-and-comes-back-as-geoloc \
         lappend out [dict get $bad content type] [dict get $bad content body]
     } -result {1 m.location {geo:52.52,13.405;u=20.0} {geo:52.52,13.405;u=20.0} {Brandenburg Gate} {Brandenburg Gate
 geo:52.52,13.405;u=20.0} location 52.52 13.405 location 52.52 {Brandenburg Gate} location 48.85 2.35 10.0 Louvre text {[m.location] somewhere}}
+
+test matrix-a-sticker-goes-as-m-sticker-and-comes-back-as-a-sticker \
+    {a sticker into the encrypted DM (since 1.3.0), from the device with a data directory: its picture fetched from its url once, encrypted and up as any file, an m.sticker in Megolm (body its name, info its type and size, file the EncryptedFile bob decrypts to the picture); a sticker row of ours with its pack, the mxc its url; our other device's carbon is a sticker row; bob's m.sticker is a sticker row with no pack, its picture the share} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set png [string repeat "\x89PNG wave " 30]
+        set url https://upload.capulet.lit/get/pack/wave.png
+        set ::mxg::Blobs($url) $png
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [e message send -chat $::mxg::BOBJID -body Waving -sticker [dict create pack p1 \
+            attachment [dict create url $url mime image/png desc Waving width 128 height 96 size [string length $png]]]]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        lassign [lindex $reads 0] type ct
+        set fileObj [::mxg::M jget $ct file]
+        set putUrl [dict get $::mxg::MxcUrl [::mxg::M jval $fileObj url]]
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set erow [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        set out [list [llength $reads] $type [::mxg::M jval $ct body] [::mxg::M jval $ct info mimetype] [::mxg::M jval $ct info w] \
+            [::mxg::M jhas $ct msgtype] [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $png}] \
+            [dict get $row sticker] [dict get $row sticker_pack] [dict get $row body] \
+            [regexp {^mxc://capulet.lit/m[0-9]+#[0-9a-f]{160}$} [dict get [lindex [dict get $row attachments] 0] url]] \
+            [dict get $erow sticker] [dict get $erow body]]
+        set pic [string repeat "\x89PNG cat " 30]
+        set enc [::mxg::M encrypt_file $pic]
+        set nb [incr ::mxg::NextBlob]
+        set burl https://upload.capulet.lit/get/$nb/cat.png
+        set ::mxg::Blobs($burl) [dict get $enc ciphertext]
+        dict set ::mxg::MxcUrl mxc://matrix.org/st$nb $burl
+        set fo [::mxg::M jput [dict get $enc file] url [::mxg::M jstr mxc://matrix.org/st$nb]]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.sticker [::mxg::M sticker_content "Cat" image/png [string length $pic] 64 64 $fo] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set brow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set batt [lindex [dict get $brow attachments] 0]
+        lappend out [dict get $brow sticker] [dict get $brow sticker_pack] [dict get $brow body] [dict get $batt mime] \
+            [expr {[::mxg::fetchBytes e [dict get $batt url]] eq $pic}]
+    } -result {1 m.sticker Waving image/png 128 0 1 1 p1 Waving 1 1 Waving 1 {} Cat image/png 1}
 
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \
