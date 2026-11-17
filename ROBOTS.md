@@ -620,7 +620,14 @@ OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
 or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
-`omemo <TrustSynced>`.
+`omemo <TrustSynced>`. Trust messages (XEP-0434/0450) stay OMEMO 2's alone
+(2026-11-17, r13): their keys are OMEMO 2 Ed25519 identities and a 0.3
+message has no SCE envelope to carry one, and the XEP defines no 0.3
+profile, so a device known under 0.3 alone neither sends nor receives
+them, by design. Since 1.3.0 the catch-up reads the archive's trust
+messages as live ones (decryptForwarded), each stanza once by its
+SignalKeys (AtmOnce, row `seen` of omemo_atm), and `urn:xmpp:tm:1` and
+`urn:xmpp:atm:1` are advertised while auto trust is on (AtmAdvertise).
 A choice made for a listed device whose key is not in yet (issue #5,
 2026-10-16): `trust -state trusted`, blind or not, is refused
 (`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never

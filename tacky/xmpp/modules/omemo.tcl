@@ -123,6 +123,8 @@
 #                            not authenticated yet
 #   bykey                    {jid pin} -> trusted|untrusted: what a trust
 #                            message said of a key no device holds yet
+#   seen                     key -> when: the trust messages read, by their
+#                            stanza's keys (AtmOnce, since 1.3.0)
 # A backup carries the device/ and pending/ rows alone (backup.tcl): a
 # restored install is a new device that keeps what the user decided about
 # others. Blind trust, the
@@ -305,6 +307,8 @@ namespace eval ::xmpp::client::omemo {
     variable ATM_RETRY_MS 3000
     variable ATM_MAX_POSTPONED 32
     variable ATM_MAX_BYKEY 256
+    # The trust messages read, by stanza (AtmOnce).
+    variable ATM_MAX_SEEN 1024
     # Seconds a trust message's <time/> may be ahead of our clock (AtmWhen).
     variable ATM_AHEAD 300
     # The OMEMO 2 messages with no body (sealed receipts, markers, reactions,
@@ -5120,7 +5124,9 @@ snit::type tacky_omemo {
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"} {
             set tm [$self AtmFind [dict get $r content]]
             if {$tm ne ""} {
-                $self AtmReceived $peerJid [dict get $r dev] $tm [$self AtmWhen $r $peerJid $stanza]
+                if {[$self AtmOnce $stanza $peerJid]} {
+                    $self AtmReceived $peerJid [dict get $r dev] $tm [$self AtmWhen $r $peerJid $stanza]
+                }
                 if {![dict get [dict getdef $r envelope {has_body 0}] has_body]} return
             }
         }
@@ -5606,6 +5612,20 @@ snit::type tacky_omemo {
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         $self TellRefused $r $peerJid
+        # XEP-0450: a trust message the archive kept (one sent while we were
+        # away) is read as a live one is, once per stanza (AtmOnce).
+        if {[dict get $r kind] eq "plaintext" && [dict get $r p] eq "v2"} {
+            set tm [$self AtmFind [dict get $r content]]
+            if {$tm ne ""} {
+                if {[$self AtmOnce $msgNode $peerJid]} {
+                    $self AtmReceived $peerJid [dict get $r dev] $tm [$self AtmWhenArchived $r $ts]
+                }
+                # One with no body is nothing for the chat, as live.
+                if {![dict get [dict getdef $r envelope {has_body 0}] has_body]} {
+                    return [$self SynthesiseBodyless $msgNode $p]
+                }
+            }
+        }
         return [$self PlainOf $msgNode $r]
     }
 
@@ -8449,8 +8469,11 @@ snit::type tacky_omemo {
     # B8-1). Each JID whose devices changed is told as <TrustSynced>
     # beside <TrustChanged> and <TrustList>. A trust message we send goes to
     # the peer's authenticated devices alone (AtmEncrypt), never to a
-    # blind-trusted one. Not done: trust messages in the archive (a catch-up
-    # reads them as bodiless messages).
+    # blind-trusted one. Since 1.3.0 a trust message the archive kept (sent
+    # while we were away: by our own other devices, by a contact) is read by
+    # the catch-up (decryptForwarded) with the same rules, its time its
+    # envelope's or the archive's stamp (AtmWhenArchived); each stanza is
+    # applied once, live, carbon or archived (AtmOnce).
     #
     # trust_uri and apply_trust_uri are XEP-0434 §8's Trust Message URI for a
     # QR code: the keys of a JID we have authenticated (ours, this device's
@@ -8675,6 +8698,50 @@ snit::type tacky_omemo {
         set sent [$self SentAt $peerJid $stanza]
         if {$sent > 0} { return [list [expr {$sent * 1000000}] 0] }
         return [list [clock microseconds] 1]
+    }
+
+    # When an archived trust message was sent, as AtmWhen: its envelope's
+    # <time/>, else the archive's stamp $ts (microseconds, our server's
+    # word), else now.
+    method AtmWhenArchived {r ts} {
+        set env [dict getdef $r envelope {}]
+        set us [dict getdef $env time_us ""]
+        set now [clock microseconds]
+        if {[string is wide -strict $us]} {
+            if {$us > $now + $::xmpp::client::omemo::ATM_AHEAD * 1000000} { return [list $now 1] }
+            return [list $us [dict getdef $env time_exact 0]]
+        }
+        if {[string is wide -strict $ts] && $ts > 0 && $ts <= $now} { return [list $ts 0] }
+        return [list $now 1]
+    }
+
+    # 1 the first time the trust message in $stanza is seen, 0 after: live,
+    # as a carbon or from the archive (the catch-up's peek and its walk
+    # both read the newest page), each copy is known by the keys SignalKeys
+    # gives it (our server's stanza-id, else the sender's origin-id and
+    # device), kept in the omemo_atm row `seen` (at most ATM_MAX_SEEN). A
+    # stanza with no key at all is read each time; the order check
+    # (AtmInOrder) still keeps a copy from undoing a newer decision.
+    method AtmOnce {stanza peerJid} {
+        lassign [$self SignalKeys $stanza $peerJid] keys o
+        set keys [concat $keys $o]
+        if {![llength $keys]} { return 1 }
+        set seen [$self AtmText seen]
+        if {[catch {dict size $seen}]} { set seen {} }
+        set first 1
+        foreach k $keys {
+            if {[dict exists $seen $k]} { set first 0 }
+        }
+        set now [clock microseconds]
+        foreach k $keys {
+            dict unset seen $k
+            dict set seen $k $now
+        }
+        while {[dict size $seen] > $::xmpp::client::omemo::ATM_MAX_SEEN} {
+            set seen [dict remove $seen [lindex [dict keys $seen] 0]]
+        }
+        $self AtmPut seen $seen
+        return $first
     }
 
     # Whether a trust message of time $at ({US EXACT}, AtmWhen) saying

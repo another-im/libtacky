@@ -6,6 +6,10 @@ Host-visible
 - With `omemo auto_trust` on, the account's disco#info (and caps ver)
   names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
   no longer does once it is turned off.
+- With auto trust on, a XEP-0450 trust message kept by the archive (sent
+  while the account was offline, by its other devices or a contact's) is
+  read by the catch-up as a live one would be, each stanza once:
+  `<TrustSynced>` and the trust changes follow it.
 
 ## 1.2.15 — 2026-11-17
 
