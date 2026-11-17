@@ -830,3 +830,17 @@ test mls-a-room-mls-is-on-for-is-not-sealed-by-omemo-as-well {a send to a room M
         }
         list $before $on $other $after
     } -result {omemo {} omemo omemo}
+
+test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package node answers (payload XML text) are read one package each, with their device and last-resort mark; what is not such an item, or too large, is left out} \
+    -constraints mls -body {
+        set kp [binary encode base64 "not checked here"]
+        set result [dict create items [list \
+            [dict create id kp-0123456789abcdef payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>$kp</kp><kp>$kp</kp></device>"] \
+            [dict create id kp-last-77 payload "<device xmlns='urn:tacky:mls:0' id='77' last='1'><kp>$kp</kp></device>"] \
+            [dict create id a payload "<device xmlns='urn:other' id='77'><kp>$kp</kp></device>"] \
+            [dict create id b payload "<device xmlns='urn:tacky:mls:0' id='x7'><kp>$kp</kp></device>"] \
+            [dict create id c payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>!!</kp></device>"] \
+            [dict create id d payload "not xml"] \
+            [dict create id e payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>[string repeat A 70000]</kp></device>"]]]
+        lmap it [::tacky_mls::ItemsOf $result] { list [dict get $it id] [dict get $it dev] [dict get $it last] [dict get $it kp] }
+    } -result {{kp-0123456789abcdef 77 0 {not checked here}} {kp-last-77 77 1 {not checked here}}}

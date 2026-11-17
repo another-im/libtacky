@@ -428,20 +428,30 @@ snit::type tacky_mls {
     # $command hears the key-package items $jid published, each
     # {id ID dev D last 0|1 kp BYTES}.
     method Packages {jid command} {
-        $client pubsub Items $jid $NS {} {} [list apply {{command ns result} {
-            set out {}
-            foreach item [lrange [dict getdef $result items {}] 0 499] {
-                set node [dict getdef $item payload ""]
-                if {$node eq "" || [dict get $node tag] ne "device" || [dict getdef $node ns ""] ne $ns} continue
-                set dev [xsearch $node -get @id]
-                if {![string is digit -strict $dev] || [string length $dev] > 10} continue
-                set kp [lindex [xsearch $node kp -get body] 0]
-                if {[catch {binary decode base64 -strict $kp} bytes] || $bytes eq ""} continue
-                lappend out [dict create id [dict getdef $item id ""] dev $dev \
-                    last [expr {[xsearch $node -get @last] eq "1"}] kp $bytes]
-            }
-            {*}$command $out
-        }} $command $NS] [list apply {{command args} { {*}$command {} }} $command]
+        $client pubsub Items $jid $NS {} {} [list apply {{command result} {
+            {*}$command [::tacky_mls::ItemsOf $result]
+        }} $command] [list apply {{command args} { {*}$command {} }} $command]
+    }
+
+    # The key-package items of a pubsub items result (PubsubItems: each
+    # payload XML text): the first 500, each at most 64 KiB, one <kp/> each
+    # read; what is no <device xmlns=NS id=D><kp>B64</kp></device> is left
+    # out.
+    proc ItemsOf {result} {
+        set out {}
+        foreach item [lrange [dict getdef $result items {}] 0 499] {
+            set xml [dict getdef $item payload ""]
+            if {$xml eq "" || [string length $xml] > 65536
+                    || [catch {::tacky::core::xml::parse $xml} node]} continue
+            if {[dict get $node tag] ne "device" || [dict getdef $node ns ""] ne $NS} continue
+            set dev [xsearch $node -get @id]
+            if {![string is digit -strict $dev] || [string length $dev] > 10} continue
+            set kp [lindex [xsearch $node kp -get body] 0]
+            if {[catch {binary decode base64 -strict $kp} bytes] || $bytes eq ""} continue
+            lappend out [dict create id [dict getdef $item id ""] dev $dev \
+                last [expr {[xsearch $node -get @last] eq "1"}] kp $bytes]
+        }
+        return $out
     }
 
     # Whether the room is one MLS may run in: members-only and
