@@ -76,6 +76,18 @@ snit::type tacky_mucsub {
     # announces our own subscription on its subscribers node before it
     # answers the IQ, and that event is ours, not a stranger's.
     variable Subscribing -array {}
+    # room -> the subscribe calls waiting for our join to it to end
+    # (Deferred): each one's argument list, in order.
+    variable Deferred -array {}
+    # room -> {token onerror ...}: the subscribes out to it, for
+    # ChallengedSubscribe to fail; token -> 1 once failed so, its late
+    # answer then ignored.
+    variable SubWaiting -array {}
+    variable SubFailed -array {}
+    variable SubSeq 0
+    # How long a room that challenged a subscribe is not asked again
+    # (ChallengedSubscribe): its CAPTCHA is on every subscribe.
+    typevariable CAPTCHA_HOLD_SECS 86400
 
     option -client -readonly yes
 
@@ -85,6 +97,11 @@ snit::type tacky_mucsub {
         # The domain walk each <Ready> starts: only once it is over is the
         # conference service known, and with it whom to ask.
         $client bus subscribe $self search:<Services> [mymethod OnServices]
+        # A subscribe held for a join (Deferred) goes once the join ends,
+        # whichever way.
+        foreach ev {<Joined> <Left> <Destroyed> <Error>} {
+            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded]
+        }
     }
 
     destructor {
@@ -168,16 +185,94 @@ snit::type tacky_mucsub {
         set room [RoomJid $opts(-jid) subscribe]
         if {$opts(-nick) eq ""} { error "mucsub subscribe: -nick is required" }
         set events [Events $opts(-events) subscribe]
+        if {[$self Deferred $room $args]} return
+        if {[$self CaptchaHeld $room]} {
+            if {$opts(-onerror) ne ""} { {*}$opts(-onerror) $CAPTCHA_TEXT }
+            return
+        }
         set attrs [list -nick $opts(-nick)]
         if {$opts(-password) ne ""} { lappend attrs -password $opts(-password) }
         incr Subscribing($room)
+        set token [incr SubSeq]
+        lappend SubWaiting($room) $token $opts(-onerror)
         $client iq request -type set -to $room \
             -payload [Subscribe $attrs $events] \
             -command [mymethod OnSubscribed $room $opts(-nick) $events \
-                $opts(-command) $opts(-onerror)]
+                $opts(-command) $opts(-onerror) $token]
     }
 
-    method OnSubscribed {room nick asked command onerror stanza} {
+    typevariable CAPTCHA_TEXT "The room asks a CAPTCHA to subscribe"
+
+    # A captcha-protected room challenged our subscribe (captcha.tcl, since
+    # 1.2.15). It is not answered: ejabberd 26.09 lets a subscriber in
+    # through its CAPTCHA by handing the subscribe's reply to the room as
+    # its state, and the room process dies at its next stanza, every
+    # occupant with it (lane PW, 2026-11-16, on the rig). The subscribes out
+    # to it fail now with CAPTCHA_TEXT, and the room is not asked again for
+    # CAPTCHA_HOLD_SECS (module state, across restarts): a host that
+    # follows every room it joins at each connect would otherwise draw a
+    # challenge, and a push of it, every few minutes.
+    method ChallengedSubscribe {room} {
+        set room [jid norm [jid bare $room]]
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] mucsub captcha:$room [clock seconds]]]}
+        unset -nocomplain Subscribing($room)
+        if {![info exists SubWaiting($room)]} return
+        set waiting $SubWaiting($room)
+        unset SubWaiting($room)
+        foreach {token onerror} $waiting {
+            set SubFailed($token) 1
+            if {$onerror ne ""} { {*}$onerror $CAPTCHA_TEXT }
+        }
+    }
+
+    # Whether $room challenged a subscribe of ours less than
+    # CAPTCHA_HOLD_SECS ago.
+    method CaptchaHeld {room} {
+        if {[catch {[$client store] module_get_text [$client account_id] mucsub captcha:$room} at]
+                || ![string is wide -strict $at]} { return 0 }
+        expr {[clock seconds] - $at < $CAPTCHA_HOLD_SECS}
+    }
+
+    # Whether a subscribe of ours to $room is out and unanswered (captcha.tcl
+    # takes the room's challenge to it as ours, never a stranger's).
+    method IsSubscribing {room} {
+        info exists Subscribing([jid norm [jid bare $room]])
+    }
+
+    # A subscribe to a room whose join is in flight waits for the join to
+    # end (1: held). A captcha-protected ejabberd room challenges both and
+    # keeps one held stanza per full JID, the last: a subscribe sent beside
+    # the join displaced it, and whichever challenge was answered the room
+    # took the subscription and dropped the join, which then never
+    # completed (lane PW, 2026-11-16: "can't join" on Android, where the app
+    # follows every room it joins at each connect).
+    method Deferred {room callArgs} {
+        if {[catch {$client muc IsJoining $room} joining] || !$joining} { return 0 }
+        jlog debug "mucsub: the subscribe to $room waits for our join to it"
+        lappend Deferred($room) $callArgs
+        return 1
+    }
+
+    method OnJoinEnded {args} {
+        set room [jid norm [jid bare [dict getdef $args -jid ""]]]
+        if {$room eq "" || ![info exists Deferred($room)]} return
+        if {![catch {$client muc IsJoining $room} joining] && $joining} return
+        set calls $Deferred($room)
+        unset Deferred($room)
+        foreach callArgs $calls { $self subscribe {*}$callArgs }
+    }
+
+    method OnSubscribed {room nick asked command onerror token stanza} {
+        if {[info exists SubFailed($token)]} {
+            unset SubFailed($token)
+            return
+        }
+        if {[info exists SubWaiting($room)]} {
+            set i [lsearch -exact -integer [lmap {t e} $SubWaiting($room) { set t }] $token]
+            if {$i >= 0} { set SubWaiting($room) [lreplace $SubWaiting($room) [expr {2 * $i}] [expr {2 * $i + 1}]] }
+            if {![llength $SubWaiting($room)]} { unset SubWaiting($room) }
+        }
         if {[info exists Subscribing($room)] && [incr Subscribing($room) -1] <= 0} {
             unset Subscribing($room)
         }

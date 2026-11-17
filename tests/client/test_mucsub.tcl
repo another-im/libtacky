@@ -178,6 +178,63 @@ test mucsub-subscribe-refuses-what-is-no-room-or-no-event \
             [llength [c.conn get_written]]
     } -result {1 1 1 {mucsub subscribe: unknown event "gossip", expected one of presence messages affiliations subscribers config subject system} 0}
 
+# Since 1.2.15 (lane PW, 2026-11-16): a captcha-protected ejabberd room
+# challenges a join and a subscribe alike and keeps one held stanza per full
+# JID, so a subscribe beside the join displaced it and the join never
+# completed. The subscribe waits for the join's end.
+proc ms_subscribe_iqs {} {
+    lmap s [c.conn get_written] {
+        if {[xsearch $s subscribe -ns $::NS -get node] eq ""} continue
+        set s
+    }
+}
+
+test mucsub-subscribe-waits-for-a-join-in-flight \
+    {a subscribe to a room we are joining is sent only once the join is in (or failed), not beside it} \
+    {*}$ms_common \
+    -body {
+        c muc join -jid $ROOM -nick hag
+        c.conn clear
+        c mucsub subscribe -jid $ROOM -nick hag
+        set held [llength [ms_subscribe_iqs]]
+        set joining [c mucsub IsSubscribing $ROOM]
+        c.conn feed [j presence -from $ROOM/hag {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none
+                j status -code 110
+            }
+        }]
+        set iqs [ms_subscribe_iqs]
+        list $held $joining [llength $iqs] [xsearch [lindex $iqs 0] -get @to] [c mucsub IsSubscribing $ROOM]
+    } -result [list 0 0 1 $ROOM 1]
+
+test mucsub-subscribe-to-a-room-not-joining-goes-at-once \
+    {with no join in flight the subscribe goes as before} \
+    {*}$ms_common \
+    -body {
+        c.conn clear
+        c mucsub subscribe -jid $ROOM -nick hag
+        list [llength [ms_subscribe_iqs]] [c mucsub IsSubscribing $ROOM]
+    } -result {1 1}
+
+test mucsub-a-captcha-on-a-subscribe-fails-it-and-holds-the-room \
+    {a room that challenged our subscribe (captcha.tcl ChallengedSubscribe) fails every subscribe out to it, ignores its late answer, and is not asked again for a day} \
+    {*}$ms_common \
+    -body {
+        set ::errs {}
+        c mucsub subscribe -jid $ROOM -nick hag -command {apply {{r} { lappend ::errs ok }}} \
+            -onerror {apply {{e} { lappend ::errs $e }}}
+        set iq [last_written]
+        c mucsub ChallengedSubscribe $ROOM
+        set first $::errs
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $ROOM {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn clear
+        c mucsub subscribe -jid $ROOM -nick hag -onerror {apply {{e} { lappend ::errs again:$e }}}
+        list $first $::errs [llength [ms_subscribe_iqs]] [c mucsub IsSubscribing $ROOM]
+    } -result {{{The room asks a CAPTCHA to subscribe}} {{The room asks a CAPTCHA to subscribe} {again:The room asks a CAPTCHA to subscribe}} 0 0}
+
 test mucsub-subscribe-stores-the-row-on-the-result \
     {only the room's result stores the subscription, emits <Subscribed> and answers} \
     {*}$ms_common \

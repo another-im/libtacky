@@ -319,7 +319,8 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # JID: the secret chat's, since 1.2.0), a room's relayed invitation
 # (`invite`, the room's chat room?join, since 1.2.8), a XEP-0249 direct
 # invitation, bodied or not (`invite`, the inviter's bare JID, since 1.2.8). Never a copy of our own send, a receipt, a
-# marker, a chat state, a pubsub event, an error or a headline; nor what
+# marker, a chat state, a pubsub event, an error, a headline or a CAPTCHA
+# challenge (XEP-0158, since 1.2.15); nor what
 # changes a message already there rather than bringing one -- a correction
 # (XEP-0308), a retraction or a moderation (XEP-0424, XEP-0425, also the
 # fastened form), a reaction (XEP-0444), whose bodies are only fallbacks --
@@ -333,6 +334,11 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     set from [xsearch $stanza -get @from]
     if {$from eq "" || ![jid valid $from]} { return "" }
     if {[jid norm [jid bare $from]] eq [jid norm [jid bare $ownJid]]} { return "" }
+    # A XEP-0158 challenge (a room's on our join or MUC/Sub subscribe, a
+    # server's) is no message from anyone (since 1.2.15): its body named
+    # the room as a person's chat on a locked phone, and the notice opened
+    # one (lane PW, 2026-11-16). The full client takes it (captcha.tcl).
+    if {[xsearch $stanza captcha -ns urn:xmpp:captcha -get node] ne ""} { return "" }
     foreach {tag ns} {
         replace   urn:xmpp:message-correct:0
         retract   urn:xmpp:message-retract:1

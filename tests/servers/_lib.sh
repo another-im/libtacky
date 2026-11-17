@@ -115,6 +115,10 @@ USERS=(
   # other suite's roster or archive.
   "strangera:strangerapass"
   "strangerb:strangerbpass"
+  # test_strangers.tcl's strangers-allowed case: a second such pair, whose
+  # archives never hold a message of the first pair's cases.
+  "strangerc:strangercpass"
+  "strangerd:strangerdpass"
   # test_omemo_trust_start.tcl: an account with two devices of its own and
   # the contact whose device one of them verifies.
   "trustpa:trustpapass"

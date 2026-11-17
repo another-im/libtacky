@@ -1,5 +1,23 @@
 # Changes
 
+## 1.2.15 — 2026-11-17
+
+Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks
+a CAPTCHA keeps our join beside our own MUC/Sub subscribe, and its
+challenges never read as a person's chat.
+
+Host-visible
+- A MUC/Sub subscribe to a room whose join is in flight waits for the
+  join to end. A room's CAPTCHA challenge to a subscribe alone is
+  neither solved nor handed to the host: the subscribe fails with "The
+  room asks a CAPTCHA to subscribe" and that room is asked again only
+  after a day (a subscribe let through the CAPTCHA kills an ejabberd
+  26.09 room).
+- The call tier's notice (`callinbox notice`) no longer tells of a
+  XEP-0158 challenge, which named the room as a person's chat.
+- `TidyRoomChats` also takes back a 1:1 chat with a room's address
+  that holds the room's own challenges.
+
 ## 1.2.14 — 2026-11-16
 
 Built on 1.2.13 (5efd5be2). A patch of the 1.2 line: large files go

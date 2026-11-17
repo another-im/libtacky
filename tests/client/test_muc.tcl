@@ -1433,6 +1433,51 @@ test muc-tidy-room-chat-keeps-what-is-in-doubt {a 1:1 chat with a room's JID is 
             [muc_rows other@example.com?join]
     } -result {{} {} 2 2 0}
 
+# Since 1.2.15 (lane PW, 2026-11-16): a captcha-protected room's XEP-0158
+# challenges (its body "Your subscription request and/or messages to ... have
+# been blocked", a <captcha/> beside it) filed in a 1:1 chat with the room's
+# JID, which the host showed as a person's chat.
+proc muc_challenge_row {chat ts {from ""}} {
+    if {$from eq ""} { set from $chat }
+    dict create timestamp $ts chat_jid $chat from_jid $from \
+        body "Your subscription request and/or messages to $from have been blocked. To unblock your subscription request, solve the proof of work" \
+        server_id "" own_id "" origin_id c$ts \
+        raw_xml "<message xmlns='jabber:client' from='$from' to='user@test.example.com/r' id='c$ts'><no-store xmlns='urn:xmpp:hints'/><captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='form'><field type='hidden' var='FORM_TYPE'><value>urn:xmpp:captcha</value></field></x></captcha><body>blocked</body></message>"
+}
+
+test muc-tidy-room-chat-of-challenges-comes-back-as-the-rooms {a 1:1 chat with a room's JID holding only the room's CAPTCHA challenges (and our refused sends) asks the room's disco#info, unknown, or goes at once, bookmarked: archived and told removed} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [muc_challenge_row room@muc.example.com 1000000] \
+            [muc_challenge_row room@muc.example.com 1000001]]
+        c message messagestore store [list [muc_own_row room@muc.example.com 1000005 hi]]
+        c message messagestore store [list [muc_challenge_row known@muc.example.com 1000010]]
+        c bookmarks Put [dict create jid known@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        set before [list $::removed [muc_rows room@muc.example.com] [muc_rows known@muc.example.com]]
+        muc_tidy_info_answer room@muc.example.com conference
+        list $before [lsort $::removed] [muc_rows room@muc.example.com]
+    } -result {{known@muc.example.com 3 0} {known@muc.example.com room@muc.example.com} 0}
+
+test muc-tidy-room-chat-of-challenges-keeps-what-is-in-doubt {a challenge row from someone else than the chat's own JID, or another word of the room's beside its challenges, keeps the chat} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [muc_challenge_row room@muc.example.com 1000000] \
+            [dict create timestamp 1000005 chat_jid room@muc.example.com \
+                from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
+        c message messagestore store [list [muc_challenge_row bob@example.com 1000010 other@muc.example.com]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        list $::removed [muc_rows room@muc.example.com] [muc_rows bob@example.com] \
+            [muc_info_query bob@example.com]
+    } -result {{} 2 1 {}}
+
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
 test muc-invite-redelivered-once {the same invite relayed twice is stored once} \
