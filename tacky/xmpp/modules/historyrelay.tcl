@@ -78,12 +78,19 @@ snit::type tacky_historyrelay {
     typevariable FRESH_MS 300000
     typevariable WINDOW_MS 3600000
     typevariable REQUESTS_MAX 120
-    typevariable MESSAGES_MAX 5000
+    typevariable MESSAGES_MAX 2000
     typevariable INFO_TIMEOUT_MS 5000
-    typevariable ANSWER_TIMEOUT_MS 60000
-    # How long after a catch-up the asking starts, and between two requests.
-    typevariable START_MS 3000
+    typevariable ANSWER_TIMEOUT_MS 30000
+    # How long after the last catch-up the asking starts, and between two
+    # requests.
+    typevariable START_MS 10000
     typevariable NEXT_MS 500
+    # How long a device that answered nothing usable is not asked again,
+    # and one that said it answered us enough this hour.
+    typevariable DEAF_MS 600000
+    typevariable BOUND_MS 3600000
+    # Added to the clock the deafness is read with (the tests move it).
+    typevariable Skew 0
 
     variable client
     # The asker: the request that is out, "" for none: {rid R jid J device D
@@ -92,14 +99,19 @@ snit::type tacky_historyrelay {
     variable Timer ""
     # device JID -> {key 1 ...}: what was asked of it in this session.
     variable Asked {}
-    # Devices that refused, or answered nothing usable, in this session.
+    # Devices that refused, or answered nothing usable: full JID -> the
+    # clock (Now) until which they are not asked.
     variable Deaf {}
+    # Full JID -> the OMEMO device it said it is (<info/>), while online.
+    variable Devs {}
+    # Our full JIDs online that speak this, as last seen (presence).
+    variable Online {}
+    # 1 while this module tells a chat what it kept (message <CatchupDone>).
+    variable Telling 0
     # The holder: device id -> {requests {ms ...} messages {{ms n} ...}}.
     variable Served {}
     # Request ids answered, the last few hundred: a request is answered once.
     variable Seen {}
-    # 1 while this module tells a chat what it kept (message <CatchupDone>).
-    variable Telling 0
 
     constructor args {
         $self configurelist $args
@@ -108,6 +120,10 @@ snit::type tacky_historyrelay {
         $client iq handler get $NS [mymethod OnInfo]
         $client caps addFeature $NS
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchup]
+        $client bus subscribe $self presence:<Changed> [mymethod OnPresence]
+        $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrust]
+        $client bus subscribe $self historytransfer:<Done> [mymethod OnTransferEnd]
+        $client bus subscribe $self historytransfer:<Failed> [mymethod OnTransferEnd]
     }
 
     destructor {
@@ -291,15 +307,47 @@ snit::type tacky_historyrelay {
 
     # -- the asker -------------------------------------------------------------
 
+    method Now {} { expr {[clock milliseconds] + $Skew} }
+
+    # A catch-up that stored something: asked START_MS after the last one,
+    # when the walk has settled (a catch-up of many chats tells many).
     method OnCatchup {args} {
-        # Not what this module tells a chat itself (OnRelay).
-        if {$Telling || ![dict getdef $args -count 0]} return
-        $self Soon $START_MS
+        if {$Telling || ![string is entier -strict [dict getdef $args -count 0]]
+                || [dict getdef $args -count 0] <= 0} return
+        after cancel $Timer
+        set Timer [after $START_MS [mymethod Pump]]
+    }
+
+    # A device of ours that speaks this coming online is asked.
+    method OnPresence {args} {
+        if {[catch {$self Me} me] || [dict getdef $args -jid ""] ne $me} return
+        set now [lmap o [$self OnlineDevices] { lindex $o 0 }]
+        set fresh 0
+        foreach jid $now { if {$jid ni $Online} { set fresh 1 } }
+        foreach jid $Online { if {$jid ni $now} { dict unset Devs $jid } }
+        set Online $now
+        if {$fresh} { $self Soon $NEXT_MS }
+    }
+
+    # A device of ours the user just verified is asked.
+    method OnTrust {args} {
+        if {[catch {$self Me} me] || [dict getdef $args -jid ""] ne $me
+                || [dict getdef $args -state ""] ne "trusted"} return
+        $self Soon $NEXT_MS
     }
 
     method Soon {ms} {
         if {$Timer ne ""} return
         set Timer [after $ms [mymethod Pump]]
+    }
+
+    # What a history transfer did not bring is asked of the others.
+    method OnTransferEnd {args} { $self Soon $NEXT_MS }
+
+    # Whether a history transfer is under way here (lane TR's
+    # `historytransfer active`; a build without it reads as not busy).
+    method Busy {} {
+        expr {![catch {$client historytransfer active} a] && [string is true -strict $a]}
     }
 
     tackymethod ask {args} {
@@ -327,8 +375,8 @@ snit::type tacky_historyrelay {
         return $out
     }
 
-    # Our devices online that speak this and were not found deaf: full JIDs.
-    method Candidates {} {
+    # Our devices online that speak this: {full-JID show} each.
+    method OnlineDevices {} {
         set out {}
         set me [$self Me]
         set mine ""
@@ -337,17 +385,57 @@ snit::type tacky_historyrelay {
             if {$res eq "" || $res eq $mine} continue
             set info [dict getdef $entry client {}]
             if {$info eq "" || $NS ni [dict getdef $info features {}]} continue
-            if {[dict exists $Deaf $me/$res]} continue
-            lappend out $me/$res
+            lappend out [list $me/$res [dict getdef $entry show ""]]
         }
         return $out
     }
 
+    # The devices to ask, in order: our devices online that speak this,
+    # not deaf, and the user verified here -- one whose device is not
+    # known yet (it says so in <info/>) only while a verified device of
+    # ours is not matched to any; none at all while none is verified.
+    # Present ones first (away, xa, dnd after), then the one that was
+    # active last.
+    method Candidates {} {
+        set h [$self Handle]
+        if {$h eq ""} { return {} }
+        set verified {}
+        foreach row [$h trust_list -jid [$h account_jid]] {
+            if {[dict get $row verified] && [dict get $row device] != [$h device_id]} {
+                dict set verified [dict get $row device] [dict get $row last_active]
+            }
+        }
+        if {![dict size $verified]} { return {} }
+        set online [$self OnlineDevices]
+        set unmatched [dict keys $verified]
+        foreach o $online {
+            set dev [dict getdef $Devs [lindex $o 0] ""]
+            set unmatched [lsearch -all -inline -not -exact $unmatched $dev]
+        }
+        set now [$self Now]
+        set out {}
+        foreach o $online {
+            lassign $o jid show
+            if {[dict getdef $Deaf $jid 0] > $now} continue
+            set dev [dict getdef $Devs $jid ""]
+            if {$dev eq ""} {
+                if {![llength $unmatched]} continue
+                set last -1
+            } elseif {![dict exists $verified $dev]} {
+                continue
+            } else {
+                set last [dict get $verified $dev]
+            }
+            lappend out [list $jid [expr {$show in {away xa dnd}}] $last]
+        }
+        lmap o [lsort -integer -index 1 [lsort -integer -decreasing -index 2 $out]] { lindex $o 0 }
+    }
+
     # One step: the next device that may have something, asked which device
-    # it is; nothing while a request is out.
+    # it is; nothing while a request is out or a history transfer runs.
     method Pump {} {
         set Timer ""
-        if {$Out ne "" || ![$self On] || [$self Handle] eq ""} return
+        if {$Out ne "" || ![$self On] || [$self Handle] eq "" || [$self Busy]} return
         foreach jid [$self Candidates] {
             if {![llength [$self Wanted $jid 1]]} continue
             set Out [dict create rid "" jid $jid device "" asked {}]
@@ -357,8 +445,11 @@ snit::type tacky_historyrelay {
         }
     }
 
-    method Drop {jid {deaf 1}} {
-        if {$deaf} { dict set Deaf $jid 1 }
+    # The request to $jid ends; $ms (DEAF_MS by default, 0 for none) it
+    # is not asked again.
+    method Drop {jid {ms ""}} {
+        if {$ms eq ""} { set ms $DEAF_MS }
+        if {$ms > 0} { dict set Deaf $jid [expr {[$self Now] + $ms}] }
         set Out ""
         $self Soon $NEXT_MS
     }
@@ -367,6 +458,9 @@ snit::type tacky_historyrelay {
         if {$Out eq "" || [dict get $Out jid] ne $jid || [dict get $Out rid] ne ""} return
         set h [$self Handle]
         set dev [xsearch $stanza info -ns $NS -get @device]
+        if {[xsearch $stanza -get @type] eq "result" && [::xmpp::client::omemo::isDeviceId $dev]} {
+            dict set Devs $jid $dev
+        }
         if {$h eq "" || [xsearch $stanza -get @type] ne "result" || ![$self Verified $h $dev]} {
             $self Drop $jid
             return
@@ -421,7 +515,8 @@ snit::type tacky_historyrelay {
                 || [dict get $doc tag] ne "told" || [dict get $doc ns] ne $NS
                 || [xsearch $doc -get @id] ne $rid} {
             jlog inform "historyrelay: our device at $jid gave no answer to keep"
-            $self Drop $jid
+            # One that answered us enough this hour is let be for the hour.
+            $self Drop $jid [expr {[xsearch $stanza error resource-constraint] ne "" ? $BOUND_MS : $DEAF_MS}]
             return
         }
         set me [$self Me]
@@ -442,7 +537,14 @@ snit::type tacky_historyrelay {
         set count 0
         set chats {}
         set kept {}
-        if {[llength $rows] && ![catch {$client message messagestore adoptAllTransferred $rows $dev} stamps]} {
+        set stamps {}
+        if {[llength $rows] && [catch {$client message messagestore adoptAllTransferred $rows $dev} stamps]} {
+            # The store's fault, not the device's: it stays askable.
+            jlog warn "historyrelay: the messages from our device $dev were not kept: $stamps"
+            $self Soon $NEXT_MS
+            return
+        }
+        if {[llength $rows]} {
             foreach row $rows at $stamps {
                 if {$at eq ""} continue
                 incr count
@@ -464,10 +566,13 @@ snit::type tacky_historyrelay {
                 set Telling 0
             }
         }
-        if {$count} {
-            jlog inform "historyrelay: $count messages kept from our device $dev"
-            $client emit historyrelay <Relayed> -count $count -chats [dict keys $chats]
+        if {!$count} {
+            # Nothing to keep: let it be a while.
+            $self Drop $jid
+            return
         }
+        jlog inform "historyrelay: $count messages kept from our device $dev"
+        $client emit historyrelay <Relayed> -count $count -chats [dict keys $chats]
         $self Soon $NEXT_MS
     }
 }

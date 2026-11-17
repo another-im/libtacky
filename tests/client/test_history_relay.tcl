@@ -3,7 +3,9 @@
 # not, what an answer holds, what the asking device asks for and what it
 # keeps of an answer. The other device is played with an omemo_test_peer
 # and a seal keypair (drafts_harness.tcl); which devices are online is the
-# module's Candidates, set here.
+# module's OnlineDevices, set here (::hr_online, ::hr_show), and whether a
+# history transfer runs is historytransfer active, set here (::hr_busy)
+# until the transfer has its own.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -14,19 +16,24 @@ set NS_HR urn:tacky:history-relay:0
 set NS_S1 urn:tacky:sealed:1
 set hr_peer $acc/laptop
 
-snit::method tacky_historyrelay Candidates {} {
-    lmap jid $::hr_online { if {[dict exists $Deaf $jid]} continue; set jid }
+snit::method tacky_historyrelay OnlineDevices {} {
+    lmap jid $::hr_online { list $jid [dict getdef $::hr_show $jid ""] }
 }
+snit::method tacky_historytransfer active {} { expr {[info exists ::hr_busy] && $::hr_busy} }
 
 set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::hr_online [list $::hr_peer]
+    set ::hr_show {}
+    set ::hr_busy 0
     set ::hr_events {}
     tacky listen historyrelay <Relayed> [list apply {{ev} {
         lappend ::hr_events [dict remove $ev -acc]
     }}]
 } -extra-cleanup {
     ::drafts_h::cleanup
-    unset -nocomplain ::hr_events ::hr_online ::hr_keys
+    unset -nocomplain ::hr_events ::hr_online ::hr_keys ::hr_show ::hr_busy
+    set ::tacky_historyrelay::Skew 0
+    set ::hr_peer $::acc/laptop
 }]
 
 proc hr_until {script} {
@@ -280,9 +287,10 @@ test history-relay-sizes-in-steps {the sealed texts are padded with an <rpad/> a
             set doc [::tacky::core::xml::parse $t]
             lappend out [string length [encoding convertto utf-8 $t]] [llength [xsearch $doc msg]] \
                 [dict get [lindex [dict get $doc children] end] tag]
-            # Let the request end before the next one.
+            # Let the request end before the next one, the device not deaf.
             hr_tell $other {} {}
             update
+            set [$::_client historyrelay info vars Deaf] {}
         }
         # Answers of 1 and of 30 rows.
         set rows {}
@@ -392,7 +400,7 @@ test history-relay-asker-skips-what-no-device-read {a secret chat's unreadable m
         lmap m [{*}$ms unreadableList 10] { lindex $m 1 }
     } -result {s1000000}
 
-test history-relay-asker-asks-only-a-verified-device {a device nobody verified here is asked which it is and then nothing; an answer signed by another device than the one asked is not kept} \
+test history-relay-asker-asks-only-a-verified-device {while no device of ours is verified here nobody is asked anything; an answer signed by another device than the one asked is not kept} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
         set third [::drafts_h::other $acc 888]
@@ -400,7 +408,9 @@ test history-relay-asker-asks-only-a-verified-device {a device nobody verified h
         ::drafts_h::publishKey $acc $third
         ::drafts_h::up $::_client $acc phone
         hr_unreadable bob@example.com 1000000
-        set unverified [hr_asked $other]
+        $::_client historyrelay ask
+        update
+        set unverified [hr_written info]
         ::drafts_h::verify $::_client $acc $other
         ::drafts_h::verify $::_client $acc $third
         set ::hr_online [list $acc/desk]
@@ -423,6 +433,183 @@ test history-relay-asker-opens-with-the-one-time-key {the request carries a fres
         update
         list [string length [binary decode base64 [xsearch $ask -get @key]]] [hr_bodies bob@example.com] $::hr_events
     } -result {32 {{}} {}}
+
+# No pump pending (a catch-up's at the sign-in waits START_MS).
+proc hr_quiet {} {
+    set t [$::_client historyrelay info vars Timer]
+    after cancel [set $t]
+    set $t ""
+}
+
+# The <info/> iqs this client wrote, by their to.
+proc hr_infos {} {
+    set out {}
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w info -ns $::NS_HR] ne ""} { lappend out [xsearch $w -get @to] }
+    }
+    return $out
+}
+
+# Answer the last <info/> with device $dev.
+proc hr_info_answer {dev} {
+    hr_iq result [xsearch [hr_written info] -get @id] [list j info -ns $::NS_HR -device $dev] \
+        [xsearch [hr_written info] -get @to]
+}
+
+test history-relay-asker-skips-unverified-devices {a device that said it is one the user did not verify is not asked again, even when its deafness ran out; a verified one is} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::publishKey $acc $third
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        set ::hr_online [list $acc/laptop $acc/tablet]
+        hr_unreadable bob@example.com 1000000
+        $::_client historyrelay ask
+        hr_until {[hr_written info] ne ""}
+        set first [hr_written info]
+        # The first says it is the unverified 888.
+        hr_iq result [xsearch $first -get @id] [list j info -ns $NS_HR -device 888] [xsearch $first -get @to]
+        hr_until {[llength [hr_infos]] == 2}
+        set second [hr_written info]
+        hr_iq result [xsearch $second -get @id] [list j info -ns $NS_HR -device 777] [xsearch $second -get @to]
+        set req [hr_written request]
+        set ::hr_peer [xsearch $second -get @to]
+        hr_tell $other {} {}
+        update
+        set before [hr_infos]
+        # Both deaf now (888 refused, 777 gave nothing); an hour later only 777's is asked.
+        set ::tacky_historyrelay::Skew 3600000
+        $::_client conn clear
+        hr_unreadable bob@example.com 2000000
+        $::_client historyrelay ask
+        update
+        list [xsearch $first -get @to] [xsearch $second -get @to] [expr {$req ne ""}] [llength $before] [hr_infos]
+    } -result [list user@example.com/laptop user@example.com/tablet 1 2 user@example.com/tablet]
+
+test history-relay-asker-orders-the-holders {present devices before away ones, then the one active last} \
+    {*}$hr_env -body {
+        foreach d {771 772 773} {
+            set o [::drafts_h::other $acc $d]
+            ::drafts_h::publishKey $acc $o
+        }
+        ::drafts_h::up $::_client $acc phone
+        foreach d {771 772 773} { ::drafts_h::verify $::_client $acc [::drafts_h::other $acc $d] }
+        foreach {d at} {771 100 772 300 773 200} {
+            $::_client omemo PutRow $acc $d [dict replace [$::_client omemo Row $acc $d] last_active $at]
+        }
+        set ::hr_online [list $acc/a $acc/b $acc/c]
+        set ::hr_show [dict create $acc/b away]
+        set [$::_client historyrelay info vars Devs] [dict create $acc/a 771 $acc/b 772 $acc/c 773]
+        $::_client historyrelay Candidates
+    } -result {user@example.com/c user@example.com/a user@example.com/b}
+
+test history-relay-deafness-runs-out {a device that answered nothing is not asked for ten minutes, one that said it answered enough for an hour} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        hr_unreadable bob@example.com 2000000
+        set out {}
+        # Times out on <info/>: an error answer in its place.
+        $::_client historyrelay ask
+        hr_until {[hr_written info] ne ""}
+        hr_iq error [xsearch [hr_written info] -get @id] {j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }}
+        foreach skew {599000 601000} {
+            set ::tacky_historyrelay::Skew $skew
+            lappend out [llength [$::_client historyrelay Candidates]]
+        }
+        # Says it answered enough: an hour.
+        set ::tacky_historyrelay::Skew 601000
+        $::_client conn clear
+        hr_asked $other
+        hr_iq error [xsearch [hr_written request] -get @id] {j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }}
+        foreach skew {3000000 4300000} {
+            set ::tacky_historyrelay::Skew $skew
+            lappend out [llength [$::_client historyrelay Candidates]]
+        }
+        set out
+    } -result {0 1 0 1}
+
+test history-relay-asks-once-after-the-last-catch-up {a catch-up of five chats sends one request, after the last of them settled} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set var ::tacky_historyrelay::START_MS
+        set was [set $var]
+        set $var 80
+        try {
+            foreach c {a b c d e} {
+                $::_client emit message <CatchupDone> -jid $c@example.com -count 1
+                after 30
+                update
+            }
+            set early [llength [hr_infos]]
+            after 150
+            update
+        } finally {
+            set $var $was
+        }
+        list $early [llength [hr_infos]]
+    } -result {0 1}
+
+test history-relay-waits-for-a-transfer {nothing is asked while a history transfer runs here; once it ends, the others are asked once} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set ::hr_busy 1
+        $::_client historyrelay ask
+        update
+        set during [llength [hr_infos]]
+        set ::hr_busy 0
+        $::_client emit historytransfer <Done> -count 0 -skipped 0 -chats {}
+        hr_until {[llength [hr_infos]] > 0}
+        after 20
+        update
+        list $during [llength [hr_infos]]
+    } -result {0 1}
+
+test history-relay-asks-a-device-coming-online {an own device that speaks this coming online, or one the user just verified, is asked} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        set fourth [::drafts_h::other $acc 778]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::publishKey $acc $fourth
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set ::hr_online {}
+        hr_quiet
+        $::_client emit presence <Changed> -jid $acc -show available -status "" -idle_since 0
+        update
+        set none [llength [hr_infos]]
+        set ::hr_online [list $acc/laptop]
+        $::_client emit presence <Changed> -jid $acc -show available -status "" -idle_since 0
+        hr_until {[llength [hr_infos]] > 0}
+        set online [hr_infos]
+        hr_info_answer 777
+        hr_tell $other {} {}
+        update
+        # The laptop is deaf now; the tablet was online already, and is asked
+        # once the user verified its device.
+        hr_quiet
+        $::_client conn clear
+        set ::hr_online [list $acc/laptop $acc/tablet]
+        set [$::_client historyrelay info vars Online] $::hr_online
+        ::drafts_h::verify $::_client $acc $fourth
+        $::_client emit omemo <TrustChanged> -jid $acc -device 778 -state trusted
+        hr_until {[llength [hr_infos]] > 0}
+        list $none $online [hr_infos]
+    } -result {0 user@example.com/laptop user@example.com/tablet}
 
 test history-relay-asks-after-a-catch-up {a catch-up that stored something starts the asking by itself; with the setting off nothing is asked} \
     {*}$hr_env -body {
