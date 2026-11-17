@@ -25,7 +25,8 @@
 #
 # The functions: sha1, the one XEP-0231 names and the one cid writes, is
 # tcllib's (package sha1, every build's), and the XEP-0300 ones
-# tacky::crypto::digest computes (sha-256, sha-512, sha3-256, sha3-512) in
+# tacky::crypto::digest computes (sha-256, sha-512, sha3-256, sha3-512,
+# blake2b-256, blake2b-512) in
 # its place. A store serves what was put in it, the newest first kept: past
 # -max-entries (64) or -max-bytes (4 MiB) the oldest go. A blob put with
 # -max-age S (86400 by default; XEP-0231's advice to a receiver about
@@ -37,7 +38,8 @@
 namespace eval ::tacky {}
 namespace eval ::tacky::bob {
     variable NS urn:xmpp:bob
-    variable Algos {sha1 sha-1 sha-256 sha-256 sha-512 sha-512 sha3-256 sha3-256 sha3-512 sha3-512}
+    variable Algos {sha1 sha-1 sha-256 sha-256 sha-512 sha-512 sha3-256 sha3-256 sha3-512 sha3-512
+        blake2b-256 blake2b-256 blake2b-512 blake2b-512}
     variable Stores
     array set Stores {}
     variable Seq 0

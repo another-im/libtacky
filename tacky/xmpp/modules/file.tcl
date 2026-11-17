@@ -3517,13 +3517,14 @@ proc hash_file_digest {algo path} {
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 that libcrypto has (tacky::crypto::digest), sha-256
-# first, the one every peer speaks and the one we send. BLAKE2b, the other
-# MUST, is not in LibreSSL. A peer's hash in any other function is one we
-# cannot check, never one we trust.
+# SHOULD ones of XEP-0300 §4 (tacky::crypto::digest; BLAKE2b-256 and -512
+# since 1.3.0), sha-256 first, the one every peer speaks and the one we
+# send, alone: a second function would be a second pass over every file
+# for peers that all read sha-256. A peer's hash in any other function is
+# one we cannot check, never one we trust.
 proc hash_algos {} {
     if {[llength [info commands ::tacky::crypto::digest]]} {
-        return {sha-256 sha-512 sha3-256 sha3-512}
+        return {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
     }
     return {sha-256}
 }

@@ -92,8 +92,8 @@
 # the pc (or the ibb handler), the bytes land in a .part, and at the last
 # byte the session is `verifying`: the file is taken only once every hash
 # the sender gave -- the offer's <hash/>, a <checksum/> -- that we can
-# compute (file.tcl's hash_check: sha-256, sha-512, sha3-256, sha3-512)
-# matches; with none yet the checksum is waited for CHECKSUM_WAIT_MS. A
+# compute (file.tcl's hash_check: sha-256, sha-512, sha3-256, sha3-512,
+# blake2b-256, blake2b-512) matches; with none yet the checksum is waited for CHECKSUM_WAIT_MS. A
 # plain file with no hash we can compute (none in the offer, or only in
 # functions we lack, and no checksum by the end of the wait or the
 # sender's terminate: Dino may send none) is kept, marked unverified (a

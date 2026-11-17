@@ -1725,7 +1725,7 @@ test jinglefile-uncheckable-hash-kept-unverified-at-the-senders-end {a file hash
     {*}$::ftt::common -body {
     ::ftt::contacts
     set payload [::ftt::bytes 3000]
-    set ibb [::ftt::hand_offer ft-none2 none2.bin 3000 {{blake2b-256 AAAA}}]
+    set ibb [::ftt::hand_offer ft-none2 none2.bin 3000 {{md5 AAAA}}]
     ::ftt::hand_stream $ibb $payload
     d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id t-none2 {
         j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid ft-none2 {

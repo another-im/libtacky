@@ -136,7 +136,7 @@ snit::type tacky_stickers {
     typevariable NS_URLDATA http://jabber.org/protocol/url-data
     typevariable XML_LANG {http://www.w3.org/XML/1998/namespace lang}
     # The XEP-0300 functions a pack may be hashed with (tacky::crypto).
-    typevariable Algos {sha-256 sha-512 sha3-256 sha3-512}
+    typevariable Algos {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
     typevariable OwnPackName "My stickers"
     # Bounds on what is taken from a peer or a URL.
     typevariable MaxPackBytes 1048576

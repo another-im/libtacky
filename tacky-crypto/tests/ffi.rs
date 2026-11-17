@@ -35,8 +35,18 @@ fn random_fills_any_buffer_and_refuses_null() {
 
 #[test]
 fn digests_in_one_call() {
-    let hashes = [TACKY_CRYPTO_SHA1, TACKY_CRYPTO_SHA256, TACKY_CRYPTO_SHA512, TACKY_CRYPTO_SHA3_256, TACKY_CRYPTO_SHA3_512, 0, 6];
-    assert_eq!(hashes.map(|hash| tacky_crypto_hash_len(hash)), [20, 32, 64, 32, 64, 0, 0]);
+    let hashes = [
+        TACKY_CRYPTO_SHA1,
+        TACKY_CRYPTO_SHA256,
+        TACKY_CRYPTO_SHA512,
+        TACKY_CRYPTO_SHA3_256,
+        TACKY_CRYPTO_SHA3_512,
+        TACKY_CRYPTO_BLAKE2B_256,
+        TACKY_CRYPTO_BLAKE2B_512,
+        0,
+        8,
+    ];
+    assert_eq!(hashes.map(|hash| tacky_crypto_hash_len(hash)), [20, 32, 64, 32, 64, 32, 64, 0, 0]);
     let abc = b"abc".as_ptr();
     let mut out = [UNTOUCHED; 32];
     unsafe {
@@ -49,9 +59,14 @@ fn digests_in_one_call() {
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, abc, 3, out.as_mut_ptr(), 31), TACKY_CRYPTO_E_LENGTH);
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, null(), 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_NULL);
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, abc, 3, null_mut(), 32), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_crypto_digest(6, abc, 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_ARG);
+        assert_eq!(tacky_crypto_digest(8, abc, 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_ARG);
     }
     assert_eq!(out, [UNTOUCHED; 32]);
+    // BLAKE2b-256 by its number (RFC 7693's function; Python's hashlib).
+    unsafe {
+        assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_BLAKE2B_256, abc, 3, out.as_mut_ptr(), 32), 0);
+    }
+    assert_eq!(out[..], hex("bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"));
 }
 
 // RFC 4231 test case 1.
@@ -99,7 +114,7 @@ fn stream_errors_surface_at_finish_and_free_the_context() {
     let mut out = [UNTOUCHED; 64];
     unsafe {
         assert!(tacky_crypto_digest_new(0).is_null());
-        assert!(tacky_crypto_hmac_new(6, HMAC_KEY.as_ptr(), 20).is_null());
+        assert!(tacky_crypto_hmac_new(8, HMAC_KEY.as_ptr(), 20).is_null());
         assert!(tacky_crypto_hmac_new(TACKY_CRYPTO_SHA256, null(), 20).is_null());
 
         // A refused update poisons the context; finishing still frees it.
@@ -383,7 +398,7 @@ fn header_and_source_define_the_same_constants() {
             Some((name, value.trim_end_matches(';').parse().ok()?))
         })
         .collect();
-    assert_eq!(consts.len(), 14, "{consts:?}");
+    assert_eq!(consts.len(), 16, "{consts:?}");
     assert_eq!(defined, consts);
     // And the values the tests see are those the parse read.
     assert_eq!((consts["E_INTERNAL"], consts["AES_CTR"]), (TACKY_CRYPTO_E_INTERNAL as i64, TACKY_CRYPTO_AES_CTR as i64));

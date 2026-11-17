@@ -20,6 +20,11 @@ Host-visible
   `os_version`, and `caps software_version` answers from the form when
   the resource has one (new reply field `source`: softwareinfo or
   version), asking XEP-0092 only otherwise.
+- BLAKE2b-256 and BLAKE2b-512 (XEP-0300) are computed, checked on
+  received files and advertised; `tacky::crypto::digest`, `hmac`,
+  `pbkdf2` and `digest_file` take `blake2b-256` and `blake2b-512`, and
+  tacky_crypto.h has `TACKY_CRYPTO_BLAKE2B_256` (6) and `_512` (7).
+  Outgoing files are still hashed with sha-256 alone.
 
 ## 1.2.15 — 2026-11-17
 
