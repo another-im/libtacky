@@ -398,12 +398,14 @@ proc pay_iq_refusal {iq} {
     return $e
 }
 
-# Ask the bot something by IQ, the caller's answers going to ::pay_iq_got.
-proc pay_ask_bot {} {
+# Ask the bot something by IQ, the caller's answers going to ::pay_iq_got:
+# as the host's request (-payable 1, what a host's call sends), unless
+# ARGS say otherwise.
+proc pay_ask_bot {args} {
     set ::pay_iq_got {}
     $::_client iq request -type set -to $::BOT -payload [j query -ns urn:example:summary {
         j topic -body Verona
-    }] -command {apply {{s} { lappend ::pay_iq_got [xsearch $s -get @type] }}}
+    }] -command {apply {{s} { lappend ::pay_iq_got [xsearch $s -get @type] }}} -payable 1 {*}$args
     lindex [pay_written iq] end
 }
 
@@ -528,6 +530,78 @@ test payment-dismissing-an-iq-invoice-answers-its-caller-with-the-refusal \
         update
         set ::pay_iq_got
     } -result error
+
+test payment-the-librarys-own-iq-hears-the-refusal-at-once \
+    {an IQ the library sent itself (no host call running: a disco, a MAM page) refused with an invoice is answered with the refusal at once, as in 1.2; the invoice is held, and its paid retry's result is <Receipt> (FABLE-REVIEW M7)} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot -payable 0]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        set at_once $::pay_iq_got
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set r [lindex [pay_written iq] end]
+        $::_client conn feed [j iq -type result -id [xsearch $r -get @id] -from $BOT]
+        update
+        list $at_once [pay_names] $::pay_iq_got
+    } -result {error {InvoiceRequired Receipt} error}
+
+test payment-a-held-iq-caller-hears-the-refusal-at-its-timeout \
+    {a host's IQ refused with an invoice that is not paid within the request's own timeout is answered then with the refusal; the invoice stays for pay, whose retry's result is then <Receipt> (FABLE-REVIEW M7)} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot -timeout 30]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        set before $::pay_iq_got
+        set ::pay_wait 0
+        after 300 { set ::pay_wait 1 }
+        vwait ::pay_wait
+        set at_timeout $::pay_iq_got
+        set listed [lmap i [tacky payment invoices -acc $acc] { dict get $i session }]
+        $::_client conn clear
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof a8f3e1d2
+        set r [lindex [pay_written iq] end]
+        $::_client conn feed [j iq -type result -id [xsearch $r -get @id] -from $BOT]
+        update
+        list $before $at_timeout $listed [pay_names] $::pay_iq_got
+    } -result [list {} error [list $BOT_SESSION] {InvoiceRequired Receipt} error]
+
+test payment-failall-answers-a-held-iq-caller \
+    {iq failAll (the account disabled or closed) answers a held IQ's caller with the refusal it was held on (FABLE-REVIEW M7)} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        set before $::pay_iq_got
+        $::_client iq failAll "account closed"
+        list $before $::pay_iq_got
+    } -result {{} error}
+
+test payment-a-paid-iq-refused-again-is-held-on-the-retrys-clock \
+    {a paid retry refused again holds the host's caller on the retry's request: its timeout answers the caller with the new refusal (FABLE-REVIEW M7)} \
+    {*}$pay_common -body {
+        set iq [pay_ask_bot]
+        $::_client conn feed [pay_iq_refusal $iq]
+        update
+        set iqm $::_client.iq
+        set saved [$iqm cget -default-timeout]
+        $iqm configure -default-timeout 30
+        try {
+            tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof bad
+        } finally {
+            $iqm configure -default-timeout $saved
+        }
+        set again [::tacky::core::xml::write [pay_iq_refusal $iq]]
+        set again [string map [list "<payment-required xmlns='urn:xmpp:payment:0'/>" \
+            "<payment-required xmlns='urn:xmpp:payment:0' reason='verification-failed'/>"] $again]
+        $::_client conn feed [::tacky::core::xml::parse $again]
+        update
+        set mid $::pay_iq_got
+        set ::pay_wait 0
+        after 300 { set ::pay_wait 1 }
+        vwait ::pay_wait
+        list $mid $::pay_iq_got
+    } -result {{} error}
 
 test payment-a-paid-iq-after-a-restart-is-a-receipt \
     {after a restart nobody waits on the refused IQ: pay asks it again and its result is <Receipt> for the session} \

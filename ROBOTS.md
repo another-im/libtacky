@@ -1747,10 +1747,20 @@ OTH of r13).** Held invoices are module_state rows (module payment, key
 inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
 read at <Ready> (payment.tcl Load); a refused message's goes once its row
 is no longer failed payment-required, and a CAPTCHA's is never written. A
-refused IQ's handler is taken from iq.tcl (`iq take`, the same answer keys
-as feed) and held with the invoice: the caller hears the paid retry's
-answer, or the refusal on dismiss, lapse or the bound; nothing else waits
-on an invoice. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
+refused IQ's handler is held in iq.tcl (`iq hold`, the same answer keys
+as feed) for the paid retry: the caller hears the retry's answer, or the
+refusal on dismiss, lapse or the bound. Held only for a request the host
+asked for (FABLE-REVIEW M7, overturning OTH-1): iq.tcl marks a request
+made while a host's call runs (tacky_call counts ::tacky_host_calls) or
+with -payable 1, and disco's shared ask passes -payable 0; any other (a
+MAM page, a disco#info waiter) hears the refusal at once as in 1.2, the
+invoice held beside it, its paid retry's result a <Receipt>. A held
+request keeps its clock: its own timeout answers it with the refusal it
+was held on, and so do `iq failAll` and the iq module's destructor; `pay`
+takes the handler back (`iq unhold`) and the retry's request and clock
+take over, a retry refused again holding it on the retry's (`iq hold
+STANZA HANDLER`). A host call that issues its IQ only from a later
+answer (after a disco) is not marked: its caller hears the refusal at once. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
 `pay` with the session in it and the <payment/> inside <captcha/>
 (captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
 

@@ -51,14 +51,20 @@ if 0 {
     restart names nothing we know) and Armed (a get_invoice payment not
     yet spent).
 
-    An IQ's caller (since 1.3.0). A refusal of an IQ of ours that holds an
-    invoice takes the request's handler from iq.tcl (iq take) before iq.tcl
-    hands it the error: the caller waits while the invoice is held, and the
-    paid retry's answer -- result or error -- is its (OnIqAnswer); a retry
-    refused again or answered payment-pending keeps it waiting. `dismiss`,
-    a lapse or the bound answer it with the refusal it was held on. With
-    nobody waiting (after a restart) a result is <Receipt> (reference "",
-    settled 0) and an error only logged.
+    An IQ's caller (since 1.3.0). A refusal of an IQ the host asked for
+    (one sent while a host's call ran, iq.tcl -payable) that holds an
+    invoice has iq.tcl withhold it from the request's handler (iq hold):
+    the caller waits while the invoice is held, and the paid retry's
+    answer -- result or error -- is its (OnIqAnswer); a retry refused
+    again or answered payment-pending keeps it waiting. It waits no longer
+    than its request's own timeout, which answers it with the refusal it
+    was held on (the invoice stays for `pay`), and iq failAll and the iq
+    module's end answer it the same; so do `dismiss`, a lapse or the bound.
+    The library's own requests (disco, MAM paging, a room's disco#info) are
+    never held: they hear the refusal at once, the invoice held beside it
+    (FABLE-REVIEW M7). With nobody waiting (after a restart, an internal
+    request, a caller answered at its timeout) the paid retry's result is
+    <Receipt> (reference "", settled 0) and an error only logged.
 
     XEP-0158 (since 1.3.0, XEP-0518 §7). A CAPTCHA form with the field
     urn:xmpp:payment:0 and an <invoice/> beside its <x/> (captcha.tcl
@@ -385,8 +391,11 @@ snit::type tacky_payment {
         set inv [dict get $Invoices $session]
         dict unset Invoices $session
         $self Forget $session
-        if {$answer && [dict getdef $inv caller ""] ne "" && [dict getdef $inv refusal ""] ne ""} {
-            after idle [list {*}[dict get $inv caller] [dict get $inv refusal]]
+        set caller [dict getdef $inv caller ""]
+        if {$answer && [IsHeld $caller]} {
+            after idle [list catch [list $client iq answerHeld [lindex $caller 1]]]
+        } elseif {$answer && $caller ne "" && [dict getdef $inv refusal ""] ne ""} {
+            after idle [list {*}$caller [dict get $inv refusal]]
         }
     }
 
@@ -498,14 +507,33 @@ snit::type tacky_payment {
         return ""
     }
 
-    # The caller an IQ refusal answers, taken from iq.tcl (iq take) for the
-    # retry to answer: "" for another kind, for a request nobody waits on
-    # and for our own retry's answer, whose caller the invoice holds.
+    # The caller an IQ refusal answers, held in iq.tcl (iq hold) for the
+    # retry to answer, as {iq-held KEY}: "" for another kind, for a request
+    # nobody waits on, for one the library made itself (iq.tcl answers it
+    # the refusal at once) and for our own retry's answer, taken off here,
+    # whose caller the invoice holds (OnRefused holds it again).
     method TakeCaller {stanza} {
         if {[dict get $stanza tag] ne "iq"} { return "" }
-        set h [$client iq take $stanza]
-        if {$h eq "control::no-op" || [lrange $h 0 end-1] eq [mymethod OnIqAnswer]} { return "" }
-        return $h
+        set h [$client iq peek $stanza]
+        if {$h eq "" || $h eq "control::no-op"} { return "" }
+        if {[lrange $h 0 end-1] eq [mymethod OnIqAnswer]} {
+            $client iq take $stanza
+            return ""
+        }
+        set key [$client iq hold $stanza]
+        if {$key eq ""} { return "" }
+        list iq-held $key
+    }
+
+    proc IsHeld {caller} {
+        expr {[llength $caller] == 2 && [lindex $caller 0] eq "iq-held"}
+    }
+
+    # The caller of a paid retry: a held one taken back from iq.tcl (the
+    # retry's own request and clock take over), "" when its time ran out.
+    method Unhold {caller} {
+        if {![IsHeld $caller]} { return $caller }
+        $client iq unhold [lindex $caller 1]
     }
 
     method OnRefused {stanza req} {
@@ -528,8 +556,19 @@ snit::type tacky_payment {
         if {$paid ne "" && [dict exists $Invoices $paid]
                 && [dict get $Invoices $paid state] eq "paid"} {
             set inv [dict get $Invoices $paid]
-            set caller [$self TakeCaller $stanza]
-            if {$caller eq ""} { set caller [dict getdef $inv caller ""] }
+            set caller ""
+            set h [$client iq peek $stanza]
+            set own [expr {[lrange $h 0 end-1] eq [mymethod OnIqAnswer]}]
+            set prior [dict getdef $inv caller ""]
+            if {$own && $prior ne "" && ![IsHeld $prior]} {
+                # The host's caller waits on, held on the retry's request
+                # and clock.
+                set key [$client iq hold $stanza $prior]
+                if {$key ne ""} { set caller [list iq-held $key] }
+            } else {
+                set caller [$self TakeCaller $stanza]
+                if {$caller eq ""} { set caller $prior }
+            }
             dict set inv caller $caller
             dict set inv refusal $stanza
             if {[dict get $req type] eq "wait" && [dict get $req reason] eq "payment-pending"
@@ -690,6 +729,10 @@ snit::type tacky_payment {
                 }]
                 set type [dict getdef [dict get $stanza attrs] type get]
                 if {[llength $payload] == 1 && $id ne "" && $type in {get set}} {
+                    if {[dict exists $Invoices $session]} {
+                        dict set Invoices $session caller \
+                            [$self Unhold [dict getdef [dict get $Invoices $session] caller ""]]
+                    }
                     lappend Armed [list iq $id $node]
                     $client iq request -type $type -to $to -id $id -payload [lindex $payload 0] \
                         -command [mymethod OnIqAnswer $session]
@@ -715,7 +758,7 @@ snit::type tacky_payment {
     # being no invoice's.
     method OnIqAnswer {session stanza} {
         if {![dict exists $Invoices $session]} return
-        set caller [dict getdef [dict get $Invoices $session] caller ""]
+        set caller [$self Unhold [dict getdef [dict get $Invoices $session] caller ""]]
         $self CancelRetry $session
         $self Drop $session 0
         if {$caller ne ""} {

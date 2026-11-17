@@ -58,9 +58,12 @@ Host-visible
   refused message's invoice goes once its row is no longer failed
   `payment-required`.
 - XEP-0518: a refused IQ's caller waits while its invoice is held, and
-  the paid retry's answer (result or error) is its; `dismiss` or a
-  lapse answers it with the refusal. After a restart, with nobody
-  waiting, the retry's result is `<Receipt>` (reference "").
+  the paid retry's answer (result or error) is its; only a request the
+  host asked for waits, and no longer than its own timeout, at which (or
+  at `dismiss`, a lapse, the account's disable or close) it hears the
+  refusal, the invoice staying for `pay`; the library's own requests
+  (disco, archive paging) hear the refusal at once. With nobody waiting
+  the paid retry's result is `<Receipt>` (reference "").
 - XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
   `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
   with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
