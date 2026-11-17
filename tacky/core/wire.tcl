@@ -589,6 +589,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/room_status       omemo_room_status
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
+        historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe
@@ -700,6 +701,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustChanged>       {dict {device int}}
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
+        historytransfer/<Accepted>  {dict {device int verified bool sas {list string} sas_names {list string}}}
+        historytransfer/<Requested> {dict {device int verified bool sas {list string} sas_names {list string}}}
+        historytransfer/<Progress>  {dict {done int total int}}
+        historytransfer/<Upload>    {dict {index int headers {map string} data base64}}
+        historytransfer/<Download>  {dict {index int max_bytes int}}
+        historytransfer/<Done>      {dict {count int skipped int chats {list string}}}
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}
@@ -759,6 +766,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         push/decrypt_envelope   {envelope base64}
         muc/set_avatar          {data base64}
         file/set_thumbnail      {data base64}
+        historytransfer/part_fetched {data base64}
         storage/encrypt         {key base64 deviceKey base64}
         webxdc/send_realtime    {data base64}
     }

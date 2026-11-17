@@ -1,0 +1,976 @@
+# tacky_historytransfer - the end-to-end encrypted history of an account,
+# handed from one of its devices to another (urn:tacky:history-transfer:0,
+# docs/protocol/history-transfer-0.md). One per account.
+#
+# A device that signs in later cannot read what was encrypted before it had
+# a key: the archive hands it the messages and OMEMO opens none of them
+# (the runs of unreadable messages, messagestore absorbUnreadable). A device
+# of ours that read them holds them in clear in its store, so it can hand
+# them over, encrypted to the new device's key alone. Both people at the
+# two screens are one person, and both screens must say yes.
+#
+# The device that wants the history is the receiver, the one that has it
+# the sender. Every stanza is an iq of type set between two full JIDs of
+# the account; one from any other bare JID is refused.
+#
+#   receiver -> sender   <request xmlns=NS sid='S' device='R'/>
+#   sender   -> receiver <accepted xmlns=NS sid='S' device='D'/>  (the result)
+#
+# S is the receiver's, 32 hex digits; R and D are the two OMEMO device ids.
+# Each side now knows the other's device id and looks its identity key up
+# among the keys OMEMO pinned for our own devices (a key the server serves
+# under that device's own signature; a device without one is refused, its
+# bundle asked for). Each side shows the same seven emoji, the SAS
+# (sas.tcl) of the two fingerprints -- its own and the one it pinned for
+# the other -- so a key the server or a device signed in by somebody else
+# put in the other's place shows as two different codes. <Requested> on the
+# sender and <Accepted> on the receiver carry them; the person compares and
+# calls `confirm` on each, or `cancel` on either. A confirmation is the
+# user's own verification of the other device (omemo trust).
+#
+# Once the sender is confirmed it writes the rows (messagestore
+# transferRows: the end-to-end encrypted messages it read; never a secret
+# chat's) into parts of at most PART_BYTES: each row a record "<length>\n"
+# and the XEP-0227 <result/> the backup writes for it (backup.tcl
+# MessageElement, RowExtension), the part gzipped and sealed with
+# AES-256-GCM under one key drawn for the transfer, a fresh IV each, the
+# associated data NS 0x00 S 0x00 <part index>. The parts are uploaded
+# (XEP-0363) one after another and then
+#
+#   sender -> receiver   <ticket xmlns=NS sid='S'><sealed xmlns='urn:tacky:sealed:1' .../></ticket>
+#
+# the sealed envelope of pte_seal.tcl under the context {NS S}: the text
+#   <transfer xmlns=NS sid='S' key='B64' rows='N'>
+#     <part url='https://...' iv='B64' size='BYTES' rows='N'/>...
+#   </transfer>
+# sealed to the receiver's seal key alone (urn:tacky:drafts-keys:0, checked
+# under the identity pinned for R) and signed by the sender's OMEMO
+# identity. The receiver takes a ticket only for the transfer it asked for,
+# from the JID it asked, signed by device D under the key it showed the
+# code for; it opens it only once the person confirmed there too, fetches
+# the parts and keeps every row it does not have (messagestore
+# adoptTransferred), in place of the runs that counted them. What was
+# handed over counts as read.
+#
+#   either -> the other  <cancel xmlns=NS sid='S'/>
+#
+# Before any of it a device may ask another which OMEMO device it is, an iq
+# of type get, <info xmlns=NS/> answered <info xmlns=NS device='D'/>: for
+# the list of devices to choose from, where D's own name (its OMEMO 2
+# label, read under the key pinned for D) says more than a resource. It
+# proves nothing; the code does.
+#
+# Nothing is asked twice at once: a device answers one request at a time
+# (resource-constraint), and after a request that was cancelled or ran out
+# the next one is refused for PROMPT_GAP_MS, so a device that keeps asking
+# cannot flood the person with questions. A request nobody confirmed ends
+# after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
+#
+# The uploaded parts stay on the upload service until it expires them; the
+# key is in the ticket alone.
+#
+# Tacky API (historytransfer):
+#   devices                    -> {jid J resource R name N form F device D
+#                                 label L} per own device online that speaks
+#                                 this (D and L from its <info/> answer)
+#   request -jid J             -> the transfer's id
+#   confirm -id S              the person confirmed the code here
+#   cancel -id S
+#   <Accepted>  -id -jid -device -fingerprint -own_fingerprint -verified -sas
+#               -sas_names -label   (receiver)
+#   <Requested> the same   (sender)
+#   <Progress>  -id -role -phase export|upload|download|import -done -total
+#   Where the backend moves no files (the browser worker) the host moves the
+#   parts: <Upload> -id -index -url -headers -data, <Download> -id -index
+#   -url -max_bytes, answered part_uploaded -id -index, part_fetched -id
+#   -index -data, or part_failed -id -index -reason.
+#   <Done>      -id -role -count N -skipped N -chats L
+#   <Failed>    -id -role -reason R
+
+snit::type tacky_historytransfer {
+    option -client -readonly yes
+
+    typevariable NS urn:tacky:history-transfer:0
+    typevariable NS_SEALED1 urn:tacky:sealed:1
+    typevariable CONFIRM_TTL_MS 300000
+    typevariable TRANSFER_TTL_MS 3600000
+    typevariable PROMPT_GAP_MS 30000
+    # A part's plaintext before gzip, the rows read per turn of the event
+    # loop, the most a part may be on the wire or inflate to, and the most
+    # parts a ticket may name.
+    typevariable PART_BYTES 4194304
+    typevariable PAGE_ROWS 200
+    typevariable PART_MAX 67108864
+    typevariable PARTS_MAX 4096
+    typevariable INFO_TIMEOUT_MS 5000
+
+    variable client
+    # The transfer this device asked for, "" for none: {sid S jid J state
+    # requested|accepted|fetching device D fingerprint F confirmed 0|1
+    # ticket NODE parts L key K index I count N skipped N chats DICT}.
+    variable Out ""
+    # The transfer this device was asked for, "" for none: {sid S jid J
+    # state asked|exporting|uploading|sent device R fingerprint F ...}.
+    variable In ""
+    variable OutTimer ""
+    variable InTimer ""
+    # When the last request of another device ended unanswered or refused.
+    variable Refused 0
+    # `devices` calls waiting for the devices' answers: token -> {command
+    # C rows L left N}.
+    variable Info -array {}
+    variable InfoSerial 0
+    # The parts the host is moving (HostMoves): transfer id -> {command C
+    # onerror E url GET-URL} for an upload, {... path P} for a download.
+    variable Host -array {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client iq handler set $NS [mymethod OnIq]
+        $client iq handler get $NS [mymethod OnInfo]
+        $client caps addFeature $NS
+    }
+
+    destructor {
+        catch {$client iq unhandler set $NS}
+        catch {$client iq unhandler get $NS}
+        catch {after cancel $OutTimer}
+        catch {after cancel $InTimer}
+        catch {$self Sweep $Out}
+        catch {$self Sweep $In}
+    }
+
+    # -- what both sides need ------------------------------------------------
+
+    method Handle {} {
+        if {[catch {$client omemo handle} h]} { return "" }
+        return $h
+    }
+
+    method Me {} { jid norm [jid bare [$client cget -jid]] }
+
+    # Whether $from is another device of this account: a full JID under our
+    # bare JID that is not this session's.
+    method IsOwnDevice {from} {
+        if {$from eq "" || [catch {jid norm $from} full]} { return 0 }
+        if {[string first / $full] < 0 || [jid bare $full] ne [$self Me]} { return 0 }
+        if {![catch {jid norm [$client cget -jid]} mine] && $mine eq $full} { return 0 }
+        return 1
+    }
+
+    # The fingerprint OMEMO pinned for our device $dev, "" for none, its
+    # bundle then asked for.
+    method Pinned {h dev} {
+        set acc [$h account_jid]
+        set fp [$client omemo Fingerprint $acc $dev]
+        if {$fp eq ""} {
+            foreach p [$client omemo ListedProfiles $acc $dev] {
+                catch {$client omemo FetchBundle $acc $dev $p}
+            }
+        }
+        return $fp
+    }
+
+    # What the two screens compare: {emoji names verified}.
+    method Code {h dev fp} {
+        set sas [calls_sas [$h own_fingerprint] $fp]
+        list [calls_sas_emoji $sas] [calls_sas_names $sas] \
+            [expr {[::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev] ? 1 : 0}]
+    }
+
+    # The name our device $dev gave itself (its OMEMO 2 label, taken only
+    # under the key pinned for it), "" for none.
+    method Label {h dev} {
+        if {![::xmpp::client::omemo::isDeviceId $dev]} { return "" }
+        if {[catch {$client omemo device_label -jid [$h account_jid] -device $dev} label]} { return "" }
+        return $label
+    }
+
+    # The person's yes is their verification of the other device.
+    method Trust {h dev} {
+        if {[catch {$client omemo trust -jid [$h account_jid] -device $dev -state trusted} err]} {
+            jlog warn "historytransfer: own device $dev could not be marked verified: $err"
+        }
+    }
+
+    method Dir {} {
+        set dir [file join [$client file Root -cache-dir] attachments transfer]
+        file mkdir $dir
+        return $dir
+    }
+
+    proc Aad {sid index} {
+        binary format a*ca*ca* $NS 0 $sid 0 $index
+    }
+
+    # The files a transfer left in the cache.
+    method Sweep {t} {
+        if {$t eq ""} return
+        foreach p [dict getdef $t files {}] { catch {file delete -- $p} }
+    }
+
+    method Tell {jid payload {command ""}} {
+        if {$command eq ""} { set command [list apply {{stanza} {}}] }
+        $client iq request -type set -to $jid -payload $payload -command $command
+    }
+
+    # End the transfer of $role (out|in) for $reason; $notify tells the
+    # other device.
+    method Fail {role reason {notify 0}} {
+        upvar 0 [expr {$role eq "out" ? "Out" : "In"}] t
+        if {$t eq ""} return
+        set sid [dict get $t sid]
+        set jid [dict get $t jid]
+        after cancel [expr {$role eq "out" ? $OutTimer : $InTimer}]
+        foreach k {upload download} {
+            if {[dict exists $t $k]} { unset -nocomplain Host([dict get $t $k]) }
+        }
+        if {[dict exists $t upload]} { catch {$client file cancel -id [dict get $t upload]} }
+        if {[dict exists $t download]} {
+            catch {[$client cget -owner] http cancel -id [dict get $t download]}
+        }
+        $self Sweep $t
+        if {$role eq "in" && [dict get $t state] eq "asked"} { set Refused [clock milliseconds] }
+        set t ""
+        if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
+        jlog inform "historytransfer: the transfer ended: $reason"
+        $client emit historytransfer <Failed> -id $sid \
+            -role [expr {$role eq "out" ? "receiver" : "sender"}] -reason $reason
+    }
+
+    method Arm {role ms} {
+        if {$role eq "out"} {
+            after cancel $OutTimer
+            set OutTimer [after $ms [mymethod Fail out expired 1]]
+        } else {
+            after cancel $InTimer
+            set InTimer [after $ms [mymethod Fail in expired 1]]
+        }
+    }
+
+    method Progress {role t phase done total} {
+        $client emit historytransfer <Progress> -id [dict get $t sid] \
+            -role [expr {$role eq "out" ? "receiver" : "sender"}] -phase $phase \
+            -done $done -total $total
+    }
+
+    # -- the API -------------------------------------------------------------
+
+    # A plain method, not tackymethod: the answer arrives with the other
+    # devices' (clients.tcl list says why). Each device online that
+    # speaks this is asked its OMEMO device id (<info/>), so the list can
+    # carry the name it gave itself; one that does not answer in
+    # INFO_TIMEOUT_MS is listed without. Without -command, the list as the
+    # caps alone give it.
+    method devices {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set out {}
+        set me [$self Me]
+        set mine ""
+        catch {set mine [jid resource [$client cget -jid]]}
+        dict for {res entry} [$client presence resources -jid $me] {
+            if {$res eq "" || $res eq $mine} continue
+            set info [dict getdef $entry client {}]
+            if {$info eq "" || $NS ni [dict getdef $info features {}]} continue
+            lappend out [dict create jid $me/$res resource $res \
+                name [dict getdef $info name ""] form [dict getdef $entry client_form ""] \
+                device 0 label ""]
+        }
+        if {$opts(-command) eq ""} { return $out }
+        if {![llength $out]} {
+            {*}$opts(-command) $out
+            return
+        }
+        set token [incr InfoSerial]
+        set Info($token) [dict create command $opts(-command) rows $out left [llength $out]]
+        set i 0
+        foreach row $out {
+            $client iq request -type get -to [dict get $row jid] -timeout $INFO_TIMEOUT_MS \
+                -payload [j info -ns $NS] -command [mymethod OnInfoAnswer $token $i]
+            incr i
+        }
+        return
+    }
+
+    method OnInfoAnswer {token i stanza} {
+        if {![info exists Info($token)]} return
+        set rows [dict get $Info($token) rows]
+        set row [lindex $rows $i]
+        set h [$self Handle]
+        if {$h ne "" && [xsearch $stanza -get @type] eq "result"
+                && ![catch {jid norm [xsearch $stanza -get @from]} from] && $from eq [dict get $row jid]} {
+            set dev [xsearch $stanza info -ns $NS -get @device]
+            if {[::xmpp::client::omemo::isDeviceId $dev] && $dev != [$h device_id]} {
+                dict set row device $dev
+                dict set row label [$self Label $h $dev]
+                lset rows $i $row
+                dict set Info($token) rows $rows
+            }
+        }
+        dict incr Info($token) left -1
+        if {[dict get $Info($token) left] > 0} return
+        set command [dict get $Info($token) command]
+        unset Info($token)
+        {*}$command $rows
+    }
+
+    # Another device of ours asks which OMEMO device this is, for its list.
+    method OnInfo {stanza} {
+        if {![$self IsOwnDevice [xsearch $stanza -get @from]]} { ::tacky::xmpp::fail forbidden }
+        set h [$self Handle]
+        if {$h eq ""} { ::tacky::xmpp::fail service-unavailable -text "no OMEMO identity" }
+        $client iq respond -for $stanza -payload [j info -ns $NS -device [$h device_id]]
+    }
+
+    tackymethod request {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        set h [$self Handle]
+        if {$h eq ""} { error "This device has no OMEMO identity yet" }
+        if {$Out ne ""} { error "A history transfer is already under way" }
+        if {![$self IsOwnDevice $opts(-jid)]} { error "Not another device of this account: $opts(-jid)" }
+        set jid [jid norm $opts(-jid)]
+        set sid [binary encode hex [tacky::crypto::random 16]]
+        set Out [dict create sid $sid jid $jid state requested device "" fingerprint "" \
+            confirmed 0 ticket "" files {}]
+        $self Arm out $CONFIRM_TTL_MS
+        $self Tell $jid [j request -ns $NS -sid $sid -device [$h device_id]] \
+            [mymethod OnAccepted $sid]
+        return $sid
+    }
+
+    tackymethod confirm {args} {
+        array set opts {-id ""}
+        array set opts $args
+        set h [$self Handle]
+        if {$h eq ""} { error "This device has no OMEMO identity" }
+        if {$Out ne "" && [dict get $Out sid] eq $opts(-id)} {
+            if {[dict get $Out state] ne "accepted" || [dict get $Out confirmed]} {
+                error "Nothing to confirm"
+            }
+            if {[$self Pinned $h [dict get $Out device]] ne [dict get $Out fingerprint]} {
+                $self Fail out key_changed 1
+                return ""
+            }
+            $self Trust $h [dict get $Out device]
+            dict set Out confirmed 1
+            $self Arm out $TRANSFER_TTL_MS
+            if {[dict get $Out ticket] ne ""} { $self Open }
+            return ""
+        }
+        if {$In ne "" && [dict get $In sid] eq $opts(-id)} {
+            if {[dict get $In state] ne "asked"} { error "Nothing to confirm" }
+            set dev [dict get $In device]
+            if {[$self Pinned $h $dev] ne [dict get $In fingerprint]} {
+                $self Fail in key_changed 1
+                return ""
+            }
+            set pub [$client pte_seal VerifiedKey $h $dev]
+            if {$pub eq ""} {
+                $self Fail in no_seal_key 1
+                return ""
+            }
+            $self Trust $h $dev
+            dict set In state exporting
+            dict set In pub $pub
+            dict set In key [tacky::crypto::random 32]
+            dict set In parts {}
+            dict set In cursor ""
+            dict set In buffer ""
+            dict set In buffered 0
+            dict set In rows 0
+            dict set In total [$client message messagestore transferCount]
+            $self Arm in $TRANSFER_TTL_MS
+            $self Progress in $In export 0 [dict get $In total]
+            after 0 [mymethod Export [dict get $In sid]]
+            return ""
+        }
+        error "No such history transfer: $opts(-id)"
+    }
+
+    tackymethod cancel {args} {
+        array set opts {-id ""}
+        array set opts $args
+        if {$Out ne "" && [dict get $Out sid] eq $opts(-id)} {
+            $self Fail out cancelled 1
+        } elseif {$In ne "" && [dict get $In sid] eq $opts(-id)} {
+            $self Fail in cancelled 1
+        }
+        return ""
+    }
+
+    # -- inbound ---------------------------------------------------------------
+
+    method OnIq {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
+        set from [jid norm $from]
+        foreach tag {request ticket cancel} {
+            set node [lindex [xsearch $stanza $tag -ns $NS] 0]
+            if {$node ne ""} {
+                $self On[string totitle $tag] $stanza $from $node
+                return
+            }
+        }
+        ::tacky::xmpp::fail bad-request
+    }
+
+    # The sender: another device of ours asks for the history.
+    method OnRequest {stanza from node} {
+        set h [$self Handle]
+        if {$h eq ""} { ::tacky::xmpp::fail service-unavailable -text "no OMEMO identity" }
+        lassign [xsearch $node -get {@sid @device}] sid dev
+        if {![regexp {^[0-9a-f]{32}$} $sid] || ![::xmpp::client::omemo::isDeviceId $dev]
+                || $dev == [$h device_id]} { ::tacky::xmpp::fail bad-request }
+        if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
+        if {[clock milliseconds] - $Refused < $PROMPT_GAP_MS} {
+            ::tacky::xmpp::fail resource-constraint -text "asked too soon"
+        }
+        set fp [$self Pinned $h $dev]
+        if {$fp eq ""} { ::tacky::xmpp::fail item-not-found -text "no key known for that device" }
+        set In [dict create sid $sid jid $from state asked device $dev fingerprint $fp files {}]
+        $self Arm in $CONFIRM_TTL_MS
+        $client iq respond -for $stanza -payload [j accepted -ns $NS -sid $sid -device [$h device_id]]
+        lassign [$self Code $h $dev $fp] emoji names verified
+        $client emit historytransfer <Requested> -id $sid -jid $from -device $dev \
+            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
+            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
+    }
+
+    # The receiver: the sender's answer to our request.
+    method OnAccepted {sid stanza} {
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "requested"} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set condition [dict get [stanza_error $stanza] condition]
+            switch -- $condition {
+                service-unavailable - feature-not-implemented { set reason unsupported }
+                resource-constraint { set reason busy }
+                item-not-found { set reason unknown_device }
+                remote-server-timeout - recipient-unavailable { set reason offline }
+                default { set reason refused }
+            }
+            $self Fail out $reason
+            return
+        }
+        set h [$self Handle]
+        set node [lindex [xsearch $stanza accepted -ns $NS] 0]
+        if {$h eq "" || $node eq "" || [xsearch $node -get @sid] ne $sid
+                || [catch {jid norm [xsearch $stanza -get @from]} from] || $from ne [dict get $Out jid]} {
+            $self Fail out refused 1
+            return
+        }
+        set dev [xsearch $node -get @device]
+        if {![::xmpp::client::omemo::isDeviceId $dev] || $dev == [$h device_id]} {
+            $self Fail out refused 1
+            return
+        }
+        set fp [$self Pinned $h $dev]
+        if {$fp eq ""} {
+            $self Fail out unknown_device 1
+            return
+        }
+        dict set Out state accepted
+        dict set Out device $dev
+        dict set Out fingerprint $fp
+        lassign [$self Code $h $dev $fp] emoji names verified
+        $client emit historytransfer <Accepted> -id $sid -jid [dict get $Out jid] -device $dev \
+            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
+            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
+    }
+
+    method OnCancel {stanza from node} {
+        set sid [xsearch $node -get @sid]
+        $client iq respond -for $stanza
+        if {$Out ne "" && [dict get $Out sid] eq $sid && [dict get $Out jid] eq $from} {
+            $self Fail out cancelled
+        } elseif {$In ne "" && [dict get $In sid] eq $sid && [dict get $In jid] eq $from} {
+            $self Fail in cancelled
+        }
+    }
+
+    # -- the sender ------------------------------------------------------------
+
+    # One turn: a page of rows into the buffer, a part written when it is
+    # full or the rows are out.
+    method Export {sid} {
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In state] ne "exporting"} return
+        if {[catch {$self ExportStep} more opts]} {
+            jlog warn "historytransfer: the export failed: $more" -errorinfo [dict get $opts -errorinfo]
+            $self Fail in export 1
+            return
+        }
+        if {$more} {
+            after 0 [mymethod Export $sid]
+            return
+        }
+        if {![llength [dict get $In parts]]} {
+            $self SendTicket
+            return
+        }
+        dict set In state uploading
+        dict set In index 0
+        $self UploadNext
+    }
+
+    method ExportStep {} {
+        set me [$self Me]
+        set rows [$client message messagestore transferRows [dict get $In cursor] $PAGE_ROWS]
+        set buffer [dict get $In buffer]
+        set n [dict get $In buffered]
+        foreach row $rows {
+            set id "local-[dict get $row timestamp]"
+            foreach cand [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]] {
+                if {$cand ne ""} { set id $cand; break }
+            }
+            set el [::tacky_backup::Node result urn:xmpp:mam:2 [dict create id $id] "" [list \
+                [::tacky_backup::Node forwarded urn:xmpp:forward:0 {} "" [list \
+                    [::tacky_backup::Node delay urn:xmpp:delay \
+                        [dict create stamp [::tacky_backup::Stamp [dict get $row timestamp]]]] \
+                    [::tacky_backup::MessageElement $row $me]]] \
+                [::tacky_backup::RowExtension $row]]]
+            set bytes [encoding convertto utf-8 [::tacky::core::xml::write $el]]
+            append buffer [string length $bytes] \n $bytes
+            incr n
+            dict set In cursor [list [dict get $row timestamp] [dict get $row chat_jid]]
+        }
+        set more [expr {[llength $rows] == $PAGE_ROWS}]
+        if {$n && (!$more || [string length $buffer] >= $PART_BYTES)} {
+            $self WritePart $buffer $n
+            set buffer ""
+            set n 0
+        }
+        dict set In buffer $buffer
+        dict set In buffered $n
+        dict incr In rows [llength $rows]
+        $self Progress in $In export [dict get $In rows] [dict get $In total]
+        return $more
+    }
+
+    method WritePart {plain rows} {
+        set index [llength [dict get $In parts]]
+        if {$index >= $PARTS_MAX} { error "more parts than a ticket names" }
+        set iv [tacky::crypto::random 12]
+        set ct [tacky::crypto::aead_seal [dict get $In key] $iv [Aad [dict get $In sid] $index] \
+            [zlib gzip $plain]]
+        set path [file join [$self Dir] "[dict get $In sid]-$index.bin"]
+        set fh [open $path wb]
+        try { puts -nonewline $fh $ct } finally { close $fh }
+        dict lappend In files $path
+        dict lappend In parts [dict create path $path iv $iv size [string length $ct] rows $rows url ""]
+    }
+
+    method UploadNext {} {
+        set i [dict get $In index]
+        set parts [dict get $In parts]
+        $self Progress in $In upload $i [llength $parts]
+        if {$i >= [llength $parts]} {
+            $self SendTicket
+            return
+        }
+        set sid [dict get $In sid]
+        set id ht-$sid-$i
+        dict set In upload $id
+        $self Upload $id [dict get [lindex $parts $i] path] \
+            [mymethod OnUploaded $sid $i] [mymethod OnUploadError $sid $i]
+    }
+
+    # The part at $path to the account's upload service (XEP-0363):
+    # $command hears its URL, "" when it failed, $onerror why.
+    method Upload {id path command onerror} {
+        if {[$self HostMoves]} {
+            $self HostUpload $id $path $command $onerror
+            return
+        }
+        $self FileUpload $id $path $command $onerror
+    }
+
+    method FileUpload {id path command onerror} {
+        $client file upload -id $id -path $path -command $command -onerror $onerror
+    }
+
+    # Whether the host moves the parts: a backend that moves no files (the
+    # browser worker's `memory`, `none`), whose page keeps its own HTTP.
+    method HostMoves {} {
+        if {[catch {[$client cget -owner] transfer cget -backend} backend]} { return 0 }
+        expr {$backend ni {builtin host}}
+    }
+
+    # The same through the host: a slot asked for here, then <Upload> with
+    # the bytes and where to PUT them; the host says part_uploaded or
+    # part_failed, by the transfer's id and the part's index.
+    method HostUpload {id path command onerror} {
+        if {[catch {
+            set fh [open $path rb]
+            try { set bytes [read $fh] } finally { close $fh }
+        } err]} {
+            {*}$onerror $err
+            {*}$command ""
+            return
+        }
+        $client file slot -name [file tail $path] -size [string length $bytes] \
+            -mime application/octet-stream \
+            -command [mymethod OnHostSlot $id $bytes $command $onerror] \
+            -onerror [list apply {{command onerror why} {
+                {*}$onerror $why
+                {*}$command ""
+            }} $command $onerror]
+    }
+
+    method OnHostSlot {id bytes command onerror slot} {
+        set Host($id) [dict create command $command onerror $onerror url [dict get $slot get_url]]
+        lassign [HostKey $id] sid index
+        $client emit historytransfer <Upload> -id $sid -index $index \
+            -url [dict get $slot put_url] -headers [dict get $slot headers] -data $bytes
+    }
+
+    # {sid index} of a part's transfer id (ht-<sid>-<index>).
+    proc HostKey {id} {
+        regexp {^ht-([0-9a-f]+)-([0-9]+)$} $id -> sid index
+        list $sid $index
+    }
+
+    # The host moved a part it was handed, or could not.
+    tackymethod part_uploaded {args} {
+        array set opts {-id "" -index ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)] || ![dict exists $Host($id) url]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        {*}[dict get $h command] [dict get $h url]
+        return ""
+    }
+
+    tackymethod part_fetched {args} {
+        array set opts {-id "" -index "" -data ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)] || ![dict exists $Host($id) path]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        if {[string length $opts(-data)] > $PART_MAX || [catch {
+            set fh [open [dict get $h path] wb]
+            try { puts -nonewline $fh $opts(-data) } finally { close $fh }
+        } err]} {
+            {*}[dict get $h onerror] [expr {[info exists err] ? $err : "too large"}]
+            return ""
+        }
+        {*}[dict get $h command] [dict create status 200 size [string length $opts(-data)]]
+        return ""
+    }
+
+    tackymethod part_failed {args} {
+        array set opts {-id "" -index "" -reason ""}
+        array set opts $args
+        set id ht-$opts(-id)-$opts(-index)
+        if {![info exists Host($id)]} { return "" }
+        set h $Host($id)
+        unset Host($id)
+        {*}[dict get $h onerror] $opts(-reason)
+        if {[dict exists $h url]} { {*}[dict get $h command] "" }
+        return ""
+    }
+
+    method OnUploadError {sid i why} {
+        if {$In eq "" || [dict get $In sid] ne $sid} return
+        jlog inform "historytransfer: part $i was not uploaded: $why"
+    }
+
+    method OnUploaded {sid i url} {
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In state] ne "uploading"
+                || [dict get $In index] != $i} return
+        dict unset In upload
+        if {$url eq ""} {
+            $self Fail in upload 1
+            return
+        }
+        set parts [dict get $In parts]
+        set part [lindex $parts $i]
+        catch {file delete -- [dict get $part path]}
+        dict set part url $url
+        lset parts $i $part
+        dict set In parts $parts
+        dict incr In index
+        $self UploadNext
+    }
+
+    method SendTicket {} {
+        set h [$self Handle]
+        if {$h eq ""} {
+            $self Fail in export 1
+            return
+        }
+        set sid [dict get $In sid]
+        set parts [dict get $In parts]
+        set text [::tacky::core::xml::write [j transfer -ns $NS -sid $sid \
+                -key [binary encode base64 [dict get $In key]] -rows [dict get $In rows] {
+            foreach p $parts {
+                j part -url [dict get $p url] -iv [binary encode base64 [dict get $p iv]] \
+                    -size [dict get $p size] -rows [dict get $p rows]
+            }
+        }]]
+        set sealed [::xmpp::client::pte_seal::seal [list $NS $sid] [clock microseconds] $text \
+            [list [list [dict get $In device] [dict get $In pub]]] $h $NS_SEALED1]
+        dict set In state sent
+        dict unset In key
+        $self Tell [dict get $In jid] [j ticket -ns $NS -sid $sid { j #as-is $sealed }] \
+            [mymethod OnTicketAnswer $sid]
+    }
+
+    method OnTicketAnswer {sid stanza} {
+        if {$In eq "" || [dict get $In sid] ne $sid} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            $self Fail in refused
+            return
+        }
+        set count [dict get $In rows]
+        after cancel $InTimer
+        $self Sweep $In
+        set In ""
+        $client emit historytransfer <Done> -id $sid -role sender -count $count -skipped 0 -chats {}
+    }
+
+    # -- the receiver ----------------------------------------------------------
+
+    method OnTicket {stanza from node} {
+        set sid [xsearch $node -get @sid]
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out jid] ne $from
+                || [dict get $Out state] ne "accepted" || [dict get $Out ticket] ne ""} {
+            ::tacky::xmpp::fail item-not-found
+        }
+        set sealed [lindex [xsearch $node sealed -ns $NS_SEALED1] 0]
+        if {$sealed eq ""} { ::tacky::xmpp::fail bad-request }
+        dict set Out ticket $sealed
+        $client iq respond -for $stanza
+        if {[dict get $Out confirmed]} { $self Open }
+    }
+
+    # The ticket, once the person confirmed here: signed by the device the
+    # code was shown for, under the key it was shown for, and sealed to us.
+    method Open {} {
+        set h [$self Handle]
+        set sid [dict get $Out sid]
+        set sealed [dict get $Out ticket]
+        if {$h eq "" || [catch {
+            set acc [$h account_jid]
+            set context [list $NS $sid]
+            set ts [::xmpp::client::pte_seal::stampOf $sealed]
+            lassign [::xmpp::client::pte_seal::signature $acc $context $ts $sealed] dev msg sig
+            if {$dev != [dict get $Out device]} { error "signed by another device" }
+            if {[$self Pinned $h $dev] ne [dict get $Out fingerprint]} { error "the device's key changed" }
+            if {[$h verify $acc $dev $msg $sig] ne "ok"} { error "the signature does not verify" }
+            set text [::xmpp::client::pte_seal::open $context $ts $sealed [$h device_id] \
+                [lindex [$client pte_seal DraftKeypair] 0]]
+            set doc [::tacky::core::xml::parse $text]
+            if {[dict get $doc tag] ne "transfer" || [dict get $doc ns] ne $NS
+                    || [xsearch $doc -get @sid] ne $sid} { error "not this transfer's ticket" }
+            set key [binary decode base64 -strict [xsearch $doc -get @key]]
+            if {[string length $key] != 32} { error "no key" }
+            set parts {}
+            xsearch $doc part -script p {
+                lassign [xsearch $p -get {@url @iv @size}] url iv size
+                set iv [binary decode base64 -strict $iv]
+                if {![string match https://* $url] || [string length $iv] != 12
+                        || ![string is entier -strict $size] || $size <= 0 || $size > $PART_MAX} {
+                    error "a malformed part"
+                }
+                lappend parts [dict create url $url iv $iv size $size]
+            }
+            if {[llength $parts] > $PARTS_MAX} { error "too many parts" }
+        } err]} {
+            jlog warn "historytransfer: the ticket was refused: [expr {$h eq "" ? "no OMEMO identity" : $err}]"
+            $self Fail out bad_ticket 1
+            return
+        }
+        dict set Out state fetching
+        dict set Out ticket ""
+        dict set Out key $key
+        dict set Out parts $parts
+        dict set Out index 0
+        dict set Out count 0
+        dict set Out skipped 0
+        dict set Out chats {}
+        $self FetchNext
+    }
+
+    method FetchNext {} {
+        set i [dict get $Out index]
+        set parts [dict get $Out parts]
+        $self Progress out $Out download $i [llength $parts]
+        if {$i >= [llength $parts]} {
+            $self Finish
+            return
+        }
+        set sid [dict get $Out sid]
+        set path [file join [$self Dir] "$sid-$i.part"]
+        set id ht-$sid-$i
+        dict lappend Out files $path
+        dict set Out download $id
+        if {[catch {
+            $self Download $id [dict get [lindex $parts $i] url] $path \
+                [mymethod OnPart $sid $i $path] [mymethod OnPartError $sid $i]
+        } err]} {
+            $self OnPartError $sid $i $err
+        }
+    }
+
+    # The part at $url into $path, as this account's request: $command
+    # hears {status N ...}, $onerror why it did not complete.
+    method Download {id url path command onerror} {
+        if {[$self HostMoves]} {
+            set Host($id) [dict create command $command onerror $onerror path $path]
+            lassign [HostKey $id] sid index
+            $client emit historytransfer <Download> -id $sid -index $index -url $url -max_bytes $PART_MAX
+            return
+        }
+        $self FileDownload $id $url $path $command $onerror
+    }
+
+    method FileDownload {id url path command onerror} {
+        [$client cget -owner] http download -id $id -url $url -path $path \
+            -max_bytes $PART_MAX -acc [$self Me] -command $command -onerror $onerror
+    }
+
+    method OnPartError {sid i why} {
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "fetching"} return
+        jlog inform "historytransfer: part $i was not fetched: $why"
+        dict unset Out download
+        $self Fail out download 1
+    }
+
+    method OnPart {sid i path result} {
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "fetching"
+                || [dict get $Out index] != $i} return
+        dict unset Out download
+        set status [dict getdef $result status 0]
+        if {$status < 200 || $status > 299} {
+            $self OnPartError $sid $i "status $status"
+            return
+        }
+        if {[catch {
+            set fh [open $path rb]
+            try { set ct [read $fh] } finally { close $fh }
+            file delete -- $path
+            set part [lindex [dict get $Out parts] $i]
+            set gz [tacky::crypto::aead_open [dict get $Out key] [dict get $part iv] [Aad $sid $i] $ct]
+            set records [Records [Gunzip $gz $PART_MAX]]
+        } err]} {
+            jlog warn "historytransfer: part $i does not open: $err"
+            $self Fail out bad_part 1
+            return
+        }
+        $self Import $sid $records
+    }
+
+    # The bytes of a gzip stream, an error past $max of them.
+    proc Gunzip {bytes max} {
+        set s [zlib stream gunzip]
+        set out ""
+        try {
+            set n [string length $bytes]
+            for {set pos 0} {$pos < $n && ![$s eof]} {incr pos 65536} {
+                $s put [string range $bytes $pos [expr {$pos + 65535}]]
+                while {[set piece [$s get]] ne ""} {
+                    append out $piece
+                    if {[string length $out] > $max} { error "the part inflates past its bound" }
+                }
+            }
+            if {![$s eof]} {
+                $s finalize
+                while {[set piece [$s get]] ne ""} {
+                    append out $piece
+                    if {[string length $out] > $max} { error "the part inflates past its bound" }
+                }
+            }
+        } finally {
+            $s close
+        }
+        return $out
+    }
+
+    # The records of a part: "<length>\n" and that many bytes, each.
+    proc Records {bytes} {
+        set out {}
+        set pos 0
+        set n [string length $bytes]
+        while {$pos < $n} {
+            set nl [string first \n $bytes $pos]
+            if {$nl < 0 || $nl - $pos > 10} { error "a malformed record" }
+            set len [string range $bytes $pos [expr {$nl - 1}]]
+            if {![regexp {^[0-9]+$} $len] || $nl + 1 + $len > $n} { error "a malformed record" }
+            lappend out [string range $bytes [expr {$nl + 1}] [expr {$nl + $len}]]
+            set pos [expr {$nl + 1 + $len}]
+        }
+        return $out
+    }
+
+    # A page of a part's records into the store, the rest at the next turn.
+    method Import {sid records} {
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "fetching"} return
+        set me [$self Me]
+        set page [lrange $records 0 [expr {$PAGE_ROWS - 1}]]
+        set records [lrange $records $PAGE_ROWS end]
+        set count 0
+        set skipped 0
+        set chats [dict get $Out chats]
+        set rows {}
+        foreach bytes $page {
+            set row ""
+            catch {
+                set el [::tacky::core::xml::parse [encoding convertfrom utf-8 $bytes]]
+                set row [::tacky_backup::RowFromResult $el $me]
+            }
+            if {$row eq ""} {
+                incr skipped
+                continue
+            }
+            lappend rows $row
+        }
+        if {[catch {$client message messagestore adoptAllTransferred $rows} stamps opts]} {
+            jlog warn "historytransfer: the rows were not stored: $stamps" -errorinfo [dict get $opts -errorinfo]
+            $self Fail out import 1
+            return
+        }
+        foreach row $rows at $stamps {
+            if {$at eq ""} {
+                incr skipped
+                continue
+            }
+            incr count
+            set chat [dict get $row chat_jid]
+            if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
+        }
+        dict incr Out count $count
+        dict incr Out skipped $skipped
+        dict set Out chats $chats
+        $self Progress out $Out import [dict get $Out count] \
+            [expr {[dict get $Out count] + [dict get $Out skipped] + [llength $records]}]
+        if {[llength $records]} {
+            after 0 [mymethod Import $sid $records]
+            return
+        }
+        dict incr Out index
+        $self FetchNext
+    }
+
+    method Finish {} {
+        set sid [dict get $Out sid]
+        set count [dict get $Out count]
+        set skipped [dict get $Out skipped]
+        set chats [dict get $Out chats]
+        after cancel $OutTimer
+        $self Sweep $Out
+        set Out ""
+        # What was handed over was read on the device that had it.
+        dict for {chat ts} $chats {
+            catch {$client message messagestore markOwnRead $chat $ts}
+            catch {$client chats OnMessage $chat $ts}
+            catch {$client chatlist EmitEntry $chat}
+        }
+        jlog inform "historytransfer: $count messages kept, $skipped here already"
+        $client emit historytransfer <Done> -id $sid -role receiver -count $count \
+            -skipped $skipped -chats [dict keys $chats]
+    }
+}

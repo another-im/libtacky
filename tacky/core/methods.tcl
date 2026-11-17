@@ -102,6 +102,10 @@ namespace eval ::tacky::core::wire {
             decline get in_call invite join leave list participants
             set_screen_share set_video start status
         }
+        historytransfer {
+            cancel confirm devices part_failed part_fetched part_uploaded
+            request
+        }
         http {
             cancel download request upload
         }
@@ -440,6 +444,13 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
         groupcall/status {acc jid}
+        historytransfer/cancel {acc id}
+        historytransfer/confirm {acc id}
+        historytransfer/devices {acc}
+        historytransfer/part_failed {acc id index}
+        historytransfer/part_fetched {acc data id index}
+        historytransfer/part_uploaded {acc id index}
+        historytransfer/request {acc jid}
         http/cancel {id}
         http/download {id url}
         http/request {method url}
@@ -881,6 +892,9 @@ namespace eval ::tacky::core::wire {
         groupcall/set_screen_share {enabled bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
+        historytransfer/part_failed {index int}
+        historytransfer/part_fetched {index int}
+        historytransfer/part_uploaded {index int}
         http/download {auto bool headers dict max_bytes int sticker bool timeout_ms int}
         http/request {headers dict timeout_ms int}
         http/upload {headers dict timeout_ms int}
@@ -1163,6 +1177,13 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid jid jid}
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}
+        historytransfer/cancel {acc jid}
+        historytransfer/confirm {acc jid}
+        historytransfer/devices {acc jid}
+        historytransfer/part_failed {acc jid}
+        historytransfer/part_fetched {acc jid}
+        historytransfer/part_uploaded {acc jid}
+        historytransfer/request {acc jid jid jid}
         http/download {acc jid from jid}
         http/request {acc jid}
         http/upload {acc jid}

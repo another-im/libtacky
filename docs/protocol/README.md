@@ -44,6 +44,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `urn:tacky:omemo-link:0` | OMEMO verification carried by a device-link QR (`omemo`, `ofp`, `osec`) and an HMAC'd claim on a private node | Implemented (MOSTLY) | v1.0.0-beta7 | [omemo-link-0.md](omemo-link-0.md) |
+| `urn:tacky:history-transfer:0` | The end-to-end encrypted history handed from one device of the account to another: a code compared on both screens, parts sealed under a key in a ticket sealed to the asking device | Implemented (WIP) | v1.2.14 | [history-transfer-0.md](history-transfer-0.md) |
 | `urn:tacky:jingle:jet-omemo:2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
 | `urn:tacky:jingle:dtls-omemo:0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
 | `urn:tacky:p2p:0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |

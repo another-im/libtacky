@@ -2839,6 +2839,145 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # --- history from another device of ours (historytransfer.tcl) ----------
+
+    # What this device hands another device of ours: the end-to-end
+    # encrypted messages it read, a page of at most $limit row dicts
+    # (::tacky_backup::RowColumns) after the cursor {timestamp chat_jid}
+    # ("" from the start), oldest first. Not the secret chats (OTR,
+    # MTProto: a device's own), not a run or a placeholder (this device
+    # could not read those either), a notice, a call, a send still on its
+    # way or failed, nor an ephemeral row whose end has passed.
+    method transferRows {cursor limit} {
+        set limit [Int $limit]
+        lassign $cursor curTs curChat
+        if {$curTs eq ""} { set curTs -1; set curChat "" }
+        set curTs [Int $curTs]
+        set now [clock microseconds]
+        set secret [::tacky_backup::SecretChats $db $account]
+        set cols $::tacky_backup::RowColumns
+        set out {}
+        $db eval "SELECT [join $cols {, }] FROM chat_message
+            WHERE account_id=\$account AND kind='message' AND unreadable=''
+              AND encryption NOT IN ('', 'otr', 'mtproto') AND notice='' AND call=''
+              AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+              AND (timestamp > \$curTs OR (timestamp = \$curTs AND chat_jid > \$curChat))
+            ORDER BY timestamp, chat_jid LIMIT \$limit" r {
+            if {$r(chat_jid) in $secret} continue
+            set row [dict create]
+            foreach c $cols { dict set row $c $r($c) }
+            lappend out $row
+        }
+        return $out
+    }
+
+    # How many rows transferRows hands out in all, the secret chats' few
+    # included: a progress bar's total.
+    method transferCount {} {
+        set now [clock microseconds]
+        One $db {SELECT COUNT(*) FROM chat_message
+            WHERE account_id=$account AND kind='message' AND unreadable=''
+              AND encryption NOT IN ('', 'otr', 'mtproto') AND notice='' AND call=''
+              AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
+    }
+
+    # A row another device of ours handed over (a row dict of
+    # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
+    # is here already: the stamp it was stored at, or "" for a row this
+    # device has (IsDuplicate), one the user deleted here (IsDeleted) or
+    # one that is no end-to-end encrypted message. A placeholder of the
+    # same message goes, and a message counted in a run of unreadable ones
+    # is taken out of the count, the run with it when it was the last.
+    method adoptTransferred {row} {
+        set jid [dict get $row chat_jid]
+        set ts [dict get $row timestamp]
+        if {$jid eq "" || ![string is entier -strict $ts] || $ts <= 0
+                || [dict get $row encryption] in {"" otr mtproto}
+                || [dict get $row kind] ne "message" || [dict get $row call] ne ""
+                || [dict get $row notice] ne "" || [$self OtrOnly $jid]} { return "" }
+        set ts [Int $ts]
+        set serverId [dict get $row server_id]
+        set originId [dict get $row origin_id]
+        set from [dict get $row from_jid]
+        dict set row server_status ""
+        dict set row fail_reason ""
+        foreach c {edited_ts retracted mentions_me sticker attached_ts silent eph_ttl eph_expires} {
+            if {![string is entier -strict [dict get $row $c]]} { dict set row $c 0 }
+        }
+        set stored ""
+        $db transaction {
+            if {[IsDeleted $db $account $jid $serverId [dict get $row own_id] $originId \
+                    $from [dict get $row from_resource] [dict get $row body]]} { return "" }
+            # The placeholder a live copy this device could not read left.
+            if {$serverId ne ""} {
+                $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
+                    AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
+                    AND server_id=$serverId}
+            }
+            if {$originId ne ""} {
+                $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
+                    AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
+                    AND origin_id=$originId AND from_jid=$from}
+            }
+            if {[IsDuplicate $db $account $jid $row] ne ""} { return "" }
+            # Counted in a run: by its stanza-id, or without one by its
+            # origin-id from the same sender (absorbUnreadable's rule).
+            set counted {}
+            if {$serverId ne ""} {
+                set counted [$db eval {SELECT rowid, timestamp, reason FROM chat_unreadable_msg
+                    WHERE account_id=$account AND chat_jid=$jid AND server_id != ''
+                      AND server_id=$serverId LIMIT 1}]
+            }
+            if {![llength $counted] && $originId ne ""} {
+                set counted [$db eval {SELECT rowid, timestamp, reason FROM chat_unreadable_msg
+                    WHERE account_id=$account AND chat_jid=$jid AND origin_id != ''
+                      AND origin_id=$originId AND from_jid=$from LIMIT 1}]
+            }
+            if {[llength $counted]} {
+                lassign $counted rid uts reason
+                $db eval {DELETE FROM chat_unreadable_msg WHERE rowid=$rid}
+                lassign [DayBounds $uts] lo hi
+                set run [RunIn $db $account $jid $lo $hi]
+                if {$run ne ""} {
+                    set runTs [dict get $run timestamp]
+                    set stats [dict get $run run]
+                    if {[dict getdef $stats $reason 0] > 0} { dict incr stats $reason -1 }
+                    set left 0
+                    foreach k {not_for_us crypto unknown_sender} { incr left [dict getdef $stats $k 0] }
+                    if {$left <= 0} {
+                        $db eval {DELETE FROM chat_message WHERE account_id=$account
+                            AND chat_jid=$jid AND timestamp=$runTs}
+                    } else {
+                        $db eval {UPDATE chat_message SET unreadable_run=$stats
+                            WHERE account_id=$account AND chat_jid=$jid AND timestamp=$runTs}
+                    }
+                }
+            }
+            set stored [BumpTs $db $account $jid $ts 1]
+            dict set row timestamp $stored
+            set newId [::tacky::core::storage::new_message_id $db]
+            set cols $::tacky_backup::RowColumns
+            set names {}
+            foreach c $cols {
+                set v_$c [dict get $row $c]
+                lappend names "\$v_$c"
+            }
+            $db eval "INSERT INTO chat_message(account_id, id, [join $cols {, }])
+                VALUES (\$account, \$newId, [join $names {, }])"
+        }
+        return $stored
+    }
+
+    # adoptTransferred for each of $rows in one transaction: the stamps,
+    # "" for a row not kept, in their order.
+    method adoptAllTransferred {rows} {
+        set out {}
+        $db transaction {
+            foreach row $rows { lappend out [$self adoptTransferred $row] }
+        }
+        return $out
+    }
+
     # Fold the placeholder row at $ts into the run of its day
     # (absorbUnreadable) and delete it. absorbUnreadable's answer, or ""
     # when the row at $ts is no placeholder.

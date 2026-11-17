@@ -70,6 +70,14 @@ Host-visible
   `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
   it answers feature-not-implemented and nothing changes. Tried against
   a fake gateway only.
+- urn:tacky:history-transfer:0 (new module `historytransfer`, spec
+  docs/protocol/history-transfer-0.md): a device of the account that
+  read the end-to-end encrypted history hands it to another device of
+  the account that could not, after both screens showed the same seven
+  emoji and both users said yes. Methods `devices`, `request`,
+  `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
+  events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
+  `<Download>`, `<Done>`, `<Failed>`. Contributed (PR #40).
 
 Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`

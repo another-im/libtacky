@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 73 modules, 661 methods, 223 events, 206 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 668 methods, 230 events, 207 types.
 
 ## Contents
 
@@ -58,6 +58,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [extdisco](#extdisco)
   - [gateway](#gateway)
   - [geoloc](#geoloc)
+  - [historytransfer](#historytransfer)
   - [ibb](#ibb)
   - [iq](#iq)
   - [jinglefile](#jinglefile)
@@ -2966,6 +2967,56 @@ Events:
                       text?: string, timestamp?: timestamp_us}
 
 - `<Changed>`: A JID's location changed, or stopped (`active` false): a contact's, or ours from this device or another of ours.
+
+## historytransfer
+
+Since 1.2.14. The account's end-to-end encrypted history handed from one of its devices to another (urn:tacky:history-transfer:0, docs/protocol/history-transfer-0.md). A device that signed in later cannot read what was encrypted before it had a key; a device of ours that read it can hand it over. The device that wants the history calls `request` for another device of the account (`devices` lists the ones online that speak this); that device says \<Requested\>, this one \<Accepted\>, both with the same seven emoji when each holds the other's real OMEMO key. The user compares them and each host calls `confirm` (a confirmation is the user's verification of the other device, as `omemo trust`), or `cancel`. The asked device then writes the encrypted messages it read (never a secret chat's: OTR, MTProto) into gzipped parts sealed with AES-256-GCM under a key of the transfer, uploads them (XEP-0363) and sends the key and the URLs in a ticket sealed to the asking device's seal key alone and signed by its own OMEMO identity (urn:tacky:sealed:1). The asking device fetches the parts and keeps every message it does not have, in place of the runs of unreadable messages that counted them; what was handed over counts as read. One request at a time is answered; a request nobody confirms ends after five minutes. A host should ask for the store's own unlock (PIN, passphrase, the platform's prompt) before it calls `confirm` on the device that was asked: whoever holds that device unlocked could otherwise hand the history to a device of their own.
+
+    historytransfer cancel {acc: jid, id: string}               -> string
+    historytransfer confirm {acc: jid, id: string}              -> string
+    historytransfer devices {acc: jid}                          -> [HistoryTransferDevice]
+    historytransfer part_failed {acc: jid, id: string, index: int, reason?: string} -> string
+    historytransfer part_fetched {acc: jid, data: base64, id: string, index: int} -> string
+    historytransfer part_uploaded {acc: jid, id: string, index: int} -> string
+    historytransfer request {acc: jid, jid: jid}                -> string
+
+    HistoryTransferDevice = {device: int, form: string, jid: jid, label: string, name: string,
+                             resource: string}
+
+- `cancel`: End a transfer on either device, at any stage; the other device is told. \<Failed\> with reason `cancelled` follows on both. ""; an id that names no transfer is ignored.
+- `confirm`: The user compared the code and says yes, on the device that asked (after \<Accepted\>) or the one that was asked (after \<Requested\>). The other device becomes verified. On the asked device the export starts; on the asking one the ticket is opened once it is there. "". An error when there is nothing to confirm. A key that changed since the code was shown ends the transfer (\<Failed\> `key_changed`).
+- `devices`: The account's other devices that are online and speak urn:tacky:history-transfer:0 (their caps), each asked which OMEMO device it is so the list carries the name it gave itself; a device that does not answer in five seconds is listed without.
+- `part_failed`: The host could not move a part it was handed by \<Upload\> or \<Download\>; the transfer ends (`upload` or `download`).
+- `part_fetched`: The host fetched the part \<Download\> named: its bytes.
+- `part_uploaded`: The host PUT the part \<Upload\> handed it, and the service answered 2xx.
+- `request`: Ask another device of the account for the encrypted history it holds. Answers the transfer's id; \<Accepted\> or \<Failed\> follows. An error with no OMEMO identity here, while another transfer this device asked for is under way, or for a JID that is not another device of the account.
+
+`HistoryTransferDevice`: Since 1.2.14. Another device of the account that can hand its history over (`historytransfer devices`). `device`: Its OMEMO device id, as it answered; 0 when it did not answer. `form`: Its client identity's type from its caps (pc, phone, web, ...), "" when not known. `jid`: Its full JID. `label`: The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), "" when it has none or did not answer. `name`: Its client's name from its caps, "" when not known.
+
+Events:
+
+    historytransfer <Accepted> {acc: jid, device?: int, fingerprint?: string, id?: string,
+                                jid?: jid, label?: string, own_fingerprint?: string, sas?: [string],
+                                sas_names?: [string], verified?: bool}
+    historytransfer <Done> {acc: jid, chats?: [string], count?: int, id?: string, role?: string,
+                            skipped?: int}
+    historytransfer <Download> {acc: jid, id?: string, index?: int, max_bytes?: int, url?: string}
+    historytransfer <Failed> {acc: jid, id?: string, reason?: string, role?: string}
+    historytransfer <Progress> {acc: jid, done?: int, id?: string, phase?: string, role?: string,
+                                total?: int}
+    historytransfer <Requested> {acc: jid, device?: int, fingerprint?: string, id?: string,
+                                 jid?: jid, label?: string, own_fingerprint?: string,
+                                 sas?: [string], sas_names?: [string], verified?: bool}
+    historytransfer <Upload> {acc: jid, data?: base64, headers?: {string: string}, id?: string,
+                              index?: int, url?: string}
+
+- `<Accepted>`: On the device that asked: the other device took the request and is asking its user. Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.
+- `<Done>`: The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.
+- `<Download>`: Only where the backend moves no files (the browser worker, `-transfer memory` or `none`): fetch this part with the host's own HTTP and answer `part_fetched` with its bytes, or `part_failed`.
+- `<Failed>`: The transfer ended without one.
+- `<Progress>`: How far a confirmed transfer is.
+- `<Requested>`: On the device that was asked: another device of the account wants the encrypted history. Show which device, the code, and ask the user whether the other screen shows the same; ask for the store's unlock; then `confirm` or `cancel`.
+- `<Upload>`: Only where the backend moves no files (the browser worker): PUT these bytes to the XEP-0363 slot named, with its headers and the content type application/octet-stream, and answer `part_uploaded`, or `part_failed`.
 
 ## ibb
 
@@ -6799,6 +6850,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | urn:tacky:omemo-chats:0 | **The per-chat OMEMO choice, no XEP.** `omemo set_enabled` and `set_mode` for the chats with an explicit choice, as one list (`<chats><chat jid enabled mode/>...</chats>`) on the private node `urn:tacky:omemo-chats:0` sealed under `urn:tacky:sealed:1` as a draft is (pte_seal.tcl): read only sealed and signed by this device or another of ours the user verified (not one blind trust alone takes: the server can add such a device to our list) and only when newer than the list here (no replay of an old "off"), a newer list replacing the choices whole and told as `<Enabled>`, `<ChatState>` and `<RoomStatus>`; without an OMEMO identity the choices stay on the device. Missing: not verified against a second device by hand. Specification: `docs/protocol/omemo-chats-0.md`. | 🔵 MOSTLY |
 | urn:tacky:omemo-trust:0 | **OMEMO trust decisions, no XEP.** What the user decided about a device (`omemo trust` without `-blind`: trusted, untrusted, undecided; `accept_identity`: a new key accepted; since 1.2.5 a verified key moved to blind trust, as `undecided` with `blind='1'`, which leaves the key trusted but no longer verified on the other devices), each bound to the key's fingerprint and stamped, on the private node `urn:tacky:omemo-trust:0` sealed under `urn:tacky:sealed:1` as a draft is (pte_seal.tcl): read only sealed, signed by this device or another of ours the user verified (not one blind trust alone takes: the server can add such a device to our list) and newer than the last list; merged per device, the newest stamp winning; applied on another device only to the same key and only once that device has pinned it (or seen it claimed, for an accepted key) itself, waiting until then; a synced verification ends blind trust for the contact. Missing: not verified against a second device by hand. Specification: `docs/protocol/omemo-trust-0.md`. | 🔵 MOSTLY |
 | urn:tacky:omemo-link:0 | **OMEMO verification through a device link, no XEP.** `account link_device` puts this device's OMEMO device id, fingerprint and a one-time secret in the QR link (`omemo`, `ofp`, `osec`); the device made from it (`add_from_uri`) verifies the showing device when our server serves exactly that key, and publishes its own id and key under an HMAC-SHA-256 of the secret on the private node `urn:tacky:omemo-link:0`; the showing device verifies it when the MAC is one of its secrets' (spent at once, kept a day) and the key matches (omemolink.tcl). Told as `omemo <LinkVerified>` on both, `<LinkVerifyFailed>` for a key that differs. Missing: not tried on two phones by hand. Specification: `docs/protocol/omemo-link-0.md`. | 🔵 MOSTLY |
+| urn:tacky:history-transfer:0 | **Encrypted history handed to another device of the account, no XEP.** `historytransfer request` asks another device of ours for the end-to-end encrypted messages it read; both devices show the same seven emoji when each holds the other's OMEMO key, and after `confirm` on both the asked device uploads gzipped, AES-256-GCM sealed parts (XEP-0363) and sends their key in a ticket sealed to the asking device's seal key and signed by its identity; the asking device keeps what it lacks in place of its runs of unreadable messages (historytransfer.tcl). Never a secret chat. Missing: not tried between two real devices; reactions and unencrypted messages are not handed over; in the browser worker the page moves the parts (`<Upload>`, `<Download>`), not tried in a browser. Specification: `docs/protocol/history-transfer-0.md`. | 🟡 WIP |
 | urn:tacky:jingle:jet-omemo:2 | **JET-OMEMO 2, a XEP-0391 envelope of ours.** XEP-0396 needs an OMEMO 0.3 key-transport message, which OMEMO 2 has not (its payload-less message is the empty one, and its header no `<iv/>`): the transport secret (key and IV) goes as `<secret xmlns='urn:tacky:jingle:jet-omemo:2' sid name cipher>` in the XEP-0420 envelope of a full OMEMO 2 message, bound to the Jingle session, the content and the cipher, the envelope's `<from/>`/`<to/>` checked; `<security type='urn:tacky:jingle:jet-omemo:2'>`; advertised only when the omemo module speaks OMEMO 2 with XEP-0420; used when the chat writes OMEMO 2 and the device advertises it, AES-256-GCM when it advertises that cipher. Written up as a proposal for the XSF: docs/proposals/jet-omemo-2.md. Missing: no other implementation. Specification: `docs/protocol/jingle-jet-omemo-2.md`. | 🔵 MOSTLY |
 | urn:tacky:jingle:dtls-omemo:0 | **Sealed DTLS fingerprints for direct file transfers, no XEP.** A data-channel session's DTLS fingerprints sealed with OMEMO as a one-to-one call's are (the `http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification` element), with the device advertising this feature: whatever the chat's OMEMO switch and under JET too; OMEMO 2 to a device advertising JET-OMEMO 2 in a chat that writes it, else OMEMO 0.3; a sealed fingerprint from anyone opened and answered sealed; a seal that will not open, one from a device the user declined, a plain fingerprint (or one both plain and sealed) from a device advertising the feature end the session security-error, and a send goes by upload. Not advertised by Conversations or older libtacky, which get plain fingerprints. Specification: `docs/protocol/jingle-dtls-omemo-0.md`. | 🔵 MOSTLY |
 | urn:tacky:pep-expiry:0 | **A status that ends by itself, no XEP.** `<expires xmlns='urn:tacky:pep-expiry:0' at='DateTime'/>` inside a XEP-0107 `<mood/>` or XEP-0108 `<activity/>` (`mood set -expires`, `activity set -expires`): our readers take a status past its `at` as none (one arriving expired is none, one kept reads as none after it, and `<Changed>` says so at that moment, also after a restart); the publishing device clears its node at the expiry when online, else at its next sign-in, and only when the item there is still the one it published. Other clients ignore the element and see a normal status until the next publish. Specification: `docs/protocol/pep-expiry-0.md`. | 🔵 MOSTLY |
