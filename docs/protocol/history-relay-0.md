@@ -148,7 +148,8 @@ user still verifies. It keeps only messages it asked for in this request,
 as a transfer's rows are kept (history-transfer-0.md 3.5: in place of the
 run, `transferred_from` set to the holder's device id, without the sending
 device's fingerprint, the read mark moved no further than a transfer moves
-it), and tells each chat as a transfer does.
+it), and tells each chat as a transfer does (message `<CatchupDone>` with
+the count kept there; one it tells itself starts no asking).
 
 ### 3.4 When a device asks, and whom
 

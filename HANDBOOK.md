@@ -2991,7 +2991,7 @@ Events:
 
     historyrelay <Relayed> {acc: jid, chats?: [string], count?: int, device?: int}
 
-- `<Relayed>`: Another device of the account handed over messages this one could not read; they are stored in place of the runs that counted them, and each chat has been told as a history transfer tells it (chats and chatlist events; no message \<CatchupDone\>). One per answer that brought any.
+- `<Relayed>`: Another device of the account handed over messages this one could not read; they are stored in place of the runs that counted them, and each chat has been told as a history transfer tells it (chats and chatlist events, and message \<CatchupDone\> with the count kept there, on which a host reads an open chat again). One per answer that brought any.
 
 ## historytransfer
 

@@ -115,6 +115,9 @@ snit::type tacky_historyrelay {
     variable Served {}
     # Request ids answered, the last few hundred: a request is answered once.
     variable Seen {}
+    # 1 while this module tells a chat what it kept (message <CatchupDone>),
+    # which is not a catch-up to ask after.
+    variable Telling 0
 
     constructor args {
         $self configurelist $args
@@ -315,6 +318,7 @@ snit::type tacky_historyrelay {
     # A catch-up that stored something: asked START_MS after the last one,
     # when the walk has settled (a catch-up of many chats tells many).
     method OnCatchup {args} {
+        if {$Telling} return
         if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
         after cancel $Timer
@@ -539,6 +543,7 @@ snit::type tacky_historyrelay {
         set Out ""
         set count 0
         set chats {}
+        set kept {}
         set stamps {}
         if {[llength $rows] && [catch {$client message messagestore adoptAllTransferred $rows $dev} stamps]} {
             # The store's fault, not the device's: it stays askable.
@@ -552,16 +557,23 @@ snit::type tacky_historyrelay {
                 incr count
                 set chat [dict get $row chat_jid]
                 if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
+                dict incr kept $chat
             }
         }
+        # Told as a history transfer tells them (historytransfer Finish):
+        # the read mark no further than markTransferredRead moves it, the
+        # chat list, and message <CatchupDone> with the count, on which a
+        # host reads an open chat's page again.
         dict for {chat ts} $chats {
-            # T2: the history-transfer lane's read mark; without it the
-            # mark stays (markOwnRead would read live unread messages).
             catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
-            # Told as a history transfer tells them (historytransfer Finish):
-            # an open chat reloads on these, not on a catch-up of ours.
             catch {$client chatlist EmitEntry $chat}
+            set Telling 1
+            try {
+                $client emit message <CatchupDone> -jid $chat -count [dict get $kept $chat]
+            } finally {
+                set Telling 0
+            }
         }
         if {!$count} {
             # Nothing to keep: let it be a while.

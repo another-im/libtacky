@@ -380,7 +380,7 @@ test history-relay-holder-answers-only-so-much {a device that asks more often th
 
 # -- the device that asks ----------------------------------------------------
 
-test history-relay-asker-keeps-what-it-asked-for {a device asks a verified device of ours for the messages it cannot read, by their ids, and keeps the answer in place of the run, marked as handed over by that device (transferred_from); a message it did not ask for is not kept, and what is missing is not asked for again; <Relayed> names the device and no message <CatchupDone> is told} \
+test history-relay-asker-keeps-what-it-asked-for {a device asks a verified device of ours for the messages it cannot read, by their ids, and keeps the answer in place of the run, marked as handed over by that device (transferred_from); a message it did not ask for is not kept, and what is missing is not asked for again; <Relayed> names the device, and the chat is told message <CatchupDone> with the count kept, which this module does not take for a catch-up to ask after} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -394,6 +394,8 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [hr_msg 7000000 bob@example.com "nobody asked for this"]] \
             {{bob@example.com s3000000 o3000000}}
         hr_until {[llength $::hr_events]}
+        # The next look is NEXT_MS away, not a catch-up's START_MS.
+        hr_until {[set [$::_client historyrelay info vars Timer]] eq ""}
         set store [list $::_client message messagestore]
         set rows [lmap m [{*}$store rows bob@example.com] {
             if {[dict get $m body] eq ""} continue
@@ -406,7 +408,7 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [lindex $::hr_events 0] $again \
             [llength [lsearch -all -inline [lrange [$::_client conn get_written] $before end] *request*]] $::hr_catchups
     } -result [list ask {s1000000 s2000000 s3000000} {{{secret one} {} 777} {{secret two} {} 777}} 1 \
-        {-count 2 -chats bob@example.com -device 777} 1 0 {}]
+        {-count 2 -chats bob@example.com -device 777} 1 0 {{-jid bob@example.com -count 2}}]
 
 test history-relay-asker-skips-what-no-device-read {a secret chat's unreadable messages and one from a sender the room did not name are never asked for} \
     {*}$hr_env -body {
