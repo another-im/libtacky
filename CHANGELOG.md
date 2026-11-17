@@ -161,6 +161,8 @@ Internal
   names urn:xmpp:mix:pam:2 (the roster fetched again whole the first
   time).
 - urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
+- A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
+  blanked in a `<MethodError>` trace and the logs, as a password is.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
