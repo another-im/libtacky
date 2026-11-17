@@ -165,6 +165,9 @@ USERS=(
   # test_two_devices.tcl: the two-device account and its contact.
   "twodev:twodevpass"
   "twopeer:twopeerpass"
+  # test_history_transfer.tcl: an account whose two devices hand its
+  # history from one to the other.
+  "htdev:htdevpass"
   # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
   "pepa:pepapass"
   "pepb:pepbpass"
