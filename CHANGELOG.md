@@ -3,82 +3,30 @@
 ## Unreleased (1.3.0)
 
 Host-visible
-- `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
-  deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
-- XEP-0503 §5.5: a room's claimed space is checked only against our own
-  server's pubsub service or a space we keep; a claim naming another
-  service is left `space_verified` false and nothing is sent to it.
-- RFC 7622: a received JID is no longer held to PRECIS, so an occupant
-  or contact whose name a stringprep server let through (a middle dot,
-  a katakana middle dot, a tatweel, a Hangul filler) is shown again as
-  in 1.2; the PRECIS check applies to what we write (`account add` and
-  sign-in, invitation links, our nick at `muc join`).
-- MIX: a channel message is ours only from our own participant id; a
-  `<submission-id/>` only picks which pending send it confirms, so
-  another participant's forged one stays their row under their nick.
-  Only the channel's own `<mix/>` stamp is read (core:0 beside a
-  sender's core:1 on ejabberd 26.09, else the namespace the channel is
-  seen to stamp alone).
-- XEP-0503 spaces: `spaces list` keeps what it read and follows the
-  space nodes' notifications (`<Changed>` on each), answering later
-  calls with nothing sent; `spaces browse -jid SERVICE` lists another
-  service's spaces (XEP-0462 filter where offered); Space has `banner`
-  and `subnodes`; `ChatEntry.space_verified` says whether the room's
-  space lists it (§5.5).
-- XEP-0463: a room followed through MUC/Sub without joining keeps its
-  affiliations version moving with the changes the room relays, so its
-  next join asks only for what changed since.
-- With `omemo auto_trust` on, the account's disco#info (and caps ver)
-  names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
-  no longer does once it is turned off.
-- With auto trust on, a XEP-0450 trust message kept by the archive (sent
-  while the account was offline, by its other devices or a contact's) is
-  read by the catch-up as a live one would be, each stanza once:
-  `<TrustSynced>` and the trust changes follow it.
-- MatrixRTC: `groupcall decline` of a Matrix ring sends MSC4310's
-  decline to the room, and the callee's decline of a call we started in
-  a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
-  row `declined`); in a room the decliners are listed in the state's new
-  `declined`.
-- MatrixRTC and legacy Matrix calls crossing in one DM: the first one
-  rings and the second is turned away (a legacy invite answered busy, a
-  MatrixRTC ring declined), told as `groupcall <Warning>` with the new
-  code `call-crossed`; our unanswered legacy call gives way to the
-  peer's MatrixRTC call, which is joined. Before, the newer call won.
-- MatrixRTC screen sharing: `groupcall set_screen_share -jid -enabled`
-  shares the screen as LiveKit's second video track (TrackSource
-  SCREEN_SHARE), `groupcall <ScreenShare>` tells ours and a participant's,
-  and GroupcallState gains `screen` (ours) and each participant `screen`
-  (their screen's stream). The page captures it on the new
-  `calls <MediaAddScreen>` / `<MediaRemoveScreen>`; on webrtc only in a
-  call joined without the camera (one video sender per pc); the host app
-  is refused. `tacky::media removeTrack` is new (the page only).
-- MatrixRTC reads an older client's call membership under
-  `<mxid>_<device>`, writes generation A when the gateway refuses a
-  sticky (generation B) membership, and names a gateway's limit in the
-  warning, as matrix-rtc-0.md has the gateway's wire.
-- XEP-0518: held invoices outlive a restart (`payment invoices` lists
-  them again, `pay` takes them, a pending retry is armed again); at
-  most 64 are held, the oldest going first, a lapsed one dropped; a
-  refused message's invoice goes once its row is no longer failed
-  `payment-required`.
-- XEP-0518: a refused IQ's caller waits while its invoice is held, and
-  the paid retry's answer (result or error) is its; only a request the
-  host asked for waits, and no longer than its own timeout, at which (or
-  at `dismiss`, a lapse, the account's disable or close) it hears the
-  refusal, the invoice staying for `pay`; the library's own requests
-  (disco, archive paging) hear the refusal at once. With nobody waiting
-  the paid retry's result is `<Receipt>` (reference "").
-- XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
-  `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
-  with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
-  answers the form with the session in that field. The other fields
-  stay the host's (`captcha answer`, which drops the invoice).
-- XEP-0491: in a chat or room whose OMEMO is on, `webxdc send_update`
-  and `send_realtime` seal the update or data in an OMEMO 2 envelope
-  instead of refusing; `WEBXDC ENCRYPTED` is left for a chat none of
-  whose devices reads OMEMO 2. An update sent while the keys are being
-  fetched waits for them, realtime data does not.
+- `-timestamp` removed from every method; use `-id` (`-message_id` for
+  `groupcall join` and `message select_action`). A call that still passes
+  it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
+  no longer reads a number no row has as its id as a stamp. The 32
+  methods: calls hide, chats pin_message/unpin_message/view, chatsync
+  pin_message/unpin_message, file request_direct, groupcall join/decline,
+  muc accept_invite/decline_invite and message clear_reactions, edit,
+  forward, mark_displayed, mark_own_read, mark_p2p_received,
+  mark_p2p_state, moderate, raw_xml, react, readers, resend, retract,
+  retry, retry_upload, revisions, select_action, send_direct, set_caption,
+  thread_id, uploaded. Events still carry `-timestamp` beside `-id`, and
+  `schedule`'s and `geoloc publish`'s own stamps stay.
+- Matrix is on by default: `matrix_e2e_enabled` unset is `1` (it was
+  `0` in 1.2). An account whose server has no Matrix gateway registers
+  no device, uploads no keys and advertises neither
+  `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
+  found among its server's items (a roster transport only when the
+  server lists none); `0` still turns
+  it all off. The cross-signing seeds still reach only the own devices
+  the user verified.
+- XEP-0495 Happy Eyeballs is on by default: the installation setting
+  `happy_eyeballs` unset (or anything but `0`) now races each SRV
+  priority's targets; `0` turns it off (before, only `1` turned it on).
+  A proxied account still never races: it dials the proxy once.
 - Matrix key backup (`m.megolm_backup.v1.curve25519-aes-sha2`): the
   account's Megolm sessions go up encrypted to the gateway's server-side
   key backup and a new device reads its history back from it. On by
@@ -97,38 +45,13 @@ Host-visible
   `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
   not authenticated, so it names no sending device. Such a session never
   replaces one that came over Olm or from a verified device.
-- urn:tacky:history-transfer:0 (new module `historytransfer`, spec
-  docs/protocol/history-transfer-0.md): a device of the account that
-  read the OMEMO history hands it to another device of the account
-  that could not, after both screens showed the same seven emoji (a
-  code from a committed per-transfer key exchange, `sas` indices,
-  `sas_emoji`, `sas_names`) and both users said yes; OMEMO trust is
-  left as it was, secret chats and non-OMEMO rows never go, and a
-  device that keeps asking is backed off. Methods `devices`, `request`,
-  `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
-  events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
-  `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
-  `Message.transferred_from` (the sending device's id) and no
-  `sender_fp`. Contributed (PR #40), with the review's changes.
-- Internal: `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
-  `absorbUnreadable` no longer counts in a run a message the chat holds
-  readable under the same ids.
-
-Internal
-- The reference Tk client (examples/tacky-tk) marks a chat read by the
-  newest row's id: it still passed `-timestamp` to `message
-  mark_own_read`, refused since 1.3.0; its smoke test marks read too.
-- `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
-  over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
-  held against libolm's vectors.
-- Matrix is on by default: `matrix_e2e_enabled` unset is `1` (it was
-  `0` in 1.2). An account whose server has no Matrix gateway registers
-  no device, uploads no keys and advertises neither
-  `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
-  found among its server's items (a roster transport only when the
-  server lists none); `0` still turns
-  it all off. The cross-signing seeds still reach only the own devices
-  the user verified.
+- A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
+  blanked in a `<MethodError>` trace and the logs, as a password is.
+- Matrix key backup: a put refused `conflict`/`item-not-found` again and
+  again asks the version after the back-off (reset only by a put that
+  goes up), and a device makes a backup unasked once a connection.
+- Matrix key backup: a `backup_disable` (or another device's sealed off)
+  wins over a create in flight: the version it made is deleted.
 - A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,
   spec v1.10): the file event's `body` beside its `filename`, a reply on
   that event, an album's caption on its last file, where 1.2 sent a text
@@ -158,6 +81,85 @@ Internal
 - A Matrix chat whose room a device knows only from the Megolm session
   of our own carbon counts as encrypted (it counted as plain, and that
   device's next send went the plain way).
+- MatrixRTC: `groupcall decline` of a Matrix ring sends MSC4310's
+  decline to the room, and the callee's decline of a call we started in
+  a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
+  row `declined`); in a room the decliners are listed in the state's new
+  `declined`.
+- MatrixRTC and legacy Matrix calls crossing in one DM: the first one
+  rings and the second is turned away (a legacy invite answered busy, a
+  MatrixRTC ring declined), told as `groupcall <Warning>` with the new
+  code `call-crossed`; our unanswered legacy call gives way to the
+  peer's MatrixRTC call, which is joined. Before, the newer call won.
+- MatrixRTC screen sharing: `groupcall set_screen_share -jid -enabled`
+  shares the screen as LiveKit's second video track (TrackSource
+  SCREEN_SHARE), `groupcall <ScreenShare>` tells ours and a participant's,
+  and GroupcallState gains `screen` (ours) and each participant `screen`
+  (their screen's stream). The page captures it on the new
+  `calls <MediaAddScreen>` / `<MediaRemoveScreen>`; on webrtc only in a
+  call joined without the camera (one video sender per pc); the host app
+  is refused. `tacky::media removeTrack` is new (the page only).
+- MatrixRTC reads an older client's call membership under
+  `<mxid>_<device>`, writes generation A when the gateway refuses a
+  sticky (generation B) membership, and names a gateway's limit in the
+  warning, as matrix-rtc-0.md has the gateway's wire.
+- MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
+  only when the DM's peer rings it; a third member of the room rings as
+  anyone does.
+- urn:tacky:history-transfer:0 (new module `historytransfer`, spec
+  docs/protocol/history-transfer-0.md): a device of the account that
+  read the OMEMO history hands it to another device of the account
+  that could not, after both screens showed the same seven emoji (a
+  code from a committed per-transfer key exchange, `sas` indices,
+  `sas_emoji`, `sas_names`) and both users said yes; OMEMO trust is
+  left as it was, secret chats and non-OMEMO rows never go, and a
+  device that keeps asking is backed off. Methods `devices`, `request`,
+  `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
+  events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
+  `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
+  `Message.transferred_from` (the sending device's id) and no
+  `sender_fp`. Contributed (PR #40), with the review's changes.
+- XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
+  and `leave` through the account's own server (XEP-0405 MIX-PAM),
+  `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
+  channel's MAM archive), `set_nick`, `register_nick`, `retract`,
+  `invite`, `config`, `set_config`, `access`, `set_access`; events
+  `<Changed>`, `<ParticipantsChanged>`, `<PresenceChanged>` (XEP-0403)
+  and `<Invited>` (XEP-0407). A channel's chat is `channel?join`, its
+  rows as a room's (sender `channel/nick`, the participant id as
+  `occupant_id`), `message send` to it writes to the channel; the chat
+  list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
+- `roster get` leaves out the XEP-0369 channels the server keeps in the
+  roster; the roster get carries `<annotate/>` once the account's server
+  names urn:xmpp:mix:pam:2 (the roster fetched again whole once per
+  store, when the server is first seen a PAM one; later sign-ins ask
+  with their roster version).
+- urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
+- MIX: a channel message is ours only from our own participant id; a
+  `<submission-id/>` only picks which pending send it confirms, so
+  another participant's forged one stays their row under their nick.
+  Only the channel's own `<mix/>` stamp is read (core:0 beside a
+  sender's core:1 on ejabberd 26.09, else the namespace the channel is
+  seen to stamp alone).
+- XEP-0503 spaces: `spaces list` keeps what it read and follows the
+  space nodes' notifications (`<Changed>` on each), answering later
+  calls with nothing sent; `spaces browse -jid SERVICE` lists another
+  service's spaces (XEP-0462 filter where offered); Space has `banner`
+  and `subnodes`; `ChatEntry.space_verified` says whether the room's
+  space lists it (§5.5).
+- XEP-0503 §5.5: a room's claimed space is checked only against our own
+  server's pubsub service or a space we keep; a claim naming another
+  service is left `space_verified` false and nothing is sent to it.
+- XEP-0463: a room followed through MUC/Sub without joining keeps its
+  affiliations version moving with the changes the room relays, so its
+  next join asks only for what changed since.
+- With `omemo auto_trust` on, the account's disco#info (and caps ver)
+  names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
+  no longer does once it is turned off.
+- With auto trust on, a XEP-0450 trust message kept by the archive (sent
+  while the account was offline, by its other devices or a contact's) is
+  read by the catch-up as a live one would be, each stanza once:
+  `<TrustSynced>` and the trust changes follow it.
 - `microblog create_feed` makes a community's feed with
   `pubsub#deliver_payloads false` (XEP-0472's base profile); its
   notifications name the item alone and are fetched before `<Post>`.
@@ -193,37 +195,6 @@ Internal
   story expires.
 - `stories <Retracted>` also tells a kept story that expired, at its
   expiry or at the first `<Ready>` after it.
-- XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
-  and `leave` through the account's own server (XEP-0405 MIX-PAM),
-  `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
-  channel's MAM archive), `set_nick`, `register_nick`, `retract`,
-  `invite`, `config`, `set_config`, `access`, `set_access`; events
-  `<Changed>`, `<ParticipantsChanged>`, `<PresenceChanged>` (XEP-0403)
-  and `<Invited>` (XEP-0407). A channel's chat is `channel?join`, its
-  rows as a room's (sender `channel/nick`, the participant id as
-  `occupant_id`), `message send` to it writes to the channel; the chat
-  list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
-- `roster get` leaves out the XEP-0369 channels the server keeps in the
-  roster; the roster get carries `<annotate/>` once the account's server
-  names urn:xmpp:mix:pam:2 (the roster fetched again whole once per
-  store, when the server is first seen a PAM one; later sign-ins ask
-  with their roster version).
-- urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
-- A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
-  blanked in a `<MethodError>` trace and the logs, as a password is.
-- MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
-  only when the DM's peer rings it; a third member of the room rings as
-  anyone does.
-- Matrix key backup: a put refused `conflict`/`item-not-found` again and
-  again asks the version after the back-off (reset only by a put that
-  goes up), and a device makes a backup unasked once a connection.
-- Matrix key backup: a `backup_disable` (or another device's sealed off)
-  wins over a create in flight: the version it made is deleted.
-
-Rigs
-- The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
-  fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
-  integration/test_mix.tcl.
 - XEP-0482: an invite to a direct Jingle session (`<invite><jingle
   sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
   live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and
@@ -252,32 +223,32 @@ Rigs
   `MEETINGS ENCRYPTED` now means only that no device of the chat can
   read an envelope (OMEMO 0.3 alone). An answer to an invitation that
   came in the clear goes in the clear.
-- XEP-0495 Happy Eyeballs is on by default: the installation setting
-  `happy_eyeballs` unset (or anything but `0`) now races each SRV
-  priority's targets; `0` turns it off (before, only `1` turned it on).
-  A proxied account still never races: it dials the proxy once.
+- XEP-0518: held invoices outlive a restart (`payment invoices` lists
+  them again, `pay` takes them, a pending retry is armed again); at
+  most 64 are held, the oldest going first, a lapsed one dropped; a
+  refused message's invoice goes once its row is no longer failed
+  `payment-required`.
+- XEP-0518: a refused IQ's caller waits while its invoice is held, and
+  the paid retry's answer (result or error) is its; only a request the
+  host asked for waits, and no longer than its own timeout, at which (or
+  at `dismiss`, a lapse, the account's disable or close) it hears the
+  refusal, the invoice staying for `pay`; the library's own requests
+  (disco, archive paging) hear the refusal at once. With nobody waiting
+  the paid retry's result is `<Receipt>` (reference "").
+- XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
+  `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
+  with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
+  answers the form with the session in that field. The other fields
+  stay the host's (`captcha answer`, which drops the invoice).
+- XEP-0491: in a chat or room whose OMEMO is on, `webxdc send_update`
+  and `send_realtime` seal the update or data in an OMEMO 2 envelope
+  instead of refusing; `WEBXDC ENCRYPTED` is left for a chat none of
+  whose devices reads OMEMO 2. An update sent while the keys are being
+  fetched waits for them, realtime data does not.
 - XEP-0509 (setting `iap` `1`, still off by default): the server's
   config version and offer are kept in the account's store, so the
   first dial after a restart pipelines too; dropped on a mismatch or a
   changed server. Nothing new for the host to store.
-
-Internal
-- A connection race (XEP-0495's over an SRV group, RFC 8305's over one
-  host's addresses) cuts its losing attempts once it has a winner or is
-  given up: their sockets are closed then, not at their own 10 s bound
-  (Unix; Windows' connect cannot be cut yet).
-- `-timestamp` removed from every method; use `-id` (`-message_id` for
-  `groupcall join` and `message select_action`). A call that still passes
-  it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
-  no longer reads a number no row has as its id as a stamp. The 32
-  methods: calls hide, chats pin_message/unpin_message/view, chatsync
-  pin_message/unpin_message, file request_direct, groupcall join/decline,
-  muc accept_invite/decline_invite and message clear_reactions, edit,
-  forward, mark_displayed, mark_own_read, mark_p2p_received,
-  mark_p2p_state, moderate, raw_xml, react, readers, resend, retract,
-  retry, retry_upload, revisions, select_action, send_direct, set_caption,
-  thread_id, uploaded. Events still carry `-timestamp` beside `-id`, and
-  `schedule`'s and `geoloc publish`'s own stamps stay.
 - JIDs are prepared with NFC and checked against PRECIS (RFC 8264) by
   tacky-core's Unicode tables: a decomposed JID is the precomposed one,
   and a part holding an unassigned, default-ignorable or control code
@@ -285,6 +256,11 @@ Internal
   holding a compatibility form, is no JID. New core commands
   `tacky::core::text::normalize` and `tacky::core::text::precis`, and
   the C calls `tacky_text_*` (tacky_ffi.h).
+- RFC 7622: a received JID is no longer held to PRECIS, so an occupant
+  or contact whose name a stringprep server let through (a middle dot,
+  a katakana middle dot, a tatweel, a Hangul filler) is shown again as
+  in 1.2; the PRECIS check applies to what we write (`account add` and
+  sign-in, invitation links, our nick at `muc join`).
 - A `<delay/>` naming our server or account in the offline flush or a
   resumed stream's queue is believed only from a minute before the
   previous stream was last heard alive (on the server's clock; five
@@ -300,6 +276,28 @@ Internal
   `pbkdf2` and `digest_file` take `blake2b-256` and `blake2b-512`, and
   tacky_crypto.h has `TACKY_CRYPTO_BLAKE2B_256` (6) and `_512` (7).
   Outgoing files are still hashed with sha-256 alone.
+- `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
+  deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
+
+Internal
+- `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
+  `absorbUnreadable` no longer counts in a run a message the chat holds
+  readable under the same ids.
+- The reference Tk client (examples/tacky-tk) marks a chat read by the
+  newest row's id: it still passed `-timestamp` to `message
+  mark_own_read`, refused since 1.3.0; its smoke test marks read too.
+- `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
+  over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
+  held against libolm's vectors.
+- A connection race (XEP-0495's over an SRV group, RFC 8305's over one
+  host's addresses) cuts its losing attempts once it has a winner or is
+  given up: their sockets are closed then, not at their own 10 s bound
+  (Unix; Windows' connect cannot be cut yet).
+
+Rigs
+- The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
+  fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
+  integration/test_mix.tcl.
 
 ## 1.2.15 — 2026-11-17
 
