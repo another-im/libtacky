@@ -203,7 +203,12 @@ that does not open, or inflates past 64 MiB, ends the transfer.
 Each record becomes a row (`backup.tcl:RowFromResult`) and is kept by
 `messagestore adoptTransferred` unless: it is not an `omemo` row (the same
 allow-list); its chat is a secret chat here; the user deleted it here; or
-it is here already (`IsDuplicate`).
+it is here already (`IsDuplicate`). A kept row is the other device's
+word, not this device's own reading: its `sender_fp` is cleared (no trust
+is read from it) and it is marked with the sending device's id
+(`transferred_from`, Message.transferred_from), so a host shows it as
+handed over and not with the mark of a message it decrypted. The mark is
+not in the backup's `urn:tacky:pie:0` row.
 A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
 its last one. A chat's read mark moves up to its newest kept message.
@@ -246,7 +251,9 @@ minutes, a confirmed transfer after an hour; both tell the other side so.
 - The parts stay on the upload service until it expires them. They are
   ciphertext under a key the ticket alone carries; the URLs are in the
   ticket too.
-- The receiver trusts the content of what a verified device of its own
-  signed, as a restored backup's.
+- The receiver keeps what a device of its own signed, under a code the
+  user compared, as that device's word: the rows are marked as handed
+  over and carry no sender fingerprint, so they never show as verified
+  messages from their senders.
 - Reactions, read receipts, call logs and unencrypted messages are not
   handed over.

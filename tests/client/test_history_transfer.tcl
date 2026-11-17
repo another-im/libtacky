@@ -582,6 +582,24 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
     } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} \
         [list -id * -role receiver -count 2 -skipped 0 -chats bob@example.com]] -match glob
 
+test history-transfer-receiver-marks-what-was-handed-over {a kept row carries the sending device's id and no sender fingerprint: it is not shown as read and trusted here} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one" sender_fp [string repeat ab 32]]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        $::_client message messagestore store [list [ht_msg 2000000 bob@example.com "read here"]]
+        set rows [$::_client message messagestore rows bob@example.com]
+        set wire [lmap r $rows { set m [$::_client message messagestore RowToDict $r]
+            list [dict get $m content body] [dict getdef $m transferred_from -] [dict getdef $m sender_fp ""] \
+                [dict getdef $m untrusted_sender 0]
+        }]
+        set wire
+    } -result {{{secret one} 777 {} 0} {{read here} - {} 0}}
+
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]

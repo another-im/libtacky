@@ -77,7 +77,9 @@ Host-visible
   emoji and both users said yes. Methods `devices`, `request`,
   `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
   events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
-  `<Download>`, `<Done>`, `<Failed>`. Contributed (PR #40).
+  `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
+  `Message.transferred_from` (the sending device's id) and no
+  `sender_fp`. Contributed (PR #40).
 
 Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`

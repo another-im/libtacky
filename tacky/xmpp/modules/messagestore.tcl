@@ -151,7 +151,7 @@ snit::type tacky_messagestore {
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires
-                moderated_by retract_reason id}
+                moderated_by retract_reason id transferred_from}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -2897,7 +2897,7 @@ snit::type tacky_messagestore {
               AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
     }
 
-    # A row another device of ours handed over (a row dict of
+    # A row our device $device (its OMEMO id) handed over (a row dict of
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
     # device has (IsDuplicate), one the user deleted here (IsDeleted) or
@@ -2907,7 +2907,11 @@ snit::type tacky_messagestore {
     # is taken out of the count, the run with it when it was the last.
     # $args: the secret chats' JIDs (::tacky_backup::SecretChats), when the
     # caller read them once for many rows.
-    method adoptTransferred {row args} {
+    # The row is kept as the other device's word, not as this device's own
+    # reading (the review's M2): its sender_fp is cleared (no trust is
+    # read from it, no untrusted_sender), and transferred_from names
+    # $device.
+    method adoptTransferred {row device args} {
         set secret [expr {[llength $args] ? [lindex $args 0] : [::tacky_backup::SecretChats $db $account]}]
         set jid [dict get $row chat_jid]
         set ts [dict get $row timestamp]
@@ -2921,6 +2925,7 @@ snit::type tacky_messagestore {
         set from [dict get $row from_jid]
         dict set row server_status ""
         dict set row fail_reason ""
+        dict set row sender_fp ""
         foreach c {edited_ts retracted mentions_me sticker attached_ts silent eph_ttl eph_expires} {
             if {![string is entier -strict [dict get $row $c]]} { dict set row $c 0 }
         }
@@ -2982,19 +2987,20 @@ snit::type tacky_messagestore {
                 set v_$c [dict get $row $c]
                 lappend names "\$v_$c"
             }
-            $db eval "INSERT INTO chat_message(account_id, id, [join $cols {, }])
-                VALUES (\$account, \$newId, [join $names {, }])"
+            set fromDev [Int $device]
+            $db eval "INSERT INTO chat_message(account_id, id, transferred_from, [join $cols {, }])
+                VALUES (\$account, \$newId, \$fromDev, [join $names {, }])"
         }
         return $stored
     }
 
-    # adoptTransferred for each of $rows in one transaction: the stamps,
-    # "" for a row not kept, in their order.
-    method adoptAllTransferred {rows} {
+    # adoptTransferred for each of $rows (from our device $device) in one
+    # transaction: the stamps, "" for a row not kept, in their order.
+    method adoptAllTransferred {rows device} {
         set out {}
         $db transaction {
             set secret [::tacky_backup::SecretChats $db $account]
-            foreach row $rows { lappend out [$self adoptTransferred $row $secret] }
+            foreach row $rows { lappend out [$self adoptTransferred $row $device $secret] }
         }
         return $out
     }
@@ -3039,7 +3045,7 @@ snit::type tacky_messagestore {
                    invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires
-                   moderated_by retract_reason} { dict unset d $k }
+                   moderated_by retract_reason transferred_from} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -4479,6 +4485,8 @@ snit::type tacky_messagestore {
         foreach k {moderated_by retract_reason} {
             if {![dict get $d retracted] || [dict getdef $d $k ""] eq ""} { dict unset d $k }
         }
+        # A row another device of ours handed over (since 1.3.0): which one.
+        if {[dict getdef $d transferred_from 0] == 0} { dict unset d transferred_from }
         # An MTProto secret chat's self-destruct timer (mtproto.tcl
         # RowTimer): `ttl`, and `expires_at` once the countdown runs.
         if {[dict getdef $d encryption ""] eq "mtproto" && ![dict get $d retracted]

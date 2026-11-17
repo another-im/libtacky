@@ -1038,7 +1038,7 @@ snit::type tacky_historytransfer {
             }
             lappend rows $row
         }
-        if {[catch {$client message messagestore adoptAllTransferred $rows} stamps opts]} {
+        if {[catch {$client message messagestore adoptAllTransferred $rows [dict get $Out device]} stamps opts]} {
             jlog warn "historytransfer: the rows were not stored: $stamps" -errorinfo [dict get $opts -errorinfo]
             $self Fail out import 1
             return
