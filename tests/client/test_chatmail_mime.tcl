@@ -323,4 +323,26 @@ test chatmail-groups-member-rules {
     lappend out [dict get $r members]
 } -result {{a@x b@x c@x} {a@x b@x c@x d@x e@x} {{added d@x} {added e@x}} {a@x b@x d@x e@x} {a@x b@x d@x e@x}}
 
+test chatmail-mime-header-block-bounded {
+    M4: a header block over 1 MiB is refused before it is split
+} -body {
+    set big "X-Pad: [string repeat a 1100000]\r\n\r\nbody"
+    list [catch {$::t::M parse $big} e o] [lrange [dict get $o -errorcode] 0 2]
+} -result {1 {CHATMAIL MIME TOO_LARGE}}
+
+test chatmail-written-headers-carry-no-line-breaks {
+    L1: a CR or LF in a header value or filename we write becomes a space; msg-ids with bad characters are dropped
+} -body {
+    set e [$::t::M entity -type application/octet-stream -disposition attachment \
+        -filename "a\r\nX-Evil: 1.bin" -headers [list [list Subject "hi\r\nX-Evil: 2"]] -body x]
+    list [regexp {\nX-Evil} $e] [$::t::M msgids "<a@b> <bad\"id@x>"] [$::t::M msgid "<x\r\n@y>"]
+} -result {0 a@b {}}
+
+test chatmail-two-autocrypt-headers-count-for-none {
+    L2: a message with two Autocrypt headers has none
+} -body {
+    set r [$::t::C read "From: a@b.c\r\nAutocrypt: addr=a@b.c; keydata=AAAA\r\nAutocrypt: addr=a@b.c; keydata=BBBB\r\nContent-Type: text/plain\r\n\r\nhi"]
+    dict get $r autocrypt
+} -result {}
+
 cleanupTests

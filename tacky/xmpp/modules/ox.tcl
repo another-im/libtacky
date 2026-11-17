@@ -420,7 +420,9 @@ snit::type tacky_ox {
             jlog warn "ox: a sibling's OpenPGP key $fpr ignored: this device has [dict get $Key fpr]"
             return 0
         }
-        if {[catch {::tacky::crypto::openpgp fingerprint [binary decode base64 $pub]} f] || [string toupper $f] ne $fpr} {
+        if {[catch {::tacky::crypto::openpgp fingerprint [binary decode base64 $pub]} f] || [string toupper $f] ne $fpr
+                || [catch {::tacky::crypto::openpgp fingerprint [binary decode base64 $sec]} fs]
+                || [string toupper $fs] ne $fpr} {
             error "a key that is not its fingerprint's"
         }
         $self Save [dict create fpr $fpr created [xsearch $n -get @created] public $pub secret $sec \
@@ -512,6 +514,12 @@ snit::type tacky_ox {
     }
 
     method OnRestoreList {sec cmd onerror fpr} {
+        # Rule 1: a device that holds another key keeps it; restoring a
+        # backup over it would leave two histories.
+        if {[dict size $Key] && [dict get $Key fpr] ne $fpr} {
+            $self Refused $onerror "this device holds another OpenPGP key ([dict get $Key fpr])"
+            return
+        }
         if {$fpr eq ""} {
             $self Refused $onerror "the server lists no OpenPGP key for this account"
             return

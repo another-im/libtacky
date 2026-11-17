@@ -358,11 +358,15 @@ proc ::tacky::xmpp::chatmail::vcard {text} {
 # Autocrypt-Gossip and HP-Outer kept as lists apart.
 proc ::tacky::xmpp::chatmail::HeaderDict {e} {
     set out {}
+    set ac 0
     foreach x [dict get $e headers] {
         set n [string tolower [lindex $x 0]]
+        if {$n eq "autocrypt"} { incr ac }
         if {$n in {autocrypt-gossip hp-outer}} continue
         if {![dict exists $out $n]} { dict set out $n [lindex $x 1] }
     }
+    # Autocrypt Level 1 2.1: more than one Autocrypt header, none counts.
+    if {$ac > 1} { dict unset out autocrypt }
     return $out
 }
 
@@ -375,10 +379,10 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
     # Inner headers over the outer ones (RFC 9788 4.3: the protected value
     # wins, an outer one never fills a protected message's From, To or
     # Subject).
+    # RFC 9788: a protected message's headers are its inner ones alone;
+    # OUTER (the gateway's) fills in nothing there.
     set h [dict create {*}[concat {*}[lmap {k v} $outer { list [string tolower $k] $v }]]]
-    if {$protected} {
-        foreach k {from to subject cc date} { dict unset h $k }
-    }
+    if {$protected} { set h {} }
     set h [dict merge $h [HeaderDict $top]]
     set gossip [$M headers $top Autocrypt-Gossip]
 
