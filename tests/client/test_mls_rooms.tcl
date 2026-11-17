@@ -728,10 +728,10 @@ test mls-enable-is-refused-for-a-room-that-is-not-private {enable is refused wit
         list $e [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] on]
     } -result {{1 not_private} 0 0}
 
-test mls-enable-is-refused-before-the-omemo-identity {without an OMEMO identity to vouch for it there is no MLS: available is 0 and enable is refused not_available} \
+test mls-enable-is-refused-before-the-omemo-identity {available is the build's answer (a host asks once, maybe before the OMEMO identity is there); without the identity to vouch for this device enable is refused not_available} \
     -constraints mls {*}$mls_env -body {
         list [$::_client mls available] [catch {$::_client mls enable -jid $room} err] $err
-    } -result {0 1 not_available}
+    } -result {1 1 not_available}
 
 test mls-enable-is-refused-while-a-member-has-no-mls {enable is refused with members_without_mls naming each member none of whose devices published a key package, and with members_untrusted naming one whose devices OMEMO would not encrypt to: no room is split between MLS and the clear} \
     -constraints mls {*}$mls_env -body {

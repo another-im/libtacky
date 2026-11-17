@@ -8583,7 +8583,7 @@
       "methods": {
         "available": {
           "kind": "request",
-          "doc": "Whether this build carries MLS and the account has the OMEMO identity it needs.",
+          "doc": "Whether this build carries MLS. Not whether the account is ready for it this moment: `enable` refuses while the account has no OMEMO identity yet.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}

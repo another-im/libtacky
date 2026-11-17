@@ -237,8 +237,12 @@ snit::type tacky_mls {
 
     # -- this device -----------------------------------------------------------
 
+    # What the build and the client can do, not whether the account is
+    # ready this moment: a host asks once, often before the OMEMO identity
+    # this needs is there, and a "no" then would hide the switch for good.
+    # `enable` says so when the identity is still missing.
     tackymethod available {args} {
-        $self Usable
+        expr {![catch {package require tacky::mls}] && ![catch {$client store} store] && $store ne ""}
     }
 
     # The binding in the build, an OMEMO identity to vouch for this device,
