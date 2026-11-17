@@ -81,6 +81,7 @@
 #   Handles JID            1 when groupcall's verbs on JID are ours
 #   Liveness JID           whether anyone is in the chat's call
 #   OnSetting KEY VALUE    matrix_e2e_enabled
+#   Advertise              our caps feature again (matrix.tcl, on finding a gateway)
 #   Start JoinVerb LeaveVerb Decline SetVideo Status Participants List
 #   InCall Get             groupcall's start, join, leave, decline,
 #                          set_video, status, participants, list, in_call
@@ -207,7 +208,7 @@ snit::type tacky_matrixrtc {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
-        if {[$self Enabled]} { $client caps addFeature $::tacky::xmpp::client::matrixrtc::NS }
+        $self Advertise
     }
 
     destructor {
@@ -240,7 +241,16 @@ snit::type tacky_matrixrtc {
 
     method OnSetting {key value} {
         if {$key ne "matrix_e2e_enabled"} return
-        if {[$self Enabled]} {
+        $self Advertise
+    }
+
+    # urn:tacky:matrix-rtc:0 in our caps while the matrix module advertises
+    # its own (on, and a Matrix gateway there: matrix Advertised, since
+    # 1.3.0) and the native part is here; the matrix module calls this when
+    # it finds a gateway.
+    method Advertise {} {
+        set m [$self Matrix]
+        if {[$self Enabled] && ![catch {$m Advertised} a] && $a} {
             $client caps addFeature $::tacky::xmpp::client::matrixrtc::NS
         } else {
             $client caps removeFeature $::tacky::xmpp::client::matrixrtc::NS

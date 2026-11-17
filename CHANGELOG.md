@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- Matrix is on by default: `matrix_e2e_enabled` unset is `1` (it was
+  `0` in 1.2). An account whose server has no Matrix gateway registers
+  no device, uploads no keys and advertises neither
+  `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
+  found among its server's items or roster transports; `0` still turns
+  it all off. The cross-signing seeds still reach only the own devices
+  the user verified.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

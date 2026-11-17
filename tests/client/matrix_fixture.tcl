@@ -855,8 +855,7 @@ proc ::mxg::makeEnv {{extra {}} {setup {}}} {
         -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
             -owner ::mxg::owner} \
         -extra-setup [string cat {
-        # Off by default since 1.2.0 (the gateway ships in 1.3): the suites
-        # run with it on, as a host's experimental setting turns it.
+        # On (unset is on since 1.3.0; 0 in 1.2), said outright.
         [c cget -owner] setting set -key matrix_e2e_enabled -value 1
         c matrix OnSetting matrix_e2e_enabled 1
         set ::mxg::dir [makeDirectory matrix]

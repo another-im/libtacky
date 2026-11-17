@@ -45,7 +45,8 @@ one to name it on the Matrix side.
   callable with MatrixRTC.
 - The device advertises `urn:tacky:matrix-rtc:0` in its XEP-0115 caps only
   while it advertises `urn:tacky:matrix-e2e:0` (the installation setting
-  `matrix_e2e_enabled` at `1`) and was built with MatrixRTC.
+  `matrix_e2e_enabled` not `0`, on when unset since 1.3.0, and a Matrix
+  gateway found) and was built with MatrixRTC.
 - **Capability gate.** `G` forwards the `<state/>` messages below only to
   resources whose caps carry the feature; an account with no such resource
   gets none, and the events are still stored. Every iq of this document

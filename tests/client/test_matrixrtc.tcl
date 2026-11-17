@@ -482,14 +482,16 @@ test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
 # ---- the wire ----------------------------------------------------------------------
 
 test matrixrtc-the-feature-is-advertised-while-matrix-is-on \
-    {urn:tacky:matrix-rtc:0 is in our caps while matrix_e2e_enabled is 1, and withdrawn at 0} \
+    {urn:tacky:matrix-rtc:0 is in our caps while matrix_e2e_enabled is 1 and a Matrix gateway is found (none before, since 1.3.0), and withdrawn at 0} \
     {*}$::mxr::env -body {
+        set before [expr {$::mxr::NS in [dict get [c caps own] features]}]
+        ::mxg::up c
         set on [expr {$::mxr::NS in [dict get [c caps own] features]}]
         [c cget -owner] setting set -key matrix_e2e_enabled -value 0
         c matrixrtc OnSetting matrix_e2e_enabled 0
         set off [expr {$::mxr::NS in [dict get [c caps own] features]}]
-        list $on $off
-    } -result {1 0}
+        list $before $on $off
+    } -result {0 1 0}
 
 test matrixrtc-a-state-not-from-the-gateway-is-dropped \
     {a <state/> from a JID that is no Matrix gateway's, and a membership the gateway forwards whose state key names another user, never make a member} \

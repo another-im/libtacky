@@ -541,18 +541,36 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
             [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
     } -result {0 0 service-unavailable 0 {}}
 
-test matrix-unset-is-off \
-    {matrix_e2e_enabled unset (off by default since 1.2.0, the gateway ships in 1.3): nothing is advertised or registered, a gateway iq is answered service-unavailable} \
+test matrix-unset-is-on \
+    {matrix_e2e_enabled unset (on by default since 1.3.0): nothing of Matrix in our caps before a gateway is found, then the feature and MatrixRTC's advertised and the device registered} \
     {*}$::mxg::common -body {
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
+        set feats {set [lindex [c.caps info vars features] 0]}
+        set before [list [expr {$::mxg::NS in [eval $feats]}] [expr {"urn:tacky:matrix-rtc:0" in [eval $feats]}]]
         ::mxg::up c
-        set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
+        list [c matrix Enabled] $before [expr {$::mxg::NS in [eval $feats]}] \
+            [expr {![c has matrixrtc] || "urn:tacky:matrix-rtc:0" in [eval $feats]}] \
+            [llength [::mxg::sent c device]] [expr {[llength [::mxg::sent c keys-upload]] > 0}] [c matrix Routes $::mxg::BOBJID]
+    } -result {1 {0 0} 1 1 1 1 1}
+
+test matrix-on-with-no-gateway-does-nothing \
+    {on (unset), and the server's item and the roster's transport answer no urn:tacky:matrix-e2e:0: one disco#info of the transport, nothing registered, no keys, no timer, nothing of Matrix in our caps, a send goes the ordinary way; the same at the next connect} \
+    {*}$::mxg::common -body {
+        [c cget -owner] setting set -key matrix_e2e_enabled -value ""
+        c matrix OnSetting matrix_e2e_enabled ""
+        set ::mxg::Features 0
+        ::mxg::up c
+        c conn fire_disconnect gone
+        c conn fire_ready 0
         ::mxg::pump
-        list [c matrix Enabled] [expr {$::mxg::NS in [set [lindex [c.caps info vars features] 0]]}] \
-            [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
-            [c matrix Routes $::mxg::BOBJID]
-    } -result {0 0 0 service-unavailable 0}
+        set feats [set [lindex [c.caps info vars features] 0]]
+        set tags [lmap g $::mxg::Got { dict getdef [lindex [dict get [lindex $g 1] children] 0] ns "" }]
+        list [c matrix Enabled] [lsort -unique $tags] [expr {[llength $tags] <= 4}] \
+            [expr {$::mxg::NS in $feats}] [expr {"urn:tacky:matrix-rtc:0" in $feats}] \
+            [set [lindex [c.matrix info vars TickTimer] 0]] [c matrix A device_id] [c matrix Routes $::mxg::BOBJID] \
+            [c matrix InUse]
+    } -result {1 http://jabber.org/protocol/disco#info 1 0 0 {} {} 0 0}
 
 # ---- the chat list, a backup, the wire ---------------------------------------------------
 

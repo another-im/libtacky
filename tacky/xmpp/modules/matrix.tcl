@@ -64,6 +64,8 @@
 #                           call key out of Olm goes to matrixrtc OnKey, a
 #                           ring or decline out of Megolm to OnRoomEvent
 #   OnSetting KEY VALUE     matrix_e2e_enabled
+#   Advertised              1 while urn:tacky:matrix-e2e:0 is in our caps: on,
+#                           and a gateway registered with or found (matrixrtc.tcl)
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
 #   account               {device_id mxid gw registered fb_prev_at retired ...}
@@ -113,10 +115,15 @@
 #      from an own verified device, and a key request is answered only to one.
 #   5. A gateway item is taken (stored) before its iq is answered and
 #      processed after; its seq deduplicates a redelivery.
-#   6. With matrix_e2e_enabled 0 or unset (the default since 1.2.0; the
-#      gateway ships in 1.3, a host turns it on as an experimental setting)
-#      nothing is advertised or registered, and the gateway's iqs are
-#      answered service-unavailable.
+#   6. With matrix_e2e_enabled 0 nothing is advertised or registered, and
+#      the gateway's iqs are answered service-unavailable. Unset is 1 since
+#      1.3.0 (0 in 1.2), and on an account whose server has no Matrix
+#      gateway nothing happens either: no device, no keys, no timer, and
+#      neither urn:tacky:matrix-e2e:0 nor MatrixRTC's feature in our caps
+#      until a gateway is found through the server's items (the search
+#      walk every connect makes anyway) or the roster's transports (one
+#      disco#info each, shared through `disco ask` for the session), or
+#      was registered with before (Advertised).
 
 namespace eval ::tacky::xmpp::client::matrix {
     variable NS urn:tacky:matrix-e2e:0
@@ -265,7 +272,7 @@ snit::type tacky_matrix {
         foreach ev {<Presence> <Unavailable> <Kicked> <Banned>} {
             $client bus subscribe $self muc:$ev [mymethod OnRoomPresence $ev]
         }
-        if {[$self Enabled]} { $client caps addFeature $ns }
+        $self Advertise
         # The seeds are the account's Matrix identity: sealed to our own
         # devices the user verified alone, never to one blind trust takes
         # (AUDIT-B B7); a single device keeps them until another is verified.
@@ -389,8 +396,31 @@ snit::type tacky_matrix {
     method Enabled {} {
         if {!$Crypto} { return 0 }
         set v ""
-        catch {set v [tacky_setting_get $client matrix_e2e_enabled 0]}
+        catch {set v [tacky_setting_get $client matrix_e2e_enabled 1]}
         expr {$v ne "0"}
+    }
+
+    # Whether the account has a Matrix gateway: the one registered with, or
+    # one found this run whose disco#info says so.
+    method HasGateway {} {
+        if {[$self A gw] ne ""} { return 1 }
+        dict for {d v} $Gw { if {$v eq "1"} { return 1 } }
+        return 0
+    }
+
+    # Whether urn:tacky:matrix-e2e:0 is in our caps: on, and a gateway
+    # there (since 1.3.0: on by default, an account with no Matrix gateway
+    # advertises nothing of it). MatrixRTC's feature follows (matrixrtc
+    # Advertise).
+    method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
+
+    method Advertise {} {
+        if {[$self Advertised]} {
+            $client caps addFeature $::tacky::xmpp::client::matrix::NS
+        } else {
+            $client caps removeFeature $::tacky::xmpp::client::matrix::NS
+        }
+        catch {$client matrixrtc Advertise}
     }
 
     method EncryptDms {} {
@@ -401,12 +431,8 @@ snit::type tacky_matrix {
 
     method OnSetting {key value} {
         if {$key ne "matrix_e2e_enabled"} return
-        if {[$self Enabled]} {
-            $client caps addFeature $::tacky::xmpp::client::matrix::NS
-            if {$Live} { $self Start }
-        } else {
-            $client caps removeFeature $::tacky::xmpp::client::matrix::NS
-        }
+        $self Advertise
+        if {[$self Enabled] && $Live} { $self Start }
     }
 
     proc Bare {chat} {
@@ -481,7 +507,6 @@ snit::type tacky_matrix {
             if {[dict getdef $Gw $d ""] ne "1"} { $self Disco $d }
         }
         $self Start
-        $self ScheduleTick
     }
 
     # The server's services, as the search module's walk found them (the
@@ -500,7 +525,10 @@ snit::type tacky_matrix {
                 set found 1
             }
         }
-        if {[info exists found]} { $self Start }
+        if {[info exists found]} {
+            $self Advertise
+            $self Start
+        }
     }
 
     # A Matrix room joined that this device has not heard of: its
@@ -590,6 +618,7 @@ snit::type tacky_matrix {
         dict set GwCalls $domain [expr {$has && $calls}]
         dict set GwFeat $domain [expr {$has ? $feats : {}}]
         if {$has} {
+            $self Advertise
             $self Start
             # The gateway's chats are callable now (or not): their rows
             # say so.
@@ -695,11 +724,7 @@ snit::type tacky_matrix {
     # and is asked them when it first finds one (Start).
     method InUse {} {
         if {![$self Enabled]} { return 0 }
-        if {[$self A gw] ne "" || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]} {
-            return 1
-        }
-        dict for {d v} $Gw { if {$v eq "1"} { return 1 } }
-        return 0
+        expr {[$self HasGateway] || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]}
     }
 
     # Registration and the queue, once a gateway is known and the session up.
@@ -718,6 +743,9 @@ snit::type tacky_matrix {
         # session.
         catch {$client pte_seal want matrix-secrets}
         catch {$client pte_seal want matrix-verified}
+        # SAS timeouts and the old fallback key's end, once a minute while
+        # a gateway is there (none without one).
+        if {$TickTimer eq ""} { $self ScheduleTick }
         if {$Acc eq "" || [$self A device_id] eq ""} {
             $self NewDevice $gw ""
         }

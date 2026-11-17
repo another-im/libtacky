@@ -1314,7 +1314,7 @@ snit::type tacky_type {
             }
         }
         # `matrix_e2e_enabled`: the feature advertised or withdrawn (matrix.tcl);
-        # unset is 0, an experimental opt-in until the gateway ships in 1.3.
+        # unset is 1 since 1.3.0 (advertised once a Matrix gateway is found).
         if {$key eq "matrix_e2e_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client matrix OnSetting $key $value}
