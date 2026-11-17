@@ -1,5 +1,29 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
+  and `leave` through the account's own server (XEP-0405 MIX-PAM),
+  `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
+  channel's MAM archive), `set_nick`, `register_nick`, `retract`,
+  `invite`, `config`, `set_config`, `access`, `set_access`; events
+  `<Changed>`, `<ParticipantsChanged>`, `<PresenceChanged>` (XEP-0403)
+  and `<Invited>` (XEP-0407). A channel's chat is `channel?join`, its
+  rows as a room's (sender `channel/nick`, the participant id as
+  `occupant_id`), `message send` to it writes to the channel; the chat
+  list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
+- `roster get` leaves out the XEP-0369 channels the server keeps in the
+  roster; the roster get carries `<annotate/>` once the account's server
+  names urn:xmpp:mix:pam:2 (the roster fetched again whole the first
+  time).
+- urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
+
+Rigs
+- The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
+  fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
+  integration/test_mix.tcl.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks
