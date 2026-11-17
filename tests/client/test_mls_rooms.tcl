@@ -788,3 +788,24 @@ test mls-the-daily-update-is-an-empty-commit-a-day-after-the-last {a device comm
         lassign [mls process $pa [mls_bytes $update]] kind epoch
         list $early [llength [mls_written welcome]] $kind $epoch [dict get [$::_client mls status -jid $room] epoch]
     } -result {1 1 commit 2 2}
+
+test mls-a-member-device-not-pinned-yet-is-fetched-first {a member device whose OMEMO key this device has not pinned when the members are looked up gets its bundle fetched first, and is then added: enable is not refused for want of a key it can fetch} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set o [::drafts_h::other $bob 502]
+        lassign [mls new ""] pb
+        lappend ::mls_peers $pb
+        set key [lindex [mls signature_key $pb] 0]
+        set sig [[dict get $o h] sign [binary format a*ca*ca*ca* $NS_MLS 0 $bob 0 502 0 $key]]
+        mls set_identity $pb "$bob/502/[binary encode base64 $sig]"
+        set ::mls_dev($pb) [list $bob 502]
+        set before [$::_client omemo Fingerprint $bob 502]
+        set ::mls_roster [list $acc $bob]
+        mls_offer [list $pb]
+        set ::refused {}
+        $::_client mls enable -jid $room -command [list apply {{r} { lappend ::refused ok }}] \
+            -onerror [list apply {{e} { lappend ::refused $e }}]
+        set end [expr {[clock milliseconds] + 10000}]
+        while {![llength $::refused] && [clock milliseconds] < $end} { mls_settle }
+        list $before $::refused [expr {[$::_client omemo Fingerprint $bob 502] ne ""}] [llength [mls_written commit]]
+    } -result {{} ok 1 1}

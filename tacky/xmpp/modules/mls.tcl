@@ -105,6 +105,8 @@ snit::type tacky_mls {
     # A group of more devices than this updates weekly, not daily.
     typevariable UPDATE_SLOW_OVER 50
     typevariable TICK_MS 3600000
+    # How long a lookup waits for the members' OMEMO keys to be pinned.
+    typevariable PIN_WAIT_MS 10000
     typevariable FALLBACK "This message is encrypted with MLS, which this app cannot read."
     # Children of a message that stay beside the ciphertext: what the
     # server, the room or the archive needs to see, and the signals with no
@@ -149,6 +151,9 @@ snit::type tacky_mls {
     # room's reflection (its row takes the stanza-id from it).
     variable Sent {}
     variable TickId ""
+    # Bundle fetches a lookup waits for: token -> {room roster items left timer}
+    variable Pins {}
+    variable PinSerial 0
 
     constructor args {
         $self configurelist $args
@@ -176,6 +181,7 @@ snit::type tacky_mls {
     destructor {
         catch {$client bus unsubscribe $self}
         if {$TickId ne ""} { catch {after cancel $TickId} }
+        dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
         foreach room [dict keys $Rooms] {
             catch {after cancel [dict get $Rooms $room hello_timer]}
         }
@@ -641,8 +647,72 @@ snit::type tacky_mls {
         dict set Rooms $room gather $g
         if {[dict get $g left] > 0} return
         dict unset Rooms $room gather
+        $self PinThen $room [dict get $g roster] [dict get $g items]
+    }
+
+    # A device whose OMEMO key is not pinned here cannot be checked, so its
+    # bundle is fetched first (each profile in turn), at most PIN_WAIT_MS.
+    method PinThen {room roster items} {
+        set me [$self Me]
+        set mine [$self MyDev]
+        set missing {}
+        dict for {jid list} $items {
+            foreach it $list {
+                set dev [dict get $it dev]
+                if {$jid eq $me && $dev == $mine} continue
+                if {[catch {$client omemo Fingerprint $jid $dev} fp] || $fp ne ""} continue
+                dict set missing [list $jid $dev] 1
+            }
+        }
+        set token [incr PinSerial]
+        dict set Pins $token [dict create room $room roster $roster items $items \
+            left [dict size $missing] timer [after $PIN_WAIT_MS [mymethod Pinned $token "" "" "" 1]]]
+        if {![dict size $missing]} {
+            $self Pinned $token "" "" "" 1
+            return
+        }
+        foreach key [dict keys $missing] {
+            lassign $key jid dev
+            $self PinOne $token $jid $dev $::xmpp::client::omemo::PROFILES
+        }
+    }
+
+    method PinOne {token jid dev profiles} {
+        if {![llength $profiles]} {
+            $self Pinned $token $jid $dev "" 0
+            return
+        }
+        if {[catch {$client omemo FetchBundle $jid $dev [lindex $profiles 0] \
+                [mymethod OnPin $token [lrange $profiles 1 end]]}]} {
+            $self Pinned $token $jid $dev "" 0
+        }
+    }
+
+    method OnPin {token rest jid dev p ok} {
+        if {!$ok && [llength $rest]} {
+            $self PinOne $token $jid $dev $rest
+            return
+        }
+        $self Pinned $token $jid $dev $p 0
+    }
+
+    method Pinned {token jid dev p all} {
+        if {![dict exists $Pins $token]} return
+        set t [dict get $Pins $token]
+        if {!$all} {
+            dict incr t left -1
+            dict set Pins $token $t
+            if {[dict get $t left] > 0} return
+        }
+        catch {after cancel [dict get $t timer]}
+        dict unset Pins $token
+        $self Gathered [dict get $t room] [dict get $t roster] [dict get $t items]
+    }
+
+    method Gathered {room roster items} {
+        if {![dict exists $Rooms $room]} return
         set r [dict get $Rooms $room]
-        dict set r cache [dict create roster [dict get $g roster] items [dict get $g items]]
+        dict set r cache [dict create roster $roster items $items]
         dict set r synced [$self Now]
         dict set r gathering 0
         set waiters [dict get $r waiters]
