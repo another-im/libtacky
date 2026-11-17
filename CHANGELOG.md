@@ -70,6 +70,10 @@ Host-visible
   `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
   it answers feature-not-implemented and nothing changes. Tried against
   a fake gateway only.
+- The Matrix gateway is the one the account's server lists; a roster
+  transport is taken only when the server lists none, and once registered
+  the gateway is pinned to the account (another listed later is logged,
+  never switched to).
 - A Matrix row opened with a session restored from the key backup has
   `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
   not authenticated, so it names no sending device. Such a session never
@@ -83,7 +87,8 @@ Internal
   `0` in 1.2). An account whose server has no Matrix gateway registers
   no device, uploads no keys and advertises neither
   `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
-  found among its server's items or roster transports; `0` still turns
+  found among its server's items (a roster transport only when the
+  server lists none); `0` still turns
   it all off. The cross-signing seeds still reach only the own devices
   the user verified.
 - A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,

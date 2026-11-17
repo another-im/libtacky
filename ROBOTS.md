@@ -1359,7 +1359,11 @@ album's on its last file; until 1.2 SendFile sent a `-caption` as a text
 of its own after the file), and a received `body` beside a `filename` that
 differs is the row's caption. Since 1.3.0 (lane MXC of r13): on by
 default (`matrix_e2e_enabled` unset is 1, nothing advertised or
-registered until a gateway is found, `matrix Advertised`); forwards,
+registered until a gateway is found, `matrix Advertised`; after the Fable
+review of r13, H3, the gateway is the server's first listed one
+(`ChooseGateway`, the services walk's `ServerGw`), a roster transport only
+when that walk listed none, and `A gw` once registered never moves by
+itself); forwards,
 `m.location` and `m.sticker` are carried; and a reaction is taken back from
 any device. For that last the least new wire was chosen: the gateway's
 existing `<sent/>` goes to every device of the account bound to it, not

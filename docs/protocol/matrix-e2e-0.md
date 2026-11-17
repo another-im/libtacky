@@ -57,6 +57,16 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   1.3.0: an account whose server has no Matrix gateway costs one disco#info
   per roster transport a connect, shared with the client's other askers for
   the session, beside the walk of the server's items it makes anyway).
+- **Which gateway** (since 1.3.0). The device registers with the first
+  Matrix gateway its server's disco#items lists; a roster transport that
+  is one is taken only when that walk, answered this connection, lists
+  none (a transport is any domain the user was once subscribed to, and
+  the gateway receives the device's keys, its to-device traffic and the
+  key backup). Once registered the gateway is pinned to the account: a
+  server that lists another later, or a roster transport, changes nothing
+  but a warning in the log; the device never moves on its own. One chosen
+  but never registered with (no Matrix user yet) gives way to the one the
+  server lists.
 
 ## Transport
 

@@ -236,6 +236,15 @@ snit::type tacky_matrix {
     # domain -> the features of a gateway that speaks the protocol (its
     # disco#info or the services walk), for GatewayHas.
     variable GwFeat
+    # The Matrix gateways the account's server lists (its disco#items, as
+    # the services walk of this session found them, in its order), and 1
+    # once that walk has answered this session: a roster transport may be
+    # the gateway only when the walk listed none (the Fable review of r13,
+    # H3; ChooseGateway).
+    variable ServerGw {}
+    variable Walked 0
+    # 1 once this session logged the pinned gateway against the server's.
+    variable PinWarned 0
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
     # token -> a value a callback needs that holds a secret (a room key,
@@ -510,6 +519,9 @@ snit::type tacky_matrix {
         set Uploading 0
         set SendBusy [dict create]
         set Fresh [dict create]
+        set ServerGw {}
+        set Walked 0
+        set PinWarned 0
         if {![$self Enabled]} return
         # The domains to ask: the gateway we registered with and the
         # roster's transports (our server's items come as <Services>). A
@@ -530,6 +542,8 @@ snit::type tacky_matrix {
     # same walk every <Ready> starts): a gateway/matrix among them with the
     # feature is a Matrix gateway.
     method OnServices {args} {
+        set Walked 1
+        set ServerGw {}
         foreach svc [dict getdef $args -services {}] {
             set feat [expr {$::tacky::xmpp::client::matrix::NS in [dict getdef $svc features {}]}]
             set ident 0
@@ -539,13 +553,34 @@ snit::type tacky_matrix {
             if {$feat && $ident} {
                 dict set Gw [jid norm [dict get $svc jid]] 1
                 dict set GwFeat [jid norm [dict get $svc jid]] [dict getdef $svc features {}]
+                lappend ServerGw [jid norm [dict get $svc jid]]
                 set found 1
             }
         }
-        if {[info exists found]} {
-            $self Advertise
-            $self Start
+        if {[info exists found]} { $self Advertise }
+        # The walk is in: a gateway to register with may be chosen now
+        # (the server's, or with none listed a roster transport's).
+        $self Start
+    }
+
+    # The gateway to register with when the account has none yet: the first
+    # the server lists that speaks the protocol; only when the server's
+    # walk this session listed none, a roster transport that does (the
+    # Fable review of r13, H3: since Matrix is on by default, any bare
+    # domain the user was ever subscribed to could otherwise become the
+    # account's gateway ahead of the server's and get its keys, to-device
+    # messages and backup). "" while there is none (or the walk has not
+    # answered).
+    method ChooseGateway {} {
+        foreach d $ServerGw {
+            if {[dict getdef $Gw $d ""] eq "1"} { return $d }
         }
+        if {!$Walked || [llength $ServerGw]} { return "" }
+        foreach d [$self Transports] {
+            if {[catch {jid norm $d} n]} continue
+            if {[dict getdef $Gw $n ""] eq "1"} { return $n }
+        }
+        return ""
     }
 
     # A Matrix room joined that this device has not heard of: its
@@ -748,13 +783,25 @@ snit::type tacky_matrix {
     method Start {} {
         if {!$Live || ![$self Enabled]} return
         set gw [$self A gw]
+        if {$gw ne "" && [$self A mxid] eq "" && [llength $ServerGw]
+                && [jid norm $gw] ni $ServerGw && [$self ChooseGateway] ne ""} {
+            # Chosen but never registered with (no Matrix user yet), and the
+            # server lists another: the server's.
+            jlog inform "matrix: $gw was never registered with; the server's gateway is taken instead"
+            set gw ""
+        }
         if {$gw eq ""} {
-            foreach {d v} $Gw {
-                if {$v eq "1"} { set gw $d; break }
-            }
+            set gw [$self ChooseGateway]
             if {$gw eq ""} return
+            if {[$self A gw] ne ""} { $self SetA gw $gw }
         } elseif {[dict getdef $Gw $gw ""] ne "1"} {
             return
+        } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
+            # The gateway this account registered with is pinned: the
+            # server listing another changes nothing but this line, never
+            # a silent switch of where the keys go.
+            set PinWarned 1
+            jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
         }
         # A gateway speaks Matrix: the account's lists are read, once a
         # session.
