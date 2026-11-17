@@ -58,7 +58,8 @@
 # the holder's device id, no sender_fp) and tells the chats as a transfer
 # does. What a device said it has not, or left out, is not asked of it
 # again in this session; a device that answered nothing usable is not
-# asked for DEAF_MS, one at its bound for BOUND_MS.
+# asked for DEAF_MS, one at its bound for BOUND_MS. With something to ask
+# for and nobody to ask it looks again every RETRY_MS, RETRY_MAX times.
 #
 # Tacky API (historyrelay):
 #   ask                        ask now; -> how many messages are asked for
@@ -90,6 +91,12 @@ snit::type tacky_historyrelay {
     # requests.
     typevariable START_MS 10000
     typevariable NEXT_MS 500
+    # How often, and how many times in a row, it looks again for a device
+    # to ask while there is something to ask for and nobody to ask: right
+    # after a sign-in the other devices' presence and caps are often not in
+    # yet, and a device may be deaf for a while.
+    typevariable RETRY_MS 15000
+    typevariable RETRY_MAX 20
     # How long a device that answered nothing usable is not asked again,
     # and one that said it answered us enough this hour.
     typevariable DEAF_MS 600000
@@ -118,6 +125,8 @@ snit::type tacky_historyrelay {
     # 1 while this module tells a chat what it kept (message <CatchupDone>),
     # which is not a catch-up to ask after.
     variable Telling 0
+    # How many times in a row Pump found nobody to ask.
+    variable Idle 0
 
     constructor args {
         $self configurelist $args
@@ -321,6 +330,7 @@ snit::type tacky_historyrelay {
         if {$Telling} return
         if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
+        set Idle 0
         after cancel $Timer
         set Timer [after $START_MS [mymethod Pump]]
     }
@@ -364,6 +374,7 @@ snit::type tacky_historyrelay {
         set n [llength [$self Wanted "" $ASK_MAX]]
         after cancel $Timer
         set Timer ""
+        set Idle 0
         $self Pump
         return $n
     }
@@ -446,9 +457,18 @@ snit::type tacky_historyrelay {
         foreach jid [$self Candidates] {
             if {![llength [$self Wanted $jid 1]]} continue
             set Out [dict create rid "" jid $jid device "" asked {}]
+            set Idle 0
             $client iq request -type get -to $jid -timeout $INFO_TIMEOUT_MS \
                 -payload [j info -ns $NS] -command [mymethod OnInfoAnswer $jid]
             return
+        }
+        # Nobody to ask now. While there is something to ask for, look
+        # again: a device of ours may come online, its caps arrive or its
+        # deafness end. RETRY_MAX times, counted from the last catch-up,
+        # session start, `ask` or request.
+        if {$Idle < $RETRY_MAX && [llength [$self Wanted "" 1]]} {
+            incr Idle
+            $self Soon $RETRY_MS
         }
     }
 

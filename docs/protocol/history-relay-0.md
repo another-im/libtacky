@@ -172,7 +172,11 @@ chats tells many); when an own device that speaks this comes online; when
 the user verifies an own device; when the host says so (`historyrelay
 ask`); once when a history transfer on this device ends. Never while a
 history transfer is under way here (it would fetch twice); what the
-transfer did not bring is asked of the others when it ends.
+transfer did not bring is asked of the others when it ends. While there is
+something to ask for and no device to ask (right after a sign-in the other
+devices' presence and caps are often not in yet, or the ones there are
+deaf), it looks again every 15 s, 20 times in a row at most, counted from
+the last of the above or the last request.
 
 A message asked of a device is not asked of that device again in the
 session, whatever came of it. A device that refused, did not answer within

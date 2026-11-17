@@ -37,6 +37,8 @@ set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     ::drafts_h::cleanup
     unset -nocomplain ::hr_catchups ::hr_events ::hr_online ::hr_keys ::hr_show ::hr_busy
     set ::tacky_historyrelay::Skew 0
+    set ::tacky_historyrelay::RETRY_MS 15000
+    set ::tacky_historyrelay::RETRY_MAX 20
     set ::hr_peer $::acc/laptop
 }]
 
@@ -394,8 +396,9 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [hr_msg 7000000 bob@example.com "nobody asked for this"]] \
             {{bob@example.com s3000000 o3000000}}
         hr_until {[llength $::hr_events]}
-        # The next look is NEXT_MS away, not a catch-up's START_MS.
-        hr_until {[set [$::_client historyrelay info vars Timer]] eq ""}
+        # The next look is NEXT_MS away, not a catch-up's START_MS: it
+        # finds nobody left to ask and counts that.
+        hr_until {[set [$::_client historyrelay info vars Idle]] > 0}
         set store [list $::_client message messagestore]
         set rows [lmap m [{*}$store rows bob@example.com] {
             if {[dict get $m body] eq ""} continue
@@ -659,3 +662,29 @@ test history-relay-asks-after-a-catch-up {a catch-up that stored something start
         }
         list $off [xsearch [hr_written info] -get @to] [catch {$::_client historyrelay ask}]
     } -result [list {} $hr_peer 0]
+
+test history-relay-looks-again-when-nobody-is-there {with something to ask for and no device to ask, it looks again a while later, so a device whose presence comes after the first look is asked; with nobody ever there it stops after so many looks} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set ::tacky_historyrelay::RETRY_MS 20
+        set ::tacky_historyrelay::RETRY_MAX 3
+        set idle [$::_client historyrelay info vars Idle]
+        set timer [$::_client historyrelay info vars Timer]
+        # Nobody online: three looks, then nothing pending.
+        set ::hr_online {}
+        $::_client historyrelay ask
+        hr_until {[set $idle] == 3 && [set $timer] eq ""}
+        after 60
+        update
+        set out [list [set $idle] [set $timer] [llength [hr_infos]]]
+        # Nobody at the first look; the laptop's presence (not its event)
+        # comes before the next.
+        $::_client historyrelay ask
+        set ::hr_online [list $::hr_peer]
+        hr_until {[llength [hr_infos]] > 0}
+        lappend out [hr_infos] [set $idle]
+    } -result [list 3 {} 0 user@example.com/laptop 0]
