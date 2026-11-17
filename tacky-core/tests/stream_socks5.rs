@@ -167,6 +167,35 @@ fn through_a_proxy_nothing_is_looked_up_around_it() {
     assert!(hm.accept().is_err(), "host-meta was fetched around the proxy");
 }
 
+/// XEP-0495 on (the default since 1.3.0) changes nothing through a proxy:
+/// an SRV set that would be raced is never asked for, nothing is resolved
+/// here, and the proxy is dialled once and asked for the domain by name,
+/// as with it off (RFC 1928, the proxy resolves).
+#[test]
+fn happy_eyeballs_through_a_proxy_dials_the_proxy_once() {
+    use tacky_core::stream::srv::SrvRecord;
+    let (proxy, asked) = forwarding_proxy(true);
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let counted = lookups.clone();
+    let mut cfg = Config::new("example.invalid", Endpoint::Srv, TlsPolicy::Required);
+    cfg.srv_lookup = Some(SrvLookup(Arc::new(move |_: &str| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(["a.example.invalid", "b.example.invalid"]
+            .iter()
+            .map(|t| SrvRecord { priority: 0, weight: 0, port: 5222, target: (*t).into(), direct_tls: false })
+            .collect())
+    })));
+    cfg.happy_eyeballs = true;
+    cfg.proxy = Some(proxy);
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (closed, _) = until(&mut s, |e| matches!(e, Event::Closed(..)));
+    let Event::Closed(code, reason) = closed else { unreachable!() };
+    assert_eq!(code, ClosedCode::Resolve, "{reason}");
+    assert_eq!(*asked.lock().unwrap(), vec!["example.invalid:5222".to_owned()]);
+    assert_eq!(lookups.load(Ordering::SeqCst), 0, "an SRV lookup went around the proxy");
+}
+
 #[test]
 fn a_dead_proxy_fails_the_dial_and_nothing_is_dialled_directly() {
     let r = relay::spawn(RelayConfig::echo(Mode::Direct));
