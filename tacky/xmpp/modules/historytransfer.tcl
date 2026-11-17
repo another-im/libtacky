@@ -81,7 +81,7 @@
 # proves nothing; the code does.
 #
 # Nothing is asked twice at once: a device answers one request at a time
-# (resource-constraint), and after a request that was cancelled or ran out
+# (resource-constraint; one not revealed yet gives way to the next), and after a request that was cancelled or ran out
 # unconfirmed the next one is refused for PROMPT_GAP_MS, and the next from
 # the same requesting device for a gap that doubles with each such request
 # (PROMPT_GAP_MS, then twice that, up to PROMPT_MAX_MS; forgotten when a
@@ -301,8 +301,9 @@ snit::type tacky_historytransfer {
     }
 
     # End the transfer of $role (out|in) for $reason; $notify tells the
-    # other device.
-    method Fail {role reason {notify 0}} {
+    # other device. $hold 0: a request that gives way to the next one, which
+    # the gap after an unconfirmed request must not then refuse.
+    method Fail {role reason {notify 0} {hold 1}} {
         upvar 0 [expr {$role eq "out" ? "Out" : "In"}] t
         if {$t eq ""} return
         set sid [dict get $t sid]
@@ -317,7 +318,7 @@ snit::type tacky_historytransfer {
         }
         $self Sweep $t
         if {$role eq "in" && [dict get $t state] in {committed asked}} {
-            set Refused [clock milliseconds]
+            if {$hold} { set Refused [clock milliseconds] }
             set dev [dict get $t device]
             set gap [expr {[dict exists $Backoff $dev]
                 ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
@@ -330,7 +331,7 @@ snit::type tacky_historytransfer {
                 }
                 dict unset Backoff $first
             }
-            dict set Backoff $dev [dict create gap $gap until [expr {$Refused + $gap}]]
+            dict set Backoff $dev [dict create gap $gap until [expr {[clock milliseconds] + $gap}]]
         }
         set t ""
         if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
@@ -534,6 +535,11 @@ snit::type tacky_historytransfer {
         if {![regexp {^[0-9a-f]{32}$} $sid] || ![::xmpp::client::omemo::isDeviceId $dev]
                 || $dev == [$h device_id] || [catch {binary decode base64 -strict $commit} commit]
                 || [string length $commit] != 32} { ::tacky::xmpp::fail bad-request }
+        # A request not revealed yet was shown to nobody: it gives way to
+        # this one (cancelled, its device backed off), or asking again and
+        # never revealing would keep every other device out, unseen. The
+        # count of exchanges bounds how often that can be done.
+        if {$In ne "" && [dict get $In state] eq "committed"} { $self Fail in cancelled 1 0 }
         if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
         set now [clock milliseconds]
         if {$now - $Refused < $PROMPT_GAP_MS

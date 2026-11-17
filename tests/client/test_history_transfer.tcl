@@ -498,6 +498,22 @@ test history-transfer-sender-answers-one-request-at-a-time {a second request whi
             [xsearch [ht_answer r3] error resource-constraint -get tag] [ht_row 777]
     } -result [list resource-constraint * 1 resource-constraint {undecided 0}] -match glob
 
+test history-transfer-sender-lets-an-unrevealed-request-give-way {a request whose key was not revealed yet was shown to nobody: the next request takes its place, from another device at once, and the first is cancelled with its device backed off} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set first [ht_sid]
+        ht_iq set r1 [ht_request $first 777]
+        set second [ht_sid]
+        ht_iq set r2 [ht_request $second 888] $acc/desk
+        list [xsearch [ht_answer r1] -get @type] [xsearch [ht_answer r2] -get @type] \
+            [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $first}] [xsearch [ht_written cancel] -get @to] \
+            [expr {[ht_event <Failed>] eq [list -id $first -role sender -reason cancelled]}] \
+            [dict exists [set [lindex [$::_client historytransfer info vars Backoff] 0]] 777] \
+            [$::_client historytransfer active]
+    } -result [list result result 1 $ht_peer 1 1 1]
+
 test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each request of a device that ended unconfirmed its next one waits twice as long, up to an hour, while another device of ours is not held back} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]

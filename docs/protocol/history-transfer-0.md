@@ -73,7 +73,7 @@ receiver once its `<reveal/>` was answered (`<Accepted>`).
 The sender refuses the request (`OnRequest`): `<service-unavailable/>`
 with no OMEMO identity, `<bad-request/>` for a malformed `sid`, `device` or
 `commit` or its own device id, `<resource-constraint/>` while another
-request waits, too soon after one that ended unconfirmed, or past the count
+request that was revealed is under way, too soon after one that ended unconfirmed, or past the count
 of exchanges (section 3.8),
 `<item-not-found/>` when OMEMO pinned no key for device `R` of this
 account (its bundle is then asked for). A `<reveal/>` for no transfer
@@ -269,7 +269,12 @@ minutes, a confirmed transfer after an hour; both tell the other side so.
 One rule, in three parts, all answered `<resource-constraint/>` before any
 transfer key goes out (`OnRequest`):
 
-- A device answers one request at a time.
+- A device answers one request at a time. A request whose key was not
+  revealed yet was shown to nobody: a new request takes its place, and
+  the one it displaced is cancelled (`<cancel/>`) with its device backed
+  off as below, though the 30 s for every device does not then refuse
+  the new one. Without that, asking again and never revealing would keep
+  every other device out, unseen; the count of exchanges bounds it.
 - After a request that was cancelled or ran out before both confirmed, the
   sender refuses every request for 30 s, and the next one from the same
   requesting device for a gap that starts at 30 s and doubles with each
