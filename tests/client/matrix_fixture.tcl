@@ -85,6 +85,9 @@ proc ::mxg::reset {} {
     set ::mxg::BkEtag 0
     set ::mxg::BkPage 100
     set ::mxg::BkPuts {}
+    # The gateway's <sent/> also to the account's other devices (since
+    # 1.3.0): 0 not, after (after the server's carbon), before (ahead of it).
+    set ::mxg::SentCopies 0
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -631,6 +634,7 @@ proc ::mxg::message {cl s} {
             j no-store -ns urn:xmpp:hints
         }]
         ::mxg::peer::onRoomEvent $room $evid [xsearch $ev -get @type] [::mxg::M jparse [xsearch $ev -get body]]
+        if {$::mxg::SentCopies eq "before"} { ::mxg::sentCopies $cl $id $evid $room }
     }
     if {$::mxg::Carbons} {
         foreach other {c e} {
@@ -644,6 +648,18 @@ proc ::mxg::message {cl s} {
                 }
             }]
         }
+    }
+    if {$ev ne "" && $::mxg::SentCopies eq "after"} { ::mxg::sentCopies $cl $id $evid $room }
+}
+
+# The gateway's <sent/> of CL's event to the account's other online devices.
+proc ::mxg::sentCopies {cl id evid room} {
+    foreach other {c e} {
+        if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf} continue
+        $other conn feed [j message -from $::mxg::GW -to [full $other] {
+            j sent -ns $::mxg::NS -id $id -event $evid -room $room
+            j no-store -ns urn:xmpp:hints
+        }]
     }
 }
 
@@ -775,7 +791,7 @@ proc ::mxg::peer::say {dev room text {extra {}} {share 1}} {
 # bytes AES-CTR encrypted under a fresh key, the ciphertext on his
 # homeserver (here a blob the gateway re-hosts under the account's store,
 # mxc -> url) and the EncryptedFile inside the Megolm event; the event id.
-proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
+proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0} {caption ""}} {
     set g [outbound $dev $room $share]
     set enc [::mxg::M encrypt_file $bytes]
     set n [incr ::mxg::NextBlob]
@@ -785,7 +801,7 @@ proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
     dict set ::mxg::MxcUrl $mxc $url
     set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr $mxc]]
     set kind [expr {[string match image/* $mime] ? "image" : "file"}]
-    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj]
+    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj "" $caption]
     sayContent $dev $room m.room.message $content $g
 }
 
@@ -956,8 +972,7 @@ proc ::mxg::makeEnv {{extra {}} {setup {}}} {
         -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
             -owner ::mxg::owner} \
         -extra-setup [string cat {
-        # Off by default since 1.2.0 (the gateway ships in 1.3): the suites
-        # run with it on, as a host's experimental setting turns it.
+        # On (unset is on since 1.3.0; 0 in 1.2), said outright.
         [c cget -owner] setting set -key matrix_e2e_enabled -value 1
         c matrix OnSetting matrix_e2e_enabled 1
         set ::mxg::dir [makeDirectory matrix]

@@ -50,8 +50,13 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   advertises `urn:tacky:matrix-e2e:0#calls` on `G` and its user JIDs; a 1:1
   chat on such a gateway is callable.
 - The device advertises `urn:tacky:matrix-e2e:0` in its XEP-0115 caps while
-  the installation setting `matrix_e2e_enabled` is `1` (unset is `0` since
-  1.2.0; the gateway ships in 1.3).
+  the installation setting `matrix_e2e_enabled` is not `0` (unset is on since
+  1.3.0; it was off in 1.2) and it has a gateway: one it registered with, or
+  one found through its server's disco#items or the roster's transports.
+  Until then it sends the gateway nothing and registers no device (since
+  1.3.0: an account whose server has no Matrix gateway costs one disco#info
+  per roster transport a connect, shared with the client's other askers for
+  the session, beside the walk of the server's items it makes anyway).
 
 ## Transport
 
@@ -123,7 +128,12 @@ Device to gateway, a Megolm event:
 sender's full JID with `<message><sent xmlns='urn:tacky:matrix-e2e:0' id='a1b2'
 event='$evid' room='!…'/><no-store xmlns='urn:xmpp:hints'/></message>`, or an
 error stanza (`not-acceptable` + `<not-encrypted/>` for a plain body into an
-encrypted room). The `<body>` is a fallback for other clients of the
+encrypted room). Since 1.3.0 the gateway sends the same `<sent/>` message
+to each other resource of the account bound to a Matrix device (`<device/>`),
+so the account's other devices, which read the event as a carbon named by
+its XMPP id, learn its event id as Matrix's own devices do from their sync;
+a device takes a `<sent/>` naming an id it did not send as such (below,
+Reactions). The `<body>` is a fallback for other clients of the
 account. The Megolm plaintext is `{type: m.room.message, content: {msgtype:
 m.text, body, m.relates_to?, "net.process-one.xmpp-id": id}, room_id}`; an
 edit's content carries `m.new_content` and `m.relates_to` `m.replace`, and
@@ -217,7 +227,7 @@ there when the event comes. An item naming another device id is answered
 `not-acceptable` + `<not-mine/>`, except a device id this installation
 had before (a `<device-deleted/>` or a reinstall started it over), whose
 items are answered `result` and dropped so that queue drains; with
-`matrix_e2e_enabled` at 0 or unset every item is answered `service-unavailable`.
+`matrix_e2e_enabled` at 0 every item is answered `service-unavailable`.
 An Olm message from a device whose keys are not here yet stays in the
 device's inbox, and the items after it wait, until its keys are answered.
 
@@ -305,11 +315,18 @@ plaintext of an encrypted file.
   attachment url is the mxc with the key, iv and hash in its fragment
   (`mxc://server/id#<hex iv><hex key><hex sha256>`, 160 hex digits), the
   shape in which the key is kept on the device and in the account's
-  archive, as an `aesgcm://` url's is; it is redacted from every log. An
-  album is each file as its own event, then its caption as a text.
+  archive, as an `aesgcm://` url's is; it is redacted from every log. A
+  caption is Matrix's own (since 1.3.0; spec v1.10, MSC2530): the file's
+  content carries the caption as `body` and the file's name as `filename`,
+  and a reply goes on that event; an album is each file as its own event,
+  the caption on the last file's `body`. Until 1.2 a caption went as a
+  text after its file (and an album's after its files).
 - Receiving: a media content's `file` (or a plain `url`) becomes a
   XEP-0447 share on the row (the XEP-0446 metadata from `info`, one
-  `url-data` source naming the mxc), fetched when the host asks or
+  `url-data` source naming the mxc; since 1.3.0 a `body` beside a
+  `filename` that is another text is the row's caption, as an album's
+  caption lands; a `body` with no `filename` is the name, as Element wrote
+  it before spec v1.10), fetched when the host asks or
   automatically: the device asks the gateway where its copy is
   (`<media-fetch/>`: the gateway fetches a remote file through the
   federation's authenticated media once and keeps it in the server's upload
@@ -337,6 +354,54 @@ emoji alone back. Our own reaction to our own message also carries
 `org.tacky.reacts_to_xmpp_id` (the message's XMPP id), which our other
 devices, that read the message through a carbon, know it by, as an edit's
 `org.tacky.replaces_xmpp_id`; Matrix clients ignore it.
+
+Since 1.3.0 a reaction is taken back from any device of the account. A
+device keeps our reaction made on another device under the XMPP id of its
+carbon until a `<sent/>` naming that id (Room events, above) tells its
+event id, which it is known by from then on, the `<sent/>` coming before
+the carbon or after it; a device the `<sent/>` did not reach (it was away,
+or the gateway is older) asks `<event-id id='XMPP-ID'/>` before it redacts.
+A `<sent/>` naming our message sent from another device likewise makes its
+event id an alias of the row the carbon made, so a peer's reaction or reply
+naming that event finds it there. Each device applies its own take-back
+when the gateway answers the `<redact/>`; the account's other devices learn
+of it only when the gateway hands them our redaction.
+## Forwards
+
+Since 1.3.0. A forward into an encrypted room is what Element sends: the
+content as it is, with no quote header ("Forwarded from ..." is not
+Matrix's) and no `m.relates_to` -- an `m.text` of the original's words,
+and a file as a media event of its own (Media, above: its bytes,
+decrypted here when they came encrypted, encrypted under a fresh key and
+uploaded anew; the original's words its caption). The XEP-0297 meaning
+(who wrote it, when, its ids) stays on the device's own row; nothing of it
+goes on the wire, so the account's other devices read the event as a
+message of ours. A forward out of an encrypted room into an XMPP chat is
+refused (a file's key rides in its mxc url).
+
+## Locations
+
+Since 1.3.0. A place in an encrypted room is Matrix's `m.location` inside
+Megolm: `body` the device's text for it (the place's name, when it has
+one, over its geo: URI), `geo_uri` an RFC 5870 `geo:LAT,LON;u=METRES` URI
+and MSC3488's `org.matrix.msc3488.location` `{uri, description?}` (the
+same URI, the place's name), with `m.relates_to` `m.in_reply_to` on a
+reply. An `m.location` received is read from MSC3488's `uri` first, else
+`geo_uri` (WGS84 only, `u=` the accuracy), and becomes the row an XMPP
+peer's XEP-0080 `<geoloc/>` makes (its `description` the place's name);
+one with no valid point is text naming its msgtype.
+
+## Stickers
+
+Since 1.3.0. A sticker in an encrypted room is Matrix's `m.sticker` event
+inside Megolm (an event type, no msgtype): `body` the sticker's name,
+`info` its `mimetype`, `size`, `w` and `h`, and its picture as an
+EncryptedFile in `file`, encrypted and uploaded as a file's (Media, above;
+the device takes the picture's bytes from where it holds them, or fetches
+them from the sticker's url once). The pack stays ours: the row keeps it,
+the event names none. An `m.sticker` received (its `file`, or a plain
+`url`) becomes the row a XEP-0449 sticker makes, its picture the share, no
+pack; one with no well-formed picture is text naming it.
 
 ## Calls
 
@@ -463,9 +528,8 @@ What the device does:
 
 ## Not here
 
-Forwards and read receipts
-inside encrypted rooms, Matrix's own media caption (a `body`
-beside `filename`: a caption goes as a text after its file), thumbnails
+Read receipts inside
+encrypted rooms, thumbnails
 the gateway would make (the original stands in), MatrixRTC ([matrix-rtc-0.md](matrix-rtc-0.md)). A new device reads history from before it
 existed only when an older device of the account answers its key
 requests or the account's key backup holds their sessions.

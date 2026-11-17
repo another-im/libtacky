@@ -9534,8 +9534,18 @@ snit::type tacky_message {
     tackymethod forward {args} {
         set args [$self RowArgs $args]
         array set opts $args
-        $self RefuseSecret $opts(-chat) "forwarding"
-        $self RefuseSecret $opts(-to) "forwarding"
+        # Into an encrypted Matrix chat (since 1.3.0) the forward is
+        # Matrix's (matrix.tcl Forward), from any chat but a private one;
+        # out of one into another chat it stays refused (its file's key
+        # rides in its mxc url).
+        set intoMatrix [$self MatrixRoutes $opts(-to)]
+        if {$intoMatrix} {
+            set private [$self PrivateChat $opts(-chat)]
+            if {$private ne ""} { $client $private RefuseWrite forwarding }
+        } else {
+            $self RefuseSecret $opts(-chat) "forwarding"
+            $self RefuseSecret $opts(-to) "forwarding"
+        }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
         set target   $opts(-to)
@@ -9563,6 +9573,9 @@ snit::type tacky_message {
         # not whoever forwarded it last (ForwardOfForward).
         set header [$self ForwardOfForward $row $header]
         set share [ForwardShare $row]
+        if {$intoMatrix} {
+            return [$client matrix Forward $target $header $origBody $share]
+        }
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]

@@ -10,6 +10,11 @@
 # romeo's device through the gateway's to-device queue and answers every
 # text with "echo: " and the text. Everything crosses the server: iqs
 # between the device's full JID and the gateway, room events as messages.
+# Since 1.3.0 also a forward (text and file), a location, a sticker and a
+# caption both ways, and a reaction known by its carbon's XMPP id getting
+# its event id from the gateway's <sent/> or <event-id/>; the device's own
+# files go up to the rig's https upload store (tls_ca_file the launcher's
+# certificate).
 # protocols: olm
 package require tcltest
 namespace import ::tcltest::*
@@ -56,7 +61,7 @@ namespace eval ::test::mx_int {
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
         set G [dict create devices {} otks {} device "" full "" room "" encrypted 0 seq 0 \
-            texts {} sent {} evseq 0 media {} blobs {} mxcs {} calls {} plain 0]
+            texts {} sent {} evseq 0 media {} blobs {} mxcs {} calls {} plain 0 reads {} redacts {}]
         set ::test::mx_int::Fetched {}
         set acc [::tacky::olm account new]
         ::tacky::olm account generate_one_time_keys $acc 3
@@ -259,6 +264,7 @@ namespace eval ::test::mx_int {
                 tacky::xmpp::component reply $h $req [roomInfo]
             }
             redact {
+                dict lappend G redacts [attr $q event]
                 tacky::xmpp::component reply $h $req [j sent -ns $NS -event "\$red1"]
             }
             resume {
@@ -325,10 +331,28 @@ namespace eval ::test::mx_int {
             set [namespace current]::tick 1
             return
         }
+        # What bob read, every event: {type content}; a text he answers.
+        dict lappend G reads [list [M jval $p type] [M jget $p content]]
+        if {[M jval $p type] ne "m.room.message" || [M jval $p content msgtype] ne "m.text"} {
+            set [namespace current]::tick 1
+            return
+        }
         set text [M jval $p content body]
         dict lappend G texts $text
         bobSays "echo: $text"
     }
+
+    # The last event of TYPE bob read: its content, "" for none.
+    proc bobRead {type} {
+        variable G
+        set out ""
+        foreach r [dict get $G reads] {
+            if {[lindex $r 0] eq $type} { set out [lindex $r 1] }
+        }
+        return $out
+    }
+    # How many events bob read.
+    proc bobReadCount {} { llength [dict get $::test::mx_int::G reads] }
 
     # Bob writes to romeo: his session's key shared to romeo's device first.
     proc bobSays {text} {
@@ -485,9 +509,11 @@ namespace eval ::test::mx_int {
         httpUp
         componentUp
         server_tacky
-        # Off by default since 1.2.0 (the gateway ships in 1.3): the suite
-        # turns it on as a host's experimental setting would.
+        # On (unset is on since 1.3.0), said outright.
         tacky setting set -key matrix_e2e_enabled -value 1
+        # The rig's upload store (a file of ours goes up there) is https
+        # under the launcher's certificate.
+        tacky setting set -key tls_ca_file -value [server_tls_ca]
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account enable -acc $ROMEO
         wait_events {
@@ -528,6 +554,7 @@ namespace eval ::test::mx_int {
             }
         }
         catch {tacky setting set -key matrix_e2e_enabled -value ""}
+        catch {tacky setting set -key tls_ca_file -value ""}
         catch {tacky destroy}
         httpDown
     }
@@ -644,6 +671,161 @@ namespace eval ::test::mx_int {
             until { expr {$::test::mx_int::landed ne ""} } 1
             lappend out $::test::mx_int::landed
         } -result {matrix letter.txt 4200 text/plain 1 ok 1 1 {decrypt: the file's SHA-256 does not match}}
+
+    # ---- since 1.3.0: forwards, locations, stickers, captions, reactions ------
+
+    # A blob of the test's HTTP server at PATH holding BYTES: its url.
+    proc blob {path bytes} {
+        variable G
+        variable HttpPort
+        set url http://127.0.0.1:$HttpPort/$path
+        dict set G blobs $url $bytes
+        return $url
+    }
+
+    # The DM up and bob's Megolm session with it (his echo of TEXT read).
+    proc dmUp {acc text} {
+        $acc message send -chat [bobJid] -body $text
+        if {[until { expr {"echo: $text" in [bodies $acc [bobJid]]} } 1] ne 1} { error "no echo of $text" }
+    }
+
+    test matrix-int-a-forward-is-what-was-said \
+        {romeo forwards bob's echo and bob's file into the encrypted DM: an m.text of the words alone (no m.relates_to), and the file fetched through <media-fetch/>, decrypted, encrypted anew, uploaded to the account's store and sent as an m.file of its own under a new mxc; the forward header on romeo's rows} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            set acc [tacky client $ROMEO]
+            dmUp $acc "o happy dagger"
+            set echo [lindex [rows $acc [bobJid]] end]
+            set n [bobReadCount]
+            $acc message forward -chat [bobJid] -timestamp [dict get $echo timestamp] -to [bobJid]
+            until { expr {[bobReadCount] > $n} } 1
+            set c [bobRead m.room.message]
+            set out [list [M jval $c msgtype] [M jval $c body] [M jhas $c m.relates_to] \
+                [llength [lmap r [rows $acc [bobJid]] { if {[dict get $r forward] eq ""} continue; set r }]]]
+            bobSendsFile dagger.txt [string repeat "thy drugs are quick " 40] text/plain
+            set n [llength [rows $acc [bobJid]]]
+            until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
+            set frow [lindex [rows $acc [bobJid]] end]
+            set reads [bobReadCount]
+            $acc message forward -chat [bobJid] -timestamp [dict get $frow timestamp] -to [bobJid]
+            until { expr {[M jval [bobRead m.room.message] msgtype] eq "m.file"} } 1
+            set c [bobRead m.room.message]
+            lappend out [M jval $c msgtype] [M jval $c body] [string match mxc://example.local/* [M jval $c file url]] \
+                [llength $::test::mx_int::Fetched]
+        } -result {m.text {echo: o happy dagger} 0 1 m.file dagger.txt 1 1}
+
+    test matrix-int-a-location-both-ways \
+        {romeo's send_location is an m.location with its geo: URI and MSC3488's location in Megolm; bob's m.location is a location row on romeo's device} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            set acc [tacky client $ROMEO]
+            dmUp $acc "where art thou"
+            tacky message send_location -acc $ROMEO -jid [bobJid] -lat 45.4384 -lon 10.9916 -name Verona
+            until { expr {[bobRead m.room.message] ne "" && [M jval [bobRead m.room.message] msgtype] eq "m.location"} } 1
+            set c [bobRead m.room.message]
+            set out [list [M jval $c geo_uri] [M jval $c org.matrix.msc3488.location description]]
+            set n [llength [rows $acc [bobJid]]]
+            bobEvent m.room.message [M location_content "geo:43.7696,11.2558;u=15" "Florence" "Florence"]
+            until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
+            set m [lindex [dict get [$acc message messagestore get latest [bobJid]] messages] end]
+            lappend out [dict get $m content type] [dict get $m content lat] [dict get $m content name]
+        } -result {geo:45.4384,10.9916 Verona location 43.7696 Florence}
+
+    test matrix-int-a-sticker-both-ways \
+        {romeo's sticker (its picture from its url) is an m.sticker with its picture an EncryptedFile on the account's store; bob's m.sticker is a sticker row on romeo's device} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            set acc [tacky client $ROMEO]
+            dmUp $acc "a token"
+            set png [string repeat "\x89PNG rose " 40]
+            set url [blob pack/rose.png $png]
+            $acc message send -chat [bobJid] -body Rose -sticker [dict create pack p1 \
+                attachment [dict create url $url mime image/png desc Rose width 64 height 64 size [string length $png]]]
+            until { expr {[bobRead m.sticker] ne ""} } 1
+            set c [bobRead m.sticker]
+            set out [list [M jval $c body] [M jval $c info mimetype] [string match mxc://example.local/* [M jval $c file url]] \
+                [dict get [lindex [rows $acc [bobJid]] end] sticker]]
+            set enc [M encrypt_file $png]
+            set mxc mxc://matrix.org/bobsticker
+            dict set G media $mxc [blob bob/sticker.png [dict get $enc ciphertext]]
+            set n [llength [rows $acc [bobJid]]]
+            bobEvent m.sticker [M sticker_content Cat image/png [string length $png] 64 64 \
+                [M jput [dict get $enc file] url [M jstr $mxc]]]
+            until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
+            set r [lindex [rows $acc [bobJid]] end]
+            lappend out [dict get $r sticker] [dict get $r body] [dict get [lindex [dict get $r attachments] 0] mime]
+        } -result {Rose image/png 1 1 1 Cat image/png}
+
+    test matrix-int-a-caption-is-the-files-body \
+        {romeo's send_file -caption is one m.file whose body is the caption and filename the name (MSC2530); bob's m.image whose body differs from its filename is a row whose body is the caption} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            set acc [tacky client $ROMEO]
+            dmUp $acc "a letter"
+            set dir [makeDirectory mxcap]
+            set path [file join $dir letter.txt]
+            set f [open $path wb]; puts -nonewline $f "good night, good night"; close $f
+            set n [bobReadCount]
+            tacky message send_file -acc $ROMEO -chat [bobJid] -path $path -caption "parting is such sweet sorrow"
+            until { expr {[M jval [bobRead m.room.message] msgtype] eq "m.file"} } 1
+            set c [bobRead m.room.message]
+            set out [list [M jval $c body] [M jval $c filename] [expr {[bobReadCount] - $n}]]
+            set enc [M encrypt_file "picture bytes"]
+            set mxc mxc://matrix.org/bobpic
+            dict set G media $mxc [blob bob/pic.png [dict get $enc ciphertext]]
+            set k [llength [rows $acc [bobJid]]]
+            bobEvent m.room.message [M media_content image balcony.png image/png 13 0 0 0 \
+                [M jput [dict get $enc file] url [M jstr $mxc]] "" "the balcony"]
+            until { llength [rows $acc [bobJid]] } [expr {$k + 1}]
+            set r [lindex [rows $acc [bobJid]] end]
+            lappend out [dict get $r body] [dict get [lindex [dict get $r attachments] 0] name]
+        } -cleanup { removeDirectory mxcap; ::test::mx_int::cleanup } \
+          -result {{parting is such sweet sorrow} letter.txt 1 {the balcony} balcony.png}
+
+    test matrix-int-a-reaction-known-by-its-xmpp-id \
+        {a reaction this device knows only by the XMPP id of its carbon (as one made on another device): the gateway's <sent/> naming that id, crossing the server, gives it its event id back; one with no such <sent/> asks <event-id/> through the server and redacts the right event} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            variable C
+            variable NS
+            set acc [tacky client $ROMEO]
+            dmUp $acc "react to this"
+            set ts [dict get [lindex [rows $acc [bobJid]] end] timestamp]
+            set oidOf {apply {{evid} { dict for {k v} [dict get $::test::mx_int::G sent] { if {$v eq $evid} { return $k } }; return "" }}}
+            # One: the <sent/> a gateway sends the account's other devices.
+            set before [dict get $G evseq]
+            $acc message react -chat [bobJid] -timestamp $ts -emoji 👍
+            until { expr {[dict get $G evseq] > $before} } 1
+            set ev1 "\$e[dict get $G evseq]"
+            until { $acc matrix Has reactev/$ev1 } 1
+            set oid1 [{*}$oidOf $ev1]
+            $acc matrix RekeyReaction $ev1 $oid1
+            tacky::xmpp::component send $C [j message -to [dict get $G full] {
+                j sent -ns $NS -id $oid1 -event $ev1 -room [dict get $G room]
+                j no-store -ns urn:xmpp:hints
+            }]
+            set out [list [until { $acc matrix Has reactev/$ev1 } 1]]
+            # Two: no <sent/>; the take-back asks first.
+            set before [dict get $G evseq]
+            $acc message react -chat [bobJid] -timestamp $ts -emoji 🎉
+            until { expr {[dict get $G evseq] > $before} } 1
+            set ev2 "\$e[dict get $G evseq]"
+            until { $acc matrix Has reactev/$ev2 } 1
+            $acc matrix RekeyReaction $ev2 [{*}$oidOf $ev2]
+            $acc message react -chat [bobJid] -timestamp $ts -emoji 🎉
+            lappend out [until { expr {$ev2 in [dict get $G redacts]} } 1] \
+                [lsort [dict keys [$acc message messagestore reactionsForMessage [bobJid] $ts]]]
+        } -result {1 1 👍}
 
     # ---- Matrix 1:1 calls (design §10.2) -------------------------------------
     #

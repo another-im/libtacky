@@ -184,8 +184,7 @@ test webxdc-a-secret-chat-gets-no-update-in-the-clear \
         set mxChat bob%matrix.org@mx.example
         dict set [$::_client.otr info vars Chats] $otrChat {}
         dict set [$::_client.mtproto info vars Chats] $mtChat {}
-        # Matrix is off by default since 1.2.0: on, as a host's
-        # experimental setting turns it.
+        # On (unset is on since 1.3.0), said outright.
         tacky setting set -key matrix_e2e_enabled -value 1
         dict set [$::_client.matrix info vars Gw] mx.example 1
         $::_client omemo set_enabled -jid $mxChat -value 0

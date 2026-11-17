@@ -361,7 +361,7 @@ test storm-matrix-lists-once-a-matrix-gateway-is-seen \
     {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} -constraints {omemoBuilt olmBuilt} \
     {*}$storm_env -body {
         set ::storm::GwType matrix
-        # Off by default since 1.2.0: on, as a host's experimental setting.
+        # On (unset is on since 1.3.0), said outright.
         [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
         $::_client matrix OnSetting matrix_e2e_enabled 1
         set first [::storm::own_nodes [::storm::connect]]

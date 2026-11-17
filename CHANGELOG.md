@@ -75,6 +75,42 @@ Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
   over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
   held against libolm's vectors.
+- Matrix is on by default: `matrix_e2e_enabled` unset is `1` (it was
+  `0` in 1.2). An account whose server has no Matrix gateway registers
+  no device, uploads no keys and advertises neither
+  `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
+  found among its server's items or roster transports; `0` still turns
+  it all off. The cross-signing seeds still reach only the own devices
+  the user verified.
+- A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,
+  spec v1.10): the file event's `body` beside its `filename`, a reply on
+  that event, an album's caption on its last file, where 1.2 sent a text
+  after the file. A received `body` beside a `filename` that differs is
+  the row's body, its caption.
+- `message send_location` into an encrypted Matrix chat sends an
+  `m.location` (geo_uri and MSC3488's location, the place's name) where
+  it was refused `{MATRIX REFUSED location}`; an `m.location` received
+  is a location row as an XMPP peer's `<geoloc/>` makes, also when its
+  key comes late.
+- `stickers send` into an encrypted Matrix chat sends an `m.sticker`
+  (body the sticker's name, info its type and size, the picture an
+  EncryptedFile uploaded as a file's) where it was refused; an
+  `m.sticker` received is a XEP-0449 sticker row with no pack.
+- `message forward` into an encrypted Matrix chat (from any chat but an
+  OTR or MTProto one) sends what was said as it is, as Element forwards:
+  an `m.text` of its words, a file as a media event of its own,
+  encrypted and uploaded anew; the forward header stays on our row. A
+  forward out of an encrypted Matrix chat into another chat is still
+  refused `{MATRIX REFUSED forward}`.
+- A Matrix reaction is taken back from any of the account's devices:
+  a device keeps our reaction made elsewhere under its carbon's XMPP id
+  until the gateway's `<sent/>` (now sent to every device of the
+  account bound to the gateway) tells its event id, or asks
+  `<event-id/>` before redacting; a peer's reaction or reply to our
+  message sent from another device is matched by that event id.
+- A Matrix chat whose room a device knows only from the Megolm session
+  of our own carbon counts as encrypted (it counted as plain, and that
+  device's next send went the plain way).
 
 ## 1.2.15 — 2026-11-17
 

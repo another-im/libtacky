@@ -66,6 +66,8 @@
 #                           call key out of Olm goes to matrixrtc OnKey, a
 #                           ring or decline out of Megolm to OnRoomEvent
 #   OnSetting KEY VALUE     matrix_e2e_enabled
+#   Advertised              1 while urn:tacky:matrix-e2e:0 is in our caps: on,
+#                           and a gateway registered with or found (matrixrtc.tcl)
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
 #   account               {device_id mxid gw registered fb_prev_at retired ...}
@@ -115,10 +117,15 @@
 #      from an own verified device, and a key request is answered only to one.
 #   5. A gateway item is taken (stored) before its iq is answered and
 #      processed after; its seq deduplicates a redelivery.
-#   6. With matrix_e2e_enabled 0 or unset (the default since 1.2.0; the
-#      gateway ships in 1.3, a host turns it on as an experimental setting)
-#      nothing is advertised or registered, and the gateway's iqs are
-#      answered service-unavailable.
+#   6. With matrix_e2e_enabled 0 nothing is advertised or registered, and
+#      the gateway's iqs are answered service-unavailable. Unset is 1 since
+#      1.3.0 (0 in 1.2), and on an account whose server has no Matrix
+#      gateway nothing happens either: no device, no keys, no timer, and
+#      neither urn:tacky:matrix-e2e:0 nor MatrixRTC's feature in our caps
+#      until a gateway is found through the server's items (the search
+#      walk every connect makes anyway) or the roster's transports (one
+#      disco#info each, shared through `disco ask` for the session), or
+#      was registered with before (Advertised).
 
 namespace eval ::tacky::xmpp::client::matrix {
     variable NS urn:tacky:matrix-e2e:0
@@ -170,6 +177,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable OLM_MAX 5
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
     variable THUMB_MAX 65536
+    # Our events' ids other devices sent, remembered for a carbon still to
+    # come (OwnEventId).
+    variable EVOF_MAX 512
     variable QuerySeq 0
     variable QueryState
     array set QueryState {}
@@ -271,7 +281,7 @@ snit::type tacky_matrix {
         foreach ev {<Presence> <Unavailable> <Kicked> <Banned>} {
             $client bus subscribe $self muc:$ev [mymethod OnRoomPresence $ev]
         }
-        if {[$self Enabled]} { $client caps addFeature $ns }
+        $self Advertise
         # The seeds are the account's Matrix identity: sealed to our own
         # devices the user verified alone, never to one blind trust takes
         # (AUDIT-B B7); a single device keeps them until another is verified.
@@ -396,8 +406,31 @@ snit::type tacky_matrix {
     method Enabled {} {
         if {!$Crypto} { return 0 }
         set v ""
-        catch {set v [tacky_setting_get $client matrix_e2e_enabled 0]}
+        catch {set v [tacky_setting_get $client matrix_e2e_enabled 1]}
         expr {$v ne "0"}
+    }
+
+    # Whether the account has a Matrix gateway: the one registered with, or
+    # one found this run whose disco#info says so.
+    method HasGateway {} {
+        if {[$self A gw] ne ""} { return 1 }
+        dict for {d v} $Gw { if {$v eq "1"} { return 1 } }
+        return 0
+    }
+
+    # Whether urn:tacky:matrix-e2e:0 is in our caps: on, and a gateway
+    # there (since 1.3.0: on by default, an account with no Matrix gateway
+    # advertises nothing of it). MatrixRTC's feature follows (matrixrtc
+    # Advertise).
+    method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
+
+    method Advertise {} {
+        if {[$self Advertised]} {
+            $client caps addFeature $::tacky::xmpp::client::matrix::NS
+        } else {
+            $client caps removeFeature $::tacky::xmpp::client::matrix::NS
+        }
+        catch {$client matrixrtc Advertise}
     }
 
     method EncryptDms {} {
@@ -408,12 +441,8 @@ snit::type tacky_matrix {
 
     method OnSetting {key value} {
         if {$key ne "matrix_e2e_enabled"} return
-        if {[$self Enabled]} {
-            $client caps addFeature $::tacky::xmpp::client::matrix::NS
-            if {$Live} { $self Start }
-        } else {
-            $client caps removeFeature $::tacky::xmpp::client::matrix::NS
-        }
+        $self Advertise
+        if {[$self Enabled] && $Live} { $self Start }
     }
 
     proc Bare {chat} {
@@ -452,7 +481,14 @@ snit::type tacky_matrix {
         set b [Bare $chat]
         set room [dict getdef $JidRoom $b ""]
         if {$room ne ""} {
-            return [dict getdef [$self Get room/$room] encrypted 0]
+            set r [$self Get room/$room]
+            if {$r ne ""} { return [dict getdef $r encrypted 0] }
+            # A room known only by the Megolm session of a carbon of ours
+            # (Open: our own event names no room) has no row yet: it is
+            # encrypted, which a session in it says. Until 1.3.0 such a
+            # chat counted as plain, and a device that had read our other
+            # device's sends alone wrote into it in the clear.
+            if {[llength [$self Keys megolm_in/$room/*]]} { return 1 }
         }
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         return [$self EncryptDms]
@@ -488,7 +524,6 @@ snit::type tacky_matrix {
             if {[dict getdef $Gw $d ""] ne "1"} { $self Disco $d }
         }
         $self Start
-        $self ScheduleTick
     }
 
     # The server's services, as the search module's walk found them (the
@@ -507,7 +542,10 @@ snit::type tacky_matrix {
                 set found 1
             }
         }
-        if {[info exists found]} { $self Start }
+        if {[info exists found]} {
+            $self Advertise
+            $self Start
+        }
     }
 
     # A Matrix room joined that this device has not heard of: its
@@ -597,6 +635,7 @@ snit::type tacky_matrix {
         dict set GwCalls $domain [expr {$has && $calls}]
         dict set GwFeat $domain [expr {$has ? $feats : {}}]
         if {$has} {
+            $self Advertise
             $self Start
             # The gateway's chats are callable now (or not): their rows
             # say so.
@@ -702,11 +741,7 @@ snit::type tacky_matrix {
     # and is asked them when it first finds one (Start).
     method InUse {} {
         if {![$self Enabled]} { return 0 }
-        if {[$self A gw] ne "" || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]} {
-            return 1
-        }
-        dict for {d v} $Gw { if {$v eq "1"} { return 1 } }
-        return 0
+        expr {[$self HasGateway] || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]}
     }
 
     # Registration and the queue, once a gateway is known and the session up.
@@ -725,6 +760,9 @@ snit::type tacky_matrix {
         # session.
         catch {$client pte_seal want matrix-secrets}
         catch {$client pte_seal want matrix-verified}
+        # SAS timeouts and the old fallback key's end, once a minute while
+        # a gateway is there (none without one).
+        if {$TickTimer eq ""} { $self ScheduleTick }
         if {$Acc eq "" || [$self A device_id] eq ""} {
             $self NewDevice $gw ""
         }
@@ -2091,28 +2129,33 @@ snit::type tacky_matrix {
         array set opts {-body "" -reply_to_ts ""}
         array set opts $args
         set chat $opts(-chat)
-        foreach o {-location -sticker} {
-            if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite [string range $o 1 end] }
+        # stickers send's sticker (since 1.3.0): an m.sticker (SendSticker).
+        if {[info exists opts(-sticker)] && $opts(-sticker) ne ""} {
+            return [$self SendSticker $chat $opts(-body) $opts(-sticker)]
         }
-        set ts [clock microseconds]
-        set me [$client cget -jid]
-        set row [dict create timestamp $ts chat_jid $chat \
-            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $opts(-body) \
-            server_id "" own_id $ts origin_id $ts reply_id "" reply_to "" raw_xml "" \
-            server_status pending encryption matrix sender_fp "" fail_reason ""]
-        set replyEvid ""
-        if {$opts(-reply_to_ts) ne ""} {
-            set target [$client message messagestore rowAt $chat $opts(-reply_to_ts)]
-            if {$target ne ""} {
-                set replyEvid [$self EventOf $chat $target]
-                dict set row reply_id [expr {$replyEvid ne "" ? $replyEvid : [RowId $target]}]
-                dict set row reply_to [dict get $target from_jid]
-            }
-        }
-        $client message messagestore store [list $row]
+        set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts)]
+        set ts [dict get $row timestamp]
+        set replyEvid [dict get $row reply_evid]
+        # send_location's place (since 1.3.0): an m.location (LocationJob).
+        set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
+        if {$loc ne ""} { dict set row location $loc }
+        $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts]
-        $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
+        if {$loc ne ""} {
+            $self Enqueue $chat [$self LocationJob $ts $opts(-body) $loc $replyEvid]
+        } else {
+            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
+        }
         return $ts
+    }
+
+    # The job of our location LOC (send_location's dict {lat lon accuracy
+    # text description}) under the row OID saying BODY: an m.location whose
+    # geo_uri is the place's RFC 5870 URI, MSC3488's
+    # org.matrix.msc3488.location beside it with the place's name.
+    method LocationJob {oid body loc reply} {
+        dict create kind location oid $oid body $body geo [GeoUri $loc] \
+            description [dict getdef $loc description ""] reply $reply
     }
 
     # message.tcl's words for what it refuses, as the errorcode's last word.
@@ -2147,6 +2190,13 @@ snit::type tacky_matrix {
             foreach a [$client message messagestore aliasesOf $chat $own] {
                 if {[string index $a 0] eq "\$"} { return $a }
             }
+            # Our message another device sent, its event id told by a
+            # <sent/> before this row's chat was known (OwnEventId).
+            if {[dict exists $EvOf $own]} {
+                set evid [lindex [dict get $EvOf $own] 1]
+                $self OwnAlias [Bare $chat] $own $evid
+                return $evid
+            }
         }
         return ""
     }
@@ -2160,16 +2210,21 @@ snit::type tacky_matrix {
         }
         set row [$client message messagestore rowByOwnId $chat $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending"} return
-        if {[llength [dict getdef $row attachments {}]]} {
-            set content [$self ContentOfRow $row]
-            if {$content ne ""} {
-                $self Enqueue $chat [dict create kind file oid $oid content $content]
-            }
-            return
-        }
         set reply ""
         if {[dict get $row reply_id] ne "" && [string index [dict get $row reply_id] 0] eq "\$"} {
             set reply [dict get $row reply_id]
+        }
+        if {[dict getdef $row location ""] ne ""} {
+            $self Enqueue $chat [$self LocationJob $oid [dict get $row body] [dict get $row location] $reply]
+            return
+        }
+        if {[llength [dict getdef $row attachments {}]]} {
+            set content [$self ContentOfRow $row]
+            if {$content ne ""} {
+                $self Enqueue $chat [dict create kind file oid $oid content $content reply $reply \
+                    etype [expr {[dict getdef $row sticker 0] ? "m.sticker" : "m.room.message"}]]
+            }
+            return
         }
         $self Enqueue $chat [dict create kind message oid $oid body [dict get $row body] reply $reply]
     }
@@ -2272,18 +2327,30 @@ snit::type tacky_matrix {
         # Our own devices also name our message by its XMPP id, all a device
         # that read our send through a carbon knows it by (as an edit's
         # org.tacky.replaces_xmpp_id).
+        $self KnowOwnEvent [Bare $chat] $target
         set xTarget [::tacky::xmpp::matrix::jval $c org.tacky.reacts_to_xmpp_id]
         if {$xTarget ne "" && ![$self TargetIsEvent $chat $target]} { set target $xTarget }
         set kids [Kept $stanza]
         set attrs [dict get $stanza attrs]
         set ns [StanzaNs $stanza]
-        $self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd [Bare $chat]
+        set target [$self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd [Bare $chat]]
         set n [$self ReactionsNode $target $mxid $attrs $kids $ns $senderEd]
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }
 
     method NoteReaction {target mxid key evid attrs kids ns fp {chat ""}} {
+        # Our reaction's carbon (named by its XMPP id) after the gateway
+        # told its event id, or its target ours by its XMPP id once the
+        # event id is a row's (OwnEventId): kept by the event ids.
+        if {[dict exists $EvOf $evid]} { set evid [lindex [dict get $EvOf $evid] 1] }
+        if {[dict exists $EvOf $target]} {
+            set t [lindex [dict get $EvOf $target] 1]
+            if {[$self TargetIsEvent $chat $t] || [$self OwnAlias $chat $target $t]} {
+                if {[$self Has react/$target]} { $self RekeyTarget $target $t }
+                set target $t
+            }
+        }
         set r [$self Get react/$target]
         set mine [dict getdef $r $mxid {}]
         if {![dict exists $mine $key]} { dict set mine $key $evid }
@@ -2291,6 +2358,7 @@ snit::type tacky_matrix {
         $store commit [list [$self PutOp react/$target $r] \
             [$self PutOp reactev/$evid [dict create target $target mxid $mxid key $key \
                 attrs $attrs kids $kids ns $ns fp $fp chat $chat]]]
+        return $target
     }
 
     # MXID's set on TARGET as a message.tcl node: <reactions id=TARGET/>
@@ -2358,9 +2426,28 @@ snit::type tacky_matrix {
             if {$k in $new} continue
             set evid [dict getdef $mine $k ""]
             if {$evid eq ""} continue
+            if {[string index $evid 0] ne "\$"} {
+                # Our reaction another device sent, known here by its XMPP
+                # id only (the gateway's <sent/> did not reach this
+                # device): its event id asked first.
+                $self Iq get [$self A gw] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
+                    [mymethod OnReactionEventId $chat $evid]
+                continue
+            }
             $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
                 [mymethod OnReactionRedacted $chat $evid]
         }
+    }
+
+    method OnReactionEventId {chat oid verdict answer} {
+        set evid [expr {$verdict eq "ok" ? [xsearch $answer event-id -get @event] : ""}]
+        if {[string index $evid 0] ne "\$"} {
+            jlog inform "matrix: taking a reaction back in $chat: the gateway does not know $oid"
+            return
+        }
+        $self OwnEventId [Bare $chat] $oid $evid
+        $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
+            [mymethod OnReactionRedacted $chat $evid]
     }
     variable ReactSeq 0
 
@@ -2424,26 +2511,143 @@ snit::type tacky_matrix {
             -height $opts(-height) -desc $opts(-desc)]
         if {$opts(-mime) ne ""} { dict set att mime $opts(-mime) }
         if {$opts(-name) ne ""} { dict set att name $opts(-name) }
+        # A caption (send_file -caption, an album's last file) is Matrix's
+        # own since 1.3.0 (MSC2530, spec v1.10): the file event's body, its
+        # name the filename, and the row's body here; a reply goes on that
+        # event. Until 1.2 it was a text of its own after the file.
+        set caption [string trim $opts(-caption)]
+        set row [$self OwnRow $chat $caption $opts(-reply_to_ts)]
+        set ts [dict get $row timestamp]
+        dict set row server_status uploading
+        dict set row attachments [list [dict replace $att url ""]]
+        dict set row thread $opts(-thread)
+        dict set row thread_parent $opts(-thread_parent)
+        $client message messagestore store [list [dict remove $row reply_evid]]
+        $client message HandleInsertion $chat [list $ts]
+        # Its place in the chat's queue is taken now (the job waits for its
+        # content), so what is sent after it follows it on the wire.
+        $self Enqueue $chat [dict create kind file oid $ts content "" reply [dict get $row reply_evid]]
+        $self FileJob $chat $ts $att $opts(-path)
+        return $ts
+    }
+
+    # A row of ours for CHAT saying BODY, pending, in reply to the row at
+    # REPLYTS ("" for none): its reply_evid the event id the reply names
+    # ("" when it names none), which is no column.
+    method OwnRow {chat body replyTs} {
         set ts [clock microseconds]
         set me [$client cget -jid]
         set row [dict create timestamp $ts chat_jid $chat \
-            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body "" \
+            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $body \
             server_id "" own_id $ts origin_id $ts reply_id "" reply_to "" raw_xml "" \
-            server_status uploading encryption matrix sender_fp "" fail_reason "" \
-            attachments [list [dict replace $att url ""]] \
-            thread $opts(-thread) thread_parent $opts(-thread_parent)]
-        $client message messagestore store [list $row]
+            server_status pending encryption matrix sender_fp "" fail_reason "" reply_evid ""]
+        if {$replyTs ne ""} {
+            set target [$client message messagestore rowAt $chat $replyTs]
+            if {$target ne ""} {
+                set evid [$self EventOf $chat $target]
+                dict set row reply_evid $evid
+                dict set row reply_id [expr {$evid ne "" ? $evid : [RowId $target]}]
+                dict set row reply_to [dict get $target from_jid]
+            }
+        }
+        return $row
+    }
+
+    # stickers send on an encrypted Matrix chat (message send's -sticker
+    # {pack ID attachment ATT}, NAME the sticker's): an m.sticker event
+    # whose picture is an EncryptedFile as any file's (the picture's bytes,
+    # held here or fetched from its url once, encrypted and uploaded),
+    # body the sticker's name, info its type, size and dimensions. The row
+    # is a sticker row of ours (sticker 1, its pack), its attachment the
+    # mxc once up, the local copy its path.
+    method SendSticker {chat name sticker} {
+        set att [dict get $sticker attachment]
+        dict set att type image
+        set row [$self OwnRow $chat $name ""]
+        set ts [dict get $row timestamp]
+        dict set row server_status uploading
+        dict set row attachments [list $att]
+        dict set row sticker 1
+        dict set row sticker_pack [dict getdef $sticker pack ""]
+        $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts]
-        # Its place in the chat's queue is taken now (the job waits for its
-        # content), so a caption sent after it follows it on the wire.
-        $self Enqueue $chat [dict create kind file oid $ts content ""]
-        $self FileJob $chat $ts $att $opts(-path)
-        # A caption (send_file -caption, an album's last file) is a text of
-        # its own after the file, the reply on it: Matrix's own caption
-        # (body beside filename) is not written yet.
-        set caption [string trim $opts(-caption)]
-        if {$caption ne ""} {
-            $client message send -chat $chat -body $caption -reply_to_ts $opts(-reply_to_ts)
+        $self Enqueue $chat [dict create kind file oid $ts content "" etype m.sticker]
+        $self Fetched $chat $ts $att [dict getdef $att url ""] "" m.sticker
+        return $ts
+    }
+
+    # The bytes of URL for the file job of row TS (a sticker's picture, a
+    # forwarded file): where the device holds them (file plain_copy), else
+    # downloaded once; then a copy of the row's own (the cache's may be
+    # swept), named NAME (the url's file name when ""), encrypted and sent
+    # as a file job of event type ETYPE is.
+    method Fetched {chat ts att url name etype args} {
+        if {[catch {$client file plain_copy -url $url} held] || ![file isfile $held]} {
+            if {[llength $args]} {
+                $self FailFile $chat $ts "the file is not here"
+            } elseif {[catch {$client file download -url $url \
+                    -command [mymethod Fetched $chat $ts $att $url $name $etype done] \
+                    -onerror [mymethod FailFile $chat $ts]} err]} {
+                $self FailFile $chat $ts "the file could not be fetched: $err"
+            }
+            return
+        }
+        if {$name eq ""} {
+            set ext [string tolower [file extension $held]]
+            if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} { set ext .png }
+            set name sticker$ext
+        }
+        set path [file join [$client cget -cache-dir] attachments matrix-out $ts [file tail $name]]
+        if {[catch {
+            file mkdir [file dirname $path]
+            file copy -force -- $held $path
+        } err]} {
+            $self FailFile $chat $ts "the file could not be copied: $err"
+            return
+        }
+        dict set att path $path
+        if {[dict getdef $att size ""] eq ""} { dict set att size [file size $path] }
+        $self FileJob $chat $ts $att $path $etype
+    }
+
+    # message forward into an encrypted Matrix chat (since 1.3.0; from any
+    # chat but a private one): what was said goes as it is, as Element
+    # forwards -- an m.text of the original's words, no quote header, no
+    # m.relates_to -- and a file as a media event of its own (its bytes
+    # encrypted and uploaded anew, the original's words its caption).
+    # HEADER, message.tcl's forward header (who wrote it, when, its ids),
+    # stays on our row alone: nothing of it goes on the wire. TEXT is the
+    # original's body, SHARE its share ({} for none).
+    method Forward {chat header text share} {
+        if {[dict size $share]} {
+            set url [dict get $share url]
+            set text [string trim [string map [list $url ""] $text]]
+            regsub -all -nocase {(?:aes(?:gcm|cbc)|mxc)://[^\s<>"']+#[0-9a-f]{64,}} $text "" text
+            set text [string trim $text]
+        }
+        set row [$self OwnRow $chat $text ""]
+        set ts [dict get $row timestamp]
+        dict set row forward $header
+        if {![dict size $share]} {
+            $client message messagestore store [list [dict remove $row reply_evid]]
+            $client message HandleInsertion $chat [list $ts]
+            $self Enqueue $chat [dict create kind message oid $ts body $text reply ""]
+            return $ts
+        }
+        set path [dict getdef $share path ""]
+        set att [dict replace $share url ""]
+        dict set row server_status uploading
+        dict set row attachments [list $att]
+        $client message messagestore store [list [dict remove $row reply_evid]]
+        $client message HandleInsertion $chat [list $ts]
+        $self Enqueue $chat [dict create kind file oid $ts content "" reply ""]
+        if {$path ne "" && [file isfile $path]} {
+            $self FileJob $chat $ts $att $path
+        } else {
+            set name [dict getdef $share name ""]
+            if {$name eq ""} { set name [file tail [lindex [split $url #?] 0]] }
+            if {$name eq ""} { set name file }
+            $self Fetched $chat $ts $att $url $name m.room.message
         }
         return $ts
     }
@@ -2460,8 +2664,9 @@ snit::type tacky_matrix {
         }
         $client message messagestore markUploading $chat [dict get $row own_id]
         $client emit message <Status> -jid $chat -timestamp $ts -server_status uploading -fail_reason ""
-        $self Enqueue $chat [dict create kind file oid $ts content ""]
-        $self FileJob $chat $ts $att $path
+        set etype [expr {[dict getdef $row sticker 0] ? "m.sticker" : "m.room.message"}]
+        $self Enqueue $chat [dict create kind file oid $ts content "" etype $etype]
+        $self FileJob $chat $ts $att $path $etype
     }
 
     # A file job's upload failed: the row is failed (FailUpload), the job
@@ -2492,13 +2697,14 @@ snit::type tacky_matrix {
 
     # The file at PATH encrypted and, with the thumbnail ATT carries when it
     # is small enough, uploaded: the thumbnail first.
-    method FileJob {chat ts att path} {
+    method FileJob {chat ts att path {etype m.room.message}} {
         if {[catch {$self EncryptToTemp $path} enc]} {
             $self FailFile $chat $ts "encrypt: $enc"
             return
         }
         lassign $enc tmp fileObj
-        set job [dict create ts $ts att $att path $path tmp $tmp file $fileObj thumb "" thumb_url ""]
+        set job [dict create ts $ts att $att path $path tmp $tmp file $fileObj thumb "" thumb_url "" \
+            etype $etype]
         lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
         if {$tData ne "" && ![catch {binary decode base64 $tData} tBytes] && [string length $tBytes] > 0
                 && [string length $tBytes] <= $::tacky::xmpp::client::matrix::THUMB_MAX
@@ -2596,8 +2802,16 @@ snit::type tacky_matrix {
                 mime [dict get $t mime] size [dict get $t size]]
             dict set rowAtt thumb_url [::tacky::xmpp::matrix::media_url [dict get $got thumb] $tObj]
         }
-        set content [$self MediaContent $rowAtt $fileObj $thumb]
-        $client message messagestore markUploaded $chat $ts "" "" [list $rowAtt] matrix
+        set row [$client message messagestore rowAt $chat $ts]
+        set caption [expr {$row ne "" ? [string trim [dict get $row body]] : ""}]
+        if {[dict get $job etype] eq "m.sticker"} {
+            set content [$self StickerContent $rowAtt $fileObj]
+        } else {
+            set content [$self MediaContent $rowAtt $fileObj $thumb $caption]
+        }
+        # The row's body stays its caption, a sticker's its name
+        # (markUploaded's body argument).
+        $client message messagestore markUploaded $chat $ts $caption "" [list $rowAtt] matrix
         $client message EmitMessagePatch $chat $ts
         $client emit message <Status> -jid $chat -timestamp $ts -server_status pending
         $self FillFile $chat $ts $content
@@ -2605,12 +2819,17 @@ snit::type tacky_matrix {
 
     # The m.image/m.file/m.audio/m.video content of a row's attachment ATT
     # with its EncryptedFile SRC and THUMB ({src w h mime size} or "").
-    method MediaContent {att src thumb} {
-        set args [list [dict getdef $att type file] [dict get $att name] [dict getdef $att mime ""] \
-            [dict getdef $att size ""] [dict getdef $att width 0] [dict getdef $att height 0] \
-            [dict getdef $att duration 0] $src]
-        if {$thumb ne ""} { lappend args $thumb }
-        ::tacky::xmpp::matrix::media_content {*}$args
+    # An m.sticker's content: the sticker's name, its picture SRC.
+    method StickerContent {att src} {
+        ::tacky::xmpp::matrix::sticker_content [dict getdef $att desc [dict getdef $att name ""]] \
+            [dict getdef $att mime ""] [dict getdef $att size ""] [dict getdef $att width 0] \
+            [dict getdef $att height 0] $src
+    }
+
+    method MediaContent {att src thumb {caption ""}} {
+        ::tacky::xmpp::matrix::media_content [dict getdef $att type file] [dict get $att name] \
+            [dict getdef $att mime ""] [dict getdef $att size ""] [dict getdef $att width 0] \
+            [dict getdef $att height 0] [dict getdef $att duration 0] $src $thumb $caption
     }
 
     # A row's content again, from its attachment (a resend after a
@@ -2633,7 +2852,8 @@ snit::type tacky_matrix {
                 mime [expr {$tMime ne "" ? $tMime : "image/jpeg"}] \
                 size [expr {$tData ne "" ? [string length [binary decode base64 $tData]] : 0}]]
         }
-        $self MediaContent $att $src $thumb
+        if {[dict getdef $row sticker 0]} { return [$self StickerContent $att $src] }
+        $self MediaContent $att $src $thumb [string trim [dict get $row body]]
     }
 
     # {tmp fileObject}: the bytes (PATH's, or BYTES) encrypted whole under a
@@ -2728,7 +2948,7 @@ snit::type tacky_matrix {
     method MediaNode {stanza f chat m} {
         set kids [Kept $stanza]
         lappend kids [MediaShare $m]
-        lappend kids [Node body {} {} [dict get $m url]]
+        lappend kids [Node body {} {} [expr {[dict get $m caption] ne "" ? [dict get $m caption] : [dict get $m url]}]]
         if {[dict get $f id] ne ""} {
             lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
@@ -2760,7 +2980,7 @@ snit::type tacky_matrix {
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
         dict set SendBusy $chat 0
-        if {$why ne "" && [dict get $job kind] in {message file}} {
+        if {$why ne "" && [dict get $job kind] in {message file location}} {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
         }
@@ -2846,7 +3066,9 @@ snit::type tacky_matrix {
             $self Done $chat $job "the chat is not end-to-end encrypted; send the file again"
             return
         }
-        if {[dict get $job kind] ne "message"} {
+        # A location in a room that turned out unencrypted goes as its body,
+        # the geo: URI the gateway maps.
+        if {[dict get $job kind] ni {message location}} {
             $self Done $chat $job
             return
         }
@@ -3039,10 +3261,24 @@ snit::type tacky_matrix {
                 set etype [dict get $job type]
                 set c [dict get $job content]
             }
-            file {
+            location {
                 set etype m.room.message
+                set c [::tacky::xmpp::matrix::jput [::tacky::xmpp::matrix::location_content \
+                    [dict get $job geo] [dict get $job body] [dict get $job description]] \
+                    net.process-one.xmpp-id [::tacky::xmpp::matrix::jstr $oid]]
+                if {[dict get $job reply] ne ""} {
+                    set c [::tacky::xmpp::matrix::jput $c m.relates_to m.in_reply_to event_id \
+                        [::tacky::xmpp::matrix::jstr [dict get $job reply]]]
+                }
+            }
+            file {
+                set etype [dict getdef $job etype m.room.message]
                 set c [::tacky::xmpp::matrix::jput [dict get $job content] net.process-one.xmpp-id \
                     [::tacky::xmpp::matrix::jstr $oid]]
+                if {[dict getdef $job reply ""] ne ""} {
+                    set c [::tacky::xmpp::matrix::jput $c m.relates_to m.in_reply_to event_id \
+                        [::tacky::xmpp::matrix::jstr [dict get $job reply]]]
+                }
             }
         }
         set g [::tacky::olm group from_bytes [binary decode base64 [dict get $o pickle]]]
@@ -3070,12 +3306,12 @@ snit::type tacky_matrix {
         # the gateway's <sent/> or SM's ack (RetryPending) leaves it alone.
         # Until 1.2.1 it found the row pending and not wired and sent the
         # event again: the peer read it twice.
-        if {[dict get $job kind] in {message file}} { $client message MarkWired $oid }
+        if {[dict get $job kind] in {message file location}} { $client message MarkWired $oid }
         if {[catch {$client write $stanza} err]} {
             $self Done $chat $job "not written: $err"
             return
         }
-        if {[dict get $job kind] in {message file}} {
+        if {[dict get $job kind] in {message file location}} {
             set row [$client message messagestore rowByOwnId $chat $oid]
             if {$row ne ""} {
                 $client message messagestore setRawXml $chat $oid [::tacky::core::xml::write $stanza]
@@ -3107,7 +3343,14 @@ snit::type tacky_matrix {
             set rr [$self Get room/$room]
             if {$rr ne ""} { set chat [dict get $rr jid] }
         }
-        if {$chat eq "" || $oid eq ""} return
+        if {$oid eq ""} return
+        if {$chat eq ""} {
+            # Another device's send in a room this device has not heard of
+            # yet: what it keeps under the XMPP id is known by the event id
+            # all the same, and the row gets its alias when a chat names it.
+            if {$o eq ""} { $self OwnEventId "" $oid $evid }
+            return
+        }
         # A reaction of ours: its event id is what takes it back.
         set react [lindex $o 3]
         if {$react ne ""} {
@@ -3126,7 +3369,101 @@ snit::type tacky_matrix {
                 catch {$client message messagestore addAlias $c $evid $oid}
             }
         }
+        # Not ours in flight here: another device of the account sent it
+        # (since 1.3.0 the gateway's <sent/> goes to each of the account's
+        # devices bound to it, not the sender's alone), or this device
+        # before a restart. A reaction or the reactions to our message that
+        # this device keeps under the XMPP id its carbon named are known by
+        # the event id from now on (OwnEventId).
+        if {$o eq ""} { $self OwnEventId [Bare $chat] $oid $evid }
         $client message ConfirmOwnIds [list $oid]
+    }
+
+    # The XMPP id of our event EVID another device sent, "" when no <sent/>
+    # named it here (EvOf).
+    method OidOfEvent {evid} {
+        if {[string index $evid 0] ne "\$"} { return "" }
+        dict for {oid v} $EvOf {
+            if {[lindex $v 1] eq $evid} { return $oid }
+        }
+        return ""
+    }
+
+    # EVID made an alias of our row of XMPP id OID in CHAT, when CHAT holds
+    # one (a carbon's row; a <sent/> that came before the room was known
+    # left it without): 1 when the row is there.
+    method OwnAlias {chat oid evid} {
+        if {$chat eq "" || $oid eq "" || [catch {$client message messagestore rowByTarget $chat $oid} row]
+                || $row eq "" || [dict get $row own_id] eq ""} { return 0 }
+        catch {$client message messagestore addAlias $chat $evid $oid}
+        return 1
+    }
+
+    # A relation in CHAT names EVID, no row's here: when a <sent/> told it
+    # is our message another device sent, that row takes it as an alias,
+    # and the reactions kept on its XMPP id move onto it.
+    method KnowOwnEvent {chat evid} {
+        if {$evid eq "" || [$self TargetIsEvent $chat $evid]} return
+        set oid [$self OidOfEvent $evid]
+        if {$oid eq "" || ![$self OwnAlias $chat $oid $evid]} return
+        if {[$self Has react/$oid]} { $self RekeyTarget $oid $evid }
+    }
+
+    # Our event of XMPP id OID in CHAT is Matrix's EVID (a <sent/> naming
+    # an id this device did not send just now): our reaction event kept
+    # under OID re-keyed to EVID, so a take-back from here redacts the
+    # right event; the reactions to our message kept under OID (ours read
+    # off its carbon by org.tacky.reacts_to_xmpp_id) moved under EVID,
+    # where a peer's reaction to it is kept; and the pair remembered for a
+    # carbon still to come (NoteReaction).
+    method OwnEventId {chat oid evid} {
+        if {$oid eq "" || [string index $evid 0] ne "\$" || [string index $oid 0] eq "\$"} return
+        if {[$self Has reactev/$oid]} { $self RekeyReaction $oid $evid }
+        if {[$self Has react/$oid]} { $self RekeyTarget $oid $evid }
+        dict set EvOf $oid [list $chat $evid]
+        if {[dict size $EvOf] > $::tacky::xmpp::client::matrix::EVOF_MAX} {
+            set EvOf [dict remove $EvOf [lindex [dict keys $EvOf] 0]]
+        }
+    }
+    # XMPP id -> {chat event id} of our events other devices sent, as the
+    # gateway's <sent/> told them (the newest EVOF_MAX).
+    variable EvOf {}
+
+    # Our reaction event kept as OLD (its XMPP id) known as NEW.
+    method RekeyReaction {old new} {
+        set e [$self Get reactev/$old]
+        set target [dict get $e target]
+        set mxid [dict get $e mxid]
+        set key [dict get $e key]
+        set ops [list [$self DelOp reactev/$old] [$self PutOp reactev/$new $e]]
+        set r [$self Get react/$target]
+        if {[dict exists $r $mxid $key] && [dict get $r $mxid $key] eq $old} {
+            dict set r $mxid $key $new
+            lappend ops [$self PutOp react/$target $r]
+        }
+        $store commit $ops
+    }
+
+    # The reactions kept on target OLD (our message's XMPP id) moved onto
+    # NEW (its event id), beside those kept there; a reaction kept on both
+    # keeps NEW's.
+    method RekeyTarget {old new} {
+        set from [$self Get react/$old]
+        set into [$self Get react/$new]
+        set ops [list [$self DelOp react/$old]]
+        dict for {mxid keys} $from {
+            dict for {k ev} $keys {
+                if {[dict exists $into $mxid $k]} continue
+                dict set into $mxid $k $ev
+                set e [$self Get reactev/$ev]
+                if {$e ne ""} {
+                    dict set e target $new
+                    lappend ops [$self PutOp reactev/$ev $e]
+                }
+            }
+        }
+        lappend ops [$self PutOp react/$new $into]
+        $store commit $ops
     }
 
     # =====================================================================
@@ -3608,6 +3945,9 @@ snit::type tacky_matrix {
             m.reaction {
                 return [$self ReactionNode $stanza $f $chat $c $senderEd]
             }
+            m.sticker {
+                return [$self StickerNode $stanza $f $c $senderEd]
+            }
             m.key.verification.* {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $c }
                 return ""
@@ -3655,6 +3995,7 @@ snit::type tacky_matrix {
         } else {
             set reply [::tacky::xmpp::matrix::jval $rel m.in_reply_to event_id]
             if {$reply ne ""} {
+                $self KnowOwnEvent [Bare $chat] $reply
                 lappend kids [Node reply [dict create id $reply] {} "" urn:xmpp:reply:0]
                 set body [StripReplyFallback $body]
             }
@@ -3668,10 +4009,27 @@ snit::type tacky_matrix {
         switch -- $msgtype {
             m.text - m.notice - "" {}
             m.emote { set body "/me $body" }
+            m.location {
+                # A place (since 1.3.0): a XEP-0080 <geoloc/> as from an
+                # XMPP peer, the body our own form of it (LocationBody);
+                # one with no valid point is named as any other msgtype.
+                set loc [::tacky::xmpp::matrix::location_of $c]
+                if {$loc ne ""} {
+                    if {[dict get $loc description] eq ""} { dict unset loc description }
+                    lappend kids [GeolocNode $loc]
+                    set body [LocationBody $loc]
+                } else {
+                    set body [string trim "\[$msgtype\] $body"]
+                }
+            }
             default {
                 if {$media ne ""} {
                     lappend kids [MediaShare $media]
-                    set body [dict get $media url]
+                    # Its caption (MSC2530: a body beside the filename) is
+                    # the row's body, as an album's one-message caption
+                    # lands; the url otherwise, as any share's.
+                    set body [string trim [StripReplyFallback [dict get $media caption]]]
+                    if {$body eq ""} { set body [dict get $media url] }
                 } else {
                     set body [string trim "\[$msgtype\] $body"]
                 }
@@ -3682,6 +4040,33 @@ snit::type tacky_matrix {
             {} "" $::tacky::xmpp::client::matrix::NS_EME]
         if {$evid ne ""} {
             lappend kids [Node origin-id [dict create id $evid] {} "" urn:xmpp:sid:0]
+        }
+        set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
+        dict set n matrix_decrypted 1
+        dict set n sender_fp $senderEd
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # An m.sticker opened (since 1.3.0): a XEP-0449 sticker row as from an
+    # XMPP peer -- the picture its share (EncryptedFile or plain mxc), no
+    # pack, the body its name -- or, with no well-formed picture, text
+    # naming it.
+    method StickerNode {stanza f c senderEd} {
+        set kids [Kept $stanza]
+        set m [::tacky::xmpp::matrix::sticker_of $c]
+        set name [::tacky::xmpp::matrix::jval $c body]
+        if {$m ne ""} {
+            lappend kids [Node sticker {} {} "" urn:xmpp:stickers:0] [MediaShare $m]
+            set body $name
+        } else {
+            set body [string trim "\[m.sticker\] $name"]
+        }
+        lappend kids [Node body {} {} $body]
+        lappend kids [Node encryption [dict create namespace $::tacky::xmpp::client::matrix::NS name Matrix] \
+            {} "" $::tacky::xmpp::client::matrix::NS_EME]
+        if {[dict get $f id] ne ""} {
+            lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
         set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
         dict set n matrix_decrypted 1
@@ -3781,8 +4166,11 @@ snit::type tacky_matrix {
         }
         set body [xsearch $node body -get body]
         set replyId [xsearch $node reply -ns urn:xmpp:reply:0 -get @id]
+        # A place or a sticker it opened to (since 1.3.0) on the row too.
+        set columns [dict create location [ParseLocation $node $body] \
+            sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
-            [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId]
+            [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]

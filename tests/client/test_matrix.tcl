@@ -541,18 +541,36 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
             [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
     } -result {0 0 service-unavailable 0 {}}
 
-test matrix-unset-is-off \
-    {matrix_e2e_enabled unset (off by default since 1.2.0, the gateway ships in 1.3): nothing is advertised or registered, a gateway iq is answered service-unavailable} \
+test matrix-unset-is-on \
+    {matrix_e2e_enabled unset (on by default since 1.3.0): nothing of Matrix in our caps before a gateway is found, then the feature and MatrixRTC's advertised and the device registered} \
     {*}$::mxg::common -body {
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
+        set feats {set [lindex [c.caps info vars features] 0]}
+        set before [list [expr {$::mxg::NS in [eval $feats]}] [expr {"urn:tacky:matrix-rtc:0" in [eval $feats]}]]
         ::mxg::up c
-        set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
+        list [c matrix Enabled] $before [expr {$::mxg::NS in [eval $feats]}] \
+            [expr {![c has matrixrtc] || "urn:tacky:matrix-rtc:0" in [eval $feats]}] \
+            [llength [::mxg::sent c device]] [expr {[llength [::mxg::sent c keys-upload]] > 0}] [c matrix Routes $::mxg::BOBJID]
+    } -result {1 {0 0} 1 1 1 1 1}
+
+test matrix-on-with-no-gateway-does-nothing \
+    {on (unset), and the server's item and the roster's transport answer no urn:tacky:matrix-e2e:0: one disco#info of the transport, nothing registered, no keys, no timer, nothing of Matrix in our caps, a send goes the ordinary way; the same at the next connect} \
+    {*}$::mxg::common -body {
+        [c cget -owner] setting set -key matrix_e2e_enabled -value ""
+        c matrix OnSetting matrix_e2e_enabled ""
+        set ::mxg::Features 0
+        ::mxg::up c
+        c conn fire_disconnect gone
+        c conn fire_ready 0
         ::mxg::pump
-        list [c matrix Enabled] [expr {$::mxg::NS in [set [lindex [c.caps info vars features] 0]]}] \
-            [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
-            [c matrix Routes $::mxg::BOBJID]
-    } -result {0 0 0 service-unavailable 0}
+        set feats [set [lindex [c.caps info vars features] 0]]
+        set tags [lmap g $::mxg::Got { dict getdef [lindex [dict get [lindex $g 1] children] 0] ns "" }]
+        list [c matrix Enabled] [lsort -unique $tags] [expr {[llength $tags] <= 4}] \
+            [expr {$::mxg::NS in $feats}] [expr {"urn:tacky:matrix-rtc:0" in $feats}] \
+            [set [lindex [c.matrix info vars TickTimer] 0]] [c matrix A device_id] [c matrix Routes $::mxg::BOBJID] \
+            [c matrix InUse]
+    } -result {1 http://jabber.org/protocol/disco#info 1 0 0 {} {} 0 0}
 
 # ---- the chat list, a backup, the wire ---------------------------------------------------
 
@@ -787,16 +805,16 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
     } -result {1000 1 0 1000 1 0}
 
 test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
-    {a location into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file and (since 1.2.0) a reaction are carried} \
+    {a caption set on a file afterwards (set_caption) in an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file, (since 1.2.0) a reaction and (since 1.3.0) a location, a sticker and a forward are carried} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        set ts [c message send -chat $::mxg::BOBJID -body "x"]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]
         ::mxg::pump
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -location {lat 1 lon 2 accuracy {} text {}}}] \
+        list [::mxg::code {c message set_caption -chat $::mxg::BOBJID -timestamp $ts -caption here}] \
             [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
-            [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
-    } -result {{MATRIX REFUSED location} 1 1}
+            [string is entier -strict $ts]
+    } -result {{MATRIX REFUSED {a caption}} 1 1}
 
 # ---- reactions (since 1.2.0) --------------------------------------------------------
 
@@ -855,6 +873,55 @@ test matrix-a-reaction-from-bob-shows-and-goes-when-he-redacts-it \
             [dict get $row retracted] [llength [::mxg::rows c $::mxg::BOBJID]] \
             [expr {[::mxg::last message <Reactions>] ne ""}]
     } -result {{👍 🎉} 0 1 🎉 0 1 1}
+
+test matrix-our-reaction-is-taken-back-from-our-other-device \
+    {the gateway's <sent/> reaching our other device too (since 1.3.0): our reaction made on c is taken back on e by redacting its event (e kept it under the carbon's XMPP id and re-keyed it), whether the <sent/> comes after the carbon or before it; and bob's reaction to our own message is matched on e, which read that message only as a carbon} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set out {}
+        foreach order {after before} {
+            set ::mxg::SentCopies $order
+            set ts [c message send -chat $::mxg::BOBJID -body "react to me ($order)"]
+            ::mxg::pump
+            set msgEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+            c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+            ::mxg::pump
+            set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+            set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
+            e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+            ::mxg::pump
+            lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+                [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]]
+        }
+        # Bob's reaction to the last message of ours, named by its event id.
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $msgEv] key [::mxg::M jstr 🎉]]] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        lappend out [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]] \
+            [expr {"🎉" in [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]}]
+    } -result {1 {} 1 {} 🎉 1}
+
+test matrix-a-reaction-known-by-its-xmpp-id-asks-its-event-id-first \
+    {with no <sent/> on our other device (an older gateway, or e away when it went), e takes back the reaction c made by asking the gateway the event id of the carbon's XMPP id (<event-id/>) and redacting that event} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "react to bob"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        set ets [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] timestamp]
+        set before [llength [::mxg::sent e event-id]]
+        e message react -chat $::mxg::BOBJID -timestamp $ets -emoji 👍
+        ::mxg::pump
+        list [expr {[llength [::mxg::sent e event-id]] - $before}] \
+            [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+            [dict keys [e message messagestore reactionsForMessage $::mxg::BOBJID $ets]]
+    } -result {1 1 {}}
 
 # ---- files (phase 2) ------------------------------------------------------------
 
@@ -969,7 +1036,7 @@ test matrix-a-file-at-rest-follows-the-mode \
     -result {1 -1 2 1 0 1 1 1 0 -1 1}
 
 test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
-    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
+    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event, the caption the last one's body beside its filename (MSC2530, since 1.3.0)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set thumb [string repeat "\xff\xd8 jpeg " 20]
@@ -990,8 +1057,171 @@ test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
         ::mxg::pump
         set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
         lappend out [lmap r $reads { ::mxg::M jval [lindex $r 1] msgtype }] \
-            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }]
-    } -result {2 m.image 800 80 1 {m.file m.file m.text} {a.txt b.txt {two files}}}
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }] \
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] filename }] \
+            [lmap r [lrange [::mxg::rows c $::mxg::BOBJID] end-1 end] { dict get $r body }]
+    } -result {2 m.image 800 80 1 {m.file m.file} {a.txt {two files}} {a.txt b.txt} {{} {two files}}}
+
+test matrix-a-caption-is-the-file-events-body \
+    {send_file -caption in the encrypted DM (MSC2530, since 1.3.0): one m.file whose body is the caption and filename the name, the reply on it as m.in_reply_to, no text after it; the row's body is the caption, and our other device's carbon row too} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set evid [::mxg::peer::say BOBPHONEAA $room "send me the letter"]
+        ::mxg::pump
+        set target [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile letter.txt "dear bob"] \
+            -caption "  here it is " -reply_to_ts $target]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r timestamp] != $ts} continue; set r }] 0]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] [::mxg::M jval $ct filename] \
+            [expr {[::mxg::M jval $ct m.relates_to m.in_reply_to event_id] eq $evid}] \
+            [dict get $row body] [dict get [lindex [dict get $row attachments] 0] name] [dict get $row server_status] \
+            [dict get $erow body] [dict get [lindex [dict get $erow attachments] 0] name]
+    } -result {1 m.file {here it is} letter.txt 1 {here it is} letter.txt {} {here it is} letter.txt}
+
+test matrix-a-peers-caption-is-the-rows-body \
+    {bob's m.image whose body (the caption) differs from its filename: the row's body is the caption, its attachment named by the filename; one whose body is its name has the url as any share} \
+    {*}$::mxg::common -body {
+        ::mxg::up e
+        set room [::mxg::dm]
+        ::mxg::peer::sendFile BOBPHONEAA $room cat.png [string repeat "\x89PNG cat " 20] image/png 1 64 64 "my cat"
+        ::mxg::peer::sendFile BOBPHONEAA $room dog.png [string repeat "\x89PNG dog " 20] image/png 1 64 64
+        ::mxg::pump
+        lassign [lrange [::mxg::rows e $::mxg::BOBJID] end-1 end] r1 r2
+        set a1 [lindex [dict get $r1 attachments] 0]
+        set a2 [lindex [dict get $r2 attachments] 0]
+        list [dict get $r1 body] [dict get $a1 name] [dict get $a2 name] [expr {[dict get $r2 body] in [list "" [dict get $a2 url]]}]
+    } -result {{my cat} cat.png dog.png 1}
+
+test matrix-a-location-goes-as-m-location-and-comes-back-as-geoloc \
+    {send_location in the encrypted DM (since 1.3.0): an m.location in Megolm with the place's geo: URI as geo_uri, MSC3488's location with its name and our body; the row a location on both devices; bob's m.location (Element's shape, its uri in MSC3488's) is a location row with its name; one with no valid point is named as a msgtype} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message send_location -acc [c account_id] -jid $::mxg::BOBJID -lat 52.52 -lon 13.405 -accuracy 20 -name "Brandenburg Gate"
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set latest {apply {{cl chat} { lindex [dict get [$cl message messagestore get latest $chat] messages] end }}}
+        set own [dict get [{*}$latest c $::mxg::BOBJID] content]
+        set carb [dict get [{*}$latest e $::mxg::BOBJID] content]
+        set out [list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct geo_uri] \
+            [::mxg::M jval $ct org.matrix.msc3488.location uri] [::mxg::M jval $ct org.matrix.msc3488.location description] \
+            [::mxg::M jval $ct body] [dict get $own type] [dict get $own lat] [dict get $own lon] \
+            [dict get $carb type] [dict get $carb lat] [dict get $carb name]]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.room.message [::mxg::M jparse {{"msgtype":"m.location","body":"Location geo:48.85,2.35;u=10 at 2026-11-17","geo_uri":"geo:48.85,2.35;u=10","org.matrix.msc3488.location":{"uri":"geo:48.85,2.35;u=10","description":"Louvre"},"org.matrix.msc3488.asset":{"type":"m.pin"}}}] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set got [dict get [{*}$latest e $::mxg::BOBJID] content]
+        lappend out [dict get $got type] [dict get $got lat] [dict get $got lon] [dict get $got accuracy] [dict get $got name]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.room.message [::mxg::M jparse {{"msgtype":"m.location","body":"somewhere","geo_uri":"geo:99,2"}}] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set bad [{*}$latest e $::mxg::BOBJID]
+        lappend out [dict get $bad content type] [dict get $bad content body]
+    } -result {1 m.location {geo:52.52,13.405;u=20.0} {geo:52.52,13.405;u=20.0} {Brandenburg Gate} {Brandenburg Gate
+geo:52.52,13.405;u=20.0} location 52.52 13.405 location 52.52 {Brandenburg Gate} location 48.85 2.35 10.0 Louvre text {[m.location] somewhere}}
+
+test matrix-a-sticker-goes-as-m-sticker-and-comes-back-as-a-sticker \
+    {a sticker into the encrypted DM (since 1.3.0), from the device with a data directory: its picture fetched from its url once, encrypted and up as any file, an m.sticker in Megolm (body its name, info its type and size, file the EncryptedFile bob decrypts to the picture); a sticker row of ours with its pack, the mxc its url; our other device's carbon is a sticker row; bob's m.sticker is a sticker row with no pack, its picture the share} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set png [string repeat "\x89PNG wave " 30]
+        set url https://upload.capulet.lit/get/pack/wave.png
+        set ::mxg::Blobs($url) $png
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [e message send -chat $::mxg::BOBJID -body Waving -sticker [dict create pack p1 \
+            attachment [dict create url $url mime image/png desc Waving width 128 height 96 size [string length $png]]]]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        lassign [lindex $reads 0] type ct
+        set fileObj [::mxg::M jget $ct file]
+        set putUrl [dict get $::mxg::MxcUrl [::mxg::M jval $fileObj url]]
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set erow [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        set out [list [llength $reads] $type [::mxg::M jval $ct body] [::mxg::M jval $ct info mimetype] [::mxg::M jval $ct info w] \
+            [::mxg::M jhas $ct msgtype] [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $png}] \
+            [dict get $row sticker] [dict get $row sticker_pack] [dict get $row body] \
+            [regexp {^mxc://capulet.lit/m[0-9]+#[0-9a-f]{160}$} [dict get [lindex [dict get $row attachments] 0] url]] \
+            [dict get $erow sticker] [dict get $erow body]]
+        set pic [string repeat "\x89PNG cat " 30]
+        set enc [::mxg::M encrypt_file $pic]
+        set nb [incr ::mxg::NextBlob]
+        set burl https://upload.capulet.lit/get/$nb/cat.png
+        set ::mxg::Blobs($burl) [dict get $enc ciphertext]
+        dict set ::mxg::MxcUrl mxc://matrix.org/st$nb $burl
+        set fo [::mxg::M jput [dict get $enc file] url [::mxg::M jstr mxc://matrix.org/st$nb]]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.sticker [::mxg::M sticker_content "Cat" image/png [string length $pic] 64 64 $fo] \
+            [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set brow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set batt [lindex [dict get $brow attachments] 0]
+        lappend out [dict get $brow sticker] [dict get $brow sticker_pack] [dict get $brow body] [dict get $batt mime] \
+            [expr {[::mxg::fetchBytes e [dict get $batt url]] eq $pic}]
+    } -result {1 m.sticker Waving image/png 128 0 1 1 p1 Waving 1 1 Waving 1 {} Cat image/png 1}
+
+test matrix-a-forward-goes-as-what-was-said \
+    {message forward into the encrypted DM (since 1.3.0): a contact's text as an m.text of its words alone (no quote header, no m.relates_to), the forward header on our row only, a plain text on our other device; a Matrix message forwarded within Matrix likewise; out of the Matrix chat into another chat it stays refused} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] romeo@montague.lit -subscription both -name Romeo]]
+        c conn feed [j message -type chat -from romeo@montague.lit/phone -to juliet@capulet.lit/balcony -id m1 {
+            j body -body "a rose by any other name"
+        }]
+        ::mxg::pump
+        set src [dict get [lindex [::mxg::rows c romeo@montague.lit] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [c message forward -chat romeo@montague.lit -timestamp $src -to $::mxg::BOBJID]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set out [list [llength $reads] [lindex $reads 0 0] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] \
+            [::mxg::M jhas $ct m.relates_to] [expr {[dict get $row timestamp] == $ts}] [dict get $row body] \
+            [dict get [dict get $row forward] from] [dict get $erow body] [dict get $erow forward]]
+        ::mxg::peer::say BOBPHONEAA $room "wherefore art thou"
+        ::mxg::pump
+        set bts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message forward -chat $::mxg::BOBJID -timestamp $bts -to $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] body] \
+            [llength [lrange [::mxg::peer::read BOBPHONEAA] $n end]] \
+            [::mxg::code {c message forward -chat $::mxg::BOBJID -timestamp $bts -to romeo@montague.lit}]
+    } -result {1 m.room.message m.text {a rose by any other name} 0 1 {a rose by any other name} romeo@montague.lit {a rose by any other name} {} {wherefore art thou} 1 {MATRIX REFUSED forward}}
+
+test matrix-a-forwarded-file-is-sent-again-as-its-own-media-event \
+    {bob's file forwarded into the encrypted DM (since 1.3.0): its bytes fetched and decrypted here, encrypted under a new key, uploaded anew and sent as an m.file of its own that bob decrypts to the same bytes, its own mxc; the row an attachment row with the forward header} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set bytes [string repeat "a pound of flesh " 30]
+        ::mxg::peer::sendFile BOBPHONEAA $room bond.txt $bytes text/plain
+        ::mxg::pump
+        set src [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set srcUrl [dict get [lindex [dict get $src attachments] 0] url]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        set ts [e message forward -chat $::mxg::BOBJID -timestamp [dict get $src timestamp] -to $::mxg::BOBJID]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        set ct [lindex $reads 0 1]
+        set fo [::mxg::M jget $ct file]
+        set got [::mxg::M decrypt_file $fo $::mxg::Blobs([dict get $::mxg::MxcUrl [::mxg::M jval $fo url]])]
+        set row [lindex [lmap r [::mxg::rows e $::mxg::BOBJID] { if {[dict get $r timestamp] != $ts} continue; set r }] 0]
+        set att [lindex [dict get $row attachments] 0]
+        list [llength $reads] [::mxg::M jval $ct msgtype] [::mxg::M jval $ct body] [expr {$got eq $bytes}] \
+            [expr {[dict get [::mxg::M media_parse [dict get $att url]] mxc] ne [dict get [::mxg::M media_parse $srcUrl] mxc]}] \
+            [dict get $att name] [expr {[dict get $row forward] ne ""}] [dict get $row server_status]
+    } -result {1 m.file bond.txt 1 1 bond.txt 1 {}}
 
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \

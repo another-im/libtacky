@@ -1311,8 +1311,21 @@ rest as the attachment mode says, as a secret chat's file (`KeepMtproto`;
 with no key row `mxc_plain` checks the bytes are the plaintext: CTR under
 the url's key gives the hash the url names). The gateway holds no key; the
 upload store holds ciphertext. An album in an encrypted Matrix chat is
-each file its own event and the caption a text after them (SendFile sends
-a `-caption` as its own text). The four branches came onto develop for
+each file its own event; since 1.3.0 a caption is Matrix's own (MSC2530:
+the file event's `body` beside its `filename`, the row's body here, the
+album's on its last file; until 1.2 SendFile sent a `-caption` as a text
+of its own after the file), and a received `body` beside a `filename` that
+differs is the row's caption. Since 1.3.0 (lane MXC of r13): on by
+default (`matrix_e2e_enabled` unset is 1, nothing advertised or
+registered until a gateway is found, `matrix Advertised`); forwards,
+`m.location` and `m.sticker` are carried; and a reaction is taken back from
+any device. For that last the least new wire was chosen: the gateway's
+existing `<sent/>` goes to every device of the account bound to it, not
+the sender's alone (a server's carbon cannot be annotated by a gateway
+that is a separate service, and it is made before the event id exists);
+a device keeps another device's reaction under its carbon's XMPP id until
+that `<sent/>` (or an `<event-id/>` asked at take-back) names its event
+id (matrix OwnEventId, KnowOwnEvent). The four branches came onto develop for
 1.2.0 (2026-11-02), 274 commits late; what they said was "since 1.1.3"
 never shipped.
 
