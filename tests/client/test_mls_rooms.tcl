@@ -315,6 +315,37 @@ test mls-seals-what-goes-to-the-room-in-a-xep-0420-envelope {a message to a room
     } -result [list 1 [list $room groupchat m1] 0 m1 1 $NS_MLS 1 envelope $NS_SCE 0 1 $acc $room 1 \
         {body reactions replace reply retract} "the plan is on the table" 0 {{m2 0} {m3 0}}]
 
+test mls-seals-a-message-whose-only-child-it-does-not-know {a groupchat message with no body whose child is none of those that stay outside (a live location, a child of a namespace nobody here knows) goes sealed, its child only inside the envelope; a chat state alone still goes as it is} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        $::_client write [j message -to $room -type groupchat -id u1 {
+            j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 59.43 ; j lon -body 24.75 }
+        }]
+        $::_client write [j message -to $room -type groupchat -id u2 {
+            j novel -ns urn:example:not-yet-known -secret 1
+        }]
+        $::_client write [j message -to $room -type groupchat -id u3 {
+            j paused -ns http://jabber.org/protocol/chatstates
+        }]
+        set out {}
+        foreach id {u1 u2 u3} {
+            set w [lindex [lmap x [$::_client conn get_written] { if {[xsearch $x -get @id] ne $id} continue; set x }] end]
+            set wire [::tacky::core::xml::write $w]
+            set inside {}
+            if {[llength [xsearch $w mls -ns $NS_MLS]]} {
+                set inside [lmap c [dict get [mls_opened $peer $w] children] {
+                    if {[dict get $c tag] ne "content"} continue
+                    lmap x [dict get $c children] { dict get $x tag }
+                }]
+            }
+            lappend out [list $id [llength [xsearch $w mls -ns $NS_MLS]] \
+                [expr {[string match *59.43* $wire] || [string match *not-yet-known* $wire]}] [join $inside]]
+        }
+        set out
+    } -result {{u1 1 0 geoloc} {u2 1 0 novel} {u3 0 0 {}}}
+
 test mls-opens-what-comes-from-the-room {a member's sealed message is opened into the message it held, the line for other clients gone, marked mls with the sender's OMEMO fingerprint; one that is no MLS message of the group stays the sender's line, marked unreadable} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

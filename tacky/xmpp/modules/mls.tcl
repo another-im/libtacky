@@ -141,8 +141,6 @@ snit::type tacky_mls {
         reject urn:xmpp:call-invites:0  retract urn:xmpp:call-invites:0
         left urn:xmpp:call-invites:0
     }
-    # Children whose presence makes a message one to seal.
-    typevariable CONTENT {body replace retract reactions apply-to reply fallback file-sharing x}
     # What an envelope's content may not say: the server's side of a stanza.
     typevariable SERVER_SIDE {
         stanza-id urn:xmpp:sid:0  origin-id urn:xmpp:sid:0  delay urn:xmpp:delay
@@ -1065,7 +1063,8 @@ snit::type tacky_mls {
     }
 
     # A <message> on its way out (client.tcl write): as it is, unless it is
-    # a groupchat message with content to a room MLS is on for -- then the
+    # a groupchat message with content (any child not OUTSIDE, known to us
+    # or not: what is not let out stays in) to a room MLS is on for -- then the
     # sealed one, or "" when it waits (for the group, or for a commit the
     # reconcile made first) and is written later.
     method outgoing {stanza} {
@@ -1075,7 +1074,7 @@ snit::type tacky_mls {
         set content 0
         foreach child [dict get $stanza children] {
             if {[dict get $child tag] eq "mls" && [dict getdef $child ns ""] eq $NS} { return $stanza }
-            if {![IsOutside $child] && [dict get $child tag] in $CONTENT} { set content 1 }
+            if {![IsOutside $child]} { set content 1 }
         }
         if {!$content} { return $stanza }
         set r [dict get $Rooms $room]

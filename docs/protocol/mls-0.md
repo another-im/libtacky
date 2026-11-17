@@ -139,8 +139,9 @@ no content of their own, stay beside the ciphertext: `<origin-id/>`,
 `<stanza-id/>`, the hints, `<delay/>`, `<addresses/>`, `<occupant-id/>`,
 the room's own `<x/>`, a `<subject/>`, XEP-0085 chat states, XEP-0333
 markers, XEP-0184 receipts, XEP-0482 call signals, the fallback `<body/>`
-and the XEP-0380 hint. A message is sealed when it has a `<body/>` or
-another content child; a chat state or a marker alone goes as it is.
+and the XEP-0380 hint. A message is sealed when it has any child not on
+that list, known to the sender or not (a bodiless live location, an
+extension added later); a chat state or a marker alone goes as it is.
 
 A reader opens the message, then takes its content only when three agree:
 the envelope's `<from/>`, the credential's bare JID, and the real JID the

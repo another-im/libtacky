@@ -341,6 +341,10 @@ Host-visible
   room's group keeps it, says `hello` (`<Status>` `ready` 0, what is sent
   held) and sends its first commit again when no welcome comes within 2
   minutes (mls-0.md §3.7).
+  A groupchat message to an MLS room is sealed when it has any child not
+  on the list that stays outside, not only a known content child: a
+  bodiless live location, or an extension added later, no longer goes in
+  the clear (mls-0.md §3.3).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 
