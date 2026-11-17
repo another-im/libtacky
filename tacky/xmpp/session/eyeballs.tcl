@@ -8,8 +8,8 @@
 # Delay) rather than each waiting for the last to fail.
 #
 # Spoken since 1.2.0 by the stream core: the session's `-happy-eyeballs`
-# (0 by default; connection.tcl's option, the installation setting
-# `happy_eyeballs` on a client) puts happy_eyeballs 1 in what
+# (1 by default since 1.3.0, 0 before; connection.tcl's option, the
+# installation setting `happy_eyeballs` on a client, on unless `0`) puts happy_eyeballs 1 in what
 # tacky::core::stream connect is told (stream.tcl's ConnectDict) for an SRV
 # dial, and tacky-core's dial (conn.rs, transport.rs's race_group) races
 # each SRV priority group's targets: resolved together, IPv6 first and the

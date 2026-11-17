@@ -77,7 +77,7 @@ test iap-next-dial-authenticates-with-the-stream-open {the next dial writes the 
         [::tacky::xmpp::session::iap::Pipelining $::arig::S]
 } -result {authenticate:PLAIN {opaque V1} 0 {ready fast_token} 0}
 
-test iap-mismatch-authenticates-again-from-the-new-features {a config-version-mismatch failure: the session authenticates again on the same stream from the features it read (here with no FAST, so no token is asked for), with no version in it, keeps the new version and signs in; nothing is reported as an auth error} -body {
+test iap-mismatch-authenticates-again-from-the-new-features {a config-version-mismatch failure: the session authenticates again on the same stream from the features it read (here with no FAST, so no token is asked for), with no version in it, keeps the new version (told to the host as iap_kept) and signs in; nothing is reported as an auth error} -body {
     first V1 -iap 1
     set early [redial_open]
     mockstream::header [arig::h]
@@ -89,7 +89,7 @@ test iap-mismatch-authenticates-again-from-the-new-features {a config-version-mi
     list [carried [lindex $early 0]] [expr {[child [lindex $early 0] request-token $::NS_FAST] ne ""}] \
         [shape $again] [carried [lindex $again 0]] [child [lindex $again 0] request-token $::NS_FAST] \
         $ev [lindex [types] 0] [dict get [::tacky::xmpp::session::iap::Kept $::arig::S] value]
-} -result {{opaque V1} 1 authenticate:PLAIN {} {} {} ready V2}
+} -result {{opaque V1} 1 authenticate:PLAIN {} {} iap_kept ready V2}
 
 test iap-another-failure-is-a-failure {a pipelined attempt refused for another reason is an ordinary authentication failure} -body {
     first V1 -iap 1
@@ -141,5 +141,87 @@ test iap-config-version-without-scheme-is-taken {a <config-version/> with no sch
     set early [redial_open]
     carried [lindex $early 0]
 } -result {{} V7}
+
+# -- the kept version outlives the process (since 1.3.0) ------------------------
+
+# The kept dicts the session told the host since the last call.
+proc told {} {
+    lmap e [of [notable] iap_kept] { dict get $e kept }
+}
+
+# What a first stream that advertised VERSION told the host to keep.
+proc stored {version args} {
+    arig::new {*}$args
+    arig::open
+    feats "[sasl2 1][cv $version]"
+    out
+    set kept [told]
+    el [bound_success]
+    events
+    lindex $kept end
+}
+
+test iap-kept-is-told-to-the-host-once-per-change {the version and offer a stream kept are told as iap_kept, naming the server (domain and endpoint) and no credential; the same features on the next stream tell nothing} -body {
+    set kept [stored V1 -iap 1 -password hunter2]
+    mockstream::closed [arig::h] eof "the link went away"
+    events
+    redial_open
+    mockstream::header [arig::h]
+    feats "[sasl2 1][cv V1]"
+    el [bound_success]
+    list [dict get $kept scheme] [dict get $kept value] [dict get $kept for] \
+        [string match *hunter2* $kept] [told]
+} -result {opaque V1 {example.test {kind starttls host 127.0.0.1 port 1}} 0 {}}
+
+test iap-a-new-session-from-the-stored-state-pipelines-its-first-dial {a session configured with the -iap-kept another process stored writes its authenticate with the stream open on its very first dial, the stored version in it} -body {
+    set kept [stored V3 -iap 1]
+    arig::new -iap 1 -iap-kept $kept
+    set early [redial_open]
+    mockstream::header [arig::h]
+    feats "[sasl2 1][cv V3]"
+    el [bound_success]
+    list [shape $early] [carried [lindex $early 0]] [lindex [types] 0] [told]
+} -result {authenticate:PLAIN {opaque V3} ready {}}
+
+test iap-stored-state-only-counts-with-iap-on {a stored version handed to a session with -iap 0 pipelines nothing} -body {
+    set kept [stored V3 -iap 1]
+    arig::new -iap 0 -iap-kept $kept
+    llength [redial_open]
+} -result 0
+
+test iap-mismatch-clears-or-replaces-the-stored-state {a mismatch before the features clears what the host stored (iap_kept ""); after features with a new version, the new one replaces it} -body {
+    set kept [stored V1 -iap 1]
+    arig::new -iap 1 -iap-kept $kept
+    redial_open
+    mockstream::header [arig::h]
+    el [mismatch]
+    set cleared [told]
+    feats "[sasl2 1]"
+    set again [out]
+    arig::new -iap 1 -iap-kept $kept
+    redial_open
+    mockstream::header [arig::h]
+    feats "[sasl2 1][cv V2]"
+    el [mismatch]
+    set replaced [lmap k [told] { dict get $k value }]
+    list $cleared [shape $again] $replaced
+} -result {{{}} authenticate:PLAIN V2}
+
+test iap-stored-state-for-another-server-is-dropped {a stored version learned from another endpoint or domain, or one that does not read, is not used and is told as "" for the host to forget; so is the session's own once its domain changes} -body {
+    set kept [stored V1 -iap 1]
+    set r {}
+    arig::new -iap 1 -iap-kept $kept -host 127.0.0.2
+    lappend r [told] [llength [redial_open]]
+    arig::new -iap 1 -iap-kept $kept -domain other.test
+    lappend r [told] [llength [redial_open]]
+    arig::new -iap 1 -iap-kept "not a \{kept dict"
+    lappend r [told] [llength [redial_open]]
+    arig::new -iap 1 -iap-kept [dict remove $kept features]
+    lappend r [told] [llength [redial_open]]
+    set kept [stored V1 -iap 1]
+    ::tacky::xmpp::session::configure $::arig::S -domain other.test -host 127.0.0.1 -port 1 \
+        -username me -password secret -resource desk -iap 1
+    lappend r [told] [::tacky::xmpp::session::iap::Kept $::arig::S]
+} -result {{{}} 0 {{}} 0 {{}} 0 {{}} 0 {{}} {}}
 
 cleanupTests

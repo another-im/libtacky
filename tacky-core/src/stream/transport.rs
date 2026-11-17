@@ -692,19 +692,17 @@ pub fn dial_addresses(
 /// Connect to the first of `addrs` that answers, within `step` for all of
 /// them: RFC 8305's staggered attempts, each address's connect started
 /// [`ATTEMPT_DELAY`] after the one before (or as soon as that one failed),
-/// each on a thread of its own, the first to connect winning and the rest
-/// left to end by themselves (a socket that connects after the winner is
-/// closed). It was one address after another, the whole step each, so a
-/// broken IPv6 route cost every AAAA address ten seconds before the first
-/// IPv4 attempt. `stop` is asked between the waits.
+/// each on a thread of its own, the first to connect winning. It was one
+/// address after another, the whole step each, so a broken IPv6 route cost
+/// every AAAA address ten seconds before the first IPv4 attempt. `stop` is
+/// asked between the waits.
 ///
-/// A losing attempt is not cut when another wins or `stop` fires:
-/// [`connect_within`] hands out no socket until it returns, so the thread
-/// and its half-open socket last until that attempt's own bound (`step`
-/// at most, what was left of it when the attempt began). Ending them at
-/// once needs a non-blocking connect of our own, polled by one thread
-/// (libc on Unix, WinSock on Windows): a redesign of this function, not
-/// done (N2 of the alpha7 core audit). The bound holds either way.
+/// The attempts still connecting when the walk ends, by a winner, `stop`
+/// or the step, are cut there and their sockets closed ([`Losers`]); a
+/// socket that connects after the winner is closed as well. Until 1.3.0 a
+/// losing attempt lasted until its own bound (N2 of the alpha7 core
+/// audit). On Windows the connect is still std's, so a losing attempt
+/// there lasts until its bound, which holds either way.
 fn try_each(
     host: &str,
     port: u16,
@@ -717,6 +715,7 @@ fn try_each(
     type Outcome = (std::net::SocketAddr, Duration, std::io::Result<TcpStream>);
     let deadline = Instant::now() + step;
     let (tx, rx) = std::sync::mpsc::channel::<Outcome>();
+    let losers = Losers::new();
     let mut next = 0usize;
     let mut next_at = Instant::now();
     let mut pending = 0usize;
@@ -735,10 +734,10 @@ fn try_each(
                 next += 1;
                 next_at = now + ATTEMPT_DELAY;
                 let left = deadline - now;
-                let tx = tx.clone();
+                let (tx, cut) = (tx.clone(), losers.handle());
                 let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
                     let t0 = Instant::now();
-                    let r = connect_within(&addr, left);
+                    let r = connect_cut(&addr, left, cut.as_deref());
                     let _ = tx.send((addr, t0.elapsed(), r));
                 });
                 match spawned {
@@ -790,6 +789,38 @@ fn try_each(
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
 
+/// The cut of a race's attempts still connecting: a wakeup each attempt's
+/// connect waits on beside its socket, signalled when the race is dropped,
+/// so every way out of `try_each` and `race_group` (a winner, `stop`, the
+/// step, an error) closes the losers' sockets then (N2). A wakeup that
+/// cannot be made leaves the attempts to their own bound, as before 1.3.0.
+struct Losers(Option<Arc<super::wakeup::Wakeup>>);
+
+impl Losers {
+    fn new() -> Self {
+        // Windows' connect is std's and cannot be cut (`connect_cut`):
+        // no loopback pair made for nothing there.
+        #[cfg(unix)]
+        return Self(super::wakeup::Wakeup::new().ok().map(Arc::new));
+        #[cfg(not(unix))]
+        return Self(None);
+    }
+
+    /// What one attempt's thread holds.
+    fn handle(&self) -> Option<Arc<super::wakeup::Wakeup>> {
+        self.0.clone()
+    }
+}
+
+impl Drop for Losers {
+    fn drop(&mut self) {
+        // Never drained: it stays readable for every attempt still waiting.
+        if let Some(w) = &self.0 {
+            w.signal();
+        }
+    }
+}
+
 /// RFC 8305 §3's Resolution Delay: once one target's addresses are in and
 /// none of them is IPv6, the dial waits this long for an AAAA answer from
 /// the others before it starts on IPv4.
@@ -804,8 +835,9 @@ pub const RESOLUTION_DELAY: Duration = Duration::from_millis(50);
 /// or as soon as that one failed, an address that arrives later queued in
 /// its place. Answers the first connected socket and the index of its
 /// target in `group`. Within `step` for the group as a whole; `stop` is
-/// asked between the waits. A resolution the race no longer waits for,
-/// and a connect that loses, end by themselves as `try_each`'s do.
+/// asked between the waits. A connect that loses is cut and its socket
+/// closed once the race ends, as `try_each`'s are; a resolution the race
+/// no longer waits for ends by itself.
 ///
 /// # Errors
 ///
@@ -836,6 +868,7 @@ pub fn race_group(
     let names = targets.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>().join(", ");
     let deadline = Instant::now() + step;
     let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+    let losers = Losers::new();
     let mut unresolved = 0usize;
     let mut resolve_failed = 0usize;
     let mut last: Option<std::io::Error> = None;
@@ -890,10 +923,10 @@ pub fn race_group(
             prefer_v6 = !take_v6;
             next_at = now + ATTEMPT_DELAY;
             let left = deadline - now;
-            let tx = tx.clone();
+            let (tx, cut) = (tx.clone(), losers.handle());
             let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
                 let t0 = Instant::now();
-                let r = connect_within(&addr, left);
+                let r = connect_cut(&addr, left, cut.as_deref());
                 let _ = tx.send(Msg::Done(addr, i, t0.elapsed(), r));
             });
             match spawned {
@@ -978,15 +1011,27 @@ pub fn race_group(
     Err(Error::Io(kind, format!("connecting to {names}: {e}")))
 }
 
+/// [`connect_cut`] with nothing to cut it, for the tests below.
+#[cfg(all(unix, test))]
+fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Result<TcpStream> {
+    connect_cut(addr, within, None)
+}
+
 /// `TcpStream::connect_timeout`, except that a signal does not fail it:
 /// std's gives up when connect(2) itself answers EINTR, which on a
 /// non-blocking socket means the connection goes on by itself (POSIX), so
 /// the socket is waited for as after EINPROGRESS and never connected again
 /// (that would answer EALREADY, or EISCONN once it was up). The wait is
 /// poll(2), one interrupted made again with what is left of `within`, which
-/// stays the bound. The socket comes back blocking, as std's does.
+/// stays the bound. The socket comes back blocking, as std's does. Given
+/// up, its socket closed, once `cut` (the race's [`Losers`]) fires: a cut
+/// attempt answers `Interrupted`.
 #[cfg(unix)]
-fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Result<TcpStream> {
+fn connect_cut(
+    addr: &std::net::SocketAddr,
+    within: Duration,
+    cut: Option<&super::wakeup::Wakeup>,
+) -> std::io::Result<TcpStream> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let deadline = std::time::Instant::now() + within;
     let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
@@ -1028,7 +1073,7 @@ fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Res
     match r {
         Ok(()) => {}
         Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) || e.kind() == std::io::ErrorKind::Interrupted => {
-            await_connected(fd, deadline)?;
+            await_connected(fd, deadline, cut.map(super::wakeup::Wakeup::handle))?;
         }
         Err(e) => return Err(e),
     }
@@ -1036,16 +1081,22 @@ fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Res
     Ok(TcpStream::from(sock))
 }
 
-/// WinSock has no EINTR to retry: std's connect.
+/// WinSock has no EINTR to retry: std's connect, which cannot be cut, so
+/// a losing attempt lasts until its bound there.
 #[cfg(not(unix))]
-fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Result<TcpStream> {
+fn connect_cut(
+    addr: &std::net::SocketAddr,
+    within: Duration,
+    _cut: Option<&super::wakeup::Wakeup>,
+) -> std::io::Result<TcpStream> {
     TcpStream::connect_timeout(addr, within)
 }
 
-/// [`connect_within`]'s wait, until the connect ended or `deadline`: the
-/// connect's own outcome (SO_ERROR) once the socket is writable.
+/// [`connect_cut`]'s wait, until the connect ended, `deadline`, or `cut`
+/// is readable: the connect's own outcome (SO_ERROR) once the socket is
+/// writable, `Interrupted` once cut.
 #[cfg(unix)]
-fn await_connected(fd: std::os::fd::RawFd, deadline: std::time::Instant) -> std::io::Result<()> {
+fn await_connected(fd: std::os::fd::RawFd, deadline: std::time::Instant, cut: Option<std::os::fd::RawFd>) -> std::io::Result<()> {
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -1053,15 +1104,22 @@ fn await_connected(fd: std::os::fd::RawFd, deadline: std::time::Instant) -> std:
         }
         // Rounded up: a wait of 0 ms would spin through the last millisecond.
         let ms = left.as_micros().div_ceil(1000).min(libc::c_int::MAX as u128) as libc::c_int;
-        let mut p = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+        let mut p = [
+            libc::pollfd { fd, events: libc::POLLOUT, revents: 0 },
+            libc::pollfd { fd: cut.unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+        ];
+        let nfds: libc::nfds_t = if cut.is_some() { 2 } else { 1 };
         #[cfg(test)]
         let faked = connect_fault::POLLS.with(|c| c.get().checked_sub(1).map(|n| c.set(n)).is_some());
         #[cfg(not(test))]
         let faked = false;
-        // SAFETY: `p` is one valid pollfd for the call's duration.
-        let n = if faked { -1 } else { unsafe { libc::poll(&mut p, 1, ms) } };
-        if n > 0 {
+        // SAFETY: `p` holds `nfds` valid pollfd for the call's duration.
+        let n = if faked { -1 } else { unsafe { libc::poll(p.as_mut_ptr(), nfds, ms) } };
+        if n > 0 && p[0].revents != 0 {
             break;
+        }
+        if n > 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cut: another attempt ended the race"));
         }
         if n < 0 {
             let e = if faked { std::io::Error::from_raw_os_error(libc::EINTR) } else { std::io::Error::last_os_error() };

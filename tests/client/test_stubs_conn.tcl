@@ -393,25 +393,26 @@ test eyeballs-groups-and-interleave \
     } -result {{a.example {c.example b.example}} {2001:db8::1 192.0.2.1 2001:db8::2 192.0.2.2 2001:db8::3} {192.0.2.1 192.0.2.2}}
 
 test session-knobs-are-off-and-change-nothing \
-    {-iap and -happy-eyeballs are booleans, 0 unless set; with no config version kept nothing is pipelined} \
+    {-iap and -happy-eyeballs are booleans, -iap 0 and -happy-eyeballs 1 (since 1.3.0) unless set; with no config version kept nothing is pipelined} \
     -body {
         set S [::tacky::xmpp::session::open -command list]
         ::tacky::xmpp::session::configure $S -domain example.com
         set off [dict get [::tacky::xmpp::session::Get $S config] -iap]
-        ::tacky::xmpp::session::configure $S -domain example.com -iap 1 -happy-eyeballs yes
+        set he [dict get [::tacky::xmpp::session::Get $S config] -happy-eyeballs]
+        ::tacky::xmpp::session::configure $S -domain example.com -iap 1 -happy-eyeballs no
         set cfg [::tacky::xmpp::session::Get $S config]
-        set r [list $off [dict get $cfg -iap] [dict get $cfg -happy-eyeballs] \
+        set r [list $he $off [dict get $cfg -iap] [dict get $cfg -happy-eyeballs] \
             [catch {::tacky::xmpp::session::configure $S -domain example.com -iap maybe}] \
             [::tacky::xmpp::session::iap::Wanted $S]]
         ::tacky::xmpp::session::destroy $S
         set r
-    } -result {0 1 1 1 0}
+    } -result {1 0 1 0 1 0}
 
 test eyeballs-the-knob-reaches-the-core-on-an-srv-dial \
     {since 1.2.0 -happy-eyeballs 1 puts happy_eyeballs 1 in the core's connect config for an SRV dial; off, or a named host, says nothing of it} \
     -body {
         set S [::tacky::xmpp::session::open -command list]
-        ::tacky::xmpp::session::configure $S -domain example.com
+        ::tacky::xmpp::session::configure $S -domain example.com -happy-eyeballs 0
         ::tacky::xmpp::session::Set $S dialled {kind srv}
         set off [dict exists [::tacky::xmpp::session::stream::ConnectDict $S] happy_eyeballs]
         ::tacky::xmpp::session::configure $S -domain example.com -happy-eyeballs 1

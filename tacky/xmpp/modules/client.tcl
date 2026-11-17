@@ -126,6 +126,9 @@ snit::type tacky_client {
     # and iap (backend connSettings).
     delegate option -happy-eyeballs to conn
     delegate option -iap to conn
+    # XEP-0509's kept config version, from the account's store (account.tcl
+    # IapKept) at each enable.
+    delegate option -iap-kept to conn
     # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
     delegate option -core to conn
     # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and
@@ -366,7 +369,7 @@ snit::type tacky_client {
     typevariable CONN_CALLBACKS {-emit -onbound -onready -onautherror
         -onresourceconflict -ondisconnect -oninterrupted -onclosed
         -onsuspended -onfasttoken -onfasttokenrejected -onfasttokenused
-        -onoauthtokenrejected -oncertificate -onstanza}
+        -onoauthtokenrejected -oncertificate -onstanza -oniapkept}
     # At most this many presences in the ledger; the oldest go first.
     typevariable LEDGER_MAX 5000
     # The ledger: full JID -> its last available presence, as it came in.
@@ -736,6 +739,7 @@ snit::type tacky_client {
             -onfasttoken [mymethod OnFastToken] \
             -onfasttokenrejected [mymethod OnFastTokenRejected] \
             -onfasttokenused [mymethod OnFastTokenUsed] \
+            -oniapkept [mymethod OnIapKept] \
             -onoauthtokenrejected [mymethod OnOAuthTokenRejected] \
             -oncertificate [mymethod OnCertificateUntrusted] \
             -onstanza [mymethod OnStanza]]
@@ -1275,6 +1279,12 @@ snit::type tacky_client {
     method OnFastTokenUsed {token count} {
         $options(-owner) account fast_token_used -acc [jid bare $options(-jid)] \
             -token $token -count $count
+    }
+
+    # XEP-0509: the config version and offer the session keeps changed (""
+    # once dropped): stored for the next process (account.tcl StoreIapKept).
+    method OnIapKept {kept} {
+        $options(-owner) account StoreIapKept [jid bare $options(-jid)] $kept
     }
 
     # XEP-0493: the server refused the OAuth access token. The account

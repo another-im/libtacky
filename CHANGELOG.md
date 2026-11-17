@@ -194,6 +194,20 @@ Rigs
   `MEETINGS ENCRYPTED` now means only that no device of the chat can
   read an envelope (OMEMO 0.3 alone). An answer to an invitation that
   came in the clear goes in the clear.
+- XEP-0495 Happy Eyeballs is on by default: the installation setting
+  `happy_eyeballs` unset (or anything but `0`) now races each SRV
+  priority's targets; `0` turns it off (before, only `1` turned it on).
+  A proxied account still never races: it dials the proxy once.
+- XEP-0509 (setting `iap` `1`, still off by default): the server's
+  config version and offer are kept in the account's store, so the
+  first dial after a restart pipelines too; dropped on a mismatch or a
+  changed server. Nothing new for the host to store.
+
+Internal
+- A connection race (XEP-0495's over an SRV group, RFC 8305's over one
+  host's addresses) cuts its losing attempts once it has a winner or is
+  given up: their sockets are closed then, not at their own 10 s bound
+  (Unix; Windows' connect cannot be cut yet).
 
 ## 1.2.15 — 2026-11-17
 

@@ -19,9 +19,19 @@
 # <config-version-mismatch/> failure (Refused) drops what was kept and
 # authenticates again from the features just read, on the same stream. A
 # FAST token is presented again with the next count. What is kept lives in
-# the session (across its redials, not across processes), is dropped when
-# the server stops advertising a version, and is never used on a stream
-# that is not encrypted, nor by a component, bare or OAuth-discovery dial.
+# the session across its redials, is dropped when the server stops
+# advertising a version, and is never used on a stream that is not
+# encrypted, nor by a component, bare or OAuth-discovery dial. Since 1.3.0
+# it also outlives the process: each change is told as an `iap_kept` event
+# (the kept dict, or "" once dropped), which the host stores (the client's
+# conn keeps it in the account's store, module state `account` `iap`) and
+# hands back as `-iap-kept` at the next configure, so a new process's first
+# dial pipelines too. A kept dict names the server it was learned from
+# (`for`: the domain and the endpoint dialled); one handed in for another
+# server, or that does not read as one, is dropped and told as "" (so the
+# host forgets it), as is the session's own once its domain or endpoint
+# changes. It holds the version and the pre-authentication features (the
+# SASL2 offer), never a credential: a FAST token stays where it is stored.
 # Neither Prosody 13 nor ejabberd 26.09 advertises a config version, so the
 # rigs never pipeline.
 #
@@ -45,9 +55,14 @@
 #                            again from the features just read
 #   iap::Done S              the attempt is answered (success or another
 #                            failure): nothing is pipelined any more
+#   iap::Configure S CFG     at configure: take CFG's -iap-kept when nothing
+#                            is kept, drop what is kept for another server
+#   iap::Origin CFG          -> the server a configuration dials: its domain
+#                               (lower case) and endpoint
+#   iap::Valid KEPT          -> KEPT when it reads as a kept dict, else ""
 #
-# The session keys: `iap` {kept {scheme S value V features F} pipelining 0|1
-# features F retry 0|1}.
+# The session keys: `iap` {kept {scheme S value V features F for O}
+# pipelining 0|1 features F retry 0|1}.
 
 namespace eval ::tacky::xmpp::session::iap {
     namespace path ::tacky::xmpp::session
@@ -55,6 +70,9 @@ namespace eval ::tacky::xmpp::session::iap {
     variable NS_SASL2 urn:xmpp:sasl:2
     # §3.3: the one scheme defined, which every scheme is compatible with.
     variable OPAQUE opaque
+    # The longest kept dict taken from the host (its text form): a
+    # server's pre-authentication features are a few kilobytes.
+    variable MAX_KEPT 65536
 }
 
 proc ::tacky::xmpp::session::iap::Feature {features} {
@@ -86,6 +104,54 @@ proc ::tacky::xmpp::session::iap::Mismatch {failure} {
 
 proc ::tacky::xmpp::session::iap::Kept {S} { return [Dget $S iap kept] }
 
+# What is kept becomes KEPT ("" for nothing), told to the host when it
+# changed.
+proc ::tacky::xmpp::session::iap::Keep {S kept} {
+    set was [Kept $S]
+    Dset $S iap kept $kept
+    if {$kept ne $was} {
+        session::Emit $S [dict create type iap_kept kept $kept]
+    }
+}
+
+proc ::tacky::xmpp::session::iap::Origin {cfg} {
+    list [string tolower [dict get $cfg -domain]] [dict get $cfg endpoint]
+}
+
+proc ::tacky::xmpp::session::iap::Valid {kept} {
+    variable MAX_KEPT
+    variable NS_SASL2
+    if {[string length $kept] > $MAX_KEPT} { return "" }
+    if {[catch {
+        set ok [expr {[dict get $kept value] ne "" && [dict get $kept scheme] in {"" opaque}
+            && [llength [dict get $kept for]] == 2
+            && [sasl::Child [dict get $kept features] authentication $NS_SASL2] ne ""}]
+    }] || !$ok} {
+        return ""
+    }
+    return $kept
+}
+
+proc ::tacky::xmpp::session::iap::Configure {S cfg} {
+    set kept [Kept $S]
+    set given [dict get $cfg -iap-kept]
+    if {$kept eq "" && $given ne ""} {
+        set kept [Valid $given]
+        if {$kept eq ""} {
+            session::Log $S verbose "XEP-0509: the config version handed in does not read; dropped"
+            session::Emit $S [dict create type iap_kept kept ""]
+            return
+        }
+        Dset $S iap kept $kept
+    }
+    if {$kept ne "" && [dict get $kept for] ne [Origin $cfg]} {
+        session::Log $S verbose "XEP-0509: the server is not the one the config version came from; dropped"
+        # Told even when it was only handed in: the host forgets it.
+        Dset $S iap kept $kept
+        Keep $S ""
+    }
+}
+
 proc ::tacky::xmpp::session::iap::Pipelining {S} { return [Dget $S iap pipelining 0] }
 
 proc ::tacky::xmpp::session::iap::Wanted {S} {
@@ -108,10 +174,10 @@ proc ::tacky::xmpp::session::iap::Learn {S features} {
             || [sasl::Child $features authentication $NS_SASL2] eq ""
             || [Get $S encrypted] ne "1"} {
         if {[Kept $S] ne ""} { session::Log $S verbose "XEP-0509: no config version on this stream; nothing kept" }
-        Dset $S iap kept ""
+        Keep $S ""
         return
     }
-    Dset $S iap kept [dict merge $v [dict create features $features]]
+    Keep $S [dict merge $v [dict create features $features for [Origin [Get $S config]]]]
 }
 
 # The header is written: the <authenticate/> follows it, from the kept
@@ -124,7 +190,7 @@ proc ::tacky::xmpp::session::iap::Pipeline {S} {
     session::Log $S verbose "XEP-0509: authenticating with the stream open (config version [dict get $kept value])"
     if {![sasl::Begin $S [dict get $kept features]]} {
         Done $S
-        Dset $S iap kept ""
+        Keep $S ""
     }
 }
 
@@ -158,7 +224,7 @@ proc ::tacky::xmpp::session::iap::Refused {S} {
         # this is a server out of order; they are waited for. What was kept
         # is stale either way (the features just read replaced it when they
         # came first).
-        Dset $S iap kept ""
+        Keep $S ""
         Dset $S iap retry 1
         return
     }

@@ -126,10 +126,17 @@
 #                          <Ack>): by the server's <a/>, or without SM by the
 #                          answer to a ping behind it (RFC 6120 §10.1).
 #   -happy-eyeballs 0|1    XEP-0495: the targets of one SRV priority raced
-#                          together (session -happy-eyeballs; default 0)
+#                          together (session -happy-eyeballs; default 1
+#                          since 1.3.0, 0 before)
 #   -iap 0|1               XEP-0509: a redial's SASL2 authenticate sent with
 #                          the stream open when the server advertised a config
 #                          version (session -iap; default 0)
+#   -iap-kept dict         XEP-0509: the config version and offer a stream
+#                          of an earlier process kept (session -iap-kept;
+#                          default none). Follows the session's `iap_kept`.
+#   -oniapkept cmd         Called with the kept dict ("" once dropped) when
+#                          the session's changes (`iap_kept`), for the host
+#                          to store and hand back as -iap-kept.
 #   -oninterrupted cmd     Called with the message on every transport failure
 #                          the session retries by itself (a conn_error, or a
 #                          `waiting` state), i.e. the interruptions
@@ -647,9 +654,11 @@ snit::type conn {
     # 0: no stream management, even when offered (see the header).
     option -sm -default 1
     # XEP-0495 Happy Eyeballs over the SRV targets (see the header).
-    option -happy-eyeballs -default 0
+    option -happy-eyeballs -default 1
     # XEP-0509 Initial Authentication Pipelining (see the header).
     option -iap -default 0
+    option -iap-kept -default ""
+    option -oniapkept -default ""
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
@@ -852,6 +861,7 @@ snit::type conn {
             -sm $options(-sm) \
             -happy-eyeballs $options(-happy-eyeballs) \
             -iap $options(-iap) \
+            -iap-kept $options(-iap-kept) \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
             -tls-overrides $options(-tls-overrides) \
@@ -1249,6 +1259,18 @@ snit::type conn {
                 set options(-fast-token-invalidate) 0
                 if {[catch {tacky::xmpp::session::fast_token_stored $h $token} err]} {
                     jlog warn "the session did not take the stored FAST token: $err"
+                }
+            }
+            iap_kept {
+                # XEP-0509: what the session keeps for its next dial, here
+                # for the next configure and through -oniapkept for the next
+                # process. A store that fails costs a later process one
+                # round trip, nothing more.
+                set options(-iap-kept) [dict get $ev kept]
+                if {$options(-oniapkept) ne ""} {
+                    if {[catch {{*}$options(-oniapkept) $options(-iap-kept)} err]} {
+                        jlog warn "the config version kept (XEP-0509) could not be stored: $err"
+                    }
                 }
             }
             fast_token_rejected {

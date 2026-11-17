@@ -1213,16 +1213,21 @@ snit::type tacky_type {
     # The installation settings a session dials by, 0 or 1 each, read from
     # this object's own setting module (tacky_setting_get asks a client's
     # -owner, which the backend has not): XEP-0495's `happy_eyeballs` races
-    # the targets of each SRV priority together; XEP-0509's `iap` sends a
-    # redial's authentication with the stream open where the server
-    # advertised a config version. Both at once, so a 0 after a 1 reaches
-    # a built client too: read at every connect (account.tcl's enable) and
+    # the targets of each SRV priority together, on unless it is `0` (since
+    # 1.3.0; it was on only at `1`); XEP-0509's `iap` sends a redial's
+    # authentication with the stream open where the server advertised a
+    # config version, on only at `1`. Both at once, so a change reaches a
+    # built client too: read at every connect (account.tcl's enable) and
     # pushed to every built client when either changes (SettingChanged).
     method connSettings {} {
         set out {}
-        foreach {key opt} {happy_eyeballs -happy-eyeballs iap -iap} {
+        foreach {key opt on} {happy_eyeballs -happy-eyeballs 1 iap -iap 0} {
             if {[catch {$self setting get -key $key} v]} { set v "" }
-            lappend out $opt [expr {$v eq "1"}]
+            if {$on} {
+                lappend out $opt [expr {$v ne "0"}]
+            } else {
+                lappend out $opt [expr {$v eq "1"}]
+            }
         }
         return $out
     }
@@ -1242,9 +1247,8 @@ snit::type tacky_type {
         if {$options(-allow-plain)} {
             lappend extra -allow-plain 1
         }
-        foreach {k v} [$self connSettings] {
-            if {$v} { lappend extra $k 1 }
-        }
+        # Both always: happy_eyeballs `0` must reach a conn whose default is 1.
+        lappend extra {*}[$self connSettings]
         if {$options(-device-name) ne ""} {
             lappend extra -device-name $options(-device-name)
         }

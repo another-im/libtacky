@@ -273,3 +273,76 @@ fn happy_eyeballs_tries_ipv6_first_and_still_reaches_ipv4() {
     let lines = lines.lock().unwrap();
     assert!(lines.iter().any(|l| l.starts_with("tcp 127.0.0.1:") && l.contains("connected")), "{lines:?}");
 }
+
+/// How many of this host's sockets are still connecting (SYN_SENT) to
+/// 127.0.0.1:`port`, read from /proc/net/tcp.
+#[cfg(target_os = "linux")]
+fn connecting_to(port: u16) -> usize {
+    let peer = format!("0100007F:{port:04X}");
+    std::fs::read_to_string("/proc/net/tcp")
+        .unwrap()
+        .lines()
+        .skip(1)
+        .filter(|l| {
+            let f: Vec<_> = l.split_whitespace().collect();
+            f.len() > 3 && f[2] == peer && f[3] == "02"
+        })
+        .count()
+}
+
+/// Waits up to `within` for the attempts to 127.0.0.1:`port` to be gone,
+/// answering how many are left.
+#[cfg(target_os = "linux")]
+fn connecting_after(port: u16, within: std::time::Duration) -> usize {
+    let until = std::time::Instant::now() + within;
+    loop {
+        let n = connecting_to(port);
+        if n == 0 || std::time::Instant::now() >= until {
+            return n;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// N2: the attempt that loses a race is cut once the winner is secured,
+/// its socket closed then and not at its own bound (the step's ten
+/// seconds here): a group's race and one host's walk alike.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_losing_attempt_is_closed_once_the_race_has_a_winner() {
+    use std::time::Duration;
+    use tacky_core::stream::transport::{dial_addresses, race_group};
+    let Some((_l, _fill, stall)) = stream_support::stalled_port() else { return };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let step = Duration::from_secs(10);
+    let group = [starttls(stall), starttls(port)];
+    let (tcp, i) = race_group(&group, step, &|| false, &|_| ()).unwrap();
+    assert_eq!((i, tcp.peer_addr().unwrap().port()), (1, port));
+    assert_eq!(connecting_after(stall, Duration::from_secs(1)), 0, "the losing SYN is still out");
+    let addrs: Vec<std::net::SocketAddr> = vec![format!("127.0.0.1:{stall}").parse().unwrap(), format!("127.0.0.1:{port}").parse().unwrap()];
+    let tcp = dial_addresses("example.test", port, &addrs, step, &|| false, &|_| ()).unwrap();
+    assert_eq!(tcp.peer_addr().unwrap().port(), port);
+    assert_eq!(connecting_after(stall, Duration::from_secs(1)), 0, "the losing SYN is still out");
+}
+
+/// A race given up (`stop`) cuts its attempts as a winner does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_race_given_up_closes_its_attempts() {
+    use std::time::{Duration, Instant};
+    use tacky_core::stream::transport::{dial_addresses, race_group};
+    let Some((_l, _fill, stall)) = stream_support::stalled_port() else { return };
+    let step = Duration::from_secs(10);
+    let t0 = Instant::now();
+    let stop = || t0.elapsed() > Duration::from_millis(300);
+    let e = race_group(&[starttls(stall)], step, &stop, &|_| ()).unwrap_err();
+    assert!(e.to_string().contains("given up"), "{e}");
+    assert_eq!(connecting_after(stall, Duration::from_secs(1)), 0, "the cut SYN is still out");
+    let t0 = Instant::now();
+    let stop = || t0.elapsed() > Duration::from_millis(300);
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{stall}").parse().unwrap();
+    let e = dial_addresses("example.test", stall, &[addr], step, &stop, &|_| ()).unwrap_err();
+    assert!(e.to_string().contains("given up"), "{e}");
+    assert_eq!(connecting_after(stall, Duration::from_secs(1)), 0, "the cut SYN is still out");
+}
