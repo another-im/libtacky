@@ -272,6 +272,25 @@ test chatmail-sticker-send {
         [dict get [lindex [dict get $r attachments] 0] name] [dict get $own sticker]
 } -result {1 openpgp 1 cat.webp 1}
 
+test chatmail-a-file-in-the-clear-goes-the-plain-way {
+    bob has no key of ann's: his file goes up to his service as it is and leaves as the plain XMPP message (body, OOB, XEP-0447) with a <mail/> of <to/> and headers only, no <mime/>; ann gets it as the gateway's file
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set bytes [binary format a*c* "GIF89a" {1 2 3}]
+    set path [makeFile "" pic.gif]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    e message send_file -chat [::mf::annJid] -path $path -name pic.gif -mime image/gif -caption "plain pic"
+    ::mf::pump
+    set m [lindex [::mf::mails e] end]
+    set url [xsearch $m x -ns jabber:x:oob url -get body]
+    set r [::mf::last c [::mf::bobJid]]
+    list [xsearch $m mail mime -get node] [xsearch $m mail encrypted -get node] [xsearch $m mail to -get body] \
+        [xsearch $m body -get body] [string match https://upload.example.org/get/* $url] \
+        [expr {$::mf::Blobs($url) eq $bytes}] [xsearch $m file-sharing file name -get body] \
+        [dict get $r body] [expr {[dict get [lindex [dict get $r attachments] 0] url] eq $url}]
+} -result {{} {} ann@another.im {plain pic} 1 1 pic.gif {plain pic} 1}
+
 # ---- SecureJoin ------------------------------------------------------------------
 
 test chatmail-securejoin-verifies-both-sides {

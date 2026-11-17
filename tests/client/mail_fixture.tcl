@@ -280,7 +280,14 @@ proc ::mf::message {cl s} {
                 j body -body "Encrypted message from Delta Chat"
             } else {
                 set mime [xsearch $mail mime -get body]
-                set text "(mail)"
+                set text [xsearch $s body -get body]
+                if {$text eq ""} { set text "(mail)" }
+                # No <mime/>: the gateway makes the mail of the plain XMPP
+                # form, fetching its files; the other side gets them as
+                # the gateway's own upload (here: the same url).
+                foreach u [xsearch $s x -ns jabber:x:oob url -gather body] {
+                    j x -ns jabber:x:oob { j url -body $u }
+                }
                 if {$mime ne ""} {
                     set e [::tacky::xmpp::chatmail::mime parse [binary decode base64 $mime]]
                     foreach l [::tacky::xmpp::chatmail::mime leaves $e] {

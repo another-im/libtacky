@@ -1321,6 +1321,18 @@ snit::type tacky_chatmail {
             # No picture in the clear: it waits for the first encrypted mail.
             dict unset opts user_avatar
             set avatar {}
+            # A file in the clear goes the way any client's does: uploaded
+            # to our service as it is, the plain XMPP message (body, OOB and
+            # XEP-0447) with a <mail/> of <to/>s and headers alone, and the
+            # gateway fetches it and writes the MIME (mail-0.md). <mime/> is
+            # for text alone.
+            if {[llength [dict getdef $job files {}]]} {
+                set files [dict get $job files]
+                dict set opts files {}
+                set c [::tacky::xmpp::chatmail compose $opts]
+                $self ClearFiles $chat $job $to [dict get $c headers] $files {}
+                return
+            }
             set c [::tacky::xmpp::chatmail compose $opts]
             $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to [dict get $c headers] "" \
                 [dict get $c body] [dict getdef $job text ""] [$self OwnName]
@@ -1404,6 +1416,67 @@ snit::type tacky_chatmail {
         $client message messagestore setEncryption $chat [dict get $row timestamp] ""
         $client emit message <Status> -jid $chat -timestamp [dict get $row timestamp] \
             -server_status pending -fail_reason "" -encryption ""
+    }
+
+    # The files of a cleartext mail up one by one (DONE the shares so far,
+    # {name mime size url} each), then ClearWrite.
+    method ClearFiles {chat job to hdrs files done} {
+        if {![llength $files]} {
+            $self ClearWrite $chat $job $to $hdrs $done
+            return
+        }
+        set f [lindex $files 0]
+        set rest [lrange $files 1 end]
+        set tmp [file join [$client cget -cache-dir] attachments chatmail-out \
+            "[clock microseconds]-[llength $done]" [file tail [dict get $f name]]]
+        file mkdir [file dirname $tmp]
+        set fh [open $tmp wb]
+        try { puts -nonewline $fh [dict get $f data] } finally { close $fh }
+        $client file upload -id "[dict get $job msgid]-[llength $done]" -path $tmp -name [dict get $f name] -encrypt 0 \
+            -command [mymethod OnClearFileUp $chat $job $to $hdrs $rest $done $f $tmp] \
+            -onerror [mymethod OnUploadFailed $job $tmp]
+    }
+    method OnClearFileUp {chat job to hdrs rest done f tmp url} {
+        catch {file delete -- $tmp}
+        if {$url eq ""} { $self FailJob $job "upload failed"; return }
+        lappend done [dict create name [dict get $f name] mime [dict get $f mime] \
+            size [string length [dict get $f data]] url $url]
+        $self ClearFiles $chat $job $to $hdrs $rest $done
+    }
+    method ClearWrite {chat job to hdrs shares} {
+        set NS $::tacky::xmpp::client::chatmail::NS
+        set msgid [dict get $job msgid]
+        set text [dict getdef $job text ""]
+        set body [expr {$text ne "" ? $text : [dict get [lindex $shares 0] url]}]
+        set name [$self OwnName]
+        set stanza [j message -to [Bare $chat] -type [lindex [$self Addressing $chat] 0] -id $msgid {
+            j mail -ns $NS -id $msgid {
+                foreach a $to { j to -body $a }
+                if {$name ne ""} { j from -name $name }
+                foreach h $hdrs { j header -name [lindex $h 0] -body [lindex $h 1] }
+            }
+            j body -body $body
+            foreach sh $shares {
+                j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+                    j file -ns urn:xmpp:file:metadata:0 {
+                        j name -body [dict get $sh name]
+                        j media-type -body [dict get $sh mime]
+                        j size -body [dict get $sh size]
+                    }
+                    j sources { j url-data -ns http://jabber.org/protocol/url-data -target [dict get $sh url] }
+                }
+                j x -ns jabber:x:oob { j url -body [dict get $sh url] }
+            }
+            j origin-id -ns urn:xmpp:sid:0 -id $msgid
+            j request -ns urn:xmpp:receipts
+            j store -ns urn:xmpp:hints
+        }]
+        catch {$client message MarkWired $msgid}
+        if {[catch {$client write $stanza} err]} {
+            jlog warn "chatmail: a mail was not written: $err"
+            return
+        }
+        $self SetCleartext $chat $msgid
     }
 
     method UploadMail {chat job to hdrs ct} {
