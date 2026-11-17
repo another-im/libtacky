@@ -132,10 +132,10 @@ padded as the request is, to the next multiple of 16 KiB.
 
 A `<result/>` is the element a history transfer writes for a message
 (history-transfer-0.md 3.3). The holder hands over a message it holds
-readable whose `encryption` is `omemo`, that is no notice or call, was not
-refused by the server and has not run out, and never one of a secret chat
-(`messagestore transferLookup`); every other message asked for is
-`<missing/>`. The holder hands on a message another device of the account
+readable whose `encryption` is `omemo` or `mls`, that is no notice or
+call, was not refused by the server and has not run out, and never one of
+a secret chat (`messagestore transferLookup`); every other message asked
+for is `<missing/>`. The holder hands on a message another device of the account
 handed it (by a transfer or by this relay): nothing in the record says it
 was second hand, and the asker marks it with this holder alone. A result
 that would take the text past 128 KiB before the pad is left out, with the

@@ -146,8 +146,8 @@ Host-visible
   such a device comes online or is verified, after a history transfer,
   or on `historyrelay ask`; a verified device answers by itself, at most
   2000 messages an hour, sealed to a one-time key of the request and
-  padded; an unverified device is told nothing. OMEMO rows only, never
-  a secret chat's; a kept row has `Message.transferred_from` (the
+  padded; an unverified device is told nothing. OMEMO and MLS rows
+  only, never a secret chat's; a kept row has `Message.transferred_from` (the
   holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
   `chats`, `device`); the setting `history_relay` `0` turns both sides
   off. Contributed (asxpi), with the design's changes. From asxpi's

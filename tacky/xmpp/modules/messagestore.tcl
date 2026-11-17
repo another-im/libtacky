@@ -3092,10 +3092,9 @@ snit::type tacky_messagestore {
         set cols $::tacky_backup::RowColumns
         set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
         set out ""
-        # The TR lane widens encryption to ('omemo','mls').
         $db eval "SELECT [join $cols {, }] FROM chat_message
             WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
-              AND kind='message' AND unreadable='' AND encryption='omemo'
+              AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
               AND notice='' AND call='' AND server_status=''
               AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
             LIMIT 1" r {
