@@ -36,11 +36,12 @@ if 0 {
     room (XEP-0272) is groupcall's, never ours. We advertise
     urn:xmpp:http:online-meetings:invite:0.
 
-    Missing (WIP): a peer's caps are
-    not asked before inviting it; invitations and answers in an OMEMO
-    chat (an envelope for them): there every one of them is refused
-    ({MEETINGS ENCRYPTED}) rather than sent in the clear, the URL being the
-    meeting's bearer secret.
+    In a chat whose OMEMO is on, every one of them goes sealed in an OMEMO
+    2 envelope as groupcall's call messages do (RefuseEncrypted, Send),
+    or is refused ({MEETINGS ENCRYPTED}) where no device can read one; an
+    enveloped invitation or answer is read as a clear one is.
+
+    Missing (WIP): a peer's caps are not asked before inviting it.
 
     Tacky API:
         tacky meetings services -acc $acc            -> list of meeting types
@@ -336,20 +337,33 @@ snit::type tacky_meetings {
     }
 
     # A meeting's URL is its bearer secret (XEP-0483 section 8), and an
-    # accept repeats it. Nothing here can be sealed (OMEMO 0.3 seals a
-    # <body/> alone, and these messages bypass message.tcl's envelope), so
-    # in a chat whose OMEMO is on every meeting message is refused
-    # ({MEETINGS ENCRYPTED}) rather than sent in the clear beside the
-    # chat's sealed ones, as webxdc.tcl RefuseEncrypted does.
+    # accept repeats it. Since 1.3.0, in a chat whose OMEMO is on, every
+    # meeting message goes as groupcall's XEP-0482 call messages do
+    # (groupcall.tcl's header, "Sealed invites"; groupcall Post): inside an
+    # OMEMO 2 envelope (XEP-0420), the invitation with its OOB and body
+    # fallbacks sealed and XEP-0384's fallback body beside the ciphertext
+    # so a push wakes the phone, the answers bodiless; to the chat's :2
+    # devices, waiting while their keys come. A chat none of whose devices
+    # can read an envelope (OMEMO 0.3 alone) is refused up front
+    # ({MEETINGS ENCRYPTED}), never sent in the clear; an answer to an
+    # invitation that came in the clear goes in the clear (clear 1), as
+    # groupcall's do since 1.2.6. A client without groupcall refuses every
+    # one in an OMEMO chat, as before 1.3.0.
     method RefuseEncrypted {what chat} {
         if {![$client has omemo]} return
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
+        if {[$client has groupcall]} {
+            if {[catch {$client groupcall Seal $chat} how]} {
+                return -code error -errorcode {MEETINGS ENCRYPTED} "meetings $what: $how"
+            }
+            return
+        }
         return -code error -errorcode {MEETINGS ENCRYPTED} \
             "meetings $what: $chat is encrypted, and the meeting would go in the clear"
     }
 
-    method Send {what chat id kids} {
-        $self RefuseEncrypted $what $chat
+    method Send {what chat id kids {clear 0}} {
+        if {!$clear} { $self RefuseEncrypted $what $chat }
         if {[string match {*\?join} $chat]} {
             regsub {\?join$} $chat {} to
             set type groupchat
@@ -357,10 +371,22 @@ snit::type tacky_meetings {
             set to $chat
             set type chat
         }
+        set origin [j origin-id -ns urn:xmpp:sid:0 -id $id]
+        if {[$client has groupcall]} {
+            $client groupcall Post $to $kids $type [dict create id $id clear $clear \
+                ring [expr {$what eq "invite"}] outer [list $origin] store 0 \
+                withheld [mymethod Withheld $what $chat]]
+            return
+        }
         set m [j message -to $to -type $type -id $id]
-        dict set m children [list {*}$kids [j origin-id -ns urn:xmpp:sid:0 -id $id] \
-            [j store -ns urn:xmpp:hints]]
+        dict set m children [list {*}$kids $origin [j store -ns urn:xmpp:hints]]
         $client write $m
+    }
+
+    # A meeting message whose keys did not come (or that an envelope could
+    # not reach after all): not sent, never in the clear.
+    method Withheld {what chat why} {
+        jlog warn "meetings $what to $chat withheld: $why"
     }
 
     # Who sent a message of $chat: the chat itself for a contact's (any of
@@ -374,10 +400,10 @@ snit::type tacky_meetings {
         return $who
     }
 
-    method Remember {id chat direction meeting {from ""}} {
+    method Remember {id chat direction meeting {from ""} {clear 0}} {
         if {[string length $id] > $MAX_ID} return
         dict set Invites $id [dict create chat $chat direction $direction meeting $meeting \
-            from $from seq [incr Seq]]
+            from $from clear $clear seq [incr Seq]]
         $self Put $id
         $self Trim
     }
@@ -574,9 +600,19 @@ snit::type tacky_meetings {
         set id [dict get $args -id]
         if {$id eq ""} { error "meetings $kind: -id is required" }
         set meeting ""
-        if {[dict exists $Invites $id]} { set meeting [dict get $Invites $id meeting] }
+        set clear 0
+        if {[dict exists $Invites $id]} {
+            set known [dict get $Invites $id]
+            set meeting [dict get $known meeting]
+            # Answered the way it came (since 1.3.0): ours to an invitation
+            # that arrived in the clear go in the clear.
+            if {$kind ne "retract" && [dict get $known direction] eq "in"
+                    && [dict getdef $known clear 0]} {
+                set clear 1
+            }
+        }
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
-        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]]
+        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]] $clear
         return ""
     }
 
@@ -597,8 +633,11 @@ snit::type tacky_meetings {
             set id [dict get $inv id]
             if {$id eq "" || ![ValidUrl [dict get $inv meeting url]]} return
             if {[dict exists $Invites $id]} return
+            # One that came with no OMEMO around it is answered in the clear.
+            set clear [expr {![dict exists $msgNode decrypted]
+                && ![dict exists $msgNode matrix_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
-                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}]
+                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}] $clear
             if {!$isOwn && $live} {
                 $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
             }

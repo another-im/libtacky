@@ -375,22 +375,29 @@ test meetings-reject-leave-and-retract-send-their-answers \
     } -result [list [list reject $NS_CI invite_01] [list left $NS_CI invite_01] [list retract $NS_CI invite_01]]
 
 test meetings-an-encrypted-chat-gets-no-meeting-in-the-clear \
-    {with OMEMO on for the chat, invite, accept, reject, leave and retract refuse ({MEETINGS ENCRYPTED}) and write nothing, the URL being the meeting's bearer secret; OMEMO off again, the invite goes (interop#1 S1)} -constraints omemoBuilt \
+    {with OMEMO on for the chat and no OMEMO device of juliet's to be found, invite, accept, reject, leave and retract write nothing in the clear, the URL being the meeting's bearer secret (each waits for keys that never come, then is withheld); OMEMO off again, the invite goes (interop#1 S1; sealed since 1.3.0, test_meetings_omemo.tcl)} -constraints omemoBuilt \
     {*}$mt_common -body {
+        set saved $::tacky_groupcall::SEAL_RETRY_MS
+        set ::tacky_groupcall::SEAL_RETRY_MS 1
         $::_client omemo set_enabled -jid juliet@capulet.example -value 1
         set before [llength [mt_written message]]
         set codes {}
-        set c [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi} e o]
-        lappend codes $c [dict get $o -errorcode]
+        lappend codes [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi} e o]
         foreach verb {accept reject leave retract} {
-            set c [catch {tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01} e o]
-            lappend codes $c [dict get $o -errorcode]
+            lappend codes [catch {tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01} e o]
         }
-        set wrote [expr {[llength [mt_written message]] - $before}]
+        for {set i 0} {$i < 200} {incr i} { after 2; update }
+        set clear 0
+        foreach m [lrange [mt_written message] $before end] {
+            if {[llength [xsearch $m * -ns $::NS_CI]] || [xsearch $m body -get body] ne ""} { incr clear }
+        }
         $::_client omemo set_enabled -jid juliet@capulet.example -value 0
+        set ::tacky_groupcall::SEAL_RETRY_MS $saved
+        set n [llength [mt_written message]]
         set c3 [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi}]
-        list $codes $wrote $c3 [expr {[llength [mt_written message]] - $before}]
-    } -result {{1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED}} 0 0 1}
+        list $clear $c3 [expr {[llength [mt_written message]] - $n}] \
+            [llength [xsearch [lindex [mt_written message] end] invite -ns $::NS_CI]]
+    } -result {0 0 1 1}
 
 test meetings-a-muji-call-invite-is-not-a-meeting \
     {an XEP-0482 invite to a Muji room (a group call) is groupcall's: no <Invited>} \

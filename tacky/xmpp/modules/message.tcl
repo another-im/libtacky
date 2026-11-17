@@ -12074,14 +12074,9 @@ snit::type tacky_message {
         # XEP-0483 (meetings.tcl): an invitation to an online meeting (an
         # XEP-0482 <invite/> with an <external/>, stored below as its body
         # fallback) or an answer naming one is told to the meetings module
-        # too.
-        if {[$client has meetings] && [llength [xsearch $msgNode * -ns urn:xmpp:call-invites:0]]} {
-            set sender [$self resolveSender $chatJid $msgNode]
-            if {[catch {$client meetings Observe $chatJid $msgNode \
-                    [dict get $sender is_own] $LiveUndelayed} err]} {
-                jlog warn "meetings: $err"
-            }
-        }
+        # too. A sealed one is told once it is opened (Open), its envelope's
+        # and never what lies beside the ciphertext (since 1.3.0).
+        if {!$sealed} { $self ObserveMeeting $chatJid $msgNode }
         # XEP-0482 answers to a call invite patch that invite's row, and are
         # never stored themselves; one naming no invite is dropped.
         foreach tag {accept reject retract left} {
@@ -12184,6 +12179,18 @@ snit::type tacky_message {
         return [$self Open $chatJid $msgNode $ts $ids $clock $silent $eph $sealed]
     }
 
+    # A message carrying XEP-0482 call-invites elements, told to meetings.tcl
+    # (Classify, Open).
+    method ObserveMeeting {chatJid msgNode} {
+        if {![$client has meetings]
+                || ![llength [xsearch $msgNode * -ns urn:xmpp:call-invites:0]]} return
+        set sender [$self resolveSender $chatJid $msgNode]
+        if {[catch {$client meetings Observe $chatJid $msgNode \
+                [dict get $sender is_own] $LiveUndelayed} err]} {
+            jlog warn "meetings: $err"
+        }
+    }
+
     # Classify past the ids: a message no row holds yet, opened and parsed
     # into its verdict ($silent, $eph and $sealed as Classify read them off
     # the stanza). Also the reading of a row the peek stored sealed
@@ -12238,6 +12245,7 @@ snit::type tacky_message {
                 }
             }
         }
+        if {$sealed} { $self ObserveMeeting $chatJid $msgNode }
         # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
         # read as it was opened, is the instance's and never a row.
         if {[$client has webxdc]

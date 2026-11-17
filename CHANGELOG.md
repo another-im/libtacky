@@ -19,6 +19,12 @@ Host-visible
 - XEP-0483: meeting invitations, sent and received (the newest 256),
   are kept in the account's store, so `<Answered>` and `<Retracted>`
   after a restart are still told and `accept` still carries the meeting.
+- XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
+  go inside an OMEMO 2 envelope as group call invites do (the invite
+  with XEP-0384's fallback body beside it) instead of being refused;
+  `MEETINGS ENCRYPTED` now means only that no device of the chat can
+  read an envelope (OMEMO 0.3 alone). An answer to an invitation that
+  came in the clear goes in the clear.
 
 ## 1.2.15 — 2026-11-17
 
