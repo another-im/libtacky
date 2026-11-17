@@ -506,9 +506,17 @@ What the device does:
   waits for its key (at most once per session per ten minutes). Each
   session_data is opened with the private key, its BackupSessionData taken
   as an `m.forwarded_room_key` is (the session's key must import to the
-  session id it is filed under; a binding is never re-bound; the sender is
-  the device its claimed keys match) and its placeholders are decrypted in
-  place. A session_data that does not open, or opens to anything else, is
+  session id it is filed under; a binding is never re-bound) and its
+  placeholders are decrypted in place. Unlike a forward it is bound to no
+  device (its claimed keys are kept, never matched to a device) and marked
+  a backup's copy: the rows it opens name no sending device (sender_fp
+  `backup`, flagged untrusted). It never replaces or downgrades a session
+  that came over Olm or from a verified device's forward, and replaces
+  another backup's copy only at a lower first index (the imported
+  session's own, not the claimed `first_message_index`); any key that
+  comes over Olm or from a verified device later replaces it. A device does
+  not forward a backup's copy to its own devices (`m.room_key.withheld`
+  `m.unavailable`): they restore it from the backup themselves. A session_data that does not open, or opens to anything else, is
   skipped.
 - **The recovery key** is the spec's: base58 (Bitcoin's alphabet) of 0x8B
   0x01, the 32-byte private key and the XOR of those 34 bytes, written in
@@ -521,10 +529,13 @@ What the device does:
 - The scheme's MAC is libolm's, computed over no ciphertext, and the spec
   has it so: a session_data is not authenticated, and anyone with the
   public key (the gateway, the homeserver) can write one. The session-id
-  check keeps a planted session_data from opening another sender's events;
-  a session the gateway makes up of its own opens only events it would
-  inject itself, which the room's sender checks still meet. The
-  authenticated backups of MSC4048 are not followed.
+  check keeps a planted session_data from opening another sender's events
+  of a session the device holds. What a restore can vouch for: that a
+  session's key opens the events filed under its id. What it cannot: who
+  wrote them -- a session the gateway makes up, claiming any user's
+  device keys, opens events it injects itself -- so a restored session is
+  never taken as that device's, and its rows say so. The authenticated
+  backups of MSC4048 are not followed.
 
 ## Not here
 

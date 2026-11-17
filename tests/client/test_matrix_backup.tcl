@@ -117,6 +117,115 @@ test matrix-backup-the-key-rides-in-the-sealed-secrets-and-a-new-device-restores
             [llength [lsearch -all [::mxg::bk::iqs e] {set version}]]
     } -result {matrix_key 0 1 32 {before e had a key} {} 1 ready 1 1 0}
 
+# The Fable review of r13, H1: a session_data is not authenticated (anyone
+# holding the backup's public key, the gateway among them, can write one),
+# so a session restored from it vouches for no device.
+test matrix-backup-a-restored-session-vouches-for-no-device \
+    {bob's session restored on e from the backup is bound to no device (no mxid, marked backup), the row it opens reads sender_fp backup and is served untrusted_sender, where c's row of the same message (its key over Olm) names bob's phone; e withholds its backup's copy from c's key request (m.unavailable), never forwarding it as a verified device's} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "restored, unvouched"
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]
+        set rec [e matrix Get megolm_in/$room/$sid]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        set crow [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set em [lindex [e message messagestore get ids $::mxg::BOBJID [list [dict get $erow timestamp]]] 0]
+        set cm [lindex [c message messagestore get ids $::mxg::BOBJID [list [dict get $crow timestamp]]] 0]
+        e matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        set cdev [::mxg::devOf c]
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        set ::mxg::Events {}
+        e matrix OnKeyRequest $::mxg::ME $cdev [::mxg::M jobj action [::mxg::M jstr request] \
+            requesting_device_id [::mxg::M jstr $cdev] request_id [::mxg::M jstr r1] \
+            body [::mxg::M jobj algorithm [::mxg::M jstr m.megolm.v1.aes-sha2] room_id [::mxg::M jstr $room] \
+                session_id [::mxg::M jstr $sid]]]
+        ::mxg::pump
+        set types [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice"} continue; lindex $x 3 }]
+        list [dict get $erow body] [dict get $rec mxid] [dict get $rec device] [dict get $rec backup] \
+            [dict get $em sender_fp] [dict getdef $em untrusted_sender 0] \
+            [expr {[dict get $cm sender_fp] eq [dict get [::mxg::peer::id BOBPHONEAA] ed25519]}] \
+            [dict getdef $cm untrusted_sender 0] $types
+    } -result {{restored, unvouched} {} {} 1 backup 1 1 0 m.room_key.withheld}
+
+test matrix-backup-a-restored-session-gives-way-to-its-senders-room-key \
+    {e holds bob's session from the backup only (unbound, marked backup); bob's phone then sends e the room key of that session over Olm: the record is his phone's now (bound, no backup mark)} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "later shared"
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]
+        set before [e matrix Get megolm_in/$room/$sid]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set after [e matrix Get megolm_in/$room/$sid]
+        list [dict get $before mxid] [dict get $before backup] [dict get $after mxid] [dict get $after device] \
+            [dict get $after backup]
+    } -result {{} 1 @bob:matrix.org BOBPHONEAA 0}
+
+test matrix-backup-a-restored-row-takes-its-senders-live-edit \
+    {a row e opened from the backup (sender_fp backup) names no identity a correction must match: bob's m.replace of it, under a session he shares with e over Olm, corrects it} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        set ev [::mxg::bk::sayToC $room "typo"]
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        set before [::mxg::field e $::mxg::BOBJID sender_fp]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [list {m.new_content} \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "typo fixed"]] \
+            {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $ev]]]
+        ::mxg::pump
+        list $before [::mxg::shownBodies e $::mxg::BOBJID]
+    } -result {backup {{typo fixed}}}
+
+# The Fable review of r13, M6: the backup's copy never replaces a session a
+# verified device forwarded, whatever first index the gateway claims.
+test matrix-backup-a-restore-never-replaces-a-verified-devices-forward \
+    {e holds bob's session from c's m.forwarded_room_key (bound to bob's phone); the gateway re-files it in the backup claiming bob's laptop's Ed25519 key and an index below e's: the restore leaves e's record as it was} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "forwarded first"
+        set cdev [::mxg::devOf c]
+        set edev [::mxg::devOf e]
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        e matrix Query [list $::mxg::ME $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]
+        set before [e matrix Get megolm_in/$room/$sid]
+        set secret [::tacky::olm backup recovery_secret [c matrix backup_recovery_key]]
+        set pub [::tacky::olm backup public $secret]
+        set p [::mxg::bk::open $secret $room $sid]
+        set p [::mxg::M jput $p sender_claimed_keys [::mxg::M jobj ed25519 \
+            [::mxg::M jstr [dict get [::mxg::peer::id BOBLAPTOPB] ed25519]]]]
+        set kbd [dict get $::mxg::BkKeys $::mxg::BkCur $room $sid]
+        set kbd [::mxg::M jput $kbd session_data \
+            [::mxg::M jparse [::tacky::olm backup encrypt $pub [encoding convertto utf-8 [::mxg::M jtext $p]]]]]
+        dict set ::mxg::BkKeys $::mxg::BkCur $room $sid [::mxg::M jput $kbd first_message_index [::mxg::M jint -1]]
+        lappend ::mxg::Deaf c
+        e matrix backup_restore -recovery_key [c matrix backup_recovery_key]
+        ::mxg::pump
+        set after [e matrix Get megolm_in/$room/$sid]
+        list [dict get $before mxid] [dict get $before forwarded] [dict get $after mxid] \
+            [expr {[dict get $after ed25519] eq [dict get $before ed25519]}] [dict getdef $after backup 0] \
+            [dict get [e matrix backup_status] state]
+    } -result {@bob:matrix.org 1 @bob:matrix.org 1 0 ready}
+
 test matrix-backup-a-placeholder-is-asked-of-the-backup-by-its-session \
     {once e holds the key, a later message of a session only c has makes e ask the backup for that one session (<keys room session/>) and decrypt it in place} \
     {*}$::mxg::common -constraints olmBinding -body {

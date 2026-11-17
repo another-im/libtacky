@@ -70,6 +70,10 @@ Host-visible
   `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
   it answers feature-not-implemented and nothing changes. Tried against
   a fake gateway only.
+- A Matrix row opened with a session restored from the key backup has
+  `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
+  not authenticated, so it names no sending device. Such a session never
+  replaces one that came over Olm or from a verified device.
 
 Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`

@@ -692,9 +692,13 @@ snit::type tacky_matrixbackup {
             forwarding_curve25519_key_chain $chain]
         # The matrix module's own checks: the key imports, to the session id
         # it is filed under (a session_data is not authenticated: the
-        # gateway knows the public key); a binding never re-bound.
+        # gateway knows the public key); a binding never re-bound. Filed as
+        # a backup's copy: bound to no device, its rows unvouched, never
+        # over a session that came over Olm or from a verified device, and
+        # over another backup copy only at a lower first index (the handle's
+        # own; the claimed first_message_index above only saves the work).
         set Importing 1
-        set err [catch {$matrix OnRoomKey [$matrix OwnMxid] "" {curve25519 "" ed25519 ""} $c 1} msg]
+        set err [catch {$matrix OnRoomKey [$matrix OwnMxid] "" {curve25519 "" ed25519 ""} $c 1 1} msg]
         set Importing 0
         if {$err} { jlog inform "matrix: a backed-up session of $room not taken: $msg" }
         set now [$matrix Get megolm_in/$room/$sid]
