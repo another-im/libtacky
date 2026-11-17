@@ -589,6 +589,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/room_status       omemo_room_status
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
+        historyrelay/ask int
         historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
@@ -702,6 +703,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustChanged>       {dict {device int}}
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
+        historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}

@@ -102,6 +102,9 @@ namespace eval ::tacky::core::wire {
             decline get in_call invite join leave list participants
             set_screen_share set_video start status
         }
+        historyrelay {
+            ask
+        }
         historytransfer {
             cancel confirm devices part_failed part_fetched part_uploaded
             request
@@ -445,6 +448,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
         groupcall/status {acc jid}
+        historyrelay/ask {acc}
         historytransfer/cancel {acc id}
         historytransfer/confirm {acc id}
         historytransfer/devices {acc}
@@ -1155,6 +1159,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid jid jid}
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}
+        historyrelay/ask {acc jid}
         historytransfer/cancel {acc jid}
         historytransfer/confirm {acc jid}
         historytransfer/devices {acc jid}

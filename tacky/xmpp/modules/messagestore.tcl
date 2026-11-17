@@ -3033,6 +3033,70 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # One message of transferRows' kind, for a device of ours that asks
+    # for it by its ids (historyrelay.tcl): the row in $chatJid the archive
+    # names $serverId, or without one the row of $originId from $from; ""
+    # when this device has no such row it may hand over. TransferSql's
+    # WHERE, so a row handed over to this device is handed on.
+    method transferLookup {chatJid serverId originId from} {
+        if {$serverId eq "" && $originId eq ""} { return "" }
+        if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
+        set now [clock microseconds]
+        set cols $::tacky_backup::RowColumns
+        set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
+        set out ""
+        # The TR lane widens encryption to ('omemo','mls').
+        $db eval "SELECT [join $cols {, }] FROM chat_message
+            WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
+              AND kind='message' AND unreadable='' AND encryption='omemo'
+              AND notice='' AND call='' AND server_status=''
+              AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+            LIMIT 1" r {
+            set out [dict create]
+            foreach c $cols { dict set out $c $r($c) }
+        }
+        return $out
+    }
+
+    # The messages this device holds and cannot read, newest first, at most
+    # $limit: {chat server_id origin_id from_jid} each, the ones its runs
+    # count and then its placeholders (historyrelay.tcl asks for them).
+    # Never a secret chat's, nor one from a sender the room did not name
+    # (unknown_sender): no device of ours could have read those.
+    method unreadableList {limit} {
+        set limit [Int $limit]
+        set secret [::tacky_backup::SecretChats $db $account]
+        set out {}
+        set skip [dict create]
+        set page [expr {max($limit, 1) * 2}]
+        foreach sql {
+            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_unreadable_msg
+                WHERE account_id=$account AND (server_id != '' OR origin_id != '')
+                  AND reason != 'unknown_sender'
+                ORDER BY timestamp DESC LIMIT $page OFFSET $at}
+            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_message
+                WHERE account_id=$account AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
+                  AND (server_id != '' OR origin_id != '')
+                ORDER BY timestamp DESC LIMIT $page OFFSET $at}
+        } {
+            set at 0
+            while {[llength $out] < $limit} {
+                set rows [$db eval $sql]
+                foreach {chat sid oid from} $rows {
+                    if {![dict exists $skip $chat]} {
+                        dict set skip $chat [expr {$chat in $secret || [$self OtrOnly $chat]}]
+                    }
+                    if {[dict get $skip $chat]} continue
+                    lappend out [list $chat $sid $oid $from]
+                    if {[llength $out] >= $limit} break
+                }
+                if {[llength $rows] < $page * 4} break
+                incr at $page
+            }
+        }
+        return $out
+    }
+
     # Fold the placeholder row at $ts into the run of its day
     # (absorbUnreadable) and delete it. absorbUnreadable's answer, or ""
     # when the row at $ts is no placeholder.
