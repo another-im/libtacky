@@ -6,6 +6,7 @@
 //! | module | what it holds |
 //! |---|---|
 //! | [`stream`] | the stream core: one connection per handle, the SRV and XEP-0156 lookups, the candidate walk, STARTTLS, direct TLS and WebSocket, the certificate verdicts with the host's pins and exceptions, the channel bindings, and the bounded XML reader and writer; over an I/O thread with `net`, over the page's WebSocket in the browser |
+//! | [`text`] | Unicode normalisation and the PRECIS derived property (RFC 8264) over ICU4X's tables, for names a host compares |
 //! | [`view`] | the element view of tacky_core.h: an element as plain C structs both ways, the certificate report and the trust overrides |
 //! | `net` (`net`) | what a host needs for a protocol of its own: a connected TCP socket by the stream's resolve and RFC 8305 dial, within one timeout and cancellable, and the sans-io TLS client over the stream's `tls_config` and trust |
 //! | [`ffi`] | the C ABI every host links: `tacky_stream_*` and `tacky_xml_*` (include/tacky_core.h), `tacky_net_socket_*` and `tacky_net_tls_*` over `net` (one thread per connect, its DONE polled as a stream's events are; TLS without a socket, the host moving the bytes), `tacky_keyring_*` over tacky-keyring; no crypto: OMEMO is tacky-omemo, the push envelope and hashcash the host's over tacky-crypto |
@@ -31,6 +32,7 @@ pub mod net;
 ///
 /// cbindgen:ignore
 pub mod stream;
+pub mod text;
 /// The element view of tacky_core.h, hand-written there, so the generated
 /// header leaves this module out.
 ///

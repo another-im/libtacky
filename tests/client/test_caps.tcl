@@ -490,6 +490,76 @@ test caps-version-private-is-refused {with software_version_private 1, even a co
     set out
 } -result {error 1 {} 0 0}
 
+# -- XEP-0232: a peer's software information form (since 1.3.0) ------------------
+
+# A peer's presence at $full naming caps whose disco#info is $queryNode,
+# answered, so the caps resolve; the ver.
+proc caps_peer_resolved {full queryNode} {
+    set ver [$::_client caps HashDiscoQuery $queryNode]
+    $::_client.conn feed [j presence -from $full {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node https://peer.example -ver $ver
+    }]
+    foreach st [$::_client.conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st -get @to] eq $full} {
+            $::_client.conn feed [j iq -type result -from $full -id [xsearch $st -get @id] { j #as-is $queryNode }]
+        }
+    }
+    return $ver
+}
+
+proc caps_peer_query {withForm} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type phone -name Conversations
+        j feature -var urn:xmpp:receipts
+        if {$withForm} {
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:dataforms:softwareinfo }
+                j field -var os { j value -body Android }
+                j field -var os_version { j value -body 14 }
+                j field -var software { j value -body Conversations }
+                j field -var software_version { j value -body 2.17.2 }
+            }
+        }
+    }
+}
+
+test caps-peer-softwareinfo-is-read-into-its-caps {a peer's XEP-0232 form in a verified disco#info answer is kept with its caps: discoFor, so its presence's client, carries software, software_version, os and os_version} {*}$caps_account -body {
+    set ver [caps_peer_resolved friend@example.com/phone [caps_peer_query 1]]
+    set d [$::_client caps discoFor $ver]
+    lmap k {name software software_version os os_version} { dict getdef $d $k - }
+} -result {Conversations Conversations 2.17.2 Android 14}
+
+test caps-software-version-prefers-the-softwareinfo-form {software_version of a resource whose caps carry the XEP-0232 form answers from it, source softwareinfo, and asks no XEP-0092} {*}$caps_account -body {
+    $::_client roster StoreItem [j item -jid friend@example.com -subscription both]
+    caps_peer_resolved friend@example.com/phone [caps_peer_query 1]
+    $::_client.conn clear
+    set ::got ""
+    tacky caps software_version -acc user@example.com -to friend@example.com/phone \
+        -command {apply {{r} { set ::got $r }}}
+    if {$::got eq ""} { vwait ::got }
+    set asked [llength [lmap st [$::_client.conn get_written] {
+        if {[xsearch $st query -ns jabber:iq:version] eq ""} continue; set st }]]
+    list $::got $asked
+} -result {{name Conversations version 2.17.2 os {Android 14} source softwareinfo} 0}
+
+test caps-software-version-without-the-form-asks-xep-0092 {a resource whose caps carry no form, or a JID with no presence, is asked XEP-0092, source version} {*}$caps_account -body {
+    $::_client roster StoreItem [j item -jid friend@example.com -subscription both]
+    caps_peer_resolved friend@example.com/phone [caps_peer_query 0]
+    set out {}
+    foreach to {friend@example.com/phone nobody@example.com/x} {
+        set ::got ""
+        tacky caps software_version -acc user@example.com -to $to -command {apply {{r} { set ::got $r }}}
+        set iq [lindex [$::_client.conn get_written] end]
+        $::_client.conn feed [j iq -type result -id [xsearch $iq -get @id] -from $to {
+            j query -ns jabber:iq:version { j name -body Gajim; j version -body 1.9; j os -body Linux }
+        }]
+        update
+        lappend out [llength [xsearch $iq query -ns jabber:iq:version]] $::got
+    }
+    set out
+} -result {1 {name Gajim version 1.9 os Linux source version} 1 {name Gajim version 1.9 os Linux source version}}
+
 # -- XEP-0232 / XEP-0128: our software information form -------------------------
 
 # The fields of our own disco#info's softwareinfo form, {} when it has none.
@@ -561,7 +631,7 @@ test caps-software-version-parses-the-answer {software_version hands -command th
         }
     }]
     set ::sv
-} -result {name Gajim version 1.9 os {}}
+} -result {name Gajim version 1.9 os {} source version}
 
 test caps-software-version-error-goes-to-onerror {a refusal reaches -onerror as text and -command never hears it} {*}$caps_common -body {
     set ::sv NONE

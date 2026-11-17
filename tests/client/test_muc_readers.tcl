@@ -80,7 +80,7 @@ proc rd_displayed {nick occ sid} {
 proc rd_ts {sid} { c message messagestore serverIdTs $::CHAT $sid }
 
 proc rd_readers {{ts 0}} {
-    lmap r [c message readers -chat $::CHAT -timestamp $ts] {
+    lmap r [c message readers -chat $::CHAT -id [row_id_of c $::CHAT $ts]] {
         list [dict get $r reader] [dict get $r nick] [dict get $r real_jid]
     }
 }
@@ -207,7 +207,7 @@ test muc-readers-we-send-no-room-markers \
         rd_join
         set st [rd_send "one" s1]
         rd_incoming alice occ-a "hi" s2
-        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s2]]
         set sent 0
         foreach w [c.conn get_written] {
             if {[dict get $w tag] eq "message"

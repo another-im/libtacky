@@ -172,9 +172,9 @@ test message-send-carries-an-origin-id \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
+        tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         lmap st [$::_client conn get_written] {
             if {[dict get $st tag] ne "message"} continue
             expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $st -get @id]

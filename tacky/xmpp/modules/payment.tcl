@@ -668,7 +668,7 @@ snit::type tacky_payment {
                 set row [$self RowOf $stanza]
                 if {$row ne ""} {
                     lappend Armed [list message $id $node]
-                    $client message resend -chat [dict get $row chat] -timestamp [dict get $row timestamp]
+                    $client message resend -chat [dict get $row chat] -id [dict get $row id]
                     return
                 }
             }

@@ -15,6 +15,7 @@
 //! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_core.h) |
 //! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_core.h) |
 //! | net | [`net`]: `net::socket` (`net`; not in the browser build) and [`net::tls`] (the `net` feature; refuses otherwise) | `tacky_net_socket_`, `tacky_net_tls_` | what a host needs for a protocol of its own: a connected TCP socket by the stream's resolve and dial (one handle per connect on a thread of its own, its one event, DONE, polled as a stream's are, behind the same wake; the socket the host's once polled), and rustls, sans-io, over the stream's `tls_config` for the records over it (`tacky_tls_*` until 2026-10-07) |
+//! | text | [`text`] | `tacky_text_` | Unicode NFC and NFKC and the PRECIS check of RFC 8264, for a host whose language has no Unicode tables; no handle, any thread |
 //! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one typed stateless call per method, no handle (one JSON call until 2026-10-08) |
 //!
 //! Everything crosses as plain C structs: the stream and the fragments as
@@ -79,6 +80,7 @@ pub mod net;
 /// cbindgen:ignore
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
+pub mod text;
 /// The fragment API of tacky_core.h (`tacky_xml_*`), declared there.
 ///
 /// cbindgen:ignore

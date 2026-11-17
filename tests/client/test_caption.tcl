@@ -227,13 +227,13 @@ test caption-set-caption-adds-edits-removes \
         set ts [tacky message send_file -acc $acc -chat bob@example.com \
             -url https://up.example/h.jpg -name h.jpg -mime image/jpeg]
         $::_client conn clear
-        set capTs [tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption one]
+        set capTs [tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption one]
         set add [lindex [cap_written] end]
         set c1 [dict get [lindex [cap_rows bob@example.com] 0] content caption]
-        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption two
+        tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption two
         set edit [lindex [cap_written] end]
         set c2 [dict get [lindex [cap_rows bob@example.com] 0] content caption]
-        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption ""
+        tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption ""
         set gone [lindex [cap_written] end]
         set row [lindex [cap_rows bob@example.com] 0]
         list [expr {$capTs > $ts}] [llength [xsearch $add attach-to -ns urn:xmpp:message-attaching:1]] \
@@ -288,7 +288,7 @@ test caption-set-caption-carries-its-mentions \
         set ts [tacky message send_file -acc $acc -chat bob@example.com \
             -url https://up.example/o.jpg -name o.jpg -mime image/jpeg]
         $::_client conn clear
-        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption "see bob" \
+        tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption "see bob" \
             -mentions {{begin 4 end 7 uri xmpp:bob@example.com}}
         set c [lindex [cap_written] end]
         set ref [lindex [xsearch $c reference -ns urn:xmpp:reference:0] 0]

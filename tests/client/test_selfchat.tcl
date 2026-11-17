@@ -235,7 +235,7 @@ test selfchat-unsealable-send-fails-never-clear {a chat switched on whose peer h
         # The clients' retry button: the row goes pending, is tried again, and
         # -- the peer still having no device -- fails the same way, still in
         # no clear.
-        $::_client message retry -chat alice@example.com -id [dict get $row timestamp]
+        $::_client message retry -chat alice@example.com -id [dict get $row id]
         update
         set row2 [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0]
         set written2 [llength [lsearch -all -inline -index 1 [lmap st [$::_client conn get_written] {
@@ -259,7 +259,7 @@ test selfchat-retry-resends-a-failed-plain-row {retry on a row the archive said 
         $::_client message MarkOutgoingFailed bob@example.com [dict get $row own_id] delivery
         set failed [dict get [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] 0] server_status]
         $::_client conn clear
-        $::_client message retry -chat bob@example.com -id [dict get $row timestamp]
+        $::_client message retry -chat bob@example.com -id [dict get $row id]
         update
         set second [self_last_written_message]
         set row2 [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] 0]

@@ -515,7 +515,7 @@ test mtdirect-what-a-direct-chat-cannot-carry-is-refused \
         lassign [::mtd::ready] cjid djid
         set ts [c message send -chat $cjid -body "x"]
         ::mtd::pump
-        list [::mtd::code {c message edit -chat $cjid -timestamp $ts -body "y"}] \
+        list [::mtd::code {c message edit -chat $cjid -id [row_id_of c $cjid $ts] -body "y"}] \
             [::mtd::code {c message send -chat $cjid -location {lat 1 lon 2}}] \
             [::mtd::code {c write [j message -to $cjid -type chat { j body -body clear }]}] \
             [llength [::mtd::wrote c message]]
@@ -605,7 +605,7 @@ test mtdirect-read-and-typing-reach-the-peer \
         c message send -chat $cjid -body "read me"
         ::mtd::pump
         set row [lindex [::mtd::rows d $djid] 0]
-        d message mark_displayed -chat $djid -timestamp [dict get $row timestamp]
+        d message mark_displayed -chat $djid -id [row_id_of d $djid [dict get $row timestamp]]
         ::mtd::pump
         set rd [lindex [::mtd::wrote d iq read] end]
         lappend out [xsearch $rd -get @to] [string is entier -strict [xsearch $rd read -get @max_date]] \
@@ -623,7 +623,7 @@ test mtdirect-ttl-delete-and-flush-go-inside-the-seal \
         c message send -chat $cjid -body "stays"
         ::mtd::pump
         lappend out [lmap r [::mtd::rows d $djid] { dict get [d mtproto RowTimer $djid [dict get $r origin_id]] ttl }]
-        c message retract -chat $cjid -timestamp $ts
+        c message retract -chat $cjid -id [row_id_of c $cjid $ts]
         ::mtd::pump
         lappend out [::mtd::bodies d $djid]
         c mtproto clear_history -chat $cjid

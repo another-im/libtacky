@@ -116,9 +116,9 @@ test file-unicode-url-hashable {non-ASCII URL can be used for the attachment pat
 
 # --- XEP-0300 hashes -----------------------------------------------------
 
-test file-hash-algos {the build computes sha-256, sha-512, sha3-256 and sha3-512} -body {
+test file-hash-algos {the build computes sha-256, sha-512, sha3-256, sha3-512, blake2b-256 and blake2b-512} -body {
     hash_algos
-} -result {sha-256 sha-512 sha3-256 sha3-512}
+} -result {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
 
 test file-hash-check-matches-every-function {a peer's hashes are checked in every function we compute} -body {
     set bytes "the file"
@@ -128,10 +128,11 @@ test file-hash-check-matches-every-function {a peer's hashes are checked in ever
     }
     set bad [lreplace $good 2 2 [list sha3-256 [binary encode base64 [hash_digest sha3-256 other]]]]
     list [hash_check $good $bytes] [hash_check $bad $bytes] \
-        [hash_check [list {blake2b-256 AAAA}] $bytes] [hash_check {} $bytes] \
+        [hash_check [list {md5 AAAA}] $bytes] [hash_check {} $bytes] \
         [hash_check [list {sha-256 not*base64}] $bytes] \
-        [hash_check [concat $good [list {blake2b-256 AAAA}]] $bytes]
-} -result {ok mismatch unknown unknown mismatch ok}
+        [hash_check [concat $good [list {md5 AAAA}]] $bytes] \
+        [hash_check [list [list blake2b-512 [binary encode base64 [hash_digest blake2b-512 other]]]] $bytes]
+} -result {ok mismatch unknown unknown mismatch ok mismatch}
 
 test file-hash-nodes-reads-the-peers-hashes {the <hash/> children of a node, first per function, empty ones dropped} -body {
     set n [j file {
@@ -148,11 +149,11 @@ test file-hash-features-advertised {the client advertises XEP-0300 and each func
     {*}[tacky_env -mock conn -account user@test.example.com] -body {
     set feats [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
     set out [expr {"urn:xmpp:hashes:2" in $feats}]
-    foreach algo {sha-256 sha-512 sha3-256 sha3-512} {
+    foreach algo {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512} {
         lappend out [expr {"urn:xmpp:hash-function-text-names:$algo" in $feats}]
     }
     set out
-} -result {1 1 1 1 1}
+} -result {1 1 1 1 1 1 1}
 
 # --- ExtractAttachments ---------------------------------------------------
 
@@ -927,7 +928,7 @@ test file-retryupload-patches-uploading {retry_upload emits a <Status> flipping 
     up_store_uploading bob@example.com 7500000
     up_ms markUploadFailed bob@example.com 7500000
     set res [up_patch_statuses {
-        tacky message retry_upload -acc $acc -chat bob@example.com -timestamp 7500000
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com 7500000]
     }]
     file delete /tmp/a.png
     set res
@@ -943,7 +944,7 @@ test file-upload-status-carries-fail-reason {a failed upload's <Status> names th
     }}}]
     $::_client message OnUploaded bob@example.com 7600000 7600000 \
         [ShareAttachment -path /tmp/a.png] "" ""
-    tacky message retry_upload -acc $acc -chat bob@example.com -timestamp 7600000
+    tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com 7600000]
     tacky unlisten $tag
     file delete /tmp/a.png
     set ::_up_reasons
@@ -3431,7 +3432,8 @@ test aescbc-parse-wants-96-hex-digits {aescbc_parse reads a 16-byte iv and a 32-
 
 # Kaidan 0.16's message as interop run 20261109-153012 recorded it (OMEMO 2
 # envelope opened): the plain https url as body and OOB, a whole-body
-# fallback for the share, sha-256 and blake2b-256 of the plaintext, a cid:
+# fallback for the share, sha-256 and blake2b-256 of the plaintext (both
+# of this test's plaintext here: BLAKE2b is checked since 1.3.0), a cid:
 # thumbnail of zero size, and the cbc source with a 32-byte iv. The bytes
 # are encrypted here as QXmpp does: AES-256-CBC, PKCS #7, under the iv's
 # first 16 bytes.
@@ -3449,7 +3451,7 @@ proc kaidan_cbc_share {plain key iv32 {sha ""}} {
             j file -ns urn:xmpp:file:metadata:0 {
                 j date
                 j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
-                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body [binary encode base64 [hash_digest blake2b-256 $plain]]
                 j height -body 240
                 j media-type -body image/png
                 j name -body pic-193013-kaidan.png
@@ -4146,7 +4148,7 @@ test file-download-without-an-advertised-hash-is-unverified {a plain download wh
     set url https://up.test.example.com/h/plain.pdf
     set a [verified_facts $url [land $url "some bytes"]]
     set url2 https://up.test.example.com/h/odd.pdf
-    $::_client file ExpectHashes -url $url2 -hashes {{blake2b-256 AAAA}}
+    $::_client file ExpectHashes -url $url2 -hashes {{md5 AAAA}}
     set ev [land $url2 "other bytes"]
     list $a [dict get $ev -state]/[dict get $ev -verified] \
         [dict get [$::_client file describe -url $url2] verified]

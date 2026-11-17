@@ -706,7 +706,7 @@ namespace eval ::test::catchup_rooms {
                 }
             }
             set ::test::catchup_rooms::modded ""
-            $owner message moderate -chat $ownerChat -timestamp $target -reason spam \
+            $owner message moderate -chat $ownerChat -id [row_id_of $owner $ownerChat $target] -reason spam \
                 -command {apply {args { set ::test::catchup_rooms::modded ok }}} \
                 -onerror {apply {{e} { set ::test::catchup_rooms::modded "error: $e" }}}
             vwait ::test::catchup_rooms::modded

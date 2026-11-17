@@ -86,7 +86,11 @@ if 0 {
 
     Tacky API:
         tacky caps software_version -acc $acc -to $fullJid -command $cb ?-onerror $ecb?
-            -> {name version os}; a refusal reaches -onerror as text
+            -> {name version os source}; a refusal reaches -onerror as text.
+            Since 1.3.0 a resource whose resolved caps carry a XEP-0232
+            software information form is answered from that form (source
+            softwareinfo) without asking; otherwise XEP-0092 is asked
+            (source version)
         tacky caps time -acc $acc ?-to $jid? -command $cb ?-onerror $ecb?
             -> {tzo utc offset_ms} (XEP-0202); without -to our server is asked
 }
@@ -498,14 +502,28 @@ snit::type tacky_caps {
     }
 
     # software_version -to jid -command cmd ?-onerror ecmd?
-    # Queries XEP-0092 Software Version of a target entity. -command hears
-    # {name N version V os O} (os "" when the entity keeps it to itself);
-    # a refusal, or an answer without a query, reaches -onerror as text.
+    # An entity's software. -command hears {name N version V os O source S}
+    # (os "" when the entity keeps it to itself). A full JID whose presence
+    # named caps that resolved with a XEP-0232 form (XEP-0092 is deprecated
+    # in its favour) is answered from that form, source softwareinfo, os
+    # being its os and os_version; anything else is asked XEP-0092 Software
+    # Version, source version, and a refusal, or an answer without a query,
+    # reaches -onerror as text.
     method software_version {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
         dict set opts -onerror [tacky_onerror $client caps software_version \
                 [dict get $opts -command] [dict get $opts -onerror]]
+        set form [$self SoftwareInfoFor [dict get $opts -to]]
+        if {[dict exists $form software]} {
+            set os [string trim "[dict getdef $form os ""] [dict getdef $form os_version ""]"]
+            set out [dict create name [dict get $form software] \
+                version [dict getdef $form software_version ""] os $os source softwareinfo]
+            if {[dict get $opts -command] ne ""} {
+                after 0 [list {*}[dict get $opts -command] $out]
+            }
+            return
+        }
 
         set payload [j query -ns jabber:iq:version]
         set iqArgs [list -type get -payload $payload \
@@ -536,7 +554,27 @@ snit::type tacky_caps {
         foreach k {name version os} {
             dict set out $k [string trim [xsearch $queryNode $k -get body]]
         }
+        dict set out source version
         if {$callback ne ""} { {*}$callback $out }
+    }
+
+    # The XEP-0232 fields the resolved caps of the full JID $to carry (its
+    # presence's, as the presence module keeps it), {} for none: a bare JID,
+    # no presence, caps not resolved, or a form without them.
+    method SoftwareInfoFor {to} {
+        if {$to eq "" || ![jid valid $to] || [jid resource $to] eq ""} { return {} }
+        if {[catch {$client presence resources -jid [jid bare $to]} resources]} { return {} }
+        set want [::jid::PrepResource [jid resource $to]]
+        dict for {res entry} $resources {
+            if {[::jid::PrepResource $res] ne $want} continue
+            set c [dict getdef $entry client {}]
+            set out {}
+            foreach k {software software_version os os_version} {
+                if {[dict exists $c $k]} { dict set out $k [dict get $c $k] }
+            }
+            return $out
+        }
+        return {}
     }
 
     # Whether $from (a version or time query's sender) is our own account
@@ -670,6 +708,8 @@ snit::type tacky_caps {
     }
 
     # Cached identity and features for a verification hash, or {} if unknown.
+    # With the XEP-0232 form the answer carried (since 1.3.0), its fields
+    # too: software, software_version, os, os_version.
     method discoFor {ver} {
         if {$ver eq ""} {
             return {}
@@ -677,7 +717,30 @@ snit::type tacky_caps {
         set row [$self Cached $ver]
         if {$row ne ""} {
             set identity [PreferredIdentity [dict get $row identities]]
-            return [dict merge $identity [dict create features [dict get $row features]]]
+            set out [dict merge $identity [dict create features [dict get $row features]]]
+            if {[dict exists $row software]} { set out [dict merge $out [dict get $row software]] }
+            return $out
+        }
+        return {}
+    }
+
+    # The XEP-0232 software information form of a disco#info answer as
+    # {software S software_version V os O os_version OV}, each field only
+    # when given, its first value trimmed and cut at SoftwareFieldMax
+    # characters; {} when the answer has none. The form is part of what the
+    # caps hash covers, so a verified answer's form is the peer's own word.
+    typevariable SoftwareFieldMax 256
+    proc SoftwareInfoOf {queryNode} {
+        foreach x [xsearch $queryNode x -ns jabber:x:data] {
+            if {[GetFormType $x] ne "urn:xmpp:dataforms:softwareinfo"} continue
+            set out {}
+            foreach var {software software_version os os_version} {
+                set v [string trim [xsearch $x field @var $var value -get body]]
+                if {$v ne ""} {
+                    dict set out $var [string range $v 0 $::tacky_caps::SoftwareFieldMax-1]
+                }
+            }
+            return $out
         }
         return {}
     }
@@ -1122,9 +1185,12 @@ snit::type tacky_caps {
                 type [xsearch $identityNode -get @type]
         }]
 
-        $self Store $expectedVer [dict create node $node \
+        set row [dict create node $node \
             identities $theirIdentities features $featuresStr \
             stored [clock milliseconds]]
+        set software [SoftwareInfoOf $queryNode]
+        if {[dict size $software]} { dict set row software $software }
+        $self Store $expectedVer $row
 
         $client bus publish <CapsResolved> -jid $from
         return 1

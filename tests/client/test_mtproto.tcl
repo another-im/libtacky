@@ -716,14 +716,14 @@ test mtproto-retract-deletes-at-the-peer-and-retracts-here \
         ::mtg::pump
         set ::_emitted {}
         set ::mtg::Got {}
-        c message retract -chat $cjid -timestamp $ts
+        c message retract -chat $cjid -id [row_id_of c $cjid $ts]
         ::mtg::pump
         set rts [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
         list [::mtg::bodies c $cjid] [::mtg::bodies d $rjid] \
             [lmap r [::mtg::rows d $rjid] { dict get $r retracted }] \
             [llength [::mtg::events message <Retracted> romeo@montague.lit]] \
             [llength [::mtg::events message <Removed>]] [llength [::mtg::sent c service]] \
-            [lmap r [d message revisions -chat $rjid -timestamp $rts] { dict get $r body }]
+            [lmap r [d message revisions -chat $rjid -id [row_id_of d $rjid $rts]] { dict get $r body }]
     } -result {{{} keep} {{} keep} {1 0} 1 0 1 {regret {}}}
 
 test mtproto-what-a-secret-chat-cannot-carry-is-refused \
@@ -733,9 +733,9 @@ test mtproto-what-a-secret-chat-cannot-carry-is-refused \
         set ts [c message send -chat $cjid -body "fixed"]
         ::mtg::pump
         set ::mtg::Got {}
-        list [::mtg::code {c message edit -chat $cjid -timestamp $ts -body "x"}] \
-            [::mtg::code {c message react -chat $cjid -timestamp $ts -emoji 👍}] \
-            [::mtg::code {c message forward -chat $cjid -timestamp $ts -to romeo@tg.example}] \
+        list [::mtg::code {c message edit -chat $cjid -id [row_id_of c $cjid $ts] -body "x"}] \
+            [::mtg::code {c message react -chat $cjid -id [row_id_of c $cjid $ts] -emoji 👍}] \
+            [::mtg::code {c message forward -chat $cjid -id [row_id_of c $cjid $ts] -to romeo@tg.example}] \
             [::mtg::code {c message send_album -chat $cjid -files {{path a} {path b}}}] \
             [::mtg::code {c message send_location -acc juliet@capulet.lit -jid $cjid -lat 1 -lon 2}] \
             [llength $::mtg::Got]
@@ -766,8 +766,8 @@ test mtproto-a-read-goes-out-and-marks-the-senders-row \
         c message send -chat $cjid -body "read me"
         ::mtg::pump
         set ts [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
-        d message mark_displayed -chat $rjid -timestamp $ts
-        d message mark_displayed -chat $rjid -timestamp $ts
+        d message mark_displayed -chat $rjid -id [row_id_of d $rjid $ts]
+        d message mark_displayed -chat $rjid -id [row_id_of d $rjid $ts]
         ::mtg::pump
         list [llength [::mtg::sent d read]] [dict get [lindex [::mtg::rows c $cjid] 0] remote_status] \
             [dict get [d message own_read -chat $rjid] unread]
@@ -790,7 +790,7 @@ test mtproto-ttl-starts-at-read-and-the-row-expires \
         set ts [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
         set served [lindex [d message messagestore get ids $rjid [list $ts]] 0]
         lappend out [dict get $served ttl] [dict exists $served expires_at]
-        d message mark_displayed -chat $rjid -timestamp $ts
+        d message mark_displayed -chat $rjid -id [row_id_of d $rjid $ts]
         ::mtg::pump
         set served [lindex [d message messagestore get ids $rjid [list $ts]] 0]
         lappend out [expr {[dict get $served expires_at] > [clock microseconds]}]
@@ -1236,7 +1236,7 @@ test mtproto-uploaded-is-refused-for-a-secret-chats-row \
         c conn clear
         c message send_file -chat $cjid -path [::mtg::mkfile p.jpg [string repeat p 64]] -mime image/jpeg
         set row [lindex [::mtg::rows c $cjid] 0]
-        set code [::mtg::code {c message uploaded -chat $cjid -timestamp [dict get $row timestamp] \
+        set code [::mtg::code {c message uploaded -chat $cjid -id [row_id_of c $cjid [dict get $row timestamp]] \
             -url https://upload.capulet.lit/get/1/p.jpg}]
         set msgs [lmap s [c conn get_written] {
             if {[dict get $s tag] ne "message"} continue
@@ -1276,11 +1276,11 @@ test mtproto-a-retraction-with-history-off-drops-the-downloaded-file \
         [c cget -owner] setting set -key preserve_history -value 0
         lassign [::mtg::fileReceived $cjid gone.bin] rjid url gone
         set out [list [file exists $kept] [file exists $gone]]
-        c message retract -chat $cjid -timestamp [dict get [lindex [::mtg::rows c $cjid] end] timestamp]
+        c message retract -chat $cjid -id [row_id_of c $cjid [dict get [lindex [::mtg::rows c $cjid] end] timestamp]]
         ::mtg::pump
         set rts [dict get [lindex [::mtg::rows d $rjid] end] timestamp]
         lappend out [dict get [lindex [::mtg::rows d $rjid] end] retracted] [file exists $gone] \
-            [file exists $kept] [llength [d message revisions -chat $rjid -timestamp $rts]]
+            [file exists $kept] [llength [d message revisions -chat $rjid -id [row_id_of d $rjid $rts]]]
     } -cleanup [concat {catch {[c cget -owner] setting set -key preserve_history -value ""};} [dict get $::mtg::common -cleanup]] \
     -result {1 1 1 0 1 0}
 

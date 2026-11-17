@@ -253,8 +253,8 @@ namespace eval ::bench::rc {
                 $peer message send -chat $ME -body "$u says $i: [string repeat x [expr {20 + $i % 60}]]"
                 if {$i % 15 == 0} {
                     set row [lindex [dict get [$peer message messagestore get latest $ME 1] messages] end]
-                    $peer message edit -chat $ME -timestamp [dict get $row timestamp] -body "$u says $i (edited)"
-                    catch {$peer message react -chat $ME -timestamp [dict get $row timestamp] -emoji "👍"}
+                    $peer message edit -chat $ME -id [row_id_of $peer $ME [dict get $row timestamp]] -body "$u says $i (edited)"
+                    catch {$peer message react -chat $ME -id [row_id_of $peer $ME [dict get $row timestamp]] -emoji "👍"}
                 }
             } else {
                 set u [lindex $BARE [expr {$i % $nb}]]

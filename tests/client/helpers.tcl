@@ -9,6 +9,13 @@ package require tacky::omemov2standin
 package require tacky::mockconn
 package require tacky::testwait
 
+# The id (Message.id) of the row at stamp $ts of chat $chat in account
+# $acc's store, "" when there is none: what `-id` takes, the one way to
+# name a message since 1.3.0 removed `-timestamp`. row_id_of asks a client
+# command directly.
+proc row_id {acc chat ts} { row_id_of [tacky client $acc] $chat $ts }
+proc row_id_of {client chat ts} { $client message messagestore idAt $chat $ts }
+
 # OTR's long-term DSA key, from a pool: a process makes its first eight for
 # real and hands out a fresh import of them in turn after that, so any eight
 # calls in a row are eight different keys (a test's own account, its peer,

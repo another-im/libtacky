@@ -261,7 +261,7 @@ test muc-strangers-repeated-invite-merges-into-the-pending-request \
             [ms_info_queries new@muc.example.org]]
         set ts [dict get [lindex [dict get [$::_client message messagestore get latest \
             new@muc.example.org?join] messages] end] timestamp]
-        $::_client muc decline_invite -chat new@muc.example.org?join -timestamp $ts
+        $::_client muc decline_invite -chat new@muc.example.org?join -id [row_id_of $::_client new@muc.example.org?join $ts]
         ms_invite new@muc.example.org new@muc.example.org/alice
         list $first $again [ms_info_queries new@muc.example.org]
     } -result {{1 1} {1 1 1} 2}

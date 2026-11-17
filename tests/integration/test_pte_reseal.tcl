@@ -107,7 +107,7 @@ namespace eval ::test::pte_reseal_int {
     proc changes {acc chat} {
         set ts [wait_call tacky message send -acc $acc -chat $chat -body "pin me"]
         pause 1000
-        wait_call tacky chats pin_message -acc $acc -jid $chat -timestamp $ts
+        wait_call tacky chats pin_message -acc $acc -jid $chat -id [row_id $acc $chat $ts]
         wait_call tacky chatlist pin -acc $acc -jid $chat
         wait_call tacky chats draft -acc $acc -jid $chat -text "draft from A"
         pause 2000

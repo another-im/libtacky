@@ -342,7 +342,7 @@ test album-failed-file-retries-from-where-it-stopped \
             {*}[dict get [lindex $::uploads 1] -command] ""
             set row [album_row bob@example.com]
             set failed [dict get $row server_status]
-            tacky message retry_upload -acc $acc -chat bob@example.com -timestamp [dict get $row timestamp]
+            tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com [dict get $row timestamp]]
             set again [lindex $::uploads 2]
             list $failed [llength $::uploads] [dict get $again -path] \
                 [dict get [album_row bob@example.com] server_status]
@@ -497,7 +497,7 @@ test album-retract-retracts-its-n-plus-2 \
         set ids [lmap m [album_messages] { xsearch $m -get @id }]
         set row [album_row bob@example.com]
         $::_client conn clear
-        tacky message retract -acc $acc -chat bob@example.com -timestamp [dict get $row timestamp]
+        tacky message retract -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com [dict get $row timestamp]]
         set named [lmap m [album_messages] { xsearch $m retract -ns urn:xmpp:message-retract:1 -get @id }]
         list [llength $named] [expr {[lsort $named] eq [lsort $ids]}] \
              [dict get [album_row bob@example.com] retracted] [llength [album_rows bob@example.com]]

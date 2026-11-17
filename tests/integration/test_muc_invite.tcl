@@ -348,7 +348,7 @@ namespace eval ::test::muc_invite_int {
             }]
             lassign [lindex $requests end] ts state
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
-                $r muc accept_invite -chat ${room}?join -timestamp $ts
+                $r muc accept_invite -chat ${room}?join -id [row_id_of $r ${room}?join $ts]
             }
             set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
                 $r message send -chat ${room}?join -body "hello team"
@@ -405,7 +405,7 @@ namespace eval ::test::muc_invite_int {
             set oneToOne [{*}$store hasChat $room]
             lassign [lindex $invites end] ts state
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
-                $r muc accept_invite -chat $JULIET -timestamp $ts
+                $r muc accept_invite -chat $JULIET -id [row_id_of $r $JULIET $ts]
             }
             set heard [awaitEvent message <New> -acc $JULIET -jid ${room}?join {
                 $r message send -chat ${room}?join -body "hello from romeo"
@@ -458,7 +458,7 @@ namespace eval ::test::muc_invite_int {
                 dict get $m timestamp
             }] end]
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
-                $r muc accept_invite -chat ${room}?join -timestamp $ts
+                $r muc accept_invite -chat ${room}?join -id [row_id_of $r ${room}?join $ts]
             }
             for {set i 0} {$i < 10} {incr i} { after 100; update }
             set look [list apply {{r room secret} {

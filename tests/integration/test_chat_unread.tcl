@@ -112,7 +112,7 @@ namespace eval ::test::chat_unread_int {
             set onB [until {flag $acc $chat}]
             set readTs [until {[tacky client $acc] message max_timestamp -chat $chat}]
             set readB [expr {[dict get [wait_call tacky message own_read -acc $acc -chat $chat] timestamp] == $readTs}]
-            wait_call tacky message mark_own_read -acc $acc -chat $chat -timestamp $readTs
+            wait_call tacky message mark_own_read -acc $acc -chat $chat -id [row_id $acc $chat $readTs]
             set afterB [list [flag $acc $chat] [marks $acc]]
             pause 2000
             cleanup

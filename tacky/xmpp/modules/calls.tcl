@@ -984,7 +984,7 @@ snit::type tacky_calls {
         return [lrange $out 0 [expr {$opts(-limit) - 1}]]
     }
 
-    # hide -chat J -timestamp TS
+    # hide -chat J -id ID
     # Take one ended call off the history list (the FFI app's swipe to
     # delete). The message row that logs it stays in the chat; the set lives
     # in the account's settings (`calls_hidden`), newest HiddenMax kept.

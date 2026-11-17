@@ -170,31 +170,18 @@ test message-id-edit-by-id {edit takes the message's id, and corrects the row it
             [expr {[dict get $now id] eq [dict get $row id]}]
     } -result {{hi there} 1 1}
 
-test message-id-edit-by-timestamp-still {the deprecated -timestamp still names the row} \
+test message-id-timestamp-is-refused {-timestamp, deprecated since 1.2.0, is refused since 1.3.0, alone or beside -id, and nothing is sent or changed} \
     {*}$mx_common -body {
         set row [mx_sent hi]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp [dict get $row timestamp] -body "hey"
-        dict get [lindex [mx_latest] end] content body
-    } -result hey
-
-test message-id-edit-both-agree {an id and a stamp naming the same row are accepted} \
-    {*}$mx_common -body {
-        set row [mx_sent hi]
-        tacky message edit -acc $acc -chat alice@example.com -id [dict get $row id] \
-            -timestamp [dict get $row timestamp] -body "both"
-        dict get [lindex [mx_latest] end] content body
-    } -result both
-
-test message-id-edit-both-disagree {an id and a stamp naming two rows are refused, and nothing is sent} \
-    {*}$mx_common -body {
-        set a [mx_sent one]
-        set b [mx_sent two]
         $::_client conn clear
-        set code [catch {tacky message edit -acc $acc -chat alice@example.com -id [dict get $a id] \
-            -timestamp [dict get $b timestamp] -body "x"} err]
-        list $code [string match "*name two different messages" $err] \
-            [llength [$::_client conn get_written]] [dict get [lindex [mx_latest] 0] content body]
-    } -result {1 1 0 one}
+        set alone [catch {tacky message edit -acc $acc -chat alice@example.com \
+            -timestamp [dict get $row timestamp] -body "hey"} e1]
+        set both [catch {tacky message edit -acc $acc -chat alice@example.com -id [dict get $row id] \
+            -timestamp [dict get $row timestamp] -body "both"} e2]
+        list $alone $e1 $both $e2 [llength [$::_client conn get_written]] \
+            [dict get [lindex [mx_latest] end] content body]
+    } -result [list 1 {-timestamp was removed in 1.3.0: name the message by -id} \
+        1 {-timestamp was removed in 1.3.0: name the message by -id} 0 hi]
 
 test message-id-unknown {an id no row of the chat has is refused} \
     {*}$mx_common -body {
@@ -241,19 +228,19 @@ test message-id-mark-own-read-by-id {mark_own_read by id moves the read point to
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
     } -result 2000000
 
-test message-id-retry-takes-an-old-stamp-as-its-id {retry -id with the row's stamp, what the clients held before, still finds the row} \
+test message-id-retry-refuses-an-old-stamp-as-its-id {retry -id with the row's stamp, what the clients held before, is an unknown id since 1.3.0 and sends nothing; its id resends it} \
     {*}$mx_common -body {
         set row [mx_sent hi]
         set ts [dict get $row timestamp]
         $::_client message messagestore markFailed alice@example.com [dict get $row own_id] delivery
         $::_client conn clear
-        tacky message retry -acc $acc -chat alice@example.com -id $ts
-        set n1 [llength [$::_client conn get_written]]
+        set refused [catch {tacky message retry -acc $acc -chat alice@example.com -id $ts}]
+        set n1 [list $refused [llength [$::_client conn get_written]]]
         $::_client message messagestore markFailed alice@example.com [dict get $row own_id] delivery
         $::_client conn clear
         tacky message retry -acc $acc -chat alice@example.com -id [dict get $row id]
         list $n1 [llength [$::_client conn get_written]]
-    } -result {1 1}
+    } -result {{1 0} 1}
 
 test message-id-reply-to-id {send -reply_to_id answers the row the id names} \
     {*}$mx_common -body {

@@ -158,7 +158,7 @@ test quickresponse-select-action-sends-a-bodyless-message {select_action sends t
         qr_feed_keyboard
         set ts [dict get [qr_row] timestamp]
         $::_client conn clear
-        tacky message select_action -acc $acc -chat bot@gw.example -timestamp $ts -id 55:Tm8
+        tacky message select_action -acc $acc -chat bot@gw.example -message_id [row_id $acc bot@gw.example $ts] -id 55:Tm8
         set st [lindex [$::_client conn get_written] end]
         list [llength [$::_client conn get_written]] [xsearch $st -get @to] [xsearch $st -get @type] \
             [llength [xsearch $st body]] [llength [xsearch $st encrypted]] \
@@ -171,7 +171,7 @@ test quickresponse-select-action-under-omemo-stays-clear {with OMEMO on for the 
         $::_client omemo set_enabled -jid bot@gw.example -value 1
         set ts [dict get [qr_row] timestamp]
         $::_client conn clear
-        tacky message select_action -acc $acc -chat bot@gw.example -timestamp $ts -id 55:WWVz
+        tacky message select_action -acc $acc -chat bot@gw.example -message_id [row_id $acc bot@gw.example $ts] -id 55:WWVz
         set st [lindex [$::_client conn get_written] end]
         list [llength [xsearch $st encrypted]] [xsearch $st action-selected -ns $::NS_QR -get @id]
     } -result {0 55:WWVz}
@@ -184,7 +184,7 @@ test quickresponse-select-action-of-an-encrypted-message-is-refused {an action a
             UPDATE chat_message SET encryption='omemo' WHERE chat_jid='bot@gw.example' AND timestamp=$ts
         }
         $::_client conn clear
-        list [catch {tacky message select_action -acc $acc -chat bot@gw.example -timestamp $ts -id 55:Tm8} err] \
+        list [catch {tacky message select_action -acc $acc -chat bot@gw.example -message_id [row_id $acc bot@gw.example $ts] -id 55:Tm8} err] \
             [string match *encrypted* $err] [llength [$::_client conn get_written]]
     } -result {1 1 0}
 
@@ -193,9 +193,9 @@ test quickresponse-select-action-refusals {an id the message does not offer, a m
         qr_feed_keyboard
         set ts [dict get [qr_row] timestamp]
         $::_client conn clear
-        list [catch {tacky message select_action -acc $acc -chat bot@gw.example -timestamp $ts -id nope}] \
-            [catch {tacky message select_action -acc $acc -chat bot@gw.example -timestamp 7 -id 55:Tm8}] \
-            [catch {tacky message select_action -acc $acc -chat room@muc.example?join -timestamp $ts -id 55:Tm8}] \
+        list [catch {tacky message select_action -acc $acc -chat bot@gw.example -message_id [row_id $acc bot@gw.example $ts] -id nope}] \
+            [catch {tacky message select_action -acc $acc -chat bot@gw.example -message_id [row_id $acc bot@gw.example 7] -id 55:Tm8}] \
+            [catch {tacky message select_action -acc $acc -chat room@muc.example?join -message_id [row_id $acc room@muc.example?join $ts] -id 55:Tm8}] \
             [llength [$::_client conn get_written]]
     } -result {1 1 1 0}
 

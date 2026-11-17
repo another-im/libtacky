@@ -135,8 +135,10 @@ foreach {algo hex} {
     sha-512  ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
     sha3-256 3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532
     sha3-512 b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0
+    blake2b-256 bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319
+    blake2b-512 ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923
 } {
-    check "digest $algo of abc is the FIPS vector" {[binary encode hex [tacky::crypto::digest $algo abc]] eq $hex}
+    check "digest $algo of abc is the FIPS (or RFC 7693) vector" {[binary encode hex [tacky::crypto::digest $algo abc]] eq $hex}
 }
 check "digest sha-256 of nothing is the empty-message digest" \
     {[binary encode hex [tacky::crypto::digest sha-256 ""]] eq "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
@@ -149,7 +151,7 @@ check "digest wants two arguments" {$rc == 1 && [string match "wrong # args*" $m
 set dfPath [file join [file dirname [info script]] digest_file_[pid].bin]
 set dfBytes [string repeat [binary format c* {0 1 2 255 128 10}] 50000]
 set fh [open $dfPath wb]; puts -nonewline $fh $dfBytes; close $fh
-foreach algo {sha-256 sha-512 sha3-256 sha3-512} {
+foreach algo {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512} {
     check "digest_file $algo of a file larger than one piece is its digest" \
         {[tacky::crypto::digest_file $algo $dfPath] eq [tacky::crypto::digest $algo $dfBytes]}
 }

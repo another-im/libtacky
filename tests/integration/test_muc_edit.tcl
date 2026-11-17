@@ -238,7 +238,7 @@ namespace eval ::test::muc_edit_int {
             set jts [dict get $jRow timestamp]
             awaitEvent message <Edited> -acc $ROMEO -jid $CHAT {
                 [tacky client $JULIET] message edit \
-                    -chat $CHAT -timestamp $jts -body "второе"
+                    -chat $CHAT -id [row_id_of [tacky client $JULIET] $CHAT $jts] -body "второе"
             }
 
             # Romeo's stored row: the correction applied in place (no dup),
@@ -292,7 +292,7 @@ namespace eval ::test::muc_edit_int {
             set rts [dict get [rowOfBody $ROMEO "helo"] timestamp]
             awaitEvent message <Edited> -acc $ROMEO -jid $CHAT {
                 [tacky client $JULIET] message edit \
-                    -chat $CHAT -timestamp $jts -body "hello"
+                    -chat $CHAT -id [row_id_of [tacky client $JULIET] $CHAT $jts] -body "hello"
             }
             # The row's wire form is now the correction's, as the room
             # relayed it: its <stanza-id/> is the id the room gave it.

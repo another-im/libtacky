@@ -66,11 +66,13 @@ namespace eval ::test::file_int {
 
     # Kaidan 0.16's message for a file at $url (interop run 20261109-153012):
     # body and OOB the plain url, a whole-body fallback, the share's
-    # metadata with sha-256 and blake2b-256 of the plaintext, the source a
+    # metadata with sha-256 and blake2b-256 of the plaintext (both of this
+    # plaintext: BLAKE2b is checked since 1.3.0), the source a
     # XEP-0448 <encrypted/> with base64 key and iv.
     proc kaidanShare {url name plain cipher key iv} {
         variable JULIET
         set sha [binary encode base64 [::tacky::crypto::digest sha-256 $plain]]
+        set b2 [binary encode base64 [::tacky::crypto::digest blake2b-256 $plain]]
         j message -to $JULIET -type chat -id kaidan[clock microseconds] {
             j body -body $url
             j x -ns jabber:x:oob { j url -body $url }
@@ -79,7 +81,7 @@ namespace eval ::test::file_int {
                 j file -ns urn:xmpp:file:metadata:0 {
                     j date
                     j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
-                    j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                    j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body $b2
                     j media-type -body image/png
                     j name -body $name
                     j size -body [string length $plain]
@@ -196,7 +198,7 @@ namespace eval ::test::file_int {
             tacky unlisten $tag
             set m [set $var]
             set aurl [dict get [lindex [dict get $m content attachments] 0] url]
-            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -timestamp [dict get $m timestamp]]
+            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $m timestamp]]]
             set var [namespace current]::landed
             set $var ""
             set acc [tacky client $JULIET]

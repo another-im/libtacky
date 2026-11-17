@@ -186,7 +186,7 @@ test chats-view-reads-up-to-the-row {a view reads up to the row on screen, not p
         shown_theirs 100
         shown_theirs 200
         tacky chats show -acc $acc -jid alice@example.com
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
         list [shown_read_ts] \
             [dict get [tacky message own_read -acc $acc -chat alice@example.com] unread]
     } -result {100 1}
@@ -197,8 +197,8 @@ test chats-view-forward-only {a view behind the watermark moves nothing} \
         shown_theirs 100
         shown_theirs 200
         tacky chats show -acc $acc -jid alice@example.com
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 200
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 200]
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
         shown_read_ts
     } -result 200
 
@@ -206,7 +206,7 @@ test chats-view-of-a-hidden-chat-dropped {a view of a chat not shown reads nothi
     {*}$shown_common \
     -body {
         shown_theirs 100
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
         tacky chats show -acc $acc -jid alice@example.com
         shown_active 0
         shown_active 1
@@ -220,7 +220,7 @@ test chats-view-held-while-inactive {a view while the app is inactive lands when
         shown_theirs 200
         tacky chats show -acc $acc -jid alice@example.com
         shown_active 0
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 200
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 200]
         set before [shown_read_ts]
         shown_active 1
         list $before [shown_read_ts]
@@ -232,7 +232,7 @@ test chats-view-held-dropped-on-hide {hiding a chat drops the view it held} \
         shown_theirs 100
         tacky chats show -acc $acc -jid alice@example.com
         shown_active 0
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
         tacky chats hide -acc $acc -jid alice@example.com
         shown_active 1
         shown_read_ts
@@ -244,8 +244,8 @@ test chats-view-sends-displayed-once {a 1:1 view sends one displayed marker per 
         $::_client roster StoreItem [j item -jid alice@example.com -subscription both]
         shown_theirs 100 oid1
         tacky chats show -acc $acc -jid alice@example.com
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
-        tacky chats view -acc $acc -jid alice@example.com -timestamp 100
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
+        tacky chats view -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 100]
         shown_displayed_count
     } -result 1
 
@@ -257,6 +257,6 @@ test chats-view-room-sends-no-displayed {a room view moves the watermark and sen
             timestamp 100 chat_jid $room from_jid room@conf.example.com/bob \
             body hi server_id "" own_id "" raw_xml "" origin_id oid2]]
         tacky chats show -acc $acc -jid $room
-        tacky chats view -acc $acc -jid $room -timestamp 100
+        tacky chats view -acc $acc -jid $room -id [row_id $acc $room 100]
         list [shown_read_ts $room] [shown_displayed_count]
     } -result {100 0}

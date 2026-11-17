@@ -137,13 +137,13 @@ test chatunread-mark-own-read-clears-it {message mark_own_read takes the mark aw
         set t [clock microseconds]
         chatunread_msg alice@example.com [expr {$t - 2000000}]
         chatunread_msg bob@example.com [expr {$t - 2000000}]
-        $::_client message mark_own_read -chat bob@example.com -timestamp [expr {$t - 2000000}]
+        $::_client message mark_own_read -chat bob@example.com -id [row_id_of $::_client bob@example.com [expr {$t - 2000000}]]
         $::_client chatlist mark_unread -jid alice@example.com -on 1
         $::_client chatlist mark_unread -jid bob@example.com -on 1
         # alice: the read point moves (to a message older than the mark).
-        $::_client message mark_own_read -chat alice@example.com -timestamp [expr {$t - 2000000}]
+        $::_client message mark_own_read -chat alice@example.com -id [row_id_of $::_client alice@example.com [expr {$t - 2000000}]]
         # bob: read already; the call moves nothing.
-        $::_client message mark_own_read -chat bob@example.com -timestamp [expr {$t - 2000000}]
+        $::_client message mark_own_read -chat bob@example.com -id [row_id_of $::_client bob@example.com [expr {$t - 2000000}]]
         list [chatunread_flag alice@example.com] [chatunread_flag bob@example.com] \
             [$::_client setting get -key chatlist_unread]
     } -result {0 0 {}}
@@ -153,11 +153,11 @@ test chatunread-chats-view-clears-it {a view of the chat on screen takes the mar
         chatunread_roster alice@example.com
         set t [expr {[clock microseconds] - 2000000}]
         chatunread_msg alice@example.com $t
-        $::_client message mark_own_read -chat alice@example.com -timestamp $t
+        $::_client message mark_own_read -chat alice@example.com -id [row_id_of $::_client alice@example.com $t]
         $::_client chatlist mark_unread -jid alice@example.com -on 1
         set marked [chatunread_flag alice@example.com]
         $::_client chats show -jid alice@example.com
-        $::_client chats view -jid alice@example.com -timestamp $t
+        $::_client chats view -jid alice@example.com -id [row_id_of $::_client alice@example.com $t]
         list $marked [chatunread_flag alice@example.com]
     } -result {1 0}
 
@@ -233,7 +233,7 @@ test chatunread-a-read-here-is-published {a mark taken away by reading the chat 
         ::drafts_h::settle $acc
         set t [expr {[clock microseconds] - 1000000}]
         chatunread_msg alice@example.com $t
-        $::_client message mark_own_read -chat alice@example.com -timestamp $t
+        $::_client message mark_own_read -chat alice@example.com -id [row_id_of $::_client alice@example.com $t]
         ::drafts_h::settle $acc
         lindex [chatunread_opened $other] 2
     } -result {bob@example.com}

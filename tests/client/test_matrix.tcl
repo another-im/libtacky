@@ -312,7 +312,7 @@ test matrix-a-redaction-retracts-the-row-and-keeps-its-history \
         ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $ev]]
         ::mxg::pump
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
-        set revs [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]]
+        set revs [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]]
         list $n [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row retracted] \
             [expr {"regret this" in [lmap r $revs { dict get $r body }]}] \
             [expr {[::mxg::last message <Retracted>] ne ""}]
@@ -325,12 +325,12 @@ test matrix-our-retraction-sends-a-redaction \
         set ts [c message send -chat $::mxg::BOBJID -body "take it back"]
         ::mxg::pump
         set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
-        c message retract -chat $::mxg::BOBJID -timestamp $ts
+        c message retract -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts]
         ::mxg::pump
         set red [lindex [lsearch -inline -index 0 -all $::mxg::Events redact] 0]
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
         list [lindex $red 1] [expr {[lindex $red 2] eq $evid}] [dict get $row retracted] \
-            [llength [c message revisions -chat $::mxg::BOBJID -timestamp $ts]]
+            [llength [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts]]]
     } -result {bob%matrix.org@mx.example 1 1 2}
 
 test matrix-an-edit-by-event-id-is-applied \
@@ -346,7 +346,7 @@ test matrix-an-edit-by-event-id-is-applied \
         ::mxg::pump
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
         list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row body] [expr {[dict get $row edited_ts] != 0}] \
-            [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]] { dict get $r body }]
+            [lmap r [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]] { dict get $r body }]
     } -result {1 {typo fixed} 1 {typo {typo fixed}}}
 
 test matrix-our-edit-goes-as-an-m-replace \
@@ -356,7 +356,7 @@ test matrix-our-edit-goes-as-an-m-replace \
         set ts [c message send -chat $::mxg::BOBJID -body "frist"]
         ::mxg::pump
         set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
-        c message edit -chat $::mxg::BOBJID -timestamp $ts -body "first"
+        c message edit -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -body "first"
         ::mxg::pump
         set g [lindex [::mxg::peer::read BOBPHONEAA] end 1]
         list [::mxg::M jval $g m.new_content body] [::mxg::M jval $g m.relates_to rel_type] \
@@ -826,7 +826,7 @@ test matrix-our-reaction-is-an-annotation-and-goes-back-by-redaction \
         set ts [c message send -chat $::mxg::BOBJID -body "react to me"]
         ::mxg::pump
         set target [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
-        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        c message react -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -emoji 👍
         ::mxg::pump
         set r [lindex [::mxg::peer::read BOBPHONEAA] end]
         set rel [::mxg::M jget [lindex $r 1] m.relates_to]
@@ -836,10 +836,10 @@ test matrix-our-reaction-is-an-annotation-and-goes-back-by-redaction \
         set out [list [lindex $r 0] [::mxg::M jval $rel rel_type] [expr {[::mxg::M jval $rel event_id] eq $target}] \
             [::mxg::M jval $rel key] [dict keys $mine] [dict get $mine 👍 mine] [dict keys $theirs] [dict get $theirs 👍 mine]]
         set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
-        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji ❤
+        c message react -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -emoji ❤
         ::mxg::pump
         lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] m.relates_to key]
-        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        c message react -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -emoji 👍
         ::mxg::pump
         lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
             [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
@@ -1232,7 +1232,7 @@ test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
         ::mxg::pump
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
         set out [list [dict get $row server_status] [dict get $row fail_reason]]
-        c message retry_upload -chat $::mxg::BOBJID -timestamp $ts
+        c message retry_upload -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts]
         ::mxg::pump
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
         lappend out [dict get $row server_status] [::mxg::M jval [lindex [lindex [::mxg::peer::read BOBPHONEAA] end] 1] body]

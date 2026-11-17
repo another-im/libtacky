@@ -677,7 +677,7 @@ snit::type tacky_file {
         return
     }
 
-    # request_direct -chat CHAT -timestamp TS: ask the device that offered a
+    # request_direct -chat CHAT -id ID: ask the device that offered a
     # row's file directly for it again (XEP-0234 §5), once its transfer
     # ended without the file; resumed from the bytes kept, when any
     # (jinglefile.tcl, Request). Answers the transfer's id: its progress
@@ -687,7 +687,7 @@ snit::type tacky_file {
         array set opts {-chat "" -timestamp ""}
         array set opts $args
         if {$opts(-chat) eq "" || ![string is entier -strict $opts(-timestamp)]} {
-            error "request_direct: -chat and -timestamp are required"
+            error "request_direct: -chat and -id are required"
         }
         set row [$client message messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
@@ -3517,13 +3517,14 @@ proc hash_file_digest {algo path} {
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 that libcrypto has (tacky::crypto::digest), sha-256
-# first, the one every peer speaks and the one we send. BLAKE2b, the other
-# MUST, is not in LibreSSL. A peer's hash in any other function is one we
-# cannot check, never one we trust.
+# SHOULD ones of XEP-0300 §4 (tacky::crypto::digest; BLAKE2b-256 and -512
+# since 1.3.0), sha-256 first, the one every peer speaks and the one we
+# send, alone: a second function would be a second pass over every file
+# for peers that all read sha-256. A peer's hash in any other function is
+# one we cannot check, never one we trust.
 proc hash_algos {} {
     if {[llength [info commands ::tacky::crypto::digest]]} {
-        return {sha-256 sha-512 sha3-256 sha3-512}
+        return {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
     }
     return {sha-256}
 }

@@ -92,8 +92,8 @@
 # the pc (or the ibb handler), the bytes land in a .part, and at the last
 # byte the session is `verifying`: the file is taken only once every hash
 # the sender gave -- the offer's <hash/>, a <checksum/> -- that we can
-# compute (file.tcl's hash_check: sha-256, sha-512, sha3-256, sha3-512)
-# matches; with none yet the checksum is waited for CHECKSUM_WAIT_MS. A
+# compute (file.tcl's hash_check: sha-256, sha-512, sha3-256, sha3-512,
+# blake2b-256, blake2b-512) matches; with none yet the checksum is waited for CHECKSUM_WAIT_MS. A
 # plain file with no hash we can compute (none in the offer, or only in
 # functions we lack, and no checksum by the end of the wait or the
 # sender's terminate: Dino may send none) is kept, marked unverified (a
@@ -2756,8 +2756,13 @@ snit::type tacky_jinglefile {
             $client iq request -type set -to [dict get $s peer] -payload $jingle
             $self SendTerminate $sid [dict get $s peer] success
         }
-        $client message mark_p2p_received -chat [dict get $s chat] \
-            -timestamp [dict get $s row_ts] -url [dict get $landed url] -verified $verified
+        # By the row's id (1.3.0 took -timestamp away); a row gone since
+        # the offer has nothing to mark.
+        set rowId [$client message messagestore idAt [dict get $s chat] [dict get $s row_ts]]
+        if {$rowId ne ""} {
+            $client message mark_p2p_received -chat [dict get $s chat] \
+                -id $rowId -url [dict get $landed url] -verified $verified
+        }
         $self StateDrop p2p_offer "[dict get $s chat]|[dict get $s row_ts]"
         if {[dict get $s resume_key] ne ""} { $self StateDrop p2p_partial [dict get $s resume_key] }
         $client file p2pDone [dict get $s transfer_id] [dict get $landed url]
@@ -3691,7 +3696,7 @@ snit::type tacky_jinglefile {
         if {[dict get $s row_ts] eq ""} return
         catch {
             $client message mark_p2p_state -chat [dict get $s chat] \
-                -timestamp [dict get $s row_ts] -state $state
+                -id [$client message messagestore idAt [dict get $s chat] [dict get $s row_ts]] -state $state
         }
     }
 

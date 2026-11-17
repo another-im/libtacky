@@ -242,8 +242,8 @@ namespace eval ::test::mds_int {
     proc readOnA {chat body} {
         variable ROMEO
         set r [row [tacky client $ROMEO] $chat $body]
-        tacky message mark_own_read -acc $ROMEO -chat $chat -timestamp [dict get $r timestamp]
-        tacky message mark_displayed -acc $ROMEO -chat $chat -timestamp [dict get $r timestamp]
+        tacky message mark_own_read -acc $ROMEO -chat $chat -id [row_id $ROMEO $chat [dict get $r timestamp]]
+        tacky message mark_displayed -acc $ROMEO -chat $chat -id [row_id $ROMEO $chat [dict get $r timestamp]]
         return $r
     }
 

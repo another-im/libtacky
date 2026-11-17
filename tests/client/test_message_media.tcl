@@ -176,7 +176,7 @@ test media-retraction-keeps-the-downloaded-file-and-its-key \
         set ts [$::_client message messagestore resolveTargetTs alice@example.com s3000000]
         list [lmap url {https://x/b.mp4 https://x/a.jpg} {
             list [file exists [{*}$fs AttachPath $url]] [llength [{*}$fs AttachKeyRow [{*}$fs UrlHash $url]]]
-        }] [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+        }] [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
             list [dict get $r kind] [lmap a [dict get $r attachments] { dict get $a url }]
         }]
     } -result {{{1 2} {1 2}} {{original https://x/b.mp4} {retract {}}}}
@@ -209,7 +209,7 @@ test media-retraction-with-history-off-drops-the-downloaded-file-and-its-key \
             j retract -ns urn:xmpp:message-retract:1 -id s3000000
         }]
         set ts [$::_client message messagestore resolveTargetTs alice@example.com s3000000]
-        list [mm_download_state] [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+        list [mm_download_state] [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]
     } -result {{{0 0} {1 2}} {}}
 
 test media-history-turned-off-drops-the-kept-files \

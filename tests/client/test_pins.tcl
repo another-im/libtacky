@@ -68,7 +68,7 @@ proc pins_remote {chats} {
 test pins-pin-publishes-by-stanza-id {pin_message keeps the message by its server stanza-id, publishes the list and tells the chat} \
     {*}$pins_env -body {
         set ts [pins_incoming s1 hello]
-        set out [tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $ts]
+        set out [tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $ts]]
         list [lmap p $out { list [dict get $p id] [expr {[dict get $p timestamp] == $ts}] }] \
             [pins_published] $::pinEvents
     } -result {{{s1 1}} {{alice@example.com s1}} {{alice@example.com s1}}}
@@ -76,8 +76,8 @@ test pins-pin-publishes-by-stanza-id {pin_message keeps the message by its serve
 test pins-pin-twice-is-one {pinning a pinned message changes nothing} \
     {*}$pins_env -body {
         set ts [pins_incoming s1 hello]
-        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $ts
-        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $ts
+        tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $ts]
+        tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $ts]
         list [llength [pins_publishes]] [llength [tacky chats pinned_messages -acc $acc -jid alice@example.com]]
     } -result {1 1}
 
@@ -85,17 +85,17 @@ test pins-unpin {unpin_message takes it off, republishes, and an emptied chat le
     {*}$pins_env -body {
         set a [pins_incoming s1 one]
         set b [pins_incoming s2 two]
-        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $a
-        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $b
-        tacky chats unpin_message -acc $acc -jid alice@example.com -timestamp $a
+        tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $a]
+        tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $b]
+        tacky chats unpin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $a]
         set one [pins_published]
-        tacky chats unpin_message -acc $acc -jid alice@example.com -timestamp $b
+        tacky chats unpin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $b]
         list $one [pins_published] [tacky chats pinned_messages -acc $acc -jid alice@example.com]
     } -result {{{alice@example.com s2}} {} {}}
 
 test pins-unknown-message-refused {a stamp with no message is an error, and nothing is published} \
     {*}$pins_env -body {
-        set code [catch {tacky chats pin_message -acc $acc -jid alice@example.com -timestamp 12345} err]
+        set code [catch {tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com 12345]} err]
         list $code [llength [pins_publishes]]
     } -result {1 0}
 
@@ -113,7 +113,7 @@ test pins-remote-applied-without-republish {another device's list is applied, to
 test pins-remote-empties {a remote list without a chat clears its pins and tells it} \
     {*}$pins_env -body {
         set ts [pins_incoming s1 hello]
-        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $ts
+        tacky chats pin_message -acc $acc -jid alice@example.com -id [row_id $acc alice@example.com $ts]
         set ::pinEvents {}
         pins_remote {}
         list [tacky chats pinned_messages -acc $acc -jid alice@example.com] $::pinEvents

@@ -316,7 +316,7 @@ namespace eval ::test::otr_int {
             }
             # romeo reads it, types and answers a question: none of it may
             # leave as a marker, a read point or a chat state.
-            tacky message mark_displayed -acc $ROMEO -chat $jfull -timestamp [dict get $got -message timestamp]
+            tacky message mark_displayed -acc $ROMEO -chat $jfull -id [row_id $ROMEO $jfull [dict get $got -message timestamp]]
             catch {tacky message chat_state -acc $ROMEO -chat $jfull -state composing}
             await otr <Smp> [list -acc $ROMEO -jid $jfull -phase asked] {
                 tacky otr smp_start -acc $JULIET -jid $rfull -secret "verona" -question "where?"

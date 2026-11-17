@@ -19,7 +19,7 @@ if 0 {
     On screen (upstream tacky 08ad4a4):
         chats show    -acc A -jid J               J is on screen
         chats hide    -acc A -jid J               it is not any more
-        chats view    -acc A -jid J -timestamp T  T: newest row on screen
+        chats view    -acc A -jid J -id ID        ID: newest row on screen
         chats looking -acc A -jid J  -> bool      shown and the app active
         A chat is looked at while shown and the client is active (its
         set_active, XEP-0352's word). Only then does a view read it, and
@@ -112,8 +112,8 @@ snit::type tacky_chats {
     method draft  {args} { $client chatsync draft {*}$args }
     method drafts {args} { $client chatsync drafts {*}$args }
     # Pinned messages, the account's own, synced the same way:
-    #   chats pin_message     -acc A -jid J -timestamp TS
-    #   chats unpin_message   -acc A -jid J -timestamp TS
+    #   chats pin_message     -acc A -jid J -id ID
+    #   chats unpin_message   -acc A -jid J -id ID
     #   chats pinned_messages -acc A -jid J  -> [{id at timestamp}...]
     method pin_message     {args} { $client chatsync pin_message {*}$args }
     method unpin_message   {args} { $client chatsync unpin_message {*}$args }
@@ -555,8 +555,12 @@ snit::type tacky_chats {
             $client bus publish message:<ReadHere> -jid $chatJid
             return
         }
-        $client message mark_own_read -chat $chatJid -timestamp $ts
-        $client message mark_displayed -chat $chatJid -timestamp $ts
+        # By the row's id (1.3.0 took -timestamp away): a view held while
+        # inactive whose row has gone since reads nothing.
+        set id [$client message messagestore idAt $chatJid $ts]
+        if {$id eq ""} return
+        $client message mark_own_read -chat $chatJid -id $id
+        $client message mark_displayed -chat $chatJid -id $id
     }
 
     # latest — returns ordered list of chat JIDs (verbatim, so group

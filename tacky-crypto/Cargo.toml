@@ -71,6 +71,10 @@ pbkdf2 = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 sha3 = "0.10"
+# BLAKE2b-256 and -512 for XEP-0300's file hashes (src/hash.rs, since 1.3.0):
+# RustCrypto's, over the same digest 0.10 as the hashes above; already in
+# tacky-core's and tacky-keyring's locks under argon2.
+blake2 = "0.10.6"
 subtle = "2"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"

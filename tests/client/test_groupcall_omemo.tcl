@@ -729,7 +729,7 @@ test groupcall-omemo-legacy-only-answer-to-a-clear-invite-goes-in-the-clear {a d
         ::test::gcomemo::up
         ::test::gcomemo::romeoOffers
         set ts [::test::gcomemo::clearInvite inv9]
-        c.groupcall decline -chat $::test::gcomemo::ROMEO -timestamp $ts
+        c.groupcall decline -chat $::test::gcomemo::ROMEO -id [row_id_of c $::test::gcomemo::ROMEO $ts]
         ::test::gcomemo::settle
         set state [dict get [c message messagestore inviteAt $::test::gcomemo::ROMEO $ts] state]
         set ms [::test::gcomemo::toRomeo]
@@ -757,7 +757,7 @@ test groupcall-omemo-answer-to-a-sealed-invite-goes-sealed {a decline of a call 
         ::test::gcomemo::romeoOffersV2
         set ts [::test::gcomemo::sealedInvite inv10]
         c conn clear
-        c.groupcall decline -chat $::test::gcomemo::ROMEO -timestamp $ts
+        c.groupcall decline -chat $::test::gcomemo::ROMEO -id [row_id_of c $::test::gcomemo::ROMEO $ts]
         ::test::gcomemo::settle
         set ms [::test::gcomemo::toRomeo]
         lassign [::test::gcomemo::sealedShape [lindex $ms 0]] outside clear rids read
@@ -769,7 +769,7 @@ test groupcall-omemo-accept-and-left-to-a-clear-invite-go-in-the-clear {joining 
         ::test::gcomemo::up
         ::test::gcomemo::romeoOffers
         set ts [::test::gcomemo::clearInvite inv11]
-        c.groupcall join -chat $::test::gcomemo::ROMEO -timestamp $ts
+        c.groupcall join -chat $::test::gcomemo::ROMEO -message_id [row_id_of c $::test::gcomemo::ROMEO $ts]
         set nick ""
         foreach w [c conn get_written] {
             if {[dict get $w tag] eq "presence"

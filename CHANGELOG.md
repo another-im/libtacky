@@ -208,6 +208,40 @@ Internal
   host's addresses) cuts its losing attempts once it has a winner or is
   given up: their sockets are closed then, not at their own 10 s bound
   (Unix; Windows' connect cannot be cut yet).
+- `-timestamp` removed from every method; use `-id` (`-message_id` for
+  `groupcall join` and `message select_action`). A call that still passes
+  it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
+  no longer reads a number no row has as its id as a stamp. The 32
+  methods: calls hide, chats pin_message/unpin_message/view, chatsync
+  pin_message/unpin_message, file request_direct, groupcall join/decline,
+  muc accept_invite/decline_invite and message clear_reactions, edit,
+  forward, mark_displayed, mark_own_read, mark_p2p_received,
+  mark_p2p_state, moderate, raw_xml, react, readers, resend, retract,
+  retry, retry_upload, revisions, select_action, send_direct, set_caption,
+  thread_id, uploaded. Events still carry `-timestamp` beside `-id`, and
+  `schedule`'s and `geoloc publish`'s own stamps stay.
+- JIDs are prepared with NFC and checked against PRECIS (RFC 8264) by
+  tacky-core's Unicode tables: a decomposed JID is the precomposed one,
+  and a part holding an unassigned, default-ignorable or control code
+  point, a lone joiner or an unjoined Hangul jamo, or a localpart
+  holding a compatibility form, is no JID. New core commands
+  `tacky::core::text::normalize` and `tacky::core::text::precis`, and
+  the C calls `tacky_text_*` (tacky_ffi.h).
+- A `<delay/>` naming our server or account in the offline flush or a
+  resumed stream's queue is believed only from a minute before the
+  previous stream was last heard alive (on the server's clock; five
+  minutes when its offset is unknown); an earlier one is a peer's
+  backdating and the row takes the arrival time.
+- A peer's XEP-0232 software information form is read from its caps:
+  the presence's `client` gains `software`, `software_version`, `os` and
+  `os_version`, and `caps software_version` answers from the form when
+  the resource has one (new reply field `source`: softwareinfo or
+  version), asking XEP-0092 only otherwise.
+- BLAKE2b-256 and BLAKE2b-512 (XEP-0300) are computed, checked on
+  received files and advertised; `tacky::crypto::digest`, `hmac`,
+  `pbkdf2` and `digest_file` take `blake2b-256` and `blake2b-512`, and
+  tacky_crypto.h has `TACKY_CRYPTO_BLAKE2B_256` (6) and `_512` (7).
+  Outgoing files are still hashed with sha-256 alone.
 
 ## 1.2.15 — 2026-11-17
 

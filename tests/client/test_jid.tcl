@@ -4,6 +4,9 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp
+# The core's text tables (NFC, the PRECIS check): every build that runs
+# this suite has them, and jid.tcl uses them once loaded.
+package require tacky::core
 
 # -- parsing -------------------------------------------------------------------
 
@@ -65,7 +68,10 @@ test jid-noncharacters-are-no-jid {a Unicode noncharacter (U+FDD0..U+FDEF, U+FFF
         lappend out [jid valid "fuzz${c}@example.com"] [jid valid "a@ex${c}ample.com"] [jid valid "a@example.com/r${c}"]
     }
     lappend out [jid why "fuzz\uFDD0@example.com"]
-    lappend out [jid valid "fuzz\uFDCF@example.com"] [jid valid "fuzz\uFDF0@example.com/\uFFFD"] [jid valid "a@example.com/\U0001FFFD"]
+    # (U+FDF0, a ligature, is a compatibility form a localpart may not
+    # hold since 1.3.0, and U+1FFFD is unassigned: both in a resource
+    # now, U+1F600 for the latter.)
+    lappend out [jid valid "fuzz\uFDCF@example.com"] [jid valid "fuzz@example.com/\uFDF0\uFFFD"] [jid valid "a@example.com/\U0001F600"]
 } -result [list {*}[lrepeat 18 0] {the localpart has a noncharacter} 1 1 1]
 
 # -- the preparation JIDs are compared by ---------------------------------------------
@@ -141,6 +147,35 @@ test jid-prepared-form-is-judged-too {a JID clean as written whose prepared form
     }
 } -result {{0 0} {0 0} {0 0} {0 0} {0 0} {1 1}}
 
+
+# -- NFC and PRECIS by the core's tables (since 1.3.0) ---------------------------
+
+test jid-nfc-equates-composed-and-decomposed {a JID written decomposed is the precomposed one under norm, compared and matches-bare, in every part} -body {
+    set d "Caf\u0065\u0301@b\u0065\u0301.example/t\u0065\u0301"
+    set c "caf\u00e9@b\u00e9.example/t\u00e9"
+    list [expr {[jid norm $d] eq $c}] [jid matches-bare $d $c] [jid valid $d] \
+        [expr {[jid compared $d] eq [jid compared $c]}]
+} -result {1 1 1 1}
+
+test jid-rfc7622-examples {RFC 7622 3.5's JIDs: ß is a letter of its own (fußball is not fussball), Σ is σ under norm while ς stays, a ♚ resource is fine; henryⅣ (a compatibility form) is no JID} -body {
+    list [jid valid fu\u00dfball@example.com] \
+        [expr {[jid norm fu\u00dfball@example.com] eq [jid norm fussball@example.com]}] \
+        [jid valid \u03c0@example.com] [jid norm \u03a3@example.com/foo] [jid norm \u03c2@example.com/foo] \
+        [jid valid king@example.com/\u265a] [jid valid henry\u2163@example.com] \
+        [jid why henry\u2163@example.com]
+} -result [list 1 0 1 \u03c3@example.com/foo \u03c2@example.com/foo 1 0 \
+    {the localpart has a compatibility form (RFC 8264 9.17)}]
+
+test jid-precis-disallowed-code-points {a code point PRECIS refuses in every class (unassigned, default-ignorable, a lone joiner, an unjoined Hangul jamo, RFC 5892's exceptions) makes no JID in any part} -body {
+    lmap j [list a\u0378@example.com juliet@example.com/foo\u00ad juliet@ex\u200dample.com \
+            \u1100@example.com room@muc.example/\u0640nick juliet@example.com/\u3007] {
+        jid valid $j
+    }
+} -result {0 0 0 0 0 1}
+
+test jid-precis-lets-a-localparts-symbols-through {a symbol or punctuation in a localpart, which IdentifierClass refuses but the servers' nodeprep registers, is still a JID; a fullwidth letter is width-mapped before the compatibility check} -body {
+    list [jid valid \u265a@example.com] [jid valid "\u00bfque?@example.com"] [jid valid \uFF21nne@example.com]
+} -result {1 1 1}
 
 # -- the memo of the pure answers ------------------------------------------------
 

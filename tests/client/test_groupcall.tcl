@@ -1225,7 +1225,7 @@ test groupcall-join-from-invite {answering the stored invite: its room, the chat
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv9]
         set ts [lindex [gc_call_rows $ROOM?join] 0 0]
-        c.groupcall join -chat $ROOM?join -timestamp $ts
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join $ts]
         set to [gc_last_join]
         c.conn feed [gc_presence [jid resource $to] -room call@muc.example.com -self 1 \
             -jid user@test.example.com/res]
@@ -1239,7 +1239,7 @@ test groupcall-decline-invite {declining the stored invite: the chat hears rejec
         gc_clear_chats
         c.conn feed [gc_call_invite $BOB chat -id inv7]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
-        c.groupcall decline -chat bob@example.com -timestamp $ts
+        c.groupcall decline -chat bob@example.com -id [row_id_of c bob@example.com $ts]
         list [lrange [gc_invite_sent bob@example.com reject] 0 1] [gc_call_state bob@example.com]
     } -result {{chat inv7} declined}
 
@@ -1261,14 +1261,14 @@ test groupcall-decline-an-invite-with-no-id-names-its-message {declining an invi
         set out {}
         gc_clear_chats
         c.conn feed [gc_bare_invite $BOB chat m-a -origin o-a]
-        c.groupcall decline -chat bob@example.com -timestamp [lindex [gc_call_rows bob@example.com] end 0]
+        c.groupcall decline -chat bob@example.com -id [row_id_of c bob@example.com [lindex [gc_call_rows bob@example.com] end 0]]
         lappend out [lrange [gc_invite_sent bob@example.com reject] 0 1]
         c.conn feed [gc_bare_invite carol@example.com/desk chat m-b]
-        c.groupcall decline -chat carol@example.com -timestamp [lindex [gc_call_rows carol@example.com] end 0]
+        c.groupcall decline -chat carol@example.com -id [row_id_of c carol@example.com [lindex [gc_call_rows carol@example.com] end 0]]
         lappend out [lrange [gc_invite_sent carol@example.com reject] 0 1]
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_bare_invite $ROOM/bob groupchat m-c -origin o-c -sid S-c]
-        c.groupcall decline -chat $ROOM?join -timestamp [lindex [gc_call_rows $ROOM?join] end 0]
+        c.groupcall decline -chat $ROOM?join -id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] end 0]]
         lappend out [lrange [gc_invite_sent $ROOM reject] 0 1] [gc_call_state $ROOM?join]
     } -result {{chat o-a} {chat m-b} {groupchat S-c} declined}
 
@@ -1297,7 +1297,7 @@ test groupcall-join-from-invite-ended {answering an invite to a call that is ove
     {*}$groupcall_env -body {
         c.conn feed [gc_call_invite $BOB chat]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
-        c.groupcall join -chat bob@example.com -timestamp $ts
+        c.groupcall join -chat bob@example.com -message_id [row_id_of c bob@example.com $ts]
         c.conn feed [gc_presence [jid resource [gc_last_join]] -room call@muc.example.com \
             -self 1 -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
         gc_call_state bob@example.com
@@ -1310,7 +1310,7 @@ test groupcall-join-own-room-refused {an invite naming one of our group chats is
         c.conn feed [gc_call_invite $BOB chat -room $ROOM]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
         c.conn clear
-        list [catch {c.groupcall join -chat bob@example.com -timestamp $ts} err] $err \
+        list [catch {c.groupcall join -chat bob@example.com -message_id [row_id_of c bob@example.com $ts]} err] $err \
             [c muc IsHidden $ROOM] [gc_last_join] [c.groupcall list]
     } -result [list 1 "join: $ROOM is one of your group chats, not a call's room" 0 "" {}]
 
@@ -1319,7 +1319,7 @@ test groupcall-join-foreign-host-refused {an invite naming a room on a service t
         c.conn feed [gc_call_invite $BOB chat -room call@conference.evil.example -id inv8]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
         c.conn clear
-        list [catch {c.groupcall join -chat bob@example.com -timestamp $ts} err] $err \
+        list [catch {c.groupcall join -chat bob@example.com -message_id [row_id_of c bob@example.com $ts]} err] $err \
             [gc_last_join] [c.groupcall list]
     } -result {1 {join: call@conference.evil.example is not on a service this chat's calls use} {} {}}
 
@@ -1327,7 +1327,7 @@ test groupcall-call-row-active {a call row reads active while we are in its call
     {*}$groupcall_env -body {
         c.conn feed [gc_call_invite $BOB chat -room call@muc.example.com]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
-        c.groupcall join -chat bob@example.com -timestamp $ts
+        c.groupcall join -chat bob@example.com -message_id [row_id_of c bob@example.com $ts]
         set nick [jid resource [gc_last_join]]
         c.conn feed [gc_presence $nick -room call@muc.example.com -self 1 -jid user@test.example.com/res]
         c.conn feed [gc_presence $nick -room call@muc.example.com -self 1 \
@@ -1729,7 +1729,7 @@ test groupcall-live-while-in {a call we are in is live without asking; leaving a
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv5]
         gc_answer_room call@muc.example.com there
-        c.groupcall join -chat $ROOM?join -timestamp [lindex [gc_call_rows $ROOM?join] 0 0]
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]]
         gc_in_hosted call@muc.example.com
         set asks [llength [gc_disco_asks call@muc.example.com]]
         set during [gc_live $ROOM?join]
@@ -1742,7 +1742,7 @@ test groupcall-live-found-gone-joining {a join finding the room gone makes the c
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat]
         gc_answer_room call@muc.example.com there
-        c.groupcall join -chat $ROOM?join -timestamp [lindex [gc_call_rows $ROOM?join] 0 0]
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]]
         c.conn feed [gc_presence [jid resource [gc_last_join]] -room call@muc.example.com \
             -self 1 -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
         list [gc_live $ROOM?join] [gc_call_state $ROOM?join] \
@@ -1831,7 +1831,7 @@ test groupcall-rejoin-after-leaving {left a call others are still in: start goes
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB] [gc_presence carol -jid $CAROL]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv4]
-        c.groupcall join -chat $ROOM?join -timestamp [lindex [gc_call_rows $ROOM?join] 0 0]
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]]
         gc_in_hosted call@muc.example.com
         set nick [jid resource [gc_last_join]]
         c.groupcall leave -jid call@muc.example.com
@@ -2047,7 +2047,7 @@ test groupcall-preview-names-chat {a hosted call's self-view names the chat it b
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv8]
-        c.groupcall join -chat $ROOM?join -timestamp [lindex [gc_call_rows $ROOM?join] 0 0] -video 1
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]] -video 1
         gc_in_hosted call@muc.example.com
         set pv [lindex [gc_event_args <VideoPreview>] 0]
         list [dict get $pv -jid] [dict get $pv -chat]

@@ -102,6 +102,12 @@ sha2 = { version = "0.10", optional = true }
 # ASCII names only. Already in the tree through hickory's own IDN handling.
 idna = { version = "1.1", optional = true }
 hickory-resolver = { version = "0.26.3", optional = true, default-features = false, features = ["tokio"] }
+# Unicode normalisation and the PRECIS derived property (src/text.rs,
+# tacky_text_*): ICU4X's compiled tables, already in the tree under idna.
+# Every build, the browser's too: a host's address comparison needs them
+# whether or not it has sockets.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 tokio = { version = "1.54", optional = true, default-features = false, features = ["rt", "net", "time"] }
 
 # The I/O thread's wakeup and wait (src/stream/wakeup.rs) and the dial's

@@ -273,7 +273,7 @@ test polls-vote-is-our-reaction-set \
             j poll -ns $NS { j title -body Q; j option -emoji 1️⃣ -body a; j option -emoji 2️⃣ -body b }
         }]
         set ts [dict get [pl_last bob@example.com] timestamp]
-        tacky message react -acc $acc -chat bob@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -emoji 👍
         tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {0}
         tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {1}
         set st [lindex [pl_written] end]

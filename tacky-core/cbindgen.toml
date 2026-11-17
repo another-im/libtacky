@@ -25,7 +25,7 @@ header = """/*
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_core.h:
+ * Three subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, one typed
@@ -34,6 +34,10 @@ header = """/*
  *            handle. One JSON call, tacky_keyring_call, until 2026-10-08.
  *            The calls and their shapes: the module docs of
  *            src/ffi/keyring.rs.
+ *   tacky_text_*  text: Unicode NFC and NFKC and the PRECIS check of
+ *            RFC 8264 over ICU4X's tables, for a host whose language has
+ *            none (since 1.3.0); no handle, any thread, the strings handed
+ *            out freed with tacky_text_free. Codes: src/ffi/text.rs.
  *   tacky_net_*  net: what a host needs for a protocol of its own, over
  *            the stream core's resolver, dial and trust. Two parts:
  *            tacky_net_socket_* is one TCP connect per handle by the
