@@ -230,6 +230,10 @@ snit::type tacky_ox {
     }
 
     method AfterList {fpr} {
+        if {![dict size $Key] && [llength $Waiting]} {
+            $self MakeOrRefuse $fpr
+            return
+        }
         if {[dict size $Key]} {
             if {$fpr ne [dict get $Key fpr] || ![dict getdef $Key published 0]} {
                 $self Publish
@@ -250,6 +254,12 @@ snit::type tacky_ox {
             set cmd [dict getdef $args -command ""]
             set onerror [tacky_onerror $client ox ensure $cmd [dict getdef $args -onerror ""]]
             if {$cmd eq ""} { set cmd [list apply {{f} {}}] }
+            # The host hears at once while offline; a module's call waits
+            # for the next session (AfterList).
+            if {!$Live && !([dict size $Key] && [dict getdef $Key published 0])} {
+                $self Refused $onerror "not connected"
+                return
+            }
         } else {
             lassign $args cmd onerror
         }
