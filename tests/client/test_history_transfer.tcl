@@ -42,7 +42,7 @@ set ht_env [tacky_env -mock conn -account $acc -extra-setup {
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
 }]
 
 # Turn the event loop until $script is true, three seconds at most.
@@ -104,9 +104,52 @@ proc ht_row {dev} {
     return ""
 }
 
-# The code both screens show for this client and the other device $o.
-proc ht_code {o} {
-    calls_sas_emoji [calls_sas [$::_client omemo own_fingerprint] [[dict get $o h] fingerprint]]
+# The transfer's key exchange as the spec has it (history-transfer-0.md
+# 3.2), written again here from the spec, not taken from the module: the
+# receiver's commitment, and {sas bind} from the X25519 secret.
+proc ht_commit {sid rdev pub} {
+    tacky::crypto::digest sha-256 [binary format a*ca*ca*ca*ca* $::NS_HT 0 commit 0 $sid 0 $rdev 0 $pub]
+}
+proc ht_derive {shared sid rdev ddev rfp dfp rpub dpub} {
+    set rfp [string toupper $rfp]
+    set dfp [string toupper $dfp]
+    set info "$::NS_HT\0$sid\0$rdev\0$ddev\0$rfp\0$dfp\0$rpub$dpub"
+    binary scan [tacky::crypto::hkdf "" $shared "sas\0$info" 6] B42 bits
+    set sas {}
+    for {set i 0} {$i < 42} {incr i 6} { lappend sas [scan [string range $bits $i [expr {$i + 5}]] %b] }
+    list $sas [tacky::crypto::hkdf "" $shared "bind\0$info" 32]
+}
+proc ht_pair {derived} { dict create sas [lindex $derived 0] bind [lindex $derived 1] }
+proc ht_partkey {sid key} {
+    if {[dict exists $::ht_x($sid) unbound]} { return $key }
+    tacky::crypto::hkdf $key [dict get $::ht_x($sid) bind] "$::NS_HT\0parts\0$sid" 32
+}
+
+# The code the screens of transfer $sid show, as emoji.
+proc ht_code {sid} { calls_sas_emoji [dict get $::ht_x($sid) sas] }
+
+# A <request/> from the other device $dev for $sid, committed to a fresh
+# key of its own (kept in ::ht_rk).
+proc ht_request {sid dev} {
+    lassign [tacky::crypto::generate_keypair] priv pub
+    set ::ht_rk($sid) [list $priv $pub]
+    list j request -ns $::NS_HT -sid $sid -device $dev \
+        -commit [binary encode base64 [ht_commit $sid $dev $pub]]
+}
+
+# The other device $o asks this client for transfer $sid and reveals its
+# key once this client accepted: the exchange is kept in ::ht_x($sid).
+proc ht_requested {o sid {id r1}} {
+    ht_iq set $id [ht_request $sid [dict get $o dev]]
+    set accepted [ht_answer $id]
+    if {[xsearch $accepted -get @type] ne "result"} { return $accepted }
+    lassign $::ht_rk($sid) priv pub
+    set dpub [binary decode base64 [xsearch $accepted accepted -get @key]]
+    set ::ht_x($sid) [ht_pair [ht_derive [tacky::crypto::x25519 $priv $dpub] $sid \
+        [dict get $o dev] [$::_client omemo device_id] [[dict get $o h] fingerprint] \
+        [$::_client omemo own_fingerprint] $pub $dpub]]
+    ht_iq set $id-reveal [list j reveal -ns $::NS_HT -sid $sid -key [binary encode base64 $pub]]
+    return $accepted
 }
 
 # One record of a part, as the sender writes a row.
@@ -130,7 +173,7 @@ proc ht_ticket {o sid rows {signer ""}} {
     set iv [tacky::crypto::random 12]
     set plain ""
     foreach r $rows { append plain [ht_record $r] }
-    set ct [tacky::crypto::aead_seal $key $iv [binary format a*ca*ca* $::NS_HT 0 $sid 0 0] [zlib gzip $plain]]
+    set ct [tacky::crypto::aead_seal [ht_partkey $sid $key] $iv [binary format a*ca*ca* $::NS_HT 0 $sid 0 0] [zlib gzip $plain]]
     set fh [open [file join $::ht_dir $sid-0.bin] wb]
     puts -nonewline $fh $ct
     close $fh
@@ -144,11 +187,24 @@ proc ht_ticket {o sid rows {signer ""}} {
         [list [list [dict get $me dev] [dict get $me pub]]] $signer $::NS_S1
 }
 
-# This client asks the other device $o, which accepts: the transfer's id.
+# This client asks the other device $o, which accepts with a fresh key of
+# its own and takes the key this client then reveals: the transfer's id,
+# the exchange kept in ::ht_x($sid) and whether the reveal matched the
+# commitment in ::ht_revealed.
 proc ht_asked {o} {
     set sid [$::_client historytransfer request -jid $::ht_peer]
     set req [ht_written request]
-    ht_iq result [xsearch $req -get @id] [list j accepted -ns $::NS_HT -sid $sid -device [dict get $o dev]]
+    lassign [tacky::crypto::generate_keypair] priv pub
+    ht_iq result [xsearch $req -get @id] [list j accepted -ns $::NS_HT -sid $sid -device [dict get $o dev] \
+        -key [binary encode base64 $pub]]
+    set reveal [ht_written reveal]
+    set rpub [binary decode base64 [xsearch $reveal reveal -get @key]]
+    set ::ht_revealed [expr {[binary decode base64 [xsearch $req request -get @commit]]
+        eq [ht_commit $sid [$::_client omemo device_id] $rpub]}]
+    set ::ht_x($sid) [ht_pair [ht_derive [tacky::crypto::x25519 $priv $rpub] $sid \
+        [$::_client omemo device_id] [dict get $o dev] [$::_client omemo own_fingerprint] \
+        [[dict get $o h] fingerprint] $rpub $pub]]
+    ht_iq result [xsearch $reveal -get @id] {}
     return $sid
 }
 
@@ -164,8 +220,7 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
             [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"] \
             [ht_msg 3000000 bob@example.com "in the clear" encryption ""]]
         set sid [ht_sid]
-        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
-        set accepted [ht_answer r1]
+        set accepted [ht_requested $other $sid]
         set asked [ht_event <Requested>]
         $::_client historytransfer confirm -id $sid
         ht_until {[ht_written ticket] ne ""}
@@ -178,12 +233,13 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
         set fh [open [file join $::ht_dir [file tail [xsearch $part -get @url]]] rb]
         set ct [read $fh]
         close $fh
-        set plain [zlib gunzip [tacky::crypto::aead_open [binary decode base64 [xsearch $doc -get @key]] \
+        set plain [zlib gunzip [tacky::crypto::aead_open [ht_partkey $sid [binary decode base64 [xsearch $doc -get @key]]] \
             [binary decode base64 [xsearch $part -get @iv]] [binary format a*ca*ca* $NS_HT 0 $sid 0 0] $ct]]
         ht_iq result [xsearch $ticket -get @id] {}
         list [xsearch $accepted -get @type] \
             [expr {[xsearch $accepted accepted -get @device] == [$::_client omemo device_id]}] \
-            [dict get $asked -device] [expr {[dict get $asked -sas] eq [ht_code $other]}] \
+            [dict get $asked -device] [expr {[dict get $asked -sas] eq [dict get $::ht_x($sid) sas]
+                && [dict get $asked -sas_emoji] eq [ht_code $sid]}] \
             [dict get $asked -verified] [xsearch $ticket -get @to] [xsearch $doc -get @rows] \
             [string match "*secret one*secret two*" $plain] [string match "*in the clear*" $plain] \
             [ht_row 777] [::tacky_pte_seal::OwnDeviceTrusted [$::_client omemo handle] $acc 888] \
@@ -191,17 +247,81 @@ test history-transfer-sender-shows-the-code-and-hands-over-what-it-read {a reque
     } -result [list result 1 777 1 0 $ht_peer 2 1 0 {undecided 0} 1 \
         [list -id * -role sender -count 2 -skipped 0 -chats {}]] -match glob
 
+test history-transfer-sender-wants-a-commitment {a request with no commitment to the asking device's key, or one of the wrong size, is refused and nobody is asked} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        ht_iq set r1 [list j request -ns $NS_HT -sid [ht_sid] -device 777]
+        ht_iq set r2 [list j request -ns $NS_HT -sid [ht_sid] -device 777 -commit [binary encode base64 short]]
+        list [xsearch [ht_answer r1] error bad-request -get tag] [xsearch [ht_answer r2] error bad-request -get tag] \
+            $::ht_events
+    } -result {bad-request bad-request {}}
+
+test history-transfer-sender-shows-nothing-until-the-key-is-revealed {the code is shown only once the asking device revealed the key it committed to} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_sid]
+        ht_iq set r1 [ht_request $sid 777]
+        set before $::ht_events
+        lassign $::ht_rk($sid) priv pub
+        ht_iq set r2 [list j reveal -ns $NS_HT -sid $sid -key [binary encode base64 $pub]]
+        list [xsearch [ht_answer r1] accepted -get tag] $before [xsearch [ht_answer r2] -get @type] \
+            [lindex [lindex $::ht_events 0] 0]
+    } -result {accepted {} result <Requested>}
+
+test history-transfer-sender-refuses-a-key-it-was-not-committed-to {a revealed key other than the committed one is refused, the transfer ends and no code is shown} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_sid]
+        ht_iq set r1 [ht_request $sid 777]
+        lassign [tacky::crypto::generate_keypair] priv pub
+        ht_iq set r2 [list j reveal -ns $NS_HT -sid $sid -key [binary encode base64 $pub]]
+        list [xsearch [ht_answer r2] error not-acceptable -get tag] [ht_event <Requested>] [ht_event <Failed>]
+    } -result [list not-acceptable {} [list -id * -role sender -reason bad_commit]] -match glob
+
+test history-transfer-sender-takes-a-reveal-only-from-the-asking-device {a reveal from another device of ours than the one that asked is refused} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_sid]
+        ht_iq set r1 [ht_request $sid 777]
+        lassign $::ht_rk($sid) priv pub
+        ht_iq set r2 [list j reveal -ns $NS_HT -sid $sid -key [binary encode base64 $pub]] $acc/tablet
+        list [xsearch [ht_answer r2] error item-not-found -get tag] [ht_event <Requested>]
+    } -result {item-not-found {}}
+
+test history-transfer-every-transfer-has-its-own-code {two transfers between the same two devices show two codes, each the one the spec derives} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set codes {}
+        foreach n {1 2} {
+            set sid [ht_sid]
+            ht_requested $other $sid r$n
+            lappend codes [dict get [lrange [lindex $::ht_events end] 1 end] -sas]
+            lappend codes [dict get $::ht_x($sid) sas]
+            $::_client historytransfer cancel -id $sid
+            # The next request past the gap after a cancelled one.
+            set ::tacky_historytransfer::PROMPT_GAP_MS 0
+        }
+        set ::tacky_historytransfer::PROMPT_GAP_MS 30000
+        lassign $codes a1 a2 b1 b2
+        list [expr {$a1 eq $a2}] [expr {$b1 eq $b2}] [expr {$a1 ne $b1}] [llength $a1]
+    } -result {1 1 1 7}
+
 test history-transfer-sender-refuses-another-account {a request from another bare JID is refused and nobody is asked} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
-        ht_iq set r1 [list j request -ns $NS_HT -sid [ht_sid] -device 777] mallory@example.com/x
+        ht_iq set r1 [ht_request [ht_sid] 777] mallory@example.com/x
         list [xsearch [ht_answer r1] -get @type] [xsearch [ht_answer r1] error forbidden -get tag] $::ht_events
     } -result {error forbidden {}}
 
 test history-transfer-sender-refuses-a-device-with-no-key {a request naming a device OMEMO holds no key for is refused} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
-        ht_iq set r1 [list j request -ns $NS_HT -sid [ht_sid] -device 4242]
+        ht_iq set r1 [ht_request [ht_sid] 4242]
         list [xsearch [ht_answer r1] error item-not-found -get tag] $::ht_events
     } -result {item-not-found {}}
 
@@ -210,10 +330,10 @@ test history-transfer-sender-answers-one-request-at-a-time {a second request whi
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         set sid [ht_sid]
-        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
-        ht_iq set r2 [list j request -ns $NS_HT -sid [ht_sid] -device 777]
+        ht_requested $other $sid
+        ht_iq set r2 [ht_request [ht_sid] 777]
         $::_client historytransfer cancel -id $sid
-        ht_iq set r3 [list j request -ns $NS_HT -sid [ht_sid] -device 777]
+        ht_iq set r3 [ht_request [ht_sid] 777]
         list [xsearch [ht_answer r2] error resource-constraint -get tag] \
             [xsearch [ht_written cancel] cancel -get @sid] \
             [expr {[ht_event <Failed>] eq [list -id $sid -role sender -reason cancelled]}] \
@@ -225,7 +345,7 @@ test history-transfer-sender-needs-the-asking-device's-seal-key {a device that p
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
         set sid [ht_sid]
-        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
+        ht_requested $other $sid
         $::_client historytransfer confirm -id $sid
         list [ht_event <Failed>] [ht_written ticket]
     } -result [list [list -id * -role sender -reason no_seal_key] {}] -match glob
@@ -259,7 +379,7 @@ set ht_mem_env [tacky_env -mock conn -account $acc -backend-args {-transfer memo
 } -extra-cleanup {
     ::drafts_h::cleanup
     removeDirectory ht
-    unset -nocomplain ::ht_events ::ht_dir
+    unset -nocomplain ::ht_events ::ht_dir ::ht_x ::ht_rk ::ht_revealed
 }]
 
 test history-transfer-host-uploads-the-parts {where the backend moves no files the sender hands each part to the host with its slot, and the ticket names the slot's GET URL once the host says it is up} \
@@ -269,7 +389,7 @@ test history-transfer-host-uploads-the-parts {where the backend moves no files t
         ::drafts_h::up $::_client $acc phone
         $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
         set sid [ht_sid]
-        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
+        ht_requested $other $sid
         $::_client historytransfer confirm -id $sid
         ht_until {[ht_event <Upload>] ne ""}
         set up [ht_event <Upload>]
@@ -280,7 +400,7 @@ test history-transfer-host-uploads-the-parts {where the backend moves no files t
         set doc [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $NS_HT $sid] \
             [::xmpp::client::pte_seal::stampOf $sealed] $sealed 777 [dict get $other priv]]]
         set part [lindex [xsearch $doc part] 0]
-        set plain [zlib gunzip [tacky::crypto::aead_open [binary decode base64 [xsearch $doc -get @key]] \
+        set plain [zlib gunzip [tacky::crypto::aead_open [ht_partkey $sid [binary decode base64 [xsearch $doc -get @key]]] \
             [binary decode base64 [xsearch $part -get @iv]] [binary format a*ca*ca* $NS_HT 0 $sid 0 0] [dict get $up -data]]]
         list [dict get $up -id] [dict get $up -index] [dict get $up -url] [dict get $up -headers] $before \
             [xsearch $part -get @url] [string match "*secret one*" $plain]
@@ -293,7 +413,7 @@ test history-transfer-host-upload-that-fails-ends-the-transfer {a part the host 
         ::drafts_h::up $::_client $acc phone
         $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
         set sid [ht_sid]
-        ht_iq set r1 [list j request -ns $NS_HT -sid $sid -device 777]
+        ht_requested $other $sid
         $::_client historytransfer confirm -id $sid
         ht_until {[ht_event <Upload>] ne ""}
         $::_client historytransfer part_failed -id $sid -index 0 -reason "403"
@@ -349,7 +469,8 @@ test history-transfer-receiver-keeps-what-it-could-not-read {the asking device s
             [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"]]]]]
         ht_until {[ht_event <Done>] ne ""}
         list [xsearch [ht_written request] request -get @device] [dict get $shown -device] \
-            [expr {[dict get $shown -sas] eq [ht_code $other]}] [xsearch [ht_answer t1] -get @type] \
+            [expr {[dict get $shown -sas] eq [dict get $::ht_x($sid) sas] && [dict get $shown -sas_emoji] eq [ht_code $sid]
+                && $::ht_revealed}] [xsearch [ht_answer t1] -get @type] \
             [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] \
             [{*}$store unreadCount bob@example.com] [ht_row 777] [ht_event <Done>]
     } -result [list * 777 1 result {{secret one} {secret two}} {} 0 {undecided 0} \
@@ -406,6 +527,43 @@ test history-transfer-receiver-refuses-a-ticket-from-another-jid {a ticket for t
             [ht_msg 1000000 bob@example.com "secret one"]]]]] $acc/tablet
         list [xsearch [ht_answer t1] error item-not-found -get tag] [ht_bodies bob@example.com] [ht_event <Done>]
     } -result {item-not-found {} {}}
+
+test history-transfer-receiver-refuses-an-answer-with-no-key {an <accepted/> without the other device's transfer key ends the transfer and reveals nothing} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [$::_client historytransfer request -jid $ht_peer]
+        ht_iq result [xsearch [ht_written request] -get @id] [list j accepted -ns $NS_HT -sid $sid -device 777]
+        list [ht_written reveal] [ht_event <Accepted>] [ht_event <Failed>]
+    } -result [list {} {} [list -id * -role receiver -reason refused]] -match glob
+
+test history-transfer-receiver-hears-its-reveal-refused {a reveal the other device refuses ends the transfer and no code is shown} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [$::_client historytransfer request -jid $ht_peer]
+        lassign [tacky::crypto::generate_keypair] priv pub
+        ht_iq result [xsearch [ht_written request] -get @id] [list j accepted -ns $NS_HT -sid $sid -device 777 \
+            -key [binary encode base64 $pub]]
+        ht_iq error [xsearch [ht_written reveal] -get @id] {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        list [ht_event <Accepted>] [ht_event <Failed>]
+    } -result [list {} [list -id * -role receiver -reason refused]] -match glob
+
+test history-transfer-receiver-opens-parts-only-under-the-exchange's-key {a part sealed under the ticket's key alone, not bound to the exchange whose code was compared, does not open and nothing is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        # The ticket's key itself as the part key.
+        dict set ::ht_x($sid) unbound 1
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Failed>] ne ""}
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason bad_part] {}] -match glob
 
 test history-transfer-receiver-hears-a-refusal {a device that answers the request with an error ends the transfer with its reason} \
     {*}$ht_env -body {

@@ -13,17 +13,26 @@
 # the sender. Every stanza is an iq of type set between two full JIDs of
 # the account; one from any other bare JID is refused.
 #
-#   receiver -> sender   <request xmlns=NS sid='S' device='R'/>
-#   sender   -> receiver <accepted xmlns=NS sid='S' device='D'/>  (the result)
+#   receiver -> sender   <request xmlns=NS sid='S' device='R' commit='B64'/>
+#   sender   -> receiver <accepted xmlns=NS sid='S' device='D' key='B64'/>  (the result)
+#   receiver -> sender   <reveal xmlns=NS sid='S' key='B64'/>
 #
 # S is the receiver's, 32 hex digits; R and D are the two OMEMO device ids.
-# Each side now knows the other's device id and looks its identity key up
-# among the keys OMEMO pinned for our own devices (a key the server serves
-# under that device's own signature; a device without one is refused, its
-# bundle asked for). Each side shows the same seven emoji, the SAS
-# (sas.tcl) of the two fingerprints -- its own and the one it pinned for
-# the other -- so a key the server or a device signed in by somebody else
-# put in the other's place shows as two different codes. <Requested> on the
+# Each side draws an X25519 key for this transfer alone. The receiver
+# commits to its key in <request/> (commit = SHA-256 of NS 0 "commit" 0 S 0
+# R 0 key), learns the sender's in <accepted/>, and only then reveals its
+# own, which the sender checks against the commitment: neither side's key
+# can be chosen after seeing the other's, so whoever sits between them
+# cannot steer the code, and every transfer's code is fresh (the review of
+# PR #40, H1). Each side looks the other's identity key up among the keys
+# OMEMO pinned for our own devices (a key the server serves under that
+# device's own signature; a device without one is refused, its bundle
+# asked for). Each side shows the same seven emoji: 42 bits of HKDF-SHA256
+# over the two keys' X25519 secret, with the sid, both device ids, both
+# identity fingerprints and both transfer keys in its info (Derive), read
+# into the call SAS's table (sas.tcl). A key the server or a device signed
+# in by somebody else put in the other's place shows as two different
+# codes. <Requested> on the
 # sender and <Accepted> on the receiver carry them; the person compares and
 # calls `confirm` on each, or `cancel` on either. A confirmation is this
 # transfer's alone: it never touches OMEMO trust (no `omemo trust`), so the
@@ -34,13 +43,16 @@
 # chat's) into parts of at most PART_BYTES: each row a record "<length>\n"
 # and the XEP-0227 <result/> the backup writes for it (backup.tcl
 # MessageElement, RowExtension), the part gzipped and sealed with
-# AES-256-GCM under one key drawn for the transfer, a fresh IV each, the
+# AES-256-GCM under the part key, a fresh IV each, the
 # associated data NS 0x00 S 0x00 <part index>. The parts are uploaded
 # (XEP-0363) one after another and then
 #
 #   sender -> receiver   <ticket xmlns=NS sid='S'><sealed xmlns='urn:tacky:sealed:1' .../></ticket>
 #
-# the sealed envelope of pte_seal.tcl under the context {NS S}: the text
+# the sealed envelope of pte_seal.tcl under the context {NS S}. The part
+# key is HKDF-SHA256 of the exchange's binding key (Derive) under the
+# ticket's random key as the salt, so the parts open only for the
+# exchange whose code the person compared. The text
 #   <transfer xmlns=NS sid='S' key='B64' rows='N'>
 #     <part url='https://...' iv='B64' size='BYTES' rows='N'/>...
 #   </transfer>
@@ -78,7 +90,8 @@
 #   confirm -id S              the person confirmed the code here
 #   cancel -id S
 #   <Accepted>  -id -jid -device -fingerprint -own_fingerprint -verified -sas
-#               -sas_names -label   (receiver)
+#               -sas_emoji -sas_names -label   (receiver; -sas the seven
+#               indices, as calls <Security> has them)
 #   <Requested> the same   (sender)
 #   <Progress>  -id -role -phase export|upload|download|import -done -total
 #   Where the backend moves no files (the browser worker) the host moves the
@@ -93,6 +106,8 @@ snit::type tacky_historytransfer {
 
     typevariable NS urn:tacky:history-transfer:0
     typevariable NS_SEALED1 urn:tacky:sealed:1
+    # Who the transfer's code is for: sas.tcl's table, seven indices.
+    typevariable SAS_BYTES 6
     typevariable CONFIRM_TTL_MS 300000
     typevariable TRANSFER_TTL_MS 3600000
     typevariable PROMPT_GAP_MS 30000
@@ -173,11 +188,59 @@ snit::type tacky_historytransfer {
         return $fp
     }
 
-    # What the two screens compare: {emoji names verified}.
-    method Code {h dev fp} {
-        set sas [calls_sas [$h own_fingerprint] $fp]
-        list [calls_sas_emoji $sas] [calls_sas_names $sas] \
-            [expr {[::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev] ? 1 : 0}]
+    # The receiver's commitment to its transfer key $pub.
+    proc Commit {sid rdev pub} {
+        tacky::crypto::digest sha-256 [binary format a*ca*ca*ca*ca* $NS 0 commit 0 $sid 0 $rdev 0 $pub]
+    }
+
+    # The exchange of transfer $sid: $secret our transfer key's private
+    # half, $theirs the other's public key, $role ours (receiver|sender),
+    # $dev and $fp the other device's id and pinned fingerprint. Answers
+    # {sas bind}: the seven SAS indices and the 32-byte key the parts' key
+    # is bound to. The info names, in this order, the receiver's then the
+    # sender's device id, identity fingerprint (hex, upper case) and
+    # transfer key, so both sides derive the same bytes.
+    method Derive {h sid role secret mine theirs dev fp} {
+        set shared [tacky::crypto::x25519 $secret $theirs]
+        set ownFp [calls_fp_normalise [$h own_fingerprint]]
+        set fp [calls_fp_normalise $fp]
+        if {$role eq "receiver"} {
+            set ids [list [$h device_id] $dev $ownFp $fp $mine $theirs]
+        } else {
+            set ids [list $dev [$h device_id] $fp $ownFp $theirs $mine]
+        }
+        lassign $ids rdev ddev rfp dfp rpub dpub
+        set info [binary format a*ca*ca*ca*ca*ca*ca*a* $NS 0 $sid 0 $rdev 0 $ddev 0 $rfp 0 $dfp 0 $rpub $dpub]
+        set bits [tacky::crypto::hkdf "" $shared "sas\0$info" $SAS_BYTES]
+        set bind [tacky::crypto::hkdf "" $shared "bind\0$info" 32]
+        list [SasIndices $bits] $bind
+    }
+
+    # Seven indices into the SAS table from the first 42 bits of $bytes,
+    # six at a time (calls_sas's reading).
+    proc SasIndices {bytes} {
+        binary scan $bytes B42 bits
+        set out {}
+        for {set i 0} {$i < 7} {incr i} {
+            lappend out [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
+        }
+        return $out
+    }
+
+    # The key the parts are sealed under: the binding key of the exchange
+    # under the ticket's random key.
+    proc PartKey {bind key sid} {
+        tacky::crypto::hkdf $key $bind [binary format a*ca*ca* $NS 0 parts 0 $sid] 32
+    }
+
+    # What the screen of transfer $t shows, as event options.
+    method Shown {h t} {
+        set dev [dict get $t device]
+        set sas [dict get $t sas]
+        list -device $dev -fingerprint [dict get $t fingerprint] \
+            -verified [expr {[::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev] ? 1 : 0}] \
+            -sas $sas -sas_emoji [calls_sas_emoji $sas] -sas_names [calls_sas_names $sas] \
+            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
     }
 
     # The name our device $dev gave itself (its OMEMO 2 label, taken only
@@ -225,7 +288,7 @@ snit::type tacky_historytransfer {
             catch {[$client cget -owner] http cancel -id [dict get $t download]}
         }
         $self Sweep $t
-        if {$role eq "in" && [dict get $t state] eq "asked"} { set Refused [clock milliseconds] }
+        if {$role eq "in" && [dict get $t state] in {committed asked}} { set Refused [clock milliseconds] }
         set t ""
         if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
         jlog inform "historytransfer: the transfer ended: $reason"
@@ -327,10 +390,12 @@ snit::type tacky_historytransfer {
         if {![$self IsOwnDevice $opts(-jid)]} { error "Not another device of this account: $opts(-jid)" }
         set jid [jid norm $opts(-jid)]
         set sid [binary encode hex [tacky::crypto::random 16]]
+        lassign [tacky::crypto::generate_keypair] secret pub
         set Out [dict create sid $sid jid $jid state requested device "" fingerprint "" \
-            confirmed 0 ticket "" files {}]
+            confirmed 0 ticket "" files {} secret $secret pub $pub]
         $self Arm out $CONFIRM_TTL_MS
-        $self Tell $jid [j request -ns $NS -sid $sid -device [$h device_id]] \
+        $self Tell $jid [j request -ns $NS -sid $sid -device [$h device_id] \
+                -commit [binary encode base64 [Commit $sid [$h device_id] $pub]]] \
             [mymethod OnAccepted $sid]
         return $sid
     }
@@ -368,6 +433,7 @@ snit::type tacky_historytransfer {
             dict set In state exporting
             dict set In pub $pub
             dict set In key [tacky::crypto::random 32]
+            dict set In partkey [PartKey [dict get $In bind] [dict get $In key] [dict get $In sid]]
             dict set In parts {}
             dict set In cursor ""
             dict set In buffer ""
@@ -399,7 +465,7 @@ snit::type tacky_historytransfer {
         set from [xsearch $stanza -get @from]
         if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
         set from [jid norm $from]
-        foreach tag {request ticket cancel} {
+        foreach tag {request reveal ticket cancel} {
             set node [lindex [xsearch $stanza $tag -ns $NS] 0]
             if {$node ne ""} {
                 $self On[string totitle $tag] $stanza $from $node
@@ -413,22 +479,48 @@ snit::type tacky_historytransfer {
     method OnRequest {stanza from node} {
         set h [$self Handle]
         if {$h eq ""} { ::tacky::xmpp::fail service-unavailable -text "no OMEMO identity" }
-        lassign [xsearch $node -get {@sid @device}] sid dev
+        lassign [xsearch $node -get {@sid @device @commit}] sid dev commit
         if {![regexp {^[0-9a-f]{32}$} $sid] || ![::xmpp::client::omemo::isDeviceId $dev]
-                || $dev == [$h device_id]} { ::tacky::xmpp::fail bad-request }
+                || $dev == [$h device_id] || [catch {binary decode base64 -strict $commit} commit]
+                || [string length $commit] != 32} { ::tacky::xmpp::fail bad-request }
         if {$In ne ""} { ::tacky::xmpp::fail resource-constraint -text "another transfer is under way" }
         if {[clock milliseconds] - $Refused < $PROMPT_GAP_MS} {
             ::tacky::xmpp::fail resource-constraint -text "asked too soon"
         }
         set fp [$self Pinned $h $dev]
         if {$fp eq ""} { ::tacky::xmpp::fail item-not-found -text "no key known for that device" }
-        set In [dict create sid $sid jid $from state asked device $dev fingerprint $fp files {}]
+        lassign [tacky::crypto::generate_keypair] secret pub
+        set In [dict create sid $sid jid $from state committed device $dev fingerprint $fp files {} \
+            commit $commit secret $secret pub $pub]
         $self Arm in $CONFIRM_TTL_MS
-        $client iq respond -for $stanza -payload [j accepted -ns $NS -sid $sid -device [$h device_id]]
-        lassign [$self Code $h $dev $fp] emoji names verified
-        $client emit historytransfer <Requested> -id $sid -jid $from -device $dev \
-            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
-            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
+        $client iq respond -for $stanza -payload [j accepted -ns $NS -sid $sid -device [$h device_id] \
+            -key [binary encode base64 $pub]]
+    }
+
+    # The sender: the receiver reveals the key it committed to; the code
+    # can be shown.
+    method OnReveal {stanza from node} {
+        set sid [xsearch $node -get @sid]
+        if {$In eq "" || [dict get $In sid] ne $sid || [dict get $In jid] ne $from
+                || [dict get $In state] ne "committed"} { ::tacky::xmpp::fail item-not-found }
+        set h [$self Handle]
+        if {$h eq "" || [catch {binary decode base64 -strict [xsearch $node -get @key]} theirs]
+                || [string length $theirs] != 32
+                || ![tacky::crypto::equal [Commit $sid [dict get $In device] $theirs] [dict get $In commit]]
+                || [catch {$self Derive $h $sid sender [dict get $In secret] [dict get $In pub] $theirs \
+                    [dict get $In device] [dict get $In fingerprint]} derived]} {
+            $client iq respond -type error -for $stanza -payload [::tacky::xmpp::fail::error_node not-acceptable]
+            $self Fail in bad_commit
+            return
+        }
+        lassign $derived sas bind
+        dict unset In secret
+        dict unset In commit
+        dict set In state asked
+        dict set In sas $sas
+        dict set In bind $bind
+        $client iq respond -for $stanza
+        $client emit historytransfer <Requested> -id $sid -jid $from {*}[$self Shown $h $In]
     }
 
     # The receiver: the sender's answer to our request.
@@ -454,7 +546,9 @@ snit::type tacky_historytransfer {
             return
         }
         set dev [xsearch $node -get @device]
-        if {![::xmpp::client::omemo::isDeviceId $dev] || $dev == [$h device_id]} {
+        if {![::xmpp::client::omemo::isDeviceId $dev] || $dev == [$h device_id]
+                || [catch {binary decode base64 -strict [xsearch $node -get @key]} theirs]
+                || [string length $theirs] != 32} {
             $self Fail out refused 1
             return
         }
@@ -463,13 +557,33 @@ snit::type tacky_historytransfer {
             $self Fail out unknown_device 1
             return
         }
-        dict set Out state accepted
+        if {[catch {$self Derive $h $sid receiver [dict get $Out secret] [dict get $Out pub] \
+                $theirs $dev $fp} derived]} {
+            $self Fail out refused 1
+            return
+        }
+        lassign $derived sas bind
+        dict unset Out secret
+        dict set Out state revealing
         dict set Out device $dev
         dict set Out fingerprint $fp
-        lassign [$self Code $h $dev $fp] emoji names verified
-        $client emit historytransfer <Accepted> -id $sid -jid [dict get $Out jid] -device $dev \
-            -fingerprint $fp -verified $verified -sas $emoji -sas_names $names \
-            -label [$self Label $h $dev] -own_fingerprint [$h own_fingerprint]
+        dict set Out sas $sas
+        dict set Out bind $bind
+        $self Tell [dict get $Out jid] [j reveal -ns $NS -sid $sid -key [binary encode base64 [dict get $Out pub]]] \
+            [mymethod OnRevealed $sid]
+    }
+
+    # The receiver: the sender took the key we revealed; the code can be
+    # shown.
+    method OnRevealed {sid stanza} {
+        if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "revealing"} return
+        set h [$self Handle]
+        if {$h eq "" || [xsearch $stanza -get @type] ne "result"} {
+            $self Fail out refused
+            return
+        }
+        dict set Out state accepted
+        $client emit historytransfer <Accepted> -id $sid -jid [dict get $Out jid] {*}[$self Shown $h $Out]
     }
 
     method OnCancel {stanza from node} {
@@ -544,7 +658,7 @@ snit::type tacky_historytransfer {
         set index [llength [dict get $In parts]]
         if {$index >= $PARTS_MAX} { error "more parts than a ticket names" }
         set iv [tacky::crypto::random 12]
-        set ct [tacky::crypto::aead_seal [dict get $In key] $iv [Aad [dict get $In sid] $index] \
+        set ct [tacky::crypto::aead_seal [dict get $In partkey] $iv [Aad [dict get $In sid] $index] \
             [zlib gzip $plain]]
         set path [file join [$self Dir] "[dict get $In sid]-$index.bin"]
         set fh [open $path wb]
@@ -707,6 +821,8 @@ snit::type tacky_historytransfer {
             [list [list [dict get $In device] [dict get $In pub]]] $h $NS_SEALED1]
         dict set In state sent
         dict unset In key
+        dict unset In partkey
+        dict unset In bind
         $self Tell [dict get $In jid] [j ticket -ns $NS -sid $sid { j #as-is $sealed }] \
             [mymethod OnTicketAnswer $sid]
     }
@@ -778,7 +894,8 @@ snit::type tacky_historytransfer {
         }
         dict set Out state fetching
         dict set Out ticket ""
-        dict set Out key $key
+        dict set Out key [PartKey [dict get $Out bind] $key $sid]
+        dict unset Out bind
         dict set Out parts $parts
         dict set Out index 0
         dict set Out count 0

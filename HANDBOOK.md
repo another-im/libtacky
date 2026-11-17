@@ -2970,7 +2970,7 @@ Events:
 
 ## historytransfer
 
-Since 1.2.14. The account's end-to-end encrypted history handed from one of its devices to another (urn:tacky:history-transfer:0, docs/protocol/history-transfer-0.md). A device that signed in later cannot read what was encrypted before it had a key; a device of ours that read it can hand it over. The device that wants the history calls `request` for another device of the account (`devices` lists the ones online that speak this); that device says \<Requested\>, this one \<Accepted\>, both with the same seven emoji when each holds the other's real OMEMO key. The user compares them and each host calls `confirm`, or `cancel`. A confirmation is the transfer's own check and nothing more: it leaves OMEMO trust as it was (the other device is not marked verified, and the account's other devices keep their blind trust). The asked device then writes the encrypted messages it read (never a secret chat's: OTR, MTProto) into gzipped parts sealed with AES-256-GCM under a key of the transfer, uploads them (XEP-0363) and sends the key and the URLs in a ticket sealed to the asking device's seal key alone and signed by its own OMEMO identity (urn:tacky:sealed:1). The asking device fetches the parts and keeps every message it does not have, in place of the runs of unreadable messages that counted them; what was handed over counts as read. One request at a time is answered; a request nobody confirms ends after five minutes. A host should ask for the store's own unlock (PIN, passphrase, the platform's prompt) before it calls `confirm` on the device that was asked: whoever holds that device unlocked could otherwise hand the history to a device of their own.
+Since 1.2.14. The account's end-to-end encrypted history handed from one of its devices to another (urn:tacky:history-transfer:0, docs/protocol/history-transfer-0.md). A device that signed in later cannot read what was encrypted before it had a key; a device of ours that read it can hand it over. The device that wants the history calls `request` for another device of the account (`devices` lists the ones online that speak this); that device says \<Requested\>, this one \<Accepted\>, both with the same seven emoji when nothing sits between the two devices and each holds the other's real OMEMO key (the code comes from a key exchange of this transfer alone, so it is new each time). The user compares them and each host calls `confirm`, or `cancel`. A confirmation is the transfer's own check and nothing more: it leaves OMEMO trust as it was (the other device is not marked verified, and the account's other devices keep their blind trust). The asked device then writes the encrypted messages it read (never a secret chat's: OTR, MTProto) into gzipped parts sealed with AES-256-GCM under a key of the transfer, uploads them (XEP-0363) and sends the key and the URLs in a ticket sealed to the asking device's seal key alone and signed by its own OMEMO identity (urn:tacky:sealed:1). The asking device fetches the parts and keeps every message it does not have, in place of the runs of unreadable messages that counted them; what was handed over counts as read. One request at a time is answered; a request nobody confirms ends after five minutes. A host should ask for the store's own unlock (PIN, passphrase, the platform's prompt) before it calls `confirm` on the device that was asked: whoever holds that device unlocked could otherwise hand the history to a device of their own.
 
     historytransfer cancel {acc: jid, id: string}               -> string
     historytransfer confirm {acc: jid, id: string}              -> string
@@ -2996,8 +2996,8 @@ Since 1.2.14. The account's end-to-end encrypted history handed from one of its 
 Events:
 
     historytransfer <Accepted> {acc: jid, device?: int, fingerprint?: string, id?: string,
-                                jid?: jid, label?: string, own_fingerprint?: string, sas?: [string],
-                                sas_names?: [string], verified?: bool}
+                                jid?: jid, label?: string, own_fingerprint?: string, sas?: [int],
+                                sas_emoji?: [string], sas_names?: [string], verified?: bool}
     historytransfer <Done> {acc: jid, chats?: [string], count?: int, id?: string, role?: string,
                             skipped?: int}
     historytransfer <Download> {acc: jid, id?: string, index?: int, max_bytes?: int, url?: string}
@@ -3005,12 +3005,12 @@ Events:
     historytransfer <Progress> {acc: jid, done?: int, id?: string, phase?: string, role?: string,
                                 total?: int}
     historytransfer <Requested> {acc: jid, device?: int, fingerprint?: string, id?: string,
-                                 jid?: jid, label?: string, own_fingerprint?: string,
-                                 sas?: [string], sas_names?: [string], verified?: bool}
+                                 jid?: jid, label?: string, own_fingerprint?: string, sas?: [int],
+                                 sas_emoji?: [string], sas_names?: [string], verified?: bool}
     historytransfer <Upload> {acc: jid, data?: base64, headers?: {string: string}, id?: string,
                               index?: int, url?: string}
 
-- `<Accepted>`: On the device that asked: the other device took the request and is asking its user. Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.
+- `<Accepted>`: On the device that asked: the other device took the request and is asking its user (the key exchange is done: the other device has \<Requested\>). Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.
 - `<Done>`: The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device took the ticket.
 - `<Download>`: Only where the backend moves no files (the browser worker, `-transfer memory` or `none`): fetch this part with the host's own HTTP and answer `part_fetched` with its bytes, or `part_failed`.
 - `<Failed>`: The transfer ended without one.
