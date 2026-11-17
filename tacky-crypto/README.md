@@ -94,7 +94,8 @@ over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
 vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
 `deps.mk`'s `coverage-rust` measures this crate, among the four
 (`-C instrument-coverage`, `llvm-profdata-19`, `llvm-cov-19`) and is 100 %
-of lines in every file.
+of lines in every file but the OpenPGP pair (`src/openpgp.rs`,
+`src/openpgp_ffi.rs`, 1.3.0), not yet measured.
 
 ## Not yet
 
