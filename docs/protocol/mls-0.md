@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:mls:0` (the `<mls/>`, `<envelope/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
-| **Status** | Implemented as a first cut. features.md: 🟡 WIP (unit suites only; native builds only; not tried between two real devices) |
+| **Namespace** | `urn:tacky:mls:0` (the `<mls/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
+| **Status** | Implemented, experimental: built only with `WITH_MLS=1` (off by default), native and Android builds. features.md: 🟡 WIP |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`) |
+| **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS 0.6), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`, after Matrix's and before OMEMO's) |
 | **Disco feature** | `urn:tacky:mls:0`, by a build that carries `tacky::mls` |
-| **Depends on** | RFC 9420 (MLS), XEP-0045 (the room), XEP-0163 (the key packages), XEP-0384 OMEMO (the identity that vouches for a device's MLS key), XEP-0380 (the hint) |
+| **Depends on** | RFC 9420 (MLS), XEP-0045 (the room), XEP-0163 (the key packages), XEP-0384 OMEMO (the identity that vouches for a device's MLS key, and its trust), XEP-0420 (the envelope), XEP-0380 (the hint), XEP-0334 (`<store/>`) |
 
 ## 1. Purpose and requirements
 
@@ -16,26 +16,30 @@ message to a room grows with the room: a few hundred devices bring one
 message near the stanza size servers allow. MLS keeps one group secret
 that every member derives; a message costs nothing per member.
 
-This runs an MLS group beside an ordinary XEP-0045 room. Requirements: no
+This runs an MLS group beside an ordinary XEP-0045 room, members-only and
+non-anonymous (OMEMO's precondition, XEP-0384 §5.7). Requirements: no
 server support; the room's own order of messages is the only order used;
 a member's MLS key is vouched for by the OMEMO identity the user already
-trusts, so there is no second set of keys to verify; a client that does
-not speak this sees, in place of each message, a line saying so.
+pinned, and a device is in the group exactly when OMEMO would encrypt to
+it, so there is no second set of keys to verify and no second trust
+model; a client that does not speak this sees, in place of each message,
+a line saying so.
 
-It deliberately leaves such clients out: turned on for a room, its
-messages are unreadable to a member without it. A host warns before it
-turns it on.
+A room is never split between MLS and the clear: turning it on is refused
+while a member has no device that could be added (§3.8). A member who
+joins later without MLS sees the line; a host warns before it turns it on.
 
 ## 2. Version history
 
-- `:0` (v1.3.0): the only version. A first cut; section 5 lists what it
+- `:0` (v1.3.0): the only version, experimental. Section 5 lists what it
   lacks.
 
 ## 3. Wire format
 
 The MLS messages are RFC 9420's, serialized as its `MLSMessage`, base64 in
 XML. One ciphersuite: `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, the
-RFC's mandatory one. A room's group id is the room's bare JID.
+RFC's mandatory one. A room's group id is the room's bare JID. The ratchet
+tree rides in every welcome (RFC 9420 §12.4.3.3).
 
 ### 3.1 Who a member is
 
@@ -52,24 +56,45 @@ bundle's) over
 "urn:tacky:mls:0" 0x00 <bare JID> 0x00 <device id, decimal> 0x00 <MLS signature key, 32 bytes>
 ```
 
-A reader checks it under the OMEMO identity it pinned for that device
-(`mls.tcl:Bound`). A credential that does not check is not added to a
-group, and a message from a member whose credential does not check is not
-shown: the line for other clients stays.
+A reader checks it under the OMEMO identity it pinned for that device. A
+credential that does not check is never added to a group, and a message
+from a member whose credential does not check is not shown.
+
+A device is **added** only when OMEMO would encrypt to it: trusted, or
+undecided under blind trust while no device of that JID is verified
+(`omemo Usable`). It is **removed** (by whoever speaks next, §3.6) once
+OMEMO would not (untrusted, compromised after a key change), once it is
+off its JID's OMEMO device list, once its JID has no affiliation in the
+room (none, outcast), or once it said `leave`. A member who merely leaves
+the room keeps the affiliation and stays in the group.
 
 ### 3.2 Key packages
 
+In the PEP node `urn:tacky:mls:0` of the account, access model `open`
+(room members are not necessarily contacts), `pubsub#persist_items`
+true, `pubsub#max_items` max. One key package per item:
+
 ```xml
-<item id='D'>
-  <device xmlns='urn:tacky:mls:0' id='D'>
-    <kp>B64 key package</kp>
-  </device>
+<item id='kp-7f3a19c0d2e45b68'>               <!-- 16 hex of the package's RFC 9420 reference -->
+  <device xmlns='urn:tacky:mls:0' id='D'><kp>B64 KeyPackage (MLSMessage)</kp></device>
+</item>
+<item id='kp-last-D'>                         <!-- the last-resort package of device D -->
+  <device xmlns='urn:tacky:mls:0' id='D' last='1'><kp>B64</kp></device>
 </item>
 ```
 
-in the PEP node `urn:tacky:mls:0` of the account, access model `open`, one
-item per device, ten key packages. Whoever adds the device takes the
-first. A device publishes a fresh set after a welcome used one up.
+A device keeps ten one-time items and one last-resort item (a key package
+with RFC 9420's `last_resort` extension, RFC 9750; OpenMLS keeps its
+private key after a welcome used it). An adder takes a **random**
+one-time item of the device, and the last-resort item only when none is
+left, and checks the package's credential (§3.1) for that JID and device
+before adding it. The joiner, once its welcome opened, retracts the
+one-time item the welcome used (it knows the package by the welcome's
+references) and publishes another. The last-resort item is replaced
+weekly; the replaced package's private key is kept a day more, so a
+welcome made with it in flight still opens. A device tops its items up
+when its session is ready and its OMEMO identity is, not on every
+welcome.
 
 ### 3.3 In the room
 
@@ -79,30 +104,78 @@ first. A device publishes a fresh set after a welcome used one up.
   <body>This message is encrypted with MLS, which this app cannot read.</body>
   <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:mls:0' name='MLS'/>
   <store xmlns='urn:xmpp:hints'/>
+  <origin-id xmlns='urn:xmpp:sid:0' id='m1'/>
 </message>
 ```
 
-`type` is `application` or `commit`. An application message's plaintext is
+`type` is `application`, `commit` or a marker's (§3.5). An application
+message's plaintext is a XEP-0420 envelope:
 
 ```xml
-<envelope xmlns='urn:tacky:mls:0'>...</envelope>
+<envelope xmlns='urn:xmpp:sce:1'>
+  <content>
+    <body xmlns='jabber:client'>…</body>
+    <replace xmlns='urn:xmpp:message-correct:0' id='…'/>
+    <reactions xmlns='urn:xmpp:reactions:0' id='…'>…</reactions>
+    <retract xmlns='urn:xmpp:message-retract:1' id='…'/>
+    <reply xmlns='urn:xmpp:reply:0' …/><fallback xmlns='urn:xmpp:fallback:0' …/>
+    <file-sharing xmlns='urn:xmpp:sfs:0'>…</file-sharing>
+  </content>
+  <time stamp='2026-11-17T10:00:00Z'/>
+  <to jid='room@conference.x'/>
+  <from jid='alice@x'/>
+  <rpad>…</rpad>
+</envelope>
 ```
 
-holding the children the message would have had in the clear, each naming
-its namespace: the body, a correction, a reaction, a retraction, a reply.
-What the server, the room or the archive must see stays beside the
-ciphertext: `<origin-id/>`, `<stanza-id/>`, the hints, `<delay/>`,
-`<addresses/>`, the room's own `<x/>`, a `<subject/>`. A message is sealed
-when it has a `<body/>` or one of the children above; a chat state or a
-read marker alone goes as it is.
+`<content/>` holds the children the message would have had in the clear,
+each naming its namespace. `<rpad/>` fills the serialized envelope to a
+multiple of 256 bytes (RFC 9420 §15.1). `<from/>` is the sender's bare
+JID, `<to/>` the room (XEP-0420 asks for it in a group chat), `<time/>`
+advisory: the room's order and `<delay/>` give the time.
 
-The reader puts the envelope's children back into the stanza in place of
-`<mls/>`, the `<body/>` beside it and the hint, and takes it from there as
-it takes any message.
+What the server, the room or the archive must see, and the signals with
+no content of their own, stay beside the ciphertext: `<origin-id/>`,
+`<stanza-id/>`, the hints, `<delay/>`, `<addresses/>`, `<occupant-id/>`,
+the room's own `<x/>`, a `<subject/>`, XEP-0085 chat states, XEP-0333
+markers, XEP-0184 receipts, XEP-0482 call signals, the fallback `<body/>`
+and the XEP-0380 hint. A message is sealed when it has a `<body/>` or
+another content child; a chat state or a marker alone goes as it is.
 
-A `commit` carries no body and makes no message.
+A reader opens the message, then takes its content only when three agree:
+the envelope's `<from/>`, the credential's bare JID, and the real JID the
+**room** names for the stanza's occupant (its presence live, the
+occupant-id it vouches for in the archive; never the nick or anything the
+occupant wrote). Otherwise the message is not shown and the reason is
+logged. The reader puts the content back into the stanza in place of
+`<mls/>`, the fallback body and the hint; of the outer children it keeps
+only those listed above. A message opened once is not shown a second
+time (the last 64 opened are kept by group, epoch and ciphertext hash,
+across restarts).
 
-### 3.4 Welcome
+A message this device cannot read is stored as the sender's line marked
+`unreadable:urn:tacky:mls:0` when the device is in no group for the room;
+when it is in the group but the message is of an epoch before it joined
+(or more than 8 epochs back), it is counted in the chat's run of messages
+this device could not read, so another device of the account can hand it
+over (history relay).
+
+### 3.4 Commits and welcomes
+
+A commit:
+
+```xml
+<message to='room@conference.x' type='groupchat' id='mls-…'>
+  <mls xmlns='urn:tacky:mls:0' type='commit'>B64</mls>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+no body, no row. A commit adds devices (at most 32, by value, with the
+committer's path), or removes leaves, or is empty (its path alone, an
+update); adds and removes are two commits in a row.
+
+A welcome, once the room relayed the commit that added the devices:
 
 ```xml
 <message to='member@x' type='chat'>
@@ -111,65 +184,145 @@ A `commit` carries no body and makes no message.
 </message>
 ```
 
-to the bare JID of each account a commit added a device of, once the room
-has relayed that commit. Every device of the account tries it; the one
-whose key package it was made for joins. The ratchet tree rides in the
-welcome. A welcome for a room this device already shares a group in with
-anyone else is not taken.
+to the bare JID of each account a commit added a device of. Every device
+of the account tries it; the one whose key package it was made for joins
+and seals what it sends to the room from then on. A welcome for a room
+this device shares a group in with anyone else is not taken, unless the
+device asked to be added again (`rejoin`): then the welcome's group
+replaces the one it held.
 
-### 3.5 Order
+### 3.5 Markers
+
+Bodyless groupchat messages with `<store/>`, from the device that says
+them, `device` its OMEMO device id:
+
+```xml
+<mls xmlns='urn:tacky:mls:0' type='hello' device='D'/>
+<mls xmlns='urn:tacky:mls:0' type='rejoin' device='D'/>
+<mls xmlns='urn:tacky:mls:0' type='leave' device='D'/>
+```
+
+- `hello`: a device that published key packages, is in a room whose
+  messages carry `<mls/>` and holds no group for it, says it once, again
+  after 2 minutes if no welcome came, then at most hourly. The next
+  speaker adds it, if its JID has an affiliation and it passes §3.1.
+- `rejoin`: a device of the group that met a message of an epoch it never
+  had (a lost commit) says it. The next speaker removes its old leaf, then
+  adds it with a fresh key package and sends a welcome.
+- `leave`: a device that turned MLS off for the room says it, then sends
+  in the clear. The next speaker removes its leaf and does not add it back
+  until it says `hello`.
+
+A reader takes the marker's JID from the room (as in §3.3), never from the
+marker; `device` names a device of that JID only, so an occupant can steer
+nothing but its own devices.
+
+### 3.6 Whoever speaks next
+
+Before a message is sealed the sending device reconciles the group with
+the room: the room's member JIDs (its owner, admin and member lists) ×
+each JID's devices' key packages × OMEMO's trust (§3.1) × the markers
+seen → leaves to remove and devices to add. If there are leaves to remove
+it commits their removal; else, if devices to add, a commit adding at most
+32 (the group holds at most 128 devices); it waits for the room to hand
+the commit back, sends the welcomes, and goes on until nothing is left to
+do; then it seals and sends the message. The members are looked up at
+most once a minute, sooner after a marker or a change of membership. Any
+member may commit anyone's removal (RFC 9420 §12.1.3), so nothing here
+needs an admin; a device cannot commit its own removal, so `leave` is a
+request.
+
+Each device commits an empty commit (an update of its own leaf, for
+post-compromise security) a day after its last commit, at a minute of the
+day fixed for the room and the device; weekly in a group of more than 50
+devices.
+
+### 3.7 Order
 
 The room relays every message to all in one order, and that order is the
 only one used. A device sends its commit and keeps it pending; when the
-room hands that same commit back, it applies it (and then sends the
-welcome). If another device's commit for the epoch its own was made in is
-relayed first, it drops its own, applies that one, and makes its change
-again on the new epoch. What the user sends while a commit is pending, or
-before the group exists, waits and goes out sealed afterwards.
+room hands that same commit back, it applies it. If another device's
+commit for the epoch its own was made in is relayed first, it drops its
+own, applies that one, and makes its change again on the new epoch. What
+the user sends while a commit is pending, or before the group exists,
+waits and goes out sealed afterwards. Messages of up to 8 past epochs
+still open.
 
-### 3.6 Turning it on
+Two devices that make the room's group at once each send a first commit.
+The device whose commit the room relays second meets a commit it cannot
+apply while its own first commit is unmerged: it drops its group and its
+commit, and says `hello`; the other adds it at its next speak. Two groups
+never persist.
 
-`mls enable` for a room: the device looks up the room's members
-(XEP-0045 owner, admin and member lists), reads each one's key packages,
-makes the group if it holds none for the room, and adds every device whose
-credential checks and that the group lacks. It looks again, at most once a
-minute, as the room is spoken in, so a member's new device is added by
-whoever speaks next.
+### 3.8 Turning it on
+
+`mls enable` for a room looks up the members and their key packages, and
+is refused, so the room is not split:
+
+| Reason | When |
+|---|---|
+| `not_available` | no `tacky::mls` in the build, or no OMEMO identity yet |
+| `not_private` | the room is not members-only and non-anonymous |
+| `members_without_mls` | a member none of whose devices published a key package (the JIDs named) |
+| `members_untrusted` | a member none of whose devices passes §3.1 (the JIDs named) |
+| `too_many_devices` | more than 128 devices to add |
+
+Then the device makes the group and adds the devices (§3.6). `disable`
+says `leave` and sends in the clear from then on (§3.5).
 
 ## 4. Security considerations
 
-- The server and the room see who sends, when, how much, and the group's
-  epoch; not the content.
-- A member is whoever the OMEMO identity vouches for. A device the user
-  would not trust in OMEMO is added all the same if its signature checks
-  under the key pinned for it: this cut reads the pin, not the trust state.
-- Whoever is in the group can add anyone whose credential checks. The
-  room's member list is where the adder looks, but nothing holds a
-  malicious member to it.
-- A member who leaves or is removed from the room stays in the group and
-  goes on reading until somebody commits their removal, which this cut
-  never does.
-- A device that misses a commit can read nothing after it and has no way
-  back in by itself.
+- **The server** sees who sends, when, how much, the epoch, the size of
+  each welcome (and so roughly the group's size), and the key packages,
+  which are public. It cannot read content, forge a member's message
+  (every message is signed by its leaf, and the leaf's credential by a
+  pinned OMEMO identity), re-attribute one to another occupant (§3.3's
+  check), or replay one (its keys are used up, and the replay list). It
+  can drop or delay commits and welcomes: a device then falls out of step
+  and says `rejoin`, or holds no group and says `hello`.
+- **Trust** is OMEMO's: a device the user declined, or one whose key
+  changed, is removed at the next speak, and its messages until then are
+  shown as from an untrusted device (`untrusted_sender`). Under blind trust
+  a device the server adds to an account's list and that has a pinned key
+  is added, as OMEMO would encrypt to it; verifying one device of a
+  contact ends that.
+- **A malicious member** (RFC 9420 §16.8 leaves membership policy to the
+  application) can:
+  - add a device of any JID whose credential checks. Refusing such a
+    commit would fork the group, so a reader applies it, counts the device
+    in `<Status> strangers`, writes a notice naming who added whom, and the
+    next speaker removes it: the stranger reads the room between those two
+    messages.
+  - remove anyone: the removed device says `hello` and is added back by
+    the next speaker; persistent abuse is a moderation matter (an outcast
+    is removed for good).
+  - not impersonate another member (§3.3), nor poison an adder with a
+    package of someone else's (each package's credential is checked for
+    the JID and device whose item it is).
+  - flood the room with markers or commits, as any member can flood a room.
+- **Forward secrecy** per message is the secret tree's (RFC 9420 §9),
+  except for the keys of the last 8 epochs kept for messages that crossed
+  a commit, and what the store holds in clear (the rows). A last-resort
+  key package reused across welcomes weakens the forward secrecy of those
+  welcomes' joiner secrets until the joiner's first update.
+- **Post-compromise security**: the group heals from a compromised device
+  when its leaf is updated (the daily update) or removed (a trust change,
+  at the next speak).
+- A former member reads until the next speak after its affiliation went.
+- Handing MLS rows to another device of the account (history transfer or
+  relay) gives up forward secrecy for those rows, as for OMEMO's.
 
 ## 5. What this cut lacks
 
-- Removal of a member's devices when they leave or are removed.
-- A way back in for a device that fell out of step (an external commit).
-- A copy for members without MLS (OMEMO beside it), so a room where not
-  everyone has it is split.
-- Two devices turning it on for one room at the same moment make two
-  groups; the second welcome is not taken, and the room is split until one
-  side turns it off.
-- Files: a share's metadata rides in the envelope, the file itself is
+- The browser and iOS builds (and the Windows archive): `tacky::mls` is
+  built for native and Android only, and only with `WITH_MLS=1`.
+- External commits (RFC 9420 §12.4.3.2) and GroupInfo publication: a
+  device out of step waits for the next speaker instead.
+- Removes and adds in one commit (OpenMLS 0.6 makes them two).
+- Files beyond their metadata in the envelope: the file itself is
   uploaded as the chat's other settings say.
-- A message stored from the room is not marked as MLS's
-  (`Message.encryption`).
-- The browser, Android, iOS and static builds: `tacky::mls` is built
-  natively only (`make mls`), and is not one of protocols.mk's protocols.
-- A group read back from the store opens again a message it opened before
-  it was last saved.
 - A message from a member whose OMEMO identity this device has not
   fetched yet when the message arrives is not opened, and not tried again
   once the identity is there.
+- An owner's room-wide off: `disable` is per device.
 - One-to-one chats.

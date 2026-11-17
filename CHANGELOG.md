@@ -276,6 +276,21 @@ Host-visible
   `pbkdf2` and `digest_file` take `blake2b-256` and `blake2b-512`, and
   tacky_crypto.h has `TACKY_CRYPTO_BLAKE2B_256` (6) and `_512` (7).
   Outgoing files are still hashed with sha-256 alone.
+- MLS for rooms, experimental (`urn:tacky:mls:0`, docs/protocol/mls-0.md):
+  the `mls` module (`available`, `enable`, `disable`, `status`, `members`,
+  `<Status>`), only in a build made with `WITH_MLS=1` (off by default;
+  native and Android). `enable` is refused with `not_available`,
+  `not_private`, `members_without_mls`, `members_untrusted` or
+  `too_many_devices` (the JIDs on the lines after the reason); MlsStatus
+  and `<Status>` carry `on`, `ready`, `members`, `people`, `epoch`,
+  `strangers` and `full`; `members` answers MlsMember (`jid`, `device`,
+  `fingerprint`, `trust`). Its rows are `Message.encryption` `mls`, with
+  the sender's OMEMO fingerprint as `sender_fp` and `untrusted_sender` as
+  OMEMO's; a sealed message this device is in no group for is
+  `unreadable:urn:tacky:mls:0`. A notice of type `mls_stranger` (`jid`,
+  `device`, `by`) tells a device a member added whose JID has no
+  affiliation. `library version` lists `mls` in `known` always and in
+  `protocols` when built; `tacky_protocols()` has `TACKY_PROTOCOL_MLS`.
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 
@@ -293,6 +308,9 @@ Internal
   host's addresses) cuts its losing attempts once it has a winner or is
   given up: their sockets are closed then, not at their own 10 s bound
   (Unix; Windows' connect cannot be cut yet).
+
+- tacky-mls (OpenMLS 0.6 with RustCrypto) and ext/mls (`tacky::mls`),
+  `make mls` / `make test-mls`, built by `all` with `WITH_MLS=1`.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
