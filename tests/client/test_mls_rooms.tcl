@@ -844,3 +844,20 @@ test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package
             [dict create id e payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>[string repeat A 70000]</kp></device>"]]]
         lmap it [::tacky_mls::ItemsOf $result] { list [dict get $it id] [dict get $it dev] [dict get $it last] [dict get $it kp] }
     } -result {{kp-0123456789abcdef 77 0 {not checked here}} {kp-last-77 77 1 {not checked here}}}
+
+test mls-a-welcome-on-the-stream-is-joined {a welcome that arrives as a chat message on the stream (live, or from offline storage) goes through the client's message path to the module, which joins by it; it makes no row} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        $::_client mls Publish
+        mls create $peer $room
+        lassign [mls add $peer $room [lindex [mls_published] 2]] commit welcome
+        mls merge $peer $room
+        $::_client conn feed [j message -from $acc/laptop -to $acc/phone -type chat -id w-[clock microseconds] {
+            j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $welcome]
+            j store -ns urn:xmpp:hints
+        }]
+        mls_settle
+        list [dict get [$::_client mls status -jid $room] ready] \
+            [llength [dict get [$::_client message messagestore get latest $acc] messages]]
+    } -result {1 0}

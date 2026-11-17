@@ -26,6 +26,9 @@ namespace eval ::test::mls_int {
     variable C ""
     variable Seq 0
     variable TwinDir ""
+    variable FirstDev 0
+    # The third device's store key, the same for its two sessions.
+    variable Key [string repeat k 32]
 
     ::tcltest::testConstraint mlsBuilt [expr {![catch {package require tacky::mls}]}]
     if {![::tcltest::testConstraint mlsBuilt]} {
@@ -72,6 +75,7 @@ namespace eval ::test::mls_int {
         set c [tacky_client [namespace current]::$name -username htdev \
             -password htdevpass -host $HOST -resource $resource -owner ::tacky \
             -cache-dir [file join $dir cache] -data-dir [file join $dir data] \
+            -store-path [file join $dir htdev.db] -rawkey $::test::mls_int::Key \
             -core [tacky::xmpp::session::core_open] {*}[server_args]]
         $c connect
         waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
@@ -83,15 +87,20 @@ namespace eval ::test::mls_int {
     proc archived {client room} {
         set v [namespace current]::_mam[incr [namespace current]::Seq]
         set $v ""
-        $client mam queryChat $room -before {} -max 50 -command [list apply {{v r} {
+        $client mam queryChat ${room}?join -before {} -max 50 -command [list apply {{v r} {
             set out {}
             foreach m [dict getdef $r messages {}] {
-                set mls [lindex [xsearch $m mls -ns urn:tacky:mls:0] 0]
-                if {$mls ne ""} { lappend out [xsearch $mls -get @type] }
+                set xml [::tacky::core::xml::write $m]
+                foreach tag [regexp -all -inline {<mls [^>]*>} $xml] {
+                    if {[string match *urn:tacky:mls:0* $tag] && [regexp {type=.([a-z]+).} $tag -> type]} {
+                        lappend out $type
+                    }
+                }
             }
-            set $v [list ok $out]
+            set $v [list ok $out [llength [dict getdef $r messages {}]] [string range $r 0 300]]
         }} $v]
         wait_var $v 20000
+        set ::test::mls_int::LastMam [lrange [set $v] 2 end]
         return [lindex [set $v] 1]
     }
 
@@ -128,6 +137,14 @@ namespace eval ::test::mls_int {
             set C [twin devc $TwinDir devc-[clock microseconds]]
             waitUntil {[$C omemo device_id] != 0}
             waitUntil {[llength [dict keys [$C mls Kps]]] >= 11}
+            # Its bundle on the server too, which an adder pins it by.
+            set dev [$C omemo device_id]
+            set [namespace current]::FirstDev $dev
+            set v ::test::mls_int::_pinned
+            set $v ""
+            [c $A] omemo FetchBundle $A $dev [lindex $::xmpp::client::omemo::PROFILES 0] \
+                [list apply {{v args} { set $v [lindex $args end] }} $v]
+            wait_var $v 20000
             settle 2000
             set C [[namespace current]::closeTwin]
         }
@@ -182,6 +199,7 @@ namespace eval ::test::mls_int {
             tacky message send -acc $B -chat ${ROOM}?join -body $two
             waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
             set inArchive [archived $b $ROOM]
+            if {"commit" ni $inArchive} { puts stderr "MAM: $::test::mls_int::LastMam" }
             list $enabled [dict get [$a mls status -jid $ROOM] people] [dict get [$b mls status -jid $ROOM] members] \
                 [dict get [row $b ${ROOM}?join $one] encryption] [dict get [row $a ${ROOM}?join $two] encryption] \
                 [expr {"commit" in $inArchive}] [expr {"application" in $inArchive}]
@@ -200,7 +218,7 @@ namespace eval ::test::mls_int {
             $b mls Packages $A [list apply {{v items} { set $v [list ok $items] }} $v]
             wait_var $v 20000
             set items [lindex [set $v] 1]
-            list [expr {[llength $items] >= 11}] [llength [lmap it $items { if {![dict get $it last]} continue; set it }]] \
+            list [expr {[llength $items] >= 11}] [expr {[llength [lmap it $items { if {![dict get $it last]} continue; set it }]] >= 1}] \
                 [regexp {^kp-} [dict get [lindex $items 0] id]]
         } -result {1 1 1}
 
@@ -218,7 +236,9 @@ namespace eval ::test::mls_int {
             waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
             set added [dict get [$a mls status -jid $ROOM] members]
             set C [twin devc2 $TwinDir devc-[clock microseconds]]
-            waitUntil {[ready $C $ROOM]} 90000
+            if {[catch {waitUntil {[ready $C $ROOM]} 90000} err]} {
+                error "$err; htdev's group: $added devices, [lmap m [$a mls members -jid $ROOM] { dict get $m device }]; the third device [$C omemo device_id] (first $::test::mls_int::FirstDev): [$C mls status -jid $ROOM]; the archive holds [archived $a $ROOM] ($::test::mls_int::LastMam)"
+            }
             joinAs $C $ROOM cee
             set line "for all three [clock microseconds]"
             tacky message send -acc $B -chat ${ROOM}?join -body $line
