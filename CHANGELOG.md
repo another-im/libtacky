@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Internal
+- A connection race (XEP-0495's over an SRV group, RFC 8305's over one
+  host's addresses) cuts its losing attempts once it has a winner or is
+  given up: their sockets are closed then, not at their own 10 s bound
+  (Unix; Windows' connect cannot be cut yet).
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks
