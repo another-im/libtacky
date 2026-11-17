@@ -213,23 +213,63 @@ proc ht_record {row} {
 # The ticket the other device $o sends for $sid: $rows in one part, sealed
 # to this client's seal key and signed by $signer ($o by default).
 proc ht_ticket {o sid rows {signer ""}} {
-    if {$signer eq ""} { set signer [dict get $o h] }
-    set key [tacky::crypto::random 32]
-    set iv [tacky::crypto::random 12]
     set plain ""
     foreach r $rows { append plain [ht_record $r] }
-    set ct [tacky::crypto::aead_seal [ht_partkey $sid $key] $iv [binary format a*ca*ca* $::NS_HT 0 $sid 0 0] [zlib gzip $plain]]
-    set fh [open [file join $::ht_dir $sid-0.bin] wb]
-    puts -nonewline $fh $ct
-    close $fh
+    ht_ticket_parts $o $sid [list [dict create plain $plain]] $signer
+}
+
+# The same with parts of one's own: each a dict {plain BYTES ?aad I?
+# ?tamper 1? ?url U? ?raw 1?}, sealed under the AAD of index I (its own by
+# default), a byte of its ciphertext flipped with tamper, named by U, and
+# BYTES not gzipped first with raw.
+proc ht_ticket_parts {o sid parts {signer ""}} {
+    if {$signer eq ""} { set signer [dict get $o h] }
+    set key [tacky::crypto::random 32]
+    set elems {}
+    set i 0
+    foreach p $parts {
+        set iv [tacky::crypto::random 12]
+        set plain [dict get $p plain]
+        if {![dict exists $p raw]} { set plain [zlib gzip $plain] }
+        set ct [tacky::crypto::aead_seal [ht_partkey $sid $key] $iv \
+            [binary format a*ca*ca* $::NS_HT 0 $sid 0 [dict getdef $p aad $i]] $plain]
+        if {[dict exists $p tamper]} {
+            binary scan $ct c* bytes
+            lset bytes 0 [expr {[lindex $bytes 0] ^ 1}]
+            set ct [binary format c* $bytes]
+        }
+        set fh [open [file join $::ht_dir $sid-$i.bin] wb]
+        puts -nonewline $fh $ct
+        close $fh
+        lappend elems [list [dict getdef $p url https://up.example.com/$sid-$i.bin] $iv [string length $ct]]
+        incr i
+    }
     set text [::tacky::core::xml::write [j transfer -ns $::NS_HT -sid $sid \
-            -key [binary encode base64 $key] -rows [llength $rows] {
-        j part -url https://up.example.com/$sid-0.bin -iv [binary encode base64 $iv] \
-            -size [string length $ct] -rows [llength $rows]
+            -key [binary encode base64 $key] -rows 1 {
+        foreach e $elems {
+            lassign $e url iv size
+            j part -url $url -iv [binary encode base64 $iv] -size $size -rows 1
+        }
     }]]
     set me [::drafts_h::self $::_client]
     ::xmpp::client::pte_seal::seal [list $::NS_HT $sid] [clock microseconds] $text \
         [list [list [dict get $me dev] [dict get $me pub]]] $signer $::NS_S1
+}
+
+# The asking side up to a confirmed transfer and a ticket of $parts sent:
+# the transfer's id.
+proc ht_received {o parts} {
+    set sid [ht_asked $o]
+    $::_client historytransfer confirm -id $sid
+    ht_iq set t1 [list j ticket -ns $::NS_HT -sid $sid [list j #as-is [ht_ticket_parts $o $sid $parts]]]
+    return $sid
+}
+
+# Run $script with typevariable $name of the module set to $value.
+proc ht_with {name value script} {
+    set old [set ::tacky_historytransfer::$name]
+    set ::tacky_historytransfer::$name $value
+    try { uplevel 1 $script } finally { set ::tacky_historytransfer::$name $old }
 }
 
 # This client asks the other device $o, which accepts with a fresh key of
@@ -748,3 +788,226 @@ test history-transfer-receiver-hears-a-refusal {a device that answers the reques
         list [expr {[ht_event <Failed>] eq [list -id $sid -role receiver -reason busy]}] \
             [catch {$::_client historytransfer request -jid mallory@example.com/x}]
     } -result {1 1}
+
+# -- what may go wrong on the way -------------------------------------------
+
+test history-transfer-receiver-refuses-a-tampered-part {a part whose ciphertext was changed does not open, the transfer ends and the other device is told} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_received $other [list [dict create plain [ht_record [ht_msg 1000000 bob@example.com x]] tamper 1]]]
+        ht_until {[ht_event <Failed>] ne ""}
+        list [ht_event <Failed>] [ht_bodies bob@example.com] [xsearch [ht_written cancel] cancel -get @sid]
+    } -result [list [list -id * -role receiver -reason bad_part] {} *] -match glob
+
+test history-transfer-receiver-refuses-a-swapped-part {a part sealed for another index (moved within the ticket) does not open} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set rec [ht_record [ht_msg 1000000 bob@example.com x]]
+        set sid [ht_received $other [list [dict create plain $rec aad 1] [dict create plain $rec aad 0]]]
+        ht_until {[ht_event <Failed>] ne ""}
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason bad_part] {}] -match glob
+
+test history-transfer-receiver-refuses-a-gzip-bomb {a part that inflates past the bound is refused while it inflates and nothing is kept} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        ht_with PART_MAX 1048576 {
+            set sid [ht_received $other [list [dict create plain [string repeat 0 [expr {4 * 1048576}]]]]]
+            ht_until {[ht_event <Failed>] ne ""}
+        }
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason bad_part] {}] -match glob
+
+test history-transfer-receiver-refuses-a-malformed-record {a part whose records do not parse as length and bytes is refused} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_received $other [list [dict create plain "99\nshort"]]]
+        ht_until {[ht_event <Failed>] ne ""}
+        list [ht_event <Failed>] [::tacky_historytransfer::Records "3\nabc2\nde"] \
+            [catch {::tacky_historytransfer::Records "x\nabc"}] [catch {::tacky_historytransfer::Records "12345678901\n"}]
+    } -result [list [list -id * -role receiver -reason bad_part] {abc de} 1 1] -match glob
+
+test history-transfer-receiver-refuses-a-plain-http-part {a ticket naming a part by an http: URL is refused} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_received $other [list [dict create plain [ht_record [ht_msg 1000000 bob@example.com x]] \
+            url http://up.example.com/x.bin]]]
+        ht_until {[ht_event <Failed>] ne ""}
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason bad_ticket] {}] -match glob
+
+test history-transfer-receiver-refuses-too-many-parts {a ticket naming more parts than the bound is refused} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set rec [ht_record [ht_msg 1000000 bob@example.com x]]
+        ht_with PARTS_MAX 1 {
+            set sid [ht_received $other [list [dict create plain $rec] [dict create plain $rec]]]
+            ht_until {[ht_event <Failed>] ne ""}
+        }
+        list [ht_event <Failed>] [ht_bodies bob@example.com]
+    } -result [list [list -id * -role receiver -reason bad_ticket] {}] -match glob
+
+test history-transfer-receiver-skips-what-the-user-deleted {a message of the ticket the user deleted here is not brought back} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        {*}$store store [list [ht_msg 1000000 bob@example.com "gone"]]
+        {*}$store deleteRows bob@example.com [list [dict get [lindex [{*}$store rows bob@example.com] 0] id]]
+        set sid [ht_received $other [list [dict create plain [ht_record [ht_msg 1000000 bob@example.com "gone"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        list [ht_bodies bob@example.com] [dict get [ht_event <Done>] -count] [dict get [ht_event <Done>] -skipped]
+    } -result {{} 0 1}
+
+test history-transfer-adopted-message-from-the-archive-again-is-no-run {a message handed over, brought by the archive again and still unreadable here, is not counted in a run again} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        {*}$store absorbUnreadable bob@example.com \
+            [dict create timestamp 1000000 server_id s1000000 origin_id o1000000 from_jid bob@example.com] not_for_us
+        set sid [ht_received $other [list [dict create plain [ht_record [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        {*}$store absorbUnreadable bob@example.com \
+            [dict create timestamp 1000000 server_id s1000000 origin_id o1000000 from_jid bob@example.com] not_for_us
+        list [ht_bodies bob@example.com] [{*}$store runOf bob@example.com 1000000] [{*}$store unreadCount bob@example.com]
+    } -result {{{secret one}} {} 0}
+
+test history-transfer-key-changed-at-confirm {a key that is no longer the pinned one when the user confirms ends the transfer on either side, and the other device is told} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        set devs [lindex [$::_client omemo info vars Devs] 0]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        dict set $devs $acc 777 key [string repeat 00 32]
+        $::_client historytransfer confirm -id $sid
+        set sent [ht_event <Failed>]
+        set cancel1 [xsearch [ht_written cancel] cancel -get @sid]
+        set ::ht_events {}
+        dict set $devs $acc 777 key [[dict get $other h] fingerprint]
+        set sid2 [ht_asked $other]
+        dict set $devs $acc 777 key [string repeat 00 32]
+        $::_client historytransfer confirm -id $sid2
+        list $sent [expr {$cancel1 eq $sid}] [ht_event <Failed>] [ht_written ticket]
+    } -result [list [list -id * -role sender -reason key_changed] 1 [list -id * -role receiver -reason key_changed] {}] -match glob
+
+test history-transfer-a-request-nobody-confirms-runs-out {a request nobody confirmed ends on either side when its time runs out, and the other device is told} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        ht_with CONFIRM_TTL_MS 20 {
+            set sid [ht_sid]
+            ht_requested $other $sid
+            ht_until {[ht_event <Failed>] ne ""}
+            set sent [ht_event <Failed>]
+            set cancel1 [xsearch [ht_written cancel] cancel -get @sid]
+            set ::ht_events {}
+            set sid2 [ht_asked $other]
+            ht_until {[ht_event <Failed>] ne ""}
+        }
+        list $sent [expr {$cancel1 eq $sid}] [ht_event <Failed>] [xsearch [ht_written cancel] cancel -get @sid]
+    } -result [list [list -id * -role sender -reason expired] 1 [list -id * -role receiver -reason expired] *] -match glob
+
+test history-transfer-a-confirmed-transfer-runs-out {a confirmed transfer that does not finish in its time ends, a part the host hands in late is ignored and no ticket goes} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        ht_with TRANSFER_TTL_MS 20 {
+            $::_client historytransfer confirm -id $sid
+            ht_until {[ht_event <Failed>] ne ""}
+        }
+        $::_client historytransfer part_uploaded -id $sid -index 0
+        update
+        list [ht_event <Failed>] [xsearch [ht_written cancel] cancel -get @sid] [ht_written ticket]
+    } -result [list [list -id * -role sender -reason expired] * {}] -match glob
+
+# -- cancellation --------------------------------------------------------------
+
+test history-transfer-sender-hears-a-cancel {the asking device's cancel ends the transfer on the asked one, which answers it; one from another device of ours changes nothing} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_sid]
+        ht_requested $other $sid
+        ht_iq set c0 [list j cancel -ns $NS_HT -sid $sid] $acc/tablet
+        set before [ht_event <Failed>]
+        ht_iq set c1 [list j cancel -ns $NS_HT -sid $sid]
+        list [xsearch [ht_answer c0] -get @type] $before [xsearch [ht_answer c1] -get @type] [ht_event <Failed>] \
+            [catch {$::_client historytransfer confirm -id $sid}]
+    } -result [list result {} result [list -id * -role sender -reason cancelled] 1] -match glob
+
+test history-transfer-receiver-hears-a-cancel-while-it-fetches {the asked device's cancel while the parts come ends the transfer, and a part that arrives after it is not kept} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_received $other [list [dict create plain [ht_record [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Download>] ne ""}
+        ht_iq set c1 [list j cancel -ns $NS_HT -sid $sid]
+        set fh [open [file join $::ht_dir $sid-0.bin] rb]
+        set ct [read $fh]
+        close $fh
+        $::_client historytransfer part_fetched -id $sid -index 0 -data $ct
+        update
+        list [ht_event <Failed>] [ht_bodies bob@example.com] [ht_event <Done>]
+    } -result [list [list -id * -role receiver -reason cancelled] {} {}] -match glob
+
+test history-transfer-receiver-cancels-before-the-answer {a cancel on the asking device before the other answered tells it, and its late <accepted/> is ignored} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [$::_client historytransfer request -jid $ht_peer]
+        set req [ht_written request]
+        $::_client historytransfer cancel -id $sid
+        lassign [tacky::crypto::generate_keypair] priv pub
+        ht_iq result [xsearch $req -get @id] [list j accepted -ns $NS_HT -sid $sid -device 777 -key [binary encode base64 $pub]]
+        list [xsearch [ht_written cancel] cancel -get @sid] [xsearch [ht_written cancel] -get @to] [ht_written reveal] \
+            [ht_event <Failed>] [ht_event <Accepted>]
+    } -result [list * $ht_peer {} [list -id * -role receiver -reason cancelled] {}] -match glob
+
+test history-transfer-receiver-cancels-while-it-waits-for-the-ticket {a cancel after the confirmation tells the other device, and a ticket after it is refused} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        $::_client historytransfer cancel -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        list [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $sid}] [ht_event <Failed>] \
+            [xsearch [ht_answer t1] error item-not-found -get tag] [ht_bodies bob@example.com]
+    } -result [list 1 [list -id * -role receiver -reason cancelled] item-not-found {}] -match glob
+
+test history-transfer-sender-cancels-while-it-uploads {a cancel on the asked device while a part goes up tells the other device, and the host's late answer sends no ticket} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer confirm -id $sid
+        ht_until {[ht_event <Upload>] ne ""}
+        $::_client historytransfer cancel -id $sid
+        $::_client historytransfer part_uploaded -id $sid -index 0
+        update
+        list [expr {[xsearch [ht_written cancel] cancel -get @sid] eq $sid}] [ht_event <Failed>] [ht_written ticket]
+    } -result [list 1 [list -id * -role sender -reason cancelled] {}] -match glob
+
+test history-transfer-cancel-of-no-transfer-is-nothing {a cancel naming no transfer here sends nothing and says nothing} \
+    {*}$ht_env -body {
+        ::drafts_h::up $::_client $acc phone
+        list [$::_client historytransfer cancel -id [ht_sid]] [ht_written cancel] $::ht_events
+    } -result {{} {} {}}
+
