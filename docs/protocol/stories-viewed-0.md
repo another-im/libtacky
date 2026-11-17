@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:stories-viewed:0` (node and payload) |
-| **Status** | Implemented (docs/features.md: 🟡 WIP, the XEP-0501 row) |
+| **Status** | Implemented (docs/features.md: 🔵 MOSTLY, the XEP-0501 row) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/stories.tcl` (`mark_viewed`, `ViewedItem`, `ApplyViewedItem`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `urn:tacky:stories-viewed:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
