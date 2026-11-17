@@ -252,7 +252,7 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/tacky-crypto/Cargo.toml \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_CRYPTO_FEATURES) \
 	    --release --lib --target $(call rust_triple,$(1))
 
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK

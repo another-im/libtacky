@@ -30,7 +30,8 @@ pub const TACKY_CRYPTO_E_LENGTH: c_int = -2;
 pub const TACKY_CRYPTO_E_INVALID: c_int = -3;
 /// A null pointer where bytes were expected.
 pub const TACKY_CRYPTO_E_NULL: c_int = -4;
-/// A hash or mode number the header does not define.
+/// A hash or mode number the header does not define; for OpenPGP, an
+/// argument the call does not take (no recipients, a bad user id).
 pub const TACKY_CRYPTO_E_ARG: c_int = -5;
 /// A panic below the boundary, caught there. Its own code since 2026-10-07
 /// (review of tacky-crypto and tacky-keyring, nit 2): it was

@@ -3079,7 +3079,7 @@ Internal, the modules' own plumbing rather than an API: `accept`, `cancel`, `dec
 
 ## library
 
-Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT \<protocol\>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.
+Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, WITH_OPENPGP, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT \<protocol\>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.
 
     library version {}                                          -> LibraryVersion
 
@@ -3087,7 +3087,7 @@ Since 1.3.0. What this library is: its version and the end-to-end encryption pro
 
 - `version`: The library's version and the end-to-end encryption protocols built in.
 
-`LibraryVersion`: What `library version` answers (since 1.3.0). `known`: Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build. `protocols`: The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), matrixrtc (MatrixRTC calls' frame encryption, not built before its crate is in the tree). A later library may name more. `version`: The release, as XEP-0092 answers it (::tacky::version when the host set one).
+`LibraryVersion`: What `library version` answers (since 1.3.0). `known`: Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build. `protocols`: The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), matrixrtc (MatrixRTC calls' frame encryption, not built before its crate is in the tree), openpgp (OpenPGP for Delta Chat's chatmail and XEP-0373, tacky::crypto::openpgp). A later library may name more. `version`: The release, as XEP-0092 answers it (::tacky::version when the host set one).
 
 ## linkmeta
 
@@ -5449,10 +5449,10 @@ Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::clear_slot`, 
 
 ## tacky::core::build (tacky/core)
 
-build.tcl - the package `tacky::core::build`: what this build of libtacky carries, as the modules ask it and `library version` answers it (since 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO and WITH_MATRIXRTC): one left out has no crate and no binding in the build, and the modules over it answer as a client without it would.
+build.tcl - the package `tacky::core::build`: what this build of libtacky carries, as the modules ask it and `library version` answers it (since 1.3.0). The end-to-end encryption protocols are build options (protocols.mk's WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC and WITH_OPENPGP): one left out has no crate and no binding in the build, and the modules over it answer as a client without it would.
 
 ```
-  ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc}, every
+  ::tacky::core::build::known           -> {omemo olm otr mtproto matrixrtc openpgp}, every
                                            protocol a build may carry, in this order
   ::tacky::core::build::protocols       -> the ones this build carries, in that order
   ::tacky::core::build::has PROTOCOL    -> 0|1
@@ -5462,7 +5462,7 @@ build.tcl - the package `tacky::core::build`: what this build of libtacky carrie
                                         with errorcode {TACKY NOT_BUILT PROTOCOL}
 ```
 
-libtacky.a says which (embed/tacky.c sets ::tacky::core::build::compiled from what it was compiled with, before anything loads). A Tcl program over the shared extensions in \_build/ext/ (the suites, tclsh) has no such word: there a protocol is built when its binding loads, which a build without it leaves out of \_build/ext/ (deps.mk prune-off-exts).
+libtacky.a says which (embed/tacky.c sets ::tacky::core::build::compiled from what it was compiled with, before anything loads). A Tcl program over the shared extensions in \_build/ext/ (the suites, tclsh) has no such word: there a protocol is built when its binding loads, which a build without it leaves out of \_build/ext/ (deps.mk prune-off-exts). OpenPGP is no binding of its own but tacky-crypto's feature in tacky::crypto (since 1.3.0, WITH_OPENPGP): there it is built when the ensemble says so.
 
 Commands: `tacky::core::build::binding`, `tacky::core::build::has`, `tacky::core::build::known`, `tacky::core::build::protocols`, `tacky::core::build::refuse`
 
@@ -6487,11 +6487,45 @@ crypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto, include/tacky_crypto
       lengths alone: for comparing a MAC or a server signature.
 ```
 
-No state and no JSON: the Tcl byte array is the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG (1), CRYPTO (2) and NOTFOUND (3). An AEAD failure never says which check failed. INTERNAL (4) was the OTR and MTProto commands' until 1.3, when they left for the packages tacky::otr (ext/otr) and tacky::mtproto (ext/mtproto) with their crates, tacky-otr and tacky-mtproto.
+No state and no JSON: the Tcl byte array is the whole marshalling layer.
+
+```
+  tacky::crypto::openpgp available            -> 1, or 0 in a build without it
+      OpenPGP (since 1.3.0) over tacky-crypto's `openpgp` (rPGP), in the
+      shapes Delta Chat writes (tacky-crypto/src/openpgp.rs), an ensemble
+      whose other subcommands are:
+        keygen NAME ADDR                -> {secret BIN public BIN fpr HEX}
+        fingerprint KEY                 -> HEX (uppercase)
+        armor BYTES / dearmor TEXT      -> ASCII armor / its binary
+        encrypt PLAIN -to {PUB ...} ?-sign SECRET? ?-passphrase P?
+                ?-compress BOOL?        -> message (binary; compress 1)
+        decrypt MESSAGE -key SECRET ?-passphrase P? ?-verify {PUB ...}?
+                                        -> {plain BIN signed_by HEX valid 0|1}
+        sign DATA -key SECRET ?-passphrase P? -> detached signature
+        verify DATA SIG PUB             -> 1 or 0
+        symmetric_encrypt DATA PASSPHRASE ?-sign SECRET?
+                ?-sign-passphrase P?    -> message (SecureJoin's shape)
+        symmetric_decrypt MESSAGE PASSPHRASE ?-verify {PUB ...}?
+                                        -> {plain signed_by valid}
+        secret_encrypt SECRET PASSPHRASE / secret_decrypt BLOB PASSPHRASE
+                                        -> XEP-0373's backup and back
+        info KEY -> {fpr HEX userids {...} created SECS algo NAME
+                     subkeys {{fpr .. algo .. created .. usage ..} ...}
+                     secret 0|1}
+      Keys, messages and data are byte arrays (binary or armored keys and
+      messages both read); NAME, ADDR and passphrases are text, passed as
+      UTF-8. signed_by is the fingerprint of the verifying key whose
+      signature checked, else the unverified issuer the signature names,
+      else "". Its errors raise with -errorcode {TACKY OPENPGP <NAME>},
+      NAME one of ARG, KEY, MESSAGE, DECRYPT, PASSPHRASE, NOT_BUILT and
+      INTERNAL, the Delta Chat round's contract.
+```
+
+Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG (1), CRYPTO (2) and NOTFOUND (3). An AEAD failure never says which check failed. INTERNAL (4) was the OTR and MTProto commands' until 1.3, when they left for the packages tacky::otr (ext/otr) and tacky::mtproto (ext/mtproto) with their crates, tacky-otr and tacky-mtproto.
 
 Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackycrypto_Init.
 
-Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_open_file`, `tacky::crypto::aead_seal`, `tacky::crypto::aead_seal_file`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hkdf`, `tacky::crypto::hmac`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`, `tacky::crypto::x25519`
+Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_open_file`, `tacky::crypto::aead_seal`, `tacky::crypto::aead_seal_file`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hkdf`, `tacky::crypto::hmac`, `tacky::crypto::openpgp::armor`, `tacky::crypto::openpgp::available`, `tacky::crypto::openpgp::dearmor`, `tacky::crypto::openpgp::decrypt`, `tacky::crypto::openpgp::encrypt`, `tacky::crypto::openpgp::fingerprint`, `tacky::crypto::openpgp::info`, `tacky::crypto::openpgp::keygen`, `tacky::crypto::openpgp::secret_decrypt`, `tacky::crypto::openpgp::secret_encrypt`, `tacky::crypto::openpgp::sign`, `tacky::crypto::openpgp::symmetric_decrypt`, `tacky::crypto::openpgp::symmetric_encrypt`, `tacky::crypto::openpgp::verify`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`, `tacky::crypto::x25519`
 
 ## tacky::otr (ext/otr)
 
@@ -6997,6 +7031,7 @@ are on by default:
 | `WITH_OTR=0` | OTR secret chats |
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm; not built yet) |
+| `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it

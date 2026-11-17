@@ -88,9 +88,17 @@
 #define TACKY_PROTOCOLS_MATRIXRTC 0u
 #endif
 
+/* OpenPGP has no extension of its own (tacky-crypto's feature, in
+ * Tackycrypto): TACKY_WITHOUT_OPENPGP (WITH_OPENPGP=0) only clears its bit. */
+#ifdef TACKY_WITHOUT_OPENPGP
+#define TACKY_PROTOCOLS_OPENPGP 0u
+#else
+#define TACKY_PROTOCOLS_OPENPGP TACKY_PROTOCOL_OPENPGP
+#endif
+
 /* The protocols built in, as tacky_protocols() answers them. */
 #define TACKY_PROTOCOLS (TACKY_PROTOCOLS_OMEMO | TACKY_PROTOCOLS_OLM | TACKY_PROTOCOLS_OTR | \
-                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_MATRIXRTC)
+                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_MATRIXRTC | TACKY_PROTOCOLS_OPENPGP)
 
 #define TACKY_EXTENSIONS(X) \
     X(Sqlite3)              \

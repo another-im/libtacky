@@ -185,6 +185,7 @@ $(info libtacky build configuration (deps.mk; make config))
 $(call config-line,media backend,$(MEDIA_BACKEND)$(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC), (tacky-media $(media-version))))
 $(foreach p,$(PROTOCOLS_KNOWN),$(call config-line,$(p),$(call proto-state,$(p))))
 $(call config-line,core crates,$(foreach c,tacky-core tacky-keyring tacky-crypto,$(c) $(call crate-version,$(c))))
+$(call config-line,openpgp,$(if $(filter 1,$(WITH_OPENPGP)),on   tacky-crypto feature openpgp (rPGP),off  (WITH_OPENPGP=0)))
 $(call config-line,protocols,$(or $(PROTOCOLS),none))
 endef
 config:
@@ -406,8 +407,24 @@ rust:
 ##   (TACKY_OMEMO_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
 
-$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
-	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
+# WITH_OPENPGP (protocols.mk) as the archive was last built with: the stamp
+# changes only when the knob does, so switching it rebuilds the archive
+# rather than linking one with or without rPGP against the other setting.
+TACKY_CRYPTO_FEATURES_STAMP := $(CARGO_TARGET_DIR)/tacky-crypto-openpgp
+$(TACKY_CRYPTO_FEATURES_STAMP): FORCE
+	@mkdir -p $(@D)
+	@echo '$(WITH_OPENPGP)' | cmp -s - $@ || echo '$(WITH_OPENPGP)' > $@
+.PHONY: FORCE
+FORCE:
+
+$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock \
+                  $(TACKY_CRYPTO_FEATURES_STAMP)
+	$(CARGO) build $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES) --release --lib
+	@# cargo hands back an archive it built earlier for the same features
+	@# with that build's time: newer than the stamp, so the extensions
+	@# relink and the next make leaves it be.
+	@touch $@
+
 
 ## tls-test-server: the HTTPS peer of the tacky::core::net::tls and tacky::http suites (the
 ##   latter are tests/client/test_https.tcl and tests/http/)
@@ -451,7 +468,7 @@ ws-test-server:
 test-rust:
 	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
-	$(CARGO) test $(TACKY_CRYPTO_CARGO)
+	$(CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
@@ -461,7 +478,7 @@ test-rust:
 test-rust-full:
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
-	$(CARGO) test $(TACKY_CRYPTO_CARGO)
+	$(CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
@@ -1106,6 +1123,7 @@ TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
 TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt aes_decrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
+	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_openpgp.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)
 	$(call tackycrypto-link,$(TACKYCRYPTO_FAULTS)/tackycrypto.so,-I$(TACKY_CRYPTO_DIR)/include \
 	    $(EXT_SRC)/crypto/tests/crypto_faults.c $(TACKYCRYPTO_FAULT_WRAP))
@@ -1519,7 +1537,7 @@ TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO))
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
 	cd $(TACKY_DIR) && $(TACKY_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
-		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS)' $(TCLSH9) tests/run.tcl -j $(JOBS)
+		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS_REPORTED)' $(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # Coverage. One target per
