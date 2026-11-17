@@ -25,9 +25,13 @@
 # display user_count (as written, "" when absent) users, each user {entity
 # state display endpoints}, each endpoint {entity state display status
 # when reason media}, each media {id type label display src_id status}.
-# Absent text is "". The `entity` of a user is a URI (xmpp:, sip:, ...) as
-# the mixer wrote it; whose it is, and whether the mixer may say so, is the
-# implementation's to judge, not the parser's.
+# Absent text is "". The `entity` of a user is a URI as the mixer wrote it;
+# since 1.3.0 a user whose entity is not an xmpp:, sip:, sips: or tel: URI
+# (coin::user_uri: RFC 3986's scheme and a non-empty rest, an xmpp: one
+# read by the RFC 5122 reader to a valid JID) is dropped from the document
+# with a log line, never handed on. Whose a URI is, and whether the mixer
+# may say so, is still the implementation's to judge, not the parser's.
+#   coin::user_uri entity           -> 1 when a user's entity may be kept
 
 namespace eval coin {
     variable NS_COIN urn:xmpp:coin:1
@@ -120,6 +124,19 @@ proc coin::UserNode {u} {
     }
 }
 
+proc coin::user_uri {entity} {
+    if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*):(.+)$} $entity -> scheme rest]} { return 0 }
+    switch -- [string tolower $scheme] {
+        sip - sips - tel { return [expr {[string trim $rest] ne ""}] }
+        xmpp {
+            if {[catch {::tacky::XmppUri $entity} u]} { return 0 }
+            set j [dict get $u jid]
+            return [expr {$j ne "" && [jid valid $j]}]
+        }
+        default { return 0 }
+    }
+}
+
 proc coin::parse_info {node} {
     variable NS_INFO
     variable MaxUsers
@@ -138,7 +155,15 @@ proc coin::parse_info {node} {
         user_count [Text $node conference-state user-count] users {}]
     set users [lindex [xsearch $node users -ns $NS_INFO] 0]
     if {$users eq ""} { return $info }
-    foreach u [lrange [xsearch $users user -ns $NS_INFO] 0 $MaxUsers-1] {
+    set kept 0
+    foreach u [xsearch $users user -ns $NS_INFO] {
+        if {$kept >= $MaxUsers} break
+        set uentity [xsearch $u -get @entity]
+        if {![user_uri $uentity]} {
+            jlog debug "coin: a conference user whose entity is no xmpp:, sip:, sips: or tel: URI dropped: [string range $uentity 0 80]"
+            continue
+        }
+        incr kept
         set ustate [xsearch $u -get @state]
         if {$ustate eq ""} { set ustate full }
         set eps {}
@@ -156,7 +181,7 @@ proc coin::parse_info {node} {
                 when [Text $ep disconnection-info when] \
                 reason [Text $ep disconnection-info reason] media $media]
         }
-        dict lappend info users [dict create entity [xsearch $u -get @entity] \
+        dict lappend info users [dict create entity $uentity \
             state $ustate display [Text $u display-text] endpoints $eps]
     }
     return $info

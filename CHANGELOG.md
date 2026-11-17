@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- XEP-0298: a conference-info user whose entity is not an `xmpp:`,
+  `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
+  is dropped from `calls conference_info` and `<ConferenceInfo>`, with
+  a log line.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

@@ -4804,8 +4804,10 @@ snit::type tacky_calls {
     # full replaces it, partial updates users and their endpoints by
     # entity, a user or endpoint state deleted removes it, a document state
     # deleted empties it; an older or equal version is ignored), answered by
-    # conference_info and told as <ConferenceInfo>. Users' URIs are the
-    # mixer's words and not verified. urn:xmpp:coin:1 is advertised; we mix
+    # conference_info and told as <ConferenceInfo>. A user whose entity is
+    # no xmpp:, sip:, sips: or tel: URI is dropped by coin::parse_info
+    # (since 1.3.0); whose a URI is stays the mixer's word, not verified.
+    # urn:xmpp:coin:1 is advertised; we mix
     # nothing ourselves (group calls are XEP-0272 Muji).
     method OnFocus {sid from jingleNode} {
         if {![$self PeerMatches $sid $from]} return
