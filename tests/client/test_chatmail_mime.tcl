@@ -4,6 +4,7 @@
 # writes: a protected reply with a file, a reaction, an MDN, a group's
 # member-added, SecureJoin's cleartext vc-request), Autocrypt Level 1's
 # header and update rules, SecureJoin's codes and steps, and the group rules.
+# protocols: openpgp
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto

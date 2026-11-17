@@ -7,6 +7,7 @@
 # ordinary store, replies, edits, reactions, retractions and receipts with
 # their XEP semantics, SecureJoin between the two accounts, a group with
 # gossip, the gateway rule, the discovery.
+# protocols: openpgp
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
