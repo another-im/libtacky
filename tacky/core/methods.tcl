@@ -144,8 +144,9 @@ namespace eval ::tacky::core::wire {
             uploaded
         }
         microblog {
-            attachments comment comments create_feed feed feeds posts publish
-            react retract retract_comment subscribe unsubscribe
+            attachments comment comments create_feed feed feeds posts
+            posts_page publish react retract retract_comment subscribe
+            unsubscribe
         }
         mix {
             access config create destroy info invite join leave list messages
@@ -529,15 +530,16 @@ namespace eval ::tacky::core::wire {
         message/threads {acc chat}
         message/upload_slot {acc chat name size}
         message/uploaded {acc chat url}
-        microblog/attachments {acc id}
+        microblog/attachments {acc}
         microblog/comment {acc content id jid}
         microblog/comments {acc id jid}
         microblog/create_feed {acc title}
         microblog/feed {acc}
         microblog/feeds {acc}
         microblog/posts {acc}
+        microblog/posts_page {acc}
         microblog/publish {acc title}
-        microblog/react {acc id}
+        microblog/react {acc}
         microblog/retract {acc id}
         microblog/retract_comment {acc comment id jid}
         microblog/subscribe {acc jid}
@@ -920,7 +922,8 @@ namespace eval ::tacky::core::wire {
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
-        microblog/publish {categories list comments bool enclosures list links list}
+        microblog/posts_page {max int}
+        microblog/publish {categories list comments bool enclosures list geoloc list links list}
         microblog/react {noticed bool reactions list}
         mix/join {presence bool}
         mix/messages {max int}
@@ -1249,6 +1252,7 @@ namespace eval ::tacky::core::wire {
         microblog/feed {acc jid jid jid}
         microblog/feeds {acc jid jid jid}
         microblog/posts {acc jid jid jid}
+        microblog/posts_page {acc jid jid jid}
         microblog/publish {acc jid jid jid}
         microblog/react {acc jid jid jid}
         microblog/retract {acc jid jid jid}

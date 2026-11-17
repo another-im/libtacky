@@ -25,9 +25,20 @@ if 0 {
     comments node of a post we comment on. Retracting a post deletes both.
     Our own microblog is published with publish-options (access model,
     persist_items, notify_retract, send_last_published_item never,
-    max_items max) through pubsub publishItem's recovery.
-    Nothing is stored here: the services hold the posts, and their
-    notifications are told as events.
+    max_items max) through pubsub publishItem's recovery, and after our
+    first new post there its XEP-0277 §5 metadata item (id 0, a <feed/>)
+    when the node lacks one (since 1.3.0); `feed` reads that item.
+    The services hold the posts; since 1.3.0 the account's store keeps a
+    copy of the feeds it reads as its own (our microblog, a contact's, one
+    followed: StoreOk), at most MaxStored per feed, the oldest dropped, in
+    the PEP item table (pep_items: the feed's service as publisher, its
+    node, the item id; our own microblog's payload the <entry/>, as the
+    backup reads it, any other feed's the whole <item/> with its publisher
+    stamp). Filled from the notifications and from `posts` reads; `posts`
+    and `posts_page` answer from it while the account is not connected,
+    and <Post> is told for a post new to it or changed, never twice for the
+    same item (a resent last item, a read of what a notification brought).
+    A retract and an unsubscribe take a feed's copy away.
 
     Who may send us a microblog event: our own account, a roster contact,
     or a feed we subscribed to (pubsub's -allowed and its kept
@@ -44,17 +55,20 @@ if 0 {
     #29 wave 3).
 
     Tacky API (since 1.2.0; FEED is ?-jid S? ?-node N?):
-        microblog publish -acc A FEED -title T ?-content C? ?-id I?
+        microblog publish -acc A FEED -title T ?-content C|-xhtml X? ?-id I?
             ?-reply_to URI? ?-via URI? ?-links L? ?-enclosures L?
-            ?-categories L? ?-comments 0|1? ?-access M?   -> the item id
+            ?-categories L? ?-comments 0|1? ?-access M?
+            ?-geoloc {LAT LON}?                          -> the item id
         microblog retract -acc A FEED -id I              -> ""
-        microblog posts -acc A FEED ?-max M? ?-before I? -> list of MicroblogPost
+        microblog posts -acc A FEED ?-max M? ?-before I|-after I?
+                                                         -> list of MicroblogPost
+        microblog posts_page (the same)                  -> MicroblogPage
         microblog comments -acc A FEED -id I ?-max M? ?-before I?
         microblog comment -acc A FEED -id I -content T   -> the comment's id
         microblog retract_comment -acc A FEED -id I -comment C
         microblog subscribe / unsubscribe -acc A FEED    -> state / ""
-        microblog react -acc A FEED -id I ?-reactions L? ?-noticed 0|1?
-        microblog attachments -acc A FEED -id I          -> list of MicroblogAttachment
+        microblog react -acc A FEED -id I|-item I ?-reactions L? ?-noticed 0|1?
+        microblog attachments -acc A FEED -id I|-item I  -> list of MicroblogAttachment
         microblog feed -acc A FEED                       -> MicroblogFeed
         microblog feeds -acc A ?-jid S?                  -> list of MicroblogFeed
         microblog create_feed -acc A ?-jid S? ?-node N? -title T
@@ -79,9 +93,12 @@ if 0 {
         microblog::item_uri jid node id  -> xmpp:jid?;node=N;item=I (RFC 5122)
         microblog::parse_item_uri uri    -> {jid J node N item I} or ""
         microblog::link entry rel ?title?-> the first such link's href, or ""
+        microblog::xhtml_clean div       -> the <div/> with XEP-0071's
+                                            recommended elements alone, or ""
 
     An entry dict: atom_id title title_type (text|xhtml) title_xhtml (the
-    <div/> node when xhtml) content content_type author author_jid
+    <div/> node when xhtml) content content_type content_xhtml (the same,
+    since 1.3.0) author author_jid
     published updated (XEP-0082 strings, as written) categories links (each
     {rel href type title ref}, every <link/> in order: alternate, related,
     replies, via, enclosure) in_reply_to (each {ref href type}) generator
@@ -108,6 +125,143 @@ proc microblog::text_of {node} {
     return $out
 }
 
+# XEP-0071's recommended profile (§7): the only elements an XHTML post
+# keeps, and per element the attributes, each checked by XhtmlAttr. What
+# else the markup holds is unwrapped to its text, but for the elements
+# whose text is no text (script, style) and any foreign namespace, which go
+# whole. Bounded: MaxXhtmlElements elements, MaxXhtmlDepth deep (deeper is
+# text), MaxXhtmlText characters of text.
+namespace eval microblog {
+    variable XHTML_KEEP {a {href} blockquote {} br {} cite {} em {} img {src alt}
+        li {} ol {} p {} span {} strong {} ul {}}
+    variable XHTML_DROP {script style head title object embed iframe template}
+    variable MaxXhtmlElements 1000
+    variable MaxXhtmlDepth 32
+    variable MaxXhtmlText 32768
+    variable MaxXhtmlInput 65536
+}
+
+# The sanitised copy of an XHTML <div/> (an Atom title or content's,
+# XEP-0277 §2.3.1), a <div xmlns='http://www.w3.org/1999/xhtml'/> holding
+# XEP-0071's recommended elements alone, or "" when nothing is left (since
+# 1.3.0; before, a post's xhtml was the publisher's markup as it came).
+proc microblog::xhtml_clean {div} {
+    variable NS_XHTML
+    set budget [dict create elements 0 text 0]
+    set pieces {}
+    if {[dict getdef $div ns ""] eq $NS_XHTML} {
+        set pieces [XhtmlInner $div 1 budget]
+    }
+    set out [XhtmlNode div {} $pieces]
+    if {[string trim [text_of $out]] eq "" && ![llength [dict get $out children]]} { return "" }
+    return $out
+}
+
+# The pieces ({text T} or {node N}) of an element's contents, cleaned.
+proc microblog::XhtmlInner {n depth budgetVar} {
+    upvar 1 $budgetVar budget
+    set out [XhtmlText [dict get $n body] budget]
+    foreach c [dict get $n children] {
+        lappend out {*}[XhtmlPieces $c $depth budget]
+        lappend out {*}[XhtmlText [dict get $c tail] budget]
+    }
+    return $out
+}
+
+proc microblog::XhtmlText {text budgetVar} {
+    upvar 1 $budgetVar budget
+    variable MaxXhtmlText
+    if {$text eq ""} { return {} }
+    set left [expr {$MaxXhtmlText - [dict get $budget text]}]
+    if {$left <= 0} { return {} }
+    set text [string range $text 0 $left-1]
+    dict incr budget text [string length $text]
+    list [list text $text]
+}
+
+# One element as pieces: itself, cleaned, when the profile keeps it and
+# the bounds allow; else its contents; nothing for a dropped one.
+proc microblog::XhtmlPieces {n depth budgetVar} {
+    upvar 1 $budgetVar budget
+    variable NS_XHTML
+    variable XHTML_KEEP
+    variable XHTML_DROP
+    variable MaxXhtmlElements
+    variable MaxXhtmlDepth
+    set tag [string tolower [dict get $n tag]]
+    if {[dict getdef $n ns ""] ne $NS_XHTML || $tag in $XHTML_DROP} { return {} }
+    set inner [XhtmlInner $n [expr {$depth + 1}] budget]
+    if {![dict exists $XHTML_KEEP $tag] || $depth > $MaxXhtmlDepth
+            || [dict get $budget elements] >= $MaxXhtmlElements} {
+        return $inner
+    }
+    dict incr budget elements
+    set attrs {}
+    dict for {k v} [dict getdef $n attrs {}] {
+        set k [string tolower $k]
+        if {$k in [dict get $XHTML_KEEP $tag] && [XhtmlAttr $k $v]} { dict set attrs $k $v }
+    }
+    list [list node [XhtmlNode $tag $attrs $inner]]
+}
+
+# An attribute's value is kept: a link to http(s), xmpp or mailto, a
+# picture from http(s), alt text of at most 1024 characters.
+proc microblog::XhtmlAttr {name value} {
+    switch -- $name {
+        href {
+            expr {[string length $value] <= 2048
+                && [regexp -nocase {^(https?://|xmpp:|mailto:)[^\s<>"]+$} $value]}
+        }
+        src {
+            expr {[string length $value] <= 2048 && [regexp -nocase {^https?://[^\s<>"]+$} $value]}
+        }
+        alt { expr {[string length $value] <= 1024} }
+        default { return 0 }
+    }
+}
+
+proc microblog::XhtmlNode {tag attrs pieces} {
+    variable NS_XHTML
+    set body ""
+    set children {}
+    foreach p $pieces {
+        lassign $p kind v
+        if {$kind eq "text"} {
+            if {[llength $children]} {
+                set last [lindex $children end]
+                dict append last tail $v
+                lset children end $last
+            } else {
+                append body $v
+            }
+        } else {
+            lappend children [dict replace $v tail ""]
+        }
+    }
+    dict create tag $tag ns $NS_XHTML attrs $attrs children $children body $body tail ""
+}
+
+# The <div/> of markup a host hands publish's -xhtml: a <div/> in the XHTML
+# namespace as it is, anything else (a fragment, an element of another
+# name) put inside one; cleaned (xhtml_clean). An error for markup that
+# does not parse, is too long, or leaves nothing.
+proc microblog::xhtml_arg {markup} {
+    variable NS_XHTML
+    variable MaxXhtmlInput
+    if {[string length $markup] > $MaxXhtmlInput} { error "-xhtml is over $MaxXhtmlInput characters" }
+    set m [string trim $markup]
+    set div ""
+    if {![catch {::tacky::core::xml::parse $m} n] && [dict get $n tag] eq "div"
+            && [dict getdef $n ns ""] eq $NS_XHTML} {
+        set div $n
+    } elseif {[catch {::tacky::core::xml::parse "<div xmlns='$NS_XHTML'>$m</div>"} div]} {
+        error "-xhtml is not XHTML markup"
+    }
+    set clean [xhtml_clean $div]
+    if {$clean eq ""} { error "-xhtml holds no text XEP-0071 keeps" }
+    return $clean
+}
+
 # The Atom <entry/> of an entry dict (see the header). Empty fields are
 # left out; the order is the XEP's examples'.
 proc microblog::entry_node {entry} {
@@ -129,7 +283,9 @@ proc microblog::entry_node {entry} {
         } else {
             j title -type text -body [dict get $e title]
         }
-        if {[dict get $e content] ne ""} {
+        if {[dict get $e content_type] eq "xhtml" && [dict getdef $e content_xhtml ""] ne ""} {
+            j content -type xhtml { j #as-is [dict get $e content_xhtml] }
+        } elseif {[dict get $e content] ne ""} {
             j content -type [dict get $e content_type] -body [dict get $e content]
         }
         foreach l [dict get $e links] {
@@ -174,7 +330,7 @@ proc microblog::parse_entry {node} {
         lindex [xsearch $node $tag -ns http://www.w3.org/2005/Atom] 0
     }}}
     set e [dict create atom_id "" title "" title_type text title_xhtml "" \
-        content "" content_type text author "" author_jid "" published "" \
+        content "" content_type text content_xhtml "" author "" author_jid "" published "" \
         updated "" categories {} links {} in_reply_to {} generator "" geoloc ""]
     foreach {key tag} {atom_id id published published updated updated} {
         set n [{*}$atom $node $tag]
@@ -188,7 +344,7 @@ proc microblog::parse_entry {node} {
         dict set e ${key}_type $type
         set div [lindex [xsearch $n div -ns $NS_XHTML] 0]
         if {$type eq "xhtml" && $div ne ""} {
-            if {$key eq "title"} { dict set e title_xhtml $div }
+            dict set e ${key}_xhtml $div
             dict set e $key [string trim [text_of $div]]
         } else {
             dict set e $key [string trim [text_of $n]]
@@ -369,6 +525,7 @@ snit::type tacky_microblog {
     typevariable SOCIAL_TYPES {urn:xmpp:pubsub-social-feed:1 urn:xmpp:microblog:0
         urn:xmpp:pubsub-social-feed:gallery:1 urn:xmpp:pubsub-social-feed:stories:0}
     typevariable ACCESS_MODELS {open presence roster authorize whitelist}
+    typevariable GALLERY urn:xmpp:pubsub-social-feed:gallery:1
     typevariable PUBLISH_MODELS {publishers subscribers open}
     typevariable DefaultMax 20
     typevariable MaxPage 200
@@ -379,6 +536,8 @@ snit::type tacky_microblog {
     typevariable MaxReactionBytes 64
     # A payload-less notification's items fetched, at most, per notification.
     typevariable MaxFetched 32
+    # Posts kept in the store per feed (since 1.3.0), the newest.
+    typevariable MaxStored 512
 
     variable client
 
@@ -486,9 +645,16 @@ snit::type tacky_microblog {
         }
         set comments [microblog::link $e replies comments]
         if {[microblog::parse_item_uri $comments] eq ""} { set comments "" }
-        set xhtml [expr {[dict get $e title_xhtml] eq ""
-            ? "" : [::tacky::core::xml::write [dict get $e title_xhtml]]}]
-        dict create id $id jid $service node $node \
+        set place [expr {[dict get $e geoloc] eq "" ? "" : [geoloc_parse [dict get $e geoloc]]}]
+        # The markup sanitised (XEP-0071's recommended profile): the
+        # content's, else the title's.
+        set xhtml ""
+        foreach k {content_xhtml title_xhtml} {
+            if {[dict get $e $k] eq ""} continue
+            set clean [microblog::xhtml_clean [dict get $e $k]]
+            if {$clean ne ""} { set xhtml [::tacky::core::xml::write $clean]; break }
+        }
+        set v [dict create id $id jid $service node $node \
             atom_id [dict get $e atom_id] title [dict get $e title] \
             content [dict get $e content] xhtml $xhtml \
             author [dict get $e author] author_jid [dict get $e author_jid] \
@@ -499,7 +665,12 @@ snit::type tacky_microblog {
             categories [dict get $e categories] links $links enclosures $enclosures \
             comments $comments \
             reply_to $replyTo via [microblog::link $e via] \
-            uri [microblog::item_uri $service $node $id]
+            uri [microblog::item_uri $service $node $id]]
+        if {$place ne ""} {
+            dict set v lat [dict get $place lat]
+            dict set v lon [dict get $place lon]
+        }
+        return $v
     }
 
     # The Atom author is the publisher's word: verified when the service
@@ -550,10 +721,138 @@ snit::type tacky_microblog {
         }
         if {$max > $::tacky_microblog::MaxPage} { set max $::tacky_microblog::MaxPage }
         set page [dict create max $max]
-        if {[dict getdef $args -before ""] ne ""} {
-            dict set page before [dict get $args -before]
+        if {[dict getdef $args -before ""] ne "" && [dict getdef $args -after ""] ne ""} {
+            error "microblog $who: -before and -after page two ways: give one"
+        }
+        foreach k {before after} {
+            if {[dict getdef $args -$k ""] ne ""} { dict set page $k [dict get $args -$k] }
         }
         return $page
+    }
+
+    # -- the store (since 1.3.0) ------------------------------------------------
+
+    # Whether $service's $node is a feed whose posts the store keeps: our
+    # own, a contact's microblog, or one we follow.
+    method StoreOk {service node} {
+        if {$service eq [$self Own]} { return 1 }
+        if {$node eq $NS && [$self MayPublish $service]} { return 1 }
+        expr {[$client pubsub subscribed $service $node] ne "-"}
+    }
+
+    method Online {} { expr {![catch {$client conn state} st] && $st eq "connected"} }
+
+    # The <item/>s of $service's $node posts that are new to the store or
+    # changed are kept, and their MicroblogPosts answered, in the order
+    # given; an item that is no post is left out. The oldest past
+    # MaxStored go.
+    method Keep {service node items} {
+        set store [$client store]
+        set acc [$client account_id]
+        set own [expr {$service eq [$self Own]}]
+        set ops {}
+        set out {}
+        foreach item $items {
+            set v [$self PostView $service $node $item]
+            if {$v eq ""} continue
+            set id [dict get $v id]
+            set payload [StoredPayload $own $item]
+            if {[catch {$store pep_item_text $acc $service $node $id} old]} { set old "" }
+            if {$old eq $payload} continue
+            lappend ops [::tacky::core::storage::op_pep_put $acc $service $node $id \
+                [encoding convertto utf-8 $payload] [expr {[dict get $v published] * 1000}]]
+            lappend out $v
+        }
+        if {[llength $ops]} {
+            if {[catch {$store commit $ops} err]} {
+                jlog warn "microblog: posts of $node on $service not kept: $err"
+            } else {
+                $self Bound $service $node
+            }
+        }
+        return $out
+    }
+
+    proc StoredPayload {own item} {
+        if {$own} {
+            set entry [lindex [xsearch $item entry -ns $::microblog::NS_ATOM] 0]
+            return [::tacky::core::xml::write $entry]
+        }
+        set attrs [list -id [xsearch $item -get @id]]
+        set by [xsearch $item -get @publisher]
+        if {$by ne ""} { lappend attrs -publisher $by }
+        # In pubsub's namespace: a stored payload is parsed as a root.
+        ::tacky::core::xml::write [j item -ns $::tacky_microblog::NS_PUBSUB {*}$attrs {
+            j #as-is [lindex [xsearch $item entry -ns $::microblog::NS_ATOM] 0]
+        }]
+    }
+
+    method Bound {service node} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {[catch {$store pep_items_newest $acc $service $node} rows]} return
+        set ops {}
+        foreach {id payload at} [lrange $rows [expr {3 * $MaxStored}] end] {
+            lappend ops [::tacky::core::storage::op_pep_remove $acc $service $node $id]
+        }
+        if {[llength $ops]} { catch {$store commit $ops} }
+    }
+
+    method Forget {service node id} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_pep_remove \
+            [$client account_id] $service $node $id]]}
+    }
+
+    # The kept posts of a feed, newest first.
+    method StoredPosts {service node} {
+        if {[catch {[$client store] pep_items_newest [$client account_id] $service $node} rows]} {
+            return {}
+        }
+        set out {}
+        foreach {id payload at} $rows {
+            if {[catch {::tacky::core::xml::parse [encoding convertfrom utf-8 $payload]} n]} continue
+            if {[dict get $n tag] eq "item"} {
+                set item [dict replace $n attrs [dict merge [dict get $n attrs] [list id $id]]]
+            } else {
+                set item [j item -id $id { j #as-is $n }]
+            }
+            set v [$self PostView $service $node $item]
+            if {$v ne ""} { lappend out $v }
+        }
+        return $out
+    }
+
+    # A page of the kept posts as `posts` pages the service's: at most max,
+    # the ones older than before's, or the newest ones newer than after's.
+    # {posts first last count}.
+    method StoredPage {service node page} {
+        set all [Sorted decreasing [$self StoredPosts $service $node]]
+        set ids [lmap p $all { dict get $p id }]
+        set max [dict get $page max]
+        if {[dict exists $page before]} {
+            set i [lsearch -exact $ids [dict get $page before]]
+            set list [expr {$i < 0 ? {} : [lrange $all $i+1 $i+$max]}]
+        } elseif {[dict exists $page after]} {
+            set i [lsearch -exact $ids [dict get $page after]]
+            set list [expr {$i <= 0 ? {} : [lrange $all [expr {max(0, $i - $max)}] $i-1]}]
+        } else {
+            set list [lrange $all 0 $max-1]
+        }
+        set first [expr {[llength $list] ? [dict get [lindex $list 0] id] : ""}]
+        set last [expr {[llength $list] ? [dict get [lindex $list end] id] : ""}]
+        dict create posts $list first $first last $last count [llength $all]
+    }
+
+    # A read's items kept where the feed is one the store keeps, and the
+    # new ones told.
+    method KeepRead {service node page} {
+        if {![$self StoreOk $service $node]} return
+        set items [lmap i [dict get $page items] {
+            ItemNode [dict get $i id] [dict get $i publisher] [dict get $i payload]
+        }]
+        foreach v [$self Keep $service $node $items] {
+            $client emit microblog <Post> -jid $service -node $node -post $v
+        }
     }
 
     # -- publishing ------------------------------------------------------------
@@ -566,6 +865,17 @@ snit::type tacky_microblog {
         if {$access ni $ACCESS_MODELS} {
             error "microblog publish: -access is one of [join $ACCESS_MODELS {, }], not \"$access\""
         }
+        if {[dict exists $args -geoloc]} { GeolocArg [dict get $args -geoloc] }
+        if {[dict getdef $args -xhtml ""] ne ""} {
+            if {[dict getdef $args -content ""] ne ""} {
+                error "microblog publish: -content and -xhtml are the one <content/>: give one"
+            }
+            if {[catch {microblog::xhtml_arg [dict get $args -xhtml]} div]} {
+                error "microblog publish: $div"
+            }
+            # Checked here, built again where the entry is.
+            dict set args -xhtml [::tacky::core::xml::write $div]
+        }
         foreach k {-reply_to -via} {
             set u [dict getdef $args $k ""]
             if {$u ne "" && [microblog::parse_item_uri $u] eq ""} {
@@ -575,6 +885,29 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog publish \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        set go [mymethod PublishChecked $service $node $args $command $onerror]
+        set pics [lmap u [dict getdef $args -enclosures {}] { if {$u eq ""} continue; set u }]
+        if {[llength $pics] || ($service eq [$self Own] && $node eq $NS)} {
+            {*}$go
+            return
+        }
+        # XEP-0472 §5.3: every item of a gallery carries a picture, an
+        # enclosure; a text-only post is refused before it goes (since
+        # 1.3.0). The node's disco#info is kept for the session.
+        ::tacky::disco::ask $client $service \
+            [list apply {{go onerror service node stanza} {
+                set type [xsearch $stanza query x field @var pubsub#type value -get body]
+                if {[xsearch $stanza -get @type] eq "result"
+                        && [string trim $type] eq $::tacky_microblog::GALLERY} {
+                    ::tacky_microblog::Fail $onerror \
+                        "microblog publish: $node on $service is a gallery: a post there needs a picture (-enclosures)"
+                    return
+                }
+                {*}$go
+            }} $go $onerror $service $node] -node $node
+    }
+
+    method PublishChecked {service node args command onerror} {
         set id [dict getdef $args -id ""]
         if {$id eq ""} {
             $self PublishPrepared $service $node [NewId] $args "" "" $command $onerror
@@ -586,6 +919,30 @@ snit::type tacky_microblog {
             [list apply {{self service node id args command onerror msg} {
                 $self PublishPrepared $service $node $id $args "" "" $command $onerror
             }} $self $service $node $id $args $command $onerror]
+    }
+
+    # XEP-0277 §6: a post's place as XEP-0080's <geoloc/> in the entry,
+    # from -geoloc {LAT LON} (decimal degrees, WGS84; since 1.3.0); {} for
+    # none, an error for anything else.
+    proc GeolocArg {value} {
+        if {![llength $value]} { return "" }
+        if {[llength $value] != 2} { error "microblog publish: -geoloc is {latitude longitude}, not \"$value\"" }
+        lassign $value lat lon
+        if {[catch {::tacky_geoloc::CheckLocation [list -lat $lat -lon $lon]} loc]} {
+            error "microblog publish: -geoloc: [regsub {^geoloc: } $loc {}]"
+        }
+        j geoloc -ns $::microblog::NS_GEOLOC {
+            j lat -body [dict get $loc lat]
+            j lon -body [dict get $loc lon]
+        }
+    }
+
+    # The entry fields of -xhtml's checked markup: content_type xhtml and
+    # its <div/>, with its text as content; none without.
+    proc XhtmlContent {markup} {
+        if {$markup eq ""} { return {} }
+        set div [::tacky::core::xml::parse $markup]
+        list content_type xhtml content_xhtml $div content [string trim [microblog::text_of $div]]
     }
 
     method OnEditFetched {service node id opts command onerror page} {
@@ -684,8 +1041,10 @@ snit::type tacky_microblog {
         set entry [dict create \
             atom_id "tag:[jid domain $me],[string range $published 0 9]:posts-$id" \
             title [dict get $opts -title] content [dict getdef $opts -content ""] \
+            {*}[XhtmlContent [dict getdef $opts -xhtml ""]] \
             author [jid username $me] author_jid $me published $published updated $now \
-            categories [dict getdef $opts -categories {}] links $links in_reply_to $replies]
+            categories [dict getdef $opts -categories {}] links $links in_reply_to $replies \
+            geoloc [GeolocArg [dict getdef $opts -geoloc {}]]]
         set pubOptions {}
         if {$service eq $me} {
             # XEP-0277 4.1: notify_retract true, so a retracted post goes
@@ -715,6 +1074,7 @@ snit::type tacky_microblog {
     # conflict (the node is there) as made.
     method OnPostPublished {service node id access askFeed edit command given} {
         if {$given ne ""} { set id $given }
+        if {!$edit && $service eq [$self Own] && $node eq $NS} { $self FeedMeta $access }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
         if {$edit && [$client pubsub subscribed $service $anode] ne "-"} {
@@ -751,6 +1111,48 @@ snit::type tacky_microblog {
             [list apply {{uri msg} {
                 jlog inform "microblog: no attachments node for $uri ($msg)"
             }} $uri] {pubsub#itemreply pubsub#max_items}
+    }
+
+    # XEP-0277 §5: our microblog holds its metadata as item 0, a <feed/>
+    # with its title, id, updated and author. Asked once after our first
+    # new post (kept in the module store when done, since 1.3.0): written
+    # when the node lacks it, left as it is when it holds one (another
+    # client's, or ours from another device).
+    method FeedMeta {access} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {![catch {$store module_get_text $acc microblog feed_meta} done] && $done eq "1"} return
+        set me [$self Own]
+        $client pubsub Items $me $NS {} [list 0] \
+            [mymethod OnFeedMetaRead $access] \
+            [list apply {{self access msg} {
+                if {[::tacky_microblog::Absent $msg]} { $self OnFeedMetaRead $access {items {}} }
+            }} $self $access]
+    }
+
+    method OnFeedMetaRead {access page} {
+        foreach i [dict get $page items] {
+            if {[dict get $i id] eq "0" && [dict get $i payload] ne ""} {
+                $self FeedMetaDone
+                return
+            }
+        }
+        set me [$self Own]
+        set now [Now]
+        set name [jid username $me]
+        set feed [microblog::feed_node [dict create title "$name's microblog" \
+            atom_id "tag:[jid domain $me],[string range $now 0 3]:microblog" \
+            updated $now author $name author_jid $me]]
+        $client pubsub Publish $me $NS 0 $feed \
+            [list pubsub#access_model $access pubsub#persist_items true pubsub#notify_retract true \
+                pubsub#send_last_published_item never pubsub#max_items max] \
+            [list apply {{self id} { $self FeedMetaDone }} $self] \
+            [list apply {{msg} { jlog inform "microblog: the feed's metadata not published: $msg" }}]
+    }
+
+    method FeedMetaDone {} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] microblog feed_meta 1]]}
     }
 
     method retract {args} {
@@ -804,14 +1206,55 @@ snit::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog posts \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        if {![$self Online]} {
+            Answer $command [dict get [$self StoredPage $service $node $page] posts]
+            return
+        }
         $client pubsub Items $service $node $page {} \
             [list apply {{self service node max command page} {
+                $self KeepRead $service $node $page
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
                 ::tacky_microblog::Answer $command [lrange $posts 0 [expr {$max - 1}]]
             }} $self $service $node [dict get $page max] $command] \
             [list apply {{command onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
                     ::tacky_microblog::Answer $command {}
+                } else {
+                    ::tacky_microblog::Fail $onerror $msg
+                }
+            }} $command $onerror]
+    }
+
+    # A page of posts with XEP-0059's <set/> echoed (since 1.3.0): always
+    # asked as an RSM page (its <max/>, and <after/> or <before/> when
+    # given), so the answer's first, last and count say where it stands.
+    method posts_page {args} {
+        lassign [$self FeedOf posts_page {*}$args] service node
+        set page [Page posts_page {*}$args]
+        dict set page rsm 1
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client microblog posts_page \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        if {![$self Online]} {
+            Answer $command [$self StoredPage $service $node $page]
+            return
+        }
+        $client pubsub Items $service $node $page {} \
+            [list apply {{self service node max command page} {
+                $self KeepRead $service $node $page
+                set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
+                # A service that does not page (no <set/>: Prosody 13) has
+                # answered all it holds: all of it, as there is no next page.
+                if {[dict get $page first] ne "" || [dict get $page last] ne ""} {
+                    set posts [lrange $posts 0 [expr {$max - 1}]]
+                }
+                ::tacky_microblog::Answer $command [dict create \
+                    posts $posts first [dict get $page first] \
+                    last [dict get $page last] count [dict get $page count]]
+            }} $self $service $node [dict get $page max] $command] \
+            [list apply {{command onerror msg} {
+                if {[::tacky_microblog::Absent $msg]} {
+                    ::tacky_microblog::Answer $command {posts {} first {} last {} count {}}
                 } else {
                     ::tacky_microblog::Fail $onerror $msg
                 }
@@ -934,16 +1377,42 @@ snit::type tacky_microblog {
 
     method unsubscribe {args} {
         lassign [$self FeedOf unsubscribe {*}$args] service node
+        set command [dict getdef $args -command ""]
         $client pubsub Unsubscribe $service $node "" \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [list apply {{self service node command value} {
+                $self Unfollowed $service $node
+                ::tacky_microblog::Answer $command $value
+            }} $self $service $node $command] [dict getdef $args -onerror ""]
+    }
+
+    # A feed no longer followed: its copy goes, unless it is ours or a
+    # contact's, which the store keeps by +notify.
+    method Unfollowed {service node} {
+        if {[$self StoreOk $service $node]} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_pep_clear \
+            [$client account_id] $service $node]]}
     }
 
     # -- XEP-0470 attachments ------------------------------------------------------
 
+    # XEP-0470 works on any pubsub item (its introduction): -item names one
+    # of any node, a comment or a gallery's picture as well as a post, in
+    # place of -id (since 1.3.0; the attachments node is the item URI's
+    # either way, §4.1.1).
+    proc ItemArg {who args} {
+        set id [dict getdef $args -id ""]
+        set item [dict getdef $args -item ""]
+        if {$id ne "" && $item ne "" && $id ne $item} {
+            error "microblog $who: -id and -item name two items: give one"
+        }
+        if {$id eq ""} { set id $item }
+        if {$id eq ""} { error "microblog $who: -id or -item is required" }
+        return $id
+    }
+
     method react {args} {
         lassign [$self FeedOf react {*}$args] service node
-        set id [dict getdef $args -id ""]
-        if {$id eq ""} { error "microblog react: -id is required" }
+        set id [ItemArg react {*}$args]
         set reactions {}
         if {[dict exists $args -reactions]} {
             foreach r [dict get $args -reactions] {
@@ -1023,7 +1492,7 @@ snit::type tacky_microblog {
             [list apply {{command id} { ::tacky_microblog::Answer $command "" }} $command] \
             [list apply {{onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
-                    set msg "$msg (the post takes no attachments: its publisher made no node for them)"
+                    set msg "$msg (the item takes no attachments: its publisher made no node for them)"
                 }
                 ::tacky_microblog::Fail $onerror $msg
             }} $onerror]
@@ -1031,8 +1500,7 @@ snit::type tacky_microblog {
 
     method attachments {args} {
         lassign [$self FeedOf attachments {*}$args] service node
-        set id [dict getdef $args -id ""]
-        if {$id eq ""} { error "microblog attachments: -id is required" }
+        set id [ItemArg attachments {*}$args]
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog attachments \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
@@ -1121,9 +1589,47 @@ snit::type tacky_microblog {
 
     # -- XEP-0472 feeds ------------------------------------------------------------
 
+    # The node's meta-data, then its XEP-0277 §5 metadata item (id 0, a
+    # <feed/>), whose title stands in for a pubsub#title the node lacks
+    # (since 1.3.0); a node without one answers the meta-data alone.
     method feed {args} {
         lassign [$self FeedOf feed {*}$args] service node
-        $self FeedInfo $service $node [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        set command [dict getdef $args -command ""]
+        $self FeedInfo $service $node [mymethod OnFeedMetaData $service $node $command] \
+            [dict getdef $args -onerror ""]
+    }
+
+    method OnFeedMetaData {service node command info} {
+        $client pubsub Items $service $node {} [list 0] \
+            [list apply {{command info page} {
+                ::tacky_microblog::Answer $command [::tacky_microblog::WithAtomFeed $info $page]
+            }} $command $info] \
+            [list apply {{command info msg} {
+                ::tacky_microblog::Answer $command [::tacky_microblog::WithAtomFeed $info {items {}}]
+            }} $command $info]
+    }
+
+    # A MicroblogFeed with the <feed/> of item 0 in $page: atom_id, author,
+    # author_jid, updated, and its title where pubsub#title says none.
+    proc WithAtomFeed {info page} {
+        dict set info atom_id ""
+        dict set info author ""
+        dict set info author_jid ""
+        dict set info updated 0
+        foreach i [dict get $page items] {
+            if {[dict get $i id] ne "0" || [dict get $i payload] eq ""} continue
+            if {[catch {::tacky::core::xml::parse [dict get $i payload]} n]} continue
+            if {[dict get $n tag] ne "feed" || [dict getdef $n ns ""] ne $::microblog::NS_ATOM} continue
+            set f [microblog::parse_feed $n]
+            if {[dict get $info title] eq ""} { dict set info title [dict get $f title] }
+            foreach k {atom_id author} { dict set info $k [dict get $f $k] }
+            set a [dict get $f author_jid]
+            if {$a ne "" && [jid valid $a] && [jid resource $a] eq ""} {
+                dict set info author_jid [jid norm $a]
+            }
+            dict set info updated [Seconds [dict get $f updated]]
+        }
+        return $info
     }
 
     method FeedInfo {service node command onerror} {
@@ -1208,7 +1714,10 @@ snit::type tacky_microblog {
     }
 
     # A community's feed (XEP-0472 §5.1, the base profile): a node on a
-    # pubsub service, pubsub.<our domain> by default.
+    # pubsub service, pubsub.<our domain> by default. deliver_payloads false
+    # (the profile's SHOULD, since 1.3.0): every notification is then an id
+    # alone, which OnFeedEvent fetches. A service refusing the form is asked
+    # again without max_items max, then without deliver_payloads.
     method create_feed {args} {
         set service [string trim [dict getdef $args -jid ""]]
         if {$service eq ""} { set service [$self CommentsService] }
@@ -1230,7 +1739,7 @@ snit::type tacky_microblog {
             pubsub#access_model $access pubsub#publish_model $publish \
             pubsub#persist_items true pubsub#notify_retract true \
             pubsub#send_last_published_item never pubsub#itemreply publisher \
-            pubsub#max_items max]
+            pubsub#deliver_payloads false pubsub#max_items max]
         set description [dict getdef $args -description ""]
         if {$description ne ""} { lappend config pubsub#description $description }
         set onerror [tacky_onerror $client microblog create_feed \
@@ -1238,7 +1747,8 @@ snit::type tacky_microblog {
         $self MakeNode $service $node $config \
             [list apply {{command made} { ::tacky_microblog::Answer $command $made }} \
                 [dict getdef $args -command ""]] \
-            [list apply {{onerror msg} { ::tacky_microblog::Fail $onerror $msg }} $onerror]
+            [list apply {{onerror msg} { ::tacky_microblog::Fail $onerror $msg }} $onerror] \
+            {pubsub#max_items pubsub#deliver_payloads}
     }
 
     # -- notifications ---------------------------------------------------------------
@@ -1258,7 +1768,10 @@ snit::type tacky_microblog {
                 item {
                     set v [$self PostView $bare $node $i]
                     if {$v ne ""} {
-                        $client emit microblog <Post> -jid $bare -node $node -post $v
+                        # Told when new to the store or changed (since 1.3.0).
+                        foreach v [$self Keep $bare $node [list $i]] {
+                            $client emit microblog <Post> -jid $bare -node $node -post $v
+                        }
                     } elseif {![llength [dict get $i children]] && [xsearch $i -get @id] ne ""
                             && [llength $fetch] < $MaxFetched} {
                         lappend fetch [xsearch $i -get @id]
@@ -1266,16 +1779,17 @@ snit::type tacky_microblog {
                 }
                 retract {
                     set id [xsearch $i -get @id]
-                    if {$id ne ""} { $client emit microblog <Retracted> -jid $bare -node $node -id $id }
+                    if {$id ne ""} {
+                        $self Forget $bare $node $id
+                        $client emit microblog <Retracted> -jid $bare -node $node -id $id
+                    }
                 }
             }
         }
         if {[llength $fetch]} {
             $client pubsub Items $bare $node {} $fetch \
                 [list apply {{self bare node page} {
-                    foreach v [$self Views $bare $node $page] {
-                        [$self cget -client] emit microblog <Post> -jid $bare -node $node -post $v
-                    }
+                    $self KeepRead $bare $node $page
                 }} $self $bare $node] \
                 [list apply {{node msg} { jlog inform "microblog: $node items not fetched: $msg" }} $node]
         }

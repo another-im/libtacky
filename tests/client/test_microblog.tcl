@@ -234,15 +234,37 @@ test microblog-publish-to-a-communitys-feed-sends-no-publish-options \
     {a post on a node of a pubsub service goes there as it is, its owner having configured it} \
     {*}$common -body {
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Hi -comments 0
+        mb_disco pubsub.test.example.com
         set pub [mb_last]
         list [mb_what $pub] [llength [xsearch $pub pubsub publish-options]]
     } -result {{pubsub.test.example.com publish news} 0}
+
+test microblog-a-gallery-takes-no-text-only-post \
+    {a post without an enclosure to a feed whose pubsub#type is XEP-0472's gallery profile is refused in words before it goes; one with a picture goes, asking nothing (since 1.3.0)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node pics -title Hi -comments 0
+        set disco [mb_last]
+        set r [mb_answer result {
+            j query -ns http://jabber.org/protocol/disco#info -node pics {
+                j identity -category pubsub -type leaf
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                    j field -var pubsub#type { j value -body urn:xmpp:pubsub-social-feed:gallery:1 }
+                }
+            }
+        }]
+        set n [llength [mb_written]]
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node pics -title Hi -comments 0 \
+            -enclosures https://up.example/p.jpg
+        set pub [mb_last]
+        list [xsearch $disco query -get @node] [lindex $r 0] [string match "*is a gallery*picture*" [lindex $r 1]] \
+            [expr {[llength [mb_written]] - $n}] [mb_what $pub]
+    } -result {pics error 1 1 {pubsub.test.example.com publish pics}}
 
 test microblog-a-community-posts-attachments-node-is-as-open-as-the-feed \
     {M6: a post on a community's feed, -access not given, asks the feed node's disco#info and makes its attachments node with the feed's access model (XEP-0470 4.1.1); with -access given it asks nothing and uses that} \
     {*}$common -body {
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Hi -comments 0
-        mb_answer
         set disco [mb_last]
         mb_answer result {
             j query -ns http://jabber.org/protocol/disco#info -node news {
@@ -253,6 +275,7 @@ test microblog-a-community-posts-attachments-node-is-as-open-as-the-feed \
                 }
             }
         }
+        mb_answer
         set att1 [mb_last]
         mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Two -comments 0 -access whitelist
         mb_answer
@@ -303,6 +326,67 @@ test microblog-publish-refuses-what-it-cannot-send \
         list $out [expr {[llength [mb_written]] == $n}]
     } -result {{error error error} 1}
 
+test microblog-a-post-can-carry-its-place \
+    {publish -geoloc {lat lon} puts XEP-0080's <geoloc/> with lat and lon into the entry (XEP-0277 §6, since 1.3.0), and a post read back has lat and lon; a place out of range or not two numbers is refused} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title Lost -comments 0 -geoloc {48.171761 -3.3667986}
+        set pub [mb_wire [mb_last]]
+        set geo [lindex [xsearch $pub pubsub publish item entry geoloc -ns http://jabber.org/protocol/geoloc] 0]
+        set v [$::_client.microblog PostView user@test.example.com $::MB [lindex [xsearch $pub pubsub publish item] 0]]
+        set plain [$::_client.microblog PostView alice@test.example.com $::MB [mb_item a1 Hi]]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call publish -acc $acc -title x -geoloc {91 0}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -geoloc {1}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -geoloc {a b}] 0]]
+        list [xsearch $geo lat -get body] [xsearch $geo lon -get body] [dict get $v lat] [dict get $v lon] \
+            [dict exists $plain lat] $bad [expr {[llength [mb_written]] == $n}]
+    } -result {48.171761 -3.3667986 48.171761 -3.3667986 0 {error error error} 1}
+
+test microblog-a-post-can-be-xhtml \
+    {publish -xhtml puts the markup, cleaned to XEP-0071's recommended profile, in <content type='xhtml'/> inside an XHTML <div/> (XEP-0277 §2.3.1, since 1.3.0), a fragment wrapped in one; with -content as well, or markup that keeps nothing, it is refused} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title Cafe -comments 0 -xhtml {<p>at the <strong>Café</strong><script>alert(1)</script></p>}
+        set pub [mb_wire [mb_last]]
+        set c [lindex [xsearch $pub pubsub publish item entry content -ns $::ATOM] 0]
+        set div [lindex [xsearch $c div -ns http://www.w3.org/1999/xhtml] 0]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call publish -acc $acc -title x -content y -xhtml <p>z</p>] 0] \
+            [lindex [mb_call publish -acc $acc -title x -xhtml {<script>x</script>}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -xhtml {<p>unclosed}] 0]]
+        list [xsearch $c -get @type] [::tacky::core::xml::write $div] $bad [expr {[llength [mb_written]] == $n}]
+    } -result {xhtml {<div xmlns='http://www.w3.org/1999/xhtml'><p>at the <strong>Café</strong></p></div>} {error error error} 1}
+
+test microblog-a-posts-xhtml-is-sanitised-on-read \
+    {a post's xhtml (its content's, else its title's) keeps XEP-0071's recommended elements with safe href, src and alt only: script and style go whole, unknown elements and attributes are unwrapped or dropped, javascript: links lose their href (since 1.3.0)} \
+    {*}$common -body {
+        set X http://www.w3.org/1999/xhtml
+        set raw "<entry xmlns='$::ATOM'><title>t</title><content type='xhtml'><div xmlns='$X'>\
+<p style='color:red' onclick='steal()'>Hi <a href='javascript:alert(1)'>x</a> <a href='https://ok.example/'>y</a></p>\
+<script>evil()</script><style>p{}</style><font color='red'>plain</font>\
+<img src='data:image/png;base64,AA' alt='a'/><img src='https://up.example/p.png' alt='p'/>\
+<svg xmlns='http://www.w3.org/2000/svg'><text>svg</text></svg></div></content><published>2026-11-01T10:00:00Z</published></entry>"
+        set item [mb_wire [j item -id x1 { j #as-is [::tacky::core::xml::parse $raw] }]]
+        set v [$::_client.microblog PostView alice@test.example.com $::MB $item]
+        set titled [mb_wire [j item -id x2 { j #as-is [microblog::entry_node [dict create title_type xhtml \
+            title_xhtml [::tacky::core::xml::parse "<div xmlns='$X'><em>hey</em><iframe src='https://x/'/></div>"]]] }]]
+        list [dict get $v xhtml] [dict get [$::_client.microblog PostView alice@test.example.com $::MB $titled] xhtml] \
+            [dict get [$::_client.microblog PostView alice@test.example.com $::MB [mb_item a1 Plain]] xhtml]
+    } -result {{<div xmlns='http://www.w3.org/1999/xhtml'> <p>Hi <a>x</a> <a href='https://ok.example/'>y</a></p> plain <img alt='a'/><img alt='p' src='https://up.example/p.png'/> </div>} {<div xmlns='http://www.w3.org/1999/xhtml'><em>hey</em></div>} {}}
+
+test microblog-xhtml-is-bounded \
+    {the sanitiser keeps at most 32 levels of elements (deeper is text) and 1000 elements (since 1.3.0)} \
+    -body {
+        set X http://www.w3.org/1999/xhtml
+        set deep "<div xmlns='$X'>[string repeat <span> 40]z[string repeat </span> 40]</div>"
+        set wide "<div xmlns='$X'>[string repeat <br/> 1500]</div>"
+        set d [microblog::xhtml_clean [::tacky::core::xml::parse $deep]]
+        set w [microblog::xhtml_clean [::tacky::core::xml::parse $wide]]
+        set depth 0
+        set n $d
+        while {[llength [dict get $n children]]} { incr depth; set n [lindex [dict get $n children] 0] }
+        list $depth [dict get $n body] [llength [dict get $w children]]
+    } -result {32 z 1000}
+
 # -- reading ------------------------------------------------------------------
 
 test microblog-posts-answers-a-feeds-entries-newest-first \
@@ -332,6 +416,55 @@ test microblog-posts-of-a-feed-that-is-not-there-are-none-and-before-pages \
         list $none [xsearch $get pubsub set max -get body] [xsearch $get pubsub set before -get body] \
             [dict get [lindex [lindex $r 1] 0] verified]
     } -result {{ok {}} 5 x9 1}
+
+test microblog-posts-pages-forwards-with-after \
+    {posts -after asks an RSM page after that id (since 1.3.0); -before with -after is refused} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid alice@test.example.com -max 2 -after a2
+        set get [mb_last]
+        set r [mb_answer result [mb_items $::MB [list [mb_item a3 Three]]]]
+        set n [llength [mb_written]]
+        set bad [mb_call posts -acc $acc -jid alice@test.example.com -before a1 -after a2]
+        list [xsearch $get pubsub set max -get body] [xsearch $get pubsub set after -get body] \
+            [llength [xsearch $get pubsub items -get @max_items]] [lmap p [lindex $r 1] { dict get $p id }] \
+            [lindex $bad 0] [expr {[llength [mb_written]] == $n}]
+    } -result {2 a2 0 a3 error 1}
+
+test microblog-posts-page-echoes-the-services-set \
+    {posts_page always asks an RSM page, the first with <max/> alone, and answers the posts with the service's <set/> first, last and count; a feed not there is an empty page (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts_page -acc $acc -jid alice@test.example.com -max 2
+        set get [mb_last]
+        set r [mb_answer result {
+            j pubsub -ns $::PS {
+                j items -node $::MB {
+                    j #as-is [mb_item a1 One published 2026-10-01T00:00:00Z]
+                    j #as-is [mb_item a2 Two published 2026-10-02T00:00:00Z]
+                }
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body a1
+                    j last -body a2
+                    j count -body 7
+                }
+            }
+        }]
+        set page [lindex $r 1]
+        mb_call posts_page -acc $acc -jid bob@test.example.com
+        set none [mb_refuse item-not-found]
+        list [xsearch $get pubsub set max -get body] [llength [xsearch $get pubsub set after]] \
+            [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last] \
+            [dict get $page count] $none
+    } -result {2 0 {a2 a1} a1 a2 7 {ok {posts {} first {} last {} count {}}}}
+
+test microblog-posts-page-of-a-service-that-does-not-page-is-all-of-it \
+    {posts_page of a service answering with no <set/> (Prosody 13 does not page a node's items) answers every post it sent, first and last '' (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts_page -acc $acc -jid alice@test.example.com -max 2
+        set r [mb_answer result [mb_items $::MB [list [mb_item a1 One published 2026-10-01T00:00:00Z] \
+            [mb_item a2 Two published 2026-10-02T00:00:00Z] [mb_item a3 Three published 2026-10-03T00:00:00Z]]]]
+        set page [lindex $r 1]
+        list [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last]
+    } -result {{a3 a2 a1} {} {}}
 
 test microblog-a-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, a refusal of the feed (forbidden) is an error <MethodError> naming the method and the account; it was only logged} \
@@ -396,6 +529,85 @@ test microblog-a-notification-without-its-payload-is-fetched \
         list [mb_what $get] [xsearch $get pubsub items item -get @id] \
             [lmap e [mb_events <Post>] { dict get [dict get $e -post] title }]
     } -result {{alice@test.example.com items urn:xmpp:microblog:0} a5 Fetched}
+
+test microblog-a-post-is-told-once-and-kept \
+    {a contact's post is kept in the store and told once: the same item again is not told, an edit is, a retract takes it away (since 1.3.0)} \
+    {*}$common -body {
+        foreach t {Hello Hello Edited} {
+            $::_client conn feed [j message -from alice@test.example.com {
+                j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item a1 $t author_jid alice@test.example.com] } }
+            }]
+            update
+        }
+        set kept [[$::_client store] pep_item_text [$::_client account_id] alice@test.example.com $::MB a1]
+        $::_client conn feed [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::MB { j retract -id a1 } }
+        }]
+        update
+        list [lmap e [mb_events <Post>] { dict get [dict get $e -post] title }] \
+            [string match "<item xmlns='http://jabber.org/protocol/pubsub' id='a1'>*Edited*" $kept] \
+            [[$::_client store] pep_item_text [$::_client account_id] alice@test.example.com $::MB a1]
+    } -result {{Hello Edited} 1 {}}
+
+test microblog-posts-answers-from-the-store-when-offline \
+    {posts read online keeps a contact's posts and tells <Post> for the new ones; offline, posts and posts_page answer from the store, newest first, paging by before and after, with nothing sent (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid alice@test.example.com
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a1 One published 2026-10-01T00:00:00Z] \
+            [mb_item a2 Two published 2026-10-02T00:00:00Z] \
+            [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
+        set told [llength [mb_events <Post>]]
+        mb_call posts -acc $acc -jid alice@test.example.com
+        mb_answer result [mb_items $::MB [list [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
+        set again [llength [mb_events <Post>]]
+        $::_client conn fire_state disconnected
+        set n [llength [mb_written]]
+        set all [mb_call posts -acc $acc -jid alice@test.example.com]
+        set older [mb_call posts -acc $acc -jid alice@test.example.com -before a3 -max 1]
+        set newer [mb_call posts -acc $acc -jid alice@test.example.com -after a1 -max 1]
+        set page [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2] 1]
+        set none [mb_call posts -acc $acc -jid bob@test.example.com]
+        list $told $again [lmap p [lindex $all 1] { dict get $p id }] [lmap p [lindex $older 1] { dict get $p id }] \
+            [lmap p [lindex $newer 1] { dict get $p id }] \
+            [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last] \
+            [dict get $page count] $none [expr {[llength [mb_written]] == $n}]
+    } -result {3 3 {a3 a2 a1} a2 a2 {a3 a2} a3 a2 3 {ok {}} 1}
+
+test microblog-a-strangers-feed-read-is-not-kept \
+    {posts of a feed that is neither ours, a contact's nor followed are answered but not kept or told (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid stranger@else.example
+        set r [mb_answer result [mb_items $::MB [list [mb_item s1 Hi]]]]
+        list [llength [lindex $r 1]] [llength [mb_events <Post>]] \
+            [[$::_client store] pep_item_text [$::_client account_id] stranger@else.example $::MB s1]
+    } -result {1 0 {}}
+
+test microblog-the-store-keeps-at-most-512-posts-a-feed \
+    {past 512 posts of one feed the oldest go from the store (since 1.3.0)} \
+    {*}$common -body {
+        set items {}
+        for {set i 0} {$i < 520} {incr i} {
+            lappend items [mb_item p$i T$i published [clock format [expr {1790000000 + $i}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]
+        }
+        $::_client.microblog Keep alice@test.example.com $::MB $items
+        set rows [[$::_client store] pep_items_newest [$::_client account_id] alice@test.example.com $::MB]
+        list [expr {[llength $rows] / 3}] [lindex $rows 0] [lindex $rows end-2]
+    } -result {512 p519 p8}
+
+test microblog-our-own-posts-are-kept-as-entries \
+    {our own microblog's posts are kept with the <entry/> as the payload, as the backup reads PEP items (since 1.3.0)} \
+    {*}$common -body {
+        $::_client conn feed [j message -from user@test.example.com {
+            j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item o1 Mine author_jid user@test.example.com] } }
+        }]
+        update
+        set p [[$::_client store] pep_item_text [$::_client account_id] user@test.example.com $::MB o1]
+        $::_client conn fire_state disconnected
+        set r [mb_call posts -acc $acc]
+        list [string match "<entry xmlns='http://www.w3.org/2005/Atom'>*" $p] \
+            [lmap p [lindex $r 1] { list [dict get $p id] [dict get $p verified] }]
+    } -result {1 {{o1 1}}}
 
 test microblog-a-followed-feeds-posts-are-told \
     {subscribe follows a community's feed (kept as a feed), answering its state, and that node's notifications are <Post>s; our own microblog needs none} \
@@ -607,6 +819,24 @@ test microblog-attachments-in-another-namespace-are-not-read \
             [xsearch $a reactions reaction -gather body]
     } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 1}} reactions 🎉}
 
+test microblog-react-takes-any-item \
+    {react and attachments take -item, any pubsub item of -jid's -node (a comment here), its attachments node the item URI's (XEP-0470, since 1.3.0); -id and -item naming two items, or neither, are refused} \
+    {*}$common -body {
+        set cn urn:xmpp:microblog:0:comments/p1
+        mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -item c7 -noticed 1
+        set get [mb_last]
+        mb_answer result [mb_items "urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7" {}]
+        set pub [mb_last]
+        mb_call attachments -acc $acc -jid pubsub.test.example.com -node $cn -item c7
+        mb_disco pubsub.test.example.com
+        set aget [mb_last]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -id a -item b -noticed 1] 0] \
+            [lindex [mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -noticed 1] 0]]
+        list [mb_what $get] [xsearch $get pubsub items item -get @id] [lindex [mb_what $pub] 1] [lindex [mb_what $aget] 2] \
+            $bad [expr {[llength [mb_written]] == $n}]
+    } -result {{pubsub.test.example.com items {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7}} user@test.example.com publish {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7} {error error} 1}
+
 test microblog-attachments-on-our-posts-are-told \
     {a followed attachments node's items are <Attachments> for the post once the service's disco#info says whether it checks ids: one stamped with its publisher, a retract an empty set for that JID; an unstamped one from a service that does not check, and one stamped with another publisher, are not} \
     {*}$common -body {
@@ -683,9 +913,62 @@ test microblog-feed-reads-the-nodes-metadata \
     {*}$common -body {
         mb_call feed -acc $acc -jid pubsub.test.example.com -node news
         set q [mb_last]
-        set r [mb_answer result [mb_meta news urn:xmpp:pubsub-social-feed:1 News]]
-        list [xsearch $q query -get @node] $r
-    } -result {news {ok {jid pubsub.test.example.com node news title News description {} type urn:xmpp:pubsub-social-feed:1 access_model open publish_model {} owners romeo@test.example.com social 1}}}
+        mb_answer result [mb_meta news urn:xmpp:pubsub-social-feed:1 News]
+        set get [mb_last]
+        set r [mb_refuse item-not-found]
+        list [xsearch $q query -get @node] [mb_what $get] [xsearch $get pubsub items item -get @id] $r
+    } -result {news {pubsub.test.example.com items news} 0 {ok {jid pubsub.test.example.com node news title News description {} type urn:xmpp:pubsub-social-feed:1 access_model open publish_model {} owners romeo@test.example.com social 1 atom_id {} author {} author_jid {} updated 0}}}
+
+test microblog-feed-reads-the-microblogs-metadata-item \
+    {feed of a person's microblog also reads its XEP-0277 §5 metadata item (id 0, a <feed/>), whose title stands in for the pubsub#title the node lacks, with its id, author and updated (since 1.3.0)} \
+    {*}$common -body {
+        mb_call feed -acc $acc -jid alice@test.example.com
+        mb_answer result {
+            j query -ns http://jabber.org/protocol/disco#info -node urn:xmpp:microblog:0 { j identity -category pubsub -type leaf }
+        }
+        set r [mb_answer result [mb_items $::MB [list [mb_wire [j item -id 0 {
+            j #as-is [microblog::feed_node [dict create title "Alice's Microblog" atom_id tag:test,2008:home \
+                updated 2026-11-01T10:00:00Z author Alice author_jid alice@test.example.com]]
+        }]]]]]
+        set f [lindex $r 1]
+        lmap k {title atom_id author author_jid updated social} { dict get $f $k }
+    } -result {{Alice's Microblog} tag:test,2008:home Alice alice@test.example.com 1793527200 1}
+
+test microblog-the-first-post-writes-the-feeds-metadata-item-once \
+    {after our first new post the microblog's item 0 is read and, absent, published as a <feed/> with our name, id, updated and author (XEP-0277 §5, since 1.3.0); later posts ask nothing; a node holding one is left as it is} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        mb_answer
+        set get ""
+        foreach w [mb_written] { if {[xsearch $w pubsub items item -get @id] eq "0"} { set get $w } }
+        mb_refuse item-not-found $get
+        set pub [mb_last]
+        mb_answer
+        set f [microblog::parse_feed [lindex [xsearch [mb_wire $pub] pubsub publish item feed] 0]]
+        set n [llength [mb_written]]
+        mb_call publish -acc $acc -title Two -comments 0
+        mb_answer
+        set asked 0
+        foreach w [lrange [mb_written] $n end] { if {[xsearch $w pubsub items item -get @id] eq "0"} { incr asked } }
+        list [mb_what $get] [mb_what $pub] [xsearch $pub pubsub publish item -get @id] \
+            [dict get $f title] [dict get $f author_jid] [string match tag:test.example.com,*:microblog [dict get $f atom_id]] \
+            [expr {[dict get $f updated] ne ""}] $asked
+    } -result {{user@test.example.com items urn:xmpp:microblog:0} {{} publish urn:xmpp:microblog:0} 0 {user's microblog} user@test.example.com 1 1 0}
+
+test microblog-a-metadata-item-there-already-is-kept \
+    {a microblog whose item 0 is there already (another client's) is not written over (since 1.3.0)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        mb_answer
+        set get ""
+        foreach w [mb_written] { if {[xsearch $w pubsub items item -get @id] eq "0"} { set get $w } }
+        set n [llength [mb_written]]
+        mb_answer result [mb_items $::MB [list [mb_wire [j item -id 0 {
+            j #as-is [microblog::feed_node [dict create title Theirs]] }]]]] $get
+        set pubs 0
+        foreach w [lrange [mb_written] $n end] { if {[xsearch $w pubsub publish -get @node] ne ""} { incr pubs } }
+        list $pubs [[$::_client store] module_get_text [$::_client account_id] microblog feed_meta]
+    } -result {0 1}
 
 test microblog-feeds-lists-a-services-social-feeds \
     {feeds asks pubsub.<domain>'s disco#items, leaves out comments and attachments nodes, asks each node's metadata and keeps the social feeds, by title} \
@@ -711,7 +994,7 @@ test microblog-feeds-lists-a-services-social-feeds \
     } -result {pubsub.test.example.com 3 {alpha zeta}}
 
 test microblog-create-feed-makes-a-base-profile-node-and-retries-without-max \
-    {create_feed makes a node with XEP-0472's base profile and itemreply publisher; a service refusing max_items max is asked again without it} \
+    {create_feed makes a node with XEP-0472's base profile (deliver_payloads false, since 1.3.0) and itemreply publisher; a service refusing max_items max is asked again without it, keeping deliver_payloads} \
     {*}$common -body {
         mb_call create_feed -acc $acc -node news -title News -description {Our news}
         set first [mb_last]
@@ -720,8 +1003,22 @@ test microblog-create-feed-makes-a-base-profile-node-and-retries-without-max \
         set r [mb_answer]
         set vars {apply {{iq} { lmap f [xsearch $iq pubsub configure x field] { xsearch $f -get @var } }}}
         list [mb_what $first] [{*}$vars $first] [expr {"pubsub#max_items" in [{*}$vars $second]}] \
-            [xsearch $first pubsub configure x field @var pubsub#type value -get body] $r
-    } -result {{pubsub.test.example.com create news} {FORM_TYPE pubsub#type pubsub#title pubsub#access_model pubsub#publish_model pubsub#persist_items pubsub#notify_retract pubsub#send_last_published_item pubsub#itemreply pubsub#max_items pubsub#description} 0 urn:xmpp:pubsub-social-feed:1 {ok news}}
+            [xsearch $first pubsub configure x field @var pubsub#type value -get body] \
+            [xsearch $first pubsub configure x field @var pubsub#deliver_payloads value -get body] \
+            [xsearch $second pubsub configure x field @var pubsub#deliver_payloads value -get body] $r
+    } -result {{pubsub.test.example.com create news} {FORM_TYPE pubsub#type pubsub#title pubsub#access_model pubsub#publish_model pubsub#persist_items pubsub#notify_retract pubsub#send_last_published_item pubsub#itemreply pubsub#deliver_payloads pubsub#max_items pubsub#description} 0 urn:xmpp:pubsub-social-feed:1 false false {ok news}}
+
+test microblog-create-feed-asks-again-without-deliver-payloads \
+    {a service refusing the base profile twice is asked a third time without deliver_payloads false (since 1.3.0)} \
+    {*}$common -body {
+        mb_call create_feed -acc $acc -node news -title News
+        mb_refuse not-acceptable
+        mb_refuse not-acceptable
+        set third [mb_last]
+        set r [mb_answer]
+        list [llength [xsearch $third pubsub configure x field @var pubsub#deliver_payloads]] \
+            [llength [xsearch $third pubsub configure x field @var pubsub#max_items]] $r
+    } -result {0 0 {ok news}}
 
 # -- the contract -----------------------------------------------------------------
 
@@ -736,13 +1033,13 @@ test microblog-the-schema-the-dispatch-and-the-module-name-the-same-methods \
             set m
         }]]
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] $schema
-    } -result {1 1 {attachments comment comments create_feed feed feeds posts publish react retract retract_comment subscribe unsubscribe}}
+    } -result {1 1 {attachments comment comments create_feed feed feeds posts posts_page publish react retract retract_comment subscribe unsubscribe}}
 
 test microblog-replies-and-events-are-typed-on-the-wire \
     {posts, comments, attachments, feed and feeds answer objects and lists, and <Post>, <Comment> and <Attachments> carry them, so tacky::core::wire types each} \
     -body {
-        lmap key {microblog/posts microblog/comments microblog/attachments microblog/feed microblog/feeds
+        lmap key {microblog/posts microblog/posts_page microblog/comments microblog/attachments microblog/feed microblog/feeds
                   microblog/<Post> microblog/<Comment> microblog/<Attachments>} {
             ::tacky::core::wire::jsonify has_schema $key
         }
-    } -result {1 1 1 1 1 1 1 1}
+    } -result {1 1 1 1 1 1 1 1 1}

@@ -279,9 +279,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment_option {}
         receipt     {settled int}
         mam_prefs   {always list never list}
-        microblog_post {published int updated int links list categories list enclosures list verified bool}
+        microblog_post {published int updated int links list categories list enclosures list verified bool lat double lon double}
         microblog_attachment {noticed bool noticed_at int reactions list verified bool}
-        microblog_feed {owners list social bool}
+        microblog_feed {owners list social bool updated int}
+        microblog_page {posts {list microblog_post}}
         conference_info {focus bool version int user_count int users {list conference_user}}
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
@@ -437,6 +438,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         microblog/attachments   {list microblog_attachment}
         microblog/feed          microblog_feed
         microblog/feeds         {list microblog_feed}
+        microblog/posts_page    microblog_page
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list

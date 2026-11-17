@@ -7,15 +7,25 @@ if 0 {
     A story is an item on a person's PEP node
     urn:xmpp:pubsub-social-feed:stories:0: an Atom entry with exactly one
     enclosure, the media uploaded with XEP-0363, its title the caption.
-    Ours is published with publish-options (access model presence,
-    persist_items, max_items max) and retracted by us when it expires
-    (XEP-0501 §5: a node's item_expire is not every server's), its expiry
-    kept in the store so a restart retracts what expired meanwhile.
+    Ours is published with publish-options (since 1.3.0 XEP-0501 §4.1.1's
+    pubsub#type urn:xmpp:pubsub-social-feed:stories:0 and pubsub#item_expire
+    from -expires, with access model presence, persist_items, max_items
+    max; a service refusing those is asked again with the last three
+    alone) and retracted by us when it expires (XEP-0501 §5: a node's
+    item_expire is not every server's), its expiry kept in the store so a
+    restart retracts what expired meanwhile. The node's item_expire is the
+    latest publish's: a server that enforces it takes an earlier story of
+    ours by that, our timer by its own -expires.
     Contacts' stories come through the node's +notify (advertised, with the
     node's namespace) or a subscription; they are kept in the store until
-    they expire (a day after their <published/>; at most 512), so `list`
-    without -jid answers every contact's and our own. Viewed state is this
-    device's: the account's other devices are not told.
+    they expire (their <published/> and the node's pubsub#item_expire as
+    its disco#info meta-data says, asked once a session per person, since
+    1.3.0; a day when it says none; at most 512), so `list` without -jid
+    answers every contact's and our own. Viewed state is the account's
+    (since 1.3.0; before, this device's): a sealed list of ours,
+    urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md, pte_seal
+    as the chat list's marks), kept in step with the other devices by
+    union, each entry until its story expires.
 
     Tacky API (since 1.2.0):
         tacky stories publish -acc $acc -path $file ?-caption $text? ?-expires $seconds?
@@ -27,9 +37,10 @@ if 0 {
     Events:
         tacky listen stories <Published>   ;# -acc $acc -jid $bare -story $Story
         tacky listen stories <Retracted>   ;# -acc $acc -jid $bare -id $itemId
-                                           ;# (retracted by its publisher; an
-                                           ;# expired story is not told, its
-                                           ;# Story.expires says when)
+                                           ;# (retracted by its publisher, or
+                                           ;# since 1.3.0 a kept one expired:
+                                           ;# at its Story.expires, or at the
+                                           ;# first <Ready> after it)
 
     The pure procs:
         stories::entry_node story     -> the Atom <entry/> of a story dict
@@ -101,6 +112,8 @@ snit::type tacky_stories {
     typevariable NS_ATOM http://www.w3.org/2005/Atom
     # Stories of others kept, at most (the newest kept when over).
     typevariable MaxSeen 512
+    typevariable NS_INFO http://jabber.org/protocol/disco#info
+    typevariable NS_META http://jabber.org/protocol/pubsub#meta-data
     # A story we are told longer than this is read as this (XEP-0501 §4:
     # usually a day; a week at most here).
     typevariable MaxExpire 604800
@@ -111,11 +124,20 @@ snit::type tacky_stories {
     variable Own {}
     # "jid id" -> Story of the others' we were told or read.
     variable Seen {}
-    # "jid id" -> 1 for the stories viewed here.
+    # "jid id" -> the expiry (epoch seconds) of a story the account viewed,
+    # here or on another device (1 before 1.3.0, read as its Seen expiry).
     variable Viewed {}
+    typevariable NS_VIEWED urn:tacky:stories-viewed:0
     variable Loaded 0
     # id -> the `after` that retracts our own story when it expires.
     variable Timers {}
+    # bare JID -> the seconds its stories node keeps an item (its
+    # pubsub#item_expire, else a day), learnt this session; and the
+    # commands waiting for one asked.
+    variable Lifetimes {}
+    variable LifetimeWait {}
+    # The `after` that tells the next kept story's expiry.
+    variable SeenTimer ""
 
     constructor args {
         $self configurelist $args
@@ -124,12 +146,23 @@ snit::type tacky_stories {
         $client caps addFeature $NS
         $client caps addFeature $NS+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        # The viewed list, read at <Ready> only once the account has
+        # stories about (-lazy), else at the first one told or listed.
+        if {[catch {
+            $client pte_seal sync stories-viewed -node $NS_VIEWED -what "viewed stories" \
+                -list "a viewed stories list" -signer verified -stamp [mymethod viewedTs] \
+                -snapshot [mymethod ViewedItem] -apply [mymethod ApplyViewedItem] -merge 1 \
+                -lazy [mymethod UsesStories]
+        } err]} {
+            jlog debug "stories: viewed state not synced: $err"
+        }
     }
 
     destructor {
         catch {$client pubsub unhandler $NS}
         catch {$client bus unsubscribe $self}
         dict for {id t} $Timers { after cancel $t }
+        after cancel $SeenTimer
     }
 
     # -- state ------------------------------------------------------------------
@@ -143,6 +176,93 @@ snit::type tacky_stories {
                 set $var $text
             }
         }
+        # A 1.2 mark (1) takes its story's expiry, or a day.
+        dict for {key at} $Viewed {
+            if {![string is entier -strict $at] || $at < 1000000000} {
+                set s [dict getdef $Seen $key {}]
+                dict set Viewed $key [dict getdef $s expires [expr {[Now] + $::stories::DefaultExpire}]]
+            }
+        }
+    }
+
+    # -- the viewed list (urn:tacky:stories-viewed:0, since 1.3.0) --------------
+
+    method UsesStories {} {
+        $self Load
+        expr {[dict size $Viewed] || [dict size $Seen] || [dict size $Own]}
+    }
+
+    method viewedTs {} {
+        if {[catch {[$client store] module_get_text [$client account_id] stories viewed_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    method SetViewedTs {ts} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] stories viewed_ts $ts]]}
+    }
+
+    # A change here: stamped past the clock and the stamp it had, published.
+    method ViewedChanged {} {
+        set now [clock microseconds]
+        set ts [$self viewedTs]
+        $self SetViewedTs [expr {$now > $ts ? $now : $ts + 1}]
+        catch {$client pte_seal publish stories-viewed}
+    }
+
+    # {ts xml}: every viewed story not expired, with its expiry.
+    method ViewedItem {} {
+        $self Load
+        set now [Now]
+        list [$self viewedTs] [::tacky::core::xml::write [j stories -ns $NS_VIEWED {
+            dict for {key at} $Viewed {
+                if {$at <= $now} continue
+                lassign $key jid id
+                j story -jid $jid -id $id -expires $at
+            }
+        }]]
+    }
+
+    # Another device's newer list: its entries joined to ours (a view is
+    # never taken back), each until its expiry, at most a week ahead; one
+    # whose jid is no bare JID, whose id is empty or whose expiry passed is
+    # left out. 1 when ours holds one the list lacks, so ours goes up again
+    # (stamped past the list's); an error for XML that is no such list.
+    method ApplyViewedItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "stories" || [dict get $node ns] ne $NS_VIEWED} {
+            error "not a list of $NS_VIEWED"
+        }
+        $self Load
+        set now [Now]
+        set theirs {}
+        xsearch $node story -script st {
+            set jid [xsearch $st -get @jid]
+            set id [xsearch $st -get @id]
+            set at [xsearch $st -get @expires]
+            if {$id eq "" || [string length $id] > 256 || ![jid valid $jid] || [jid resource $jid] ne ""} continue
+            if {![string is entier -strict $at] || $at <= $now} continue
+            if {[dict size $theirs] >= $MaxSeen} break
+            dict set theirs [list [jid norm $jid] $id] [expr {min($at, $now + $MaxExpire)}]
+        }
+        set extra 0
+        dict for {key at} $Viewed {
+            if {$at > $now && ![dict exists $theirs $key]} { set extra 1 }
+        }
+        set changed 0
+        dict for {key at} $theirs {
+            if {![dict exists $Viewed $key]} {
+                dict set Viewed $key $at
+                set changed 1
+                if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+            }
+        }
+        if {$changed} { $self Save viewed seen }
+        $self SetViewedTs [expr {$extra ? $ts + 1 : $ts}]
+        return $extra
     }
 
     method Save {args} {
@@ -177,7 +297,7 @@ snit::type tacky_stories {
     # A Story of an <item/> on $jid's stories node, "" for one that is no
     # story (XEP-0501 §4: exactly one enclosure). It expires a day after
     # it was published, or when we said for our own.
-    method StoryOf {jid item} {
+    method StoryOf {jid item {lifetime ""}} {
         set entry [lindex [xsearch $item entry -ns $NS_ATOM] 0]
         if {$entry eq ""} { return "" }
         set s [stories::parse_entry $entry]
@@ -189,7 +309,8 @@ snit::type tacky_stories {
         # story past its day (and first in every list) for as long as it
         # lies ahead.
         set published [expr {$published eq "" ? [Now] : min($published / 1000000, [Now])}]
-        set expires [expr {$published + $::stories::DefaultExpire}]
+        if {$lifetime eq ""} { set lifetime $::stories::DefaultExpire }
+        set expires [expr {$published + $lifetime}]
         if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
         dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
             caption [string range [dict get $s caption] 0 $MaxCaption-1] \
@@ -204,18 +325,54 @@ snit::type tacky_stories {
         $self Save seen
     }
 
-    # The expired go, and past MaxSeen the oldest.
+    # The expired go (told, Expired), and past MaxSeen the oldest.
     method Prune {} {
-        set now [Now]
-        dict for {key s} $Seen {
-            if {[dict get $s expires] <= $now} { dict unset Seen $key }
-        }
+        $self Expired
         if {[dict size $Seen] > $MaxSeen} {
             set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
             foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
         }
-        dict for {key _} $Viewed {
-            if {![dict exists $Seen $key]} { dict unset Viewed $key }
+        # A view lasts as long as its story: another device's may be of one
+        # not told here yet.
+        set now [Now]
+        dict for {key at} $Viewed {
+            if {$at <= $now} { dict unset Viewed $key }
+        }
+        if {[dict size $Viewed] > $MaxSeen} {
+            set order [lsort -integer -index 1 [lmap {k at} $Viewed { list $k $at }]]
+            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Viewed [lindex $pair 0] }
+        }
+    }
+
+    # Every kept story whose expiry has come goes from the store and is told
+    # as <Retracted> (since 1.3.0: before, it went unsaid, Story.expires
+    # being the host's to watch); the next expiry is then waited for. A
+    # restart tells at its <Ready> what expired meanwhile. Our own expire
+    # by their retraction (Expire), whose notification tells them.
+    method Expired {} {
+        after cancel $SeenTimer
+        set SeenTimer ""
+        set now [Now]
+        set gone {}
+        set next ""
+        dict for {key s} $Seen {
+            set at [dict get $s expires]
+            if {$at <= $now} {
+                lappend gone $key
+            } elseif {$next eq "" || $at < $next} {
+                set next $at
+            }
+        }
+        foreach key $gone { dict unset Seen $key }
+        if {[llength $gone]} { $self Save seen viewed }
+        foreach key $gone {
+            lassign $key jid id
+            $client emit stories <Retracted> -jid $jid -id $id
+        }
+        if {$next ne ""} {
+            # `after` takes at most a 32-bit count of milliseconds.
+            set left [expr {min(($next - $now) * 1000, 2000000000)}]
+            set SeenTimer [after $left [list catch [mymethod Expired]]]
         }
     }
 
@@ -249,10 +406,19 @@ snit::type tacky_stories {
             atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
             published [Stamp $now] updated [Stamp $now] \
             author [jid username $me] author_jid $me]]
-        # The node's access by publish-options (not its pubsub#type, which
-        # XEP-0501 §4 names: docs/features.md's Missing); its expiry is ours
-        # to enforce (XEP-0501 §5: retracted when it expires), as a node's
-        # item_expire is not every server's.
+        # The node as XEP-0501 §4.1.1 has it, by publish-options: its
+        # pubsub#type, access model presence and item_expire. Its expiry is
+        # ours to enforce all the same (XEP-0501 §5: retracted when it
+        # expires), as a node's item_expire is not every server's; a service
+        # that refuses the type or the expiry is asked again without them.
+        $client pubsub Publish $me $NS $id $entry \
+            [list {*}[stories::node_config $expires] pubsub#persist_items true pubsub#max_items max] \
+            [mymethod OnPublished $now $expires $command] \
+            [mymethod OnPublishRefused $me $id $entry $now $expires $command $onerror]
+    }
+
+    method OnPublishRefused {me id entry now expires command onerror msg} {
+        jlog inform "stories: the stories node refused its type or expiry ($msg); publishing without them"
         $client pubsub Publish $me $NS $id $entry \
             [list pubsub#access_model presence pubsub#persist_items true pubsub#max_items max] \
             [mymethod OnPublished $now $expires $command] $onerror
@@ -316,14 +482,59 @@ snit::type tacky_stories {
     # A fresh session: our own stories' timers again, and the ones that
     # expired while we were away retracted.
     method OnReady {args} {
+        set Lifetimes {}
         $self Load
         dict for {id _} $Own { $self Schedule $id }
+        $self Expired
     }
 
     # -- others' stories -------------------------------------------------------------
 
+    # {*}$cmd SECONDS: how long $jid's stories node keeps an item, its
+    # pubsub#item_expire as the node's disco#info meta-data says (XEP-0060
+    # §5.4), at most a week; a day when it says none or cannot be read.
+    # Asked once a session per person.
+    method LifetimeOf {jid cmd} {
+        if {[dict exists $Lifetimes $jid]} {
+            {*}$cmd [dict get $Lifetimes $jid]
+            return
+        }
+        set first [expr {![dict exists $LifetimeWait $jid]}]
+        dict lappend LifetimeWait $jid $cmd
+        if {!$first} return
+        ::tacky::disco::ask $client $jid [mymethod OnNodeInfo $jid] -node $NS
+    }
+
+    method OnNodeInfo {jid stanza} {
+        set lifetime [NodeLifetime $stanza]
+        dict set Lifetimes $jid $lifetime
+        set waiting [dict getdef $LifetimeWait $jid {}]
+        dict unset LifetimeWait $jid
+        foreach cmd $waiting { {*}$cmd $lifetime }
+    }
+
+    # The item_expire of a disco#info answer's meta-data form, bounded: a
+    # day for none, 0, or anything that is no number of seconds.
+    proc NodeLifetime {stanza} {
+        set out $::stories::DefaultExpire
+        if {[xsearch $stanza -get @type] ne "result"} { return $out }
+        foreach x [xsearch $stanza query x -ns jabber:x:data] {
+            set fields {}
+            foreach f [xsearch $x field] {
+                dict set fields [xsearch $f -get @var] [string trim [xsearch $f value -get body]]
+            }
+            if {[dict getdef $fields FORM_TYPE ""] ne $::tacky_stories::NS_META} continue
+            set v [dict getdef $fields pubsub#item_expire ""]
+            if {[regexp {^[0-9]{1,12}$} $v] && $v > 0} {
+                set out [expr {min(max($v, 60), $::tacky_stories::MaxExpire)}]
+            }
+        }
+        return $out
+    }
+
     method list {args} {
         $self Load
+        catch {$client pte_seal want stories-viewed}
         set who [string trim [dict getdef $args -jid ""]]
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client stories list \
@@ -333,7 +544,7 @@ snit::type tacky_stories {
             set out [dict values $Seen]
             # Our own, as we published them, read from our node.
             $client pubsub Items [$self Own] $NS {} {} \
-                [mymethod OnListed [$self Own] $out $command] \
+                [mymethod Lifetime OnListed [$self Own] $out $command] \
                 [list apply {{self out command msg} { $self OnListed "" $out $command {items {}} }} \
                     $self $out $command]
             return
@@ -342,7 +553,7 @@ snit::type tacky_stories {
             error "stories list: not a bare JID: \"$who\""
         }
         set who [jid norm $who]
-        $client pubsub Items $who $NS {} {} [mymethod OnListed $who {} $command] \
+        $client pubsub Items $who $NS {} {} [mymethod Lifetime OnListed $who {} $command] \
             [list apply {{command onerror msg} {
                 if {[string match "*: item-not-found" $msg]} {
                     ::tacky_stories::Answer $command {}
@@ -352,14 +563,21 @@ snit::type tacky_stories {
             }} $command $onerror]
     }
 
-    method OnListed {who out command page} {
+    # $method's arguments and the lifetime of $who's stories, once known.
+    method Lifetime {method who args} {
+        $self LifetimeOf $who [list apply {{self method who rest lifetime} {
+            $self $method $who {*}$rest $lifetime
+        }} $self $method $who $args]
+    }
+
+    method OnListed {who out command page {lifetime ""}} {
         set now [Now]
         set changed 0
         foreach i [dict get $page items] {
             set item [j item -id [dict get $i id] {
                 if {[dict get $i payload] ne ""} { j #as-is [::tacky::core::xml::parse [dict get $i payload]] }
             }]
-            set s [$self StoryOf $who $item]
+            set s [$self StoryOf $who $item $lifetime]
             if {$s eq "" || [dict get $s expires] <= $now} continue
             lappend out $s
             if {$who ne [$self Own]} {
@@ -372,16 +590,25 @@ snit::type tacky_stories {
         Answer $command [lmap pair $sorted { lindex $pair 0 }]
     }
 
-    # Viewed here, on this device (the account's other devices are not told).
+    # Viewed by the account: kept until the story expires and published to
+    # the other devices (since 1.3.0).
     method mark_viewed {args} {
         $self Load
         set who [string trim [dict getdef $args -jid ""]]
         set id [dict getdef $args -id ""]
         if {![jid valid $who] || $id eq ""} { error "stories mark_viewed: -jid and -id are required" }
         set key [list [jid norm [jid bare $who]] $id]
-        dict set Viewed $key 1
+        set at [expr {[Now] + $MaxExpire}]
+        if {[dict exists $Seen $key]} {
+            set at [dict get $Seen $key expires]
+        } elseif {[lindex $key 0] eq [$self Own] && [dict exists $Own $id]} {
+            set at [dict get $Own $id]
+        }
+        set had [dict exists $Viewed $key]
+        dict set Viewed $key $at
         if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
         $self Save viewed seen
+        if {!$had} { $self ViewedChanged }
         Answer [dict getdef $args -command ""] ""
     }
 
@@ -392,11 +619,20 @@ snit::type tacky_stories {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
         set items [lindex [xsearch $stanza event items] 0]
         if {$items eq ""} return
+        if {[llength [xsearch $items item]]} {
+            $self LifetimeOf $from [mymethod OnItems $from $items]
+        } else {
+            $self OnItems $from $items $::stories::DefaultExpire
+        }
+    }
+
+    method OnItems {from items lifetime} {
+        catch {$client pte_seal want stories-viewed}
         set now [Now]
         foreach i [dict get $items children] {
             switch -- [dict get $i tag] {
                 item {
-                    set s [$self StoryOf $from $i]
+                    set s [$self StoryOf $from $i $lifetime]
                     if {$s eq "" || [dict get $s expires] <= $now} continue
                     if {$from ne [$self Own]} { $self Keep $s }
                     $client emit stories <Published> -jid $from -story $s

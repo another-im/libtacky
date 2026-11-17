@@ -1247,14 +1247,29 @@
       "open": true,
       "fields": {
         "access_model": {"type": "string", "required": true, "doc": "pubsub#access_model, '' when not told."},
+        "atom_id": {"type": "string", "doc": "Since 1.3.0, `feed` only: the Atom <id/> of the node's metadata item (XEP-0277 §5), '' when none."},
+        "author": {"type": "string", "doc": "Since 1.3.0, `feed` only: the metadata item's <author><name/>, '' when none."},
+        "author_jid": {"type": "jid", "doc": "Since 1.3.0, `feed` only: the metadata item's author (<author><uri/>, xmpp:), '' when none or no bare JID."},
         "description": {"type": "string", "required": true, "doc": "pubsub#description, '' when none."},
         "jid": {"type": "jid", "required": true, "doc": "The service."},
         "node": {"type": "string", "required": true, "doc": "The node."},
         "owners": {"type": "list<string>", "required": true, "doc": "pubsub#owner, the owners' JIDs as the service lists them."},
         "publish_model": {"type": "string", "required": true, "doc": "pubsub#publish_model, '' when not told."},
         "social": {"type": "bool", "required": true, "doc": "Whether pubsub#type is a social feed's, or the node is urn:xmpp:microblog:0."},
-        "title": {"type": "string", "required": true, "doc": "pubsub#title, '' when none."},
-        "type": {"type": "string", "required": true, "doc": "pubsub#type, '' when none."}
+        "title": {"type": "string", "required": true, "doc": "pubsub#title, '' when none; since 1.3.0 on `feed` the metadata item's <title/> when the node has no pubsub#title."},
+        "type": {"type": "string", "required": true, "doc": "pubsub#type, '' when none."},
+        "updated": {"type": "timestamp_s", "doc": "Since 1.3.0, `feed` only: the metadata item's <updated/>, 0 when none."}
+      }
+    },
+    "MicroblogPage": {
+      "doc": "A page of a feed's posts with the service's XEP-0059 <set/> (since 1.3.0, microblog posts_page).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "count": {"type": "string", "required": true, "doc": "The RSM <count/>, the node's items in all; '' when not given."},
+        "first": {"type": "string", "required": true, "doc": "The RSM <first/>, the first item id of the page in the service's order; '' when the service did not page."},
+        "last": {"type": "string", "required": true, "doc": "The RSM <last/>, what after takes for the next page; '' when the service did not page."},
+        "posts": {"type": "list<MicroblogPost>", "required": true, "doc": "The page's posts, newest first."}
       }
     },
     "MicroblogPost": {
@@ -1267,11 +1282,13 @@
         "author_jid": {"type": "jid", "required": true, "doc": "The author from the Atom <author><uri/> (xmpp:), '' when none; for a comment, who wrote it, which the node's owner may not be."},
         "categories": {"type": "list<string>", "doc": "The Atom <category term/> values."},
         "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open or (since 1.2.1) the link is no xmpp: item URI."},
-        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1)."},
+        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1). For type='xhtml' it is the markup's text (since 1.3.0 the content's markup is in xhtml)."},
         "enclosures": {"type": "list<string>", "doc": "Since 1.2.0. The media URLs (<link rel='enclosure'/>)."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what retract, comments and comment take."},
         "jid": {"type": "jid", "required": true, "doc": "The feed's service: the bare JID of the person whose PEP node it is, a pubsub service, or for a comment the comments node's service."},
+        "lat": {"type": "double", "doc": "Since 1.3.0. The entry's XEP-0080 <geoloc/> latitude (XEP-0277 §6), decimal degrees; absent when it has none, or none in range."},
         "links": {"type": "list<string>", "doc": "The other links' URIs (rel alternate and related), in the entry's order."},
+        "lon": {"type": "double", "doc": "Since 1.3.0. The entry's <geoloc/> longitude; absent with lat."},
         "node": {"type": "string", "required": true, "doc": "Since 1.2.0. The feed's node (or the comments node)."},
         "published": {"type": "timestamp_s", "required": true, "doc": "The Atom <published/>."},
         "publisher": {"type": "string", "required": true, "doc": "Since 1.2.0. Who published the item, as the service stamps it (XEP-0060 §7.1.2.2), '' when the service names none."},
@@ -1281,7 +1298,7 @@
         "uri": {"type": "string", "required": true, "doc": "The entry's own xmpp: URI (xmpp:<jid>?;node=<node>;item=<id>), what publish's reply_to takes."},
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether author_jid is confirmed: the service stamps the item with that bare JID as publisher, or names none and author_jid is the service itself (a person's PEP node). A repost names its original author unverified; anything else unverified is only the publisher's word."},
         "via": {"type": "string", "doc": "For a repost, the original's URI (<link rel='via'/>); '' when none."},
-        "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text. It is the publisher's markup as it came, scripts, styles and links included: a host renders it only through a sanitiser of its own (said since 1.2.1)."}
+        "xhtml": {"type": "string", "doc": "The content as XHTML (type='xhtml'), else the title's, as a <div xmlns='http://www.w3.org/1999/xhtml'/>; '' when the entry has only text. Since 1.3.0 sanitised: only XEP-0071's recommended elements (a, blockquote, br, cite, em, img, li, ol, p, span, strong, ul), with href (http, https, xmpp, mailto), src (http, https) and alt alone; script, style and foreign-namespace elements go whole, others are unwrapped to their text; at most 1000 elements, 32 deep, 32768 characters of text. Before 1.3.0 it was the title's markup as it came."}
       }
     },
     "MixChannel": {
@@ -2292,13 +2309,13 @@
       "open": true,
       "fields": {
         "caption": {"type": "string", "doc": "The caption, empty when none."},
-        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: a day after it was published (the publisher's node may say otherwise; that is not read), or for the account's own, when publish's -expires said."},
+        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: for the account's own, when publish's -expires said; else its publication plus the publisher's node's pubsub#item_expire as the node's disco#info meta-data says (since 1.3.0, asked once a session per person, at most a week), a day when it says none."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what delete and mark_viewed take."},
         "jid": {"type": "jid", "required": true, "doc": "Whose story it is (the bare JID of the node's owner)."},
         "mime": {"type": "string", "required": true, "doc": "The media's type."},
         "published": {"type": "timestamp_s", "required": true, "doc": "When it was published."},
         "url": {"type": "string", "required": true, "doc": "The media's URL (the enclosure's href)."},
-        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed on this device (mark_viewed)."}
+        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed (mark_viewed): since 1.3.0 on any device of the account whose viewed list reached this one (no event tells that; list answers it), before on this device."}
       }
     },
     "StyledBlock": {
@@ -7821,7 +7838,7 @@
       }
     },
     "microblog": {
-      "doc": "XEP-0277 Microblogging over XMPP (Deferred, 0.6.5) as the microblog profile of XEP-0472 Pubsub Social Feed (0.2.1), with XEP-0470 Pubsub Attachments (0.2.0) for reactions and \"noticed\". A feed is any pubsub node holding Atom entries: a person's urn:xmpp:microblog:0 PEP node (their microblog, read by contacts through urn:xmpp:microblog:0+notify, which is advertised, and by anyone else through a subscription), or a node on a pubsub service (a community's feed, create_feed). Every method takes -jid and -node for the feed, the account's own microblog when left out. A post links a comments node of its own, urn:xmpp:microblog:0:comments/<id> on pubsub.<domain>, open to anyone's comments, and an attachments node urn:xmpp:pubsub-attachments:1/<the post's xmpp: URI> on the feed's service; the account follows both for its own posts and the comments of the posts it comments on. Nothing is stored here: posts, comments and attachments are read from the services and their notifications come as events. Reserved at 0.9.9-alpha6; implemented since 1.2.0 (urn:xmpp:microblog:0+notify and urn:xmpp:pubsub-social-feed:1 advertised).",
+      "doc": "XEP-0277 Microblogging over XMPP (Deferred, 0.6.5) as the microblog profile of XEP-0472 Pubsub Social Feed (0.2.1), with XEP-0470 Pubsub Attachments (0.2.0) for reactions and \"noticed\". A feed is any pubsub node holding Atom entries: a person's urn:xmpp:microblog:0 PEP node (their microblog, read by contacts through urn:xmpp:microblog:0+notify, which is advertised, and by anyone else through a subscription), or a node on a pubsub service (a community's feed, create_feed). Every method takes -jid and -node for the feed, the account's own microblog when left out. A post links a comments node of its own, urn:xmpp:microblog:0:comments/<id> on pubsub.<domain>, open to anyone's comments, and an attachments node urn:xmpp:pubsub-attachments:1/<the post's xmpp: URI> on the feed's service; the account follows both for its own posts and the comments of the posts it comments on. Comments and attachments are read from the services; since 1.3.0 the account's store keeps the posts of the feeds it reads as its own (its microblog, a contact's, one it follows), at most 512 a feed, the oldest dropped, filled from the notifications and from posts reads, and answers posts and posts_page from them while the account is not connected (before, nothing was stored). Reserved at 0.9.9-alpha6; implemented since 1.2.0 (urn:xmpp:microblog:0+notify and urn:xmpp:pubsub-social-feed:1 advertised).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/microblog.tcl"],
       "methods": {
@@ -7831,7 +7848,8 @@
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "id": {"type": "string", "required": false, "doc": "The post's item id; or item."},
+            "item": {"type": "string", "required": false, "doc": "Since 1.3.0. Any item's id on jid's node (XEP-0470 works on any pubsub item: a comment on its comments node, a gallery's picture, an item of any node), in place of id; its attachments node is urn:xmpp:pubsub-attachments:1/<the item's xmpp: URI> as for a post. One of id and item is required."},
             "jid": {"type": "jid", "required": false, "doc": "The post's feed service; the account's own when left out."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}
           },
@@ -7866,7 +7884,7 @@
         },
         "create_feed": {
           "kind": "request",
-          "doc": "Make a community's feed: a node on a pubsub service with XEP-0472's base profile (pubsub#type urn:xmpp:pubsub-social-feed:1, persist_items, max_items max, notify_retract, send_last_published_item never) and itemreply publisher, so each item names who published it. Payloads are delivered with the notifications (deliver_payloads stays the service's default, true: the XEP's SHOULD false is left to the owner, and a payload-less notification is fetched). A service that will not take max_items max is asked again without it. Answers the node's name. Members and publishers are then pubsub set_affiliations' business.",
+          "doc": "Make a community's feed: a node on a pubsub service with XEP-0472's base profile (pubsub#type urn:xmpp:pubsub-social-feed:1, persist_items, max_items max, notify_retract, send_last_published_item never) and itemreply publisher, so each item names who published it. Since 1.3.0 deliver_payloads false (the profile's SHOULD): each notification names the item alone and is fetched before <Post> (before, the service's default, true). A service that will not take the form is asked again without max_items max, then without deliver_payloads. Answers the node's name. Members and publishers are then pubsub set_affiliations' business.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7881,7 +7899,7 @@
         },
         "feed": {
           "kind": "request",
-          "doc": "A feed's metadata (XEP-0060 §5.4's pubsub#meta-data, XEP-0472 §5): its title, description, pubsub#type, access and publish models and owners.",
+          "doc": "A feed's metadata (XEP-0060 §5.4's pubsub#meta-data, XEP-0472 §5): its title, description, pubsub#type, access and publish models and owners. Since 1.3.0 also its XEP-0277 §5 metadata item (id 0, an Atom <feed/>): its id, author and updated, and its title where the node has no pubsub#title; a node without one answers the meta-data alone.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7902,10 +7920,11 @@
         },
         "posts": {
           "kind": "request",
-          "doc": "The posts of a feed, newest first: a person's microblog (the account's own when -jid is left out) or any other feed. A feed that does not exist has none.",
+          "doc": "The posts of a feed, newest first: a person's microblog (the account's own when -jid is left out) or any other feed. A feed that does not exist has none. Since 1.3.0 a feed of the account's own, a contact's or one it follows is kept in the store as it is read (each post new to it or changed also told as <Post>), and while the account is not connected posts answers from the store, paging it by before and after, asking nothing.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
             "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
             "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
             "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
@@ -7913,9 +7932,23 @@
           },
           "reply": "list<MicroblogPost>"
         },
+        "posts_page": {
+          "kind": "request",
+          "doc": "A page of a feed's posts as posts answers them, newest first, with XEP-0059's <set/> echoed: always asked as an RSM page (<max/>, and <after/> or <before/> when given), so first, last and count say where the page stands in the service's order; a host asks the next with after = last, the one before with before = first, until a page comes back empty. A feed that does not exist has none (all ''). While the account is not connected it answers from the store: first and last the page's ids, count the posts kept. A service that does not page a node's items (no <set/> in its answer: Prosody 13) has answered all it holds: the page is all of it, max notwithstanding, first and last ''.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
+            "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
+            "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}
+          },
+          "reply": "MicroblogPage"
+        },
         "publish": {
           "kind": "request",
-          "doc": "Publish a post on a feed as an Atom entry (XEP-0472 §4.2): the account's own microblog by default, whose node is made or kept at -access with persist_items and max_items max through publish-options (configured and published again where the node differs). Unless -comments 0, a comments node urn:xmpp:microblog:0:comments/<id> is made on pubsub.<domain> (access and publish model open) and linked from the entry (<link rel='replies' title='comments'/>); a service that will not make it leaves the post without one. After it is published an attachments node is made for it on the feed's service (XEP-0470 §5.1; a service that makes its own refuses, which is fine), and the account follows both. Given -id it replaces that post, keeping its <published/> and its comments node (an edit). Answers the item id.",
+          "doc": "Publish a post on a feed as an Atom entry (XEP-0472 §4.2): the account's own microblog by default, whose node is made or kept at -access with persist_items and max_items max through publish-options (configured and published again where the node differs). Unless -comments 0, a comments node urn:xmpp:microblog:0:comments/<id> is made on pubsub.<domain> (access and publish model open) and linked from the entry (<link rel='replies' title='comments'/>); a service that will not make it leaves the post without one. After it is published an attachments node is made for it on the feed's service (XEP-0470 §5.1; a service that makes its own refuses, which is fine), and the account follows both. Given -id it replaces that post, keeping its <published/> and its comments node (an edit). Answers the item id. Since 1.3.0 the account's first new post on its own microblog also writes the node's XEP-0277 §5 metadata item (id 0, a <feed/> titled \"<localpart>'s microblog\", the account its author) when the node lacks one, once (kept in the store). Since 1.3.0 a post without enclosures to any feed but the account's own microblog first reads the feed node's disco#info (kept for the session), and one whose pubsub#type is XEP-0472's gallery profile (urn:xmpp:pubsub-social-feed:gallery:1) is refused in words: every item there carries a picture.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7924,23 +7957,26 @@
             "comments": {"type": "bool", "required": false, "doc": "Whether to open a comments node for the post; 1 when left out."},
             "content": {"type": "string", "required": false, "doc": "The longer text below the title."},
             "enclosures": {"type": "list<string>", "required": false, "doc": "Since 1.2.0. Media URLs (an XEP-0363 upload's) as <link rel='enclosure'/>, a gallery's pictures."},
+            "geoloc": {"type": "list<double>", "required": false, "doc": "Since 1.3.0. Where the post was written: {latitude longitude} in decimal degrees (WGS84), written as XEP-0080's <geoloc/> inside the entry (XEP-0277 §6)."},
             "id": {"type": "string", "required": false, "doc": "The post to replace; a new post when left out."},
             "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
             "links": {"type": "list<string>", "required": false, "doc": "URIs to link from the post (<link rel='related'/>)."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."},
             "reply_to": {"type": "string", "required": false, "doc": "The post or comment this answers, as its MicroblogPost.uri (<thr:in-reply-to/>)."},
             "title": {"type": "string", "required": true, "doc": "The post's text, or its title when content is given."},
-            "via": {"type": "string", "required": false, "doc": "Repost: the original's MicroblogPost.uri (<link rel='via'/>), its author kept as the entry's."}
+            "via": {"type": "string", "required": false, "doc": "Repost: the original's MicroblogPost.uri (<link rel='via'/>), its author kept as the entry's."},
+            "xhtml": {"type": "string", "required": false, "doc": "Since 1.3.0. Rich content in place of content (XEP-0277 §2.3.1, XEP-0472 §4.2.1): XHTML markup, a <div xmlns='http://www.w3.org/1999/xhtml'/> or a fragment to go inside one, cleaned to XEP-0071's recommended profile (as MicroblogPost.xhtml is) and published as <content type='xhtml'/>. Refused beside content, over 65536 characters, when it does not parse, or when nothing is left once cleaned."}
           },
           "reply": "string"
         },
         "react": {
           "kind": "request",
-          "doc": "Set the account's XEP-0470 attachments on a post: its reactions (emoji, each once, at most 32) and whether it has noticed the post (a \"like\"). The account's one item on the post's attachments node (its id the account's bare JID) is read, what is given replaced, and every attachment this library does not know kept, then published again; with nothing left it is retracted. A post whose publisher made no attachments node takes none: that is the error.",
+          "doc": "Set the account's XEP-0470 attachments on a post: its reactions (emoji, each once, at most 32) and whether it has noticed the post (a \"like\"). The account's one item on the post's attachments node (its id the account's bare JID) is read, what is given replaced, and every attachment this library does not know kept, then published again; with nothing left it is retracted. An item whose publisher made no attachments node takes none: that is the error (the node is never made by the one attaching, XEP-0470 §4.1). Since 1.3.0 any item, through item.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "id": {"type": "string", "required": false, "doc": "The post's item id; or item."},
+            "item": {"type": "string", "required": false, "doc": "Since 1.3.0. Any item's id on jid's node (XEP-0470 works on any pubsub item: a comment on its comments node, a gallery's picture, an item of any node), in place of id; its attachments node is urn:xmpp:pubsub-attachments:1/<the item's xmpp: URI> as for a post. One of id and item is required."},
             "jid": {"type": "jid", "required": false, "doc": "The post's feed service; the account's own when left out."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."},
             "noticed": {"type": "bool", "required": false, "doc": "Noticed or not; left out, it stays."},
@@ -7986,7 +8022,7 @@
         },
         "unsubscribe": {
           "kind": "request",
-          "doc": "Stop following a feed subscribe followed.",
+          "doc": "Stop following a feed subscribe followed. Since 1.3.0 the feed's kept posts go with it (not a contact's microblog, which +notify keeps bringing).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8031,7 +8067,7 @@
           }
         },
         "Post": {
-          "doc": "A post was published or edited on a feed the account reads: a contact's microblog (+notify), one it follows (subscribe), or its own (here or on another device). A notification without its payload is fetched first.",
+          "doc": "A post was published or edited on a feed the account reads: a contact's microblog (+notify), one it follows (subscribe), or its own (here or on another device). A notification without its payload is fetched first. Since 1.3.0 told once per post and version: a notification of an item the store holds unchanged (a last item sent again, a fetch of what a notification brought) is not told again; a posts read tells the posts new to the store.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -8041,7 +8077,7 @@
           }
         },
         "Retracted": {
-          "doc": "A post was retracted from a feed the account reads.",
+          "doc": "A post was retracted from a feed the account reads. Since 1.3.0 the post leaves the store too.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -12246,7 +12282,7 @@
       }
     },
     "stories": {
-      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is this device's.",
+      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is the account's since 1.3.0 (this device's before): a sealed list of ours, urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md), kept in step with its other devices.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/stories.tcl"],
       "methods": {
@@ -12272,7 +12308,7 @@
         },
         "mark_viewed": {
           "kind": "request",
-          "doc": "Mark a story viewed on this device (Story.viewed); the account's other devices are not told.",
+          "doc": "Mark a story viewed (Story.viewed). Since 1.3.0 for the account: the view is kept until the story expires and published, sealed, to the account's other devices (urn:tacky:stories-viewed:0, joined by union there; a device without an OMEMO identity keeps it to itself); before, this device's only.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12283,7 +12319,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max). It is retracted when it expires. Answers the story's id.",
+          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max, and since 1.3.0 XEP-0501 §4.1.1's pubsub#type urn:xmpp:pubsub-social-feed:stories:0 and pubsub#item_expire from expires; a service refusing those two is asked again without them). It is retracted when it expires. The node's item_expire is the latest publish's. Answers the story's id.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12305,7 +12341,7 @@
           }
         },
         "Retracted": {
-          "doc": "A story was retracted by its publisher; a host drops it. An expired story is not told: its Story.expires says when to drop it.",
+          "doc": "A story was retracted by its publisher, or (since 1.3.0) one kept here expired: at its Story.expires, or at the first <Ready> after it when the account was away (before 1.3.0 an expiry went untold). A host drops it. The account's own expire by their retraction, told by its notification.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

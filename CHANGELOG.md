@@ -111,6 +111,41 @@ Internal
 - A Matrix chat whose room a device knows only from the Megolm session
   of our own carbon counts as encrypted (it counted as plain, and that
   device's next send went the plain way).
+- `microblog create_feed` makes a community's feed with
+  `pubsub#deliver_payloads false` (XEP-0472's base profile); its
+  notifications name the item alone and are fetched before `<Post>`.
+- The account's first new post on its microblog writes the node's
+  XEP-0277 metadata item (id 0, a `<feed/>`) when the node lacks one;
+  `microblog feed` reads it (MicroblogFeed `atom_id`, `author`,
+  `author_jid`, `updated`, and its title where the node has none).
+- `microblog publish -geoloc {lat lon}` puts the post's place in its
+  entry (XEP-0277 §6); MicroblogPost gains `lat` and `lon`.
+- `microblog publish -xhtml` publishes rich content (`<content
+  type='xhtml'>`, any feed). MicroblogPost `xhtml` is now sanitised to
+  XEP-0071's recommended elements and safe links, bounded, and comes
+  from the content as well as the title (before: the title's markup as
+  it came).
+- `microblog publish` refuses a post without enclosures to a gallery
+  feed (XEP-0472's gallery profile, read from the node's disco#info).
+- `microblog posts` takes `-after` (an RSM page forwards); new
+  `microblog posts_page` answers a MicroblogPage: the posts with the
+  service's RSM `first`, `last` and `count`.
+- `microblog react` and `microblog attachments` take `-item`: any
+  pubsub item of the node named, not only a post (XEP-0470).
+- The account's store keeps the posts of its own, its contacts' and
+  followed feeds (at most 512 a feed); `microblog posts` and
+  `posts_page` answer from it while not connected, and `<Post>` is told
+  once per post and version (a read also tells what is new to it).
+- `stories publish` gives the stories node XEP-0501's `pubsub#type` and
+  `pubsub#item_expire` (from `-expires`); a contact's story expires by
+  their node's `pubsub#item_expire` (its disco#info meta-data), a day
+  when it names none (`Story.expires`).
+- `stories mark_viewed` is the account's: views go to its other devices
+  through a sealed list of ours, `urn:tacky:stories-viewed:0`
+  (docs/protocol/stories-viewed-0.md), joined by union, each until its
+  story expires.
+- `stories <Retracted>` also tells a kept story that expired, at its
+  expiry or at the first `<Ready>` after it.
 
 ## 1.2.15 — 2026-11-17
 

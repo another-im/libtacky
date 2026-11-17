@@ -1198,16 +1198,18 @@ snit::type tacky_pubsub {
                     [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
-    # For the modules too. $page {max M before B after A}: with before or
-    # after, an RSM page (XEP-0059, §6.5.4); with max alone, max_items (the
-    # newest M, §6.5.7).
+    # For the modules too. $page {max M before B after A ?rsm 1?}: with
+    # before or after, or rsm 1 (since 1.3.0, microblog posts_page: the
+    # first page as RSM's), an RSM page (XEP-0059, §6.5.4); with max alone,
+    # max_items (the newest M, §6.5.7).
     method Items {service node page ids command onerror} {
         set max [dict getdef $page max ""]
         if {$max ne "" && ![string is entier -strict $max]} {
             Failed $onerror "pubsub items: -max is not a number: \"$max\""
             return
         }
-        set rsm [expr {[dict exists $page before] || [dict exists $page after]}]
+        set rsm [expr {[dict exists $page before] || [dict exists $page after]
+            || [dict getdef $page rsm 0]}]
         set attrs [list -node $node]
         if {$max ne "" && !$rsm && ![llength $ids]} { lappend attrs -max_items $max }
         set payload [j pubsub -ns $NS {

@@ -975,6 +975,23 @@ reads made before the mark keeps it. A secret chat's mark stays here.
 Whether the built-in `unread` tag should take marked chats is the hosts'
 call (they apply TagFilter themselves); not done.
 
+**Social feeds (2026-11-17, since 1.3.0).** Round r13's lane SOC. The
+posts of the feeds the account reads as its own (its microblog, a
+contact's, one followed) are kept in the existing pep_items table (the
+feed's service as publisher; our own microblog's payload the `<entry/>`,
+which the XEP-0227 backup exports, any other the `<item/>` with its
+publisher stamp), 512 a feed: no new table, no schema version. `<Post>`
+is told once per post and version. `posts` keeps its list reply and takes
+`-after`; the RSM `<set/>` echo is `posts_page`'s (MicroblogPage), so no
+host breaks. A post's xhtml is sanitised to XEP-0071's recommended profile
+both ways, never rendered. deliver_payloads false goes on the community
+feeds `create_feed` makes, not on our PEP microblog. Stories' viewed state
+is a sealed list of ours, urn:tacky:stories-viewed:0, merged by union
+(`-merge 1`, the stamp moved past the other's when ours has more) rather
+than last-writer-wins, since a view is never taken back; a reader's story
+lifetime is the publisher node's pubsub#item_expire from its disco#info
+meta-data (the configuration is the owner's to read), a day without it.
+
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
 Under `attachment_autofetch` `contacts` a sender must be at subscription

@@ -17,6 +17,8 @@ set common [tacky_env -mock conn -account $acc -capture-emit 1 -extra-setup {
     $::_client conn fire_ready 0
     $::_client conn clear
     $::_client roster StoreItem [j item -jid alice@test.example.com -subscription both]
+    set ::st_answered {}
+    array unset ::st_expire
 }]
 
 proc st_last {} { lindex [$::_client conn get_written] end }
@@ -25,6 +27,7 @@ proc st_answer {{type result} {script {}}} {
     set from [xsearch $iq -get @to]
     $::_client conn feed [uplevel 1 [list j iq -type $type -id [xsearch $iq -get @id] -from $from $script]]
     update
+    st_disco
 }
 proc st_refuse {condition} {
     st_answer error [list j error -type cancel [list j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas]]
@@ -64,6 +67,33 @@ proc st_notify {from script} {
         j event -ns $::PSE { j items -node $::SN $script }
     }]]
     update
+    st_disco
+}
+# Answer every disco#info of a stories node not answered yet (the node's
+# item_expire, since 1.3.0): its meta-data names ::st_expire($jid) when set.
+set ::st_answered {}
+proc st_disco {} {
+    foreach iq [$::_client conn get_written] {
+        set q [lindex [xsearch $iq query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$q eq "" || [xsearch $q -get @node] ne $::SN} continue
+        set id [xsearch $iq -get @id]
+        if {$id in $::st_answered} continue
+        lappend ::st_answered $id
+        set to [xsearch $iq -get @to]
+        $::_client conn feed [j iq -type result -id $id -from $to {
+            j query -ns http://jabber.org/protocol/disco#info -node $::SN {
+                j identity -category pubsub -type leaf
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                    j field -var pubsub#type { j value -body $::SN }
+                    if {[info exists ::st_expire($to)]} {
+                        j field -var pubsub#item_expire { j value -body $::st_expire($to) }
+                    }
+                }
+            }
+        }]
+        update
+    }
 }
 
 test stories-the-node-and-its-notify-are-advertised \
@@ -102,7 +132,59 @@ test stories-an-uploaded-story-is-published-and-its-expiry-kept \
             [lmap f [xsearch $pub pubsub publish-options x field] { xsearch $f -get @var }] \
             [lindex $::st_r 0] [expr {[xsearch $pub pubsub publish item -get @id] eq $id}] \
             [expr {abs([dict get $own $id] - [clock seconds] - 3600) < 5}]
-    } -result {urn:xmpp:pubsub-social-feed:stories:0 https://up.example/beach.jpg image/jpeg {At the beach} {FORM_TYPE pubsub#access_model pubsub#persist_items pubsub#max_items} ok 1 1}
+    } -result {urn:xmpp:pubsub-social-feed:stories:0 https://up.example/beach.jpg image/jpeg {At the beach} {FORM_TYPE pubsub#type pubsub#access_model pubsub#item_expire pubsub#persist_items pubsub#max_items} ok 1 1}
+
+test stories-the-node-is-typed-and-expires-as-asked \
+    {our story's publish-options give the node XEP-0501 §4.1.1's pubsub#type and pubsub#item_expire from -expires (since 1.3.0); a service refusing them is asked again with access model, persist_items and max_items alone} \
+    {*}$common -body {
+        set ::st_r NONE
+        $::_client stories OnUploaded /tmp/beach.jpg {} 7200 \
+            {apply {{r} { set ::st_r [list ok $r] }}} {apply {{m} { set ::st_r [list error $m] }}} \
+            https://up.example/beach.jpg
+        set first [st_last]
+        set opts [lmap f [xsearch $first pubsub publish-options x field] {
+            list [xsearch $f -get @var] [xsearch $f value -get body]
+        }]
+        st_refuse not-acceptable
+        set second [st_last]
+        st_answer
+        list [lrange $opts 1 3] [lmap f [xsearch $second pubsub publish-options x field] { xsearch $f -get @var }] \
+            [xsearch $second pubsub publish item -get @id] [lindex $::st_r 0]
+    } -match glob -result {{{pubsub#type urn:xmpp:pubsub-social-feed:stories:0} {pubsub#access_model presence} {pubsub#item_expire 7200}} {FORM_TYPE pubsub#access_model pubsub#persist_items pubsub#max_items} * ok}
+
+test stories-a-contacts-node-says-how-long-a-story-lives \
+    {a contact's story expires after the item_expire their node's disco#info meta-data names (since 1.3.0), bounded to a week; asked once a session; a node naming none keeps a day} \
+    {*}$common -body {
+        set ::st_expire(alice@test.example.com) 3600
+        st_notify alice@test.example.com { j #as-is [st_item a1 60] }
+        st_notify alice@test.example.com { j #as-is [st_item a2 60] }
+        set ::st_expire(bob@test.example.com) 99999999
+        $::_client roster StoreItem [j item -jid bob@test.example.com -subscription both]
+        st_notify bob@test.example.com { j #as-is [st_item b1 60] }
+        $::_client roster StoreItem [j item -jid carol@test.example.com -subscription both]
+        st_notify carol@test.example.com { j #as-is [st_item c1 60] }
+        set asked 0
+        foreach iq [$::_client conn get_written] {
+            if {[xsearch $iq -get @to] eq "alice@test.example.com"
+                    && [xsearch $iq query -ns http://jabber.org/protocol/disco#info -get @node] eq $::SN} { incr asked }
+        }
+        list $asked [lmap e [st_events <Published>] {
+            set st [dict get $e -story]
+            list [dict get $st id] [expr {[dict get $st expires] - [dict get $st published]}]
+        }]
+    } -result {1 {{a1 3600} {a2 3600} {b1 604800} {c1 86400}}}
+
+test stories-a-story-older-than-its-nodes-lifetime-is-left-out \
+    {a story published longer ago than its node's item_expire is neither told nor listed (since 1.3.0)} \
+    {*}$common -body {
+        set ::st_expire(alice@test.example.com) 600
+        st_notify alice@test.example.com { j #as-is [st_item a1 1200]; j #as-is [st_item a2 60] }
+        st_call list -acc $acc -jid alice@test.example.com
+        st_answer result [list j pubsub -ns $::PS [list j items -node $::SN [string cat \
+            [list j #as-is [st_item a1 1200]] \n [list j #as-is [st_item a2 60]]]]]
+        list [lmap e [st_events <Published>] { dict get [dict get $e -story] id }] \
+            [lmap st [lindex $::st_r 1] { dict get $st id }]
+    } -result {a2 a2}
 
 test stories-a-story-entry-names-its-author \
     {M7: the published entry carries <author/> with our name and xmpp: URI (RFC 4287 4.1.2)} \
@@ -211,3 +293,34 @@ test stories-a-story-stamped-in-the-future-lives-a-day-from-now \
         list [expr {[dict get $s published] <= [clock seconds]}] \
             [expr {[dict get $s expires] <= [clock seconds] + 86400}]
     } -result {1 1}
+
+test stories-a-kept-story-that-expires-is-told-retracted \
+    {a contact's story kept here is told as <Retracted> once its expiry comes (since 1.3.0), and is gone from the list} \
+    {*}$common -body {
+        set ::st_expire(alice@test.example.com) 60
+        st_notify alice@test.example.com { j #as-is [st_item a1 59]; j #as-is [st_item a2 10] }
+        set before [st_events <Retracted>]
+        set until [expr {[clock milliseconds] + 5000}]
+        while {![llength [st_events <Retracted>]] && [clock milliseconds] < $until} {
+            after 50 { set ::st_tick 1 }; vwait ::st_tick
+        }
+        set kept [dict keys [set [$::_client.stories info vars Seen]]]
+        list $before [st_events <Retracted>] $kept
+    } -result {{} {{-jid alice@test.example.com -id a1}} {{alice@test.example.com a2}}}
+
+test stories-a-story-that-expired-while-away-is-told-at-ready \
+    {a kept story whose expiry passed while the account was away (read from the store) is told as <Retracted> at the next <Ready> (since 1.3.0) and dropped from the store} \
+    {*}$common -body {
+        set now [clock seconds]
+        set old [dict create [list alice@test.example.com a9] [dict create id a9 jid alice@test.example.com \
+            url https://up.example/a9.jpg mime image/jpeg caption {} published [expr {$now - 90000}] \
+            expires [expr {$now - 3600}] viewed 0]]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] stories seen $old]]
+        set [$::_client.stories info vars Loaded] 0
+        set [$::_client.stories info vars Seen] {}
+        $::_client stories OnReady
+        list [st_events <Retracted>] \
+            [[$::_client store] module_get_text [$::_client account_id] stories seen]
+    } -result {{{-jid alice@test.example.com -id a9}} {}}
+
