@@ -976,6 +976,13 @@ snit::type tacky_mls {
 
     # -- outgoing ---------------------------------------------------------------
 
+    # Whether what is sent to $chatJid (a room, or room?join) is sealed by
+    # MLS (message.tcl: then not by OMEMO too).
+    method seals {chatJid} {
+        if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} room]} { return 0 }
+        expr {[dict exists $Rooms $room] && [dict get $Rooms $room on]}
+    }
+
     proc IsOutside {child} {
         foreach {tag ns} $OUTSIDE {
             if {[dict get $child tag] eq $tag && [dict getdef $child ns jabber:client] eq $ns} { return 1 }

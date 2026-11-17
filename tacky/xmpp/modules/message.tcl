@@ -5927,6 +5927,11 @@ snit::type tacky_message {
     # fails -- never goes in clear on a guess (the user's rule,
     # 2026-09-25: an error and a retry).
     method OutgoingEncMode {chatJid msgType} {
+        # A room MLS is on for (mls.tcl, since 1.3.0) is sealed by MLS at
+        # the write, never OMEMO inside it as well.
+        if {$msgType eq "groupchat" && [$client has mls] && [$client mls seals $chatJid]} {
+            return ""
+        }
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
             return omemo
         }

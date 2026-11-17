@@ -1,0 +1,231 @@
+# MLS for rooms (mls.tcl, urn:tacky:mls:0, a build with WITH_MLS=1) against
+# a real server: htdev owns a members-only, non-anonymous room, mlsb is a
+# member (tests/servers/_lib.sh); `enable` sends a bodyless commit the room
+# relays, a welcome reaches mlsb, both read each other's sealed messages,
+# and a third device of htdev that was away during the enable joins from
+# the archives: the welcome from its own, and it reads what is said after.
+# Per server the suite records (as test results) whether the bodyless
+# commit is relayed and in the room's archive, and whether a key-package
+# item is readable by a non-contact.
+#
+# Skipped, saying why, by a build without tacky::mls.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::mls_int {
+
+    variable HOST example.local
+    variable TIMEOUT 30000
+    variable A htdev@example.local
+    variable B mlsb@example.local
+    variable NS urn:tacky:mls:0
+    variable ROOM ""
+    variable C ""
+    variable Seq 0
+    variable TwinDir ""
+
+    ::tcltest::testConstraint mlsBuilt [expr {![catch {package require tacky::mls}]}]
+    if {![::tcltest::testConstraint mlsBuilt]} {
+        puts "test_mls.tcl: skipped: this build has no tacky::mls (make it with WITH_MLS=1)"
+    }
+
+    proc settle {ms} {
+        set v [namespace current]::_settled[incr [namespace current]::Seq]
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 30000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[uplevel 1 [list expr $script]]} return
+            settle 100
+        }
+        error "never true within ${ms} ms: $script"
+    }
+
+    proc c {acc} { tacky client $acc }
+
+    proc call {args} {
+        variable TIMEOUT
+        set var [namespace current]::_call[incr [namespace current]::Seq]
+        set $var ""
+        {*}$args \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var [expr {2 * $TIMEOUT}]
+        return [set $var]
+    }
+
+    proc joinAs {client room nick} {
+        $client muc join -jid $room -nick $nick
+        waitUntil {[$client muc is_joined -jid $room]}
+    }
+
+    # A third session of htdev outside tacky's account table, its store in
+    # $dir (kept between two of them: the same OMEMO and MLS device).
+    proc twin {name dir resource} {
+        variable HOST
+        set c [tacky_client [namespace current]::$name -username htdev \
+            -password htdevpass -host $HOST -resource $resource -owner ::tacky \
+            -cache-dir [file join $dir cache] -data-dir [file join $dir data] \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $c connect
+        waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
+        return $c
+    }
+
+    # The room's bodyless MLS messages in its archive, as $client reads it:
+    # their types.
+    proc archived {client room} {
+        set v [namespace current]::_mam[incr [namespace current]::Seq]
+        set $v ""
+        $client mam queryChat $room -before {} -max 50 -command [list apply {{v r} {
+            set out {}
+            foreach m [dict getdef $r messages {}] {
+                set mls [lindex [xsearch $m mls -ns urn:tacky:mls:0] 0]
+                if {$mls ne ""} { lappend out [xsearch $mls -get @type] }
+            }
+            set $v [list ok $out]
+        }} $v]
+        wait_var $v 20000
+        return [lindex [set $v] 1]
+    }
+
+    proc row {client chat body} {
+        foreach m [dict get [$client message messagestore get latest $chat] messages] {
+            if {[::test::helpers::msgText $m] eq $body} { return $m }
+        }
+        return ""
+    }
+
+    proc ready {client room} {
+        dict get [$client mls status -jid $room] ready
+    }
+
+    proc setup {{withC 0}} {
+        variable A
+        variable B
+        variable C
+        variable ROOM
+        variable TIMEOUT
+        variable TwinDir
+        server_tacky
+        foreach acc [list $A $B] {
+            set user [jid username $acc]
+            tacky account add -acc $acc -password ${user}pass -domain example.local -username $user
+            tacky account enable -acc $acc
+        }
+        wait_events [lmap acc [list $A $B] { list message <CatchupDone> -acc $acc -jid "" }] $TIMEOUT
+        foreach acc [list $A $B] { waitUntil {[[c $acc] omemo device_id] != 0} }
+        if {$withC} {
+            # The third device comes up once (its OMEMO device listed, its
+            # key packages published) and goes, before the enable.
+            set TwinDir [file tempdir tacky-mls-twin]
+            set C [twin devc $TwinDir devc-[clock microseconds]]
+            waitUntil {[$C omemo device_id] != 0}
+            waitUntil {[llength [dict keys [$C mls Kps]]] >= 11}
+            settle 2000
+            set C [[namespace current]::closeTwin]
+        }
+        set ROOM "mls-[clock microseconds]@conference.example.local"
+        set a [c $A]
+        joinAs $a $ROOM owner
+        wait_call $a muc create_instant -jid $ROOM
+        set form [wait_call $a muc get_config -jid $ROOM]
+        wait_call $a muc set_config -jid $ROOM -form [::tacky::forms::apply $form \
+            {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+        waitUntil {[dict get [$a muc PrivacyOf $ROOM] members_only]}
+        wait_call $a muc affiliation -jid $ROOM -target $B -affiliation member
+        joinAs [c $B] $ROOM bee
+    }
+
+    proc closeTwin {} {
+        variable C
+        if {$C ne ""} { catch {$C destroy} }
+        return ""
+    }
+
+    proc cleanup {} {
+        variable C
+        variable TwinDir
+        if {$C ne ""} { catch {$C destroy} }
+        set C ""
+        server_tacky_destroy
+        if {$TwinDir ne ""} { catch {file delete -force $TwinDir} }
+        set TwinDir ""
+    }
+
+    set common {
+        -constraints {withServer mlsBuilt}
+        -cleanup { ::test::mls_int::cleanup }
+    }
+
+    test mls-int-enable-the-room-relays-the-commit-and-both-read \
+        {htdev turns MLS on: the bodyless commit is relayed (htdev's group is ready only once it came back), mlsb joins by the welcome, a message each way is read as mls, and the room's archive holds the commit} \
+        {*}$common -setup { ::test::mls_int::setup } -body {
+            variable A
+            variable B
+            variable ROOM
+            set a [c $A]
+            set b [c $B]
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [dict get [$a mls status -jid $ROOM] epoch] >= 1} 60000
+            waitUntil {[ready $b $ROOM]} 60000
+            set one "sealed from htdev [clock microseconds]"
+            tacky message send -acc $A -chat ${ROOM}?join -body $one
+            waitUntil {[row $b ${ROOM}?join $one] ne ""} 60000
+            set two "sealed from mlsb [clock microseconds]"
+            tacky message send -acc $B -chat ${ROOM}?join -body $two
+            waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
+            set inArchive [archived $b $ROOM]
+            list $enabled [dict get [$a mls status -jid $ROOM] people] [dict get [$b mls status -jid $ROOM] members] \
+                [dict get [row $b ${ROOM}?join $one] encryption] [dict get [row $a ${ROOM}?join $two] encryption] \
+                [expr {"commit" in $inArchive}] [expr {"application" in $inArchive}]
+        } -result {{ok {}} 2 2 mls mls 1 1}
+
+    test mls-int-a-key-package-item-is-readable-by-a-non-contact \
+        {mlsb (no contact of htdev) reads htdev's key-package items: the open PEP node} \
+        {*}$common -setup { ::test::mls_int::setup } -body {
+            variable A
+            variable B
+            set a [c $A]
+            set b [c $B]
+            waitUntil {[llength [dict keys [$a mls Kps]]] >= 11}
+            set v ::test::mls_int::_kps
+            set $v ""
+            $b mls Packages $A [list apply {{v items} { set $v [list ok $items] }} $v]
+            wait_var $v 20000
+            set items [lindex [set $v] 1]
+            list [expr {[llength $items] >= 11}] [llength [lmap it $items { if {![dict get $it last]} continue; set it }]] \
+                [regexp {^kp-} [dict get [lindex $items 0] id]]
+        } -result {1 1 1}
+
+    test mls-int-a-device-away-during-the-enable-joins-from-the-archives \
+        {a third device of htdev, its key packages published before and offline during the enable, is added; back, it joins by the welcome its account's archive kept, and reads what mlsb says next} \
+        {*}$common -setup { ::test::mls_int::setup 1 } -body {
+            variable A
+            variable B
+            variable C
+            variable ROOM
+            variable TwinDir
+            set a [c $A]
+            set b [c $B]
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
+            set added [dict get [$a mls status -jid $ROOM] members]
+            set C [twin devc2 $TwinDir devc-[clock microseconds]]
+            waitUntil {[ready $C $ROOM]} 90000
+            joinAs $C $ROOM cee
+            set line "for all three [clock microseconds]"
+            tacky message send -acc $B -chat ${ROOM}?join -body $line
+            waitUntil {[row $C ${ROOM}?join $line] ne ""} 60000
+            list $enabled $added [dict get [$C mls status -jid $ROOM] members] \
+                [dict get [row $C ${ROOM}?join $line] encryption]
+        } -result {{ok {}} 3 3 mls}
+}
+
+cleanupTests

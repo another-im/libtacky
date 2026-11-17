@@ -809,3 +809,24 @@ test mls-a-member-device-not-pinned-yet-is-fetched-first {a member device whose 
         while {![llength $::refused] && [clock milliseconds] < $end} { mls_settle }
         list $before $::refused [expr {[$::_client omemo Fingerprint $bob 502] ne ""}] [llength [mls_written commit]]
     } -result {{} ok 1 1}
+
+test mls-a-room-mls-is-on-for-is-not-sealed-by-omemo-as-well {a send to a room MLS is on for is built in the clear for MLS to seal at the write, even where OMEMO is on for the room; before and after, OMEMO's choice stands} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        # OMEMO says yes for every chat, as it does for a private room.
+        set p ::tacky_omemo::Snit_methodIsEnabled
+        set saved [list [info args $p] [info body $p]]
+        proc $p [lindex $saved 0] {return 1}
+        try {
+            set before [$::_client message OutgoingEncMode ${room}?join groupchat]
+            mls_started [list $peer]
+            set on [$::_client message OutgoingEncMode ${room}?join groupchat]
+            set other [$::_client message OutgoingEncMode other@conference.example.com?join groupchat]
+            $::_client mls disable -jid $room
+            set after [$::_client message OutgoingEncMode ${room}?join groupchat]
+        } finally {
+            proc $p {*}$saved
+        }
+        list $before $on $other $after
+    } -result {omemo {} omemo omemo}
