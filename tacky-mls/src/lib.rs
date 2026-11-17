@@ -67,6 +67,8 @@ pub enum Processed {
         epoch: u64,
         /// Whether this device is still a member.
         active: bool,
+        /// Who committed it: their credential's identity.
+        committer: Vec<u8>,
     },
     /// A proposal, kept for a later commit.
     Proposal,
@@ -186,10 +188,57 @@ impl Device {
 
     /// A fresh key package, to publish: someone adds this device to a group with it, once.
     pub fn key_package(&self) -> Result<Vec<u8>, Error> {
-        let bundle = KeyPackage::builder()
-            .build(CIPHERSUITE, &self.provider, &self.signer, self.credential())
-            .map_err(err("the key package"))?;
-        MlsMessageOut::from(bundle.key_package().clone()).tls_serialize_detached().map_err(err("writing the key package"))
+        Ok(self.key_package_with(false)?.0)
+    }
+
+    /// A fresh key package and its hash reference (RFC 9420 §5.2, what a
+    /// welcome names it by). A `last_resort` one (RFC 9750's, OpenMLS's
+    /// `LastResortExtension`) is kept after a welcome used it, so it opens
+    /// any number of welcomes until it is replaced; any other is used once.
+    pub fn key_package_with(&self, last_resort: bool) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        // The leaf states it understands the last-resort extension, which a
+        // last-resort package carries (a package carrying an extension its
+        // own leaf does not list does not validate).
+        let mut builder = KeyPackage::builder()
+            .leaf_node_capabilities(Capabilities::new(None, None, Some(&[ExtensionType::LastResort]), None, None));
+        if last_resort {
+            builder = builder.mark_as_last_resort();
+        }
+        let bundle = builder.build(CIPHERSUITE, &self.provider, &self.signer, self.credential()).map_err(err("the key package"))?;
+        let reference = bundle.key_package().hash_ref(self.provider.crypto()).map_err(err("the key package's reference"))?;
+        let bytes = MlsMessageOut::from(bundle.key_package().clone()).tls_serialize_detached().map_err(err("writing the key package"))?;
+        Ok((bytes, reference.as_slice().to_vec()))
+    }
+
+    /// Forget a key package this device made, by its reference: one
+    /// replaced, whose welcome will not come any more.
+    pub fn forget_key_package(&self, reference: &[u8]) -> Result<(), Error> {
+        use openmls_traits::storage::StorageProvider as _;
+        // A reference is a TLS variable-length vector on the wire.
+        let wire = tls_codec::VLBytes::new(reference.to_vec()).tls_serialize_detached().map_err(err("the reference"))?;
+        let reference = KeyPackageRef::tls_deserialize_exact(&wire[..]).map_err(err("the reference"))?;
+        self.provider.storage().delete_key_package(&reference).map_err(err("forgetting the key package"))
+    }
+
+    /// The hash reference of a key package (it verifies first).
+    pub fn key_package_ref(key_package: &[u8]) -> Result<Vec<u8>, Error> {
+        let message = MlsMessageIn::tls_deserialize_exact(key_package).map_err(err("the key package"))?;
+        let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+            return Err(Error("not a key package".into()));
+        };
+        let crypto = openmls_rust_crypto::RustCrypto::default();
+        let package = package.validate(&crypto, ProtocolVersion::Mls10).map_err(err("the key package"))?;
+        Ok(package.hash_ref(&crypto).map_err(err("the key package's reference"))?.as_slice().to_vec())
+    }
+
+    /// The key packages a welcome is for, by their references: which of
+    /// this device's a welcome used up.
+    pub fn welcome_refs(welcome: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
+        let message = MlsMessageIn::tls_deserialize_exact(welcome).map_err(err("the welcome"))?;
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            return Err(Error("not a welcome".into()));
+        };
+        Ok(welcome.secrets().iter().map(|s| s.new_member().as_slice().to_vec()).collect())
     }
 
     /// A new group with this device its only member.
@@ -209,6 +258,18 @@ impl Device {
     /// The group's epoch.
     pub fn epoch(&self, group_id: &[u8]) -> Result<u64, Error> {
         self.with(group_id, |g| Ok(g.epoch().as_u64()))
+    }
+
+    /// The leaves: each one's index, identity and signature key.
+    pub fn leaves(&self, group_id: &[u8]) -> Result<Vec<(u32, Vec<u8>, Vec<u8>)>, Error> {
+        self.with(group_id, |g| {
+            Ok(g.members().map(|m| (m.index.u32(), m.credential.serialized_content().to_vec(), m.signature_key)).collect())
+        })
+    }
+
+    /// This device's own leaf index in the group.
+    pub fn own_leaf(&self, group_id: &[u8]) -> Result<u32, Error> {
+        self.with(group_id, |g| Ok(g.own_leaf_index().u32()))
     }
 
     /// The members: each one's identity and signature key.
@@ -253,6 +314,52 @@ impl Device {
         commit.tls_serialize_detached().map_err(err("writing the commit"))
     }
 
+    /// A commit that adds the devices of `key_packages` (and the welcome
+    /// for them), or one that removes the leaves `remove` (by index), or
+    /// with neither an empty commit whose path alone refreshes this
+    /// device's leaf (RFC 9420 §12.4: a commit with no proposals carries a
+    /// path). Pending, as [`Device::add`]'s. Adds and removes are two
+    /// commits: OpenMLS 0.6 puts only one kind of proposal inline in a
+    /// commit, and a proposal by reference would have to travel beside it.
+    pub fn commit(&self, group_id: &[u8], key_packages: &[Vec<u8>], remove: &[u32]) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
+        if !key_packages.is_empty() && !remove.is_empty() {
+            return Err(Error("adds and removes are two commits".into()));
+        }
+        if !key_packages.is_empty() {
+            let (commit, welcome) = self.add(group_id, key_packages)?;
+            return Ok((commit, Some(welcome)));
+        }
+        let commit = self.with(group_id, |group| {
+            if remove.is_empty() {
+                let (commit, _, _) = group
+                    .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
+                    .map_err(err("updating"))?;
+                return Ok(commit);
+            }
+            let own = group.own_leaf_index().u32();
+            if remove.contains(&own) {
+                return Err(Error("a device cannot remove itself".into()));
+            }
+            let leaves: Vec<LeafNodeIndex> = remove.iter().map(|&l| LeafNodeIndex::new(l)).collect();
+            Ok(group.remove_members(&self.provider, &self.signer, &leaves).map_err(err("removing"))?.0)
+        })?;
+        Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, None))
+    }
+
+    /// Forget the group: this device is out of it (it dropped a group the
+    /// room did not take, or leaves for a fresh welcome).
+    pub fn delete(&self, group_id: &[u8]) -> Result<(), Error> {
+        let mut groups = self.groups.lock().map_err(err("the groups"))?;
+        let group = match groups.remove(group_id) {
+            Some(g) => Some(g),
+            None => MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id)).map_err(err("reading the group"))?,
+        };
+        if let Some(mut group) = group {
+            group.delete(self.provider.storage()).map_err(err("forgetting the group"))?;
+        }
+        Ok(())
+    }
+
     /// Apply this device's own pending commit: the group saw it first.
     pub fn merge(&self, group_id: &[u8]) -> Result<u64, Error> {
         self.with(group_id, |group| {
@@ -263,19 +370,26 @@ impl Device {
 
     /// Drop this device's own pending commit: another one came first.
     pub fn discard(&self, group_id: &[u8]) -> Result<(), Error> {
-        self.with(group_id, |group| group.clear_pending_commit(self.provider.storage()).map_err(err("discarding")))
+        self.with(group_id, |group| {
+            group.clear_pending_commit(self.provider.storage()).map_err(err("discarding"))?;
+            group.clear_pending_proposals(self.provider.storage()).map_err(err("discarding"))
+        })
     }
 
-    /// Join the group a welcome names; its id.
+    /// Join the group a welcome names; its id. A group of that id this
+    /// device was in is dropped first: the welcome replaces it (a device
+    /// that fell out of step and asked to be added again).
     pub fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, Error> {
         let message = MlsMessageIn::tls_deserialize_exact(welcome).map_err(err("the welcome"))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(Error("not a welcome".into()));
         };
-        let group = StagedWelcome::new_from_welcome(&self.provider, &Self::join_config(), welcome, None)
-            .map_err(err("the welcome"))?
-            .into_group(&self.provider)
-            .map_err(err("joining"))?;
+        let processed =
+            ProcessedWelcome::new_from_welcome(&self.provider, &Self::join_config(), welcome).map_err(err("the welcome"))?;
+        let id = processed.unverified_group_info().group_id().as_slice().to_vec();
+        let staged = processed.into_staged_welcome(&self.provider, None).map_err(err("the welcome"))?;
+        self.delete(&id)?;
+        let group = staged.into_group(&self.provider).map_err(err("joining"))?;
         let id = group.group_id().as_slice().to_vec();
         self.groups.lock().map_err(err("the groups"))?.insert(id.clone(), group);
         Ok(id)
@@ -309,7 +423,7 @@ impl Device {
                 ProcessedMessageContent::ApplicationMessage(m) => Ok(Processed::Application { sender, plaintext: m.into_bytes() }),
                 ProcessedMessageContent::StagedCommitMessage(staged) => {
                     group.merge_staged_commit(&self.provider, *staged).map_err(err("applying the commit"))?;
-                    Ok(Processed::Commit { epoch: group.epoch().as_u64(), active: group.is_active() })
+                    Ok(Processed::Commit { epoch: group.epoch().as_u64(), active: group.is_active(), committer: sender })
                 }
                 ProcessedMessageContent::ProposalMessage(p) => {
                     group.store_pending_proposal(self.provider.storage(), *p).map_err(err("keeping the proposal"))?;

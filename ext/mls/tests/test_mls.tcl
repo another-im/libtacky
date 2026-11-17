@@ -50,8 +50,27 @@ check "garbage is no message" {[catch {mls process $a "not mls"}]}
 
 lassign [mls remove $a $room bob@example.org/2] commit
 mls merge $a $room
-check "the removed device hears it is out" {[mls process $b $commit] eq {commit 2 0}}
+check "the removed device hears it is out, and from whom" {[mls process $b $commit] eq {commit 2 0 alice@example.org/1}}
 check "and is in the group no more" {[mls has $b $room] eq "0"}
+
+# Key packages by reference; a commit by leaf; an update; a group forgotten.
+lassign [mls key_package $c 1] kp ref
+check "a key package comes with its reference" {[lindex [mls key_package_ref $kp] 0] eq $ref && [string length $ref] == 32}
+lassign [mls commit $a $room 1 $kp] commit welcome
+mls merge $a $room
+check "a welcome names the packages it is for" {[mls welcome_refs $welcome] eq [list $ref]}
+check "the device joins by it" {[lindex [mls join $c $welcome] 0] eq $room}
+set leaves [mls leaves $a $room]
+check "leaves are index, identity and key" {[llength $leaves] == 6 && [lindex $leaves 4] eq "carol@example.org/3/vouched"}
+check "own_leaf is one of them" {[lindex [mls own_leaf $c $room] 0] eq [lindex $leaves 3]}
+lassign [mls commit $c $room 0] update none
+mls merge $c $room
+check "an empty commit is an update, no welcome" {$none eq "" && [lindex [mls process $a $update] 0] eq "commit"}
+lassign [mls commit $a $room 0 [lindex $leaves 3]] out
+mls merge $a $room
+check "a commit by leaf removes" {[lrange [mls process $c $out] 0 2] eq {commit 5 0}}
+mls delete $c $room
+check "a deleted group is gone" {[mls has $c $room] eq "0"}
 
 if {$fails} { puts "\n$fails failed"; exit 1 }
 puts "\nall ok"

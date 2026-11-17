@@ -62,6 +62,8 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             let (identity, key) = Device::key_package_identity(arg(args, 0)?)?;
             return Ok(vec![identity, key]);
         }
+        "key_package_ref" => return Ok(vec![Device::key_package_ref(arg(args, 0)?)?]),
+        "welcome_refs" => return Device::welcome_refs(arg(args, 0)?),
         "peek" => {
             let (group, epoch, handshake) = Device::peek(arg(args, 0)?)?;
             return Ok(vec![group, dec(epoch), flag(handshake)]);
@@ -73,13 +75,44 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         "save" => vec![device.save()?],
         "identity" => vec![device.identity().to_vec()],
         "signature_key" => vec![device.signature_key()],
-        "key_package" => vec![device.key_package()?],
+        "key_package" => {
+            let (package, reference) = device.key_package_with(args.get(1).is_some_and(|a| *a == b"1"))?;
+            vec![package, reference]
+        }
+        "forget_key_package" => {
+            device.forget_key_package(arg(args, 1)?)?;
+            vec![]
+        }
         "create" => {
             device.create(arg(args, 1)?)?;
             vec![]
         }
         "has" => vec![flag(device.has(arg(args, 1)?))],
         "epoch" => vec![dec(device.epoch(arg(args, 1)?)?)],
+        "leaves" => device
+            .leaves(arg(args, 1)?)?
+            .into_iter()
+            .flat_map(|(index, identity, key)| [dec(u64::from(index)), identity, key])
+            .collect(),
+        "own_leaf" => vec![dec(u64::from(device.own_leaf(arg(args, 1)?)?))],
+        "commit" => {
+            // commit H GROUP N KEYPACKAGE*N LEAF...
+            let n = number(arg(args, 2)?)? as usize;
+            let packages: Vec<Vec<u8>> = args.iter().skip(3).take(n).map(|a| a.to_vec()).collect();
+            if packages.len() != n {
+                return Err(Error("too few arguments".into()));
+            }
+            let mut leaves = Vec::new();
+            for a in args.iter().skip(3 + n) {
+                leaves.push(u32::try_from(number(a)?).map_err(|_| Error("not a leaf".into()))?);
+            }
+            let (commit, welcome) = device.commit(arg(args, 1)?, &packages, &leaves)?;
+            vec![commit, welcome.unwrap_or_default()]
+        }
+        "delete" => {
+            device.delete(arg(args, 1)?)?;
+            vec![]
+        }
         "members" => device.members(arg(args, 1)?)?.into_iter().flat_map(|(identity, key)| [identity, key]).collect(),
         "add" => {
             let packages: Vec<Vec<u8>> = args.iter().skip(2).map(|a| a.to_vec()).collect();
@@ -99,7 +132,7 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         "encrypt" => vec![device.encrypt(arg(args, 1)?, arg(args, 2)?)?],
         "process" => match device.process(arg(args, 1)?)? {
             Processed::Application { sender, plaintext } => vec![b"application".to_vec(), sender, plaintext],
-            Processed::Commit { epoch, active } => vec![b"commit".to_vec(), dec(epoch), flag(active)],
+            Processed::Commit { epoch, active, committer } => vec![b"commit".to_vec(), dec(epoch), flag(active), committer],
             Processed::Proposal => vec![b"proposal".to_vec()],
         },
         _ => return Err(Error(format!("no such operation: {op}"))),

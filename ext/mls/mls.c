@@ -12,21 +12,31 @@
  *   save H                             -> {STATE}  (every secret is in it)
  *   identity H | signature_key H       -> {BYTES}
  *   set_identity H IDENTITY            (for what is made from now on)
- *   key_package H                      -> {KEYPACKAGE}
+ *   key_package H ?LAST?               -> {KEYPACKAGE REF}  (LAST 1: a last-resort one)
+ *   forget_key_package H REF           (one replaced: its welcome opens no more)
  *   key_package_identity KEYPACKAGE    -> {IDENTITY KEY}  (it verifies)
+ *   key_package_ref KEYPACKAGE         -> {REF}
+ *   welcome_refs WELCOME               -> {REF ...}  (the packages it is for)
  *   create H GROUP
  *   has H GROUP                        -> {1|0}
  *   epoch H GROUP                      -> {N}
  *   members H GROUP                    -> {IDENTITY KEY ...}
+ *   leaves H GROUP                     -> {INDEX IDENTITY KEY ...}
+ *   own_leaf H GROUP                   -> {INDEX}
+ *   commit H GROUP N KEYPACKAGE*N LEAF ...
+ *                                      -> {COMMIT WELCOME}  (pending; adds, or
+ *                                         removes, or neither: an update;
+ *                                         WELCOME empty when nobody is added)
+ *   delete H GROUP                     (the group forgotten)
  *   add H GROUP KEYPACKAGE ...         -> {COMMIT WELCOME}  (pending)
  *   remove H GROUP IDENTITY ...        -> {COMMIT}          (pending)
  *   merge H GROUP                      -> {EPOCH}  (our pending commit counts)
  *   discard H GROUP                    (another commit came first)
- *   join H WELCOME                     -> {GROUP}
+ *   join H WELCOME                     -> {GROUP}  (replaces a group of that id)
  *   encrypt H GROUP PLAINTEXT          -> {MESSAGE}
  *   peek MESSAGE                       -> {GROUP EPOCH HANDSHAKE}
  *   process H MESSAGE                  -> {application SENDER PLAINTEXT}
- *                                       | {commit EPOCH ACTIVE} | {proposal}
+ *                                       | {commit EPOCH ACTIVE COMMITTER} | {proposal}
  *
  * tacky/xmpp/mls.tcl gives them names. An operation that fails raises with
  * -errorcode {TACKY tacky::mls 2 CRYPTO} and the crate's reason; a call that

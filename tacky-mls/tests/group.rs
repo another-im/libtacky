@@ -38,7 +38,7 @@ fn three_devices_speak_and_survive_a_restart() {
     // Bob adds Carol; Alice follows the commit.
     let (commit, welcome) = bob.add(ROOM, &[carol.key_package().unwrap()]).unwrap();
     assert_eq!(bob.merge(ROOM).unwrap(), 2);
-    assert_eq!(alice.process(&commit).unwrap(), Processed::Commit { epoch: 2, active: true });
+    assert!(matches!(alice.process(&commit).unwrap(), Processed::Commit { epoch: 2, active: true, .. }));
     carol.join(&welcome).unwrap();
     assert_eq!(carol.members(ROOM).unwrap().len(), 3);
 
@@ -65,7 +65,7 @@ fn of_two_commits_for_one_epoch_the_group_takes_the_first() {
     let (_bobs, _) = bob.add(ROOM, &[dave.key_package().unwrap()]).unwrap();
     alice.merge(ROOM).unwrap();
     bob.discard(ROOM).unwrap();
-    assert_eq!(bob.process(&alices).unwrap(), Processed::Commit { epoch: 2, active: true });
+    assert!(matches!(bob.process(&alices).unwrap(), Processed::Commit { epoch: 2, active: true, .. }));
     carol.join(&carols_welcome).unwrap();
 
     // Bob adds Dave again, on the epoch the group is in now.
@@ -89,9 +89,118 @@ fn a_removed_device_reads_nothing_after() {
 
     let commit = alice.remove(ROOM, &[b"bob@example.org/2".to_vec()]).unwrap();
     alice.merge(ROOM).unwrap();
-    assert_eq!(bob.process(&commit).unwrap(), Processed::Commit { epoch: 2, active: false });
+    assert!(matches!(bob.process(&commit).unwrap(), Processed::Commit { epoch: 2, active: false, .. }));
     assert!(!bob.has(ROOM));
     let after = alice.encrypt(ROOM, b"without bob").unwrap();
     assert!(bob.process(&after).is_err());
     assert_eq!(alice.members(ROOM).unwrap().len(), 1);
+}
+
+#[test]
+fn a_commit_adds_or_removes_and_an_empty_one_updates() {
+    let alice = Device::new(b"alice@example.org/1").unwrap();
+    let bob = Device::new(b"bob@example.org/2").unwrap();
+    let carol = Device::new(b"carol@example.org/3").unwrap();
+    alice.create(ROOM).unwrap();
+    let (_, welcome) = alice.commit(ROOM, &[bob.key_package().unwrap()], &[]).unwrap();
+    alice.merge(ROOM).unwrap();
+    bob.join(&welcome.unwrap()).unwrap();
+    let bob_leaf = bob.own_leaf(ROOM).unwrap();
+    assert!(alice.leaves(ROOM).unwrap().iter().any(|(i, id, _)| *i == bob_leaf && id == b"bob@example.org/2"));
+    // Adds and removes are two commits.
+    assert!(alice.commit(ROOM, &[carol.key_package().unwrap()], &[bob_leaf]).is_err());
+    let (commit, none) = alice.commit(ROOM, &[], &[bob_leaf]).unwrap();
+    assert!(none.is_none());
+    alice.merge(ROOM).unwrap();
+    assert!(matches!(bob.process(&commit).unwrap(), Processed::Commit { active: false, ref committer, .. } if committer == b"alice@example.org/1"));
+    let (_, welcome) = alice.commit(ROOM, &[carol.key_package().unwrap()], &[]).unwrap();
+    alice.merge(ROOM).unwrap();
+    carol.join(&welcome.unwrap()).unwrap();
+    assert_eq!(alice.members(ROOM).unwrap().len(), 2);
+    // Nobody can remove itself.
+    assert!(alice.commit(ROOM, &[], &[alice.own_leaf(ROOM).unwrap()]).is_err());
+    // An empty commit: a new epoch, nobody added, no welcome.
+    let (update, none) = carol.commit(ROOM, &[], &[]).unwrap();
+    assert!(none.is_none());
+    assert_eq!(carol.merge(ROOM).unwrap(), 4);
+    assert!(matches!(alice.process(&update).unwrap(), Processed::Commit { epoch: 4, active: true, .. }));
+    let m = alice.encrypt(ROOM, b"after the update").unwrap();
+    assert_eq!(said(carol.process(&m).unwrap()).1, b"after the update");
+}
+
+#[test]
+fn a_last_resort_package_opens_two_welcomes_and_a_one_time_one_only_one() {
+    let alice = Device::new(b"alice@example.org/1").unwrap();
+    let bob = Device::new(b"bob@example.org/2").unwrap();
+    let (once, once_ref) = bob.key_package_with(false).unwrap();
+    let (last, last_ref) = bob.key_package_with(true).unwrap();
+    assert_eq!(Device::key_package_ref(&once).unwrap(), once_ref);
+    assert_ne!(once_ref, last_ref);
+    let rooms: [&[u8]; 4] = [b"r1@c.example.org", b"r2@c.example.org", b"r3@c.example.org", b"r4@c.example.org"];
+    for r in rooms {
+        alice.create(r).unwrap();
+    }
+    let (_, w1) = alice.add(rooms[0], &[once.clone()]).unwrap();
+    alice.merge(rooms[0]).unwrap();
+    let (_, w2) = alice.add(rooms[1], &[once]).unwrap();
+    alice.merge(rooms[1]).unwrap();
+    assert_eq!(Device::welcome_refs(&w1).unwrap(), vec![once_ref.clone()]);
+    bob.join(&w1).unwrap();
+    assert!(bob.join(&w2).is_err());
+    let (_, w3) = alice.add(rooms[2], &[last.clone()]).unwrap();
+    alice.merge(rooms[2]).unwrap();
+    let (_, w4) = alice.add(rooms[3], &[last]).unwrap();
+    alice.merge(rooms[3]).unwrap();
+    bob.join(&w3).unwrap();
+    bob.join(&w4).unwrap();
+    // Forgotten, the last-resort package opens nothing more.
+    bob.forget_key_package(&last_ref).unwrap();
+    alice.create(b"r5@c.example.org").unwrap();
+    let (_, w5) = alice.add(b"r5@c.example.org", &[bob.key_package_with(true).unwrap().0]).unwrap();
+    bob.join(&w5).unwrap();
+}
+
+#[test]
+fn a_welcome_for_a_group_held_replaces_it() {
+    let alice = Device::new(b"alice@example.org/1").unwrap();
+    let bob = Device::new(b"bob@example.org/2").unwrap();
+    alice.create(ROOM).unwrap();
+    let (_, w) = alice.add(ROOM, &[bob.key_package().unwrap()]).unwrap();
+    alice.merge(ROOM).unwrap();
+    bob.join(&w).unwrap();
+    let bob_leaf = alice.leaves(ROOM).unwrap().into_iter().find(|(_, id, _)| id == b"bob@example.org/2").unwrap().0;
+    // Bob fell out of step; Alice takes the old leaf out and adds it anew.
+    alice.commit(ROOM, &[], &[bob_leaf]).unwrap();
+    alice.merge(ROOM).unwrap();
+    let (_, w) = alice.commit(ROOM, &[bob.key_package().unwrap()], &[]).unwrap();
+    alice.merge(ROOM).unwrap();
+    assert_eq!(bob.join(&w.unwrap()).unwrap(), ROOM);
+    assert_eq!(bob.epoch(ROOM).unwrap(), 3);
+    let m = alice.encrypt(ROOM, b"back").unwrap();
+    assert_eq!(said(bob.process(&m).unwrap()).1, b"back");
+    // Gone, the group is not there.
+    bob.delete(ROOM).unwrap();
+    assert!(!bob.has(ROOM));
+}
+
+#[test]
+fn garbage_is_an_error_never_a_panic() {
+    let alice = Device::new(b"alice@example.org/1").unwrap();
+    alice.create(ROOM).unwrap();
+    let good = alice.key_package().unwrap();
+    let mut inputs: Vec<Vec<u8>> = vec![vec![], vec![0], vec![0xff; 300]];
+    for i in (0..good.len()).step_by(7) {
+        let mut flipped = good.clone();
+        flipped[i] ^= 0x41;
+        inputs.push(flipped);
+        inputs.push(good[..i].to_vec());
+    }
+    for bytes in &inputs {
+        let _ = Device::key_package_identity(bytes);
+        let _ = Device::key_package_ref(bytes);
+        let _ = Device::peek(bytes);
+        let _ = Device::welcome_refs(bytes);
+        let _ = alice.process(bytes);
+        let _ = alice.join(bytes);
+    }
 }
