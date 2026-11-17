@@ -369,6 +369,8 @@ namespace eval conversation {
     }
 
     proc Clear {} {
+        variable newest
+        set newest {0 ""}
         .body.conv.log configure -state normal
         .body.conv.log delete 1.0 end
         .body.conv.log configure -state disabled
@@ -379,6 +381,7 @@ namespace eval conversation {
             list $m [dict get $m timestamp]
         }]] {
             Append [lindex $msg 0]
+            Newest [lindex $msg 0]
         }
         MarkRead
     }
@@ -386,7 +389,16 @@ namespace eval conversation {
     # A message stored for this chat: ours echoed back as well as theirs.
     proc New {ev} {
         Append [dict get $ev -message]
+        Newest [dict get $ev -message]
         MarkRead
+    }
+
+    # The newest row shown, by its stamp: its id is what MarkRead names.
+    variable newest {0 ""}
+    proc Newest {m} {
+        variable newest
+        set ts [dict get $m timestamp]
+        if {$ts > [lindex $newest 0]} { set newest [list $ts [dict get $m id]] }
     }
 
     # A send moved on: `sent`, `delivered`, or failed with a reason. The row
@@ -429,17 +441,19 @@ namespace eval conversation {
     }
 
     # Our read watermark follows the newest row, so the unread count in the
-    # chat list (and on our other devices) goes down. Two calls without
-    # `-command`: in this interpreter a method answers in place, which is
-    # the short form for a value needed at once. (`-command` is the form
-    # that also works when Tacky runs in a thread or a child process.)
+    # chat list (and on our other devices) goes down. A row is named by its
+    # id (Message.id). A call without `-command`: in this interpreter a
+    # method answers in place, the short form for a fire-and-forget call.
+    # (`-command` is the form that also works when Tacky runs in a thread
+    # or a child process.)
     proc MarkRead {} {
         variable chat
         variable acc
+        variable newest
         if {$chat eq ""} return
-        set newest [tacky message max_timestamp -acc $acc -chat $chat]
-        if {$newest eq "" || $newest == 0} return
-        tacky message mark_own_read -acc $acc -chat $chat -timestamp $newest
+        set id [lindex $newest 1]
+        if {$id eq ""} return
+        tacky message mark_own_read -acc $acc -chat $chat -id $id
     }
 
     # `message send` stores the row first (a <New> for this chat draws it)

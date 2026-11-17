@@ -374,6 +374,26 @@ test message-id-on-confirmed {a confirmed send's <Confirmed> names the row by th
             [expr {[dict get $e -id] eq [dict get $row id]}]
     } -result {1 1}
 
+test message-id-newtimestamp-is-documented-as-sent \
+    {<Confirmed> still carries -newtimestamp in 1.3, and the schema says so: deprecated, still sent in 1.3, removed in 1.4 (FABLE-REVIEW L22), on the event's field and Message's} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set res [$::_client message messagestore store [list [dict create timestamp [expr {[dict get $row timestamp] - 5000000}] \
+            chat_jid alice@example.com from_jid $acc body hi server_id s2 \
+            own_id [dict get $row own_id] raw_xml ""]]]
+        set ev [mx_heard message <Confirmed> {
+            $::_client message HandleConfirmation alice@example.com [dict get $res confirmed]
+        }]
+        set f [open [file join [file dirname [file normalize [info script]]] .. .. schema tacky.schema.json]]
+        fconfigure $f -encoding utf-8
+        set schema [read $f]
+        close $f
+        set docs [regexp -all -inline {"newtimestamp": \{[^\}]*\}} $schema]
+        list [dict exists [lindex $ev end] -newtimestamp] [llength $docs] \
+            [llength [lsearch -all -regexp $docs {still sent in 1\.3, to be removed in 1\.4}]] \
+            [regexp {removed in 1\.3\)} $schema]
+    } -result {1 2 2 0}
+
 test message-id-on-expired {with preserve_history off <Expired> carries the deleted row's id as message_id, its wire id as id} \
     {*}$mx_common -body {
         tacky setting set -key preserve_history -value 0

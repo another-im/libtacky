@@ -1773,19 +1773,32 @@ not instead of it: `ChatEntry.space` stays the room's word (so a host that
 showed it still does) and `space_verified` says whether the space's items
 list the room; the check reads a kept space or asks the space's items once
 a session (at most MaxChecks 200 spaces), on muc's `<RoomInfo>` and
-`<Space>`. Those items are asked of the service the room names, which may
-be another server's: it is the room's own word that sends us there, as a
-room's disco#info does. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
+`<Space>`. Those items are asked only of our own server's pubsub service
+(FABLE-REVIEW M9, overturning RMT-2): the claim is the room owner's to
+write, and asking the service it names, on every connection, would show
+any JID they chose our full JID and each time we come online (no
+phone-home). A claim of another service's space is decided from a kept
+space alone, else stays `space_verified` false with nothing sent. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
 **XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
 OTH of r13).** Held invoices are module_state rows (module payment, key
 inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
 read at <Ready> (payment.tcl Load); a refused message's goes once its row
 is no longer failed payment-required, and a CAPTCHA's is never written. A
-refused IQ's handler is taken from iq.tcl (`iq take`, the same answer keys
-as feed) and held with the invoice: the caller hears the paid retry's
-answer, or the refusal on dismiss, lapse or the bound; nothing else waits
-on an invoice. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
+refused IQ's handler is held in iq.tcl (`iq hold`, the same answer keys
+as feed) for the paid retry: the caller hears the retry's answer, or the
+refusal on dismiss, lapse or the bound. Held only for a request the host
+asked for (FABLE-REVIEW M7, overturning OTH-1): iq.tcl marks a request
+made while a host's call runs (tacky_call counts ::tacky_host_calls) or
+with -payable 1, and disco's shared ask passes -payable 0; any other (a
+MAM page, a disco#info waiter) hears the refusal at once as in 1.2, the
+invoice held beside it, its paid retry's result a <Receipt>. A held
+request keeps its clock: its own timeout answers it with the refusal it
+was held on, and so do `iq failAll` and the iq module's destructor; `pay`
+takes the handler back (`iq unhold`) and the retry's request and clock
+take over, a retry refused again holding it on the retry's (`iq hold
+STANZA HANDLER`). A host call that issues its IQ only from a later
+answer (after a disco) is not marked: its caller hears the refusal at once. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
 `pay` with the session in it and the <payment/> inside <captcha/>
 (captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
 
@@ -1852,7 +1865,18 @@ A localpart is deliberately NOT held to IdentifierClass's ban on symbols
 and punctuation: ejabberd and Prosody prepare with nodeprep, which lets
 `♚` or `¿` into a registered name, and a stricter check here would refuse
 every stanza from such a user. The Rust `text::precis_check` does
-IdentifierClass strictly for a host that wants it.
+IdentifierClass strictly for a host that wants it. The PRECIS check is
+for what WE write, never the receive gate (FABLE-REVIEW M1, extending SWP
+A1): `jid valid`, which ~230 receive paths ask, refuses only what
+stringprep refuses as well (controls, noncharacters, the separators, the
+lengths), since nodeprep and resourceprep pass a middle dot outside
+`l·l`, a katakana middle dot without kana, a tatweel, a Hangul filler and
+code points newer than the tables, and 1.2 showed such occupants; `jid
+why` and `valid-account` (account add, sign-in, invitation links) and our
+own nick at `muc join` apply it. A host method's JID argument
+(TackyNormJid) stays on `valid`: it is mostly an address the host was
+told, and refusing it would leave such a contact unreachable. NFC applies
+everywhere.
 
 **`-timestamp` removed (1.3.0, lane SWP of r13).** A method names a stored
 message by `-id` (Message.id) alone; message.tcl's RowArgs refuses a

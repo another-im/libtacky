@@ -263,15 +263,22 @@ proc TackyNormJid {module method a v} {
 # error the way tackymethod routes its own, instead of letting it escape into
 # a background handler: nothing times out a request, so an escaped error
 # leaves the caller with no reply at all.
+# While a host's call runs, ::tacky_host_calls counts it: an IQ a module
+# sends meanwhile is the host's request, whose caller a payment refusal may
+# hold for the paid retry (iq.tcl -payable, XEP-0518 payment.tcl); one sent
+# later, from an answer or a timer, is the library's own.
+set ::tacky_host_calls 0
 proc tacky_call {backend module method args} {
     # The JIDs prepared inside the catch: a refused one is the call's
     # error, answered as any other.
+    incr ::tacky_host_calls
     set code [catch {
         if {[catch {dict size $args}] == 0} {
             set args [tacky_norm_jids $module $method {*}$args]
         }
         $backend $module $method {*}$args
     } result opts]
+    incr ::tacky_host_calls -1
     # Not `return -options` on success: -level 0 evaluates in place instead of
     # unwinding, so the error branches below would run too.
     if {$code == 0} {

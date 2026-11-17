@@ -27,10 +27,12 @@
 #                                            the info node's form ({} when none)
 #   ::tacky::mix::mix_sender NICK JID     -> the <mix><nick/><jid/></mix> a
 #                                            channel adds to a message
-#   ::tacky::mix::parse_mix_sender NODE   -> {nick jid} of a message's <mix/>
-#                                            (core:1, else core:0: mix_of),
-#                                            {} when it has none
-#   ::tacky::mix::mix_of NODE             -> that <mix/> node, "" for none
+#   ::tacky::mix::parse_mix_sender NODE ?STAMP? -> {nick jid} of a message's
+#                                            <mix/> (mix_of), {} when it has none
+#   ::tacky::mix::mix_of NODE ?STAMP?     -> the channel's own <mix/> node, ""
+#                                            for none or an ambiguous one
+#   ::tacky::mix::mix_namespaces NODE     -> the <mix/> namespaces a message
+#                                            carries (core:0, core:1)
 #   ::tacky::mix::proxy_jid ID CHANNEL ?RESOURCE? -> "ID#local@domain[/RESOURCE]"
 #   ::tacky::mix::parse_proxy_jid JID     -> {id channel resource}, {} for a JID
 #                                            that is not one
@@ -166,19 +168,40 @@ proc ::tacky::mix::mix_sender {nick jid} {
     }
 }
 
-proc ::tacky::mix::parse_mix_sender {node} {
-    set m [::tacky::mix::mix_of $node]
+proc ::tacky::mix::parse_mix_sender {node {stamp ""}} {
+    set m [::tacky::mix::mix_of $node $stamp]
     if {$m eq ""} { return {} }
     dict create nick [xsearch $m nick -get body] jid [xsearch $m jid -get body]
 }
 
-# A message's <mix/> of urn:xmpp:mix:core:1, else of urn:xmpp:mix:core:0,
-# which ejabberd 26.09's mod_mix writes on every message it sends (its
-# answers to the core:1 requests are core:1); "" when it has neither.
-proc ::tacky::mix::mix_of {node} {
-    set m [xsearch $node mix -ns $::tacky::mix::NS_CORE -get node]
-    if {$m eq ""} { set m [xsearch $node mix -ns $::tacky::mix::NS_CORE0 -get node] }
-    return $m
+# The <mix/> the channel stamped on a message, "" when it has none or the
+# stamp is ambiguous. A channel adds its own <mix/> to every message it
+# relays, but a sender can put one of its own in the other namespace that
+# survives the stamp (ejabberd 26.09's mod_mix replaces by name and
+# namespace, and stamps urn:xmpp:mix:core:0), so the sender's nick, JID
+# and <submission-id/> could otherwise be anyone's. STAMP is the namespace
+# the channel is known to stamp in (mix.tcl learns it from a message
+# carrying one namespace alone): only that one is read. With STAMP "" the
+# core:0 one is the channel's when there is one (ejabberd as it is today),
+# else the core:1 one. Two <mix/> in the namespace read is no stamp to go
+# by: "".
+proc ::tacky::mix::mix_of {node {stamp ""}} {
+    if {$stamp ne ""} {
+        set ms [xsearch $node mix -ns $stamp]
+    } else {
+        set ms [xsearch $node mix -ns $::tacky::mix::NS_CORE0]
+        if {![llength $ms]} { set ms [xsearch $node mix -ns $::tacky::mix::NS_CORE] }
+    }
+    if {[llength $ms] != 1} { return "" }
+    lindex $ms 0
+}
+
+proc ::tacky::mix::mix_namespaces {node} {
+    set out {}
+    foreach ns [list $::tacky::mix::NS_CORE0 $::tacky::mix::NS_CORE] {
+        if {[llength [xsearch $node mix -ns $ns]]} { lappend out $ns }
+    }
+    return $out
 }
 
 proc ::tacky::mix::proxy_jid {id channel {resource ""}} {

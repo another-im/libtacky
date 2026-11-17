@@ -10,6 +10,7 @@ if 0 {
     $client iq request -payload $payload -command $command -to $jid
     $client iq respond -for $stanza -payload [j query -ns ...]
     $client iq failAll $text    ;# answer every pending request with an error
+    $client iq hold $stanza ?$handler?  ;# withhold a host request's refusal (XEP-0518)
 
     A request handler that fails answers by the rule of tacky/xmpp/fail.tcl,
     which the component's router shares: an error raised by
@@ -95,6 +96,19 @@ snit::type iq {
     variable Timers
     variable Pending
 
+    # The requests made while the host's call that asked for them ran
+    # (tacky_call counts ::tacky_host_calls), or with -payable 1: only
+    # their callers may be held for a payment (`hold`). Keyed like
+    # ResponseHandlers.
+    variable Payable
+
+    # Requests whose refusal payment.tcl holds back for a paid retry
+    # (`hold`, XEP-0518): {handler refusal} keyed like ResponseHandlers,
+    # their Pending entry and clock kept. The request's own timeout, failAll
+    # and the destructor answer the handler with the refusal; `unhold`
+    # hands the handler back for the retry, `answerHeld` answers it now.
+    variable Held
+
     # Whether there is a session to send on. It picks which of the two clocks
     # above a pending request is on, and switching it moves every one of them
     # (`live`): a stream that drops must not time out a request that stream
@@ -126,6 +140,12 @@ snit::type iq {
             after cancel $Timers($key)
         }
         foreach id $Refusals { after cancel $id }
+        # A held caller is answered: nothing else will (FABLE-REVIEW M7).
+        foreach key [array names Held] {
+            if {[catch {$self answerHeld $key} err]} {
+                jlog warn "iq: a held request's handler threw: $err"
+            }
+        }
     }
 
     # Invoke when we receive an incoming stanza
@@ -228,20 +248,79 @@ snit::type iq {
     # The handler of the request $stanza (a result or an error) answers,
     # taken off this module as feed would take it, and not called: its
     # timer stops and feed will find nobody waiting for the answer; "" when
-    # no request of ours is waiting for it. payment.tcl takes the caller of
-    # an IQ a service refused until paid (XEP-0518), so that `pay`'s retry
-    # answers it (since 1.3.0).
+    # no request of ours is waiting for it. payment.tcl takes its own paid
+    # retry's handler when the retry is refused again (XEP-0518, since
+    # 1.3.0).
     method take {stanza} {
+        set key [$self WaitingKey $stanza]
+        if {$key eq ""} { return "" }
+        set handler $ResponseHandlers($key)
+        $self Forget $key
+        return $handler
+    }
+
+    # Use: $client iq peek $stanza -> the handler $stanza would answer, ""
+    # for none.
+    method peek {stanza} {
+        set key [$self WaitingKey $stanza]
+        if {$key eq ""} { return "" }
+        return $ResponseHandlers($key)
+    }
+
+    # The key of the request of ours $stanza (a result or an error)
+    # answers, "" for none.
+    method WaitingKey {stanza} {
         lassign [xsearch $stanza -get {@type @id @from}] type_ id from
         if {$type_ ni {result error}} { return "" }
         foreach key [$self AnswerKeys $from $id] {
-            if {[info exists ResponseHandlers($key)]} {
-                set handler $ResponseHandlers($key)
-                $self Forget $key
-                return $handler
-            }
+            if {[info exists ResponseHandlers($key)]} { return $key }
         }
         return ""
+    }
+
+    # Use: $client iq hold $stanza ?$handler?
+    # XEP-0518 (payment.tcl, since 1.3.0): $stanza, a refusal asking a
+    # payment, is withheld from the request's handler, which waits for the
+    # paid retry instead (`unhold`) -- but no longer than the request's own
+    # timeout, when it hears $stanza after all, nor past failAll or this
+    # module's end, which answer it the same. Only a request the host asked
+    # for (Payable); with $handler, the request's handler is replaced by it
+    # whatever made the request (the paid retry of a host's request, refused
+    # again: the host's caller waits on). Answers a key for unhold and
+    # answerHeld, "" when nothing was held: the refusal then goes to the
+    # handler as any answer does (an internal caller -- disco, MAM paging --
+    # is answered at once, FABLE-REVIEW M7).
+    method hold {stanza {handler ""}} {
+        set key [$self WaitingKey $stanza]
+        if {$key eq ""} { return "" }
+        if {$handler eq ""} {
+            if {![info exists Payable($key)]} { return "" }
+            set handler $ResponseHandlers($key)
+        }
+        unset ResponseHandlers($key)
+        set Held($key) [list $handler $stanza]
+        return $key
+    }
+
+    # Use: $client iq unhold $key -> the held handler, taken off with its
+    # request and clock (for the paid retry to answer); "" when it was
+    # answered already.
+    method unhold {key} {
+        if {![info exists Held($key)]} { return "" }
+        set handler [lindex $Held($key) 0]
+        unset Held($key)
+        $self Forget $key
+        return $handler
+    }
+
+    # Use: $client iq answerHeld $key: the held handler hears the refusal
+    # it was held on, now (dismissed, lapsed); nothing when it was answered.
+    method answerHeld {key} {
+        if {![info exists Held($key)]} return
+        lassign $Held($key) handler stanza
+        unset Held($key)
+        $self Forget $key
+        {*}$handler $stanza
     }
 
     # A request handler threw (see the header): answer with the condition
@@ -354,11 +433,18 @@ snit::type iq {
         $self CancelTimer $key
         unset -nocomplain Pending($key)
         unset -nocomplain ResponseHandlers($key)
+        unset -nocomplain Payable($key)
     }
 
     # Answer with the error stanza a refusing server would have sent, so
-    # existing error branches handle it unchanged.
+    # existing error branches handle it unchanged; a held request with the
+    # refusal it was held on (no paid retry came in its time).
     method OnTimeout {key} {
+        if {[info exists Held($key)]} {
+            unset -nocomplain Timers($key)
+            $self answerHeld $key
+            return
+        }
         $self AnswerError $key wait remote-server-timeout "No response from the server"
     }
 
@@ -374,6 +460,12 @@ snit::type iq {
     method failAll {text} {
         foreach id $Refusals { after cancel $id }
         set Refusals {}
+        # A held request (`hold`) hears the refusal it was held on.
+        foreach key [array names Held] {
+            if {[catch {$self answerHeld $key} err]} {
+                jlog error "iq: a held request's handler threw: $err"
+            }
+        }
         for {set round 0} {$round < 32} {incr round} {
             set keys [lmap key [array names ResponseHandlers] {
                 expr {[info exists Pending($key)] ? $key : [continue]}
@@ -442,6 +534,8 @@ snit::type iq {
     # Use: iq request get|set -payload $payload -command $command -to $jid
     # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
     # -timeout overrides -default-timeout for this request; 0 waits forever.
+    # -payable 1 (default: whether a host's call is running, tacky_call)
+    # lets a payment refusal hold its caller (`hold`); 0 never.
     # Returns the request's id (the one given, or the one made here), so the
     # caller can know the request again on the wire (client.tcl unregister
     # watches the server's ack for it).
@@ -462,6 +556,10 @@ snit::type iq {
         }
         set key [Key $opts(-to) $opts(-id)]
         set ResponseHandlers($key) $opts(-command)
+        if {![info exists opts(-payable)]} {
+            set opts(-payable) [expr {[info exists ::tacky_host_calls] && $::tacky_host_calls > 0}]
+        }
+        if {$opts(-payable)} { set Payable($key) 1 } else { unset -nocomplain Payable($key) }
         if {![info exists opts(-timeout)]} {
             set opts(-timeout) $options(-default-timeout)
         }

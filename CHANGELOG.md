@@ -3,6 +3,22 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
+  deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
+- XEP-0503 §5.5: a room's claimed space is checked only against our own
+  server's pubsub service or a space we keep; a claim naming another
+  service is left `space_verified` false and nothing is sent to it.
+- RFC 7622: a received JID is no longer held to PRECIS, so an occupant
+  or contact whose name a stringprep server let through (a middle dot,
+  a katakana middle dot, a tatweel, a Hangul filler) is shown again as
+  in 1.2; the PRECIS check applies to what we write (`account add` and
+  sign-in, invitation links, our nick at `muc join`).
+- MIX: a channel message is ours only from our own participant id; a
+  `<submission-id/>` only picks which pending send it confirms, so
+  another participant's forged one stays their row under their nick.
+  Only the channel's own `<mix/>` stamp is read (core:0 beside a
+  sender's core:1 on ejabberd 26.09, else the namespace the channel is
+  seen to stamp alone).
 - XEP-0503 spaces: `spaces list` keeps what it read and follows the
   space nodes' notifications (`<Changed>` on each), answering later
   calls with nothing sent; `spaces browse -jid SERVICE` lists another
@@ -47,9 +63,12 @@ Host-visible
   refused message's invoice goes once its row is no longer failed
   `payment-required`.
 - XEP-0518: a refused IQ's caller waits while its invoice is held, and
-  the paid retry's answer (result or error) is its; `dismiss` or a
-  lapse answers it with the refusal. After a restart, with nobody
-  waiting, the retry's result is `<Receipt>` (reference "").
+  the paid retry's answer (result or error) is its; only a request the
+  host asked for waits, and no longer than its own timeout, at which (or
+  at `dismiss`, a lapse, the account's disable or close) it hears the
+  refusal, the invoice staying for `pay`; the library's own requests
+  (disco, archive paging) hear the refusal at once. With nobody waiting
+  the paid retry's result is `<Receipt>` (reference "").
 - XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
   `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
   with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
@@ -96,6 +115,9 @@ Host-visible
   readable under the same ids.
 
 Internal
+- The reference Tk client (examples/tacky-tk) marks a chat read by the
+  newest row's id: it still passed `-timestamp` to `message
+  mark_own_read`, refused since 1.3.0; its smoke test marks read too.
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
   over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
   held against libolm's vectors.
@@ -183,8 +205,9 @@ Internal
   list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
 - `roster get` leaves out the XEP-0369 channels the server keeps in the
   roster; the roster get carries `<annotate/>` once the account's server
-  names urn:xmpp:mix:pam:2 (the roster fetched again whole the first
-  time).
+  names urn:xmpp:mix:pam:2 (the roster fetched again whole once per
+  store, when the server is first seen a PAM one; later sign-ins ask
+  with their roster version).
 - urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
 - A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
   blanked in a `<MethodError>` trace and the logs, as a password is.

@@ -352,7 +352,7 @@
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, room_reason and room_error say why. A refusal in a room we are in (a nick change the room turned down) leaves it `joined`."},
         "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), `mix` (since 1.3.0: a XEP-0369 channel the account is in, `mix list`; leave it with `mix leave`), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub in a room that advertises urn:xmpp:spaces:0) once it has answered, kept across restarts; the room's claim, checked against the space's items since 1.3.0 (space_verified); absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
-        "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked once a session when the room's disco#info answers), false while unchecked or when the space does not list it, space then being the room's word alone."},
+        "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked of our own server's pubsub service once a session when the room's disco#info answers; a space on another service is never asked, the claim naming any JID the room owner chose), false while unchecked, when the space does not list it or is another service's and not kept, space then being the room's word alone."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
@@ -1124,7 +1124,7 @@
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
         "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping) or our nick in the text, or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
         "moderated_by": {"type": "string", "doc": "Since 1.2.6. On a room message a moderator retracted (XEP-0425), the moderator as the room named them (usually room@service/nick), as <Retracted> -moderated_by told; kept on the tombstone, so it is there after a reload and for a moderation that came through the archive (MAM catch-up or history). Absent on every other row, a sender's own retraction included, when the room named no moderator, and on a tombstone stored before 1.2.6."},
-        "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp. Deprecated since 1.2.0, removed in 1.3: the row's `id` does not change."},
+        "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp. Deprecated since 1.2.0, still sent in 1.3, to be removed in 1.4: the row's `id` does not change."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
         "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. A room message of ours encrypted with OMEMO: the bare JIDs of the members it was not encrypted to, since none of their devices could be (OmemoUnreachableMember says why, as <MembersUnreachable> -sent 1 told), while every other member got it. Recorded when its stanza is built and again when a retry builds it anew (then `message <Status>` carries it). Absent when it left out no one, for every other row, and for a row stored before 1.1.19."},
@@ -7852,9 +7852,9 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "doc": "Since 1.2.0. The confirmed row's id (Message.id): the same before and after, whatever the stamps; with it `newtimestamp` is not needed (deprecated, removed in 1.3)."},
+            "id": {"type": "string", "doc": "Since 1.2.0. The confirmed row's id (Message.id): the same before and after, whatever the stamps; with it `newtimestamp` is not needed."},
             "jid": {"type": "jid"},
-            "newtimestamp": {"type": "int"},
+            "newtimestamp": {"type": "int", "doc": "The row's stamp after the confirmation, equal to timestamp when it did not move. Deprecated since 1.2.0 (name the row by id), still sent in 1.3, to be removed in 1.4."},
             "server_status": {"type": "string"},
             "timestamp": {"type": "int"}
           }

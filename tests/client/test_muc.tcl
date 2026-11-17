@@ -2631,6 +2631,33 @@ test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answ
         list $got [llength [c.conn get_written]] [c muc IsKnown room@muc.example.com]
     } -result {{Invalid nickname} 0 0}
 
+test muc-join-refuses-a-nick-precis-refuses {our own nick is ours to write: one PRECIS refuses (a tatweel, U+0640, an RFC 5892 exception) writes nothing and answers -onerror, though a received one would be taken (FABLE-REVIEW M1)} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick ـnick \
+            -onerror [list apply {{e} { set ::got $e }}]
+        list $got [llength [c.conn get_written]] [c muc IsKnown room@muc.example.com]
+    } -result {{Invalid nickname} 0 0}
+
+test muc-occupants-stringprep-lets-through-are-kept {an occupant whose nick holds what resourceprep passes and PRECIS refuses (a middle dot not between two l, a katakana middle dot without kana, a tatweel, a Hangul filler) is in the occupant list and their message is a row, as in 1.2 (FABLE-REVIEW M1)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set nicks [list "a · b" "x・y" "ـnick" "ㅤ"]
+        set i 0
+        foreach n $nicks {
+            c.conn feed [muc_presence from room@muc.example.com/$n self 0]
+            c.conn feed [j message -type groupchat -from room@muc.example.com/$n -id m[incr i] {
+                j body -body "hello $i"
+            }]
+        }
+        set occ [c muc OccupantsOf room@muc.example.com]
+        list [lmap n $nicks { expr {[lsearch -exact [dict keys $occ] $n] >= 0} }] \
+            [muc_rows room@muc.example.com?join]
+    } -result {{1 1 1 1} 4}
+
 # A join is answered exactly once, whatever ends it: a host awaiting the
 # token hangs on one that is never answered (nothing times a request out).
 

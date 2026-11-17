@@ -1574,7 +1574,10 @@ snit::type tacky_muc {
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
         # one bad row must not keep the others out.
-        if {$opts(-nick) eq "" || ![jid valid $opts(-jid)/$opts(-nick)]} {
+        # Our nick is ours to write: held to PRECIS (jid why), as what we
+        # receive is not.
+        if {$opts(-nick) eq "" || ![jid valid $opts(-jid)/$opts(-nick)]
+                || [jid why $opts(-jid)/$opts(-nick)] ne ""} {
             jlog warn "muc join: \"$opts(-nick)\" is no nick for $opts(-jid)"
             if {$opts(-onerror) ne ""} {
                 {*}$opts(-onerror) "Invalid nickname"

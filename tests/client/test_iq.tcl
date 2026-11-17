@@ -702,3 +702,69 @@ test iq-take-hands-over-a-pending-request-uncalled "take answers the handler an 
     .iq feed [j iq -type result -id t2]
     lappend out $::took
 } -result {{} {} {} 1 1 0}
+
+# --- held requests (XEP-0518, payment.tcl; FABLE-REVIEW M7) ---
+
+proc iqTestRefusal {id} {
+    j iq -type error -id $id -from bot@example.org {
+        j error -type auth { j payment-required -ns urn:xmpp:payment:0 }
+    }
+}
+
+proc iqTestAsk {id args} {
+    set ::iq_got {}
+    .iq request -type set -to bot@example.org -id $id -payload [j query -ns urn:test] \
+        -command [list apply {{id s} { lappend ::iq_got [list $id [xsearch $s -get @type] \
+            [xsearch $s error * -get tag]] }} $id] {*}$args
+}
+
+test iq-hold-only-a-host-request "hold withholds a refusal only from a request made with -payable 1 or while a host's call ran (tacky_call); the library's own request is not held, its refusal reaching its handler at once" {*}$common -body {
+    iqTestAsk h1 -payable 1
+    iqTestAsk h2
+    set ::tacky_host_calls 1
+    try { iqTestAsk h3 } finally { set ::tacky_host_calls 0 }
+    set held [list [expr {[.iq hold [iqTestRefusal h1]] ne ""}] [.iq hold [iqTestRefusal h2]] \
+        [expr {[.iq hold [iqTestRefusal h3]] ne ""}]]
+    .iq feed [iqTestRefusal h1]
+    .iq feed [iqTestRefusal h2]
+    list $held $::iq_got
+} -result {{1 {} 1} {{h2 error payment-required}}}
+
+test iq-a-held-request-hears-its-refusal-at-its-own-timeout "a held request whose paid retry never came is answered with the refusal it was held on at its own timeout, not a timeout error" {*}$common -body {
+    iqTestAsk h1 -payable 1 -timeout 20
+    .iq live 1
+    .iq hold [iqTestRefusal h1]
+    set before $::iq_got
+    set ::iq_wait 0
+    after 200 { set ::iq_wait 1 }
+    vwait ::iq_wait
+    list $before $::iq_got
+} -result {{} {{h1 error payment-required}}}
+
+test iq-failall-and-the-end-answer-held-requests "failAll answers a held request with its refusal; so does the module's end" {*}$common -body {
+    iqTestAsk h1 -payable 1
+    .iq hold [iqTestRefusal h1]
+    .iq failAll "account closed"
+    set a $::iq_got
+    iqTestAsk h2 -payable 1
+    .iq hold [iqTestRefusal h2]
+    .iq destroy
+    iq .iq -send-command iqTestSendCmd -own-jid-command iqTestOwnJid
+    list $a $::iq_got
+} -result {{{h1 error payment-required}} {{h2 error payment-required}}}
+
+test iq-unhold-hands-the-handler-back-and-answer-held-answers-it "unhold gives the held handler back with its request gone (the clock stopped); answerHeld answers it the refusal now, once; a handler given to hold replaces the request's" {*}$common -body {
+    iqTestAsk h1 -payable 1
+    set k [.iq hold [iqTestRefusal h1]]
+    set h [.iq unhold $k]
+    set gone [list [.iq unhold $k] [.iq peek [iqTestRefusal h1]]]
+    iqTestAsk h2 -payable 1
+    set k2 [.iq hold [iqTestRefusal h2]]
+    .iq answerHeld $k2
+    .iq answerHeld $k2
+    set answered $::iq_got
+    iqTestAsk h3
+    set k3 [.iq hold [iqTestRefusal h3] [list apply {{s} { lappend ::iq_got replaced }}]]
+    .iq answerHeld $k3
+    list [expr {$h ne ""}] $gone $answered $::iq_got
+} -result {1 {{} {}} {{h2 error payment-required}} replaced}

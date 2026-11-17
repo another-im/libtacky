@@ -88,14 +88,15 @@ snit::type tacky_mix {
     # 1 when the account's disco#info named urn:xmpp:mix:pam:2, 0 when an
     # answer did not, "" before any (kept with the channels).
     variable Pam ""
-    # 1 when this session's roster get carried <annotate/>.
-    variable Annotated 0
     # channel -> {id {jid J nick N} ..}: the participants node as read or
     # told this session.
     variable Participants {}
     # channel -> {proxy full JID -> presence dict}: who is online in it
     # (XEP-0403), this session.
     variable Online {}
+    # channel -> the <mix/> namespace it stamps its messages in, learnt from
+    # a message of it carrying one namespace alone (mix/core.tcl mix_of).
+    variable Stamp {}
 
     typevariable MODULE mix
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
@@ -212,7 +213,6 @@ snit::type tacky_mix {
 
     method OnReady {args} {
         $self Load
-        set Annotated 0
         set Participants {}
         set Online {}
         dict for {channel e} $Channels {
@@ -230,8 +230,10 @@ snit::type tacky_mix {
     }
 
     # The account's disco#info (pubsub.tcl): whether the server is a PAM
-    # one. Learnt the first time with this session's roster asked without
-    # <annotate/>, the roster is fetched again whole with it, once.
+    # one. When it becomes one (Pam, kept in the store, was not 1), every
+    # roster get so far went without <annotate/>, so the roster is fetched
+    # again whole with it: once per store, not at each sign-in, where the
+    # get already carried it and roster versioning stands.
     method OnOwnInfo {args} {
         $self Load
         set features [dict getdef $args -features {}]
@@ -239,7 +241,7 @@ snit::type tacky_mix {
         set was $Pam
         set Pam [expr {$::tacky::mix::NS_PAM in $features}]
         if {$Pam ne $was} { $self Save }
-        if {$Pam && !$Annotated} {
+        if {$Pam && $was ne "1"} {
             catch {$client roster request -full 1}
         }
     }
@@ -247,8 +249,7 @@ snit::type tacky_mix {
     # roster.tcl's get: whether it carries <annotate/>, and noted so.
     method RosterAnnotate {} {
         $self Load
-        set Annotated [expr {$Pam eq "1"}]
-        return $Annotated
+        expr {$Pam eq "1"}
     }
 
     # A whole roster as the server answered it (roster.tcl StoreResult):
@@ -620,7 +621,7 @@ snit::type tacky_mix {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set bare [jid norm [jid bare $from]]
         set type [xsearch $stanza -get @type]
-        set hasMix [expr {[::tacky::mix::mix_of $stanza] ne ""}]
+        set hasMix [expr {[llength [::tacky::mix::mix_namespaces $stanza]] > 0}]
         if {![$self IsChannel $bare]} {
             # A sender in a channel's shape that is no channel of ours.
             if {$type eq "groupchat" && $hasMix} {
@@ -663,7 +664,14 @@ snit::type tacky_mix {
     # <mix/>, no one to name). $archived 1 for an archive's copy, whose
     # ownership message.tcl judges by the occupant id (ArchivedOwnIdOf).
     method Normalize {channel node {archived 0}} {
-        set sender [::tacky::mix::parse_mix_sender $node]
+        set nss [::tacky::mix::mix_namespaces $node]
+        if {[llength $nss] == 1 && [dict size $Stamp] < $MaxChannels} {
+            # A channel stamps every message it relays: a lone namespace is
+            # its own.
+            dict set Stamp $channel [lindex $nss 0]
+        }
+        set stamp [dict getdef $Stamp $channel ""]
+        set sender [::tacky::mix::parse_mix_sender $node $stamp]
         if {$sender eq ""} { return "" }
         set from [xsearch $node -get @from]
         set pid [jid resource $from]
@@ -682,7 +690,7 @@ snit::type tacky_mix {
             return ""
         }
         set id [xsearch $node -get @id]
-        set mix [::tacky::mix::mix_of $node]
+        set mix [::tacky::mix::mix_of $node $stamp]
         set submission [xsearch $mix submission-id -get body]
         set kids {}
         foreach c [dict get $node children] {
@@ -711,16 +719,20 @@ snit::type tacky_mix {
         if {$id ne ""} { lappend kids [j stanza-id -ns urn:xmpp:sid:0 -by $channel -id $id] }
         dict set node children $kids
         dict set node attrs from $full
+        # Ours only from our own participant id, the channel's: a
+        # <submission-id/> picks which pending send it confirms, never
+        # whose message it is (another participant can write one).
         set mine [$self ParticipantIdOf $channel]
         set own 0
         set ownId ""
-        if {!$archived && $submission ne ""} {
+        if {$pid ne "" && $mine ne "" && $pid eq $mine} {
             set own 1
-            set ownId $submission
-        } elseif {$pid ne "" && $mine ne "" && $pid eq $mine} {
-            set own 1
-            set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
-            if {$ownId eq ""} { set ownId $id }
+            if {!$archived && $submission ne ""} {
+                set ownId $submission
+            } else {
+                set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$ownId eq ""} { set ownId $id }
+            }
         }
         list $node $own $ownId
     }

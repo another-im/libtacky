@@ -157,25 +157,40 @@ test jid-nfc-equates-composed-and-decomposed {a JID written decomposed is the pr
         [expr {[jid compared $d] eq [jid compared $c]}]
 } -result {1 1 1 1}
 
-test jid-rfc7622-examples {RFC 7622 3.5's JIDs: ß is a letter of its own (fußball is not fussball), Σ is σ under norm while ς stays, a ♚ resource is fine; henryⅣ (a compatibility form) is no JID} -body {
-    list [jid valid fu\u00dfball@example.com] \
-        [expr {[jid norm fu\u00dfball@example.com] eq [jid norm fussball@example.com]}] \
-        [jid valid \u03c0@example.com] [jid norm \u03a3@example.com/foo] [jid norm \u03c2@example.com/foo] \
-        [jid valid king@example.com/\u265a] [jid valid henry\u2163@example.com] \
-        [jid why henry\u2163@example.com]
-} -result [list 1 0 1 \u03c3@example.com/foo \u03c2@example.com/foo 1 0 \
-    {the localpart has a compatibility form (RFC 8264 9.17)}]
+test jid-rfc7622-examples {RFC 7622 3.5's JIDs: ß is a letter of its own (fußball is not fussball), Σ is σ under norm while ς stays, a ♚ resource is fine; henryⅣ (a compatibility form) is no JID we write, though one received is taken} -body {
+    list [jid valid fußball@example.com] \
+        [expr {[jid norm fußball@example.com] eq [jid norm fussball@example.com]}] \
+        [jid valid π@example.com] [jid norm Σ@example.com/foo] [jid norm ς@example.com/foo] \
+        [jid valid king@example.com/♚] [jid why king@example.com/♚] [jid valid henryⅣ@example.com] \
+        [jid why henryⅣ@example.com] [jid valid-account henryⅣ@example.com]
+} -result [list 1 0 1 σ@example.com/foo ς@example.com/foo 1 {} 1 \
+    {the localpart has a compatibility form (RFC 8264 9.17)} 0]
 
-test jid-precis-disallowed-code-points {a code point PRECIS refuses in every class (unassigned, default-ignorable, a lone joiner, an unjoined Hangul jamo, RFC 5892's exceptions) makes no JID in any part} -body {
-    lmap j [list a\u0378@example.com juliet@example.com/foo\u00ad juliet@ex\u200dample.com \
-            \u1100@example.com room@muc.example/\u0640nick juliet@example.com/\u3007] {
-        jid valid $j
+# The review's examples (FABLE-REVIEW M1): what stringprep's nodeprep and
+# resourceprep pass and PRECIS refuses -- a middle dot not between two l, a
+# katakana middle dot without kana, a tatweel, a Hangul filler or jamo, an
+# unassigned or default-ignorable code point, a joiner out of context.
+set jid_precis_refused [list a͸@example.com juliet@example.com/foo­ juliet@ex‍ample.com \
+    ᄀ@example.com room@muc.example/ـnick "room@muc.example/a · b" room@muc.example/x・y \
+    room@muc.example/ㅤ a·b@example.com]
+
+test jid-precis-disallowed-code-points {a code point PRECIS refuses in every class makes no JID we write in any part (why names it, valid-account refuses it); a PRECIS-valid one passes} -body {
+    list [lmap j $::jid_precis_refused { expr {[jid why $j] ne ""} }] \
+        [lmap j [list a͸@example.com ᄀ@example.com a·b@example.com] { jid valid-account $j }] \
+        [jid why juliet@example.com/〇] [jid why l·l@example.com] [jid why "room@muc.example/ア・イ"]
+} -result {{1 1 1 1 1 1 1 1 1} {0 0 0} {} {} {}}
+
+test jid-receive-gate-takes-what-stringprep-passes {the receive gate (valid) refuses no part for PRECIS alone: an occupant or contact a stringprep server named so is a JID, prepared the same (NFC) (FABLE-REVIEW M1)} -body {
+    list [lmap j $::jid_precis_refused { jid valid $j }] \
+        [expr {[jid norm "room@muc.example/a · b"] eq "room@muc.example/a · b"}] \
+        [expr {[jid norm "room@muc.example/té"] eq "room@muc.example/té"}]
+} -result {{1 1 1 1 1 1 1 1 1} 1 1}
+
+test jid-precis-lets-a-localparts-symbols-through {a symbol or punctuation in a localpart, which IdentifierClass refuses but the servers' nodeprep registers, is still a JID we write; a fullwidth letter is width-mapped before the compatibility check} -body {
+    lmap j [list ♚@example.com "¿que?@example.com" Ａnne@example.com] {
+        list [jid valid $j] [jid why $j]
     }
-} -result {0 0 0 0 0 1}
-
-test jid-precis-lets-a-localparts-symbols-through {a symbol or punctuation in a localpart, which IdentifierClass refuses but the servers' nodeprep registers, is still a JID; a fullwidth letter is width-mapped before the compatibility check} -body {
-    list [jid valid \u265a@example.com] [jid valid "\u00bfque?@example.com"] [jid valid \uFF21nne@example.com]
-} -result {1 1 1}
+} -result {{1 {}} {1 {}} {1 {}}}
 
 # -- the memo of the pure answers ------------------------------------------------
 
