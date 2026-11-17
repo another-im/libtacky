@@ -2290,7 +2290,7 @@
         "mime": {"type": "string", "required": true, "doc": "The media's type."},
         "published": {"type": "timestamp_s", "required": true, "doc": "When it was published."},
         "url": {"type": "string", "required": true, "doc": "The media's URL (the enclosure's href)."},
-        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed on this device (mark_viewed)."}
+        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed (mark_viewed): since 1.3.0 on any device of the account whose viewed list reached this one (no event tells that; list answers it), before on this device."}
       }
     },
     "StyledBlock": {
@@ -12135,7 +12135,7 @@
       }
     },
     "stories": {
-      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is this device's.",
+      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is the account's since 1.3.0 (this device's before): a sealed list of ours, urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md), kept in step with its other devices.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/stories.tcl"],
       "methods": {
@@ -12161,7 +12161,7 @@
         },
         "mark_viewed": {
           "kind": "request",
-          "doc": "Mark a story viewed on this device (Story.viewed); the account's other devices are not told.",
+          "doc": "Mark a story viewed (Story.viewed). Since 1.3.0 for the account: the view is kept until the story expires and published, sealed, to the account's other devices (urn:tacky:stories-viewed:0, joined by union there; a device without an OMEMO identity keeps it to itself); before, this device's only.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

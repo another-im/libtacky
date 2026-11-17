@@ -21,8 +21,11 @@ if 0 {
     they expire (their <published/> and the node's pubsub#item_expire as
     its disco#info meta-data says, asked once a session per person, since
     1.3.0; a day when it says none; at most 512), so `list` without -jid
-    answers every contact's and our own. Viewed state is this
-    device's: the account's other devices are not told.
+    answers every contact's and our own. Viewed state is the account's
+    (since 1.3.0; before, this device's): a sealed list of ours,
+    urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md, pte_seal
+    as the chat list's marks), kept in step with the other devices by
+    union, each entry until its story expires.
 
     Tacky API (since 1.2.0):
         tacky stories publish -acc $acc -path $file ?-caption $text? ?-expires $seconds?
@@ -121,8 +124,10 @@ snit::type tacky_stories {
     variable Own {}
     # "jid id" -> Story of the others' we were told or read.
     variable Seen {}
-    # "jid id" -> 1 for the stories viewed here.
+    # "jid id" -> the expiry (epoch seconds) of a story the account viewed,
+    # here or on another device (1 before 1.3.0, read as its Seen expiry).
     variable Viewed {}
+    typevariable NS_VIEWED urn:tacky:stories-viewed:0
     variable Loaded 0
     # id -> the `after` that retracts our own story when it expires.
     variable Timers {}
@@ -141,6 +146,16 @@ snit::type tacky_stories {
         $client caps addFeature $NS
         $client caps addFeature $NS+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        # The viewed list, read at <Ready> only once the account has
+        # stories about (-lazy), else at the first one told or listed.
+        if {[catch {
+            $client pte_seal sync stories-viewed -node $NS_VIEWED -what "viewed stories" \
+                -list "a viewed stories list" -signer verified -stamp [mymethod viewedTs] \
+                -snapshot [mymethod ViewedItem] -apply [mymethod ApplyViewedItem] -merge 1 \
+                -lazy [mymethod UsesStories]
+        } err]} {
+            jlog debug "stories: viewed state not synced: $err"
+        }
     }
 
     destructor {
@@ -161,6 +176,93 @@ snit::type tacky_stories {
                 set $var $text
             }
         }
+        # A 1.2 mark (1) takes its story's expiry, or a day.
+        dict for {key at} $Viewed {
+            if {![string is entier -strict $at] || $at < 1000000000} {
+                set s [dict getdef $Seen $key {}]
+                dict set Viewed $key [dict getdef $s expires [expr {[Now] + $::stories::DefaultExpire}]]
+            }
+        }
+    }
+
+    # -- the viewed list (urn:tacky:stories-viewed:0, since 1.3.0) --------------
+
+    method UsesStories {} {
+        $self Load
+        expr {[dict size $Viewed] || [dict size $Seen] || [dict size $Own]}
+    }
+
+    method viewedTs {} {
+        if {[catch {[$client store] module_get_text [$client account_id] stories viewed_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    method SetViewedTs {ts} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] stories viewed_ts $ts]]}
+    }
+
+    # A change here: stamped past the clock and the stamp it had, published.
+    method ViewedChanged {} {
+        set now [clock microseconds]
+        set ts [$self viewedTs]
+        $self SetViewedTs [expr {$now > $ts ? $now : $ts + 1}]
+        catch {$client pte_seal publish stories-viewed}
+    }
+
+    # {ts xml}: every viewed story not expired, with its expiry.
+    method ViewedItem {} {
+        $self Load
+        set now [Now]
+        list [$self viewedTs] [::tacky::core::xml::write [j stories -ns $NS_VIEWED {
+            dict for {key at} $Viewed {
+                if {$at <= $now} continue
+                lassign $key jid id
+                j story -jid $jid -id $id -expires $at
+            }
+        }]]
+    }
+
+    # Another device's newer list: its entries joined to ours (a view is
+    # never taken back), each until its expiry, at most a week ahead; one
+    # whose jid is no bare JID, whose id is empty or whose expiry passed is
+    # left out. 1 when ours holds one the list lacks, so ours goes up again
+    # (stamped past the list's); an error for XML that is no such list.
+    method ApplyViewedItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "stories" || [dict get $node ns] ne $NS_VIEWED} {
+            error "not a list of $NS_VIEWED"
+        }
+        $self Load
+        set now [Now]
+        set theirs {}
+        xsearch $node story -script st {
+            set jid [xsearch $st -get @jid]
+            set id [xsearch $st -get @id]
+            set at [xsearch $st -get @expires]
+            if {$id eq "" || [string length $id] > 256 || ![jid valid $jid] || [jid resource $jid] ne ""} continue
+            if {![string is entier -strict $at] || $at <= $now} continue
+            if {[dict size $theirs] >= $MaxSeen} break
+            dict set theirs [list [jid norm $jid] $id] [expr {min($at, $now + $MaxExpire)}]
+        }
+        set extra 0
+        dict for {key at} $Viewed {
+            if {$at > $now && ![dict exists $theirs $key]} { set extra 1 }
+        }
+        set changed 0
+        dict for {key at} $theirs {
+            if {![dict exists $Viewed $key]} {
+                dict set Viewed $key $at
+                set changed 1
+                if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+            }
+        }
+        if {$changed} { $self Save viewed seen }
+        $self SetViewedTs [expr {$extra ? $ts + 1 : $ts}]
+        return $extra
     }
 
     method Save {args} {
@@ -230,8 +332,15 @@ snit::type tacky_stories {
             set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
             foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
         }
-        dict for {key _} $Viewed {
-            if {![dict exists $Seen $key]} { dict unset Viewed $key }
+        # A view lasts as long as its story: another device's may be of one
+        # not told here yet.
+        set now [Now]
+        dict for {key at} $Viewed {
+            if {$at <= $now} { dict unset Viewed $key }
+        }
+        if {[dict size $Viewed] > $MaxSeen} {
+            set order [lsort -integer -index 1 [lmap {k at} $Viewed { list $k $at }]]
+            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Viewed [lindex $pair 0] }
         }
     }
 
@@ -254,10 +363,7 @@ snit::type tacky_stories {
                 set next $at
             }
         }
-        foreach key $gone {
-            dict unset Seen $key
-            dict unset Viewed $key
-        }
+        foreach key $gone { dict unset Seen $key }
         if {[llength $gone]} { $self Save seen viewed }
         foreach key $gone {
             lassign $key jid id
@@ -428,6 +534,7 @@ snit::type tacky_stories {
 
     method list {args} {
         $self Load
+        catch {$client pte_seal want stories-viewed}
         set who [string trim [dict getdef $args -jid ""]]
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client stories list \
@@ -483,16 +590,25 @@ snit::type tacky_stories {
         Answer $command [lmap pair $sorted { lindex $pair 0 }]
     }
 
-    # Viewed here, on this device (the account's other devices are not told).
+    # Viewed by the account: kept until the story expires and published to
+    # the other devices (since 1.3.0).
     method mark_viewed {args} {
         $self Load
         set who [string trim [dict getdef $args -jid ""]]
         set id [dict getdef $args -id ""]
         if {![jid valid $who] || $id eq ""} { error "stories mark_viewed: -jid and -id are required" }
         set key [list [jid norm [jid bare $who]] $id]
-        dict set Viewed $key 1
+        set at [expr {[Now] + $MaxExpire}]
+        if {[dict exists $Seen $key]} {
+            set at [dict get $Seen $key expires]
+        } elseif {[lindex $key 0] eq [$self Own] && [dict exists $Own $id]} {
+            set at [dict get $Own $id]
+        }
+        set had [dict exists $Viewed $key]
+        dict set Viewed $key $at
         if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
         $self Save viewed seen
+        if {!$had} { $self ViewedChanged }
         Answer [dict getdef $args -command ""] ""
     }
 
@@ -511,6 +627,7 @@ snit::type tacky_stories {
     }
 
     method OnItems {from items lifetime} {
+        catch {$client pte_seal want stories-viewed}
         set now [Now]
         foreach i [dict get $items children] {
             switch -- [dict get $i tag] {

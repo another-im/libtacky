@@ -32,6 +32,10 @@ Host-visible
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day
   when it names none (`Story.expires`).
+- `stories mark_viewed` is the account's: views go to its other devices
+  through a sealed list of ours, `urn:tacky:stories-viewed:0`
+  (docs/protocol/stories-viewed-0.md), joined by union, each until its
+  story expires.
 - `stories <Retracted>` also tells a kept story that expired, at its
   expiry or at the first `<Ready>` after it.
 
