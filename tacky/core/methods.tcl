@@ -830,7 +830,6 @@ namespace eval ::tacky::core::wire {
         bookmarks/pin {pinned bool}
         bookmarks/remove {leave bool}
         calls/audio_level {local double remote double}
-        calls/hide {timestamp int}
         calls/history {before int limit int}
         calls/set_hold {on bool}
         calls/set_mute {on bool}
@@ -841,9 +840,6 @@ namespace eval ::tacky::core::wire {
         chatlist/mark_unread {on bool}
         chatlist/move {place int}
         chats/mute {mentions bool}
-        chats/pin_message {timestamp int}
-        chats/unpin_message {timestamp int}
-        chats/view {timestamp int}
         color/batch {jids list lightness double nicks list saturation double texts list}
         color/of {lightness double saturation double}
         conn/set_active {active bool}
@@ -856,7 +852,6 @@ namespace eval ::tacky::core::wire {
         file/decline {id int}
         file/download {auto bool}
         file/read {length int offset int}
-        file/request_direct {timestamp int}
         file/set_thumbnail {height int width int}
         file/slot {personal bool size int}
         file/transfer_done {retry_after int}
@@ -865,8 +860,7 @@ namespace eval ::tacky::core::wire {
         gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
-        groupcall/decline {timestamp int}
-        groupcall/join {timestamp int video bool}
+        groupcall/join {video bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
         http/download {auto bool headers dict max_bytes int sticker bool timeout_ms int}
@@ -877,38 +871,21 @@ namespace eval ::tacky::core::wire {
         log/set_enabled {enabled bool}
         mam/query {max int}
         mam/set_prefs {always list never list}
-        message/clear_reactions {timestamp int}
         message/delete {ids list}
-        message/edit {timestamp int}
-        message/forward {timestamp int}
         message/goto {date int limit int}
         message/goto_reply {limit int}
         message/history {after int before int limit int}
-        message/mark_displayed {timestamp int}
-        message/mark_own_read {timestamp int}
         message/media {before int limit int}
-        message/moderate {timestamp int}
         message/p2p_target {size int}
-        message/raw_xml {timestamp int}
-        message/react {timestamp int}
-        message/readers {timestamp int}
-        message/resend {plaintext bool timestamp int}
-        message/retract {timestamp int}
-        message/retry {timestamp int}
-        message/retry_upload {timestamp int}
-        message/revisions {timestamp int}
+        message/resend {plaintext bool}
         message/search {before int limit int}
-        message/select_action {timestamp int}
         message/send {at int link_preview bool mentions list_dict reply_to_ts int silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
-        message/send_direct {timestamp int}
         message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
-        message/set_caption {mentions list_dict timestamp int}
-        message/thread_id {timestamp int}
+        message/set_caption {mentions list_dict}
         message/upload_slot {at int own bool size int}
-        message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/publish {categories list comments bool enclosures list links list}
@@ -920,11 +897,9 @@ namespace eval ::tacky::core::wire {
         mood/set {expires int}
         mtproto/set_ttl {seconds int}
         mtproto/verify {verified bool}
-        muc/accept_invite {timestamp int}
         muc/answer_voice_request {allow bool}
         muc/create_hat {hue double}
         muc/create_invite_link {expires int reusable bool}
-        muc/decline_invite {timestamp int}
         muc/direct_invite {continue bool}
         muc/join {history dict}
         muc/set_config {form dict}

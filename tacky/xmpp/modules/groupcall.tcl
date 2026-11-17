@@ -28,8 +28,8 @@
 #
 # tacky groupcall start        -acc A -chat $chat ?-video 0|1?
 # tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId?
-# tacky groupcall join         -acc A -chat $chat -timestamp $ts ?-video 0|1?
-# tacky groupcall decline      -acc A -chat $chat -timestamp $ts
+# tacky groupcall join         -acc A -chat $chat -message_id $id ?-video 0|1?
+# tacky groupcall decline      -acc A -chat $chat -id $id
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
@@ -2057,7 +2057,8 @@ snit::type tacky_groupcall {
     # start, once the chat's newest call's room has answered.
     method StartAsked {spec stored ts live} {
         if {$live eq "1"} {
-            if {[catch {$self join -chat $stored -timestamp $ts -video [dict get $spec video]} err]} {
+            if {[catch {$self join -chat $stored -message_id [$client message messagestore idAt $stored $ts] \
+                    -video [dict get $spec video]} err]} {
                 $self StartFailed $spec $err
             }
         } else {

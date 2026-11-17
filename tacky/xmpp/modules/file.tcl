@@ -677,7 +677,7 @@ snit::type tacky_file {
         return
     }
 
-    # request_direct -chat CHAT -timestamp TS: ask the device that offered a
+    # request_direct -chat CHAT -id ID: ask the device that offered a
     # row's file directly for it again (XEP-0234 §5), once its transfer
     # ended without the file; resumed from the bytes kept, when any
     # (jinglefile.tcl, Request). Answers the transfer's id: its progress
@@ -687,7 +687,7 @@ snit::type tacky_file {
         array set opts {-chat "" -timestamp ""}
         array set opts $args
         if {$opts(-chat) eq "" || ![string is entier -strict $opts(-timestamp)]} {
-            error "request_direct: -chat and -timestamp are required"
+            error "request_direct: -chat and -id are required"
         }
         set row [$client message messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }

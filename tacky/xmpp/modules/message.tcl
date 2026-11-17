@@ -7049,7 +7049,7 @@ snit::type tacky_message {
         }
     }
 
-    # set_caption -chat CHAT -timestamp TS -caption TEXT: set, change or
+    # set_caption -chat CHAT -id ID -caption TEXT: set, change or
     # remove the caption of a media row of ours (since 1.1.5). One still to
     # go (attach) is changed in place; an attached one is corrected
     # (XEP-0308), or retracted when TEXT is empty; with none, a new caption
@@ -7080,11 +7080,11 @@ snit::type tacky_message {
         set cap [$messagestore captionOf $chatJid $ts]
         if {$cap ne ""} {
             if {$caption eq ""} {
-                $self retract -chat $chatJid -timestamp [dict get $cap timestamp]
+                $self retract -chat $chatJid -id [dict get $cap id]
                 return ""
             }
             # A correction carries no mentions (XEP-0308 corrections never do here).
-            $self edit -chat $chatJid -timestamp [dict get $cap timestamp] -body $caption
+            $self edit -chat $chatJid -id [dict get $cap id] -body $caption
             return [dict get $cap timestamp]
         }
         if {$caption eq ""} { return "" }
@@ -7279,7 +7279,7 @@ snit::type tacky_message {
             -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
     }
 
-    # uploaded -chat CHAT -timestamp TS -url URL: a host that PUT the bytes
+    # uploaded -chat CHAT -id ID -url URL: a host that PUT the bytes
     # itself after <UploadNeeded> finishes the same row, exactly as the
     # file module's upload would have.
     tackymethod uploaded {args} {
@@ -7428,7 +7428,7 @@ snit::type tacky_message {
         return $ts
     }
 
-    # mark_p2p_received -chat -timestamp -url ?-verified 0|1?: the offer's row
+    # mark_p2p_received -chat -id -url ?-verified 0|1?: the offer's row
     # has its file, its bytes checked against a hash the sender gave (or a
     # JET tag) or, -verified 0, kept with none to check them by.
     method mark_p2p_received {args} {
@@ -7481,7 +7481,7 @@ snit::type tacky_message {
         $self EmitMessagePatch $opts(-chat) $opts(-timestamp)
     }
 
-    # mark_p2p_state -chat -timestamp -state declined|cancelled|failed|expired:
+    # mark_p2p_state -chat -id -state declined|cancelled|failed|expired:
     # the offer's row will never get its file; the state is its fail_reason
     # and the attachment's p2p_state.
     method mark_p2p_state {args} {
@@ -8644,7 +8644,7 @@ snit::type tacky_message {
         $self FlushHeld $chatJid
     }
 
-    # resend -chat X -timestamp T ?-plaintext 0|1?
+    # resend -chat X -id ID ?-plaintext 0|1?
     #
     # User-driven resend of a pending/failed outgoing message, keyed by
     # the GUI's stable (chat_jid, timestamp) id. Default honors the
@@ -8703,15 +8703,10 @@ snit::type tacky_message {
     # honoured (an OMEMO row is encrypted again, never downgraded). A
     # failed upload row goes through retry_upload, since its bytes never
     # left the device. Fire-and-forget; the outcome is the next <Status>.
-    # An `-id` that is a number no row has as its id is a stamp: what the
-    # clients held as the message's id before Message.id.
+    # Until 1.3.0 an `-id` that was a number no row had as its id was taken
+    # as a stamp (what the clients held before Message.id); it is no row's
+    # id now, an error as any unknown id.
     method retry {args} {
-        set id [dict getdef $args -id ""]
-        if {[string is entier -strict $id] && ![dict exists $args -timestamp]
-                && [$messagestore stampOf [dict getdef $args -chat ""] $id] eq ""} {
-            dict unset args -id
-            dict set args -timestamp $id
-        }
         set args [$self RowArgs $args]
         array set opts $args
         set chatJid $opts(-chat)
@@ -8722,10 +8717,10 @@ snit::type tacky_message {
             && [dict get $row server_status] eq "failed"
             && [dict get $row content attachments] ne ""
             && [dict get [lindex [dict get $row content attachments] 0] url] eq ""} {
-            $self retry_upload -chat $chatJid -timestamp $ts
+            $self retry_upload -chat $chatJid -id [dict get $row id]
             return
         }
-        $self resend -chat $chatJid -timestamp $ts
+        $self resend -chat $chatJid -id [dict get $row id]
     }
 
     # Write an outgoing message's stanza. One over the server's stanza limit
@@ -8804,7 +8799,7 @@ snit::type tacky_message {
         }
     }
 
-    # revisions -chat $chatJid -timestamp $ts
+    # revisions -chat $chatJid -id $id
     # The earlier forms of a message, kept for every correction and
     # retraction (messagestore "Revisions"), oldest first; empty for a
     # message never patched.
@@ -8814,7 +8809,7 @@ snit::type tacky_message {
         $messagestore revisions $opts(-chat) $opts(-timestamp)
     }
 
-    # raw_xml -chat $chatJid -timestamp $ts -command $cb
+    # raw_xml -chat $chatJid -id $id -command $cb
     tackymethod raw_xml {args} {
         set args [$self RowArgs $args]
         array set opts $args
@@ -8867,7 +8862,7 @@ snit::type tacky_message {
         }
     }
 
-    # mark_displayed -chat $chatJid -timestamp $ts
+    # mark_displayed -chat $chatJid -id $id
     # Send a `displayed` marker for a read message, and publish the read
     # point for our other devices (XEP-0490). The setting send_chat_markers
     # is the peer's side alone: it stops the marker to the peer, never the
@@ -9307,7 +9302,7 @@ snit::type tacky_message {
         return [llength $gone]
     }
 
-    # mark_own_read -chat $chatJid -timestamp $ts
+    # mark_own_read -chat $chatJid -id $id
     # Record that we have read this chat up to $ts. Local state only (the
     # wire marker is mark_displayed's job), and applies to MUC as well.
     # Forward-only, so it is safe to call on every focus and scroll. Each
@@ -9329,9 +9324,9 @@ snit::type tacky_message {
             unread [$messagestore unreadCount $opts(-chat)]]
     }
 
-    # readers -chat $chatJid ?-timestamp $ts?
+    # readers -chat $chatJid ?-id $id?
     # Since 1.1.14, who read a room (chat_reader, from the occupants'
-    # XEP-0333 displayed markers): every reader, or with -timestamp those
+    # XEP-0333 displayed markers): every reader, or with -id those
     # who read the message there. Newest read first. A 1:1 chat has none.
     tackymethod readers {args} {
         set args [$self RowArgs $args 0]
@@ -9341,7 +9336,7 @@ snit::type tacky_message {
         $messagestore readers $opts(-chat) $opts(-timestamp)
     }
 
-    # react -chat $chatJid -timestamp $targetTs -emoji $emoji
+    # react -chat $chatJid -id $id -emoji $emoji
     # Toggle one emoji in our XEP-0444 reaction set for a message. The set
     # is recomputed and sent whole (the protocol sends the complete set, not
     # a delta); toggling off the last emoji sends an empty <reactions/>.
@@ -9366,7 +9361,7 @@ snit::type tacky_message {
         $self SetReactions $opts(-chat) $targetTs $current
     }
 
-    # select_action -chat $chatJid -timestamp $ts -id $actionId: press one
+    # select_action -chat $chatJid -message_id $id -id $actionId: press one
     # of the XEP-0439 actions the message at $ts offers (Message.actions):
     # a chat message to the chat's JID with <action-selected id/> and no
     # <body> (XEP-0439 §2), written as it is (never encrypted: the bot
@@ -9411,7 +9406,7 @@ snit::type tacky_message {
         return
     }
 
-    # clear_reactions -chat $chatJid -timestamp $targetTs — drop all our reactions.
+    # clear_reactions -chat $chatJid -id $id — drop all our reactions.
     tackymethod clear_reactions {args} {
         set args [$self RowArgs $args]
         array set opts $args
@@ -9419,7 +9414,7 @@ snit::type tacky_message {
         $self SetReactions $opts(-chat) $opts(-timestamp) {}
     }
 
-    # edit -chat $chatJid -timestamp $targetTs -body $newText
+    # edit -chat $chatJid -id $id -body $newText
     # XEP-0308 correction of our own message: send a fresh message carrying
     # <replace id=original> + the new body, then optimistically swap the
     # stored body and <Edited>. The MUC echo / 1:1 carbon re-applies
@@ -9532,12 +9527,12 @@ snit::type tacky_message {
         return 1
     }
 
-    # retract -chat $chatJid -timestamp $targetTs
+    # retract -chat $chatJid -id $id
     # XEP-0424 self-retraction of our own message, in a 1:1, a PM or a room
     # (a room's retraction of someone else's message is moderation - see
     # `moderate`). Sends a <retract> with a 0428 fallback body + 0334 store
     # hint, then tombstones locally.
-    # forward -chat $chatJid -timestamp $ts -to $targetChat
+    # forward -chat $chatJid -id $id -to $targetChat
     # (The row's header also keeps where the original is here, `src_chat`
     # and `src_ts`, for a view to go back to it; neither goes on the wire.)
     # Send the message at $ts in $chatJid to $targetChat as an XEP-0297
@@ -10385,7 +10380,7 @@ snit::type tacky_message {
         if {![$messagestore preserving]} { $self PurgeKept }
     }
 
-    # moderate -chat $chatJid -timestamp $targetTs ?-reason $text?
+    # moderate -chat $chatJid -id $id ?-reason $text?
     #          ?-command $cb? ?-onerror $cb?
     # XEP-0425 moderated retraction: a moderator asks the room (IQ set) to
     # retract a message. We do NOT tombstone here - the room's broadcast
@@ -10542,16 +10537,19 @@ snit::type tacky_message {
     }
 
     # The message a method names, by `-id` (Message.id, its own for its
-    # life) or by the stamp it is at now (`-timestamp`, the older form,
-    # deprecated): the args with `-timestamp` the row's stamp and the id's
-    # option gone, for the method's body and whatever it hands them on to
-    # (otr, mtproto, matrix). $idOpt and $tsOpt are the pair's options
-    # where they are not `-id` and `-timestamp` (a reply's target, a method
-    # whose `-id` names something else); $chatOpt the chat's. An id no row
-    # of the chat has is an error, and so are an id and a stamp naming two
-    # rows; with neither, an error unless the message is optional
-    # ($required 0).
+    # life): the args with `-timestamp` the row's stamp and the id's option
+    # gone, for the method's body and whatever it hands them on to (otr,
+    # mtproto, matrix). $idOpt and $tsOpt are the pair's options where they
+    # are not `-id` and `-timestamp` (a reply's target, a method whose `-id`
+    # names something else); $chatOpt the chat's. An id no row of the chat
+    # has is an error; with none, an error unless the message is optional
+    # ($required 0). A caller's own `-timestamp`, the older way to name the
+    # row (deprecated since 1.2.0), is refused since 1.3.0; a reply's
+    # `-reply_to_ts` is still taken, and must name the row the id does.
     method RowArgs {argv {required 1} {idOpt -id} {tsOpt -timestamp} {chatOpt -chat}} {
+        if {$tsOpt eq "-timestamp" && [dict exists $argv -timestamp]} {
+            error "-timestamp was removed in 1.3.0: name the message by $idOpt"
+        }
         set id [dict getdef $argv $idOpt ""]
         set ts [dict getdef $argv $tsOpt ""]
         dict unset argv $idOpt
@@ -11366,7 +11364,7 @@ snit::type tacky_message {
         }
     }
 
-    # thread_id -chat $chatJid -timestamp $ts
+    # thread_id -chat $chatJid -id $id
     # The thread a client opens from the message at $ts: {thread T parent P}.
     # T is the id a XEP-0461 reply to that message would name (reply::pick_id:
     # the stanza-id in a room, the origin-id in a 1:1), so the thread is

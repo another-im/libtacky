@@ -2756,8 +2756,13 @@ snit::type tacky_jinglefile {
             $client iq request -type set -to [dict get $s peer] -payload $jingle
             $self SendTerminate $sid [dict get $s peer] success
         }
-        $client message mark_p2p_received -chat [dict get $s chat] \
-            -timestamp [dict get $s row_ts] -url [dict get $landed url] -verified $verified
+        # By the row's id (1.3.0 took -timestamp away); a row gone since
+        # the offer has nothing to mark.
+        set rowId [$client message messagestore idAt [dict get $s chat] [dict get $s row_ts]]
+        if {$rowId ne ""} {
+            $client message mark_p2p_received -chat [dict get $s chat] \
+                -id $rowId -url [dict get $landed url] -verified $verified
+        }
         $self StateDrop p2p_offer "[dict get $s chat]|[dict get $s row_ts]"
         if {[dict get $s resume_key] ne ""} { $self StateDrop p2p_partial [dict get $s resume_key] }
         $client file p2pDone [dict get $s transfer_id] [dict get $landed url]
@@ -3691,7 +3696,7 @@ snit::type tacky_jinglefile {
         if {[dict get $s row_ts] eq ""} return
         catch {
             $client message mark_p2p_state -chat [dict get $s chat] \
-                -timestamp [dict get $s row_ts] -state $state
+                -id [$client message messagestore idAt [dict get $s chat] [dict get $s row_ts]] -state $state
         }
     }
 

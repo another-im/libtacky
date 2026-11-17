@@ -108,8 +108,8 @@
 #   tacky chatsync unmute  -acc A -jid J
 #   tacky chatsync draft   -acc A -jid J -text T     ("" retracts)
 #   tacky chatsync drafts  -acc A                    -> {jid {text T ts TS}}
-#   tacky chatsync pin_message   -acc A -jid J -timestamp TS
-#   tacky chatsync unpin_message -acc A -jid J -timestamp TS
+#   tacky chatsync pin_message   -acc A -jid J -id ID
+#   tacky chatsync unpin_message -acc A -jid J -id ID
 #   tacky chatsync pinned_messages -acc A -jid J
 #       -> [{id ID at SECS timestamp TS}...] in pinning order, TS 0 for a
 #          message not stored here (yet)
