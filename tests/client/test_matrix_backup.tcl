@@ -1,0 +1,283 @@
+# tacky_matrixbackup (tacky/xmpp/modules/matrixbackup.tcl): Matrix's
+# server-side key backup (m.megolm_backup.v1.curve25519-aes-sha2) through the
+# gateway's <backup/> (docs/protocol/matrix-e2e-0.md, "Key backup"), on the
+# fixture of matrix_fixture.tcl: juliet's devices c and e, the fake gateway
+# at mx.example (::mxg::BackupOn 1 gives it the homeserver's /room_keys
+# store) and bob behind it with two devices of real Olm and Megolm.
+# protocols: olm
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::matrixfixture
+package require tacky::olm
+package require tacky::xmpp::matrix
+
+set ::mxg::common [::mxg::makeEnv {} {set ::mxg::BackupOn 1}]
+# Only on the binding: the stand-in has no `tacky::olm backup`.
+testConstraint olmBinding [expr {!$::tacky::olm::standin::active}]
+
+namespace eval ::mxg::bk {}
+# c up alone: registered, cross-signed, its backup made.
+proc ::mxg::bk::upC {} { ::mxg::up c; ::mxg::pump }
+# e up after c, hearing everything from now on.
+proc ::mxg::bk::upE {} {
+    set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+    e conn fire_ready 0
+    ::mxg::pump
+}
+# The sealed secrets list of c handed to e, as pte_seal would.
+proc ::mxg::bk::seal {from to} {
+    lassign [$from matrix SecretsItem] ts xml
+    $to matrix ApplySecrets $ts $xml ""
+    ::mxg::pump
+}
+# The backup iqs a client sent: {type op} each.
+proc ::mxg::bk::iqs {cl} {
+    lmap s [::mxg::sent $cl backup] {
+        list [xsearch $s -get @type] [dict get [lindex [dict get [lindex [dict get $s children] 0] children] 0] tag]
+    }
+}
+proc ::mxg::bk::sessions {} {
+    set n 0
+    dict for {room ss} [dict getdef $::mxg::BkKeys $::mxg::BkCur {}] { incr n [dict size $ss] }
+    return $n
+}
+# The KeyBackupData of (room, sid) on the gateway, opened with SECRET: the
+# BackupSessionData, typed.
+proc ::mxg::bk::open {secret room sid} {
+    set kbd [dict get $::mxg::BkKeys $::mxg::BkCur $room $sid]
+    set sd [::mxg::M jget $kbd session_data]
+    ::mxg::M jparse [encoding convertfrom utf-8 [::tacky::olm backup decrypt $secret \
+        [::mxg::M jval $sd ephemeral] [::mxg::M jval $sd mac] [::mxg::M jval $sd ciphertext]]]
+}
+# Bob writes TEXT in ROOM under a new session shared with c's device only.
+proc ::mxg::bk::sayToC {room text} {
+    ::mxg::peer::rotate BOBPHONEAA $room
+    ::mxg::peer::outbound BOBPHONEAA $room 1 [list [::mxg::devOf c]]
+    ::mxg::pump
+    set ev [::mxg::peer::say BOBPHONEAA $room $text {} 0]
+    ::mxg::pump
+    return $ev
+}
+
+# ---- making the backup and filling it ----------------------------------------------
+
+test matrix-backup-the-first-device-makes-it-and-puts-every-session-up \
+    {c, cross-signed and finding no backup, makes one: its auth_data the public key of a fresh key, signed by the account's master key; bob's room key and c's own outbound session go up, each session_data opening with the key to the session's export at its first index; status ready with every session backed up} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body "hi bob"
+        ::mxg::pump
+        set v [dict get $::mxg::BkVersions $::mxg::BkCur]
+        set auth [dict get $v auth]
+        set mpub [dict get [c matrix own_keys] master_key]
+        set secret [::tacky::olm backup recovery_secret [c matrix backup_recovery_key]]
+        set st [c matrix backup_status]
+        set opened {}
+        dict for {sid kbd} [dict get $::mxg::BkKeys $::mxg::BkCur $room] {
+            set p [::mxg::bk::open $secret $room $sid]
+            set h [::tacky::olm inbound import [::mxg::M jval $p session_key]]
+            lappend opened [expr {[::tacky::olm inbound id $h] eq $sid}] [::mxg::M jval $p algorithm] \
+                [::mxg::M jval $kbd first_message_index]
+            ::tacky::olm inbound free $h
+        }
+        list [dict get $v algorithm] \
+            [expr {[::mxg::M jval $auth public_key] eq [::tacky::olm backup public $secret]}] \
+            [::mxg::M verify_json $auth $::mxg::ME ed25519:$mpub $mpub] \
+            [::mxg::bk::sessions] $opened \
+            [dict get $st state] [dict get $st enabled] [dict get $st key_held] [dict get $st backed_up] \
+            [dict get $st total] [expr {[dict get $st version] eq $::mxg::BkCur}] [dict get $st error] \
+            [regexp {^Es\S\S( \S{4}){11}$} [c matrix backup_recovery_key]]
+    } -result {m.megolm_backup.v1.curve25519-aes-sha2 1 1 2 {1 m.megolm.v1.aes-sha2 0 1 m.megolm.v1.aes-sha2 0} ready 1 1 2 2 1 {} 1}
+
+test matrix-backup-the-key-rides-in-the-sealed-secrets-and-a-new-device-restores-by-itself \
+    {e comes up after c; bob's message is for c only, so e keeps a placeholder (c deaf, nobody answers a key request); the secrets item carries <backup version key/>: e takes the seeds and the key, restores once from the backup and the placeholder decrypts in place} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "before e had a key"
+        set out [list [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable] \
+            [dict get [e matrix backup_status] key_held]]
+        lappend ::mxg::Deaf c
+        lassign [c matrix SecretsItem] ts xml
+        set n [::tacky::core::xml::parse $xml]
+        lappend out [expr {[xsearch $n backup -get @version] eq $::mxg::BkCur}] \
+            [string length [binary decode base64 [xsearch $n backup -get @key]]]
+        set ::_emitted {}
+        ::mxg::bk::seal c e
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        set ev [lindex [lmap e [::mxg::events matrix <BackupChanged>] { if {[dict get $e -restored] == 0} continue; set e }] 0]
+        lappend out [dict get $row body] [dict get $row unreadable] [dict get $ev -restored] \
+            [dict get [e matrix backup_status] state] [dict get [e matrix backup_status] key_held] \
+            [expr {[e matrix backup_recovery_key] eq [c matrix backup_recovery_key]}] \
+            [llength [lsearch -all [::mxg::bk::iqs e] {set version}]]
+    } -result {matrix_key 0 1 32 {before e had a key} {} 1 ready 1 1 0}
+
+test matrix-backup-a-placeholder-is-asked-of-the-backup-by-its-session \
+    {once e holds the key, a later message of a session only c has makes e ask the backup for that one session (<keys room session/>) and decrypt it in place} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::seal c e
+        set ev [::mxg::bk::sayToC $room "a later session"]
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set asked [lmap s [::mxg::sent e backup] {
+            set k [xsearch $s backup keys -get node]
+            if {$k eq "" || [xsearch $k -get @session] eq ""} continue
+            list [xsearch $k -get @room] [string length [xsearch $k -get @session]]
+        }]
+        list [dict get $row body] [dict get $row unreadable] [expr {$asked eq [list [list $room 43]]}]
+    } -result {{a later session} {} 1}
+
+test matrix-backup-a-typed-recovery-key-opens-it-on-a-device-with-nothing-else \
+    {e has no seeds and no sealed key: a recovery key with a typo is refused in words ({MATRIX ARG}); one of another backup leaves the state waiting with the reason; c's own restores the placeholder and is kept (key_held)} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "for a typed key"
+        lappend ::mxg::Deaf c
+        set k [c matrix backup_recovery_key]
+        set typo [string replace $k 6 6 [expr {[string index $k 6] eq "a" ? "b" : "a"}]]
+        set out [list [::mxg::code {e matrix backup_restore -recovery_key $typo}]]
+        e matrix backup_restore -recovery_key [::tacky::olm backup recovery_key [::tacky::olm backup new]]
+        ::mxg::pump
+        set st [e matrix backup_status]
+        lappend out [dict get $st state] [dict get $st key_held] [dict get $st error] \
+            [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable]
+        e matrix backup_restore -recovery_key [string map {" " ""} $k]
+        ::mxg::pump
+        set st [e matrix backup_status]
+        lappend out [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] body] [dict get $st state] \
+            [dict get $st key_held] [dict get $st error]
+    } -result {{MATRIX ARG} waiting 0 {The recovery key does not open the account's key backup.} matrix_key {for a typed key} ready 1 {}}
+
+test matrix-backup-a-tampered-session-data-is-refused \
+    {the gateway knows the public key: a session_data it swaps for another session's export under the same session id is refused by the session's own id, one with its ciphertext altered does not open; the placeholders stay and nothing else is taken} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        set ev1 [::mxg::bk::sayToC $room "first"]
+        set ev2 [::mxg::bk::sayToC $room "second"]
+        lappend ::mxg::Deaf c
+        set pub [::tacky::olm backup public [::tacky::olm backup recovery_secret [c matrix backup_recovery_key]]]
+        set sids [lsort [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]]]
+        # Bob's two sessions: c's own outbound one is not there (c sent nothing).
+        lassign $sids s1 s2
+        # s1's data replaced by a session of the gateway's own making, its
+        # export filed under s1.
+        set g [::tacky::olm group new]
+        set fake [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set plain [::mxg::M jtext [::mxg::M jobj algorithm [::mxg::M jstr m.megolm.v1.aes-sha2] \
+            forwarding_curve25519_key_chain [::mxg::M jarr] sender_claimed_keys [::mxg::M jobj ed25519 \
+            [::mxg::M jstr [dict get [::mxg::peer::id BOBPHONEAA] ed25519]]] \
+            sender_key [::mxg::M jstr [dict get [::mxg::peer::id BOBPHONEAA] curve25519]] \
+            session_key [::mxg::M jstr [::tacky::olm inbound export $fake 0]]]]
+        set kbd [dict get $::mxg::BkKeys $::mxg::BkCur $room $s1]
+        dict set ::mxg::BkKeys $::mxg::BkCur $room $s1 [::mxg::M jput $kbd session_data \
+            [::mxg::M jparse [::tacky::olm backup encrypt $pub [encoding convertto utf-8 $plain]]]]
+        # s2's ciphertext with its first block's bytes changed.
+        set kbd [dict get $::mxg::BkKeys $::mxg::BkCur $room $s2]
+        set ct [::mxg::M jval $kbd session_data ciphertext]
+        set ct [string replace $ct 0 3 [expr {[string range $ct 0 3] eq "AAAA" ? "BBBB" : "AAAA"}]]
+        dict set ::mxg::BkKeys $::mxg::BkCur $room $s2 [::mxg::M jput $kbd session_data ciphertext [::mxg::M jstr $ct]]
+        e matrix backup_restore -recovery_key [c matrix backup_recovery_key]
+        ::mxg::pump
+        list [::mxg::field e $::mxg::BOBJID unreadable] [e matrix Has megolm_in/$room/$s1] \
+            [e matrix Has megolm_in/$room/$s2] [dict get [e matrix backup_status] state]
+    } -result {{matrix_key matrix_key} 0 0 ready}
+
+# ---- a gateway without it, bounds, off ---------------------------------------------------
+
+test matrix-backup-a-gateway-without-it-is-no-backup \
+    {the gateway answers feature-not-implemented: the state is unavailable after one <version/> get, nothing else is asked, the chat works as before} \
+    {*}$::mxg::common -body {
+        set ::mxg::BackupOn 0
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "no backup here"
+        c message send -chat $::mxg::BOBJID -body "fine"
+        ::mxg::pump
+        set st [c matrix backup_status]
+        list [::mxg::bk::iqs c] [dict get $st state] [dict get $st enabled] [dict get $st key_held] \
+            [dict get $st backed_up] [::mxg::bodies c $::mxg::BOBJID] \
+            [dict get [::mxg::last matrix <BackupChanged>] -state]
+    } -result {{{get version}} unavailable 1 0 0 {{no backup here} fine} unavailable}
+
+test matrix-backup-puts-go-in-bounded-batches-and-a-restore-pages \
+    {sixty sessions: every put is at most 40000 bytes of JSON (so more than one), all sixty land; e restores them through pages of 25 (more='1', after the last session id)} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        for {set i 0} {$i < 60} {incr i} {
+            ::mxg::peer::rotate BOBPHONEAA $room
+            ::mxg::peer::outbound BOBPHONEAA $room 1 [list [::mxg::devOf c]]
+            ::mxg::peer::say BOBPHONEAA $room "m$i" {} 0
+        }
+        ::mxg::pump 400
+        set ::mxg::BkPage 25
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        ::mxg::pump 400
+        set pages [lmap s [::mxg::sent e backup] {
+            set k [xsearch $s backup keys -get node]
+            if {$k eq ""} continue
+            expr {[xsearch $k -get @after] ne ""}
+        }]
+        list [expr {[llength $::mxg::BkPuts] >= 2}] [expr {[tcl::mathfunc::max {*}$::mxg::BkPuts] <= 40000}] \
+            [::mxg::bk::sessions] [dict get [c matrix backup_status] backed_up] $pages \
+            [llength [lsearch -all [::mxg::field e $::mxg::BOBJID unreadable] matrix_key]] \
+            [llength [::mxg::rows e $::mxg::BOBJID]]
+    } -result {1 1 60 60 {0 1 1} 0 60}
+
+test matrix-backup-disable-deletes-it-and-seals-off \
+    {backup_disable: the version is deleted on the gateway, the key forgotten (no recovery key: {MATRIX NO_KEY}), state off, the secrets item says <backup state='off'/>, and e taking it makes no backup of its own; backup_enable makes a new one with a new key} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set old [c matrix backup_recovery_key]
+        set v1 $::mxg::BkCur
+        c matrix backup_disable
+        ::mxg::pump
+        set out [list $::mxg::BkCur [dict get [c matrix backup_status] state] \
+            [dict get [c matrix backup_status] enabled] [::mxg::code {c matrix backup_recovery_key}]]
+        lassign [c matrix SecretsItem] ts xml
+        lappend out [xsearch [::tacky::core::xml::parse $xml] backup -get @state]
+        ::mxg::bk::upE
+        ::mxg::bk::seal c e
+        lappend out [dict get [e matrix backup_status] state] [llength [lsearch -all [::mxg::bk::iqs e] {set version}]]
+        c matrix backup_enable
+        ::mxg::pump
+        lappend out [expr {$::mxg::BkCur ne "" && $::mxg::BkCur ne $v1}] [dict get [c matrix backup_status] state] \
+            [expr {[c matrix backup_recovery_key] ne $old}]
+    } -result {{} off 0 {MATRIX NO_KEY} off off 0 1 ready 1}
+
+test matrix-backup-a-new-version-elsewhere-stops-the-uploads \
+    {another client of the account replaces the backup: c's put gets conflict <wrong-version/>, c asks the version again, finds a key it does not hold and waits (state waiting, the gateway's version named), putting nothing more for the next session} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        # A version c holds no key of becomes current.
+        set other [::tacky::olm backup new]
+        set id [incr ::mxg::BkSeq]
+        dict set ::mxg::BkVersions $id [dict create algorithm m.megolm_backup.v1.curve25519-aes-sha2 \
+            auth [::mxg::M jobj public_key [::mxg::M jstr [::tacky::olm backup public $other]]]]
+        set ::mxg::BkCur $id
+        ::mxg::peer::say BOBPHONEAA $room "after the switch"
+        ::mxg::pump
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "and another session"
+        ::mxg::pump
+        set st [c matrix backup_status]
+        list [dict get $st state] [expr {[dict get $st version] eq $id}] [dict get $st key_held] \
+            [::mxg::bk::sessions] [llength [lsearch -all [::mxg::bk::iqs c] {set keys}]] \
+            [llength [::mxg::bodies c $::mxg::BOBJID]]
+    } -result {waiting 1 1 0 1 2}
+
+cleanupTests

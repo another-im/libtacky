@@ -72,6 +72,19 @@ proc ::mxg::reset {} {
     # Iqs to domains other than the gateway's, the server's and the store's.
     set ::mxg::Others {}
     set ::mxg::ToDeviceSizes {}
+    # The key backup (test_matrix_backup.tcl): off, the gateway answers
+    # feature-not-implemented as one without it does; on, the homeserver's
+    # /room_keys store: versions (id -> {algorithm auth}), the current one,
+    # its sessions (version -> room -> sid -> KeyBackupData, typed), the
+    # etag, the page size of a <keys/> get and the <keys/> puts seen.
+    set ::mxg::BackupOn 0
+    set ::mxg::BkVersions [dict create]
+    set ::mxg::BkCur ""
+    set ::mxg::BkKeys [dict create]
+    set ::mxg::BkSeq 0
+    set ::mxg::BkEtag 0
+    set ::mxg::BkPage 100
+    set ::mxg::BkPuts {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -503,6 +516,94 @@ proc ::mxg::gw::media-fetch {cl s q to} {
     ::mxg::answer $cl $s result [j media-fetch -ns $::mxg::NS -url $url \
         -size [expr {[info exists ::mxg::Blobs($url)] ? [string length $::mxg::Blobs($url)] : 0}] \
         -mime application/octet-stream]
+}
+
+# <backup/>: the homeserver's /room_keys, as the gateway proxies it
+# (docs/protocol/matrix-e2e-0.md, "Key backup").
+proc ::mxg::gw::backup {cl s q to} {
+    if {!$::mxg::BackupOn} { ::mxg::refuse $cl $s feature-not-implemented; return }
+    set op [lindex [dict get $q children] 0]
+    set type [xsearch $s -get @type]
+    set ns $::mxg::NS
+    switch -- $type/[dict get $op tag] {
+        get/version {
+            if {$::mxg::BkCur eq ""} { ::mxg::refuse $cl $s item-not-found; return }
+            set v [dict get $::mxg::BkVersions $::mxg::BkCur]
+            ::mxg::answer $cl $s result [j backup -ns $ns {
+                j version -id $::mxg::BkCur -algorithm [dict get $v algorithm] -count [::mxg::bkCount] \
+                    -etag $::mxg::BkEtag -body [::mxg::M jtext [dict get $v auth]]
+            }]
+        }
+        set/version {
+            set id [incr ::mxg::BkSeq]
+            dict set ::mxg::BkVersions $id [dict create algorithm [xsearch $op -get @algorithm] \
+                auth [::mxg::M jparse [xsearch $op -get body]]]
+            set ::mxg::BkCur $id
+            ::mxg::answer $cl $s result [j backup -ns $ns { j version -id $id }]
+        }
+        set/delete {
+            set id [xsearch $op -get @version]
+            if {![dict exists $::mxg::BkVersions $id]} { ::mxg::refuse $cl $s item-not-found; return }
+            dict unset ::mxg::BkVersions $id
+            dict unset ::mxg::BkKeys $id
+            if {$::mxg::BkCur eq $id} { set ::mxg::BkCur "" }
+            ::mxg::answer $cl $s result
+        }
+        set/keys {
+            set id [xsearch $op -get @version]
+            if {$id ne $::mxg::BkCur} {
+                ::mxg::answer $cl $s error [j error -type cancel {
+                    j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j wrong-version -ns $::mxg::NS -current $::mxg::BkCur
+                }]
+                return
+            }
+            set body [xsearch $op -get body]
+            lappend ::mxg::BkPuts [string length $body]
+            set rooms [::mxg::M jget [::mxg::M jparse $body] rooms]
+            foreach room [::mxg::M jkeys $rooms] {
+                set ss [::mxg::M jget $rooms $room sessions]
+                foreach sid [::mxg::M jkeys $ss] {
+                    set new [::mxg::M jget $ss $sid]
+                    set old [dict getdef $::mxg::BkKeys $id $room $sid ""]
+                    if {$old eq "" || [::mxg::M jval $new first_message_index] < [::mxg::M jval $old first_message_index]} {
+                        dict set ::mxg::BkKeys $id $room $sid $new
+                    }
+                }
+            }
+            incr ::mxg::BkEtag
+            ::mxg::answer $cl $s result [j backup -ns $ns {
+                j keys -version $id -count [::mxg::bkCount] -etag $::mxg::BkEtag
+            }]
+        }
+        get/keys {
+            set id [xsearch $op -get @version]
+            set room [xsearch $op -get @room]
+            set sid [xsearch $op -get @session]
+            set after [xsearch $op -get @after]
+            set all [dict getdef $::mxg::BkKeys $id $room {}]
+            if {$sid ne ""} {
+                set all [expr {[dict exists $all $sid] ? [dict create $sid [dict get $all $sid]] : {}}]
+            }
+            set ids [lsort [lmap k [dict keys $all] { if {$after ne "" && [string compare $k $after] <= 0} continue; set k }]]
+            if {![llength $ids]} { ::mxg::refuse $cl $s item-not-found; return }
+            set more [expr {[llength $ids] > $::mxg::BkPage}]
+            set sessions [::mxg::M jobj]
+            foreach k [lrange $ids 0 $::mxg::BkPage-1] { set sessions [::mxg::M jput $sessions $k [dict get $all $k]] }
+            set out [::mxg::M jobj rooms [::mxg::M jobj $room [::mxg::M jobj sessions $sessions]]]
+            ::mxg::answer $cl $s result [j backup -ns $ns {
+                j keys -version $id -more $more -body [::mxg::M jtext $out]
+            }]
+        }
+        default { ::mxg::refuse $cl $s bad-request }
+    }
+}
+
+# The sessions on the current backup version.
+proc ::mxg::bkCount {} {
+    set n 0
+    dict for {room ss} [dict getdef $::mxg::BkKeys $::mxg::BkCur {}] { incr n [dict size $ss] }
+    return $n
 }
 
 proc ::mxg::gw::resume {cl s q to} {

@@ -1,7 +1,8 @@
 # urn:tacky:matrix-e2e:0 — Matrix end-to-end encryption through a gateway
 
-Status: Implemented, the device side (since 1.2.0, files included). Code:
-`tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/matrix.tcl` (the
+Status: Implemented, the device side (since 1.2.0, files included; key
+backup since 1.3.0, against no real gateway yet). Code:
+`tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/modules/matrixbackup.tcl` (key backup), `tacky/xmpp/matrix.tcl` (the
 protocol, no XMPP), `tacky::olm` (Olm, Megolm, SAS and Ed25519 over
 vodozemac, `ext/olm`), `tacky/xmpp/modules/matrixcall.tcl` (1:1 calls). A gateway that speaks this extension is any XMPP
 service that federates with Matrix for the users of its server; libtacky
@@ -276,6 +277,14 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   our user-signing key's signatures, are synced the same way on
   `urn:tacky:matrix-verified:0`. Both nodes are whitelist PEP nodes; their
   namespaces are ours (no XEP covers them).
+- Since 1.3.0 the secrets item also carries the key backup's private key,
+  `<secrets master self user><backup version='V' key='BASE64'/></secrets>`
+  (32 bytes, padded base64), or the account's word that the user turned
+  the backup off, `<backup state='off'/>` (Key backup, below). The item's
+  stamp is the newer of the seeds' and the backup's. A device of an older
+  version reads the seeds and ignores the child; one that publishes its own
+  item (after `reset_cross_signing`) drops it, and the backup's holder seals
+  it again at its next change.
 
 ## Media
 
@@ -370,11 +379,93 @@ hold and not answered. The call id is our Jingle sid or the peer's
 `call_id`; the party id is drawn per call. Not here: Element Call /
 calls in rooms, DTMF, transfer, screen-sharing streams; MatrixRTC calls (Element Call, Element X) are [matrix-rtc-0.md](matrix-rtc-0.md)'s.
 
+## Key backup
+
+Since 1.3.0. Matrix's server-side key backup,
+`m.megolm_backup.v1.curve25519-aes-sha2` (spec v1.19, "Server-side key
+backups"): the account's inbound Megolm sessions, each exported at its first
+known index and encrypted on the device to the backup's Curve25519 public
+key, kept by the homeserver; a device that has the backup's private key
+reads them back. The gateway proxies the homeserver's `/room_keys` API for
+the account and stores nothing of its own; it never holds the private key.
+
+All are iqs from the device to `G`, the child `<backup
+xmlns='urn:tacky:matrix-e2e:0'>` holding one operation:
+
+| iq | inside `<backup/>` | result `<backup/>` holds | homeserver | errors |
+|---|---|---|---|---|
+| get | `<version/>` | `<version id algorithm count etag>AUTH_DATA JSON</version>` | `GET /room_keys/version` | `item-not-found` (no backup) |
+| set | `<version algorithm='m.megolm_backup.v1.curve25519-aes-sha2'>AUTH_DATA JSON</version>` | `<version id/>` | `POST /room_keys/version` | `not-acceptable` |
+| set | `<delete version='V'/>` | nothing | `DELETE /room_keys/version/V` | `item-not-found` |
+| set | `<keys version='V'>{"rooms": {ROOM: {"sessions": {SID: KeyBackupData}}}}</keys>` | `<keys version count etag/>` | `PUT /room_keys/keys?version=V` | `conflict` + `<wrong-version current='V2'/>` (M_WRONG_ROOM_KEYS_VERSION), `item-not-found`, `not-acceptable` + `<too-large/>` |
+| get | `<keys version='V' room='!r' session='SID'? after='SID'?/>` | `<keys version more='0\|1'>{"rooms": {"!r": {"sessions": {...}}}}</keys>` | `GET /room_keys/keys/!r?version=V` or `.../!r/SID?version=V` | `item-not-found` (none) |
+
+- The JSON is the spec's, as the homeserver has it: `auth_data` is
+  `{"public_key": B64, "signatures": {...}}`, a KeyBackupData
+  `{"first_message_index", "forwarded_count", "is_verified",
+  "session_data": {"ciphertext", "ephemeral", "mac"}}`, the session_data's
+  plaintext a BackupSessionData `{"algorithm": "m.megolm.v1.aes-sha2",
+  "forwarding_curve25519_key_chain", "sender_key", "sender_claimed_keys":
+  {"ed25519"}, "session_key"}`. `count` and `etag` are the homeserver's.
+- A `<keys/>` get answers one room's sessions (or the one `session`) in
+  the order of their session ids, at most 100 after `after`, with
+  `more='1'` when there are more; the device asks again with `after` the
+  last id it got. A put is at most 40000 bytes of JSON and 100 sessions
+  (the to-device bound); the gateway refuses over 64 KiB.
+- An error's `<text/>` is the gateway's words for the homeserver's error,
+  which the device shows. A gateway without key backup answers every
+  `<backup/>` `feature-not-implemented`: the device has no backup with that
+  gateway until its next session and asks nothing more.
+
+What the device does:
+
+- **On by default** while `matrix_e2e_enabled` is on, as Element has it. A
+  cross-signed device that finds no backup (`item-not-found`) once it has
+  read the account's secrets list makes one: a fresh Curve25519 key, the
+  version created with `auth_data` signed by the account's master key
+  (`signatures.MXID."ed25519:MASTER"`), the private key sealed into the
+  secrets item (above). A device never creates a version while the gateway
+  has one whose key it does not hold, except on the user's
+  `backup_enable`.
+- **Uploading.** Every inbound Megolm session the device holds (our own
+  outbound sessions' too) goes up once per version and again only when the
+  device comes to hold it from an earlier index; then each new one as it
+  is stored. A failed put waits 5 s, doubling to 10 min; `conflict` or
+  `item-not-found` asks the version again, and a version whose public key
+  is not the key the device holds is not written to (the device waits for
+  that backup's key).
+- **Restoring.** A device that holds the key of the gateway's current
+  version (sealed from a verified device of the account, or the recovery
+  key the user typed) fetches every session of the rooms it knows, once per
+  version, and asks the backup for the session of every placeholder that
+  waits for its key (at most once per session per ten minutes). Each
+  session_data is opened with the private key, its BackupSessionData taken
+  as an `m.forwarded_room_key` is (the session's key must import to the
+  session id it is filed under; a binding is never re-bound; the sender is
+  the device its claimed keys match) and its placeholders are decrypted in
+  place. A session_data that does not open, or opens to anything else, is
+  skipped.
+- **The recovery key** is the spec's: base58 (Bitcoin's alphabet) of 0x8B
+  0x01, the 32-byte private key and the XOR of those 34 bytes, written in
+  groups of four (`EsTc LW2K ...`). The device shows it only when the user
+  asks; a typed one is checked against the public key of the gateway's
+  current version before it is kept and sealed.
+- **Off.** The user's `backup_disable` deletes the version (`<delete/>`),
+  forgets the key and seals `<backup state='off'/>`, so no device of the
+  account makes a backup until `backup_enable`.
+- The scheme's MAC is libolm's, computed over no ciphertext, and the spec
+  has it so: a session_data is not authenticated, and anyone with the
+  public key (the gateway, the homeserver) can write one. The session-id
+  check keeps a planted session_data from opening another sender's events;
+  a session the gateway makes up of its own opens only events it would
+  inject itself, which the room's sender checks still meet. The
+  authenticated backups of MSC4048 are not followed.
+
 ## Not here
 
-Key backup (Matrix's `m.megolm_backup.v1`), forwards and read receipts
+Forwards and read receipts
 inside encrypted rooms, Matrix's own media caption (a `body`
 beside `filename`: a caption goes as a text after its file), thumbnails
 the gateway would make (the original stands in), MatrixRTC ([matrix-rtc-0.md](matrix-rtc-0.md)). A new device reads history from before it
 existed only when an older device of the account answers its key
-requests.
+requests or the account's key backup holds their sessions.

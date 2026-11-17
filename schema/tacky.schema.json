@@ -909,6 +909,24 @@
         "messages": {"type": "list<string>"}
       }
     },
+    "MatrixBackupState": {
+      "doc": "Since 1.3.0. Where the account's Matrix key backup stands on this device: `off` (turned off by `backup_disable` on a device of the account, or Matrix E2EE off), `unavailable` (the gateway has no key backup), `waiting` (not asked yet this session, the device not cross-signed yet, or a backup whose key this device does not hold: the sealed key from a verified device of the account, or `backup_restore -recovery_key`, opens it), `ready`, `uploading` (sessions being put up), `restoring` (sessions being fetched).",
+      "kind": "enum",
+      "values": ["off", "unavailable", "waiting", "ready", "uploading", "restoring"]
+    },
+    "MatrixBackupStatus": {
+      "doc": "Since 1.3.0. The account's Matrix key backup on this device (`matrix backup_status`; matrix <BackupChanged> carries the same fields).",
+      "kind": "object",
+      "fields": {
+        "backed_up": {"type": "int", "required": true, "doc": "This device's Megolm sessions on the backup's current version."},
+        "enabled": {"type": "bool", "required": true, "doc": "The backup is on for the account (the default while Matrix E2EE is on)."},
+        "error": {"type": "string", "required": true, "doc": "The last failure in words, for the user; \"\" for none."},
+        "key_held": {"type": "bool", "required": true, "doc": "This device holds the backup's private key (`backup_recovery_key` answers)."},
+        "state": {"type": "MatrixBackupState", "required": true, "doc": "Where it stands."},
+        "total": {"type": "int", "required": true, "doc": "The Megolm sessions this device holds."},
+        "version": {"type": "string", "required": true, "doc": "The backup's version on the gateway, \"\" for none known."}
+      }
+    },
     "MatrixChatEntry": {
       "doc": "A Matrix chat's row facts (ChatEntry.matrix).",
       "kind": "object",
@@ -6448,10 +6466,60 @@
       }
     },
     "matrix": {
-      "doc": "Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS emoji verification) for the chats with Matrix users and rooms through a gateway whose disco#info carries urn:tacky:matrix-e2e:0 and the identity gateway/matrix (docs/protocol/matrix-e2e-0.md). One Matrix device per installation, registered with the gateway at the first connect; every private key (the Olm account and sessions, the Megolm sessions, the cross-signing seeds) stays on the device, in the account's store; the gateway holds the public keys and relays ciphertext. A Matrix chat is an ordinary chat: `message send`, `edit` and `retract` go through Megolm when its room is encrypted (a new DM is created encrypted unless the installation setting `matrix_encrypt_dms` is 0), replies and edits name Matrix event ids, a redaction from either side retracts the row and keeps what it said as a revision (never a delete). Its rows carry Message.encryption `matrix` and sender_fp the sending device's Ed25519 key; a message whose room key has not come is a placeholder (Message.unreadable `matrix_key`) decrypted in place (message <Edited>) when it comes, or asked of our own verified devices (`request_keys`). Our own devices are cross-signed with one master key whose seeds are synced sealed among them (the OMEMO device link verifies them). Files go as Matrix's EncryptedFile (`send_file` and `send_album` on an encrypted Matrix chat: the file AES-256-CTR encrypted on the device, the ciphertext uploaded to the account's own store under an mxc the gateway mints, the key inside the Megolm event; a received file is a share whose `mxc://` url `file download` fetches through the gateway, checks against its SHA-256 and decrypts into the attachments store). Since 1.2.0 `react` and `clear_reactions` go as Matrix reactions (one m.reaction inside Megolm per emoji, taken back by redaction). Forwards, locations and key backup are not in this version: `forward` and a location into an encrypted Matrix chat are refused with errorcode {MATRIX REFUSED forward|location}, never sent in clear. With the installation setting `matrix_e2e_enabled` at 0 nothing is advertised or registered and the gateway is refused; unset is 0 since 1.2.0: the Matrix gateway ships in 1.3, a host turns it on as an experimental setting. The module is inert in a build without tacky::olm.",
+      "doc": "Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS emoji verification) for the chats with Matrix users and rooms through a gateway whose disco#info carries urn:tacky:matrix-e2e:0 and the identity gateway/matrix (docs/protocol/matrix-e2e-0.md). One Matrix device per installation, registered with the gateway at the first connect; every private key (the Olm account and sessions, the Megolm sessions, the cross-signing seeds) stays on the device, in the account's store; the gateway holds the public keys and relays ciphertext. A Matrix chat is an ordinary chat: `message send`, `edit` and `retract` go through Megolm when its room is encrypted (a new DM is created encrypted unless the installation setting `matrix_encrypt_dms` is 0), replies and edits name Matrix event ids, a redaction from either side retracts the row and keeps what it said as a revision (never a delete). Its rows carry Message.encryption `matrix` and sender_fp the sending device's Ed25519 key; a message whose room key has not come is a placeholder (Message.unreadable `matrix_key`) decrypted in place (message <Edited>) when it comes, or asked of our own verified devices (`request_keys`). Our own devices are cross-signed with one master key whose seeds are synced sealed among them (the OMEMO device link verifies them). Files go as Matrix's EncryptedFile (`send_file` and `send_album` on an encrypted Matrix chat: the file AES-256-CTR encrypted on the device, the ciphertext uploaded to the account's own store under an mxc the gateway mints, the key inside the Megolm event; a received file is a share whose `mxc://` url `file download` fetches through the gateway, checks against its SHA-256 and decrypts into the attachments store). Since 1.2.0 `react` and `clear_reactions` go as Matrix reactions (one m.reaction inside Megolm per emoji, taken back by redaction). Since 1.3.0 the account's Megolm sessions are kept in the gateway's server-side key backup (m.megolm_backup.v1.curve25519-aes-sha2, `backup_status` and the other `backup_*` methods; on by default, its key sealed to the account's verified devices and shown as a recovery key only on request). Forwards and locations are not in this version: `forward` and a location into an encrypted Matrix chat are refused with errorcode {MATRIX REFUSED forward|location}, never sent in clear. With the installation setting `matrix_e2e_enabled` at 0 nothing is advertised or registered and the gateway is refused; unset is 0 since 1.2.0: the Matrix gateway ships in 1.3, a host turns it on as an experimental setting. The module is inert in a build without tacky::olm.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/matrix.tcl"],
+      "tcl": ["tacky/xmpp/modules/matrix.tcl", "tacky/xmpp/modules/matrixbackup.tcl"],
       "methods": {
+        "backup_disable": {
+          "kind": "request",
+          "doc": "Turn the account's Matrix key backup off: the version is deleted on the gateway, this device forgets the backup's key and the word \"off\" is sealed to the account's verified devices in its place, so none of them makes another until `backup_enable`. matrix <BackupChanged>.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX OFF} with Matrix E2EE off, {MATRIX NOT_READY} before this device is registered with the gateway."
+        },
+        "backup_enable": {
+          "kind": "request",
+          "doc": "Turn the account's Matrix key backup on (it is on by default; this undoes `backup_disable`, or replaces a backup whose key no device of the account holds): the backup whose key this device holds is resumed, else a new one is made (a fresh key, its version on the gateway signed by the account's master key, the key sealed to the account's verified devices) and every Megolm session this device holds goes up, then each new one as it comes. matrix <BackupChanged>.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX OFF} with Matrix E2EE off, {MATRIX NOT_READY} before this device is registered with the gateway."
+        },
+        "backup_recovery_key": {
+          "kind": "request",
+          "doc": "The backup's recovery key, for the user to write down: the spec's base58 form in twelve groups of four characters (`EsTc LW2K ...`). It opens the account's backup on a device that has no other (`backup_restore -recovery_key`); show it only when the user asks.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX NO_KEY} when this device holds no key of the backup."
+        },
+        "backup_restore": {
+          "kind": "request",
+          "doc": "Fetch every session of the rooms this device knows from the account's key backup (done by itself once per backup version; placeholders are also asked of the backup one by one): each is checked against its session id and taken as a forwarded room key, its placeholders decrypted in place (message <Edited>). With `recovery_key`, the key the user typed: checked against the backup's public key, then kept and sealed to the account's verified devices. matrix <BackupChanged> with `restored` when done, or with `error`.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "recovery_key": {"type": "string", "doc": "The recovery key the user typed (spaces anywhere ignored); without it the key this device holds."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX ARG} for a recovery key with a character wrong or missing, {MATRIX NO_KEY} without one when this device holds none, {MATRIX NOT_READY} when the backup is not ready here (`backup_status` says why), {MATRIX OFFLINE} when not connected."
+        },
+        "backup_status": {
+          "kind": "request",
+          "doc": "The account's Matrix key backup on this device.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "MatrixBackupStatus"
+        },
         "devices": {
           "kind": "request",
           "doc": "A Matrix user's devices.",
@@ -6598,6 +6666,21 @@
         }
       },
       "events": {
+        "BackupChanged": {
+          "doc": "The account's Matrix key backup changed on this device: its state, its counts, a failure, or a restore done (`restored` the sessions it took).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "backed_up": {"type": "int", "required": true, "doc": "As MatrixBackupStatus."},
+            "enabled": {"type": "bool", "required": true, "doc": "As MatrixBackupStatus."},
+            "error": {"type": "string", "required": true, "doc": "As MatrixBackupStatus."},
+            "key_held": {"type": "bool", "required": true, "doc": "As MatrixBackupStatus."},
+            "restored": {"type": "int", "required": true, "doc": "The sessions a restore just took; 0 on any other change."},
+            "state": {"type": "MatrixBackupState", "required": true, "doc": "As MatrixBackupStatus."},
+            "total": {"type": "int", "required": true, "doc": "As MatrixBackupStatus."},
+            "version": {"type": "string", "required": true, "doc": "As MatrixBackupStatus."}
+          }
+        },
         "DecryptFailed": {
           "doc": "A Matrix message could not be read.",
           "since": "1.1.3",

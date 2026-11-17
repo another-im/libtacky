@@ -1,5 +1,24 @@
 # Changes
 
+## Unreleased (1.3.0)
+
+Host-visible
+- Matrix key backup (`m.megolm_backup.v1.curve25519-aes-sha2`): the
+  account's Megolm sessions go up encrypted to the gateway's server-side
+  key backup and a new device reads its history back from it. On by
+  default while Matrix E2EE is on; the key is sealed to the account's
+  verified devices and shown as a recovery key only on request.
+  `matrix backup_status`, `backup_enable`, `backup_disable`,
+  `backup_recovery_key`, `backup_restore ?-recovery_key?`, event
+  `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
+  it answers feature-not-implemented and nothing changes. Tried against
+  a fake gateway only.
+
+Internal
+- `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
+  over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
+  held against libolm's vectors.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks
