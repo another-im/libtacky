@@ -456,6 +456,16 @@ test microblog-posts-page-echoes-the-services-set \
             [dict get $page count] $none
     } -result {2 0 {a2 a1} a1 a2 7 {ok {posts {} first {} last {} count {}}}}
 
+test microblog-posts-page-of-a-service-that-does-not-page-is-all-of-it \
+    {posts_page of a service answering with no <set/> (Prosody 13 does not page a node's items) answers every post it sent, first and last '' (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts_page -acc $acc -jid alice@test.example.com -max 2
+        set r [mb_answer result [mb_items $::MB [list [mb_item a1 One published 2026-10-01T00:00:00Z] \
+            [mb_item a2 Two published 2026-10-02T00:00:00Z] [mb_item a3 Three published 2026-10-03T00:00:00Z]]]]
+        set page [lindex $r 1]
+        list [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last]
+    } -result {{a3 a2 a1} {} {}}
+
 test microblog-a-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, a refusal of the feed (forbidden) is an error <MethodError> naming the method and the account; it was only logged} \
     {*}$common -body {

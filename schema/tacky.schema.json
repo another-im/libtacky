@@ -7799,7 +7799,7 @@
         },
         "posts_page": {
           "kind": "request",
-          "doc": "A page of a feed's posts as posts answers them, newest first, with XEP-0059's <set/> echoed: always asked as an RSM page (<max/>, and <after/> or <before/> when given), so first, last and count say where the page stands in the service's order; a host asks the next with after = last, the one before with before = first, until a page comes back empty. A feed that does not exist has none (all ''). While the account is not connected it answers from the store: first and last the page's ids, count the posts kept.",
+          "doc": "A page of a feed's posts as posts answers them, newest first, with XEP-0059's <set/> echoed: always asked as an RSM page (<max/>, and <after/> or <before/> when given), so first, last and count say where the page stands in the service's order; a host asks the next with after = last, the one before with before = first, until a page comes back empty. A feed that does not exist has none (all ''). While the account is not connected it answers from the store: first and last the page's ids, count the posts kept. A service that does not page a node's items (no <set/> in its answer: Prosody 13) has answered all it holds: the page is all of it, max notwithstanding, first and last ''.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

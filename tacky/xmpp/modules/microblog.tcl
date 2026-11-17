@@ -1243,8 +1243,13 @@ snit::type tacky_microblog {
             [list apply {{self service node max command page} {
                 $self KeepRead $service $node $page
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
+                # A service that does not page (no <set/>: Prosody 13) has
+                # answered all it holds: all of it, as there is no next page.
+                if {[dict get $page first] ne "" || [dict get $page last] ne ""} {
+                    set posts [lrange $posts 0 [expr {$max - 1}]]
+                }
                 ::tacky_microblog::Answer $command [dict create \
-                    posts [lrange $posts 0 [expr {$max - 1}]] first [dict get $page first] \
+                    posts $posts first [dict get $page first] \
                     last [dict get $page last] count [dict get $page count]]
             }} $self $service $node [dict get $page max] $command] \
             [list apply {{command onerror msg} {
