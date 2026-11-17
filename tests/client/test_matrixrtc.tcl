@@ -200,6 +200,7 @@ proc ::mxr::reset {} {
     set ::mxr::Room [dict create]
     set ::mxr::Delayed [dict create]
     set ::mxr::Sends {}
+    set ::mxr::LastEv [dict create]
     set ::mxr::Refuse [dict create]
     set ::mxr::Transports [list [dict create type livekit livekit_service_url https://rtc.example.org/livekit/jwt]]
     set ::mxr::Format auto
@@ -289,7 +290,7 @@ proc ::mxg::gw::send {cl s q to} {
         ::mxg::answer $cl $s error [j error -type cancel {
             j [lindex [dict get $::mxr::Refuse $type] 0] -ns urn:ietf:params:xml:ns:xmpp-stanzas
             set app [lindex [dict get $::mxr::Refuse $type] 1]
-            if {$app ne ""} { j $app -ns $::mxr::NS }
+            if {$app ne ""} { j {*}$app -ns $::mxr::NS }
         }]
         return
     }
@@ -302,6 +303,7 @@ proc ::mxg::gw::send {cl s q to} {
     }
     set room [::mxg::roomOfJid $to]
     set evid "\$m[incr ::mxr::Seq]"
+    dict set ::mxr::LastEv $type $evid
     ::mxr::rtcAnswer $cl $s [j sent -ns $::mxr::NS -event $evid]
     set content [::mxg::M jparse [xsearch $q -get body]]
     set attrs {}
@@ -1059,27 +1061,85 @@ test matrixrtc-a-ring-sealed-in-megolm-rings-too \
         list [llength [::mxr::ev <Invited>]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict getdef [dict get $r invite] kind "" }]
     } -result {1 call}
 
-test matrixrtc-a-ring-ends-a-legacy-call-ringing-in-the-same-dm \
-    {design §6, the newer wins: bob's legacy m.call.invite rings the call module in the plain DM; his MatrixRTC ring in the same DM then rings groupcall and ends the legacy call at once (rejected busy: m.call.hangup user_busy to bob, the call <Ended> declined), not missed at its lifetime} \
+# A legacy m.call.* call and a MatrixRTC call crossing in one DM (plain,
+# so our legacy events are the gateway's <event/>s, ::mxg::Events).
+proc ::mxr::plainDm {} {
+    ::mxg::up c
+    ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+}
+proc ::mxr::sdp {} {
+    return "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
+}
+proc ::mxr::legacyInvite {room {id legacy1}} {
+    ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr $id] party_id [::mxg::M jstr BOBPARTY] \
+        version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
+        offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr [::mxr::sdp]]]]
+    ::mxg::pump
+}
+# Our plain legacy events of TYPE: {call_id reason}.
+proc ::mxr::legacySent {type} {
+    lmap e $::mxg::Events {
+        if {[lindex $e 0] ne "message" || [lindex $e 3] ne $type} continue
+        list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
+    }
+}
+proc ::mxr::crossed {} {
+    lmap e [::mxr::ev <Warning>] { if {[dict getdef $e -code ""] ne "call-crossed"} continue; dict get $e -jid }
+}
+
+test matrixrtc-crossing-a-legacy-invite-first-keeps-ringing-and-declines-the-ring \
+    {the first call rings: bob's legacy m.call.invite rings the call module; his MatrixRTC ring in the same DM after it does not ring (no <Invited>), is declined with MSC4310 (its row declined) and told as a <Warning> -code call-crossed; the legacy call rings on} \
     {*}$::mxr::env -body {
-        ::mxg::up c
-        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
-        set sdp "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
-        ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr legacy1] party_id [::mxg::M jstr BOBPARTY] \
-            version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
-            offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr $sdp]]]
+        set room [::mxr::plainDm]
+        ::mxr::legacyInvite $room
+        ::mxr::bobJoins $::mxg::BOBJID
+        set ring [::mxr::bobRings $::mxg::BOBJID]
         ::mxg::pump
-        set out [list [lmap e [calls_events] { lrange $e 0 2 }]]
+        set d [lindex [::mxr::sends org.matrix.msc4310.rtc.decline] 0 4]
+        list [lmap e [calls_events] { lrange $e 0 2 }] [llength [::mxr::ev <Invited>]] \
+            [expr {[::mxg::M jval $d m.relates_to event_id] eq $ring}] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }] \
+            [::mxr::crossed] [::mxr::legacySent m.call.hangup]
+    } -result {{{<Incoming> -sid legacy1}} 0 1 declined bob%matrix.org@mx.example {}}
+
+test matrixrtc-crossing-a-ring-first-turns-the-legacy-invite-away-busy \
+    {the first call rings: bob's MatrixRTC ring rings groupcall; his legacy m.call.invite in the same DM after it never rings the call module and is answered m.call.hangup user_busy, told as a <Warning> -code call-crossed; the ring rings on} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxr::legacyInvite $room
+        list [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
+            [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }]
+    } -result {1 {} {{legacy1 user_busy}} bob%matrix.org@mx.example {{}}}
+
+test matrixrtc-crossing-our-call-first-turns-the-legacy-invite-away-busy \
+    {the first call rings: while our MatrixRTC call in the DM is starting (our ring sent), bob's legacy m.call.invite is answered m.call.hangup user_busy and never rings; our call goes on} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::legacyInvite $room
+        list [lmap e [calls_events] { lrange $e 0 2 }] [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {{} {{legacy1 user_busy}} bob%matrix.org@mx.example 1}
+
+test matrixrtc-crossing-our-legacy-call-gives-way-to-the-peers-rtc-call \
+    {our legacy call to bob unanswered when bob answers with a MatrixRTC call (Element X has no legacy calls): ours is hung up (m.call.hangup, <Ended>), no ring, and his MatrixRTC call is joined (its room state read, our membership sent), told as a <Warning> -code call-crossed} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        mockmedia::drive localDescription [lindex [lindex [mockmedia::calls CreatePeer] end] 0] [::mxr::sdp] offer
+        ::mxg::pump
         ::mxr::bobJoins $::mxg::BOBJID
         ::mxr::bobRings $::mxg::BOBJID
         ::mxg::pump
-        set hang [lmap e $::mxg::Events {
-            if {[lindex $e 0] ne "message" || [lindex $e 3] ne "m.call.hangup"} continue
-            list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
-        }]
-        lappend out [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
-            [lmap e [calls_events] { if {[lindex $e 0] ne "<Ended>"} continue; dict get [lrange $e 1 end] -outcome }] $hang
-    } -result {{{<Incoming> -sid legacy1}} 1 {{<Incoming> -sid legacy1} {<Ended> -sid legacy1}} declined {{legacy1 user_busy}}}
+        list [expr {[lindex [::mxr::legacySent m.call.hangup] 0 0] eq $sid}] \
+            [lmap e [calls_events] { lindex $e 0 }] [llength [::mxr::ev <Invited>]] [::mxr::crossed] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
+    } -result {1 {<Outgoing> <Ended>} 0 bob%matrix.org@mx.example 1 2}
 
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
@@ -1462,3 +1522,201 @@ test matrixrtc-the-camera-on-where-the-backend-cannot-renegotiate-warns \
             [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] \
             [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] camera]
     } -result {audio {{this device's media cannot add the camera to a call under way}} 0}
+
+# ---- MSC4310 decline -----------------------------------------------------------------
+
+proc ::mxr::decline {jid sender ring} {
+    ::mxr::roomEvent $jid org.matrix.msc4310.rtc.decline $sender \
+        [::mxg::M jobj m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.reference] event_id [::mxg::M jstr $ring]]]
+}
+
+test matrixrtc-declining-a-ring-sends-msc4310s-decline-of-it \
+    {groupcall decline of bob's ring row reads declined and sends one org.matrix.msc4310.rtc.decline to the chat, a timeline event (no state key, stickiness or delay) whose m.relates_to is an m.reference to the ring's event} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set evid [::mxr::bobRings $::mxg::BOBJID]
+        set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
+        c groupcall decline -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        ::mxg::pump
+        set d [::mxr::sends org.matrix.msc4310.rtc.decline]
+        lassign [lindex $d 0] to key sticky delay content
+        list [llength $d] $to $key $sticky $delay [::mxg::M jval $content m.relates_to rel_type] \
+            [expr {[::mxg::M jval $content m.relates_to event_id] eq $evid}] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }]
+    } -result {1 bob%matrix.org@mx.example {} {} {} m.reference 1 declined}
+
+test matrixrtc-bobs-decline-of-our-ring-ends-our-dm-call \
+    {bob's decline of the ring we sent in the DM ends our call: our membership left, <Left> -reason declined, the ended <State> reason declined, and the chat's call row declined, outgoing; a decline of another event before it changes nothing} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        set ring [dict get $::mxr::LastEv org.matrix.msc4075.rtc.notification]
+        ::mxr::decline $::mxg::BOBJID $::mxg::BOB {$other}
+        set before [list [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::ev <Left>]]]
+        ::mxr::decline $::mxg::BOBJID $::mxg::BOB $ring
+        ::mxg::pump
+        set ended [lindex [lmap e [::mxr::ev <State>] { if {[dict get $e -phase] ne "ended"} continue; set e }] end]
+        set calls [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r call] eq ""} continue; dict get $r call }]
+        list $before [c groupcall in_call -jid $::mxg::BOBJID] [lmap e [::mxr::ev <Left>] { dict get $e -reason }] \
+            [dict get $ended -reason] [lmap c $calls { list [dict get $c state] [dict get $c direction] }] \
+            [::mxg::M jkeys [lindex [::mxr::sends $::mxr::A] end end]]
+    } -result {{1 0} 0 declined declined {{declined out}} {}}
+
+test matrixrtc-a-decline-in-a-room-marks-that-member-only \
+    {in a room, a member's decline of the ring we sent marks them in the state's declined and the call goes on; someone in the call declining is not marked} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set room !grp%matrix.org@mx.example
+        ::mxg::newRoom $room 0 0 [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+        c groupcall start -chat $room
+        ::mxg::pump
+        set ring [dict get $::mxr::LastEv org.matrix.msc4075.rtc.notification]
+        ::mxr::decline $room @carol:matrix.org $ring
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $room] 0]
+        list [c groupcall in_call -jid $room] [dict get $st declined] [llength [::mxr::ev <Left>]]
+    } -result {1 carol%matrix.org@mx.example 0}
+
+# ---- the gateway's wire as matrix-rtc-0.md has it --------------------------------------
+
+test matrixrtc-an-older-clients-state-key-without-the-underscore-counts \
+    {a generation A membership under an older client's state key <mxid>_<device> (which the gateway's owner check forwards) is a live member, as one under _<mxid>_<device>; <mxid> alone (the memberships list) and someone else's key are not} \
+    -body {
+        set c [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] device_id [::mxg::M jstr DEV]]
+        set now [expr {1000 + 60000}]
+        list [dict get [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org @bob:matrix.org_DEV $c] $now] live] \
+            [dict get [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org _@bob:matrix.org_DEV $c] $now] live] \
+            [::mxr::P MemberOfA [::mxr::evA @bob:matrix.org @bob:matrix.org $c] $now] \
+            [::mxr::P OwnerOk [::mxr::evA @bob:matrix.org @bob:matrix.org_DEV $c]] \
+            [::mxr::P OwnerOk [::mxr::evA @mallory:evil.example @bob:matrix.org_DEV $c]]
+    } -result {1 1 {} 1 0}
+
+test matrixrtc-a-gateway-without-sticky-events-gets-generation-a \
+    {under the gateway's format sticky with nobody in the call, a gateway that answers a sticky send feature-not-implemented (1.3.0) has our delayed leave and membership written as generation A on its generation A focus, and the call goes on} \
+    {*}$::mxr::env -body {
+        set ::mxr::Format sticky
+        dict set ::mxr::Refuse org.matrix.msc4143.rtc.member {feature-not-implemented ""}
+        ::mxr::up
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        set a [::mxr::sends $::mxr::A]
+        list [llength [::mxr::sends org.matrix.msc4143.rtc.member]] [llength $a] [lindex $a 0 3] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::ev <Warning>]]
+    } -result {1 2 8000 1 0}
+
+test matrixrtc-a-gateways-limit-is-named-in-the-warning \
+    {a membership refused resource-constraint with <limit name='state'/> fails the join with a warning naming the limit, as the gateway's limit names say it} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        dict set ::mxr::Refuse $::mxr::A {resource-constraint {limit -name state}}
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        lmap e [::mxr::ev <Warning>] { dict get $e -reason }
+    } -result {{the gateway refused our membership (the gateway's limit on call updates was reached; try again in a minute)}}
+
+# ---- screen sharing (since 1.3.0) ------------------------------------------------------
+
+proc ::mxr::screenEv {} {
+    lmap e [::mxr::ev <ScreenShare>] { list [dict get $e -nick] [dict get $e -enabled] [dict get $e -self] }
+}
+
+test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-it-off \
+    {set_screen_share -enabled 1 in a call on a backend that renegotiates (the page's kind): a sendonly video track `screen` on the publisher on the screen device, announced to the SFU as TrackSource screen_share, the frames bound to the call's E2EE, the publisher's new offer, <ScreenShare> for us and the state's screen on; -enabled 0 mutes its published track at the SFU and takes the track off the pc, <ScreenShare> off} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set before [llength [mockmedia::calls SetLocalDescription]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        set out [list [lindex [mockmedia::calls AddTrack] end] [lindex [mockmedia::calls AttachVideoSender] end] \
+            [lrange [lindex [::mxr::lk::calls session add_track] end] 1 end] \
+            [lrange [mockmedia::calls SetLocalDescription] $before end] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen] [::mxr::screenEv]]
+        ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_myscreen]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 0
+        ::mxg::pump
+        lappend out [lrange [lindex [::mxr::lk::calls session mute] end] 1 end] [mockmedia::calls RemoveTrack] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen] [lindex [::mxr::screenEv] end]
+        string map [list $pub PUB] $out
+    } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
+
+test matrixrtc-sharing-the-screen-where-the-backend-cannot-renegotiate-is-refused \
+    {set_screen_share on a backend that does not renegotiate a pc that is up (the host app's) is an error and adds nothing; on a Muji call or outside a call it is an error too} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        list [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} err] $err \
+            [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+            [catch {c groupcall set_screen_share -jid room@conference.capulet.lit -enabled 1}] \
+            [catch {c groupcall set_screen_share -jid carol%matrix.org@mx.example -enabled 1}]
+    } -result {1 {set_screen_share: this device's media cannot add a screen to a call under way} audio 1 1}
+
+test matrixrtc-on-webrtc-the-screen-takes-the-publishers-one-video-sender \
+    {on the webrtc backend (one video sender per pc) the screen goes on a call joined without the camera: its track on the screen device; stopping mutes it at the SFU and lets the screen go for the camera's device, the track kept; sharing again reuses it; the camera cannot be added while the sender is the screen's, and a call with the camera cannot share} \
+    {*}$::mxr::env -body {
+        ::tacky::media register webrtc ::mockmedia::Op
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_myscreen]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 0
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        set out [list [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+            [lmap c [mockmedia::calls SetVideoEnabled] { lrange $c 1 end }] \
+            [lmap c [mockmedia::calls SetVideoDevice] { lrange $c 1 end }] \
+            [lmap c [::mxr::lk::calls session mute] { lrange $c 1 end }] [mockmedia::calls RemoveTrack]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        lappend out [lindex [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] end] \
+            [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }]
+        ::mxr::reset
+        mockmedia::reset
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        c groupcall join -jid $::mxg::BOBJID -video 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity x ice_servers {} participants {}]
+        lappend out [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} err] $err
+        ::tacky::media open mock
+        set out
+    } -result {{audio screen} {{-on 0} {-on 1}} {{-id {}} {-id screen}} {{TR_myscreen 1} {TR_myscreen 0}} {} {this device's media sends one video at a time: the shared screen holds it} {audio screen} 1 {set_screen_share: this device's media sends one video per call, the camera's}}
+
+test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state \
+    {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob; its video, once played, is his participant's screen in the state, not his stream; the track gone from his next update is <ScreenShare> off and the screen empty} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set bob [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_7 kind video source 3 muted 0]]]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
+        ::mxr::subTrack PA_bob 7 video
+        ::mxg::pump
+        set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+        set out [list [::mxr::screenEv] [string match /tmp/tv-mock*.sock [dict get $p screen]] [dict get $p stream]]
+        dict set bob tracks {}
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
+        ::mxg::pump
+        set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+        lappend out [lindex [::mxr::screenEv] end] [dict get $p screen]
+    } -result {{{@bob:matrix.org 1 0}} 1 {} {@bob:matrix.org 0 0} {}}
+
+test matrixrtc-a-full-rejoin-says-our-screen-share-ended \
+    {the SFU's Leave RECONNECT (a full rejoin, new pcs) while we share our screen tells <ScreenShare> for us off, since the new publisher carries no screen, and the state's screen reads 0} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        ::mxr::sfu [dict create type Leave action RECONNECT]
+        ::mxg::pump
+        list [::mxr::screenEv] [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen]
+    } -result {{{@juliet:capulet.lit 1 1} {@juliet:capulet.lit 0 1}} 0}

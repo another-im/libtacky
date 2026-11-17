@@ -134,17 +134,25 @@ snit::type tacky_matrixcall {
         return $out
     }
 
-    # The peers' calls in CHAT still ringing here (not answered), for a
-    # MatrixRTC ring in the same DM, which supersedes them (design §6:
-    # the newer wins).
-    method RingingIn {chat} {
+    # Every call in CHAT the call module still holds, either way, ringing
+    # or up: a MatrixRTC ring in the same DM is turned away while there is
+    # one (matrixrtc.tcl Crossing: the first call rings).
+    method LiveIn {chat} {
         set out {}
         dict for {sid rec} $Calls {
-            if {[dict get $rec chat] ne $chat || [dict get $rec dir] ne "in" || [dict get $rec answered]} continue
-            set st [$self State $sid]
-            if {$st ne "" && [dict get $st state] eq "ringing"} { lappend out $sid }
+            if {[dict get $rec chat] ne $chat} continue
+            if {[$self State $sid] ne ""} { lappend out $sid }
         }
         return $out
+    }
+
+    # The peer's invite SID turned away unrung while a MatrixRTC call holds
+    # the DM (the first call rings): m.call.hangup with the spec's reason
+    # user_busy (m.call.reject has no reason), as a busy client answers.
+    method BusyReject {sid chat} {
+        set c [J jobj call_id [J jstr $sid] party_id [J jstr [$self PartyId]] \
+            version [J jstr $::tacky::xmpp::client::matrixcall::VERSION] reason [J jstr user_busy]]
+        $matrix SendEvent $chat m.call.hangup $c
     }
 
     # Deferred: a stanza fed to the call module runs after the method that
@@ -518,6 +526,15 @@ snit::type tacky_matrixcall {
         if {[J jval $content offer type] ne "offer"} return
         set sdp [J jval $content offer sdp]
         if {$sdp eq ""} return
+        # A MatrixRTC call in the same DM came first (we are in it or
+        # starting it, or its ring rings here): this one is turned away.
+        if {[$client has matrixrtc] && ![catch {$client matrixrtc Busy $chat} busy] && $busy} {
+            jlog inform "matrix call $sid: a MatrixRTC call holds $chat; the invite is answered busy"
+            $self BusyReject $sid $chat
+            catch {$client matrixrtc Crossed [jid norm [jid bare $chat]] \
+                "[string range [$matrix PeerMxid $chat] 1 end] called with a legacy call while a MatrixRTC call was there; it was turned away"}
+            return
+        }
         # Glare (the spec's rule): the lesser call id wins; ours losing
         # is hung up and theirs taken on the user's behalf.
         set auto 0

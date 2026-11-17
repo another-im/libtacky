@@ -1406,6 +1406,36 @@ pcs' sids are `<chat>#sub` and `<chat>#pub`; calls.tcl's RemotePc asks
 stubs the native parts in the real shapes over the matrix fixture, whose
 gateway it extends with this extension's iqs; test_matrixrtc_frames.tcl
 runs the real cryptor through the webrtc backend's hook end to end.
+MSC4310 decline (2026-11-17): `org.matrix.msc4310.rtc.decline` with
+`m.relates_to` an m.reference to the ring (js-sdk's IRTCDeclineContent),
+sent in the clear through `<send/>` as our ring is, with no
+`msc4354_sticky_key` (the gateway sends no sticky event in 1.3.0); the
+ring's event id rides in the invite row's dict (`ring`), ours in the
+session (`ring_id`, from `<sent/>`). A DM peer's decline of our ring
+ends our call with reason `declined` (call row declined, outgoing), a
+room member's only marks them (`declined` in the state).
+Legacy and MatrixRTC calls crossing in one DM (2026-11-17, replacing the
+design's "the newer wins"): the first one rings and the second is turned
+away (`matrixrtc Crossing`/`Busy`, `matrixcall Invited`/`LiveIn`/
+`BusyReject`): a legacy invite meeting an RTC call (ours or a ring here)
+is answered `m.call.hangup user_busy` unrung, an RTC ring meeting a
+legacy call is declined (MSC4310); our unanswered legacy invite gives way
+to the peer's RTC ring, which is joined, since Element X speaks nothing
+else. Each says `groupcall <Warning> -code call-crossed`.
+MatrixRTC screen sharing (2026-11-17): LiveKit's alone (AddTrackRequest
+`source` screen_share on the publisher's track `screen`, cid = msid track
+id), no Matrix event. tacky-media's native backends have one video sender
+per pc (`tacky_media_attach_video_sender`'s second call a no-op) and no
+track removal, and their C++ is not this lane's: on webrtc the screen
+device goes on the publisher's only sender, so only in a call joined
+without the camera (AddCamera refused after), and off is the track muted
+at the SFU with the device switched back (calls.tcl's way of releasing a
+screen). The page gets `<MediaAddScreen>`/`<MediaRemoveScreen>`
+(media_remote AddTrack/RemoveTrack of `screen` on an open SFU publisher);
+the host app declares no renegotiate and is refused, as for the camera.
+A participant's screen is the ParticipantUpdate track with source 3,
+unmuted (`TheirScreen`); its video goes to the state's `screen`, found
+through the subscriber offer's msid track sid (`MsidTrack`).
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

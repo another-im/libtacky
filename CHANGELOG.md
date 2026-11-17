@@ -19,6 +19,28 @@ Host-visible
   while the account was offline, by its other devices or a contact's) is
   read by the catch-up as a live one would be, each stanza once:
   `<TrustSynced>` and the trust changes follow it.
+- MatrixRTC: `groupcall decline` of a Matrix ring sends MSC4310's
+  decline to the room, and the callee's decline of a call we started in
+  a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
+  row `declined`); in a room the decliners are listed in the state's new
+  `declined`.
+- MatrixRTC and legacy Matrix calls crossing in one DM: the first one
+  rings and the second is turned away (a legacy invite answered busy, a
+  MatrixRTC ring declined), told as `groupcall <Warning>` with the new
+  code `call-crossed`; our unanswered legacy call gives way to the
+  peer's MatrixRTC call, which is joined. Before, the newer call won.
+- MatrixRTC screen sharing: `groupcall set_screen_share -jid -enabled`
+  shares the screen as LiveKit's second video track (TrackSource
+  SCREEN_SHARE), `groupcall <ScreenShare>` tells ours and a participant's,
+  and GroupcallState gains `screen` (ours) and each participant `screen`
+  (their screen's stream). The page captures it on the new
+  `calls <MediaAddScreen>` / `<MediaRemoveScreen>`; on webrtc only in a
+  call joined without the camera (one video sender per pc); the host app
+  is refused. `tacky::media removeTrack` is new (the page only).
+- MatrixRTC reads an older client's call membership under
+  `<mxid>_<device>`, writes generation A when the gateway refuses a
+  sticky (generation B) membership, and names a gateway's limit in the
+  warning, as matrix-rtc-0.md has the gateway's wire.
 
 ## 1.2.15 — 2026-11-17
 

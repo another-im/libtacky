@@ -274,7 +274,10 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   generation B member until its `sticky_ms` runs out, and only while the
   room's slot is open. Every `<state/>` is checked again for its owner
   (`OwnerOk`) and dropped when it fails; a `<state/>` whose sender is not
-  the chat's gateway is dropped.
+  the chat's gateway is dropped. A generation A state key is read as
+  `_<mxid>_<device>` or the older `<mxid>_<device>` (each with an optional
+  `_<application><slot>`), as the gateway forwards them; the oldest form,
+  `<mxid>` alone with a list of memberships, is not read.
 - **Hashes** (`LivekitRoom`, `RtcIdentity`): the generation B LiveKit room
   is `unpadded_base64(sha256(canonical_json([room_id, slot_id])))`, the
   participant identity `unpadded_base64(sha256(canonical_json([sender,
@@ -307,7 +310,12 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   then the SFU. A
   gateway that answers `<send delay_ms/>` with an error gets no delayed
   leave, and our membership is sent again before `expires` runs out. The
-  write format is `<transports/>`'s, or the live members' under `auto`.
+  write format is `<transports/>`'s, or the live members' under `auto`. A
+  generation B write answered `feature-not-implemented` (a gateway that
+  sends no sticky event, 1.3.0) is written as generation A when the focus
+  is the gateway's generation A one, and fails the join when it is a
+  generation B member's. A `resource-constraint` names its `<limit/>` in
+  the warning.
 - **Leave** (`Leave`): our membership event empty (generation A) or with
   `membership leave` (generation B), the delayed leave cancelled, the SFU
   left. A generation A membership of ours is sent again shortly before its
@@ -318,12 +326,43 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   within `min(sender_ts, ts) + lifetime` (20 s of clock slack), while we
   are not in the call, writes the chat's XEP-0482-shaped invite row
   (`kind call`, `room` the chat JID, `id` `<room_id>#<slot>`) and rings
-  (`groupcall <Invited>`); a legacy `m.call.invite` still ringing in the
-  same DM is ended then (rejected busy: `m.call.hangup` `user_busy`), the
-  newer call winning. Our own start sends one notification
+  (`groupcall <Invited>`). Our own start sends one notification
   (`org.matrix.msc4075.rtc.notification`, `notification_type ring`,
   `lifetime 30000`, `m.mentions` `{user_ids: [peer]}` in a DM and `{room:
   true}` in a room, `m.relates_to` our member event, `call_intent`).
+- **Decline** (`Decline`, `OnDecline`): declining a ring sends
+  `org.matrix.msc4310.rtc.decline` with `m.relates_to {rel_type
+  m.reference, event_id <the ring>}` as a timeline `<send/>` (no
+  `state_key`, `sticky_ms` or `delay_ms`; no `msc4354_sticky_key`, as the
+  gateway sends no sticky event), and the row reads `declined`. A decline
+  from our own other device settles our row. A decline of the ring we sent
+  (its event id from our `<sent/>`), from someone not in the call: in a DM,
+  from the peer, it ends our call (`groupcall <Left>` and the ended
+  `<State>` with reason `declined`, the chat's call row `declined`,
+  outgoing); in a room it only marks that member (`<State>` `declined`).
+- **A legacy call crossing** (`Crossing`, `Busy`; matrixcall.tcl's
+  `Invited`): a legacy call (`m.call.*`, matrix-e2e-0.md's "Calls") and a
+  MatrixRTC call in the same DM, the first one rings and the second is
+  turned away, told as `groupcall <Warning>` `-code call-crossed`:
+
+  | first | then | what happens |
+  |---|---|---|
+  | the peer's `m.call.invite` (ringing or up) | the peer's RTC ring | the ring declined (MSC4310, above), its row `declined` |
+  | the peer's RTC ring (ringing), or our MatrixRTC call (joining or in it) | the peer's `m.call.invite` | answered `m.call.hangup` `reason user_busy` (the spec's busy; `m.call.reject` carries no reason), never rung |
+  | our `m.call.invite`, unanswered | the peer's RTC ring | ours hung up (`m.call.hangup`), the peer's MatrixRTC call joined: the peer answered in the only kind it speaks (Element X has no legacy calls) |
+  | our MatrixRTC call | the peer's `m.call.invite` | as the second row |
+
+- **Screen sharing** (`SetScreenShare`, `TheirScreen`): LiveKit's alone,
+  nothing on this extension's wire. Ours is one more send-only video track
+  `screen` on the publisher, announced in an AddTrackRequest with
+  `source SCREEN_SHARE` and encrypted as the camera's; stopping mutes it at
+  the SFU and takes it off the pc (on the webrtc backend, whose pc has one
+  video sender, the screen is shared only in a call joined without the
+  camera, and stopping leaves the track muted and lets the screen go). A
+  participant's track whose ParticipantUpdate `source` is SCREEN_SHARE,
+  unmuted, is their shared screen (`groupcall <ScreenShare>`, the
+  participant's `screen` stream once it plays).
+
 - **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,
@@ -338,5 +377,5 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
 
 The media itself (LiveKit's protocol between the device and the SFU, and
 LiveKit's frame encryption: `tacky::matrixrtc`), the in-room event key
-transport (legacy), MSC4195's delegated delayed leave, screen sharing,
-the gateway's sticky-event federation (its own business).
+transport (legacy), MSC4195's delegated delayed leave, the gateway's
+sticky-event federation (its own business).

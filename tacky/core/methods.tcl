@@ -99,8 +99,8 @@ namespace eval ::tacky::core::wire {
             allowed fetch get list publish set_allowed stop
         }
         groupcall {
-            decline get in_call invite join leave list participants set_video
-            start status
+            decline get in_call invite join leave list participants
+            set_screen_share set_video start status
         }
         http {
             cancel download request upload
@@ -434,6 +434,7 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid}
         groupcall/list {acc}
         groupcall/participants {acc jid}
+        groupcall/set_screen_share {acc enabled jid}
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
         groupcall/status {acc jid}
@@ -868,6 +869,7 @@ namespace eval ::tacky::core::wire {
         geoloc/set_allowed {jids list}
         groupcall/decline {timestamp int}
         groupcall/join {timestamp int video bool}
+        groupcall/set_screen_share {enabled bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
         http/download {auto bool headers dict max_bytes int sticker bool timeout_ms int}
@@ -1147,6 +1149,7 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid jid jid}
         groupcall/list {acc jid}
         groupcall/participants {acc jid jid jid}
+        groupcall/set_screen_share {acc jid jid jid}
         groupcall/set_video {acc jid jid jid}
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}

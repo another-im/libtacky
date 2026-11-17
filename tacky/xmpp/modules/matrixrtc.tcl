@@ -2,7 +2,7 @@
 # the chats with Matrix users and rooms through a gateway that speaks
 # urn:tacky:matrix-rtc:0 (docs/protocol/matrix-rtc-0.md) beside
 # urn:tacky:matrix-e2e:0 (matrix.tcl). A MatrixRTC call is a group call to
-# the host: `groupcall start|join|leave|decline|set_video|status|
+# the host: `groupcall start|join|leave|decline|set_video|set_screen_share|status|
 # participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
 # routes them by RtcRoute), and the groupcall events carry `-kind
 # matrixrtc` and the call's `-focus`. The call's id (`-jid`) is the chat's
@@ -59,9 +59,13 @@
 # call is the chat's call-invite row (XEP-0482's shape: kind call, room
 # the chat's bare JID, id <room_id>#m.call) and groupcall <Invited>; its
 # lifetime running out makes it missed, the call ending (no live member
-# left) ended, our joining joined, our decline declined. A legacy
-# m.call.invite still ringing in the same DM is ended by the ring
-# (SupersedeLegacy: rejected busy; the newer call wins, design §6).
+# left) ended, our joining joined, our decline declined (and the room told
+# with MSC4310's decline of the ring, SendDecline). A decline of our own
+# ring (OnDecline) ends our call in a DM and marks the member in a room. A
+# legacy call (m.call.*) and a MatrixRTC call crossing in one DM: the first
+# rings and the second is turned away (Crossing, Busy; matrixcall.tcl's
+# Invited for the legacy side), except that our own unanswered legacy call
+# gives way to the peer's MatrixRTC call, which is joined.
 #
 # Storage: module_state rows (module `matrixrtc`) `rtc/<room>/<slot>` =
 # {member_id delay_id key_index joined_ts} while in a call, so the next
@@ -81,10 +85,14 @@
 #   Handles JID            1 when groupcall's verbs on JID are ours
 #   Liveness JID           whether anyone is in the chat's call
 #   OnSetting KEY VALUE    matrix_e2e_enabled
-#   Start JoinVerb LeaveVerb Decline SetVideo Status Participants List
-#   InCall Get             groupcall's start, join, leave, decline,
-#                          set_video, status, participants, list, in_call
-#                          and get for a Matrix chat
+#   Start JoinVerb LeaveVerb Decline SetVideo SetScreenShare Status
+#   Participants List InCall Get
+#                          groupcall's start, join, leave, decline,
+#                          set_video, set_screen_share, status,
+#                          participants, list, in_call and get for a
+#                          Matrix chat
+#   Busy CHAT Crossed JID WHY   matrixcall.tcl's side of a legacy call
+#                          crossing a MatrixRTC one in a DM
 #
 # Inert without tacky::matrixrtc (no feature advertised, `start` and `join`
 # refuse); without tacky::core::net::ws a join fails with <Left>.
@@ -155,6 +163,8 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The speaking indicator: the SFU's speakers said as groupcall
     # <AudioLevels> at most once in LEVEL_MS.
     variable LEVEL_MS 250
+    # LiveKit's TrackSource SCREEN_SHARE (tacky-matrixrtc's track_source).
+    variable SRC_SCREEN 3
     variable HttpHandle ""
 }
 
@@ -177,6 +187,8 @@ snit::type tacky_matrixrtc {
     variable Gw
     # The ids of the notifications already rung, and the rows' lifetimes.
     variable Rung {}
+    # chat jid -> when the ring rung here runs out (ms), while it rings.
+    variable Ringing
     # chat jid -> the last <State> sent, and the flush due.
     variable Sent
     variable Dirty
@@ -194,6 +206,7 @@ snit::type tacky_matrixrtc {
         set Ev [dict create]
         set Slots [dict create]
         set Sess [dict create]
+        set Ringing [dict create]
         set Gw [dict create]
         set Sent [dict create]
         set Dirty [dict create]
@@ -345,9 +358,13 @@ snit::type tacky_matrixrtc {
     # suffix).
     proc StateKeyA {mxid device} { return "_${mxid}_$device" }
 
-    # The user and device a generation A state key names, {} for none.
+    # The user and device a generation A state key names, {} for none:
+    # _<mxid>_<device> and the older clients' <mxid>_<device> (MSC3779's
+    # owned state, which the gateway forwards too), each with an optional
+    # _<application><slot> after it. The oldest form, <mxid> alone, holds a
+    # list of memberships this module does not read.
     proc ParseStateKeyA {key} {
-        if {![regexp {^_(@[^:]+:[^_]+)_([^_]+)(?:_.*)?$} $key -> user dev]} { return {} }
+        if {![regexp {^_?(@[^:]+:[^_]+)_([^_]+)(?:_.*)?$} $key -> user dev]} { return {} }
         list $user $dev
     }
 
@@ -721,7 +738,9 @@ snit::type tacky_matrixrtc {
     # The wire: iqs to the gateway
     # =====================================================================
 
-    # An iq; CMD hears {ok STANZA} or {error {cond app text}}.
+    # An iq; CMD hears {ok STANZA} or {error {cond app limit}}: the XMPP
+    # condition, this extension's application element (`power-level`,
+    # `limit`, ...) and a <limit/>'s name (`state`, `delayed`, `openid`).
     method Iq {kind to payload cmd} {
         $client iq request -type $kind -to $to -payload $payload \
             -command [mymethod OnIqAnswer $cmd]
@@ -734,6 +753,7 @@ snit::type tacky_matrixrtc {
         }
         set cond unknown
         set app ""
+        set limit ""
         set err [xsearch $stanza error -get node]
         if {$err ne ""} {
             foreach ch [dict getdef $err children {}] {
@@ -742,10 +762,22 @@ snit::type tacky_matrixrtc {
                     set cond [dict get $ch tag]
                 } elseif {$ns eq $::tacky::xmpp::client::matrixrtc::NS} {
                     set app [dict get $ch tag]
+                    if {$app eq "limit"} { set limit [xsearch $ch -get @name] }
                 }
             }
         }
-        {*}$cmd error [list $cond $app]
+        {*}$cmd error [list $cond $app $limit]
+    }
+
+    # An error answer's words for the user: a gateway's limit named, else
+    # the condition.
+    proc Why {answer} {
+        lassign $answer cond app limit
+        if {$app eq "limit"} {
+            set what [dict getdef {state "call updates" delayed "delayed events" openid "call tokens"} $limit "requests"]
+            return "the gateway's limit on $what was reached; try again in a minute"
+        }
+        return $cond
     }
 
     proc Ignore {args} {}
@@ -1048,31 +1080,78 @@ snit::type tacky_matrixrtc {
         if {[llength $Rung] > 256} { set Rung [lrange $Rung end-255 end] }
         set now [clock milliseconds]
         set late [expr {$now > [dict get $r deadline] + [V RING_SLACK_MS]}]
-        set ts [$self InviteRow $jid [dict get $ev sender] [dict get $r video] [expr {$late ? "missed" : ""}] $evid]
+        set sender [dict get $ev sender]
+        # A legacy call (m.call.*) in the same DM: the first one rings
+        # (Crossing, below).
+        if {!$late && [$self Crossing $jid $evid $sender [dict get $r video]]} return
+        set ts [$self InviteRow $jid $sender [dict get $r video] [expr {$late ? "missed" : ""}] $evid]
         if {$ts eq "" || $late} return
-        $client emit groupcall <Invited> -jid $jid -from [MxidJid [dict get $ev sender] [$self Gateway $jid]] \
+        $client emit groupcall <Invited> -jid $jid -from [MxidJid $sender [$self Gateway $jid]] \
             -chat [$self ChatOf $jid] -timestamp $ts -video [dict get $r video] -kind matrixrtc
-        $self SupersedeLegacy $jid
         set wait [expr {max(0, [dict get $r deadline] + [V RING_SLACK_MS] - $now)}]
+        dict set Ringing $jid [expr {$now + $wait}]
         after $wait [mymethod RingOver $jid $ts]
     }
 
-    # A legacy m.call.invite still ringing in the same DM is ended by a
-    # MatrixRTC ring, the newer call (design §6): rejected busy through
-    # the call module (m.call.hangup user_busy to the caller, the call
-    # ended here at once rather than missed at its lifetime).
-    method SupersedeLegacy {jid} {
+    # A legacy call and a MatrixRTC call in one DM (the peer's m.call.invite
+    # and its RTC ring, either first, or one of ours against one of
+    # theirs): the first one rings and the second is turned away, told as
+    # a groupcall <Warning> -code call-crossed. Here a MatrixRTC ring from
+    # SENDER (event EVID) meets the DM's legacy calls: one ringing here or
+    # up turns the ring away with MSC4310's decline (its row declined);
+    # our own legacy call still unanswered is hung up and the peer's
+    # MatrixRTC call joined in its place, since the peer answered in the
+    # only kind it speaks (Element X has no legacy calls). 1 when the ring
+    # was dealt with here. The other order is matrixcall.tcl's (Invited:
+    # a legacy invite while Busy is hung up user_busy).
+    method Crossing {jid evid sender video} {
+        if {[RoomShaped $jid]} { return 0 }
         set m [$self Matrix]
-        if {$m eq "" || ![$client has calls]} return
-        if {[catch {$m Calls RingingIn [$self ChatOf $jid]} sids]} return
-        foreach sid $sids {
-            jlog inform "matrixrtc: the legacy call $sid in $jid ended by a MatrixRTC ring"
-            catch {$client calls reject -sid $sid -reason busy}
+        if {$m eq "" || ![$client has calls]} { return 0 }
+        set chat [$self ChatOf $jid]
+        if {[catch {$m Calls OutstandingTo $chat} ours]} { set ours {} }
+        if {[catch {$m Calls LiveIn $chat} live]} { set live {} }
+        set theirs [lmap sid $live { if {$sid in $ours} continue; set sid }]
+        if {[llength $theirs]} {
+            jlog inform "matrixrtc: a MatrixRTC ring in $jid while a legacy call is there: declined"
+            $self SendDecline $jid $evid
+            $self InviteRow $jid $sender $video declined $evid
+            $self Crossed $jid "[string range $sender 1 end] called again with a MatrixRTC call while the first call rang; it was declined"
+            return 1
         }
+        if {![llength $ours]} { return 0 }
+        set v $video
+        foreach sid $ours {
+            if {![catch {$client calls MatrixState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
+            jlog inform "matrixrtc: our legacy call $sid in $jid hung up for the peer's MatrixRTC call"
+            catch {$client calls hangup -sid $sid}
+        }
+        $self InviteRow $jid $sender $video "" $evid
+        $self Crossed $jid "[string range $sender 1 end] answered with a MatrixRTC call; the call goes on in it"
+        if {[catch {$self Join $jid $v 0 join} err]} {
+            jlog inform "matrixrtc: the peer's MatrixRTC call in $jid not joined: $err"
+            $self SettleRows $jid missed
+        }
+        return 1
+    }
+
+    # A <Warning> -code call-crossed of the chat JID's call.
+    method Crossed {jid why} {
+        $client emit groupcall <Warning> -jid $jid -reason $why -kind matrixrtc -code call-crossed
+    }
+
+    # Whether a MatrixRTC call holds the DM CHAT: we are in it (or joining,
+    # or starting it), or its ring rings here. matrixcall.tcl turns a
+    # legacy m.call.invite away while it does.
+    method Busy {chat} {
+        if {$chat eq "" || [catch {Bare $chat} jid]} { return 0 }
+        if {[dict exists $Sess $jid]} { return 1 }
+        expr {[dict exists $Ringing $jid] && [clock milliseconds] < [dict get $Ringing $jid]}
     }
 
     # The ring's lifetime is over: a row still pending was missed.
     method RingOver {jid ts} {
+        dict unset Ringing $jid
         set chat [$self ChatOf $jid]
         set at [$client message messagestore inviteAt $chat $ts]
         if {$at eq "" || [dict get $at state] ne ""} return
@@ -1110,6 +1189,8 @@ snit::type tacky_matrixrtc {
         set from [expr {[RoomShaped $jid] ? "$jid/[string range $sender 1 end]" : $inviter}]
         set invite [dict create kind call room $jid id [$self InviteId $jid] video $video \
             inviter $inviter matrixrtc 1]
+        # The ring's event id, what our decline relates to (MSC4310).
+        if {$evid ne ""} { dict set invite ring $evid }
         set ts [clock microseconds]
         set msg [dict create timestamp $ts chat_jid $chat from_jid $from \
             body [expr {$video ? "Group video call" : "Group call"}] server_status "" \
@@ -1127,6 +1208,7 @@ snit::type tacky_matrixrtc {
 
     # Every pending row of the chat's call becomes STATE.
     method SettleRows {jid state} {
+        dict unset Ringing $jid
         if {![$client has message]} return
         set chat [$self ChatOf $jid]
         foreach row [$self Ms invitesById $chat [$self InviteId $jid]] {
@@ -1137,11 +1219,44 @@ snit::type tacky_matrixrtc {
         }
     }
 
-    # A decline (MSC4310): our own other device's settles our ring.
+    # A decline (MSC4310, `m.relates_to` the ring it turns down). Our own
+    # other device's settles our ring here. Someone else's of the ring we
+    # sent: in a DM the peer's ends our call (nobody else is coming: the
+    # ring stops, <Left> and the ended <State> say `declined`, the chat's
+    # call row reads declined), unless the peer is in the call already; in
+    # a room it marks that member only (the state's `declined`), the call
+    # going on for whoever joins.
     method OnDecline {jid ev} {
         lassign [$self Me] me
-        if {[dict get $ev sender] ne $me} return
-        $self SettleRows $jid declined
+        set c [dict get $ev content]
+        set relates [expr {$c eq "" ? "" : [J jval $c m.relates_to event_id]}]
+        set sender [dict get $ev sender]
+        if {$sender eq $me} {
+            $self SettleRows $jid declined
+            return
+        }
+        if {![dict exists $Sess $jid] || ![dict get $Sess $jid ours]} return
+        set ring [dict getdef [dict get $Sess $jid] ring_id ""]
+        if {$ring eq "" || $relates ne $ring} {
+            jlog inform "matrixrtc: a decline in $jid of no ring of ours ($relates) ignored"
+            return
+        }
+        foreach {k m} [$self Live $jid] {
+            if {[dict get $m user] eq $sender} {
+                jlog inform "matrixrtc: a decline in $jid from $sender, who is in the call, ignored"
+                return
+            }
+        }
+        if {[RoomShaped $jid]} {
+            dict set Sess $jid declined $sender 1
+            $self Touch $jid
+            return
+        }
+        set peer ""
+        catch {set peer [[$self Matrix] PeerMxid $jid]}
+        if {$sender ne $peer} return
+        jlog inform "matrixrtc: $sender declined our call in $jid"
+        $self Leave $jid declined
     }
 
     # =====================================================================
@@ -1173,6 +1288,7 @@ snit::type tacky_matrixrtc {
 
     method Join {jid video ours verb} {
         if {[dict exists $Sess $jid]} return
+        dict unset Ringing $jid
         if {!$Native} { $self Refuse $verb "this build has no MatrixRTC" }
         if {![$self Enabled]} { $self Refuse $verb "Matrix is off (matrix_e2e_enabled)" }
         if {![$self GwRtc $jid]} { $self Refuse $verb "the chat's gateway does not carry MatrixRTC calls" }
@@ -1188,7 +1304,8 @@ snit::type tacky_matrixrtc {
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
             camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {} \
-            speakers {} mutes {} level_timer "" level_sent ""]
+            speakers {} mutes {} level_timer "" level_sent "" \
+            screen {} sharing {} screens {} lktracks {} track_src {}]
         $self Touch $jid
         if {![$self FrameCapable]} {
             # Element encrypts every call's frames; a backend that cannot
@@ -1315,6 +1432,7 @@ snit::type tacky_matrixrtc {
 
     method OnDelayedSent {jid n verdict answer} {
         if {![$self Current $jid $n]} return
+        if {$verdict ne "ok" && [$self StickyRefused $jid $answer]} return
         if {$verdict eq "ok" && [dict get $answer delay_id] ne ""} {
             dict set Sess $jid delay_id [dict get $answer delay_id]
         } else {
@@ -1340,12 +1458,30 @@ snit::type tacky_matrixrtc {
         $self Send $jid [$self MemberType $jid] $content $opts [mymethod OnMemberSent $jid $n]
     }
 
+    # A gateway that sends no sticky event yet (1.3.0) answers a generation
+    # B membership feature-not-implemented: on the gateway's own generation
+    # A focus the membership is written as generation A instead (the
+    # delayed leave first, again); on a generation B member's focus the
+    # call cannot be joined. 1 when it was that refusal.
+    method StickyRefused {jid answer} {
+        if {[lindex $answer 0] ne "feature-not-implemented" || [dict get $Sess $jid gen] ne "B"} { return 0 }
+        if {[dict get $Sess $jid focus gen] eq "B"} {
+            $self Fail $jid "" "the gateway cannot write a membership of this call's kind (MatrixRTC's sticky events) yet"
+            return 1
+        }
+        jlog inform "matrixrtc: no sticky events at $jid's gateway; our membership is written as generation A"
+        dict set Sess $jid gen A
+        $self SendDelayedLeave $jid
+        return 1
+    }
+
     method OnMemberSent {jid n verdict answer} {
         if {![$self Current $jid $n]} return
+        if {$verdict ne "ok" && [$self StickyRefused $jid $answer]} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
             set why [expr {$app eq "power-level" ? "the room does not let you join its calls"
-                : "the gateway refused our membership ($cond)"}]
+                : "the gateway refused our membership ([Why $answer])"}]
             $self Fail $jid "" $why
             return
         }
@@ -1357,9 +1493,15 @@ snit::type tacky_matrixrtc {
             dict set Sess $jid rang 1
             set peer [expr {[RoomShaped $jid] ? "" : [[$self Matrix] PeerMxid $jid]}]
             $self Send $jid [V W_NOTIFY] [RingContent $peer [dict get $Sess $jid event_id] \
-                [dict get $Sess $jid video] [clock milliseconds]] {} [myproc Ignore]
+                [dict get $Sess $jid video] [clock milliseconds]] {} [mymethod OnRingSent $jid $n]
         }
         $self WaitRoom $jid $n 0
+    }
+
+    # Our ring's event id, what a decline of it relates to (MSC4310).
+    method OnRingSent {jid n verdict answer} {
+        if {![$self Current $jid $n] || $verdict ne "ok"} return
+        dict set Sess $jid ring_id [dict get $answer event]
     }
 
     # The room id, needed for the token and the keys: a DM made by our
@@ -1460,7 +1602,7 @@ snit::type tacky_matrixrtc {
     method OnOpenid {jid n verdict answer} {
         if {![$self Current $jid $n]} return
         if {$verdict ne "ok"} {
-            $self Fail $jid "" "the gateway gave no OpenID token ([lindex $answer 0])"
+            $self Fail $jid "" "the gateway gave no OpenID token ([Why $answer])"
             return
         }
         set o [xsearch $answer openid -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
@@ -2019,12 +2161,16 @@ snit::type tacky_matrixrtc {
         if {[dict get $ev kind] eq "audio"} {
             $self MediaCatch $jid attachAudio $pc $track
         } else {
+            # Their camera's stream or their shared screen's, as the SFU
+            # named the track's source.
+            set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}]
+            dict set Sess $jid track_src $track $field
             $self MediaCatch $jid attachVideoReceiver $pc $track
             # A backend with no video channel (the page: it reports each
             # track with calls media_track and renders it itself) has the
             # track's own id for the participant's tile.
             if {[catch {::tacky::media capability videoChannel} vc] || !$vc} {
-                dict set Sess $jid streams $identity $track
+                dict set Sess $jid $field $identity $track
                 $self Touch $jid
             }
         }
@@ -2044,7 +2190,35 @@ snit::type tacky_matrixrtc {
         set identity [dict getdef [dict get $Sess $jid track_ids] [dict getdef $ev track ""] ""]
         if {$identity eq ""} { set identity [$self TrackIdentity $jid $ev] }
         if {$identity eq ""} return
-        dict set Sess $jid streams $identity [dict getdef $view name [dict getdef $view id ""]]
+        set field [dict getdef [dict get $Sess $jid track_src] [dict getdef $ev track ""] ""]
+        if {$field eq ""} { set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}] }
+        dict set Sess $jid $field $identity [dict getdef $view name [dict getdef $view id ""]]
+        $self Touch $jid
+    }
+
+    # What a subscribed track shows, `screen` or `camera`: the offer's msid
+    # names its LiveKit track sid, the SFU's ParticipantUpdate its source.
+    method TrackSource {jid ev} {
+        set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+        dict getdef [dict get $Sess $jid lktracks] $tsid camera
+    }
+
+    # IDENTITY's shared screen is the SFU's track TSID now ("" for none):
+    # a change is groupcall <ScreenShare> for that member, and its end takes
+    # their screen's stream away.
+    method TheirScreen {jid identity tsid} {
+        set was [dict exists [dict get $Sess $jid sharing] $identity]
+        set now [expr {$tsid ne ""}]
+        if {$now} { dict set Sess $jid sharing $identity $tsid } else { dict unset Sess $jid sharing $identity }
+        if {$was == $now} return
+        if {!$now} { dict unset Sess $jid screens $identity }
+        foreach {k m} [$self Live $jid] {
+            if {[IdentityOf $m] ne $identity} continue
+            $client emit groupcall <ScreenShare> -jid $jid -nick [dict get $m user] \
+                -peer [MxidJid [dict get $m user] [$self Gateway $jid]] -sid $identity \
+                -enabled $now -self 0 -kind matrixrtc
+            break
+        }
         $self Touch $jid
     }
 
@@ -2068,6 +2242,23 @@ snit::type tacky_matrixrtc {
                 dict set Sess $jid held [linsert [dict get $Sess $jid held] end $h]
             }
         }
+    }
+
+    # The track sid the subscriber offer's m-line MID names in its a=msid:
+    # the stream id's "<participant sid>|<track sid>" second half, else the
+    # msid's track id.
+    proc MsidTrack {sdp mid} {
+        set cur ""
+        foreach line [split [string map {"\r" ""} $sdp] "\n"] {
+            if {[string match m=* $line]} { set cur ""; continue }
+            if {[regexp {^a=mid:(.*)$} $line -> m]} { set cur $m; continue }
+            if {$cur eq $mid && [regexp {^a=msid:([^ ]+)(?: ([^ ]+))?} $line -> stream track]} {
+                set parts [split $stream |]
+                if {[llength $parts] > 1} { return [lindex $parts 1] }
+                return $track
+            }
+        }
+        return ""
     }
 
     # The participant sid the subscriber offer's m-line MID names in its
@@ -2094,17 +2285,30 @@ snit::type tacky_matrixrtc {
             if {[dict getdef $p state ""] eq "DISCONNECTED"} {
                 dict unset Sess $jid identities $sid
                 dict unset Sess $jid mutes $identity
+                $self TheirScreen $jid $identity ""
                 continue
             }
             dict set Sess $jid identities $sid $identity
-            # Their microphone's and camera's mute, as their tracks say.
+            # Their microphone's and camera's mute, as their tracks say; a
+            # shared screen (TrackSource SCREEN_SHARE) is a track of its
+            # own, apart from the camera's mute.
             set mute {audio_muted 0 video_muted 0}
+            set screen ""
             foreach t [dict getdef $p tracks {}] {
+                set src [expr {[dict getdef $t source 0] == [V SRC_SCREEN] ? "screen" : "camera"}]
+                if {[dict getdef $t sid ""] ne ""} { dict set Sess $jid lktracks [dict get $t sid] $src }
+                if {$src eq "screen"} {
+                    if {![dict getdef $t muted 0]} { set screen [dict getdef $t sid ""] }
+                    continue
+                }
                 if {[dict getdef $t muted 0]} {
                     dict set mute [expr {[dict getdef $t kind audio] eq "video" ? "video_muted" : "audio_muted"}] 1
                 }
             }
             dict set Sess $jid mutes $identity $mute
+            if {$identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
+                $self TheirScreen $jid $identity $screen
+            }
             if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 set sids {}
                 foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
@@ -2160,7 +2364,7 @@ snit::type tacky_matrixrtc {
         }
         dict unset Sess $jid got_keys $identity
         dict unset Sess $jid peer_keys $identity
-        foreach k {key_wait resent unsubscribed streams mutes} { dict unset Sess $jid $k $identity }
+        foreach k {key_wait resent unsubscribed streams mutes sharing screens} { dict unset Sess $jid $k $identity }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
     }
@@ -2350,9 +2554,11 @@ snit::type tacky_matrixrtc {
         foreach k [dict keys [dict get $s peers]] { $self PeerLeft $jid $k "session ended" }
         $self Teardown $jid
         set since [dict get $s since]
-        if {$since > 0 && [$client has message]} {
-            set call [dict create state ended direction [expr {[dict get $s ours] ? "out" : "in"}] \
-                duration_ms [expr {([clock microseconds] - $since) / 1000}] \
+        set declined [expr {$reason eq "declined"}]
+        if {($since > 0 || $declined) && [$client has message]} {
+            set call [dict create state [expr {$declined ? "declined" : "ended"}] \
+                direction [expr {[dict get $s ours] ? "out" : "in"}] \
+                duration_ms [expr {$declined || $since <= 0 ? 0 : ([clock microseconds] - $since) / 1000}] \
                 video [dict get $s video] sid [$self InviteId $jid] reason ""]
             catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
         }
@@ -2409,14 +2615,24 @@ snit::type tacky_matrixrtc {
         dict set Sess $jid keys {}
         dict set Sess $jid jwt ""
         dict set Sess $jid identities {}
-        foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes} { dict set Sess $jid $k {} }
+        foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
+                screen sharing screens lktracks track_src} { dict set Sess $jid $k {} }
         if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""
         dict set Sess $jid level_sent ""
+        # A full rejoin comes back without our shared screen: said so.
+        if {$rejoin && [dict getdef [dict get $s screen] on 0]} {
+            lassign [$self Me] me
+            $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
+                -sid [dict getdef $s self_identity ""] -enabled 0 -self 1 -kind matrixrtc
+        }
     }
 
-    # groupcall decline of a Matrix ring: the row declined (the MSC4310
-    # decline event is for 1.3.x).
+    # groupcall decline of a Matrix ring: the row declined, and the room
+    # told with MSC4310's decline (org.matrix.msc4310.rtc.decline,
+    # `m.relates_to` an m.reference to the ring), a timeline event sent
+    # in the clear as our ring is (the caller's client stops ringing and,
+    # in a DM, ends its call; our other devices settle their rows).
     method Decline {args} {
         array set opts {-chat "" -timestamp ""}
         array set opts $args
@@ -2425,7 +2641,20 @@ snit::type tacky_matrixrtc {
                 || [dict get $at state] ne ""} return
         $self Ms setInviteState $opts(-chat) $opts(-timestamp) declined
         $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        set inv [dict get $at invite]
+        catch {dict unset Ringing [Bare [dict getdef $inv room $opts(-chat)]]}
+        $self SendDecline [Bare [dict getdef $inv room $opts(-chat)]] [dict getdef $inv ring ""]
         return
+    }
+
+    # MSC4310's decline of the ring RING (its event id) into the chat JID;
+    # nothing for a ring we know no id of.
+    method SendDecline {jid ring} {
+        if {$ring eq ""} return
+        set c [J jobj m.relates_to [J jobj rel_type [J jstr m.reference] event_id [J jstr $ring]]]
+        if {[catch {$self Send $jid [V T_DECLINE] $c {} [myproc Ignore]} err]} {
+            jlog inform "matrixrtc: the decline of $ring in $jid not sent: $err"
+        }
     }
 
     # groupcall set_video: our camera on or off.
@@ -2461,6 +2690,13 @@ snit::type tacky_matrixrtc {
     # it adds the camera on <MediaAddVideo>); another warns and stays
     # without.
     method AddCamera {jid pc} {
+        if {[dict getdef [dict get $Sess $jid screen] native 0]} {
+            # The native backends' pc has one video sender, the screen's.
+            dict set Sess $jid warning "this device's media sends one video at a time: the shared screen holds it"
+            $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] -kind matrixrtc
+            $self Touch $jid
+            return
+        }
         if {[catch {::tacky::media capability renegotiate} can] || !$can} {
             dict set Sess $jid warning "this device's media cannot add the camera to a call under way"
             $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] \
@@ -2477,6 +2713,83 @@ snit::type tacky_matrixrtc {
         $self MediaCatch $jid setLocalDescription $pc -type offer
         $self Flush $jid
         $self Touch $jid
+    }
+
+    # groupcall set_screen_share: our screen shared as one more video track
+    # on the publisher, announced to the SFU with LiveKit's TrackSource
+    # SCREEN_SHARE (the others' clients lay it out as a screen), its frames
+    # through the call's E2EE as the camera's; off takes it down. The
+    # pixels are the media backend's: the page's getDisplayMedia
+    # (<MediaAddScreen>, <MediaRemoveScreen>), or on webrtc the screen
+    # device (`screenCapture`: the desktop portal) on the publisher's one
+    # video sender, so there only in a call whose camera was never on, and
+    # off is the track muted at the SFU and the screen let go (that pc keeps
+    # its tracks). The host app's pcs do not renegotiate: refused.
+    method SetScreenShare {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ne "joined"} {
+            error "set_screen_share: not in a call in $jid"
+        }
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        set sh [dict get $Sess $jid screen]
+        if {[dict getdef $sh on 0] == $on} return
+        set pc [$self Pc $jid pub]
+        set lk [dict get $Sess $jid lk]
+        set native [expr {[::tacky::media backend] in {webrtc datachannel}}]
+        if {$on} {
+            if {[catch {::tacky::media capability renegotiate} can] || !$can} {
+                error "set_screen_share: this device's media cannot add a screen to a call under way"
+            }
+            if {$native} {
+                if {[catch {::tacky::media capability screenCapture} cap] || !$cap} {
+                    error "set_screen_share: this media backend captures no screen"
+                }
+                if {[dict get $Sess $jid video]} {
+                    error "set_screen_share: this device's media sends one video per call, the camera's"
+                }
+            }
+            if {$native && [dict getdef $sh track 0]} {
+                # The screen's track is still there from before: the
+                # screen again on its sender, unmuted.
+                $self MediaCatch $jid setVideoDevice $pc -id screen
+                $self MediaCatch $jid setVideoEnabled $pc -on 1
+                set tsid [dict getdef [dict get $Sess $jid published] screen ""]
+                if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 0} }
+            } else {
+                if {![$self MediaCatch $jid addTrack $pc screen -kind video -direction sendonly]} {
+                    error "set_screen_share: the screen could not be added"
+                }
+                $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
+                $self E2ee bind $jid $pc screen -direction send
+                dict unset Sess $jid published screen
+                $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
+                $self MediaCatch $jid setLocalDescription $pc -type offer
+            }
+            dict set Sess $jid screen [dict create on 1 track 1 native $native]
+        } else {
+            set tsid [dict getdef [dict get $Sess $jid published] screen ""]
+            if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 1} }
+            if {$native} {
+                # The sender stays (the pc keeps its tracks): muted, and the
+                # screen let go for the camera's device, which stays off.
+                $self MediaCatch $jid setVideoEnabled $pc -on 0
+                $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId]
+                dict set Sess $jid screen [dict create on 0 track 1 native 1]
+            } else {
+                $self MediaCatch $jid removeTrack $pc screen
+                catch {$self E2ee unbind $jid $pc screen}
+                dict unset Sess $jid published screen
+                dict set Sess $jid screen {}
+            }
+        }
+        $self Flush $jid
+        lassign [$self Me] me
+        $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
+            -sid [$self SelfId $jid] -enabled $on -self 1 -kind matrixrtc
+        $self Touch $jid
+        return
     }
 
     # The SFU's speakers (SpeakersChanged: the participants whose level
@@ -2627,6 +2940,7 @@ snit::type tacky_matrixrtc {
             set leg expected
             set enc 0
             set stream ""
+            set screen ""
             set mute {audio_muted 0 video_muted 0}
             if {$in} {
                 set s [dict get $Sess $jid]
@@ -2634,12 +2948,13 @@ snit::type tacky_matrixrtc {
                 if {$identity in [dict values [dict get $s identities]]} { set leg active }
                 set enc [dict exists [dict get $s got_keys] $identity]
                 set stream [dict getdef [dict get $s streams] $identity ""]
+                set screen [dict getdef [dict get $s screens] $identity ""]
                 set mute [dict getdef [dict get $s mutes] $identity $mute]
             }
             lappend people [dict create nick [dict get $m user] \
                 jid [MxidJid [dict get $m user] [$self Gateway $jid]] joined 1 \
                 video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
-                stream $stream encrypted $enc {*}$mute]
+                stream $stream screen $screen encrypted $enc {*}$mute]
         }
         set phase idle
         set video 0
@@ -2647,8 +2962,14 @@ snit::type tacky_matrixrtc {
         set since 0
         set warning ""
         set preview {}
+        set declined {}
+        set sharing 0
         if {$in} {
             set s [dict get $Sess $jid]
+            set sharing [dict getdef [dict get $s screen] on 0]
+            foreach who [dict keys [dict getdef $s declined {}]] {
+                lappend declined [MxidJid $who [$self Gateway $jid]]
+            }
             set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
             set video [dict get $s video]
             set camera [dict get $s camera]
@@ -2658,7 +2979,8 @@ snit::type tacky_matrixrtc {
         }
         dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
             warning $warning since $since video $video camera $camera preview $preview \
-            count $count participants $people kind matrixrtc focus [$self FocusView $jid]
+            count $count participants $people kind matrixrtc focus [$self FocusView $jid] \
+            declined $declined screen $sharing
     }
 
     method Touch {jid} {

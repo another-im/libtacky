@@ -501,7 +501,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool preview {dict {}} focus {dict {}} count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool preview {dict {}} focus {dict {}} declined list screen bool count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -733,10 +733,11 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool preview {dict {}} focus {dict {}} count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool preview {dict {}} focus {dict {}} declined list screen bool count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}
+        groupcall/<ScreenShare> {dict {enabled bool self bool}}
         tags/<Changed>          {dict {tags {list tag}}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}

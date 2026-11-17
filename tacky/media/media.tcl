@@ -185,6 +185,13 @@
 #     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
+#   tacky::media removeTrack <pc> <track>
+#     ;# since 1.3.0: take our track off a pc that is up and renegotiate
+#     ;# (the pc reports its new offer), what an SFU call's shared screen
+#     ;# needs to stop. Only the page takes it, for the track `screen` of
+#     ;# an SFU publisher (<MediaRemoveScreen>); the native backends (one
+#     ;# video sender per pc, kept for the pc's life) and the host app (no
+#     ;# renegotiation) throw
 #   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
 #   tacky::media setRemoteDescription <pc> -sdp <s> -type offer|answer
 #   tacky::media addRemoteCandidate   <pc> -candidate <c> ?-mid <m>?
@@ -338,7 +345,7 @@ namespace eval ::tacky::media {
 
     namespace export register loader backends init unavailable status available open backend capabilities capability \
         redact \
-        codecs payloadTypes close createPeer closePeer addTrack setLocalDescription \
+        codecs payloadTypes close createPeer closePeer addTrack removeTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
@@ -657,6 +664,11 @@ proc ::tacky::media::closePeer {pc} {
 proc ::tacky::media::addTrack {pc track args} {
     Dispatch AddTrack $pc $track \
         {*}[dict merge {-kind audio -direction sendrecv} $args]
+    return
+}
+
+proc ::tacky::media::removeTrack {pc track} {
+    Dispatch RemoveTrack $pc $track
     return
 }
 
