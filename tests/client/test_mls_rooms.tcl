@@ -88,6 +88,32 @@ proc mls_occupant {nick full} {
     update
 }
 
+# This client in the room $r as `me` too.
+proc mls_in_room {r} {
+    $::_client muc join -jid $r -nick me
+    $::_client conn feed [j presence -from $r/me -to $::acc/phone {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member -jid $::acc/phone
+            j status -code 110
+        }
+    }]
+    update
+}
+
+# A welcome to the room $r, as a chat message from $from.
+proc mls_welcome {welcome from {r ""}} {
+    if {$r eq ""} { set r $::room }
+    $::_client mls decryptForwarded [j message -from $from -type chat {
+        j mls -ns $::NS_MLS -type welcome -room $r -body [binary encode base64 $welcome]
+    }]
+}
+
+# This client's one-time key packages, as published.
+proc mls_own_kps {} {
+    $::_client mls Publish
+    lmap {id last kp} [mls_published] { if {$last} continue; set kp }
+}
+
 # Another device of $jid with OMEMO device id $dev, its key pinned here.
 proc mls_other {jid dev} {
     set o [::drafts_h::other $jid $dev]
@@ -193,7 +219,7 @@ proc mls_started {peers} {
     mls_until {[llength [mls_written commit]]}
     mls_relay [lindex [mls_written commit] end]
     set welcome [lindex [mls_written welcome] end]
-    foreach d $peers { mls join $d [mls_bytes $welcome] }
+    foreach d $peers { mls join $d [mls_bytes $welcome] $::room }
     return $welcome
 }
 
@@ -241,7 +267,7 @@ test mls-room-is-made-and-its-members-added {turning MLS on makes the room's gro
         set pending [list [$::_client mls status -jid $room] [mls_written welcome]]
         set row [mls_relay $commit]
         set welcome [lindex [mls_written welcome] 0]
-        set joined [mls join $peer [mls_bytes $welcome]]
+        set joined [mls join $peer [mls_bytes $welcome] $::room]
         list [$::_client mls available] $before [xsearch $commit -get {@to @type}] \
             [llength [xsearch $commit body]] [llength [xsearch $commit store -ns urn:xmpp:hints]] $pending $row \
             [xsearch $welcome -get {@to @type}] [xsearch $welcome mls -get @room] $joined \
@@ -289,6 +315,37 @@ test mls-seals-what-goes-to-the-room-in-a-xep-0420-envelope {a message to a room
     } -result [list 1 [list $room groupchat m1] 0 m1 1 $NS_MLS 1 envelope $NS_SCE 0 1 $acc $room 1 \
         {body reactions replace reply retract} "the plan is on the table" 0 {{m2 0} {m3 0}}]
 
+test mls-seals-a-message-whose-only-child-it-does-not-know {a groupchat message with no body whose child is none of those that stay outside (a live location, a child of a namespace nobody here knows) goes sealed, its child only inside the envelope; a chat state alone still goes as it is} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        $::_client write [j message -to $room -type groupchat -id u1 {
+            j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 59.43 ; j lon -body 24.75 }
+        }]
+        $::_client write [j message -to $room -type groupchat -id u2 {
+            j novel -ns urn:example:not-yet-known -secret 1
+        }]
+        $::_client write [j message -to $room -type groupchat -id u3 {
+            j paused -ns http://jabber.org/protocol/chatstates
+        }]
+        set out {}
+        foreach id {u1 u2 u3} {
+            set w [lindex [lmap x [$::_client conn get_written] { if {[xsearch $x -get @id] ne $id} continue; set x }] end]
+            set wire [::tacky::core::xml::write $w]
+            set inside {}
+            if {[llength [xsearch $w mls -ns $NS_MLS]]} {
+                set inside [lmap c [dict get [mls_opened $peer $w] children] {
+                    if {[dict get $c tag] ne "content"} continue
+                    lmap x [dict get $c children] { dict get $x tag }
+                }]
+            }
+            lappend out [list $id [llength [xsearch $w mls -ns $NS_MLS]] \
+                [expr {[string match *59.43* $wire] || [string match *not-yet-known* $wire]}] [join $inside]]
+        }
+        set out
+    } -result {{u1 1 0 geoloc} {u2 1 0 novel} {u3 0 0 {}}}
+
 test mls-opens-what-comes-from-the-room {a member's sealed message is opened into the message it held, the line for other clients gone, marked mls with the sender's OMEMO fingerprint; one that is no MLS message of the group stays the sender's line, marked unreadable} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
@@ -318,12 +375,12 @@ test mls-holds-what-is-sent-before-the-group-is-there {a message sent while the 
         set held [list [llength [mls_written application]] \
             [llength [lsearch -all -inline [lmap w [$::_client conn get_written] { xsearch $w -get @id }] early]]]
         mls_relay [lindex [mls_written commit] 0]
-        mls join $peer [mls_bytes [lindex [mls_written welcome] 0]]
+        mls join $peer [mls_bytes [lindex [mls_written welcome] 0]] $::room
         set sent [lindex [mls_written application] 0]
         list $held [xsearch $sent -get @id] [xsearch [mls_opened $peer $sent] content body -get body]
     } -result {{0 0} early {too soon}}
 
-test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another member's commit joins by the welcome sent to its account, with a key package it published, reads the room and seals what it sends there; the item the welcome used is retracted and another published; a welcome for a room it already shares a group in with others is not taken} \
+test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another member's commit joins by the welcome sent to its account, with a key package it published, reads the room and seals what it sends there; the item the welcome used is retracted and another published; a welcome for a room it already shares a group in with others is not taken, though a member's device made it: the group it had still opens that member's messages and the other group's open nothing} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
         set peer [mls_peer [mls_other $acc 777]]
@@ -340,27 +397,153 @@ test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another me
             j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $welcome]
         }]
         set row [$::_client mls decryptForwarded $node]
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
         set got [$::_client mls decryptForwarded [mls_node application [mls_text $peer "welcome in"]]]
         $::_client write [j message -to $room -type groupchat -id w1 { j body -body "glad to be here" }]
         mls_until {[llength [mls_written application]]}
         set sent [lindex [mls_written application] end]
         set republished [lrange [mls_published] [llength $published] end]
-        # Another device's second group for the room, with this one in it:
-        # not taken.
-        lassign [mls new ""] stray
-        lappend ::mls_peers $stray
-        mls set_identity $stray [lindex [mls identity $peer] 0]
+        # Another device of the member's (bound to its OMEMO identity) makes
+        # a second group for the room, with this one in it: not taken.
+        set stray [mls_peer [mls_other $acc 888]]
         mls create $stray $room
         lassign [mls add $stray $room [lindex [mls_published] 5]] c2 w2
+        mls merge $stray $room
         $::_client mls decryptForwarded [j message -from $acc/laptop -type chat {
             j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $w2]
         }]
+        mls_settle
         set kept [$::_client mls status -jid $room]
+        set leaves [lsort [lmap m [$::_client mls members -jid $room] { dict get $m device }]]
+        set still [$::_client mls decryptForwarded [mls_node application [mls_text $peer "still the one group"]]]
+        set other [$::_client mls decryptForwarded [mls_node application [mls_text $stray "the other group"]]]
         list [llength $ids] [llength $lasts] [string match kp-last-* [lindex $lasts 0]] \
             [regexp {^kp-[0-9a-f]{16}$} $usedId] $row [$::_client mls status -jid $room] \
             [xsearch $got body -get body] [xsearch $sent -get @id] [xsearch [mls_opened $peer $sent] content body -get body] \
-            [expr {$usedId in [mls_retracted]}] [expr {[llength $republished] / 3}] [dict get $kept epoch]
-    } -result {11 1 1 1 {} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {welcome in} w1 {glad to be here} 1 1 1}
+            [expr {$usedId in [mls_retracted]}] [expr {[llength $republished] / 3}] [dict get $kept epoch] \
+            [expr {$leaves eq [lsort [list 777 [$::_client omemo device_id]]]}] \
+            [xsearch $still body -get body] [dict getdef $other omemo_unreadable ""]
+    } -result {11 1 1 1 {} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {welcome in} w1 {glad to be here} 1 1 1 1 {still the one group} not_for_us}
+
+# ---- who may send a welcome -------------------------------------------------
+
+test mls-a-welcome-naming-another-room-evicts-nothing {a welcome whose group is this room's but which says it is for another room this client is in is refused before anything changes: the group shared with the others is kept and still opens their messages} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        set other other@conference.example.com
+        mls_in_room $other
+        set pb [mls_peer [mls_other $acc 888]]
+        mls create $pb $room
+        lassign [mls add $pb $room [lindex [mls_own_kps] 3]] c w
+        mls merge $pb $room
+        mls_welcome $w $acc/laptop $other
+        mls_settle
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $peer "still here"]]]
+        list [$::_client mls status -jid $room] [dict get [$::_client mls status -jid $other] ready] \
+            [xsearch $got body -get body]
+    } -result {{on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} 0 {still here}}
+
+test mls-a-welcome-from-a-stranger-or-a-non-member-is-not-taken {a welcome is taken only when the member whose signature it carries is the account that sent it and has an affiliation in the room: one made by an occupant without an affiliation, the same one sent by a member's account, are not; the member's own is} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop eve eve@example.com/x]
+        set eve [mls_peer [mls_other eve@example.com 901] eve@example.com]
+        set peer [mls_peer [mls_other $acc 777]]
+        set kps [mls_own_kps]
+        mls create $eve $room
+        lassign [mls add $eve $room [lindex $kps 0]] c w1
+        mls merge $eve $room
+        mls_welcome $w1 eve@example.com/x
+        mls_settle
+        set byEve [dict get [$::_client mls status -jid $room] ready]
+        mls_welcome $w1 $acc/laptop
+        mls_settle
+        set forwarded [dict get [$::_client mls status -jid $room] ready]
+        mls create $peer $room
+        lassign [mls add $peer $room [lindex $kps 1]] c w2
+        mls merge $peer $room
+        mls_welcome $w2 $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $peer "the member's group"]]]
+        list $byEve $forwarded [$::_client mls status -jid $room] [xsearch $got body -get body]
+    } -result {0 0 {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {the member's group}}
+
+test mls-a-welcome-before-the-room-is-joined-waits-for-the-join {a welcome that comes before this client is in the room (offline storage, at login) is looked at once the room is joined, and taken then} \
+    -constraints mls {*}$mls_env -body {
+        ::drafts_h::up $::_client $::acc phone
+        set peer [mls_peer [mls_other $acc 777]]
+        set kps [mls_own_kps]
+        mls create $peer $room
+        lassign [mls add $peer $room [lindex $kps 0]] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        mls_settle
+        set before [dict get [$::_client mls status -jid $room] ready]
+        mls_in_room $room
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        list $before [dict get [$::_client mls status -jid $room] members]
+    } -result {0 2}
+
+test mls-a-rejoin-takes-only-a-welcome-that-carries-the-group-on {a device that missed a commit says rejoin; a welcome then is taken only from one of its group's leaves and for a later epoch: a fresh group of another device of the member's is refused, the group kept; the welcome of the member that took its old leaf out and added it anew is taken, and it reads that member again} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        set pc [mls_peer [mls_other $acc 999]]
+        set pd [mls_peer [mls_other $acc 666]]
+        mls_started [list $pa]
+        set kps [mls_own_kps]
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] lost
+        mls merge $pa $room
+        lassign [mls add $pa $room [lindex [mls key_package $pc] 0]] next
+        mls merge $pa $room
+        $::_client mls decryptForwarded [mls_node commit $next]
+        set said [llength [mls_written rejoin]]
+        # Another device of the member's, in no leaf of this device's group,
+        # makes a group of the room's at a later epoch.
+        mls create $pd $room
+        foreach i {1 2 3} { lassign [mls commit $pd $room 0] u; mls merge $pd $room }
+        lassign [mls add $pd $room [lindex $kps 0]] c w
+        mls merge $pd $room
+        mls_welcome $w $acc/laptop
+        mls_settle
+        set kept [$::_client mls status -jid $room]
+        # The member takes the old leaf out and adds this device anew.
+        set mine [$::_client omemo device_id]
+        set old ""
+        foreach {i identity key} [mls leaves $pa $room] {
+            if {[string match "$acc/$mine/*" $identity]} { set old $i }
+        }
+        lassign [mls commit $pa $room 1 [lindex $kps 1] $old] readd w2
+        mls merge $pa $room
+        mls_welcome $w2 $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] epoch] == 4}
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $pa "back in step"]]]
+        list $said [dict get $kept ready] [dict get $kept epoch] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch $got body -get body] [dict get [$::_client mls Room $room] rejoin_at]
+    } -result {1 1 1 4 {back in step} 0}
+
+test mls-rejoin-is-said-only-for-a-member-of-the-group {the epoch a message states is read before anything is checked: one for a later epoch from an occupant in no leaf of the group, or from one the room did not name, makes no rejoin; from a member it does, and a commit of the group's epoch that applies afterwards ends the wait for a welcome} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop mallory mallory@example.com/x]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_started [list $pa]
+        lassign [mls new ""] mal
+        lappend ::mls_peers $mal
+        mls create $mal $room
+        foreach i {1 2} { lassign [mls commit $mal $room 0] u; mls merge $mal $room }
+        set later [lindex [mls encrypt $mal $room "from later"] 0]
+        $::_client mls decryptForwarded [mls_node application $later mallory]
+        $::_client mls decryptForwarded [mls_node application $later ghost]
+        set none [llength [mls_written rejoin]]
+        $::_client mls decryptForwarded [mls_node application $later peer]
+        set said [list [llength [mls_written rejoin]] [expr {[dict get [$::_client mls Room $room] rejoin_at] > 0}]]
+        lassign [mls commit $pa $room 0] update
+        mls merge $pa $room
+        $::_client mls decryptForwarded [mls_node commit $update]
+        list $none $said [dict get [$::_client mls Room $room] rejoin_at] [dict get [$::_client mls status -jid $room] epoch]
+    } -result {0 {1 1} 0 2}
 
 test mls-of-two-commits-the-room's-first-counts {another device's commit for the epoch this one's was made in, relayed first, is applied; this device drops its own and makes its change again on the new epoch} \
     -constraints mls {*}$mls_env -body {
@@ -382,7 +565,7 @@ test mls-of-two-commits-the-room's-first-counts {another device's commit for the
         mls_until {[llength [mls_written commit]] == 3}
         mls_relay [lindex [mls_written commit] 2]
         mls process $pa [mls_bytes [lindex [mls_written commit] 2]]
-        mls join $pb [mls_bytes [lindex [mls_written welcome] end]]
+        mls join $pb [mls_bytes [lindex [mls_written welcome] end]] $::room
         list [dict get $after epoch] [dict get $after members] [dict get [$::_client mls status -jid $room] members] \
             [llength [mls members $pb $room]] [lindex [mls epoch $pa $room] 0]
     } -result {2 3 4 8 3}
@@ -410,14 +593,28 @@ test mls-takes-only-a-device-its-omemo-identity-vouches-for {a key package whose
         $::_client mls decryptForwarded [j message -from $acc/laptop -type chat {
             j mls -ns $NS_MLS -type welcome -room $other -body [binary encode base64 $welcome]
         }]
+        # Even in the room, its welcome is not taken: the credential does not check.
+        $::_client muc join -jid $other -nick me
+        $::_client conn feed [j presence -from $other/me -to $acc/phone {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $acc/phone
+                j status -code 110
+            }
+        }]
+        mls_settle
+        $::_client mls decryptForwarded [j message -from $acc/laptop -type chat {
+            j mls -ns $NS_MLS -type welcome -room $other -body [binary encode base64 $welcome]
+        }]
+        mls_settle
         set envl [::tacky::xmpp::sce::wrap [list [j body -ns jabber:client -body "trust me"]] -to $other -from $acc]
         set got [$::_client mls decryptForwarded [j message -from $other/x -type groupchat {
             j mls -ns $NS_MLS -type application -body [binary encode base64 \
                 [lindex [mls encrypt $forged $other [::tacky::xmpp::sce::serialize $envl]] 0]]
             j body -body "This message is encrypted with MLS, which this app cannot read."
         }]]
-        list $added $got
-    } -result {{0 1} {}}
+        list $added [dict get [$::_client mls status -jid $other] ready] [dict getdef $got unreadable ""] \
+            [string match "*trust me*" $got]
+    } -result [list {0 1} 0 unreadable:$NS_MLS 0]
 
 test mls-adds-no-device-omemo-would-not-encrypt-to {a device the user marked untrusted in OMEMO is not added when the group is made, though it published a key package} \
     -constraints mls {*}$mls_env -body {
@@ -464,7 +661,7 @@ test mls-rows-are-mls-with-the-sender's-fingerprint-and-trust {a sealed message 
         $::_client conn feed $commit
         update
         mls_until {[llength [mls_written welcome]]}
-        mls join $peer [mls_bytes [lindex [mls_written welcome] 0]]
+        mls join $peer [mls_bytes [lindex [mls_written welcome] 0]] $::room
         set node [mls_node application [mls_text $peer "through the front door"]]
         dict set node attrs to $acc/phone
         $::_client conn feed $node
@@ -549,7 +746,7 @@ test mls-hello-from-a-new-device-is-added-at-the-next-speak {a member's new devi
         $::_client write [j message -to $room -type groupchat -id h1 { j body -body "hi tablet" }]
         mls_until {[llength [mls_written commit]] == 2}
         mls_relay [lindex [mls_written commit] end]
-        mls join $pb [mls_bytes [lindex [mls_written welcome] end]]
+        mls join $pb [mls_bytes [lindex [mls_written welcome] end]] $::room
         set sent [lindex [mls_written application] end]
         list [dict get [$::_client mls status -jid $room] members] [xsearch [mls_opened $pb $sent] content body -get body]
     } -result {3 {hi tablet}}
@@ -596,7 +793,7 @@ test mls-a-member-out-of-the-room-is-removed-and-a-stranger-flagged {a device ad
         $::_client mls enable -jid $room
         mls_until {[llength [mls_written commit]]}
         mls_relay [lindex [mls_written commit] 0]
-        foreach d [list $pa $pb] { mls join $d [mls_bytes [lindex [mls_written welcome] end]] }
+        foreach d [list $pa $pb] { mls join $d [mls_bytes [lindex [mls_written welcome] end]] $::room }
         # The peer adds eve, who is no member.
         lassign [mls add $pa $room [lindex [mls key_package $eve] 0]] theirs welcome
         mls merge $pa $room
@@ -626,7 +823,7 @@ test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin 
         $::_client write [j message -to $room -type groupchat -id r1 { j body -body "back with us" }]
         mls_until {[llength [mls_written commit]] == 2}
         mls_relay [lindex [mls_written commit] end]
-        mls join $pa [mls_bytes [lindex [mls_written welcome] end]]
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
         set sent [lindex [mls_written application] end]
         list [llength [mls_written commit]] [llength [mls_written welcome]] \
             [dict get [$::_client mls status -jid $room] members] \
@@ -671,12 +868,68 @@ test mls-two-devices-enabling-at-once-end-in-one-group {two devices make the roo
         $::_client mls decryptForwarded [j message -from $acc/laptop -type chat {
             j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $welcome]
         }]
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
         $::_client write [j message -to $room -type groupchat -id c1 { j body -body "one group" }]
         set sent [lindex [mls_written application] end]
         set got [$::_client mls decryptForwarded [mls_node application [mls_text $pa "both read"]]]
         list $dropped [dict get [$::_client mls status -jid $room] members] \
             [xsearch [mls_opened $pa $sent] content body -get body] [xsearch $got body -get body]
     } -result {{0 1} 2 {one group} {both read}}
+
+test mls-a-commit-that-does-not-apply-keeps-ours-pending {a commit for the epoch this device's pending one was made in that does not apply (no commit of this group's: an occupant's garbage) drops nothing: ours comes back from the room and counts, and nobody is asked to be added again} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop mallory mallory@example.com/x]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls_started [list $pa]
+        mls_offer [list $pa $pb]
+        $::_client mls Sync $room 1
+        mls_until {[llength [mls_written commit]] == 2}
+        lassign [mls new ""] mal
+        lappend ::mls_peers $mal
+        mls create $mal $room
+        lassign [mls commit $mal $room 0] u
+        mls merge $mal $room
+        lassign [mls commit $mal $room 0] garbage
+        $::_client mls decryptForwarded [mls_node commit $garbage mallory]
+        set kept [expr {[dict get [$::_client mls Room $room] pending] ne ""}]
+        mls_relay [lindex [mls_written commit] 1]
+        mls join $pb [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [mls_text $pb "in at epoch 2"]
+        set got [$::_client mls decryptForwarded [mls_node application $sent]]
+        list $kept [dict get [$::_client mls status -jid $room] epoch] [dict get [$::_client mls status -jid $room] members] \
+            [llength [mls_written rejoin]] [xsearch $got body -get body]
+    } -result {1 2 3 0 {in at epoch 2}}
+
+test mls-a-commit-that-does-not-apply-while-making-the-group-keeps-it {while this device's first commit of the room's group is pending, a first-epoch commit it cannot apply (another device's group, or an occupant's garbage) neither drops the group nor ends the enable: the first commit is dropped, the device says hello and holds what is sent; with no welcome in time the first commit goes again, and what waited goes sealed} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop mallory mallory@example.com/x]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        lassign [mls new ""] mal
+        lappend ::mls_peers $mal
+        mls create $mal $room
+        lassign [mls commit $mal $room 0] garbage
+        $::_client mls decryptForwarded [mls_node commit $garbage mallory]
+        set st [$::_client mls status -jid $room]
+        set during [list [dict get $st on] [dict get $st ready] [$::_client mls Has $room] [llength [mls_written hello]]]
+        $::_client write [j message -to $room -type groupchat -id g1 { j body -body "waited" }]
+        set waiting [llength [mls_written application]]
+        # Our first commit, relayed back, was dropped: not applied.
+        mls_relay [lindex [mls_written commit] 0]
+        set still [list [dict get [$::_client mls status -jid $room] ready] [llength [mls_written welcome]]]
+        # No welcome came.
+        $::_client mls Uncontested $room
+        mls_until {[llength [mls_written commit]] == 2}
+        mls_relay [lindex [mls_written commit] 1]
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list $during $waiting $still [$::_client mls status -jid $room] [xsearch $sent -get @id] \
+            [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {{1 0 1 1} 0 {0 0} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} g1 waited}
 
 # ---- history before this device ---------------------------------------------
 
@@ -696,6 +949,7 @@ test mls-a-message-from-before-this-device-joined-is-not-for-us {a sealed messag
         $::_client mls decryptForwarded [j message -from $acc/laptop -type chat {
             j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $welcome]
         }]
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
         set before [$::_client mls decryptForwarded $early 1700000000000000]
         list [dict get $none unreadable] [dict get $before omemo_unreadable] [dict exists $before mls_decrypted] \
             [llength [xsearch $before mls -ns $NS_MLS]]

@@ -59,15 +59,25 @@
 #
 # A welcome goes to each added member's bare JID as a chat message,
 #     <mls xmlns=NS type='welcome' room='ROOM'>B64</mls>
-# which every device of theirs tries and the one it is for can open.
+# which every device of theirs tries and the one it is for can open. One is
+# taken only for a room this client is in, when its group is the room's,
+# when the member whose signature its group info carries is the account
+# that sent it and has an affiliation in the room, and when this device
+# asked for one: it holds no group for the room, or made one whose first
+# commit is not applied yet, or said rejoin lately and the welcome carries
+# its group on (OnWelcome, Asked).
 #
 # Order. The room relays every message to everyone in one order, and that
 # order decides between two commits made for the same epoch: the one the
 # room relayed first counts. A device sends its commit, keeps it pending,
 # and applies it when the room hands it back; if another device's commit
-# for that epoch comes first, it drops its own, applies that one and makes
-# its change again. Two devices that made the room's group at once: the
-# one whose first commit came second drops its group and says hello.
+# for that epoch comes first and applies, its own is dropped and its change
+# made again. A commit that does not apply drops nothing. Two devices that
+# made the room's group at once: the one whose first commit came second
+# meets a first-epoch commit it cannot apply, drops that first commit (not
+# its group) and says hello; the other's welcome then replaces its group,
+# and with none in HELLO_RETRY_MS (the commit was garbage) its first commit
+# goes again (Contested).
 #
 # Tacky API (mls):
 #   available                  -> whether this build carries MLS
@@ -131,8 +141,6 @@ snit::type tacky_mls {
         reject urn:xmpp:call-invites:0  retract urn:xmpp:call-invites:0
         left urn:xmpp:call-invites:0
     }
-    # Children whose presence makes a message one to seal.
-    typevariable CONTENT {body replace retract reactions apply-to reply fallback file-sharing x}
     # What an envelope's content may not say: the server's side of a stanza.
     typevariable SERVER_SIDE {
         stanza-id urn:xmpp:sid:0  origin-id urn:xmpp:sid:0  delay urn:xmpp:delay
@@ -154,6 +162,10 @@ snit::type tacky_mls {
     # Bundle fetches a lookup waits for: token -> {room roster items left timer}
     variable Pins {}
     variable PinSerial 0
+    # Welcomes to a room this client is not in yet (offline storage comes
+    # before the joins): room -> {msgNode mls bytes}, the latest, WAIT_MAX rooms.
+    variable Waiting {}
+    typevariable WAIT_MAX 16
 
     constructor args {
         $self configurelist $args
@@ -165,6 +177,8 @@ snit::type tacky_mls {
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnReady]
         # A change of who belongs is reconciled at the next speak.
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMembersChanged]
+        # A welcome that came before the room was joined is looked at then.
+        $client bus subscribe $self muc:<Joined> [mymethod OnJoined]
         set kept [$self Stored rooms]
         if {![catch {dict size $kept}]} {
             dict for {room v} $kept {
@@ -184,6 +198,7 @@ snit::type tacky_mls {
         dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
         foreach room [dict keys $Rooms] {
             catch {after cancel [dict get $Rooms $room hello_timer]}
+            catch {after cancel [dict get $Rooms $room contest_timer]}
         }
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
     }
@@ -192,7 +207,8 @@ snit::type tacky_mls {
         dict create on 0 disabled 0 creating 0 created 0 pending "" kind "" removing {} \
             held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
-            hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {}
+            hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
+            contested 0 contest_timer ""
     }
 
     method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
@@ -326,6 +342,14 @@ snit::type tacky_mls {
         if {![$self Usable]} return
         if {[catch {$self TopUp} err]} { jlog inform "mls: the key packages were not published: $err" }
         if {$TickId eq ""} { set TickId [after $TICK_MS [mymethod Tick]] }
+    }
+
+    method OnJoined {args} {
+        set room [jid norm [dict getdef $args -jid ""]]
+        if {![dict exists $Waiting $room]} return
+        set w [dict get $Waiting $room]
+        dict unset Waiting $room
+        if {[$self Usable] && ![catch {$self Device}]} { $self OnWelcome {*}$w }
     }
 
     method OnMembersChanged {args} {
@@ -489,7 +513,9 @@ snit::type tacky_mls {
 
     method StatusOf {room} {
         set r [$self Room $room]
-        set ready [$self Has $room]
+        # A group whose first commit another's may have beaten is not one to
+        # seal to until that is settled (Contested).
+        set ready [expr {[$self Has $room] && ![dict get $r contested]}]
         set members 0
         set people {}
         if {$ready} {
@@ -845,7 +871,8 @@ snit::type tacky_mls {
     method Decide {room {flush 1}} {
         if {![dict exists $Rooms $room]} { return 0 }
         set r [dict get $Rooms $room]
-        if {![dict get $r on] || [dict get $r pending] ne "" || [dict get $r gathering]} { return 0 }
+        if {![dict get $r on] || [dict get $r pending] ne "" || [dict get $r gathering]
+                || [dict get $r contested]} { return 0 }
         set d [$self Device]
         if {![$self Has $room]} {
             if {![dict get $r creating]} { return 0 }
@@ -940,7 +967,8 @@ snit::type tacky_mls {
 
     # What waited for the group, sealed and written now.
     method Flush {room} {
-        if {![dict exists $Rooms $room] || ![$self Has $room] || [dict get $Rooms $room pending] ne ""} return
+        if {![dict exists $Rooms $room] || ![$self Has $room] || [dict get $Rooms $room pending] ne ""
+                || [dict get $Rooms $room contested]} return
         set held [dict get $Rooms $room held]
         dict set Rooms $room held {}
         foreach stanza $held {
@@ -975,6 +1003,29 @@ snit::type tacky_mls {
             [list catch [mymethod HelloMaybe $room]]]
         dict set Rooms $room $r
         $self SendMarker $room hello
+    }
+
+    # A message of $room for an epoch past ours. The epoch is read before
+    # anything is checked, so it alone says nothing: rejoin only when the
+    # message does not open and the room names an occupant whose JID is one
+    # of the group's members as the sender. Anyone else's (an occupant out of
+    # the group, one the room did not name) is left alone.
+    method OutOfStep {room bytes msgNode isMam} {
+        if {![catch {tacky::mls::call process $Dev $bytes}]} {
+            $self Save
+            return
+        }
+        if {[catch {$client omemo RoomSender $room $msgNode $isMam} real] || $real eq ""} {
+            jlog inform "mls: $room: a message for a later epoch from an occupant the room did not name; not asking to be added again"
+            return
+        }
+        foreach {i jid dev} [$self Leaves $room] {
+            if {$jid eq $real} {
+                $self Rejoin $room
+                return
+            }
+        }
+        jlog inform "mls: $room: a message for a later epoch from $real, who is in no leaf of the group; not asking to be added again"
     }
 
     # Out of step (a message of an epoch this device never saw): rejoin.
@@ -1012,7 +1063,8 @@ snit::type tacky_mls {
     }
 
     # A <message> on its way out (client.tcl write): as it is, unless it is
-    # a groupchat message with content to a room MLS is on for -- then the
+    # a groupchat message with content (any child not OUTSIDE, known to us
+    # or not: what is not let out stays in) to a room MLS is on for -- then the
     # sealed one, or "" when it waits (for the group, or for a commit the
     # reconcile made first) and is written later.
     method outgoing {stanza} {
@@ -1022,13 +1074,14 @@ snit::type tacky_mls {
         set content 0
         foreach child [dict get $stanza children] {
             if {[dict get $child tag] eq "mls" && [dict getdef $child ns ""] eq $NS} { return $stanza }
-            if {![IsOutside $child] && [dict get $child tag] in $CONTENT} { set content 1 }
+            if {![IsOutside $child]} { set content 1 }
         }
         if {!$content} { return $stanza }
         set r [dict get $Rooms $room]
         set stale [expr {[dict get $r cache] eq "" || [$self Now] - [dict get $r synced] >= $SYNC_GAP_MS
             || [dict size [dict get $r hellos]] || [dict size [dict get $r rejoins]]}]
-        if {![$self Has $room] || [dict get $r pending] ne "" || [dict get $r gathering] || $stale} {
+        if {![$self Has $room] || [dict get $r pending] ne "" || [dict get $r gathering] || $stale
+                || [dict get $r contested]} {
             $self Hold $room $stanza
             $self Sync $room $stale
             return ""
@@ -1121,7 +1174,7 @@ snit::type tacky_mls {
                 return ""
             }
             commit {
-                $self OnCommit $from $bytes
+                $self OnCommit $from $bytes $msgNode $isMam
                 return ""
             }
         }
@@ -1148,7 +1201,7 @@ snit::type tacky_mls {
         set r [$self Room $room]
         set ours [lindex [tacky::mls::call epoch $d $room] 0]
         if {$epoch > $ours} {
-            $self Rejoin $room
+            $self OutOfStep $room $bytes $msgNode $isMam
             return [$self NotForUs $msgNode]
         }
         if {$epoch < [dict get $r joined] || $epoch + $PAST_EPOCHS < $ours} {
@@ -1256,19 +1309,67 @@ snit::type tacky_mls {
         if {$kind ne "rejoin"} { $self SaveRooms }
     }
 
+    # A welcome, as a chat message. Taken only when (a) the room is one this
+    # client is in or joining (one that comes before, from offline storage,
+    # waits for the join), (b) the welcome's group is the room's (tacky-mls
+    # refuses another before anything changes), (c) the member whose
+    # signature the welcome's group info carries is bound to their OMEMO
+    # identity and is the account that sent it, (d) this device asked for
+    # one (Asked), and (e) that account has an affiliation in the room.
     method OnWelcome {msgNode mls bytes} {
         set room [xsearch $mls -get @room]
         if {$room eq "" || [catch {jid norm $room} room]} return
+        if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} return
+        if {[catch {$client muc IsKnown $room} known] || !$known} {
+            dict unset Waiting $room
+            dict set Waiting $room [list $msgNode $mls $bytes]
+            if {[dict size $Waiting] > $WAIT_MAX} { set Waiting [dict remove $Waiting [lindex [dict keys $Waiting] 0]] }
+            return
+        }
+        if {[catch {tacky::mls::call welcome_sender $Dev $bytes $room} sender]} {
+            jlog debug "mls: a welcome to $room from $from does not open: $sender"
+            return
+        }
+        lassign $sender identity key epoch
+        set who [$self Bound $identity $key]
+        if {$who eq "" || [lindex $who 0] ne $from} {
+            jlog warn "mls: a welcome to $room sent by $from, who did not make it, is not taken"
+            return
+        }
+        if {![$self Asked $room $who $epoch]} {
+            jlog warn "mls: a welcome to $room from $from that this device did not ask for is not taken"
+            return
+        }
+        $self Roster $room [mymethod Welcomed $room $from $who $epoch $bytes]
+    }
+
+    # Whether this device takes a welcome to $room made by the member $who
+    # ({jid dev}) at $epoch: it holds no group for the room; or it is making
+    # one whose first commit is not applied yet (two devices made the group
+    # at once); or it said rejoin within REJOIN_GAP_MS and the welcome
+    # carries its group on (made by one of its leaves, for a later epoch). A
+    # group shared with others is replaced in no other case.
+    method Asked {room who epoch} {
+        if {![$self Has $room]} { return 1 }
         set r [$self Room $room]
-        # A room we share a group in with others keeps it, unless this device
-        # asked to be added again: a second welcome is somebody's second
-        # group, and taking it would split the room.
-        if {[$self Has $room] && [llength [tacky::mls::call leaves $Dev $room]] > 3
-                && [dict get $r rejoin_at] == 0} return
-        if {[catch {tacky::mls::call join $Dev $bytes} gid]} return
-        if {[lindex $gid 0] ne $room} {
-            catch {tacky::mls::call delete $Dev [lindex $gid 0]}
-            $self Save
+        if {[dict get $r creating] || [dict get $r created] || [dict get $r contested]} { return 1 }
+        set at [dict get $r rejoin_at]
+        if {$at <= 0 || [$self Now] - $at >= $REJOIN_GAP_MS} { return 0 }
+        if {$epoch <= [lindex [tacky::mls::call epoch $Dev $room] 0]} { return 0 }
+        foreach {i jid dev} [$self Leaves $room] {
+            if {[list $jid $dev] eq $who} { return 1 }
+        }
+        return 0
+    }
+
+    method Welcomed {room from who epoch bytes members} {
+        if {$from ni $members} {
+            jlog warn "mls: a welcome to $room from $from, who has no affiliation in it, is not taken"
+            return
+        }
+        if {![$self Asked $room $who $epoch]} return
+        if {[catch {tacky::mls::call join $Dev $bytes $room} err]} {
+            jlog debug "mls: a welcome to $room from $from was not taken: $err"
             return
         }
         $self Save
@@ -1280,6 +1381,9 @@ snit::type tacky_mls {
         dict set r pending ""
         dict set r creating 0
         dict set r created 0
+        catch {after cancel [dict get $r contest_timer]}
+        dict set r contest_timer ""
+        dict set r contested 0
         dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
         dict set r last_commit [$self Now]
         if {![dict get $r disabled]} { dict set r on 1 }
@@ -1291,7 +1395,7 @@ snit::type tacky_mls {
         $self Tell $room
     }
 
-    method OnCommit {room bytes} {
+    method OnCommit {room bytes msgNode isMam} {
         if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
         set d $Dev
         set pending [dict get $Rooms $room pending]
@@ -1308,13 +1412,30 @@ snit::type tacky_mls {
         set ours [lindex [tacky::mls::call epoch $d $room] 0]
         if {$epoch < $ours} return
         if {$epoch > $ours} {
-            $self Rejoin $room
+            $self OutOfStep $room $bytes $msgNode $isMam
             return
         }
+        # Applied before anything of ours is dropped: a commit that does not
+        # apply (not one of this group's, or garbage) leaves our pending one
+        # to come back from the room and count.
+        set before [$self Leaves $room]
+        if {[catch {tacky::mls::call process $d $bytes} got]} {
+            if {[catch {$client omemo RoomSender $room $msgNode $isMam} who] || $who eq ""} {
+                set who "an occupant the room did not name"
+            }
+            if {[dict get $Rooms $room created]} {
+                $self Contested $room $who
+                return
+            }
+            jlog warn "mls: a commit of $room from $who does not apply: $got"
+            return
+        }
+        $self Save
         set redo 0
         if {$pending ne ""} {
             # Another device's commit for the epoch ours was made in came
-            # first: ours is dropped, and the change made again after it.
+            # first and applied (which dropped ours): the change is made
+            # again after it.
             catch {tacky::mls::call discard $d $room}
             dict set Rooms $room pending ""
             dict set Rooms $room kind ""
@@ -1322,26 +1443,9 @@ snit::type tacky_mls {
             dict set Rooms $room welcome ""
             set redo 1
         }
-        set before [$self Leaves $room]
-        if {[catch {tacky::mls::call process $d $bytes} got]} {
-            if {[dict get $Rooms $room created]} {
-                # Two devices made the room's group at once, and the room
-                # took the other's first: ours goes, and we ask to be added.
-                jlog inform "mls: $room's group was made by another device first; joining it"
-                catch {tacky::mls::call delete $d $room}
-                $self Save
-                dict set Rooms $room created 0
-                dict set Rooms $room joined -1
-                dict set Rooms $room hello_n 0
-                $self HelloMaybe $room
-                $self Tell $room
-                return
-            }
-            jlog debug "mls: a commit of $room does not apply: $got"
-            return
-        }
-        $self Save
         dict set Rooms $room created 0
+        # A commit for our epoch applied: this device is in step after all.
+        dict set Rooms $room rejoin_at 0
         lassign $got kind epoch active committer
         if {!$active} {
             jlog inform "mls: this device was taken out of $room's group"
@@ -1357,6 +1461,44 @@ snit::type tacky_mls {
         if {$redo} { after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
         $self Tell $room
+    }
+
+    # A commit for the first epoch of the group this device made that does
+    # not apply: another device's, which made the room's group at once and
+    # whose first commit the room relayed first, or garbage -- nothing tells
+    # them apart, the other group's being closed to us. The group is kept;
+    # our first commit is dropped (its welcome never goes) and we say hello,
+    # so the other group's members add us and their welcome replaces ours
+    # (Asked). With no welcome within HELLO_RETRY_MS the commit was garbage,
+    # and our first commit is made again.
+    method Contested {room who} {
+        set r [dict get $Rooms $room]
+        if {[dict get $r contested]} return
+        jlog warn "mls: $room: a commit for the first epoch of our group from $who does not apply; asking to be added, making the group's first commit again if nobody does"
+        if {[dict get $r pending] ne ""} {
+            catch {tacky::mls::call discard $Dev $room}
+            $self Save
+        }
+        foreach {k v} {pending "" kind "" removing {} welcome "" contested 1} { dict set r $k $v }
+        catch {after cancel [dict get $r contest_timer]}
+        dict set r contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
+        dict set r hello_n 1
+        dict set r hello_at [$self Now]
+        dict set Rooms $room $r
+        $self SendMarker $room hello
+        $self Tell $room
+    }
+
+    # No welcome came after Contested: our first commit goes again.
+    method Uncontested {room} {
+        if {![dict exists $Rooms $room] || ![dict get $Rooms $room contested]} return
+        catch {after cancel [dict get $Rooms $room contest_timer]}
+        dict set Rooms $room contest_timer ""
+        dict set Rooms $room contested 0
+        dict set Rooms $room hello_n 0
+        if {![$self Has $room]} return
+        jlog inform "mls: $room: no welcome came; our group's first commit goes again"
+        $self Sync $room 1
     }
 
     # A commit added a device whose JID has no affiliation in the room: it

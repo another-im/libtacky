@@ -1533,6 +1533,15 @@ real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
 `tacky::mls::call` devices bound to drafts_harness identities; Roster,
 Packages and Private are the seams), `ext/mls/tests/test_mls.tcl`,
 `tacky-mls/tests/group.rs`; the rig suite `tests/integration/test_mls.tcl`.
+**Who may send a welcome (r13 review H1)**: a welcome is taken only for a
+room the client is in, for that room's group (tacky-mls `join` refuses
+another before anything changes; `welcome_sender` looks without using up a
+key package, by putting the store back), from the account whose device
+signed its GroupInfo, a member of the room, and only when asked: no group
+yet, our own first commit unapplied, or a `rejoin` we said within 2 min,
+the welcome from a leaf of our group for a later epoch. A `rejoin` follows
+only a message that does not open from an occupant the room names whose
+JID is one of the group's leaves (a stated epoch alone is unauthenticated).
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a

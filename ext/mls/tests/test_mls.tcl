@@ -27,7 +27,9 @@ check "the creator is in its group" {[mls has $a $room] eq "1" && [mls has $b $r
 lassign [mls add $a $room [lindex [mls key_package $b] 0]] commit welcome
 check "a commit names its group and epoch" {[lrange [mls peek $commit] 0 2] eq [list $room 0 1]}
 check "merge moves to the next epoch" {[mls merge $a $room] eq "1"}
-check "the welcome names the group" {[mls join $b $welcome] eq [list $room]}
+check "who made a welcome, and the epoch it joins at" {[lindex [mls welcome_sender $b $welcome $room] 0] eq "alice@example.org/1" && [lindex [mls welcome_sender $b $welcome $room] 2] eq "1"}
+check "a welcome for another group is refused" {[catch {mls join $b $welcome other@conference.example.org}] && [mls has $b $room] eq "0"}
+check "the welcome names the group" {[mls join $b $welcome $room] eq [list $room]}
 check "two members" {[llength [mls members $b $room]] == 4}
 
 lassign [mls encrypt $a $room "hello bob"] msg
@@ -59,7 +61,7 @@ check "a key package comes with its reference" {[lindex [mls key_package_ref $kp
 lassign [mls commit $a $room 1 $kp] commit welcome
 mls merge $a $room
 check "a welcome names the packages it is for" {[mls welcome_refs $welcome] eq [list $ref]}
-check "the device joins by it" {[lindex [mls join $c $welcome] 0] eq $room}
+check "the device joins by it" {[lindex [mls join $c $welcome $room] 0] eq $room}
 set leaves [mls leaves $a $room]
 check "leaves are index, identity and key" {[llength $leaves] == 6 && [lindex $leaves 4] eq "carol@example.org/3/vouched"}
 check "own_leaf is one of them" {[lindex [mls own_leaf $c $room] 0] eq [lindex $leaves 3]}

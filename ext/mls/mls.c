@@ -32,7 +32,10 @@
  *   remove H GROUP IDENTITY ...        -> {COMMIT}          (pending)
  *   merge H GROUP                      -> {EPOCH}  (our pending commit counts)
  *   discard H GROUP                    (another commit came first)
- *   join H WELCOME                     -> {GROUP}  (replaces a group of that id)
+ *   welcome_sender H WELCOME GROUP     -> {IDENTITY KEY EPOCH}  (who signed it; nothing
+ *                                         changes; refused for another group)
+ *   join H WELCOME GROUP               -> {GROUP}  (replaces a group of that id; refused,
+ *                                         nothing changed, for another group)
  *   encrypt H GROUP PLAINTEXT          -> {MESSAGE}
  *   peek MESSAGE                       -> {GROUP EPOCH HANDSHAKE}
  *   process H MESSAGE                  -> {application SENDER PLAINTEXT}

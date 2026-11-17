@@ -127,7 +127,11 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             device.discard(arg(args, 1)?)?;
             vec![]
         }
-        "join" => vec![device.join(arg(args, 1)?)?],
+        "welcome_sender" => {
+            let (identity, key, epoch) = device.welcome_sender(arg(args, 1)?, arg(args, 2)?)?;
+            vec![identity, key, dec(epoch)]
+        }
+        "join" => vec![device.join(arg(args, 1)?, arg(args, 2)?)?],
         "encrypt" => vec![device.encrypt(arg(args, 1)?, arg(args, 2)?)?],
         "process" => match device.process(arg(args, 1)?)? {
             Processed::Application { sender, plaintext } => vec![b"application".to_vec(), sender, plaintext],
