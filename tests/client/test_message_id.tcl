@@ -175,7 +175,7 @@ test message-id-timestamp-is-refused {-timestamp, deprecated since 1.2.0, is ref
         set row [mx_sent hi]
         $::_client conn clear
         set alone [catch {tacky message edit -acc $acc -chat alice@example.com \
-            -id [row_id $acc alice@example.com [dict get $row timestamp]] -body "hey"} e1]
+            -timestamp [dict get $row timestamp] -body "hey"} e1]
         set both [catch {tacky message edit -acc $acc -chat alice@example.com -id [dict get $row id] \
             -timestamp [dict get $row timestamp] -body "both"} e2]
         list $alone $e1 $both $e2 [llength [$::_client conn get_written]] \
