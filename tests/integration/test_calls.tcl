@@ -451,4 +451,53 @@ namespace eval ::test::calls_int {
                 [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
                 [loggedCalls $ROMEO $JULIET]
         } -result {{active active} relay relay 0 {{ended out 1}}}
+
+    # --- XEP-0482 invites to a direct Jingle session (since 1.3.0) ---
+
+    # Romeo's invite $id to the Jingle session $sid, written as Dino's
+    # commented-out code would, to Juliet's bare JID.
+    proc jingleInvite {id sid} {
+        variable ROMEO; variable JULIET
+        [tacky client $ROMEO] write [j message -to $JULIET -type chat -id m-$id {
+            j invite -ns urn:xmpp:call-invites:0 -id $id -video false {
+                j jingle -ns urn:xmpp:call-invites:0 -sid $sid
+            }
+            j store -ns urn:xmpp:hints
+        }]
+    }
+    proc inviteState {acc peer id} {
+        foreach m [dict get [[tacky client $acc] message messagestore get latest $peer] messages] {
+            set c [dict getdef $m content {}]
+            if {[dict getdef $c type ""] eq "call_invite" && [dict getdef $c id ""] eq $id} {
+                return [list [dict get $c state] [dict getdef $c sid ""]]
+            }
+        }
+        return ""
+    }
+
+    test calls-int-jingle-invite-rings-and-is-declined \
+        {Romeo's XEP-0482 <invite><jingle sid/></invite> rings Juliet as calls <Incoming> with that sid; her reject declines the row and ends the call} \
+        {*}$common -body {
+            set sid tk-inv-[clock clicks]
+            jingleInvite ji1-$sid $sid
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls reject -acc $JULIET -sid $sid
+            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            lassign [inviteState $JULIET $ROMEO ji1-$sid] state rowSid
+            list [expr {[set ::test::calls_int::IncomingFrom] eq $ROMEO}] $state [expr {$rowSid eq $sid}]
+        } -result {1 declined 1}
+
+    test calls-int-jingle-invite-retracted \
+        {Romeo's <retract/> of his Jingle invite ends Juliet's ring as missed and marks the row missed} \
+        {*}$common -body {
+            set sid tk-inv-[clock clicks]
+            jingleInvite ji2-$sid $sid
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            [tacky client $ROMEO] write [j message -to $JULIET -type chat {
+                j retract -ns urn:xmpp:call-invites:0 -id ji2-$sid
+                j store -ns urn:xmpp:hints
+            }]
+            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            lindex [inviteState $JULIET $ROMEO ji2-$sid] 0
+        } -result missed
 }
