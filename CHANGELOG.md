@@ -1,5 +1,23 @@
 # Changes
 
+## 1.2.16 — 2026-11-17
+
+Built on 1.2.15 (1bc86866). A patch of the 1.2 line: an OAuth sign-in
+can be carried across a restart of the host, and the web build's file
+cache is smaller.
+
+Host-visible
+- `oauth_begin` also answers `oauth_pending`, the sign-in begun (its
+  state, flow and, in the code flow, the PKCE verifier and client).
+  `oauth_finish -oauth_pending` takes it back in a process that never
+  began the sign-in, as an installed web app reloaded after the
+  provider's page is; one oauth_begin did not make, another account's
+  or one naming a plain token endpoint elsewhere is refused. It is not
+  sealed: keep it as a password. Logs and traces blank it.
+- The decrypted-file read cache holds at most 32 MiB in the wasm build
+  (256 MiB elsewhere): there it is the page's heap, which an iPhone
+  tab's memory budget kills past its limit.
+
 ## 1.2.15 — 2026-11-17
 
 Built on 1.2.14 (add7174f). A patch of the 1.2 line: a room that asks

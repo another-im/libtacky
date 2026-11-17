@@ -19,6 +19,11 @@ test file-kind-image {image extensions are detected, others are files} -body {
          [attachment_kind noext]
 } -result {image image image file file}
 
+test file-read-cache-wasm {the read cache is 32 MiB in the wasm build, 256 MiB elsewhere} -body {
+    list [read_cache_bytes Emscripten] [read_cache_bytes Linux] [read_cache_bytes {Windows NT}] \
+        [expr {[set ::tacky_file::FILE_READ_CACHE_BYTES] == [read_cache_bytes $::tcl_platform(os)]}]
+} -result {33554432 268435456 268435456 1}
+
 test file-mime {mime guessed by extension} -body {
     list [attachment_mime a.png] [attachment_mime a.jpeg] \
          [attachment_mime a.pdf] [attachment_mime a.bin]
