@@ -57,7 +57,7 @@
 #
 # Tacky API (historyrelay):
 #   ask                        ask now; -> how many messages are asked for
-#   <Relayed>  -count N -chats L     messages kept from one answer
+#   <Relayed>  -count N -chats L -device D   messages kept from one answer of our device D
 
 snit::type tacky_historyrelay {
     option -client -readonly yes
@@ -106,8 +106,6 @@ snit::type tacky_historyrelay {
     variable Devs {}
     # Our full JIDs online that speak this, as last seen (presence).
     variable Online {}
-    # 1 while this module tells a chat what it kept (message <CatchupDone>).
-    variable Telling 0
     # The holder: device id -> {requests {ms ...} messages {{ms n} ...}}.
     variable Served {}
     # Request ids answered, the last few hundred: a request is answered once.
@@ -312,7 +310,7 @@ snit::type tacky_historyrelay {
     # A catch-up that stored something: asked START_MS after the last one,
     # when the walk has settled (a catch-up of many chats tells many).
     method OnCatchup {args} {
-        if {$Telling || ![string is entier -strict [dict getdef $args -count 0]]
+        if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
         after cancel $Timer
         set Timer [after $START_MS [mymethod Pump]]
@@ -536,7 +534,6 @@ snit::type tacky_historyrelay {
         set Out ""
         set count 0
         set chats {}
-        set kept {}
         set stamps {}
         if {[llength $rows] && [catch {$client message messagestore adoptAllTransferred $rows $dev} stamps]} {
             # The store's fault, not the device's: it stays askable.
@@ -550,7 +547,6 @@ snit::type tacky_historyrelay {
                 incr count
                 set chat [dict get $row chat_jid]
                 if {$at > [dict getdef $chats $chat 0]} { dict set chats $chat $at }
-                dict incr kept $chat
             }
         }
         dict for {chat ts} $chats {
@@ -558,13 +554,9 @@ snit::type tacky_historyrelay {
             # mark stays (markOwnRead would read live unread messages).
             catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
+            # Told as a history transfer tells them (historytransfer Finish):
+            # an open chat reloads on these, not on a catch-up of ours.
             catch {$client chatlist EmitEntry $chat}
-            set Telling 1
-            try {
-                $client emit message <CatchupDone> -jid $chat -count [dict getdef $kept $chat 0]
-            } finally {
-                set Telling 0
-            }
         }
         if {!$count} {
             # Nothing to keep: let it be a while.
@@ -572,7 +564,7 @@ snit::type tacky_historyrelay {
             return
         }
         jlog inform "historyrelay: $count messages kept from our device $dev"
-        $client emit historyrelay <Relayed> -count $count -chats [dict keys $chats]
+        $client emit historyrelay <Relayed> -count $count -chats [dict keys $chats] -device $dev
         $self Soon $NEXT_MS
     }
 }

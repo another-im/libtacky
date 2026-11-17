@@ -703,7 +703,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustChanged>       {dict {device int}}
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
-        historyrelay/<Relayed>      {dict {count int chats {list string}}}
+        historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}
