@@ -371,7 +371,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_")).collect();
-    assert_eq!(defined.len(), 28 + 24);
+    assert_eq!(defined.len(), 28 + 25);
     assert_eq!(defined, declared);
 }
 

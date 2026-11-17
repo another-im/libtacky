@@ -122,13 +122,14 @@
  *         encrypt PLAIN -to {PUB ...} ?-sign SECRET? ?-passphrase P?
  *                 ?-compress BOOL?        -> message (binary; compress 1)
  *         decrypt MESSAGE -key SECRET ?-passphrase P? ?-verify {PUB ...}?
- *                                         -> {plain BIN signed_by HEX valid 0|1}
+ *                 ?-max BYTES?            -> {plain BIN signed_by HEX valid 0|1
+ *                                             skipped {INDEX ...}}
  *         sign DATA -key SECRET ?-passphrase P? -> detached signature
  *         verify DATA SIG PUB             -> 1 or 0
  *         symmetric_encrypt DATA PASSPHRASE ?-sign SECRET?
  *                 ?-sign-passphrase P?    -> message (SecureJoin's shape)
  *         symmetric_decrypt MESSAGE PASSPHRASE ?-verify {PUB ...}?
- *                                         -> {plain signed_by valid}
+ *                 ?-max BYTES?            -> {plain signed_by valid skipped}
  *         secret_encrypt SECRET PASSPHRASE / secret_decrypt BLOB PASSPHRASE
  *                                         -> XEP-0373's backup and back
  *         info KEY -> {fpr HEX userids {...} created SECS algo NAME
@@ -137,8 +138,12 @@
  *       Keys, messages and data are byte arrays (binary or armored keys and
  *       messages both read); NAME, ADDR and passphrases are text, passed as
  *       UTF-8. signed_by is the fingerprint of the verifying key whose
- *       signature checked, else the unverified issuer the signature names,
- *       else "". Its errors raise with -errorcode {TACKY OPENPGP <NAME>},
+ *       signature checked, else "" -- never the issuer an unverified
+ *       signature claims; valid is 1 exactly when signed_by is not "".
+ *       skipped lists the indexes of -verify keys that are no keys, left
+ *       out rather than failing the call. -max (1 to 268435456; 64 MiB by
+ *       default) bounds the plaintext, inflation included: past it the
+ *       message is the MESSAGE error and nothing of it is kept. Its errors raise with -errorcode {TACKY OPENPGP <NAME>},
  *       NAME one of ARG, KEY, MESSAGE, DECRYPT, PASSPHRASE, NOT_BUILT and
  *       INTERNAL, the Delta Chat round's contract.
  *
@@ -999,6 +1004,21 @@ pgp_options(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size f
     return TCL_OK;
 }
 
+/* -max: the most plaintext a decryption returns, 1 to 268435456 bytes;
+ * absent, 0 (the library's 64 MiB). */
+#define PGP_MAX_PLAIN (256 * 1024 * 1024)
+static int
+pgp_max(Tcl_Interp *interp, Tcl_Obj *obj, size_t *max)
+{
+    Tcl_WideInt w;
+    *max = 0;
+    if (obj == NULL) return TCL_OK;
+    if (Tcl_GetWideIntFromObj(interp, obj, &w) != TCL_OK) return TCL_ERROR;
+    if (w < 1 || w > PGP_MAX_PLAIN) return pgp_fail(interp, TACKY_CRYPTO_E_ARG);
+    *max = (size_t) w;
+    return TCL_OK;
+}
+
 /* A result's data as a byte array, wiped in the library when freed. */
 static Tcl_Obj *
 pgp_data(const tacky_crypto_openpgp_t *r)
@@ -1008,14 +1028,19 @@ pgp_data(const tacky_crypto_openpgp_t *r)
     return atcl_new_bytes(p, len);
 }
 
-/* decrypt's and symmetric_decrypt's answer: {plain signed_by valid}. */
+/* decrypt's and symmetric_decrypt's answer: {plain signed_by valid
+ * skipped}. */
 static Tcl_Obj *
 pgp_decrypted(const tacky_crypto_openpgp_t *r)
 {
-    Tcl_Obj *d = Tcl_NewDictObj();
+    Tcl_Obj *d = Tcl_NewDictObj(), *skipped = Tcl_NewListObj(0, NULL);
+    size_t n = 0, i;
+    const size_t *idx = tacky_crypto_openpgp_skipped(r, &n);
+    for (i = 0; i < n; i++) Tcl_ListObjAppendElement(NULL, skipped, Tcl_NewWideIntObj((Tcl_WideInt) idx[i]));
     Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("plain", -1), pgp_data(r));
     Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("signed_by", -1), Tcl_NewStringObj(tacky_crypto_openpgp_fpr(r), -1));
     Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("valid", -1), Tcl_NewIntObj(tacky_crypto_openpgp_valid(r)));
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("skipped", -1), skipped);
     return d;
 }
 
@@ -1144,9 +1169,10 @@ PgpEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
 static int
 PgpDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    static const char *const opts[] = { "-key", "-passphrase", "-verify", NULL };
-    enum { O_KEY, O_PASS, O_VERIFY };
-    Tcl_Obj *v[3];
+    static const char *const opts[] = { "-key", "-passphrase", "-verify", "-max", NULL };
+    enum { O_KEY, O_PASS, O_VERIFY, O_MAX };
+    Tcl_Obj *v[4];
+    size_t max;
     const unsigned char *msg, *key;
     Tcl_Size msgLen, keyLen;
     const uint8_t **ver = NULL;
@@ -1156,12 +1182,13 @@ PgpDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     tacky_crypto_openpgp_t *r = NULL;
     (void) cd;
     if (objc < 2 || objc % 2 != 0) {
-        return pgp_usage(interp, 1, objv, "message -key secret ?-passphrase p? ?-verify {public ...}?");
+        return pgp_usage(interp, 1, objv, "message -key secret ?-passphrase p? ?-verify {public ...}? ?-max bytes?");
     }
     if ((msg = atcl_bytes(interp, objv[1], &msgLen)) == NULL) return TCL_ERROR;
     if (pgp_options(interp, objc, objv, 2, opts, v) != TCL_OK) return TCL_ERROR;
     if (v[O_KEY] == NULL) return pgp_fail(interp, TACKY_CRYPTO_E_ARG);
     if ((key = atcl_bytes(interp, v[O_KEY], &keyLen)) == NULL) return TCL_ERROR;
+    if (pgp_max(interp, v[O_MAX], &max) != TCL_OK) return TCL_ERROR;
     if (v[O_VERIFY] != NULL && pgp_key_list(interp, v[O_VERIFY], &ver, &verLens, &nVer) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, v[O_PASS], &pass) != TCL_OK) {
         if (ver) Tcl_Free((char *) ver);
@@ -1170,7 +1197,7 @@ PgpDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     }
     rc = tacky_crypto_openpgp_decrypt(msg, (size_t) msgLen, key, (size_t) keyLen,
                                       (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass),
-                                      ver, verLens, nVer, &r);
+                                      ver, verLens, nVer, max, &r);
     Tcl_DStringFree(&pass);
     if (ver) Tcl_Free((char *) ver);
     if (verLens) Tcl_Free((char *) verLens);
@@ -1261,8 +1288,9 @@ PgpSymEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 static int
 PgpSymDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    static const char *const opts[] = { "-verify", NULL };
-    Tcl_Obj *v[1];
+    static const char *const opts[] = { "-verify", "-max", NULL };
+    Tcl_Obj *v[2];
+    size_t max;
     const unsigned char *msg;
     Tcl_Size msgLen;
     const uint8_t **ver = NULL;
@@ -1271,9 +1299,10 @@ PgpSymDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     int rc;
     tacky_crypto_openpgp_t *r = NULL;
     (void) cd;
-    if (objc < 3 || objc % 2 != 1) return pgp_usage(interp, 1, objv, "message passphrase ?-verify {public ...}?");
+    if (objc < 3 || objc % 2 != 1) return pgp_usage(interp, 1, objv, "message passphrase ?-verify {public ...}? ?-max bytes?");
     if ((msg = atcl_bytes(interp, objv[1], &msgLen)) == NULL) return TCL_ERROR;
     if (pgp_options(interp, objc, objv, 3, opts, v) != TCL_OK) return TCL_ERROR;
+    if (pgp_max(interp, v[1], &max) != TCL_OK) return TCL_ERROR;
     if (v[0] != NULL && pgp_key_list(interp, v[0], &ver, &verLens, &nVer) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, objv[2], &pass) != TCL_OK) {
         if (ver) Tcl_Free((char *) ver);
@@ -1281,7 +1310,7 @@ PgpSymDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         return TCL_ERROR;
     }
     rc = tacky_crypto_openpgp_symmetric_decrypt(msg, (size_t) msgLen,
-            (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), ver, verLens, nVer, &r);
+            (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), ver, verLens, nVer, max, &r);
     Tcl_DStringFree(&pass);
     if (ver) Tcl_Free((char *) ver);
     if (verLens) Tcl_Free((char *) verLens);

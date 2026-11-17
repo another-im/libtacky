@@ -71,7 +71,7 @@ extern "C" {
  * does not parse, whose self-signatures do not verify, or that cannot do
  * the operation (a public key where a secret one is wanted, no encryption
  * subkey); data that is not the message, signature or armor the call reads,
- * or a plaintext over 256 MiB; a message that does not decrypt with the key
+ * or a plaintext over the caller's limit; a message that does not decrypt with the key
  * or passphrase (not to it, or its integrity check fails: the two are not
  * told apart); a passphrase that does not unlock a protected secret key. */
 #define TACKY_CRYPTO_E_NOT_BUILT  (-7)
@@ -287,15 +287,19 @@ int tacky_crypto_openpgp_encrypt(const uint8_t *plain, size_t plain_len,
                                  const uint8_t *sign, size_t sign_len,
                                  const uint8_t *pass, size_t pass_len, int compress,
                                  tacky_crypto_openpgp_t **out);
-/* data: the plaintext of `msg` under the secret key (unlocked with `pass`);
- * fpr: the primary fingerprint of the verifying key whose signature checked,
- * else the issuer fingerprint the signature names (unverified), else "";
- * valid: 1 when a signature checked against one of the `n_verify` keys. */
+/* data: the plaintext of `msg` under the secret key (unlocked with `pass`),
+ * at most `max` bytes (0: 64 MiB; above 256 MiB is TACKY_CRYPTO_E_ARG; a
+ * message that inflates past it is TACKY_CRYPTO_E_MESSAGE, nothing kept);
+ * fpr: the primary fingerprint of the verifying key whose signature
+ * checked, else "" -- never the issuer an unverified signature claims;
+ * valid: 1 exactly when fpr is not ""; skipped: the indexes of the
+ * `n_verify` keys that did not read as keys, left out rather than failing
+ * the call. */
 int tacky_crypto_openpgp_decrypt(const uint8_t *msg, size_t msg_len,
                                  const uint8_t *secret, size_t secret_len,
                                  const uint8_t *pass, size_t pass_len,
                                  const uint8_t *const *verify, const size_t *verify_lens, size_t n_verify,
-                                 tacky_crypto_openpgp_t **out);
+                                 size_t max, tacky_crypto_openpgp_t **out);
 /* data: a detached binary signature over `data` by the secret key's
  * primary; valid: 1 when `sig` is one by the public key's primary or a
  * signing subkey (a malformed `sig` is TACKY_CRYPTO_E_MESSAGE). */
@@ -319,7 +323,7 @@ int tacky_crypto_openpgp_symmetric_encrypt(const uint8_t *data, size_t len,
 int tacky_crypto_openpgp_symmetric_decrypt(const uint8_t *msg, size_t msg_len,
                                            const uint8_t *pass, size_t pass_len,
                                            const uint8_t *const *verify, const size_t *verify_lens, size_t n_verify,
-                                           tacky_crypto_openpgp_t **out);
+                                           size_t max, tacky_crypto_openpgp_t **out);
 /* XEP-0373's secret key backup: data: the secret key under the backup code
  * (SKESK v4, iterated and salted S2K, SEIPDv1 AES-256), and the secret key
  * a backup holds (TACKY_CRYPTO_E_KEY when what decrypts is none). */
@@ -338,6 +342,8 @@ const uint8_t *tacky_crypto_openpgp_data(const tacky_crypto_openpgp_t *r, size_t
 const uint8_t *tacky_crypto_openpgp_public(const tacky_crypto_openpgp_t *r, size_t *len);
 const char *tacky_crypto_openpgp_fpr(const tacky_crypto_openpgp_t *r);
 int tacky_crypto_openpgp_valid(const tacky_crypto_openpgp_t *r);
+/* A decryption's skipped verifying keys: *n indexes, alive until free. */
+const size_t *tacky_crypto_openpgp_skipped(const tacky_crypto_openpgp_t *r, size_t *n);
 void tacky_crypto_openpgp_free(tacky_crypto_openpgp_t *r);
 
 /* What a public or secret key says about itself, read with the accessors

@@ -6485,13 +6485,14 @@ No state and no JSON: the Tcl byte array is the whole marshalling layer.
         encrypt PLAIN -to {PUB ...} ?-sign SECRET? ?-passphrase P?
                 ?-compress BOOL?        -> message (binary; compress 1)
         decrypt MESSAGE -key SECRET ?-passphrase P? ?-verify {PUB ...}?
-                                        -> {plain BIN signed_by HEX valid 0|1}
+                ?-max BYTES?            -> {plain BIN signed_by HEX valid 0|1
+                                            skipped {INDEX ...}}
         sign DATA -key SECRET ?-passphrase P? -> detached signature
         verify DATA SIG PUB             -> 1 or 0
         symmetric_encrypt DATA PASSPHRASE ?-sign SECRET?
                 ?-sign-passphrase P?    -> message (SecureJoin's shape)
         symmetric_decrypt MESSAGE PASSPHRASE ?-verify {PUB ...}?
-                                        -> {plain signed_by valid}
+                ?-max BYTES?            -> {plain signed_by valid skipped}
         secret_encrypt SECRET PASSPHRASE / secret_decrypt BLOB PASSPHRASE
                                         -> XEP-0373's backup and back
         info KEY -> {fpr HEX userids {...} created SECS algo NAME
@@ -6500,8 +6501,12 @@ No state and no JSON: the Tcl byte array is the whole marshalling layer.
       Keys, messages and data are byte arrays (binary or armored keys and
       messages both read); NAME, ADDR and passphrases are text, passed as
       UTF-8. signed_by is the fingerprint of the verifying key whose
-      signature checked, else the unverified issuer the signature names,
-      else "". Its errors raise with -errorcode {TACKY OPENPGP <NAME>},
+      signature checked, else "" -- never the issuer an unverified
+      signature claims; valid is 1 exactly when signed_by is not "".
+      skipped lists the indexes of -verify keys that are no keys, left
+      out rather than failing the call. -max (1 to 268435456; 64 MiB by
+      default) bounds the plaintext, inflation included: past it the
+      message is the MESSAGE error and nothing of it is kept. Its errors raise with -errorcode {TACKY OPENPGP <NAME>},
       NAME one of ARG, KEY, MESSAGE, DECRYPT, PASSPHRASE, NOT_BUILT and
       INTERNAL, the Delta Chat round's contract.
 ```
@@ -7015,6 +7020,7 @@ are on by default:
 | `WITH_OTR=0` | OTR secret chats |
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm; not built yet) |
+| `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it
