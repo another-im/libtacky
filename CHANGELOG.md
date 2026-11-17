@@ -11,6 +11,11 @@ Host-visible
   `a=content:` into the SDP handed to the media backend, and an SDP's
   `a=content:` (a Matrix peer's) is read as the video's categories, so
   it reaches `CallRow.category`.
+- XEP-0483: `meetings services` also walks the server's disco#items
+  (the first 50 items) for meeting providers and answers their types
+  too; new `meetings providers` answers each provider (MeetingProvider:
+  jid, types), and `meetings create` takes `-to`, defaulting to the
+  provider of its type.
 
 ## 1.2.15 — 2026-11-17
 

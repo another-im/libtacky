@@ -1023,6 +1023,15 @@
         "url": {"type": "string", "required": true, "doc": "What invitees open to join (the invitation's <external uri/>)."}
       }
     },
+    "MeetingProvider": {
+      "doc": "Since 1.3.0: an entity that creates XEP-0483 meetings, the account's server or an item of its disco#items, and the meeting types it offers.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The provider, what create's -to takes."},
+        "types": {"type": "list<string>", "required": true, "doc": "The meeting types it offers (jitsi, galene, ...), in its order."}
+      }
+    },
     "Mention": {
       "doc": "A mention in a message's body: who is named, and where. A XEP-0372 reference gives begin, end and uri; since 1.0.5 a XEP-0513 explicit mention (urn:xmpp:mentions:0) is read and sent as well, and sets kind with jid, occupant_id or role. A reference and an explicit mention of the same person over the same span are one Mention. `message send` sends a person (kind `user` or unset) as a reference and, where it knows who that is, a <mention/> by occupant id or bare JID beside it; a group (`everyone`, `role`) as a <mention/> alone.",
       "kind": "object",
@@ -6741,7 +6750,7 @@
       }
     },
     "meetings": {
-      "doc": "XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a web service (Jitsi, Galene, ...) requested from the account's server, and XEP-0482 invitations to it with the XEP-0066 and body fallbacks. Joining a meeting is the host's: it opens the URL. An invitation from someone else arriving live is <Invited> (its row is stored as before, the body fallback); answers to ours are <Answered>, a withdrawn one <Retracted>; a call invite to a Muji room stays groupcall's. We advertise urn:xmpp:http:online-meetings:invite:0. Since 1.2.1, in a chat whose OMEMO is on, invite, accept, reject, leave and retract refuse (error code MEETINGS ENCRYPTED) rather than put the meeting's URL, its bearer secret, in the clear. Missing: the server's disco#items providers are not walked; invitations are remembered in memory only; invitations in an OMEMO chat (no envelope for them).",
+      "doc": "XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a web service (Jitsi, Galene, ...) requested from the account's server, and XEP-0482 invitations to it with the XEP-0066 and body fallbacks. Joining a meeting is the host's: it opens the URL. An invitation from someone else arriving live is <Invited> (its row is stored as before, the body fallback); answers to ours are <Answered>, a withdrawn one <Retracted>; a call invite to a Muji room stays groupcall's. We advertise urn:xmpp:http:online-meetings:invite:0. Since 1.2.1, in a chat whose OMEMO is on, invite, accept, reject, leave and retract refuse (error code MEETINGS ENCRYPTED) rather than put the meeting's URL, its bearer secret, in the clear. Since 1.3.0 services and providers walk the server's disco#items (the first 50) for the providers that offer meetings beside the server itself, and create asks the provider of its type. Missing: invitations are remembered in memory only; invitations in an OMEMO chat (no envelope for them).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/meetings.tcl"],
       "methods": {
@@ -6758,12 +6767,13 @@
         },
         "create": {
           "kind": "request",
-          "doc": "Ask the server to set up an online meeting of a type it offers (an IQ get of <query xmlns='urn:xmpp:http:online-meetings:0' type id><desc/></query>). Answers the Meeting; open its initiate_url first when it has one. A refusal (an unknown type, a name in use, a quota) reaches -onerror with the server's text, a quota's retry time after it.",
+          "doc": "Ask a provider to set up an online meeting of a type it offers (an IQ get of <query xmlns='urn:xmpp:http:online-meetings:0' type id><desc/></query>): -to, else (since 1.3.0) the provider the last services or providers walk found for the type, else the server. Answers the Meeting; open its initiate_url first when it has one. A refusal (an unknown type, a name in use, a quota) reaches -onerror with the server's text, a quota's retry time after it.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "desc": {"type": "string", "required": false, "doc": "A description for people."},
             "id": {"type": "string", "required": false, "doc": "The meeting's name to ask for; the server picks one when left out (and refuses one in use)."},
+            "to": {"type": "jid", "required": false, "doc": "Since 1.3.0: the provider to ask, a MeetingProvider's jid."},
             "type": {"type": "string", "required": true, "doc": "One of services' types."}
           },
           "reply": "Meeting"
@@ -6792,6 +6802,15 @@
           },
           "reply": "string"
         },
+        "providers": {
+          "kind": "request",
+          "doc": "Since 1.3.0: who offers to create meetings, with their types: the server (asked of its disco#info) and the items of its disco#items, the first 50 without a node, each asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#<type> each). The server first, then the items in the order it lists them; empty when none offers any. A refusal of the server's disco#info reaches -onerror; an item that refuses is left out.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<MeetingProvider>"
+        },
         "reject": {
           "kind": "request",
           "doc": "Decline an invitation (<reject id/>).",
@@ -6816,7 +6835,7 @@
         },
         "services": {
           "kind": "request",
-          "doc": "The meeting service types the account's server offers to create meetings with, asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#<type> each); empty when it offers none.",
+          "doc": "The meeting service types the account's server offers to create meetings with, asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#<type> each); since 1.3.0 with the types of the providers its disco#items lists (as providers walks them), each once, the server's first; empty when none offers any.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}

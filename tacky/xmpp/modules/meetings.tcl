@@ -4,8 +4,12 @@ if 0 {
 
     `services` asks the account's server's disco#info for the meeting
     types it offers to create (urn:xmpp:http:online-meetings#<type> beside
-    urn:xmpp:http:online-meetings:initiate:0, e.g. jitsi or galene);
-    `create` asks it for a meeting of one (an IQ get of
+    urn:xmpp:http:online-meetings:initiate:0, e.g. jitsi or galene), and
+    since 1.3.0 walks its disco#items (the first MAX_ITEMS without a node,
+    each asked disco#info) for other providers, answering every type once;
+    `providers` answers the same walk as {jid types} each, the server
+    first. `create` asks -to, else the provider the last walk found for
+    the type, else the server, for a meeting of one (an IQ get of
     <query xmlns='urn:xmpp:http:online-meetings:0' type id><desc/></query>)
     and answers the Meeting: url (the invitation's <external uri/>, what
     others join) and initiate_url (what creates it, the requester's first
@@ -30,9 +34,7 @@ if 0 {
     room (XEP-0272) is groupcall's, never ours. We advertise
     urn:xmpp:http:online-meetings:invite:0.
 
-    Missing (WIP): the server's disco#items providers are not walked (the
-    server itself is asked, as XEP-0483 says it SHOULD list itself);
-    remembered invitations do not outlive the process; a peer's caps are
+    Missing (WIP): remembered invitations do not outlive the process; a peer's caps are
     not asked before inviting it; invitations and answers in an OMEMO
     chat (an envelope for them): there every one of them is refused
     ({MEETINGS ENCRYPTED}) rather than sent in the clear, the URL being the
@@ -40,7 +42,8 @@ if 0 {
 
     Tacky API:
         tacky meetings services -acc $acc            -> list of meeting types
-        tacky meetings create -acc $acc -type $type ?-id $name? ?-desc $text?
+        tacky meetings providers -acc $acc           -> list of {jid types}
+        tacky meetings create -acc $acc -type $type ?-id $name? ?-desc $text? ?-to $jid?
                                                      -> Meeting
         tacky meetings invite -acc $acc -jid $who -url $url -type $type ?-desc $text?
                                                      -> the invite message's id
@@ -243,6 +246,13 @@ snit::type tacky_meetings {
     variable Invites {}
 
     typevariable MAX_INVITES 64
+    # The disco#items walked for providers, and how many asked at once.
+    typevariable MAX_ITEMS 50
+    typevariable CONCURRENCY 4
+    # walk id -> its state (Walk); type -> the provider the last walk found.
+    variable Walks {}
+    variable WalkSeq 0
+    variable Providers {}
 
     constructor args {
         $self configurelist $args
@@ -319,35 +329,150 @@ snit::type tacky_meetings {
         }
     }
 
+    # The providers: the server (XEP-0483 says it SHOULD list itself) and,
+    # since 1.3.0, the items of its disco#items (the first MAX_ITEMS
+    # without a node), each asked its disco#info (disco ask, CONCURRENCY at
+    # a time); one offering initiation is {jid types}, the server first.
+    # What the walk found is kept for create's -to default (ProviderFor).
     method services {args} {
         set opts [dict merge {-command "" -onerror ""} $args]
         dict set opts -onerror [tacky_onerror $client meetings services \
                 [dict get $opts -command] [dict get $opts -onerror]]
-        $client iq request -type get -to [$self Domain] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnServices [dict get $opts -command] [dict get $opts -onerror]]
+        set command [dict get $opts -command]
+        $self Walk [list apply {{command providers} {
+            set out {}
+            foreach p $providers {
+                foreach t [dict get $p types] { if {$t ni $out} { lappend out $t } }
+            }
+            if {$command ne ""} { {*}$command $out }
+        }} $command] [dict get $opts -onerror]
         return
     }
 
-    method OnServices {command onerror stanza} {
+    method providers {args} {
+        set opts [dict merge {-command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client meetings providers \
+                [dict get $opts -command] [dict get $opts -onerror]]
+        set command [dict get $opts -command]
+        $self Walk [list apply {{command providers} {
+            if {$command ne ""} { {*}$command $providers }
+        }} $command] [dict get $opts -onerror]
+        return
+    }
+
+    method Walk {command onerror} {
+        set w [incr WalkSeq]
+        dict set Walks $w [dict create command $command onerror $onerror \
+            server "" items {} found {} pending {} inflight 0 left 2]
+        set domain [$self Domain]
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnServerInfo $w]
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#items] \
+            -command [mymethod OnServerItems $w]
+    }
+
+    # The server's own disco#info: a refusal fails the walk, as services
+    # did before the items were walked.
+    method OnServerInfo {w stanza} {
+        if {![dict exists $Walks $w]} return
         if {[xsearch $stanza -get @type] ne "result"} {
+            set onerror [dict get $Walks $w onerror]
+            dict unset Walks $w
             if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
             return
         }
         set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
             feature -gather @var]
-        if {$command ne ""} { {*}$command [meetings::types $feats] }
+        dict set Walks $w server [meetings::types $feats]
+        dict set Walks $w left [expr {[dict get $Walks $w left] - 1}]
+        $self WalkNext $w
+    }
+
+    # The server's items; a server that lists none, or refuses, has only
+    # itself to offer.
+    method OnServerItems {w stanza} {
+        if {![dict exists $Walks $w]} return
+        set pending {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set domain [jid norm [$self Domain]]
+            xsearch $stanza query -ns http://jabber.org/protocol/disco#items item -script it {
+                if {[llength $pending] >= $MAX_ITEMS} break
+                set ij [xsearch $it -get @jid]
+                if {$ij eq "" || [xsearch $it -get @node] ne ""} continue
+                if {[catch {jid norm $ij} nj] || $nj eq $domain || $nj in $pending} continue
+                lappend pending $nj
+            }
+        }
+        dict set Walks $w pending $pending
+        dict set Walks $w items $pending
+        dict set Walks $w left [expr {[dict get $Walks $w left] - 1}]
+        $self WalkNext $w
+    }
+
+    method WalkNext {w} {
+        while {[llength [dict get $Walks $w pending]] && [dict get $Walks $w inflight] < $CONCURRENCY} {
+            set rest [lassign [dict get $Walks $w pending] ij]
+            dict set Walks $w pending $rest
+            dict set Walks $w inflight [expr {[dict get $Walks $w inflight] + 1}]
+            ::tacky::disco::ask $client $ij [mymethod OnItemInfo $w $ij]
+        }
+        if {[dict get $Walks $w left] > 0 || [dict get $Walks $w inflight] > 0
+                || [llength [dict get $Walks $w pending]]} return
+        set walk [dict get $Walks $w]
+        dict unset Walks $w
+        set providers {}
+        if {[llength [dict get $walk server]]} {
+            lappend providers [dict create jid [$self Domain] types [dict get $walk server]]
+        }
+        foreach ij [dict get $walk items] {
+            if {[dict exists $walk found $ij]} {
+                lappend providers [dict create jid $ij types [dict get $walk found $ij]]
+            }
+        }
+        # Each type's provider, the server's first, for create's default.
+        set Providers {}
+        foreach p [lreverse $providers] {
+            foreach t [dict get $p types] { dict set Providers $t [dict get $p jid] }
+        }
+        {*}[dict get $walk command] $providers
+    }
+
+    method OnItemInfo {w ij stanza} {
+        if {![dict exists $Walks $w]} return
+        dict set Walks $w inflight [expr {[dict get $Walks $w inflight] - 1}]
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set types [meetings::types [xsearch $stanza query \
+                -ns http://jabber.org/protocol/disco#info feature -gather @var]]
+            if {[llength $types]} { dict set Walks $w found $ij $types }
+        }
+        $self WalkNext $w
+    }
+
+    # Where create asks for a meeting of $type: -to when given, else the
+    # provider the last walk found for it, else the server.
+    method ProviderFor {mtype to} {
+        if {$to ne ""} {
+            if {![jid valid $to] || [jid resource $to] ne "" || [jid query $to] ne ""} {
+                error "meetings create: -to is a provider's bare JID"
+            }
+            return $to
+        }
+        if {[dict exists $Providers $mtype]} { return [dict get $Providers $mtype] }
+        return [$self Domain]
     }
 
     method create {args} {
-        set opts [dict merge {-id "" -desc "" -command "" -onerror ""} $args]
+        set opts [dict merge {-id "" -desc "" -to "" -command "" -onerror ""} $args]
         dict set opts -onerror [tacky_onerror $client meetings create \
                 [dict get $opts -command] [dict get $opts -onerror]]
         set type [string trim [dict get $opts -type]]
         if {$type eq "" || ![regexp {^[A-Za-z0-9._-]{1,64}$} $type]} {
             error "meetings create: -type is a meeting service type such as jitsi"
         }
-        $client iq request -type get -to [$self Domain] \
+        set to [$self ProviderFor $type [string trim [dict get $opts -to]]]
+        $client iq request -type get -to $to \
             -payload [meetings::request_node $type [dict get $opts -id] [dict get $opts -desc]] \
             -command [mymethod OnCreated $type [dict get $opts -command] [dict get $opts -onerror]]
         return

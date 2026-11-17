@@ -81,14 +81,108 @@ set ::mtQuota {<iq from='montague.tld' to='romeo@montague.tld/garden' id='initia
   </error>
 </iq>}
 
+# The last IQ written to $to whose query is of $ns, answered with $xml
+# (its id, from and to put right).
+proc mt_answer_to {to ns xml} {
+    set iq ""
+    foreach w [mt_written iq] {
+        if {[xsearch $w -get @to] eq $to && [xsearch $w query -ns $ns] ne ""} { set iq $w }
+    }
+    if {$iq eq ""} { error "no IQ to $to of $ns" }
+    regsub {id='[^']*'} $xml "id='[xsearch $iq -get @id]'" xml
+    regsub {from='[^']*'} $xml "from='$to'" xml
+    set wrap [::tacky::core::xml::parse "<stream xmlns='jabber:client'>$xml</stream>"]
+    $::_client conn feed [lindex [dict get $wrap children] 0]
+    update
+}
+set ::mtNoItems {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='result'>
+  <query xmlns='http://jabber.org/protocol/disco#items'/>
+</iq>}
+proc mt_items {jids} {
+    set xml "<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='result'><query xmlns='http://jabber.org/protocol/disco#items'>"
+    foreach j $jids { append xml "<item jid='$j'/>" }
+    append xml "<item jid='montague.tld' node='http://jabber.org/protocol/commands'/></query></iq>"
+}
+proc mt_info {features} {
+    set xml "<iq from='x' to='romeo@montague.tld/garden' id='x' type='result'><query xmlns='http://jabber.org/protocol/disco#info'><identity category='component' type='generic'/>"
+    foreach f $features { append xml "<feature var='$f'/>" }
+    append xml "</query></iq>"
+}
+proc mt_info_asks {} {
+    lmap w [mt_written iq] {
+        if {[xsearch $w query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        xsearch $w -get @to
+    }
+}
+
 test meetings-services-are-the-servers-meeting-types \
-    {services asks the server's disco#info and answers the types it offers to initiate (the XEP's jitsi and galene)} \
+    {services asks the server's disco#info and disco#items and answers the types it offers to initiate (the XEP's jitsi and galene); a server listing no items has only its own} \
     {*}$mt_common -body {
         mt_call services
-        set iq [lindex [mt_written iq] end]
-        mt_answer $::mtDisco
-        list [xsearch $iq -get @to] [llength [xsearch $iq query -ns http://jabber.org/protocol/disco#info]] $::mt_got
-    } -result {montague.tld 1 {ok {jitsi galene}}}
+        set tos [lmap w [mt_written iq] { xsearch $w -get @to }]
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        set before $::mt_got
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items $::mtNoItems
+        list $tos $before $::mt_got
+    } -result {{montague.tld montague.tld} {} {ok {jitsi galene}}}
+
+test meetings-providers-are-walked-from-the-servers-items \
+    {providers walks the server's disco#items (no node item, the server itself once): each item asked its disco#info, one offering initiation listed with its types after the server; services answers every type once, and create without -to asks the provider of its type} \
+    {*}$mt_common -body {
+        mt_call providers
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items \
+            [mt_items {conference.montague.tld meet.montague.tld montague.tld}]
+        set asked [lsort [lrange [mt_info_asks] 1 end]]
+        mt_answer_to conference.montague.tld http://jabber.org/protocol/disco#info \
+            [mt_info http://jabber.org/protocol/muc]
+        mt_answer_to meet.montague.tld http://jabber.org/protocol/disco#info \
+            [mt_info {urn:xmpp:http:online-meetings:initiate:0 urn:xmpp:http:online-meetings#bbb urn:xmpp:http:online-meetings#jitsi}]
+        set providers $::mt_got
+        $::_client conn clear
+        mt_call create -type bbb
+        set bbb [xsearch [lindex [mt_written iq] end] -get @to]
+        mt_call create -type jitsi
+        set jitsi [xsearch [lindex [mt_written iq] end] -get @to]
+        mt_call create -type jitsi -to other.example
+        list $asked $providers $bbb $jitsi [xsearch [lindex [mt_written iq] end] -get @to]
+    } -result {{conference.montague.tld meet.montague.tld} {ok {{jid montague.tld types {jitsi galene}} {jid meet.montague.tld types {bbb jitsi}}}} meet.montague.tld montague.tld other.example}
+
+test meetings-the-walk-is-bounded \
+    {a server listing 80 items has only the first 50 asked} \
+    {*}$mt_common -body {
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        set jids {}
+        for {set i 0} {$i < 80} {incr i} { lappend jids s$i.montague.tld }
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items [mt_items $jids]
+        foreach j [lrange $jids 0 49] {
+            catch {mt_answer_to $j http://jabber.org/protocol/disco#info [mt_info {}]}
+        }
+        list [llength [lrange [mt_info_asks] 1 end]] [lsort -unique [lmap j [lrange [mt_info_asks] 1 end] { expr {[lsearch $jids $j] < 50} }]] $::mt_got
+    } -result {50 1 {ok {jitsi galene}}}
+
+test meetings-a-provider-that-fails-is-left-out \
+    {an item answering its disco#info with an error is left out, the server refusing its items has only itself, and a server refusing its disco#info fails the walk} \
+    {*}$mt_common -body {
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items \
+            {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        set a $::mt_got
+        $::_client conn clear
+        mt_call providers
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items [mt_items {meet.montague.tld}]
+        mt_answer_to meet.montague.tld http://jabber.org/protocol/disco#info \
+            {<iq from='x' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        set b $::mt_got
+        $::_client conn clear
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info \
+            {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        list $a $b [lindex $::mt_got 0]
+    } -result {{ok {jitsi galene}} {ok {{jid montague.tld types {jitsi galene}}}} error}
 
 test meetings-create-asks-the-server-and-answers-the-meeting \
     {create sends the XEP's IQ get (type, id, desc) to the server and answers the result's Meeting: the external URI to join, the initiate URL, type and description} \
@@ -324,3 +418,10 @@ test meetings-the-wire-answers-a-meeting-object \
     {*}$mt_common -body {
         ::tacky::core::wire::jsonify convert meetings/create [list type jitsi url $URL initiate_url "" desc d] string
     } -result "{\"type\":\"jitsi\",\"url\":\"$URL\",\"initiate_url\":\"\",\"desc\":\"d\"}"
+
+test meetings-the-wire-answers-providers \
+    {providers' list as tacky::core::wire serialises it: each a jid and an array of types} \
+    {*}$mt_common -body {
+        ::tacky::core::wire::jsonify convert meetings/providers \
+            [list [list jid montague.tld types {jitsi}] [list jid meet.montague.tld types {bbb jitsi}]] string
+    } -result {[{"jid":"montague.tld","types":["jitsi"]},{"jid":"meet.montague.tld","types":["bbb","jitsi"]}]}
