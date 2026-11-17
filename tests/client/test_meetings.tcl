@@ -81,14 +81,108 @@ set ::mtQuota {<iq from='montague.tld' to='romeo@montague.tld/garden' id='initia
   </error>
 </iq>}
 
+# The last IQ written to $to whose query is of $ns, answered with $xml
+# (its id, from and to put right).
+proc mt_answer_to {to ns xml} {
+    set iq ""
+    foreach w [mt_written iq] {
+        if {[xsearch $w -get @to] eq $to && [xsearch $w query -ns $ns] ne ""} { set iq $w }
+    }
+    if {$iq eq ""} { error "no IQ to $to of $ns" }
+    regsub {id='[^']*'} $xml "id='[xsearch $iq -get @id]'" xml
+    regsub {from='[^']*'} $xml "from='$to'" xml
+    set wrap [::tacky::core::xml::parse "<stream xmlns='jabber:client'>$xml</stream>"]
+    $::_client conn feed [lindex [dict get $wrap children] 0]
+    update
+}
+set ::mtNoItems {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='result'>
+  <query xmlns='http://jabber.org/protocol/disco#items'/>
+</iq>}
+proc mt_items {jids} {
+    set xml "<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='result'><query xmlns='http://jabber.org/protocol/disco#items'>"
+    foreach j $jids { append xml "<item jid='$j'/>" }
+    append xml "<item jid='montague.tld' node='http://jabber.org/protocol/commands'/></query></iq>"
+}
+proc mt_info {features} {
+    set xml "<iq from='x' to='romeo@montague.tld/garden' id='x' type='result'><query xmlns='http://jabber.org/protocol/disco#info'><identity category='component' type='generic'/>"
+    foreach f $features { append xml "<feature var='$f'/>" }
+    append xml "</query></iq>"
+}
+proc mt_info_asks {} {
+    lmap w [mt_written iq] {
+        if {[xsearch $w query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        xsearch $w -get @to
+    }
+}
+
 test meetings-services-are-the-servers-meeting-types \
-    {services asks the server's disco#info and answers the types it offers to initiate (the XEP's jitsi and galene)} \
+    {services asks the server's disco#info and disco#items and answers the types it offers to initiate (the XEP's jitsi and galene); a server listing no items has only its own} \
     {*}$mt_common -body {
         mt_call services
-        set iq [lindex [mt_written iq] end]
-        mt_answer $::mtDisco
-        list [xsearch $iq -get @to] [llength [xsearch $iq query -ns http://jabber.org/protocol/disco#info]] $::mt_got
-    } -result {montague.tld 1 {ok {jitsi galene}}}
+        set tos [lmap w [mt_written iq] { xsearch $w -get @to }]
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        set before $::mt_got
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items $::mtNoItems
+        list $tos $before $::mt_got
+    } -result {{montague.tld montague.tld} {} {ok {jitsi galene}}}
+
+test meetings-providers-are-walked-from-the-servers-items \
+    {providers walks the server's disco#items (no node item, the server itself once): each item asked its disco#info, one offering initiation listed with its types after the server; services answers every type once, and create without -to asks the provider of its type} \
+    {*}$mt_common -body {
+        mt_call providers
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items \
+            [mt_items {conference.montague.tld meet.montague.tld montague.tld}]
+        set asked [lsort [lrange [mt_info_asks] 1 end]]
+        mt_answer_to conference.montague.tld http://jabber.org/protocol/disco#info \
+            [mt_info http://jabber.org/protocol/muc]
+        mt_answer_to meet.montague.tld http://jabber.org/protocol/disco#info \
+            [mt_info {urn:xmpp:http:online-meetings:initiate:0 urn:xmpp:http:online-meetings#bbb urn:xmpp:http:online-meetings#jitsi}]
+        set providers $::mt_got
+        $::_client conn clear
+        mt_call create -type bbb
+        set bbb [xsearch [lindex [mt_written iq] end] -get @to]
+        mt_call create -type jitsi
+        set jitsi [xsearch [lindex [mt_written iq] end] -get @to]
+        mt_call create -type jitsi -to other.example
+        list $asked $providers $bbb $jitsi [xsearch [lindex [mt_written iq] end] -get @to]
+    } -result {{conference.montague.tld meet.montague.tld} {ok {{jid montague.tld types {jitsi galene}} {jid meet.montague.tld types {bbb jitsi}}}} meet.montague.tld montague.tld other.example}
+
+test meetings-the-walk-is-bounded \
+    {a server listing 80 items has only the first 50 asked} \
+    {*}$mt_common -body {
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        set jids {}
+        for {set i 0} {$i < 80} {incr i} { lappend jids s$i.montague.tld }
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items [mt_items $jids]
+        foreach j [lrange $jids 0 49] {
+            catch {mt_answer_to $j http://jabber.org/protocol/disco#info [mt_info {}]}
+        }
+        list [llength [lrange [mt_info_asks] 1 end]] [lsort -unique [lmap j [lrange [mt_info_asks] 1 end] { expr {[lsearch $jids $j] < 50} }]] $::mt_got
+    } -result {50 1 {ok {jitsi galene}}}
+
+test meetings-a-provider-that-fails-is-left-out \
+    {an item answering its disco#info with an error is left out, the server refusing its items has only itself, and a server refusing its disco#info fails the walk} \
+    {*}$mt_common -body {
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items \
+            {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        set a $::mt_got
+        $::_client conn clear
+        mt_call providers
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#items [mt_items {meet.montague.tld}]
+        mt_answer_to meet.montague.tld http://jabber.org/protocol/disco#info \
+            {<iq from='x' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        set b $::mt_got
+        $::_client conn clear
+        mt_call services
+        mt_answer_to montague.tld http://jabber.org/protocol/disco#info \
+            {<iq from='montague.tld' to='romeo@montague.tld/garden' id='x' type='error'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>}
+        list $a $b [lindex $::mt_got 0]
+    } -result {{ok {jitsi galene}} {ok {{jid montague.tld types {jitsi galene}}}} error}
 
 test meetings-create-asks-the-server-and-answers-the-meeting \
     {create sends the XEP's IQ get (type, id, desc) to the server and answers the result's Meeting: the external URI to join, the initiate URL, type and description} \
@@ -281,22 +375,29 @@ test meetings-reject-leave-and-retract-send-their-answers \
     } -result [list [list reject $NS_CI invite_01] [list left $NS_CI invite_01] [list retract $NS_CI invite_01]]
 
 test meetings-an-encrypted-chat-gets-no-meeting-in-the-clear \
-    {with OMEMO on for the chat, invite, accept, reject, leave and retract refuse ({MEETINGS ENCRYPTED}) and write nothing, the URL being the meeting's bearer secret; OMEMO off again, the invite goes (interop#1 S1)} -constraints omemoBuilt \
+    {with OMEMO on for the chat and no OMEMO device of juliet's to be found, invite, accept, reject, leave and retract write nothing in the clear, the URL being the meeting's bearer secret (each waits for keys that never come, then is withheld); OMEMO off again, the invite goes (interop#1 S1; sealed since 1.3.0, test_meetings_omemo.tcl)} -constraints omemoBuilt \
     {*}$mt_common -body {
+        set saved $::tacky_groupcall::SEAL_RETRY_MS
+        set ::tacky_groupcall::SEAL_RETRY_MS 1
         $::_client omemo set_enabled -jid juliet@capulet.example -value 1
         set before [llength [mt_written message]]
         set codes {}
-        set c [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi} e o]
-        lappend codes $c [dict get $o -errorcode]
+        lappend codes [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi} e o]
         foreach verb {accept reject leave retract} {
-            set c [catch {tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01} e o]
-            lappend codes $c [dict get $o -errorcode]
+            lappend codes [catch {tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01} e o]
         }
-        set wrote [expr {[llength [mt_written message]] - $before}]
+        for {set i 0} {$i < 200} {incr i} { after 2; update }
+        set clear 0
+        foreach m [lrange [mt_written message] $before end] {
+            if {[llength [xsearch $m * -ns $::NS_CI]] || [xsearch $m body -get body] ne ""} { incr clear }
+        }
         $::_client omemo set_enabled -jid juliet@capulet.example -value 0
+        set ::tacky_groupcall::SEAL_RETRY_MS $saved
+        set n [llength [mt_written message]]
         set c3 [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi}]
-        list $codes $wrote $c3 [expr {[llength [mt_written message]] - $before}]
-    } -result {{1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED}} 0 0 1}
+        list $clear $c3 [expr {[llength [mt_written message]] - $n}] \
+            [llength [xsearch [lindex [mt_written message] end] invite -ns $::NS_CI]]
+    } -result {0 0 1 1}
 
 test meetings-a-muji-call-invite-is-not-a-meeting \
     {an XEP-0482 invite to a Muji room (a group call) is groupcall's: no <Invited>} \
@@ -324,3 +425,52 @@ test meetings-the-wire-answers-a-meeting-object \
     {*}$mt_common -body {
         ::tacky::core::wire::jsonify convert meetings/create [list type jitsi url $URL initiate_url "" desc d] string
     } -result "{\"type\":\"jitsi\",\"url\":\"$URL\",\"initiate_url\":\"\",\"desc\":\"d\"}"
+
+test meetings-the-wire-answers-providers \
+    {providers' list as tacky::core::wire serialises it: each a jid and an array of types} \
+    {*}$mt_common -body {
+        ::tacky::core::wire::jsonify convert meetings/providers \
+            [list [list jid montague.tld types {jitsi}] [list jid meet.montague.tld types {bbb jitsi}]] string
+    } -result {[{"jid":"montague.tld","types":["jitsi"]},{"jid":"meet.montague.tld","types":["bbb","jitsi"]}]}
+
+test meetings-invitations-outlive-a-restart \
+    {the invitations are kept in the account's store: a meetings module made afresh over it (a restart) tells juliet's accept of ours as <Answered>, accepts hers with its meeting, and believes her retract of it} \
+    {*}$mt_common -body {
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi]
+        $::_client conn feed [j message -type chat -id invite_07 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+            }
+        }]
+        update
+        set ::mt_events {}
+        tacky_meetings create ::mt_again -client $::_client
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j accept -ns $::NS_CI -id $id
+        }] 0 1
+        ::mt_again accept -jid juliet@capulet.example -id invite_07
+        set m [lindex [mt_written message] end]
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j retract -ns $::NS_CI -id invite_07
+        }] 0 1
+        ::mt_again destroy
+        tacky_meetings create ::mt_again -client $::_client
+        ::mt_again Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+            j retract -ns $::NS_CI -id invite_07
+        }] 0 1
+        ::mt_again destroy
+        list [string map [list $id ID] $::mt_events] \
+            [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri]
+    } -result [list {{Answered -jid juliet@capulet.example -id ID -answer accept} {Retracted -jid juliet@capulet.example -id invite_07}} $URL]
+
+test meetings-the-kept-invitations-are-bounded \
+    {past 256 invitations the oldest are forgotten, in the store too; an id longer than 128 is not kept} \
+    {*}$mt_common -body {
+        for {set i 0} {$i < 260} {incr i} {
+            $::_client meetings Remember inv-$i juliet@capulet.example in [list type jitsi url $::URL desc ""]
+        }
+        $::_client meetings Remember [string repeat x 129] juliet@capulet.example in [list type jitsi url $::URL desc ""]
+        set keys [dict keys [[$::_client store] module_prefix [$::_client account_id] meetings inv:]]
+        list [llength $keys] [expr {"inv:inv-3" in $keys}] [expr {"inv:inv-4" in $keys}] [expr {"inv:inv-259" in $keys}]
+    } -result {256 0 1 1}

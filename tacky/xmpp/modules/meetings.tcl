@@ -4,8 +4,12 @@ if 0 {
 
     `services` asks the account's server's disco#info for the meeting
     types it offers to create (urn:xmpp:http:online-meetings#<type> beside
-    urn:xmpp:http:online-meetings:initiate:0, e.g. jitsi or galene);
-    `create` asks it for a meeting of one (an IQ get of
+    urn:xmpp:http:online-meetings:initiate:0, e.g. jitsi or galene), and
+    since 1.3.0 walks its disco#items (the first MAX_ITEMS without a node,
+    each asked disco#info) for other providers, answering every type once;
+    `providers` answers the same walk as {jid types} each, the server
+    first. `create` asks -to, else the provider the last walk found for
+    the type, else the server, for a meeting of one (an IQ get of
     <query xmlns='urn:xmpp:http:online-meetings:0' type id><desc/></query>)
     and answers the Meeting: url (the invitation's <external uri/>, what
     others join) and initiate_url (what creates it, the requester's first
@@ -23,24 +27,26 @@ if 0 {
     <Invited> (its row is stored as before, the body fallback); an answer
     naming an invitation we sent, from the one it went to (in a room, from
     the room), is <Answered>, and a retract naming one we received, from
-    its sender, <Retracted>. Invitations are remembered in memory, the
-    newest MAX_INVITES, keyed by their message id; a received one's
+    its sender, <Retracted>. Invitations are remembered, the
+    newest MAX_INVITES (256), keyed by their message id, and since 1.3.0
+    kept in the account's store (module_state meetings/inv:<id>), so a
+    restart forgets none; a received one's
     retract is believed from its sender only (in a room, the occupant by
     its occupant id, else its nick). A call invite to a Muji
     room (XEP-0272) is groupcall's, never ours. We advertise
     urn:xmpp:http:online-meetings:invite:0.
 
-    Missing (WIP): the server's disco#items providers are not walked (the
-    server itself is asked, as XEP-0483 says it SHOULD list itself);
-    remembered invitations do not outlive the process; a peer's caps are
-    not asked before inviting it; invitations and answers in an OMEMO
-    chat (an envelope for them): there every one of them is refused
-    ({MEETINGS ENCRYPTED}) rather than sent in the clear, the URL being the
-    meeting's bearer secret.
+    In a chat whose OMEMO is on, every one of them goes sealed in an OMEMO
+    2 envelope as groupcall's call messages do (RefuseEncrypted, Send),
+    or is refused ({MEETINGS ENCRYPTED}) where no device can read one; an
+    enveloped invitation or answer is read as a clear one is.
+
+    Missing (WIP): a peer's caps are not asked before inviting it.
 
     Tacky API:
         tacky meetings services -acc $acc            -> list of meeting types
-        tacky meetings create -acc $acc -type $type ?-id $name? ?-desc $text?
+        tacky meetings providers -acc $acc           -> list of {jid types}
+        tacky meetings create -acc $acc -type $type ?-id $name? ?-desc $text? ?-to $jid?
                                                      -> Meeting
         tacky meetings invite -acc $acc -jid $who -url $url -type $type ?-desc $text?
                                                      -> the invite message's id
@@ -239,15 +245,72 @@ snit::type tacky_meetings {
     option -client -readonly yes
     variable client
 
-    # id -> {chat jid direction in|out meeting M}, the newest MAX_INVITES.
+    # id -> {chat C direction in|out meeting M from F seq N}, the newest
+    # MAX_INVITES, each kept in the account's store as module_state
+    # meetings/inv:<id> (since 1.3.0) and read back at start, oldest first.
     variable Invites {}
+    variable store ""
+    variable accountId ""
+    variable Seq 0
 
-    typevariable MAX_INVITES 64
+    typevariable MAX_INVITES 256
+    # An id longer than this (a peer's) is not remembered.
+    typevariable MAX_ID 128
+    # The disco#items walked for providers, and how many asked at once.
+    typevariable MAX_ITEMS 50
+    typevariable CONCURRENCY 4
+    # walk id -> its state (Walk); type -> the provider the last walk found.
+    variable Walks {}
+    variable WalkSeq 0
+    variable Providers {}
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $client caps addFeature $::meetings::NS_INVITE
+        $self Load
+    }
+
+    # The invitations a run before this one remembered, oldest first.
+    method Load {} {
+        if {[catch {$client store} store] || $store eq ""
+                || [catch {$client account_id} accountId]} {
+            set store ""
+            return
+        }
+        set rows {}
+        foreach {key value} [$store module_prefix $accountId meetings inv:] {
+            if {[catch {encoding convertfrom utf-8 $value} v]
+                    || [catch {dict get $v seq} seq] || ![string is entier -strict $seq]
+                    || [catch {dict get $v chat}] || [catch {dict get $v direction}]
+                    || [catch {dict get $v meeting}]} continue
+            lappend rows [list $seq [string range $key 4 end] $v]
+        }
+        foreach r [lsort -integer -index 0 $rows] {
+            lassign $r seq id v
+            dict set Invites $id $v
+            if {$seq > $Seq} { set Seq $seq }
+        }
+        $self Trim
+    }
+
+    method Put {id} {
+        if {$store eq ""} return
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            meetings inv:$id [dict get $Invites $id]]]}
+    }
+
+    method Forget {id} {
+        dict unset Invites $id
+        if {$store eq ""} return
+        catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId \
+            meetings inv:$id]]}
+    }
+
+    method Trim {} {
+        while {[dict size $Invites] > $MAX_INVITES} {
+            $self Forget [lindex [dict keys $Invites] 0]
+        }
     }
 
     method Domain {} { jid domain [jid bare [$client cget -jid]] }
@@ -274,20 +337,33 @@ snit::type tacky_meetings {
     }
 
     # A meeting's URL is its bearer secret (XEP-0483 section 8), and an
-    # accept repeats it. Nothing here can be sealed (OMEMO 0.3 seals a
-    # <body/> alone, and these messages bypass message.tcl's envelope), so
-    # in a chat whose OMEMO is on every meeting message is refused
-    # ({MEETINGS ENCRYPTED}) rather than sent in the clear beside the
-    # chat's sealed ones, as webxdc.tcl did before it sealed its own (1.3.0).
+    # accept repeats it. Since 1.3.0, in a chat whose OMEMO is on, every
+    # meeting message goes as groupcall's XEP-0482 call messages do
+    # (groupcall.tcl's header, "Sealed invites"; groupcall Post): inside an
+    # OMEMO 2 envelope (XEP-0420), the invitation with its OOB and body
+    # fallbacks sealed and XEP-0384's fallback body beside the ciphertext
+    # so a push wakes the phone, the answers bodiless; to the chat's :2
+    # devices, waiting while their keys come. A chat none of whose devices
+    # can read an envelope (OMEMO 0.3 alone) is refused up front
+    # ({MEETINGS ENCRYPTED}), never sent in the clear; an answer to an
+    # invitation that came in the clear goes in the clear (clear 1), as
+    # groupcall's do since 1.2.6. A client without groupcall refuses every
+    # one in an OMEMO chat, as before 1.3.0.
     method RefuseEncrypted {what chat} {
         if {![$client has omemo]} return
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
+        if {[$client has groupcall]} {
+            if {[catch {$client groupcall Seal $chat} how]} {
+                return -code error -errorcode {MEETINGS ENCRYPTED} "meetings $what: $how"
+            }
+            return
+        }
         return -code error -errorcode {MEETINGS ENCRYPTED} \
             "meetings $what: $chat is encrypted, and the meeting would go in the clear"
     }
 
-    method Send {what chat id kids} {
-        $self RefuseEncrypted $what $chat
+    method Send {what chat id kids {clear 0}} {
+        if {!$clear} { $self RefuseEncrypted $what $chat }
         if {[string match {*\?join} $chat]} {
             regsub {\?join$} $chat {} to
             set type groupchat
@@ -295,10 +371,22 @@ snit::type tacky_meetings {
             set to $chat
             set type chat
         }
+        set origin [j origin-id -ns urn:xmpp:sid:0 -id $id]
+        if {[$client has groupcall]} {
+            $client groupcall Post $to $kids $type [dict create id $id clear $clear \
+                ring [expr {$what eq "invite"}] outer [list $origin] store 0 \
+                withheld [mymethod Withheld $what $chat]]
+            return
+        }
         set m [j message -to $to -type $type -id $id]
-        dict set m children [list {*}$kids [j origin-id -ns urn:xmpp:sid:0 -id $id] \
-            [j store -ns urn:xmpp:hints]]
+        dict set m children [list {*}$kids $origin [j store -ns urn:xmpp:hints]]
         $client write $m
+    }
+
+    # A meeting message whose keys did not come (or that an envelope could
+    # not reach after all): not sent, never in the clear.
+    method Withheld {what chat why} {
+        jlog warn "meetings $what to $chat withheld: $why"
     }
 
     # Who sent a message of $chat: the chat itself for a contact's (any of
@@ -312,42 +400,158 @@ snit::type tacky_meetings {
         return $who
     }
 
-    method Remember {id chat direction meeting {from ""}} {
-        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting from $from]
-        while {[dict size $Invites] > $MAX_INVITES} {
-            set Invites [dict remove $Invites [lindex [dict keys $Invites] 0]]
-        }
+    method Remember {id chat direction meeting {from ""} {clear 0}} {
+        if {[string length $id] > $MAX_ID} return
+        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting \
+            from $from clear $clear seq [incr Seq]]
+        $self Put $id
+        $self Trim
     }
 
+    # The providers: the server (XEP-0483 says it SHOULD list itself) and,
+    # since 1.3.0, the items of its disco#items (the first MAX_ITEMS
+    # without a node), each asked its disco#info (disco ask, CONCURRENCY at
+    # a time); one offering initiation is {jid types}, the server first.
+    # What the walk found is kept for create's -to default (ProviderFor).
     method services {args} {
         set opts [dict merge {-command "" -onerror ""} $args]
         dict set opts -onerror [tacky_onerror $client meetings services \
                 [dict get $opts -command] [dict get $opts -onerror]]
-        $client iq request -type get -to [$self Domain] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnServices [dict get $opts -command] [dict get $opts -onerror]]
+        set command [dict get $opts -command]
+        $self Walk [list apply {{command providers} {
+            set out {}
+            foreach p $providers {
+                foreach t [dict get $p types] { if {$t ni $out} { lappend out $t } }
+            }
+            if {$command ne ""} { {*}$command $out }
+        }} $command] [dict get $opts -onerror]
         return
     }
 
-    method OnServices {command onerror stanza} {
+    method providers {args} {
+        set opts [dict merge {-command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client meetings providers \
+                [dict get $opts -command] [dict get $opts -onerror]]
+        set command [dict get $opts -command]
+        $self Walk [list apply {{command providers} {
+            if {$command ne ""} { {*}$command $providers }
+        }} $command] [dict get $opts -onerror]
+        return
+    }
+
+    method Walk {command onerror} {
+        set w [incr WalkSeq]
+        dict set Walks $w [dict create command $command onerror $onerror \
+            server "" items {} found {} pending {} inflight 0 left 2]
+        set domain [$self Domain]
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnServerInfo $w]
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#items] \
+            -command [mymethod OnServerItems $w]
+    }
+
+    # The server's own disco#info: a refusal fails the walk, as services
+    # did before the items were walked.
+    method OnServerInfo {w stanza} {
+        if {![dict exists $Walks $w]} return
         if {[xsearch $stanza -get @type] ne "result"} {
+            set onerror [dict get $Walks $w onerror]
+            dict unset Walks $w
             if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
             return
         }
         set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
             feature -gather @var]
-        if {$command ne ""} { {*}$command [meetings::types $feats] }
+        dict set Walks $w server [meetings::types $feats]
+        dict set Walks $w left [expr {[dict get $Walks $w left] - 1}]
+        $self WalkNext $w
+    }
+
+    # The server's items; a server that lists none, or refuses, has only
+    # itself to offer.
+    method OnServerItems {w stanza} {
+        if {![dict exists $Walks $w]} return
+        set pending {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set domain [jid norm [$self Domain]]
+            xsearch $stanza query -ns http://jabber.org/protocol/disco#items item -script it {
+                if {[llength $pending] >= $MAX_ITEMS} break
+                set ij [xsearch $it -get @jid]
+                if {$ij eq "" || [xsearch $it -get @node] ne ""} continue
+                if {[catch {jid norm $ij} nj] || $nj eq $domain || $nj in $pending} continue
+                lappend pending $nj
+            }
+        }
+        dict set Walks $w pending $pending
+        dict set Walks $w items $pending
+        dict set Walks $w left [expr {[dict get $Walks $w left] - 1}]
+        $self WalkNext $w
+    }
+
+    method WalkNext {w} {
+        while {[llength [dict get $Walks $w pending]] && [dict get $Walks $w inflight] < $CONCURRENCY} {
+            set rest [lassign [dict get $Walks $w pending] ij]
+            dict set Walks $w pending $rest
+            dict set Walks $w inflight [expr {[dict get $Walks $w inflight] + 1}]
+            ::tacky::disco::ask $client $ij [mymethod OnItemInfo $w $ij]
+        }
+        if {[dict get $Walks $w left] > 0 || [dict get $Walks $w inflight] > 0
+                || [llength [dict get $Walks $w pending]]} return
+        set walk [dict get $Walks $w]
+        dict unset Walks $w
+        set providers {}
+        if {[llength [dict get $walk server]]} {
+            lappend providers [dict create jid [$self Domain] types [dict get $walk server]]
+        }
+        foreach ij [dict get $walk items] {
+            if {[dict exists $walk found $ij]} {
+                lappend providers [dict create jid $ij types [dict get $walk found $ij]]
+            }
+        }
+        # Each type's provider, the server's first, for create's default.
+        set Providers {}
+        foreach p [lreverse $providers] {
+            foreach t [dict get $p types] { dict set Providers $t [dict get $p jid] }
+        }
+        {*}[dict get $walk command] $providers
+    }
+
+    method OnItemInfo {w ij stanza} {
+        if {![dict exists $Walks $w]} return
+        dict set Walks $w inflight [expr {[dict get $Walks $w inflight] - 1}]
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set types [meetings::types [xsearch $stanza query \
+                -ns http://jabber.org/protocol/disco#info feature -gather @var]]
+            if {[llength $types]} { dict set Walks $w found $ij $types }
+        }
+        $self WalkNext $w
+    }
+
+    # Where create asks for a meeting of $type: -to when given, else the
+    # provider the last walk found for it, else the server.
+    method ProviderFor {mtype to} {
+        if {$to ne ""} {
+            if {![jid valid $to] || [jid resource $to] ne "" || [jid query $to] ne ""} {
+                error "meetings create: -to is a provider's bare JID"
+            }
+            return $to
+        }
+        if {[dict exists $Providers $mtype]} { return [dict get $Providers $mtype] }
+        return [$self Domain]
     }
 
     method create {args} {
-        set opts [dict merge {-id "" -desc "" -command "" -onerror ""} $args]
+        set opts [dict merge {-id "" -desc "" -to "" -command "" -onerror ""} $args]
         dict set opts -onerror [tacky_onerror $client meetings create \
                 [dict get $opts -command] [dict get $opts -onerror]]
         set type [string trim [dict get $opts -type]]
         if {$type eq "" || ![regexp {^[A-Za-z0-9._-]{1,64}$} $type]} {
             error "meetings create: -type is a meeting service type such as jitsi"
         }
-        $client iq request -type get -to [$self Domain] \
+        set to [$self ProviderFor $type [string trim [dict get $opts -to]]]
+        $client iq request -type get -to $to \
             -payload [meetings::request_node $type [dict get $opts -id] [dict get $opts -desc]] \
             -command [mymethod OnCreated $type [dict get $opts -command] [dict get $opts -onerror]]
         return
@@ -396,9 +600,19 @@ snit::type tacky_meetings {
         set id [dict get $args -id]
         if {$id eq ""} { error "meetings $kind: -id is required" }
         set meeting ""
-        if {[dict exists $Invites $id]} { set meeting [dict get $Invites $id meeting] }
+        set clear 0
+        if {[dict exists $Invites $id]} {
+            set known [dict get $Invites $id]
+            set meeting [dict get $known meeting]
+            # Answered the way it came (since 1.3.0): ours to an invitation
+            # that arrived in the clear go in the clear.
+            if {$kind ne "retract" && [dict get $known direction] eq "in"
+                    && [dict getdef $known clear 0]} {
+                set clear 1
+            }
+        }
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
-        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]]
+        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]] $clear
         return ""
     }
 
@@ -419,8 +633,11 @@ snit::type tacky_meetings {
             set id [dict get $inv id]
             if {$id eq "" || ![ValidUrl [dict get $inv meeting url]]} return
             if {[dict exists $Invites $id]} return
+            # One that came with no OMEMO around it is answered in the clear.
+            set clear [expr {![dict exists $msgNode decrypted]
+                && ![dict exists $msgNode matrix_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
-                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}]
+                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}] $clear
             if {!$isOwn && $live} {
                 $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
             }
@@ -439,7 +656,7 @@ snit::type tacky_meetings {
             if {[dict get $known direction] ne "in"} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
-            dict unset Invites $id
+            $self Forget $id
             $client emit meetings <Retracted> -jid $chat -id $id
             return
         }

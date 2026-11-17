@@ -926,6 +926,31 @@ InviteClear), `decline` and the leave's `<left/>` answer it in the clear
 call we started (invite, retract, left), stay sealed or withheld as
 before. Rows stored before 1.2.6 carry no mark and answer as before.
 
+**A Jingle call invite rings as a propose (2026-11-17, since 1.3.0, round
+r13 lane CAL).** XEP-0482's `<invite><jingle sid jid?/></invite>` is a 1:1
+call, not a group call: message.tcl stores it as a `call_invite` row with
+the sid and no room, and calls.tcl (OnInviteRing) rings it as a XEP-0353
+propose would, through `calls <Incoming>` (the event a host already rings
+1:1 calls by), not groupcall's `<Invited>`, which names a room. `accept`
+answers XEP-0482's `<accept/>` instead of `<proceed/>` and waits for the
+initiate the same way; nothing answers a ring that does not happen (no
+busy word in XEP-0482). Inbound only: an outbound one would need the
+peer's `<accept/>` read as a proceed, and no client sends or reads them.
+
+**Meeting invitations sealed as call invites are (2026-11-17, since 1.3.0,
+round r13 lane CAL).** XEP-0483's invitations and answers in a chat whose
+OMEMO is on were refused (`MEETINGS ENCRYPTED`) since 1.2.1. They now go
+through groupcall's one sealing path (groupcall Post, which Deliver wraps):
+the same Seal verdict (clear, seal, wait, or refused where no device reads
+an envelope), the invitation with its OOB and body fallbacks inside the
+envelope (a namespace-less `<body/>` sealed as jabber:client's) and XEP-0384's
+fallback body beside the ciphertext, the answers bodiless, the origin-id
+beside both forms. An invitation is read where it was opened (message.tcl
+ObserveMeeting: a sealed one in Open, never what lies beside its
+ciphertext), and remembers whether it came in the clear, so its accept,
+reject and left go the same way. A meeting message withheld after its keys
+never came is only logged: meetings has no `<Warning>` of its own.
+
 **A room's moderation kept on the row (2026-11-10, since 1.2.6, interop
 vm/batch-2 item 9).** XEP-0425's moderator and reason rode only on the live
 `message <Retracted>` (-moderated_by, -reason), so a reload, or a moderation

@@ -174,7 +174,9 @@
 # reject kept Dino ringing). Since 1.2.4 a sealed <invite/> carries XEP-0384's
 # fallback body beside the ciphertext, as every OMEMO message does, so a
 # push service that tells a message from a sealed signal by its body wakes
-# the peer's phone for the call; the answers stay bodiless, signals.
+# the peer's phone for the call; the answers stay bodiless, signals. Since
+# 1.3.0 meetings.tcl's XEP-0483 invitations and answers go the same way
+# (Post, Seal).
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
@@ -394,6 +396,9 @@ snit::type tacky_groupcall {
             set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
             if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"} {
                 error "join: no call invite at $opts(-timestamp) in $opts(-chat)"
+            }
+            if {[dict getdef [dict get $at invite] sid ""] ne ""} {
+                error "join: the invite at $opts(-timestamp) is to a one-to-one call (calls accept -sid [dict get $at invite sid])"
             }
             set opts(-jid) [dict get $at invite room]
             set opts(-id) [dict getdef [dict get $at invite] id ""]
@@ -2180,35 +2185,62 @@ snit::type tacky_groupcall {
     # while its keys are fetched; withheld, never sent in the clear, when
     # it cannot be sealed.
     method Deliver {chat node msgType room tries {clear 0}} {
+        set tag [dict get $node tag]
+        $self Post $chat [list $node] $msgType [dict create id [RandomHex 8] \
+            clear $clear ring [expr {$tag eq "invite"}] outer {} \
+            withheld [mymethod Withheld $room $node] \
+            store [expr {$msgType eq "chat" && $tag eq "invite"}]] $tries
+    }
+
+    # A call message carrying $nodes to $chat ($msgType chat or groupchat),
+    # the way Deliver sends one (see the header, "Sealed invites"): sealed
+    # in an OMEMO 2 envelope when Seal says so, in the clear when it says
+    # clear or $spec's `clear` is 1, tried again while its keys are fetched
+    # (SEAL_RETRY_MS, SEAL_TRIES), else withheld, never in the clear. $spec:
+    # id (the message's), ring (XEP-0384's fallback body beside the
+    # ciphertext), outer (children beside the $nodes or the ciphertext
+    # both, e.g. an origin-id), withheld (a command prefix given the reason),
+    # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
+    # (XEP-0483 invitations and answers, since 1.3.0).
+    method Post {chat nodes msgType spec {tries 0}} {
         set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
-        if {$clear} {
+        if {[dict get $spec clear]} {
             set how clear
         } elseif {[catch {$self Seal $key} how]} {
-            $self Withheld $room $node $how
+            {*}[dict get $spec withheld] $how
             return
         }
         set enc ""
         if {$how eq "seal"} {
+            # Inside the envelope every element names its namespace
+            # (XEP-0420): one written without, a fallback <body/>, is the
+            # stanza's, jabber:client.
+            set sealedNodes [lmap n $nodes {
+                if {[dict get $n ns] eq ""} { dict set n ns jabber:client }
+                set n
+            }]
             try {
-                set enc [$client omemo encrypt_envelope $key [list $node]]
+                set enc [$client omemo encrypt_envelope $key $sealedNodes]
             } trap TACKY_OMEMO_NOT_READY {} {
                 set how wait
             } trap TACKY_OMEMO_TERMINAL {err} {
-                $self Withheld $room $node [Unreadable $key $err]
+                {*}[dict get $spec withheld] [Unreadable $key $err]
                 return
             }
         }
         if {$how eq "wait"} {
             if {$tries >= $SEAL_TRIES} {
-                $self Withheld $room $node [Unreadable $key "its OMEMO keys did not come"]
+                {*}[dict get $spec withheld] [Unreadable $key "its OMEMO keys did not come"]
                 return
             }
-            after $SEAL_RETRY_MS [mymethod Deliver $chat $node $msgType $room [incr tries] $clear]
+            after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec [incr tries]]
             return
         }
-        set id [RandomHex 8]
+        set id [dict get $spec id]
+        set outer [dict get $spec outer]
         set plain [j message -to $chat -type $msgType -id $id {
-            j #as-is $node
+            foreach n $nodes { j #as-is $n }
+            foreach n $outer { j #as-is $n }
             j store -ns urn:xmpp:hints
         }]
         if {$enc eq ""} {
@@ -2225,15 +2257,16 @@ snit::type tacky_groupcall {
             # reader never shows it (omemo.tcl SynthesisePlain takes the
             # envelope). The answers -- accept, reject, left, retract --
             # are signals and stay bodiless.
-            set ring [expr {[dict get $node tag] eq "invite"}]
+            set ring [dict get $spec ring]
             $client write [j message -to $chat -type $msgType -id $id {
                 j #as-is $enc
                 if {$ring} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
                 j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                foreach n $outer { j #as-is $n }
                 j store -ns urn:xmpp:hints
             }]
         }
-        if {$msgType eq "chat" && [dict get $node tag] eq "invite"} {
+        if {[dict get $spec store]} {
             $client message StoreOwnInvite $chat $plain
         }
     }

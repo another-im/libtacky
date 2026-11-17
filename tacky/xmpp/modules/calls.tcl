@@ -34,6 +34,8 @@
 #
 # tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid -video 0|1
 # tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid -video 0|1
+#   (a XEP-0353 propose, or since 1.3.0 an XEP-0482 <invite><jingle sid/>:
+#   see "XEP-0482 invites to a direct Jingle session" below)
 # tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
 # tacky listen calls <Active>          $cmd  ;# -sid $sid -since $us  (RTP flowing; -since is when it
 #                                            ;#   first did, in microseconds, kept across an ICE restart)
@@ -790,6 +792,13 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
         dict set Calls $sid ring_timer ""
+        if {[dict get $call state] eq "ringing" && [dict exists $call invite]} {
+            # An XEP-0482 invite's ring: XEP-0482 has no word for a ring
+            # that ran out, and its row stays pending as a group call's does.
+            $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] timeout
+            $self Finish $sid missed "rang out"
+            return
+        }
         switch -- [dict get $call state] {
             ringing  {
                 # XEP-0353 §4: a <reject/> with <timeout/>, so the caller
@@ -815,6 +824,15 @@ snit::type tacky_calls {
         calls_require_media accept
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
+        if {$state eq "ringing" && [dict exists $call invite]} {
+            # An XEP-0482 invite to a direct Jingle session: our <accept/>
+            # with its <jingle sid/>, and its initiate comes as after a
+            # proceed (OnInviteRing).
+            $self AnswerInvite $opts(-sid) accept
+            dict set Calls $opts(-sid) state proceeded
+            $self ArmSetupTimer $opts(-sid)
+            return
+        }
         if {$state eq "ringing"} {
             # JMI: tell the caller we're picking up; flip to proceeded.
             # Media setup is deferred until session-initiate arrives.
@@ -835,6 +853,11 @@ snit::type tacky_calls {
         if {![dict exists $Calls $opts(-sid)]} return
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
+        if {$state eq "ringing" && [dict exists $call invite]} {
+            $self AnswerInvite $opts(-sid) reject
+            $self Finish $opts(-sid) declined
+            return
+        }
         if {$state eq "ringing"} {
             set peer [dict get $call peer]
             set why [expr {$opts(-reason) in {busy decline} ? $opts(-reason) : "decline"}]
@@ -2995,6 +3018,93 @@ snit::type tacky_calls {
         }
     }
 
+    # -- XEP-0482 invites to a direct Jingle session (since 1.3.0) --------
+    #
+    # <invite><jingle sid jid?/></invite> in a 1:1 chat (message.tcl
+    # ParseCallInvite stores it as a call_invite row with the sid and no
+    # room) rings, live and undelayed, as a XEP-0353 propose does: a call
+    # ringing with that sid, its peer the JID the session-initiate will come
+    # from (the <jingle/>'s jid, else the invite's sender), told as
+    # <Incoming>. The stranger rule, the proxy block and one call at a time
+    # hold as for a propose, but nothing answers a ring that does not
+    # happen (XEP-0482 has no busy). `accept` sends the chat XEP-0482's
+    # <accept id><jingle sid jid?/></accept> and waits for the initiate as
+    # after a proceed; `reject` sends <reject id/>; the inviter's
+    # <retract/> (message.tcl ApplyCallVerdict) stops the ring, missed. The
+    # answers go the way the invite came, sealed or in the clear
+    # (groupcall SendToChat), and move its row to joined or declined.
+    method OnInviteRing {chat ts} {
+        if {[string match {*\?join} $chat] || [jid resource $chat] ne ""} return
+        if {![$client has message]} return
+        set at [$client message messagestore inviteAt $chat $ts]
+        if {$at eq ""} return
+        set inv [dict get $at invite]
+        set sid [dict getdef $inv sid ""]
+        set peer [dict getdef $inv peer ""]
+        if {$sid eq "" || $peer eq "" || [dict exists $Calls $sid]} return
+        set id [dict getdef $inv id ""]
+        if {$id eq "" && [catch {$client message CallInviteRef $chat $ts} id]} { set id "" }
+        if {$id eq ""} return
+        if {![catch {$client message CallStrangerBlocked $chat \
+                [j message -type chat -from $peer]} blocked] && $blocked} {
+            jlog debug "call invite $sid from $chat not rung: calls from strangers are off"
+            return
+        }
+        if {[$self Blocked] ne "" || [dict size $Calls] > 0} {
+            jlog inform "call invite $sid from $chat not rung: [expr {[dict size $Calls] ? "a call is up" : [$self Blocked]}]"
+            return
+        }
+        set video [expr {[dict getdef $inv video 0] ? 1 : 0}]
+        dict set Calls $sid [$self NewCallDict $peer 0 ringing $video]
+        dict set Calls $sid video_remote $video
+        dict set Calls $sid invite [dict create chat $chat ts $ts id $id \
+            clear [dict getdef $inv clear 0] jingle_jid [dict getdef $inv jingle_jid ""]]
+        $self ArmRingTimer $sid
+        $client emit calls <Incoming> -sid $sid -from $chat -video $video
+    }
+
+    # The inviter took invite $id in $chat back: its ring, if it still rings
+    # (or we accepted and no session came yet), is missed.
+    method OnInviteRetracted {chat id} {
+        dict for {sid call} $Calls {
+            if {![dict exists $call invite]} continue
+            set inv [dict get $call invite]
+            if {[dict get $inv chat] ne $chat || [dict get $inv id] ne $id} continue
+            if {[dict get $call state] ni {ringing proceeded} || [dict get $call jingle]} continue
+            $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] retracted
+            $self Finish $sid missed retracted
+            return
+        }
+    }
+
+    # Our XEP-0482 answer ($tag accept or reject) to the invite call $sid
+    # rang for, to its chat, and its row moved.
+    method AnswerInvite {sid tag} {
+        set call [dict get $Calls $sid]
+        set inv [dict get $call invite]
+        set jjid [dict get $inv jingle_jid]
+        set node [j $tag -ns urn:xmpp:call-invites:0 -id [dict get $inv id] {
+            if {$tag eq "accept"} {
+                if {$jjid ne ""} {
+                    j jingle -ns urn:xmpp:call-invites:0 -sid $sid -jid $jjid
+                } else {
+                    j jingle -ns urn:xmpp:call-invites:0 -sid $sid
+                }
+            }
+        }]
+        set chat [dict get $inv chat]
+        if {[$client has groupcall]} {
+            $client groupcall SendToChat $chat $node chat "" [dict get $inv clear]
+        } else {
+            $client write [j message -to $chat -type chat -id [string range [$self NewSid] 3 end] {
+                j #as-is $node
+                j store -ns urn:xmpp:hints
+            }]
+        }
+        catch {$client message SetCallInviteState $chat [dict get $inv ts] \
+            [expr {$tag eq "accept" ? "joined" : "declined"}]}
+    }
+
     # One JMI message. $reason is a XEP-0166 condition for the <reason/>
     # a retract (cancel), reject (busy, decline, expired) or finish
     # (success, connectivity-error) carries; $tieBreak adds <tie-break/>
@@ -4804,8 +4914,10 @@ snit::type tacky_calls {
     # full replaces it, partial updates users and their endpoints by
     # entity, a user or endpoint state deleted removes it, a document state
     # deleted empties it; an older or equal version is ignored), answered by
-    # conference_info and told as <ConferenceInfo>. Users' URIs are the
-    # mixer's words and not verified. urn:xmpp:coin:1 is advertised; we mix
+    # conference_info and told as <ConferenceInfo>. A user whose entity is
+    # no xmpp:, sip:, sips: or tel: URI is dropped by coin::parse_info
+    # (since 1.3.0); whose a URI is stays the mixer's word, not verified.
+    # urn:xmpp:coin:1 is advertised; we mix
     # nothing ourselves (group calls are XEP-0272 Muji).
     method OnFocus {sid from jingleNode} {
         if {![$self PeerMatches $sid $from]} return

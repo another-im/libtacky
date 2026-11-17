@@ -166,6 +166,34 @@ Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
+- XEP-0482: an invite to a direct Jingle session (`<invite><jingle
+  sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
+  live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and
+  `calls reject` answer it with XEP-0482's `<accept/>` and `<reject/>`
+  and the session-initiate with that sid is taken as after a proceed.
+  `groupcall join` on such a row says to use `calls accept`.
+- XEP-0298: a conference-info user whose entity is not an `xmpp:`,
+  `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
+  is dropped from `calls conference_info` and `<ConferenceInfo>`, with
+  a log line.
+- XEP-0507: a video content's categories are written as RFC 4796's
+  `a=content:` into the SDP handed to the media backend, and an SDP's
+  `a=content:` (a Matrix peer's) is read as the video's categories, so
+  it reaches `CallRow.category`.
+- XEP-0483: `meetings services` also walks the server's disco#items
+  (the first 50 items) for meeting providers and answers their types
+  too; new `meetings providers` answers each provider (MeetingProvider:
+  jid, types), and `meetings create` takes `-to`, defaulting to the
+  provider of its type.
+- XEP-0483: meeting invitations, sent and received (the newest 256),
+  are kept in the account's store, so `<Answered>` and `<Retracted>`
+  after a restart are still told and `accept` still carries the meeting.
+- XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
+  go inside an OMEMO 2 envelope as group call invites do (the invite
+  with XEP-0384's fallback body beside it) instead of being refused;
+  `MEETINGS ENCRYPTED` now means only that no device of the chat can
+  read an envelope (OMEMO 0.3 alone). An answer to an invitation that
+  came in the clear goes in the clear.
 
 ## 1.2.15 — 2026-11-17
 

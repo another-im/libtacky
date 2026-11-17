@@ -132,7 +132,7 @@ namespace eval ::tacky::core::wire {
             backend backends capabilities host_event list status
         }
         meetings {
-            accept create invite leave reject retract services
+            accept create invite leave providers reject retract services
         }
         message {
             cancel chat_state clear_history clear_reactions delete edit
@@ -487,6 +487,7 @@ namespace eval ::tacky::core::wire {
         meetings/create {acc type}
         meetings/invite {acc jid type url}
         meetings/leave {acc id jid}
+        meetings/providers {acc}
         meetings/reject {acc id jid}
         meetings/retract {acc id jid}
         meetings/services {acc}
@@ -1199,9 +1200,10 @@ namespace eval ::tacky::core::wire {
         matrix/trust {acc jid}
         matrix/verify_user {acc jid}
         meetings/accept {acc jid jid jid}
-        meetings/create {acc jid}
+        meetings/create {acc jid to jid}
         meetings/invite {acc jid jid jid}
         meetings/leave {acc jid jid jid}
+        meetings/providers {acc jid}
         meetings/reject {acc jid jid jid}
         meetings/retract {acc jid jid jid}
         meetings/services {acc jid}

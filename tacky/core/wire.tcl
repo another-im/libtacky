@@ -287,6 +287,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
+        meeting_provider {types list}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
@@ -388,6 +389,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         calls/conference_info   conference_info
         meetings/services       {list string}
         meetings/create         meeting
+        meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
         mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int direct bool verified bool}}

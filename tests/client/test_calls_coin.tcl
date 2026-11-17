@@ -211,6 +211,33 @@ test coin-partial-documents-do-not-grow-the-conference-past-its-bound \
         list [llength $u] [llength [dict get [lindex $u 0] endpoints]] [dict get [lindex $u 0] entity]
     } -result [list $::coin::MaxUsers $::coin::MaxEndpoints xmpp:u0@x]
 
+test coin-users-whose-entity-is-no-call-uri-are-dropped \
+    {a document's users whose entity is no xmpp:, sip:, sips: or tel: URI (https:, a bare JID, an empty rest, a scheme alone, an xmpp: URI naming no valid JID) are dropped, the others kept in order} \
+    {*}$coin_env -body {
+        coin_callee tk-k10
+        c.conn feed [coin_doc tk-k10 1 full {
+            <user entity="https://evil.example/phish" state="full"><display-text>Click</display-text></user>
+            <user entity="xmpp:romeo@montague.lit" state="full"/>
+            <user entity="romeo@montague.lit" state="full"/>
+            <user entity="sip:" state="full"/>
+            <user entity="tel:+1-201-555-0123" state="full"/>
+            <user entity="xmpp:" state="full"/>
+            <user entity="xmpp:a b@x" state="full"/>
+            <user entity="SIPS:bob@example.com" state="full"/>
+            <user entity="javascript:alert(1)" state="full"/>
+            <user state="full"/>}]
+        list [xsearch [calls_last_written] -get @type] [lmap u [coin_users tk-k10] { lindex $u 0 }]
+    } -result {result {xmpp:romeo@montague.lit tel:+1-201-555-0123 SIPS:bob@example.com}}
+
+test coin-dropped-users-do-not-count-against-the-bound \
+    {coin::MaxUsers users with bad entities ahead of good ones leave room for the good ones} \
+    {*}$coin_env -body {
+        set users ""
+        for {set i 0} {$i < $::coin::MaxUsers} {incr i} { append users "<user entity='mailto:u$i@x'/>" }
+        append users "<user entity='xmpp:ok@x'/>"
+        lmap u [dict get [coin::parse_info [coin_doc "" 1 full $users]] users] { dict get $u entity }
+    } -result {xmpp:ok@x}
+
 test coin-a-deleted-document-empties-the-conference \
     {a document of state deleted leaves no users} \
     {*}$coin_env -body {
