@@ -196,7 +196,7 @@ namespace eval ::test::file_int {
             tacky unlisten $tag
             set m [set $var]
             set aurl [dict get [lindex [dict get $m content attachments] 0] url]
-            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -timestamp [dict get $m timestamp]]
+            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $m timestamp]]]
             set var [namespace current]::landed
             set $var ""
             set acc [tacky client $JULIET]

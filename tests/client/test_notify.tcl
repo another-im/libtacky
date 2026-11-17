@@ -142,15 +142,15 @@ test notify-already-read-silent {a message behind the watermark never alerts} \
         notify_incoming "first"
         set ts [notify_newest_ts alice@example.com]
         tacky message mark_own_read -acc $acc -chat alice@example.com \
-            -timestamp $ts
+            -id [row_id $acc alice@example.com $ts]
         set ::alerts {}
         notify_incoming "second" m2
         tacky message mark_own_read -acc $acc -chat alice@example.com \
-            -timestamp [notify_newest_ts alice@example.com]
+            -id [row_id $acc alice@example.com [notify_newest_ts alice@example.com]]
         set ::alerts {}
         # Re-announcing a watermark we already passed changes nothing.
         tacky message mark_own_read -acc $acc -chat alice@example.com \
-            -timestamp $ts
+            -id [row_id $acc alice@example.com $ts]
         notify_jids
     } -result {}
 
@@ -159,7 +159,7 @@ test notify-read-cancels-pending {reading inside the delay window cancels the al
         [$::_client cget -owner] setting set -key notify_delay_ms -value 5000
         notify_incoming "hello"
         tacky message mark_own_read -acc $acc -chat alice@example.com \
-            -timestamp [notify_newest_ts alice@example.com]
+            -id [row_id $acc alice@example.com [notify_newest_ts alice@example.com]]
         notify_jids
     } -result {}
 
@@ -368,7 +368,7 @@ test notify-catchup-skips-read {a backlog already read elsewhere stays silent} \
     {*}$notify_common -body {
         notify_store_unread alice@example.com 3
         tacky message mark_own_read -acc $acc -chat alice@example.com \
-            -timestamp [notify_newest_ts alice@example.com]
+            -id [row_id $acc alice@example.com [notify_newest_ts alice@example.com]]
         set ::alerts {}
         notify_catchup_done alice@example.com
         notify_jids

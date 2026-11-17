@@ -148,7 +148,7 @@ namespace eval ::test::eph_int {
             # juliet: still there until she reads it, then gone.
             settle 3500
             lappend got [expr {[row $ju $ROMEO $body] ne ""}]
-            tacky message mark_own_read -acc $JULIET -chat $ROMEO -timestamp [dict get $rj timestamp]
+            tacky message mark_own_read -acc $JULIET -chat $ROMEO -id [row_id $JULIET $ROMEO [dict get $rj timestamp]]
             waitUntil {[row $ju $ROMEO $body] eq ""} 8000
             lappend got gone
         } -result {3 0 3 1 1 gone}

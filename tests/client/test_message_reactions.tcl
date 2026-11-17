@@ -97,7 +97,7 @@ test reaction-react-refuses-what-is-not-one-emoji \
         }]
         set ts [dict get [lindex [rx_latest alice@example.com] 0] timestamp]
         $::_client conn clear
-        set r [catch {tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji lol} err]
+        set r [catch {tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji lol} err]
         list $r [string match "*not one emoji*" $err] [llength [$::_client conn get_written]]
     } -result {1 1 0}
 

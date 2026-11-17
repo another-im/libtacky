@@ -974,7 +974,7 @@ test matrixrtc-groupcall-verbs-on-a-matrix-chat-are-matrixrtcs \
         ::mxr::bobJoins $::mxg::BOBJID
         ::mxr::bobRings $::mxg::BOBJID
         set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
-        c groupcall decline -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        c groupcall decline -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]
         ::mxg::pump
         set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
         list [dict get [c groupcall status -jid $::mxg::BOBJID] mode] \
@@ -1102,7 +1102,7 @@ test matrixrtc-joining-from-the-ring-row-settles-it \
         ::mxr::bobJoins $::mxg::BOBJID
         ::mxr::bobRings $::mxg::BOBJID
         set row [lindex [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; set r }] 0]
-        c groupcall join -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]
+        c groupcall join -chat $::mxg::BOBJID -message_id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]
         ::mxg::pump
         ::mxr::sfu [dict create type Joined sid PA_me identity x ice_servers {} participants {}]
         list [llength [::mxr::sends $::mxr::A]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] \

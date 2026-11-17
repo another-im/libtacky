@@ -262,7 +262,7 @@ namespace eval ::test::p2p_int {
             set ts [big_send $path]
             waitUntil {[llength $::test::p2p_int::_status] > 0} 30000
             set st [lindex $::test::p2p_int::_status 0]
-            [tacky client $ROMEO] message send_direct -chat $JULIET -timestamp $ts
+            [tacky client $ROMEO] message send_direct -chat $JULIET -id [row_id_of [tacky client $ROMEO] $JULIET $ts]
             accept_offer
             waitUntil {[received p2p-big2.bin]} 240000
             list direct=[dict get $st -direct] fail=[dict get $st -fail_reason] \

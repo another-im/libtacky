@@ -928,7 +928,7 @@ test file-retryupload-patches-uploading {retry_upload emits a <Status> flipping 
     up_store_uploading bob@example.com 7500000
     up_ms markUploadFailed bob@example.com 7500000
     set res [up_patch_statuses {
-        tacky message retry_upload -acc $acc -chat bob@example.com -timestamp 7500000
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com 7500000]
     }]
     file delete /tmp/a.png
     set res
@@ -944,7 +944,7 @@ test file-upload-status-carries-fail-reason {a failed upload's <Status> names th
     }}}]
     $::_client message OnUploaded bob@example.com 7600000 7600000 \
         [ShareAttachment -path /tmp/a.png] "" ""
-    tacky message retry_upload -acc $acc -chat bob@example.com -timestamp 7600000
+    tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com 7600000]
     tacky unlisten $tag
     file delete /tmp/a.png
     set ::_up_reasons

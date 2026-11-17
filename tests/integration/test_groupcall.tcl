@@ -846,7 +846,7 @@ namespace eval ::test::groupcall_int {
             waitUntil {[has $JULIET <Invited>]}
             set inv [lindex [events $JULIET <Invited>] 0]
             tacky groupcall join -acc $JULIET -chat [dict get $inv -chat] \
-                -timestamp [dict get $inv -timestamp]
+                -message_id [row_id $JULIET [dict get $inv -chat] [dict get $inv -timestamp]]
             waitUntil {[dict size [peers $JULIET]] == 1}
             waitUntil {[pairLiveWith $ROMEO $JULIET] ne ""} $LIVE_TIMEOUT
             set sid [pairLiveWith $ROMEO $JULIET]
@@ -867,7 +867,7 @@ namespace eval ::test::groupcall_int {
             waitUntil {[has $JULIET <Invited>]}
             set inv [lindex [events $JULIET <Invited>] 0]
             tacky groupcall decline -acc $JULIET -chat [dict get $inv -chat] \
-                -timestamp [dict get $inv -timestamp]
+                -id [row_id $JULIET [dict get $inv -chat] [dict get $inv -timestamp]]
             settle 500
             list [callState $JULIET] [dict get [status $ROMEO $call] count] \
                 [has $JULIET <Joined>]
@@ -892,7 +892,7 @@ namespace eval ::test::groupcall_int {
     proc answerInvite {acc} {
         waitUntil {[llength [callRows $acc]] > 0}
         set ts [lindex [callRows $acc] end 0]
-        tacky groupcall join -acc $acc -chat $::test::groupcall_int::ROOM?join -timestamp $ts
+        tacky groupcall join -acc $acc -chat $::test::groupcall_int::ROOM?join -message_id [row_id $acc $::test::groupcall_int::ROOM?join $ts]
     }
 
     # $acc's newest call row's `live`, once the call's room has answered.

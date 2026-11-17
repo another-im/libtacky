@@ -190,7 +190,7 @@ test matrix-audit-b2-an-edit-opened-in-place-is-checked-against-its-target \
         set rows [::mxg::shown c $::mxg::BOBJID]
         lappend out [::mxg::shownBodies c $::mxg::BOBJID] [lmap r $rows { dict get $r unreadable }] \
             [llength [::mxg::rows c $::mxg::BOBJID]] \
-            [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp [dict get [lindex $rows 0] timestamp]] { dict get $r body }]
+            [lmap r [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get [lindex $rows 0] timestamp]]] { dict get $r body }]
     } -result {4 {mine {typo fixed} hacked} {{} {} {}} 4 {}}
 
 test matrix-audit-b4-a-room-key-from-another-device-does-not-rebind-the-session \
@@ -669,7 +669,7 @@ test matrix-audit2-l4-a-redaction-under-the-redact-level-is-refused \
         ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $mine]]
         ::mxg::pump
         set row [c message messagestore rowAt $::mxg::BOBJID $ts]
-        lappend out [dict get $row retracted] [expr {"mine" in [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp $ts] { dict get $r body }]}]
+        lappend out [dict get $row retracted] [expr {"mine" in [lmap r [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts]] { dict get $r body }]}]
     } -result {{0 0} 1 1 1}
 
 test matrix-audit2-l4-a-stale-room-is-asked-before-a-redaction-is-judged \

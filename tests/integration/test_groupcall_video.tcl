@@ -199,7 +199,7 @@ namespace eval ::test::groupcall_video {
         foreach acc $order {
             waitUntil {[llength [callRows $acc]] > 0}
             tacky groupcall join -acc $acc -chat $ROOM?join \
-                -timestamp [lindex [callRows $acc] end 0] -video [expr {$acc ni $audioOnly}]
+                -message_id [row_id $acc $ROOM?join [lindex [callRows $acc] end 0]] -video [expr {$acc ni $audioOnly}]
             waitUntil {[has $acc <Joined>]}
         }
         waitUntil {[meshLive [list $ROMEO {*}$order]]} $LIVE_TIMEOUT

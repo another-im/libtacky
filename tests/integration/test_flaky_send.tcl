@@ -502,7 +502,7 @@ namespace eval ::test::flaky {
     proc revisions {acc chat body} {
         set r [lindex [rows $acc $chat $body] 0]
         if {$r eq ""} { return "" }
-        tacky message revisions -acc $acc -chat $chat -timestamp [dict get $r timestamp]
+        tacky message revisions -acc $acc -chat $chat -id [row_id $acc $chat [dict get $r timestamp]]
     }
 
     # Any row of $chat in $acc whose text starts with $prefix.
@@ -544,7 +544,7 @@ namespace eval ::test::flaky {
                 # The link is down now (the proxy killed it); the edit goes
                 # into the session's queue.
                 set row [lindex [rows $ROMEO $JULIET $b] 0]
-                tacky message edit -acc $ROMEO -chat $JULIET -timestamp [dict get $row timestamp] -body $e
+                tacky message edit -acc $ROMEO -chat $JULIET -id [row_id $ROMEO $JULIET [dict get $row timestamp]] -body $e
                 waitConnected $ROMEO
                 $c conn configure -resume-timeout 5000
                 $c conn ConfigureSession 0
@@ -584,7 +584,7 @@ namespace eval ::test::flaky {
                 $proxy mode s2c drop
                 set row [lindex [rows $ROMEO $JULIET $b] 0]
                 set got [expect_events [list [list message <Edited> -acc $JULIET -jid $ROMEO]]]
-                tacky message edit -acc $ROMEO -chat $JULIET -timestamp [dict get $row timestamp] -body $e
+                tacky message edit -acc $ROMEO -chat $JULIET -id [row_id $ROMEO $JULIET [dict get $row timestamp]] -body $e
                 wait_expected $got 15000
                 sleep 300
                 $c conn configure -resume-timeout @RT@

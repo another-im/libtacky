@@ -13,6 +13,13 @@ package provide tacky::testhelpers::integration 0.1
 package require tacky::testwait
 package require snit
 
+# The id (Message.id) of the row at stamp $ts of chat $chat in account
+# $acc's store, "" when there is none: what `-id` takes, the one way to
+# name a message since 1.3.0 removed `-timestamp`. row_id_of asks a client
+# command directly.
+proc row_id {acc chat ts} { row_id_of [tacky client $acc] $chat $ts }
+proc row_id_of {client chat ts} { $client message messagestore idAt $chat $ts }
+
 namespace eval ::test::helpers {}
 
 # The server every suite talks to, as with_*.sh sets it up.

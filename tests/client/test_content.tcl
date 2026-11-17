@@ -344,7 +344,7 @@ test content-forward-carries-the-originals-id \
         $::_client conn feed [j message -type chat -id ORIG1 -from bob@example.com/pc { j body -body hello }]
         set row [ct_last bob@example.com]
         $::_client conn clear
-        tacky message forward -acc $acc -chat bob@example.com -timestamp [dict get $row timestamp] \
+        tacky message forward -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com [dict get $row timestamp]] \
             -to carol@example.com
         set st [lindex [ct_written] end]
         list [xsearch $st forwarded -ns urn:xmpp:forward:0 message -get @id] \

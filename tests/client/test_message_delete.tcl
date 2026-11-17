@@ -129,7 +129,7 @@ test message-delete-recounts-unread \
     {a deleted unread message no longer counts as unread; the read watermark stays where it was} \
     {*}$del_common -body {
         del_seed
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 1000000
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000]
         set before [$::_client message messagestore unreadCount alice@example.com]
         tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s3000000]]
         list $before [$::_client message messagestore unreadCount alice@example.com] \

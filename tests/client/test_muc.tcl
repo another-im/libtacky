@@ -1517,7 +1517,7 @@ test muc-accept-invite-joins {accepting bookmarks the room with the invite's pas
         c.conn feed [muc_invite sid inv-5]
         muc_watch_edits
         c muc accept_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join]
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
         set bm [c bookmarks Row room@muc.example.com]
         list [dict get $bm autojoin] [dict get $bm password] $::edits \
              [dict get [muc_latest room@muc.example.com?join] content state]
@@ -1528,7 +1528,7 @@ test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted 
     -body {
         c.conn feed [muc_invite sid inv-22]
         c muc accept_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join]
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
         catch {muc_info_answer room@muc.example.com $::muc_features}
         set join [lindex [lmap st [c.conn get_written] {
             if {[dict get $st tag] ne "presence" || ![string match room@muc.example.com/* [xsearch $st -get @to]]} continue
@@ -1566,7 +1566,7 @@ test muc-decline-invite-forgets-room {declining tells the inviter through the ro
         tacky listen chatlist <Remove> {apply {{ev} { lappend ::gone [dict get $ev -jid] }}}
         c.conn feed [muc_invite sid inv-3]
         c muc decline_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join] -reason "not now"
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]] -reason "not now"
         set m [lindex [c.conn get_written] end]
         list [xsearch $m -get @to] \
              [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to] \
@@ -1580,7 +1580,7 @@ test muc-decline-invite-to-an-occupant-inviter {a relayed invite whose inviter t
         c.conn feed [muc_invite sid inv-occ inviter room@muc.example.com/Alice]
         set content [dict get [muc_latest room@muc.example.com?join] content]
         c muc decline_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join]
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
         set m [lindex [c.conn get_written] end]
         list [dict get $content inviter] [dict get $content body] [xsearch $m -get @to] \
              [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to]
@@ -1595,7 +1595,7 @@ test muc-decline-invite-keeps-history {declining in a room with history keeps th
         c.conn feed [muc_invite sid inv-4]
         muc_watch_edits
         c muc decline_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join]
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
         set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
         list $::edits [muc_rows room@muc.example.com?join] [dict get $entry invited]
     } -result {{{room@muc.example.com?join declined}} 2 0}
@@ -1608,8 +1608,8 @@ test muc-accept-takes-back-a-decline {accepting a declined invite joins and clea
             body earlier server_id r-1 own_id "" raw_xml ""]]
         c.conn feed [muc_invite sid inv-7]
         set ts [muc_invite_ts room@muc.example.com?join]
-        c muc decline_invite -chat room@muc.example.com?join -timestamp $ts
-        c muc accept_invite -chat room@muc.example.com?join -timestamp $ts
+        c muc decline_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
+        c muc accept_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         set accepted [dict get [muc_latest room@muc.example.com?join] content state]
         c bookmarks item -jid room@muc.example.com -autojoin 0
         list $accepted [dict get [muc_latest room@muc.example.com?join] content state]
@@ -1623,7 +1623,7 @@ test muc-decline-direct-invite {declining a direct invite sends nothing and keep
         c.conn feed [muc_direct_invite bob@example.com/laptop]
         set before [llength [c.conn get_written]]
         c muc decline_invite -chat bob@example.com \
-            -timestamp [muc_invite_ts bob@example.com]
+            -id [row_id_of c bob@example.com [muc_invite_ts bob@example.com]]
         list [expr {[llength [c.conn get_written]] - $before}] \
              [dict get [muc_latest bob@example.com] content state]
     } -result {0 declined}
@@ -1635,7 +1635,7 @@ test muc-invited-room-listed {an unjoined room with a waiting invite is listed, 
         set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
         set before [list [dict get $entry source] [dict get $entry invited]]
         c muc accept_invite -chat room@muc.example.com?join \
-            -timestamp [muc_invite_ts room@muc.example.com?join]
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
         set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
         list $before [list [dict get $entry source] [dict get $entry invited]]
     } -result {{free 1} {bookmarks 0}}
@@ -1647,8 +1647,8 @@ test muc-answer-ignores-other-rows {accept and decline leave a row that is no in
             chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
             body earlier server_id r-1 own_id "" raw_xml ""]]
         set before [llength [c.conn get_written]]
-        c muc accept_invite -chat room@muc.example.com?join -timestamp 1000000
-        c muc decline_invite -chat room@muc.example.com?join -timestamp 1000000
+        c muc accept_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join 1000000]
+        c muc decline_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join 1000000]
         list [expr {[llength [c.conn get_written]] - $before}] \
              [c bookmarks Row room@muc.example.com]
     } -result {0 {}}
@@ -3794,7 +3794,7 @@ test muc-own-reaction-keyed-by-occupant-id \
             j body -body "hi all"
         }]
         set ts [dict get [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0] timestamp]
-        c message react -chat room@muc.example.com?join -timestamp $ts -emoji 👍
+        c message react -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts] -emoji 👍
         # Room reflects our reaction back stamped with our occupant-id.
         c.conn feed [j message -type groupchat -from room@muc.example.com/me {
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
@@ -3820,7 +3820,7 @@ test muc-reaction-refused-reverts \
         }]
         set chat room@muc.example.com?join
         set ts [dict get [lindex [dict get [c message messagestore get latest $chat] messages] 0] timestamp]
-        c message react -chat $chat -timestamp $ts -emoji 👍
+        c message react -chat $chat -id [row_id_of c $chat $ts] -emoji 👍
         set rid [xsearch [lindex [c.conn get_written] end] -get @id]
         set ::got {}
         tacky listen message <Reactions> {apply {{ev} { lappend ::got [dict get $ev -timestamp] }}}
@@ -4267,7 +4267,7 @@ test muc-own-retract-goes-out \
             j body -body "oops"
         }]
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
-        c message retract -chat room@muc.example.com?join -timestamp $ts
+        c message retract -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         set out [lindex [c.conn get_written] end]
         list [xsearch $out -get @type] [xsearch $out -get @to] \
             [xsearch $out retract -ns urn:xmpp:message-retract:1 -get @id] \
@@ -4291,7 +4291,7 @@ test muc-react-before-the-echo-sends-nothing \
         muc_join room@muc.example.com me -occupant occ-me
         set ts [muc_unechoed "mine"]
         c.conn clear
-        c message react -chat room@muc.example.com?join -timestamp $ts -emoji 👍
+        c message react -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts] -emoji 👍
         list [llength [c.conn get_written]] [dict exists [lindex [muc_msgs] 0] reactions]
     } -result {0 0}
 
@@ -4349,7 +4349,7 @@ test muc-moderate-before-the-echo-fails \
         muc_join room@muc.example.com me -occupant occ-me
         set ts [muc_unechoed "mine"]
         c.conn clear
-        list [catch {c message moderate -chat room@muc.example.com?join -timestamp $ts} err] \
+        list [catch {c message moderate -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]} err] \
             $err [llength [c.conn get_written]]
     } -result {1 {That message has not reached the room yet} 0}
 
@@ -4361,7 +4361,7 @@ test muc-own-retract-before-the-echo-names-the-origin-id \
         set ts [muc_unechoed "oops"]
         set oid [dict get [lindex [muc_msgs] 0] own_id]
         c.conn clear
-        c message retract -chat room@muc.example.com?join -timestamp $ts
+        c message retract -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         set out [lindex [c.conn get_written] end]
         list [expr {[xsearch $out retract -ns urn:xmpp:message-retract:1 -get @id] eq $oid}] \
             [dict get [lindex [muc_msgs] 0] retracted]
@@ -4379,20 +4379,20 @@ test muc-retract-of-anothers-message-sends-nothing \
             j body -body "theirs"
         }]
         set n [llength [c.conn get_written]]
-        set e [catch {c message retract -chat room@muc.example.com?join -timestamp [dict get [lindex [muc_msgs] 0] timestamp]} err opts]
+        set e [catch {c message retract -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join [dict get [lindex [muc_msgs] 0] timestamp]]} err opts]
         list $e $err [dict get $opts -errorcode] \
             [expr {[llength [c.conn get_written]] - $n}] [dict get [lindex [muc_msgs] 0] retracted]
     } -result {1 {Not our message: another's is deleted by moderation} {TACKY_MESSAGE RETRACT NOT_OURS} 0 0}
 
 test muc-retract-of-no-message-says-so \
-    {retract naming a stamp no message is at sends nothing and says so} \
+    {retract naming an id no message has sends nothing and says so} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me
         set n [llength [c.conn get_written]]
-        set e [catch {c message retract -chat room@muc.example.com?join -timestamp 12345} err opts]
-        list $e $err [dict get $opts -errorcode] [expr {[llength [c.conn get_written]] - $n}]
-    } -result {1 {No such message to retract} {TACKY_MESSAGE RETRACT NO_MESSAGE} 0}
+        set e [catch {c message retract -chat room@muc.example.com?join -id no-such-row} err opts]
+        list $e $err [expr {[llength [c.conn get_written]] - $n}]
+    } -result {1 {no message no-such-row in room@muc.example.com?join} 0}
 
 # A Telegram channel bridged by tackygram (anotherim-js#99, tackygram#11):
 # our post, reflected with our origin-id and the Telegram id as its
@@ -4487,7 +4487,7 @@ test muc-moderate-sends-iq \
             j body -body "spam"
         }]
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
-        c message moderate -chat room@muc.example.com?join -timestamp $ts
+        c message moderate -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         set iq [lindex [c.conn get_written] end]
         list [xsearch $iq moderate -ns urn:xmpp:message-moderate:1 -get @id] \
              [llength [xsearch $iq moderate retract \
@@ -4515,7 +4515,7 @@ test muc-own-edit-roundtrip-no-duplicate \
         # Correct it. The edit references the origin-id (our @id, oid), NOT
         # the stanza-id, so a strict peer can correlate it (XEP-0308).
         c message edit -chat room@muc.example.com?join \
-            -timestamp [dict get $m timestamp] -body "б"
+            -id [row_id_of c room@muc.example.com?join [dict get $m timestamp]] -body "б"
         # Room echoes the correction back, reflecting our <replace id=oid>.
         c.conn feed [j message -type groupchat -id corr1 \
             -from room@muc.example.com/me {
@@ -4545,7 +4545,7 @@ test muc-edit-replace-id-is-origin-not-stanza-id \
         }]
         set m [lindex [muc_msgs] 0]
         c message edit -chat room@muc.example.com?join \
-            -timestamp [dict get $m timestamp] -body "б"
+            -id [row_id_of c room@muc.example.com?join [dict get $m timestamp]] -body "б"
         set sent [lindex [c.conn get_written] end]
         set replaceId [xsearch $sent replace \
             -ns urn:xmpp:message-correct:0 -get @id]
@@ -4821,7 +4821,7 @@ test muc-reaction-refused-in-a-private-chat-reverts \
         set chat room@muc.example.com/bob
         c message send -chat $chat -body "psst"
         set ts [dict get [lindex [c message messagestore rows $chat] end] timestamp]
-        c message react -chat $chat -timestamp $ts -emoji 👍
+        c message react -chat $chat -id [row_id_of c $chat $ts] -emoji 👍
         set rid [xsearch [lindex [c.conn get_written] end] -get @id]
         set mid [dict keys [dict getdef [lindex [dict get [c message messagestore get latest $chat] messages] 0] reactions {}]]
         c.conn feed [j message -type error -from $chat -id $rid {
@@ -5825,7 +5825,7 @@ test muc-moderation-tells-who-and-why \
         }]
         set m [lindex [muc_msgs] 0]
         list [dict get $m retracted] [muc_retracted_events] [dict get $m has_history] \
-            [lmap r [c message revisions -chat room@muc.example.com?join -timestamp [dict get $m timestamp]] {
+            [lmap r [c message revisions -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join [dict get $m timestamp]]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {1 {{room@muc.example.com/mod {off topic}}} 1 {{original spam} {retract {}}}}
@@ -5904,7 +5904,7 @@ test muc-moderate-refused-where-the-room-does-not-moderate \
         muc_spam
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
         c.conn clear
-        list [catch {c message moderate -chat room@muc.example.com?join -timestamp $ts} err] \
+        list [catch {c message moderate -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]} err] \
             $err [llength [c.conn get_written]]
     } -result {1 {The room does not support moderation} 0}
 
@@ -5916,7 +5916,7 @@ test muc-moderate-legacy-room-gets-the-legacy-request \
             -features {http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:message-moderate:0}
         muc_spam
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
-        c message moderate -chat room@muc.example.com?join -timestamp $ts -reason spam
+        c message moderate -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts] -reason spam
         set iq [lindex [c.conn get_written] end]
         list [xsearch $iq apply-to -ns urn:xmpp:fasten:0 -get @id] \
             [llength [xsearch $iq apply-to moderate -ns urn:xmpp:message-moderate:0 \
@@ -5933,7 +5933,7 @@ test muc-moderate-before-the-room-answers-asks-the-current-protocol \
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         muc_spam
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
-        c message moderate -chat room@muc.example.com?join -timestamp $ts
+        c message moderate -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         xsearch [lindex [c.conn get_written] end] moderate -ns urn:xmpp:message-moderate:1 -get @id
     } -result srv1
 
@@ -5996,7 +5996,7 @@ test muc-moderation-through-the-room-archive \
         list [llength $msgs] [dict get [lindex $msgs 0] server_id] \
             [dict get [lindex $msgs 0] retracted] [muc_retracted_events] \
             [lmap r [c message revisions -chat room@muc.example.com?join \
-                    -timestamp [dict get [lindex $msgs 0] timestamp]] {
+                    -id [row_id_of c room@muc.example.com?join [dict get [lindex $msgs 0] timestamp]]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {1 srv1 1 {{room@muc.example.com/mod spam}} {{original spam} {retract {}}}}

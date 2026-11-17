@@ -1017,7 +1017,7 @@ test calls-history-hide-leaves-the-row-out-and-tops-the-page-up {a hidden call i
             after 2 {set ::_tick 1}; vwait ::_tick
         }
         set newest [lindex [c.calls history -limit 1] 0]
-        c.calls hide -chat peer@example.com -timestamp [dict get $newest timestamp]
+        c.calls hide -chat peer@example.com -id [row_id_of c peer@example.com [dict get $newest timestamp]]
         set page [c.calls history -limit 2]
         set chat [dict get [c message messagestore get latest peer@example.com] messages]
         list [lmap r $page { dict get $r content duration_ms }] [llength $chat]

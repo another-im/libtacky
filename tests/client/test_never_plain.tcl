@@ -146,7 +146,7 @@ test never-plain-retry-encrypts {retry_upload of a plain chat's failed file goes
             {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
             set ts [dict get [np_row bob@example.com] timestamp]
             set failed [dict get [np_row bob@example.com] server_status]
-            tacky message retry_upload -acc $acc -chat bob@example.com -timestamp $ts
+            tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts]
             list $failed [llength $::uploads] [dict get [lindex $::uploads 1] -encrypt]
         } finally {
             np_unstub_uploads

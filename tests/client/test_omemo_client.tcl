@@ -1423,7 +1423,7 @@ test omemo-client-correction-takes-the-profiles-it-went-out-in {our correction o
         catch {c omemo encrypt_message $::test::omemoclient::ROMEO warm-up}
         ::test::omemoclient::settleClient
         set row [lindex [::test::omemoclient::romeoRows] end]
-        c message edit -chat $::test::omemoclient::ROMEO -timestamp [dict get $row timestamp] -body "second"
+        c message edit -chat $::test::omemoclient::ROMEO -id [row_id_of c $::test::omemoclient::ROMEO [dict get $row timestamp]] -body "second"
         set row [lindex [::test::omemoclient::romeoRows] end]
         list $before [dict get $row body] [dict get $row omemo_profiles]
     } -result {v2 second {v2 legacy}}
@@ -2343,7 +2343,7 @@ proc ::test::omemoclient::retractRomeo {} {
     ::test::omemoclient::sendRomeo "mango"
     set ts [dict get [lindex [::test::omemoclient::romeoRows] end] timestamp]
     c conn clear
-    c message retract -chat $ROMEO -timestamp $ts
+    c message retract -chat $ROMEO -id [row_id_of c $ROMEO $ts]
     settleClient
     set out ""
     foreach s [c conn get_written] {
@@ -2624,7 +2624,7 @@ test omemo-client-retraction-held-for-keys-then-sealed {a retraction in an OMEMO
         ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
         try {
             c conn clear
-            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            c message retract -chat $::test::omemoclient::ROMEO -id [row_id_of c $::test::omemoclient::ROMEO $ts]
             ::test::omemoclient::settleClient
             set before [::test::omemoclient::retractionsToRomeo]
             set ::test::omemoclient::sealFails ""
@@ -2648,7 +2648,7 @@ test omemo-client-retraction-held-too-long-goes-bare {a retraction still not sea
         ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
         try {
             c conn clear
-            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            c message retract -chat $::test::omemoclient::ROMEO -id [row_id_of c $::test::omemoclient::ROMEO $ts]
             set before [::test::omemoclient::retractionsToRomeo]
             after 120 { set ::test::omemoclient::waited 1 }
             vwait ::test::omemoclient::waited
@@ -2669,7 +2669,7 @@ test omemo-client-retraction-that-cannot-be-sealed-goes-bare {a retraction in an
         ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
         try {
             c conn clear
-            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            c message retract -chat $::test::omemoclient::ROMEO -id [row_id_of c $::test::omemoclient::ROMEO $ts]
         } finally {
             ::test::omemoclient::unstubSeal
         }
@@ -2729,7 +2729,7 @@ test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "
         ::test::omemoclient::stubSeal TACKY_OMEMO_TERMINAL
         try {
             c conn clear
-            c message retract -chat $::test::omemoclient::ROMEO -timestamp $ts
+            c message retract -chat $::test::omemoclient::ROMEO -id [row_id_of c $::test::omemoclient::ROMEO $ts]
         } finally {
             ::test::omemoclient::unstubSeal
         }

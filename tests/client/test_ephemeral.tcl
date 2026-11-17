@@ -212,7 +212,7 @@ test ephemeral-a-received-message-counts-down-once-displayed \
         set ts [dict get $row timestamp]
         set before [list [dict get $row ttl] [dict exists $row expires_at]]
         set t0 [clock microseconds]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set row [lindex [eph_messages alice@example.com] end]
         set d [expr {[dict get $row expires_at] - $t0}]
         list $before [expr {$d >= 300000000 && $d < 302000000}] \
@@ -274,7 +274,7 @@ test ephemeral-the-sweep-keeps-the-row-with-preserve-history \
         }]
         update
         set db [eph_db]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
         $::_client ephemeral Sweep
         set m [lindex [eph_rows alice@example.com] end]
@@ -305,7 +305,7 @@ test ephemeral-the-sweep-deletes-the-row-with-what-names-it \
         # Turned off, the kept revisions go at once (purgeKept): counted
         # first, with it on.
         tacky setting set -key preserve_history -value 0
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
         $::_client ephemeral Sweep
         list $before [llength [eph_messages alice@example.com]] \
@@ -322,7 +322,7 @@ test ephemeral-an-expired-tail-leaves-the-chat-list-preview \
         set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
         update
         tacky setting set -key preserve_history -value 0
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set ::eph_items {}
         tacky listen -tag eph5 chatlist <Item> {apply {{ev} {
             if {[dict get $ev -jid] ne "alice@example.com"} return
@@ -765,7 +765,7 @@ test ephemeral-a-patch-after-the-end-is-dropped \
         tacky setting set -key preserve_history -value 0
         eph_from_alice m1 "short lived" 300
         set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set db [eph_db]
         $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
         $::_client ephemeral Sweep

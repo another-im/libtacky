@@ -1917,7 +1917,7 @@ test message-resend-plaintext-downgrades \
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         set before [llength [$::_client conn get_written]]
         tacky message resend -acc $acc -chat alice@example.com \
-            -timestamp $ts -plaintext 1
+            -id [row_id $acc alice@example.com $ts] -plaintext 1
         set last [lindex [$::_client conn get_written] end]
         set enc [dict get [msg_row [list timestamp $ts]] encryption]
         list enc $enc \
@@ -1940,7 +1940,7 @@ test message-resend-plaintext-status-carries-stamp \
                 ? [list enc [dict get $ev -encryption]] : "no-enc"}]
         }}}]
         tacky message resend -acc $acc -chat alice@example.com \
-            -timestamp $ts -plaintext 1
+            -id [row_id $acc alice@example.com $ts] -plaintext 1
         tacky unlisten $tag
         set ::_st
     } -result {{enc {}}}
@@ -1955,7 +1955,7 @@ test message-resend-honors-stamp \
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         set before [llength [$::_client conn get_written]]
         tacky message resend -acc $acc -chat alice@example.com \
-            -timestamp $ts
+            -id [row_id $acc alice@example.com $ts]
         set r [msg_row [list timestamp $ts]]
         # Store is uninitialised here (no OnReady), so encrypt is
         # NOT_READY: the row stays pending, NOT downgraded to plaintext
@@ -2684,7 +2684,7 @@ test message-parked-send-retry-starts-the-count-again \
         msg_parked oid-parked bob@example.com 1000000
         $::_client message RetryPending "" 1
         $::_client message RetryPending "" 1
-        $::_client message retry -chat bob@example.com -id 1000000
+        $::_client message retry -chat bob@example.com -id [row_id_of $::_client bob@example.com 1000000]
         $::_client message RetryPending "" 1
         $::_client message RetryPending "" 1
         dict get [msg_row {own_id oid-parked}] server_status
@@ -6980,7 +6980,7 @@ test message-markdisplayed-sends \
         msg_contact alice@example.com
         msg_store [list [msg_msg timestamp 5000000 origin_id oid9 raw_xml $::msg_markable_xml]]
         tacky message mark_displayed -acc $acc \
-            -chat alice@example.com -timestamp 5000000
+            -chat alice@example.com -id [row_id $acc alice@example.com 5000000]
         msg_written_marker displayed urn:xmpp:chat-markers:0
     } -result oid9
 
@@ -7002,7 +7002,7 @@ test message-markdisplayed-live-markable-message \
         foreach m [msg_store_latest alice@example.com] {
             $::_client conn clear
             tacky message mark_displayed -acc $acc -chat alice@example.com \
-                -timestamp [dict get $m timestamp]
+                -id [row_id $acc alice@example.com [dict get $m timestamp]]
             lappend out [msg_written_marker displayed urn:xmpp:chat-markers:0]
         }
         set out
@@ -7020,7 +7020,7 @@ test message-markdisplayed-names-the-message-id-not-a-different-origin-id \
         }]
         $::_client conn clear
         tacky message mark_displayed -acc $acc -chat alice@example.com \
-            -timestamp [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+            -id [row_id $acc alice@example.com [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]]
         set m {}
         foreach st [$::_client conn get_written] {
             if {[llength [xsearch $st displayed -ns urn:xmpp:chat-markers:0]]} { set m $st }
@@ -7034,7 +7034,7 @@ test message-markdisplayed-not-to-who-cannot-see-our-presence \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5000000 origin_id oid9 raw_xml $::msg_markable_xml]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5000000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5000000]
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
@@ -7117,7 +7117,7 @@ test message-markdisplayed-not-for-an-unmarkable-message \
         msg_store [list [msg_msg timestamp 5000000 origin_id oid8 \
             raw_xml {<message xmlns='jabber:client' from='alice@example.com/phone' type='chat'><body>hi</body></message>}]]
         tacky message mark_displayed -acc $acc \
-            -chat alice@example.com -timestamp 5000000
+            -chat alice@example.com -id [row_id $acc alice@example.com 5000000]
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
@@ -7128,11 +7128,11 @@ test message-markdisplayed-own-row-sends-no-marker \
         msg_store [list [msg_msg timestamp 5100000 origin_id own9 own_id own9 \
             from_jid user@test.example.com]]
         tacky message mark_displayed -acc $acc \
-            -chat alice@example.com -timestamp 5100000
+            -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         msg_store [list [msg_msg chat_jid user@test.example.com timestamp 5200000 \
             origin_id own10 own_id own10 from_jid user@test.example.com]]
         tacky message mark_displayed -acc $acc \
-            -chat user@test.example.com -timestamp 5200000
+            -chat user@test.example.com -id [row_id $acc user@test.example.com 5200000]
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
@@ -7140,8 +7140,10 @@ test message-markdisplayed-muc-noop \
     {mark_displayed is a no-op for MUC chats} \
     {*}$msg_common \
     -body {
+        msg_store [list [msg_msg timestamp 6000000 chat_jid room@conf.example.com?join \
+            from_jid room@conf.example.com/bob server_id rs6]]
         tacky message mark_displayed -acc $acc \
-            -chat room@conf.example.com?join -timestamp 6000000
+            -chat room@conf.example.com?join -id [row_id $acc room@conf.example.com?join 6000000]
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
@@ -7152,7 +7154,7 @@ test message-markdisplayed-disabled \
         [$::_client cget -owner] setting set -key send_chat_markers -value 0
         msg_store [list [msg_msg timestamp 7000000 origin_id oid7]]
         tacky message mark_displayed -acc $acc \
-            -chat alice@example.com -timestamp 7000000
+            -chat alice@example.com -id [row_id $acc alice@example.com 7000000]
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
@@ -7202,7 +7204,7 @@ test message-react-sends-reactions {react writes a <reactions> carrying the emoj
     {*}$msg_common -body {
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
         set stanza [lindex [$::_client conn get_written] end]
         list [xsearch $stanza reactions -ns urn:xmpp:reactions:0 reaction -get body] \
              [llength [xsearch $stanza store -ns urn:xmpp:hints]]
@@ -7212,7 +7214,7 @@ test message-react-own-shows-mine {our own reaction is marked mine on the messag
     {*}$msg_common -body {
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
         dict get [lindex [msg_store_latest alice@example.com] 0] reactions
     } -result {👍 {reactors user@test.example.com mine 1}}
 
@@ -7220,8 +7222,8 @@ test message-react-toggle-off-retracts {toggling the same emoji twice sends an e
     {*}$msg_common -body {
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
         set stanza [lindex [$::_client conn get_written] end]
         list [llength [xsearch $stanza reactions -ns urn:xmpp:reactions:0 reaction]] \
              [dict exists [lindex [msg_store_latest alice@example.com] 0] reactions]
@@ -7301,7 +7303,7 @@ test message-reaction-removed-elsewhere-despite-skew \
         msg_catchup [dict create messages [list [msg_archived_hello a1 600]] \
             complete 1]
         tacky message react -acc $acc -chat alice@example.com \
-            -timestamp [dict get $own timestamp] -emoji 👍
+            -id [row_id $acc alice@example.com [dict get $own timestamp]] -emoji 👍
         set rn [j result -ns urn:xmpp:mam:2 -id a2 {
             j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 300]
@@ -7326,7 +7328,7 @@ test message-edit-elsewhere-despite-skew \
         msg_catchup [dict create messages [list [msg_archived_hello a1 600]] \
             complete 1]
         tacky message edit -acc $acc -chat alice@example.com \
-            -timestamp [dict get $own timestamp] -body "hi here"
+            -id [row_id $acc alice@example.com [dict get $own timestamp]] -body "hi here"
         set rn [j result -ns urn:xmpp:mam:2 -id a2 {
             j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 300]
@@ -7352,7 +7354,7 @@ test message-edit-older-archived-loses-to-ours \
         msg_catchup [dict create messages [list [msg_archived_hello a1 300]] \
             complete 1]
         tacky message edit -acc $acc -chat alice@example.com \
-            -timestamp [dict get $own timestamp] -body "hi here"
+            -id [row_id $acc alice@example.com [dict get $own timestamp]] -body "hi here"
         set rn [j result -ns urn:xmpp:mam:2 -id a2 {
             j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 600]
@@ -7442,7 +7444,7 @@ test message-edit-own-1to1 {editing our own message swaps its body and marks edi
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m content body] [dict get $m edited]
     } -result {hello 1}
@@ -7453,7 +7455,7 @@ test message-edit-sends-replace {edit puts <replace> referencing the original id
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set stanza [lindex [$::_client conn get_written] end]
         list [expr {[xsearch $stanza replace -ns urn:xmpp:message-correct:0 -get @id] eq $oid}] \
              [xsearch $stanza body -get body]
@@ -7471,7 +7473,7 @@ test message-send-and-edit-drop-what-xml-cannot-carry \
         set sent [lindex [$::_client conn get_written] end]
         set m [lindex [msg_store_latest alice@example.com] 0]
         tacky message edit -acc $acc -chat alice@example.com \
-            -timestamp [dict get $m timestamp] -body "e\x01f"
+            -id [row_id $acc alice@example.com [dict get $m timestamp]] -body "e\x01f"
         set edit [lindex [$::_client conn get_written] end]
         list [xsearch $sent body -get body] [xsearch $edit body -get body] \
             [dict get [lindex [msg_store_latest alice@example.com] 0] content body]
@@ -7716,7 +7718,7 @@ test message-own-edit-chain-reaches-the-original \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "a"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "b"
         set e1 [xsearch [lindex [$::_client conn get_written] end] -get @id]
         # Another device of ours corrects the correction (a sent carbon).
         $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
@@ -7785,8 +7787,8 @@ test message-react-refused-reverts \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 💯
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 💯
         set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         set before [dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]]
         set ::rx {}
@@ -7807,10 +7809,10 @@ test message-react-refused-after-a-newer-one-keeps-it \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
         set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         after 2
-        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 💯
+        tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 💯
         $::_client conn feed [j message -type error -from alice@example.com/phone -id $rid {
             j error -type modify {
                 j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
@@ -7993,7 +7995,7 @@ test message-retract-wipes-what-raw_xml-returns \
         $::_client conn feed [j message -type chat -from alice@example.com/phone {
             j retract -ns urn:xmpp:message-retract:1 -id m1
         }]
-        list [tacky message raw_xml -acc $acc -chat alice@example.com -timestamp $ts] \
+        list [tacky message raw_xml -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] \
             [dict get [$::_client message messagestore rowAt alice@example.com $ts] body]
     } -result {{} {}}
 
@@ -8004,7 +8006,7 @@ test message-retract-own-1to1 {retract tombstones our message and sends <retract
         tacky message send -acc $acc -chat alice@example.com -body "oops"
         set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set stanza [lindex [$::_client conn get_written] end]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [expr {[xsearch $stanza retract -ns urn:xmpp:message-retract:1 -get @id] eq $oid}] \
@@ -8017,7 +8019,7 @@ test message-retract-own-carries-the-store-hint \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "oops"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set st [lindex [$::_client conn get_written] end]
         list [llength [xsearch $st store -ns urn:xmpp:hints]] \
             [xsearch $st fallback -ns urn:xmpp:fallback:0 -get @for] \
@@ -8064,7 +8066,7 @@ test message-revisions-kept-always \
         set ts [msg_edit_then_retract]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m retracted] [dict getdef $m content ""] [dict get $m has_history] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {1 {} 1 {{original helo} {edit hello} {retract {}}}}
@@ -8075,10 +8077,10 @@ test message-revisions-own-edit \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m content body] [dict get $m has_history] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {hello 1 {{original helo} {edit hello}}}
@@ -8100,7 +8102,7 @@ test message-revisions-every-correction-in-order \
             }]
         }
         list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 dict get $r body
             }]
     } -result {b {a c b}}
@@ -8130,7 +8132,7 @@ test message-revisions-a-correction-twice-is-one-edit \
             }]
         }
         list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {hello {{original helo} {edit hello}}}
@@ -8142,7 +8144,7 @@ test message-revisions-own-correction-echoed-is-one-edit \
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         set target [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set corr [lindex [$::_client conn get_written] end]
         set cid [xsearch $corr -get @id]
         $::_client conn feed [j message -type chat -from $::acc {
@@ -8157,7 +8159,7 @@ test message-revisions-own-correction-echoed-is-one-edit \
             }
         }]
         list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {hello {{original helo} {edit hello}}}
@@ -8181,7 +8183,7 @@ test message-history-off-overwrites-and-wipes \
         set ts [msg_edit_then_retract]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m retracted] [dict getdef $m content ""] [dict exists $m has_history] \
-            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+            [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]
     } -result {1 {} 0 {}}
 
 test message-history-off-edit-keeps-nothing \
@@ -8191,10 +8193,10 @@ test message-history-off-edit-keeps-nothing \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict getdef [dict getdef $m content {}] body ""] [dict exists $m has_history] \
-            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+            [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]
     } -result {hello 0 {}}
 
 test message-history-turned-off-purges \
@@ -8203,12 +8205,12 @@ test message-history-turned-off-purges \
         set ts [msg_edit_then_retract]
         msg_store [list [msg_msg timestamp 7100000 chat_jid bob@example.com from_jid bob@example.com body gone]]
         tacky message clear_history -acc $acc -chat bob@example.com
-        set before [list [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]] \
+        set before [list [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]] \
             [llength [$::_client message messagestore archived]]]
         tacky setting set -key preserve_history -value 0
         set m [lindex [msg_store_latest alice@example.com] 0]
         list $before [dict exists $m has_history] \
-            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] \
+            [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] \
             [$::_client message messagestore archived]
     } -result {{3 1} 0 {} {}}
 
@@ -8226,7 +8228,7 @@ test message-history-turned-off-purges-every-account \
         set before [list [llength [{*}$ms2 revisions alice@example.com 8100000]] [llength [{*}$ms2 archived]]]
         tacky setting set -key preserve_history -value 0
         list $before [llength [{*}$ms2 revisions alice@example.com 8100000]] [llength [{*}$ms2 archived]] \
-            [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+            [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]]
     } -result {{2 1} 0 0 0}
 
 test message-history-swept-as-a-client-starts \
@@ -8252,9 +8254,9 @@ test message-history-on-off-on \
     {kept while on, purged when turned off, and kept again from the moment it is back on} \
     {*}$msg_common -body {
         set ts [msg_edit_then_retract]
-        set a [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+        set a [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]]
         tacky setting set -key preserve_history -value 0
-        set b [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+        set b [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]]
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id n1 {
             j origin-id -ns urn:xmpp:sid:0 -id n1
             j body -body "one"
@@ -8269,9 +8271,9 @@ test message-history-on-off-on \
             j body -body "three"
         }]
         set ts2 [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
-        list $a $b [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts2] {
+        list $a $b [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts2]] {
             list [dict get $r kind] [dict get $r body]
-        }] [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+        }] [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]]
     } -result {3 0 {{edit two} {edit three}} 0}
 
 test message-revisions-survive-a-new-store-object \
@@ -8315,10 +8317,10 @@ test message-revisions-own-retract \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "oops"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [llength [msg_store_latest alice@example.com]] [dict get $m retracted] [dict get $m has_history] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {1 1 1 {{original oops} {retract {}}}}
@@ -8334,7 +8336,7 @@ test message-revisions-pending-retraction \
         }]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m retracted] \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp [dict get $m timestamp]] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com [dict get $m timestamp]]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {1 {{original secret} {retract {}}}}
@@ -8375,23 +8377,23 @@ test message-edit-and-retract-refuse-a-peer-row \
         }]
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         $::_client conn clear
-        set ee [catch {tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "rewritten"} eerr eopts]
-        set e [catch {tacky message retract -acc $acc -chat alice@example.com -timestamp $ts} err]
+        set ee [catch {tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "rewritten"} eerr eopts]
+        set e [catch {tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]} err]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted] $e $err \
             $ee $eerr [dict get $eopts -errorcode]
     } -result {0 theirs 0 0 1 {Not our message: only its author retracts it} 1 {Not our message: only its author edits it} {TACKY_MESSAGE EDIT NOT_OURS}}
 
 test message-edit-of-no-message-says-so \
-    {an edit at a stamp no message is at is an error, NO_MESSAGE, and sends nothing} \
+    {an edit naming an id no message has is an error and sends nothing} \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         $::_client conn clear
-        set e [catch {$::_client message edit -chat alice@example.com -timestamp [expr {$ts + 1}] -body x} err opts]
-        list $e $err [dict get $opts -errorcode] [msg_written_messages]
-    } -result {1 {No such message to edit} {TACKY_MESSAGE EDIT NO_MESSAGE} 0}
+        set e [catch {$::_client message edit -chat alice@example.com -id no-such-row -body x} err opts]
+        list $e $err [msg_written_messages]
+    } -result {1 {no message no-such-row in alice@example.com} 0}
 
 # A correction refused after it went (an error naming the correction's id:
 # the peer's server, a gateway that cannot apply it) puts our row back as it
@@ -8412,7 +8414,7 @@ test message-edit-refused-rolls-back \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         set ::ev {}
         tacky listen message <Edited> {apply {{ev} { lappend ::ev Edited [dict get [dict get $ev -message] content body] }}}
@@ -8424,7 +8426,7 @@ test message-edit-refused-rolls-back \
         msg_refuse_edit $cid alice@example.com "No such message"
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m content body] [dict get $m edited] [dict get $m server_status] $::ev \
-            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]] {
                 list [dict get $r kind] [dict get $r body]
             }]
     } -result {helo 0 pending {Edited helo EditRefused 1 1 item-not-found {No such message}} {{original helo} {edit hello} {edit helo}}}
@@ -8435,10 +8437,10 @@ test message-edit-refused-after-a-newer-one-keeps-it \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "a"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "b"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         after 2
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "c"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "c"
         set ::ev 0
         tacky listen message <EditRefused> {apply {{ev} { incr ::ev }}}
         msg_refuse_edit $cid
@@ -8452,9 +8454,9 @@ test message-edit-refused-twice-edited-goes-back-to-the-first-edit \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "a"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "b"
         after 2
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "c"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "c"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         msg_refuse_edit $cid
         set m [lindex [msg_store_latest alice@example.com] 0]
@@ -8467,7 +8469,7 @@ test message-edit-refused-by-another-chat-or-unnamed-changes-nothing \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         msg_refuse_edit $cid mallory@example.com
         msg_refuse_edit not-$cid
@@ -8482,12 +8484,12 @@ test message-edit-refused-history-off-keeps-nothing \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
-        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "hello"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         msg_refuse_edit $cid
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m content body] [dict get $m edited] \
-            [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+            [llength [tacky message revisions -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]]]
     } -result {helo 0 0}
 
 # Helper: store an incoming room message and return its timestamp. Enters via
@@ -8516,7 +8518,7 @@ test message-moderate-sends-request {moderate asks the room to retract by stanza
     {*}$msg_common -body {
         set ts [msg_feed_room srv1]
         tacky message moderate -acc $acc -chat room@conf.example.com?join \
-            -timestamp $ts -reason spam
+            -id [row_id $acc room@conf.example.com?join $ts] -reason spam
         set req [lindex [$::_client conn get_written] end]
         list [xsearch $req moderate -ns urn:xmpp:message-moderate:1 -get @id] \
              [xsearch $req moderate reason -get body]
@@ -8528,7 +8530,7 @@ test message-moderate-error-maps-condition \
         set ts [msg_feed_room srv1]
         set got ""
         tacky message moderate -acc $acc -chat room@conf.example.com?join \
-            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+            -id [row_id $acc room@conf.example.com?join $ts] -onerror [list apply {{msg} { set ::got $msg }}]
         msg_fail_last_iq forbidden
         set got
     } -result {You do not have permission to delete messages in this room}
@@ -8540,7 +8542,7 @@ test message-moderate-refusal-without-onerror-is-a-method-error \
         set ::got NONE
         set me [method_errors {
             tacky message moderate -acc $acc -chat room@conf.example.com?join \
-                -timestamp $ts -command [list apply {{r} { set ::got $r }}]
+                -id [row_id $acc room@conf.example.com?join $ts] -command [list apply {{r} { set ::got $r }}]
             msg_fail_last_iq forbidden
         }]
         set e [lindex $me 0]
@@ -8552,7 +8554,7 @@ test message-moderate-error-unknown-condition {an unmapped condition still repor
         set ts [msg_feed_room srv1]
         set got ""
         tacky message moderate -acc $acc -chat room@conf.example.com?join \
-            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+            -id [row_id $acc room@conf.example.com?join $ts] -onerror [list apply {{msg} { set ::got $msg }}]
         msg_fail_last_iq service-unavailable
         set got
     } -result {The message could not be deleted}
@@ -8562,7 +8564,7 @@ test message-moderate-rejection-leaves-message-intact \
     {*}$msg_common -body {
         set ts [msg_feed_room srv1]
         tacky message moderate -acc $acc -chat room@conf.example.com?join \
-            -timestamp $ts -onerror [list apply {{msg} {}}]
+            -id [row_id $acc room@conf.example.com?join $ts] -onerror [list apply {{msg} {}}]
         msg_fail_last_iq forbidden
         dict get [lindex [msg_store_latest room@conf.example.com?join] 0] retracted
     } -result {0}
@@ -8572,7 +8574,7 @@ test message-moderate-success-is-silent {a successful moderation request does no
         set ts [msg_feed_room srv1]
         set got none
         tacky message moderate -acc $acc -chat room@conf.example.com?join \
-            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+            -id [row_id $acc room@conf.example.com?join $ts] -onerror [list apply {{msg} { set ::got $msg }}]
         set req [lindex [$::_client conn get_written] end]
         $::_client iq feed [j iq -type result -id [xsearch $req -get @id] \
             -from room@conf.example.com]
@@ -8593,7 +8595,7 @@ test message-moderate-answers-once-when-the-room-accepts \
     {moderate answers its caller once, with success, only when the room's IQ result arrives} \
     {*}$msg_common -body {
         set ts [msg_feed_room srv1]
-        msg_moderate_call -chat room@conf.example.com?join -timestamp $ts
+        msg_moderate_call -chat room@conf.example.com?join -id [row_id $::acc room@conf.example.com?join $ts]
         set before $::replies
         set req [lindex [$::_client conn get_written] end]
         $::_client iq feed [j iq -type result -id [xsearch $req -get @id] \
@@ -8605,17 +8607,17 @@ test message-moderate-answers-once-when-the-room-refuses \
     {a moderation the room rejects answers its caller once, with the error} \
     {*}$msg_common -body {
         set ts [msg_feed_room srv1]
-        msg_moderate_call -chat room@conf.example.com?join -timestamp $ts
+        msg_moderate_call -chat room@conf.example.com?join -id [row_id $::acc room@conf.example.com?join $ts]
         msg_fail_last_iq forbidden
         set ::replies
     } -result {{error {You do not have permission to delete messages in this room}}}
 
 test message-moderate-of-no-message-is-one-error \
-    {moderating a stamp with no message answers one error and asks the room nothing} \
+    {moderating an id no message has answers one error and asks the room nothing} \
     {*}$msg_common -body {
         msg_feed_room srv1
         $::_client conn clear
-        msg_moderate_call -chat room@conf.example.com?join -timestamp 1
+        msg_moderate_call -chat room@conf.example.com?join -id no-such-row
         list [llength $::replies] [lindex $::replies 0 0] \
             [llength [$::_client conn get_written]]
     } -result {1 error 0}
@@ -9177,7 +9179,7 @@ test message-mds-published-with-displayed {mark_displayed also publishes the rea
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set pubs {}
         foreach s [$::_client conn get_written] {
             if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend pubs $s }
@@ -9221,9 +9223,9 @@ test message-quiet-a-read-during-a-sync-goes-at-once \
     -body {
         msg_two_markable
         msg_ready
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [msg_displayed_out]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set again [msg_displayed_out]
         msg_catchup_finish {}
         list $first $again [msg_displayed_out]
@@ -9318,7 +9320,7 @@ test message-mds-published-when-markers-are-off \
         msg_contact alice@example.com
         [$::_client cget -owner] setting set -key send_chat_markers -value 0
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1 raw_xml $::msg_markable_xml]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         list [llength [mds_publishes]] [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
     } -result {1 0}
 
@@ -9327,7 +9329,7 @@ test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set refuse {apply {{iq} {
             $::_client iq feed [j iq -type error -id [xsearch $iq -get @id] {
                 j error -type cancel {
@@ -9366,7 +9368,7 @@ test message-mds-not-published-where-pep-has-no-publish-options \
             }
         }]
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         llength [mds_publishes]
     } -result {0}
 
@@ -9375,7 +9377,7 @@ test message-mds-not-published-without-a-stanza-id {a message the server never a
     -body {
         msg_contact alice@example.com
         msg_store [list [msg_msg timestamp 5200000 origin_id oid2 server_id "" raw_xml $::msg_markable_xml]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
         set n 0
         foreach s [$::_client conn get_written] {
             if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { incr n }
@@ -9399,7 +9401,7 @@ test message-mds-read-up-to-our-reply-publishes-the-peers-message \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 body reply]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
         mds_published_ids
     } -result {sid1}
 
@@ -9410,7 +9412,7 @@ test message-mds-our-reply-with-a-stanza-id-is-not-the-read-point \
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 \
                 server_id sid-own body reply]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
         mds_published_ids
     } -result {sid1}
 
@@ -9422,7 +9424,7 @@ test message-mds-room-read-up-to-our-message-publishes-the-occupants \
                 timestamp 5100000 origin_id oid1 server_id room-sid1] \
             [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/me \
                 timestamp 5200000 own_id own2 origin_id own2 server_id room-own]]
-        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 5200000]
         mds_published_ids
     } -result {room-sid1}
 
@@ -9433,7 +9435,7 @@ test message-mds-nothing-published-when-only-our-messages-have-ids \
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id ""] \
             [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 \
                 server_id sid-own body reply]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
         llength [mds_publishes]
     } -result {0}
 
@@ -9515,7 +9517,7 @@ test message-catchup-own-row-never-moves-the-read-point-back {paging back throug
     {*}$msg_emit_common \
     -body {
         msg_store [list [msg_msg timestamp 1704067300000000 server_id sx1]]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 1704067300000000
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1704067300000000]
         msg_catchup [dict create complete 1 messages [list \
             [mam_result id co2 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body old-mine]]]
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
@@ -9554,7 +9556,7 @@ test message-clearhistory-one-chat {clear_history empties one chat from view, it
         # A batch is one chat's, so bob's row goes in on its own.
         msg_store [list [msg_msg timestamp 6100000 body a] [msg_msg timestamp 6200000 body b]]
         msg_store [list [msg_msg timestamp 6300000 chat_jid bob@example.com from_jid bob@example.com body c]]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 6200000
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 6200000]
         set n [tacky message clear_history -acc $acc -chat alice@example.com]
         list $n [$::_client message messagestore count alice@example.com] \
             [$::_client message messagestore count bob@example.com] \
@@ -9578,7 +9580,7 @@ test message-retractions-emit-no-removed \
         }]
         tacky message send -acc $acc -chat alice@example.com -body "mine"
         set ts [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
-        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message retract -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
         list [llength [msg_emitted message <Retracted>]] [msg_emitted message <Removed>] \
             [$::_client message messagestore count alice@example.com message]
     } -result {2 {} 2}
@@ -9631,7 +9633,7 @@ test message-forward-text-plaintext-wire \
         $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
         list [xsearch $stanza -get @to] [xsearch $stanza -get @type] \
@@ -9650,7 +9652,7 @@ test message-forward-answers-the-new-rows-stamp \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
-        set ts [tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com]
+        set ts [tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com]
         set row [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] end]
         expr {[string is entier -strict $ts] && $ts == [dict get $row timestamp]}
     } -result 1
@@ -9664,7 +9666,7 @@ test message-forward-inner-message-is-jabber-client \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set inner [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0 message] 0]
         dict set stanza ns jabber:client
@@ -9681,7 +9683,7 @@ test message-forward-text-fallback-covers-only-the-line \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         reply::strip_fallback $stanza [xsearch $stanza body -get body] urn:xmpp:forward:0
     } -result {hello there}
@@ -9692,7 +9694,7 @@ test message-forward-row-keeps-the-source \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set m [$::_client message ParseMessage [fwd_as_received] \
             -chat_jid $acc -timestamp 5000000 -server_id ""]
@@ -9760,7 +9762,7 @@ test message-forward-text-plaintext-row \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         list [dict get $row content body] [dict get $row forward_author] \
              [dict get $row forward_from] [dict get $row forward_date] \
@@ -9773,7 +9775,7 @@ test message-forward-name-falls-back-to-nothing \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hi" \
             from_jid carol@example.com/pc chat_jid carol@example.com]]
-        tacky message forward -acc $acc -chat carol@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat carol@example.com -id [row_id $acc carol@example.com 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         list [dict get $row forward_author] [dict get $row forward_from]
     } -result {carol@example.com carol@example.com}
@@ -9785,7 +9787,7 @@ test message-forward-room-row-names-the-nick \
         msg_store [list [msg_msg timestamp 1000000 body "from the room" \
             chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat room@muc.example.com?join -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set fwd [lindex [xsearch [lindex [$::_client conn get_written] end] \
             forwarded -ns urn:xmpp:forward:0] 0]
@@ -9801,7 +9803,7 @@ test message-forward-round-trips \
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set m [$::_client message ParseMessage [fwd_as_received] \
             -chat_jid $acc -timestamp 5000000 -server_id ""]
         set fw [dict get $m forward]
@@ -9817,7 +9819,7 @@ test message-forward-media-wire \
             attachments [list [dict create url $url path "" type file name note.ogg \
                 size 1234 mime audio/ogg kind voice duration 3200]]]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
         list [xsearch $stanza body -get body] \
@@ -9837,7 +9839,7 @@ test message-forward-media-row \
         msg_store [list [msg_msg timestamp 2000000 body $url \
             attachments [list [dict create url $url path /tmp/cached-note.ogg type file \
                 name note.ogg size 1234 mime audio/ogg kind voice duration 3200]]]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set att [lindex [dict get $row content attachments] 0]
         list [dict get $row content type] [dict get $row content caption] \
@@ -9855,7 +9857,7 @@ test message-forward-media-round-trips \
             attachments [list [dict create url $url path "" type file name note.ogg \
                 size 1234 mime audio/ogg kind voice duration 3200]]]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set m [$::_client message ParseMessage [fwd_as_received] \
             -chat_jid $acc -timestamp 5000000 -server_id ""]
         set att [lindex [dict get $m attachments] 0]
@@ -9934,7 +9936,7 @@ test message-forward-of-a-received-forward-keeps-the-original \
             }
         }
         $::_client conn clear
-        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat dave@example.com -id [row_id $acc dave@example.com 3000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
         list [string equal [xsearch $stanza body -get body] "↪ Forwarded from Carol C\n\nsee you"] \
@@ -9953,7 +9955,7 @@ test message-forward-of-a-received-forward-row-and-reader \
             j message -ns jabber:client -type chat -from carol@example.com/phone { j body -body "see you" }
         }
         $::_client conn clear
-        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat dave@example.com -id [row_id $acc dave@example.com 3000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set m [$::_client message ParseMessage [fwd_as_received] \
             -chat_jid $acc -timestamp 5000000 -server_id ""]
@@ -9971,11 +9973,11 @@ test message-forward-of-our-own-forward-keeps-the-original \
         $::_client omemo set_enabled -jid erin@example.com -value 0
         $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set first [fwd_row bob@example.com]
         $::_client conn clear
         tacky message forward -acc $acc -chat bob@example.com \
-            -timestamp [dict get $first timestamp] -to erin@example.com
+            -id [row_id $acc bob@example.com [dict get $first timestamp]] -to erin@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
         set row [fwd_row erin@example.com]
@@ -9995,7 +9997,7 @@ test message-forward-of-a-forward-in-a-room \
             forward [dict create name carol from room@muc.example.com/carol date 7 \
                 peer room@muc.example.com id "" orig_id ""]]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat room@muc.example.com?join -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set inner [lindex [xsearch [lindex [$::_client conn get_written] end] \
             forwarded -ns urn:xmpp:forward:0 message] 0]
@@ -10015,7 +10017,7 @@ test message-forward-of-a-gateway-forward-with-a-name-alone \
             }
         } "Hidden Person"
         $::_client conn clear
-        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat dave@example.com -id [row_id $acc dave@example.com 3000000] -to bob@example.com
         set stanza [lindex [$::_client conn get_written] end]
         set inner [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0 message] 0]
         set row [fwd_row bob@example.com]
@@ -10063,7 +10065,7 @@ test message-forward-omemo-parks-pending \
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         list [llength [$::_client conn get_written]] [dict get $row server_status] \
              [dict get $row encryption] [dict get $row forward_from] [dict get $row content body]
@@ -10085,7 +10087,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
         }
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
             set stanza [lindex [$::_client conn get_written] end]
             set xml [::tacky::core::xml::write $stanza]
             lassign $::_enc_seen plain extra
@@ -10123,7 +10125,7 @@ test message-forward-omemo-media-describes-the-share-inside \
         }
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
             set stanza [lindex [$::_client conn get_written] end]
             lassign $::_enc_seen plain extra
             set sfs [lindex [lsearch -inline -index 1 [lmap n $extra {list $n [dict get $n tag]}] file-sharing] 0]
@@ -10156,7 +10158,7 @@ test message-forward-aesgcm-into-plaintext-reuploads \
                 size 4 mime image/png kind "" duration 0]]]]
         $::_client conn clear
         # Upload stalls at discovery (mock server never replies) -> stays uploading.
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set att [lindex [dict get $row content attachments] 0]
         set res [list [fwd_messages_written] [dict get $row server_status] \
@@ -10175,7 +10177,7 @@ test message-forward-aesgcm-reupload-completes \
             attachments [list [dict create url $fwd_aesgcm path $tmp type image name pic.png \
                 size 4 mime image/png kind "" duration 0]]]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         set att [lindex [dict get $row content attachments] 0]
         $::_client message OnForwardUploaded bob@example.com [dict get $row own_id] \
@@ -10229,12 +10231,12 @@ test message-forward-order-omemo-keys-arrive-midway \
         fwd_order_stub
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 4000000] -to bob@example.com
             # The keys are in: the last forward would have gone at once,
             # ahead of the two parked; it takes them with it, first.
             set ::_fwd_ready 1
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 5000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5000000] -to bob@example.com
             tacky message send -acc $acc -chat bob@example.com -body comment
             set early $::_fwd_sealed
             # The keys' own event finds nothing left to send.
@@ -10256,7 +10258,7 @@ test message-forward-order-held-until-keys \
             $::_client conn clear
             set ::_fwd_ready 1
             set ::_fwd_stuck one
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
             tacky message send -acc $acc -chat bob@example.com -body comment
             set early [list $::_fwd_sealed [fwd_messages_written]]
             set ::_fwd_stuck ""
@@ -10278,9 +10280,9 @@ test message-forward-order-terminal-releases \
             $::_client conn clear
             set ::_fwd_ready 1
             set ::_fwd_stuck one
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
             set first [dict get [fwd_row bob@example.com] own_id]
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 4000000] -to bob@example.com
             tacky message send -acc $acc -chat bob@example.com -body comment
             set early $::_fwd_sealed
             $::_client message MarkOutgoingFailed bob@example.com $first encrypt
@@ -10301,10 +10303,10 @@ test message-forward-order-behind-reupload \
                 size 4 mime image/png kind "" duration 0]]] \
             [msg_msg timestamp 3000000 body two]]
         $::_client conn clear
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         set row [lindex [lmap r [msg_store_latest bob@example.com] {
             if {[dict get $r server_status] ne "uploading"} continue; set r}] 0]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
         tacky message send -acc $acc -chat bob@example.com -body comment
         set early [fwd_messages_written]
         set att [lindex [dict get $row content attachments] 0]
@@ -10342,10 +10344,10 @@ test message-forward-order-room-comment-first \
         try {
             $::_client conn clear
             tacky message send -acc $acc -chat room@conf.example.com?join -body comment
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to room@conf.example.com?join
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to room@conf.example.com?join
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to room@conf.example.com?join
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 4000000] -to room@conf.example.com?join
             set ::_fwd_ready 1
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 5000000 -to room@conf.example.com?join
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5000000] -to room@conf.example.com?join
             set tos [lsort -unique [lmap s [$::_client conn get_written] {
                 if {[dict get $s tag] ne "message"} continue
                 dict get $s attrs to
@@ -10373,7 +10375,7 @@ test message-forward-aesgcm-copy-refused-fails-the-row \
             return [dict create downloaded 1]
         }
         try {
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             rename ::tacky_file::Snit_methoddescribe {}
             rename ::tacky_file::Snit_methoddescribe.real ::tacky_file::Snit_methoddescribe
@@ -10447,7 +10449,7 @@ test message-forward-omemo-file-into-plain-room-carries-no-key \
         fwd_stub_files -plain $plain
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 \
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] \
                 -to room@muc.example.com?join
         } finally {
             fwd_unstub_files
@@ -10499,7 +10501,7 @@ test message-forward-reupload-redraws-the-row-with-the-url \
             set ::_fwd_edited $m
         }}}
         try {
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 \
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] \
                 -to room@muc.example.com?join
         } finally {
             tacky unlisten fwdseen
@@ -10531,7 +10533,7 @@ test message-forward-reupload-keeps-the-caption \
         }}}
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             tacky unlisten fwdcap
             tacky unlisten fwdcap2
@@ -10557,7 +10559,7 @@ test message-forward-aesgcm-not-downloaded-fetches-first \
         fwd_stub_files -downloaded 0 -plain $plain
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             fwd_unstub_files
         }
@@ -10584,7 +10586,7 @@ test message-forward-aesgcm-download-failed-fails-the-row \
         }
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             fwd_unstub_files
         }
@@ -10609,7 +10611,7 @@ test message-forward-aesgcm-into-omemo-reuses-the-url \
         fwd_stub_files
         try {
             $::_client conn clear
-            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             fwd_unstub_files
             rename ::tacky_omemo::Snit_methodencrypt_message {}
@@ -10664,7 +10666,7 @@ test message-forward-retry-rebuilds-the-wrapper \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000] -to bob@example.com
         set row [fwd_row bob@example.com]
         $::_client conn clear
         # A later stream's retry: the row is no longer on the wire.
@@ -10844,11 +10846,11 @@ test message-thread-id-picks-the-reply-id {thread_id names the root by the id a 
                         [msg_msg timestamp 2000000 body b server_id s2 origin_id o2 thread o1]]
         msg_store [list [msg_msg timestamp 3000000 chat_jid room@muc.example.com?join \
                         from_jid room@muc.example.com/bob body c server_id room-s3 origin_id o3]]
-        list [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 1000000] \
-             [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 2000000] \
-             [tacky message thread_id -acc $acc -chat room@muc.example.com?join -timestamp 3000000] \
-             [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 9000000]
-    } -result {{thread o1 parent {}} {thread o2 parent o1} {thread room-s3 parent {}} {thread {} parent {}}}
+        list [tacky message thread_id -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1000000]] \
+             [tacky message thread_id -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000]] \
+             [tacky message thread_id -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 3000000]] \
+             [catch {tacky message thread_id -acc $acc -chat alice@example.com -id no-such-row}]
+    } -result {{thread o1 parent {}} {thread o2 parent o1} {thread room-s3 parent {}} 1}
 
 test message-thread-retry-keeps-thread {RetrySend rebuilds the <thread/> from the row} \
     {*}$msg_common -body {
@@ -10871,7 +10873,7 @@ test message-thread-edit-keeps-thread {a correction of a threaded message carrie
         tacky message send -acc $acc -chat alice@example.com -body typo -thread 3d0f2b5e-uuid -thread_parent P0
         set row [msg_row {thread 3d0f2b5e-uuid}]
         $::_client conn clear
-        tacky message edit -acc $acc -chat alice@example.com -timestamp [dict get $row timestamp] -body fixed
+        tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com [dict get $row timestamp]] -body fixed
         set s [lindex [$::_client conn get_written] end]
         list [string equal [xsearch $s replace -ns urn:xmpp:message-correct:0 -get @id] [dict get $row own_id]] \
              [xsearch $s thread -get body] [xsearch $s thread -get @parent] [xsearch $s body -get body]
@@ -12296,7 +12298,7 @@ test message-pm-reference-id-is-the-origin-id \
             from_jid room@muc.example.com/alice timestamp 2000000 \
             server_id our-archive-id origin_id alice-oid body hi]]
         list [$::_client message ReferenceId room@muc.example.com/alice 2000000] \
-             [dict get [$::_client message thread_id -chat room@muc.example.com/alice -timestamp 2000000] thread]
+             [dict get [$::_client message thread_id -chat room@muc.example.com/alice -id [row_id_of $::_client room@muc.example.com/alice 2000000]] thread]
     } -result {alice-oid alice-oid}
 
 test message-pm-room-reference-id-stays-the-stanza-id \
@@ -12343,7 +12345,7 @@ test message-pm-own-retraction-goes-out \
         tacky message send -acc $acc -chat room@muc.example.com/alice -body "oops"
         set ts [dict get [lindex [msg_store_latest room@muc.example.com/alice] 0] timestamp]
         $::_client conn clear
-        tacky message retract -acc $acc -chat room@muc.example.com/alice -timestamp $ts
+        tacky message retract -acc $acc -chat room@muc.example.com/alice -id [row_id $acc room@muc.example.com/alice $ts]
         set s [lindex [$::_client conn get_written] end]
         list [xsearch $s -get @to] [xsearch $s -get @type] \
              [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] ne ""}]
@@ -12373,7 +12375,7 @@ test message-mds-room-read-point-is-published \
     -body {
         msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
             timestamp 5100000 origin_id oid1 server_id room-sid1]]
-        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 5100000]
         set pubs {}
         foreach s [$::_client conn get_written] {
             if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend pubs $s }
@@ -12427,7 +12429,7 @@ test message-mds-pm-read-point-is-published \
     -body {
         msg_store [list [msg_msg chat_jid room@muc.example.com/alice from_jid room@muc.example.com/alice \
             timestamp 5100000 origin_id oid1 server_id ps1]]
-        tacky message mark_displayed -acc $acc -chat room@muc.example.com/alice -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com/alice -id [row_id $acc room@muc.example.com/alice 5100000]
         set p [lindex [mds_publishes] 0]
         list [xsearch $p pubsub publish item -get @id] \
             [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
@@ -12511,10 +12513,10 @@ test message-mds-point-another-client-set-is-published-over {a read point we pub
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [llength [mds_publishes]]
         msg_mds_event alice@example.com $acc sid0
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         list $first [llength [mds_publishes]]
     } -result {1 2}
 
@@ -12523,13 +12525,13 @@ test message-mds-same-item-not-published-twice \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [llength [mds_publishes]]
         $::_client iq feed [j iq -type error -id [xsearch [lindex [mds_publishes] 0] -get @id] {
             j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         list $first [llength [mds_publishes]]
     } -result {1 2}
 
@@ -12539,8 +12541,8 @@ test message-mds-never-published-behind-the-read-point \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 origin_id oid2 server_id sid2]]
-        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 5200000
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         mds_published_ids
     } -result {sid2}
 
@@ -12750,7 +12752,7 @@ test message-forward-omemo-file-parked-is-never-downgraded-into-the-clear \
         msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
             attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
                 size 13 mime image/png kind "" duration 0]]]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         lassign [fwd_retry_downgraded] written status reason
         list [llength $written] [string first aesgcm $written] $status $reason
     } -result {0 -1 failed encrypt}
@@ -12760,7 +12762,7 @@ test message-forward-plain-text-parked-is-downgraded-as-before \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "plain original"]]
-        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 3000000] -to bob@example.com
         lassign [fwd_retry_downgraded] written status reason
         list [llength $written] [expr {[string first "plain original" $written] >= 0}] $reason
     } -result {1 1 {}}

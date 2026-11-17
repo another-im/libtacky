@@ -505,7 +505,7 @@ test jinglefile-upload-failure-asks-with-the-fallback-off {with file_direct_fall
         update
         set failed [lindex [::ftt::events c message <Status>] end]
         set sids [llength [::ftt::sids c]]
-        set again [c message send_direct -chat $::ftt::RBARE -timestamp $ts]
+        set again [c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]]
         update
         set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
         list [dict get $failed -server_status] [dict get $failed -error] [dict get $failed -direct] \
@@ -528,7 +528,7 @@ test jinglefile-upload-failure-no-device-says-so {a failed upload to a contact w
         update
         set st [lindex [::ftt::events c message <Status>] end]
         lappend out [dict get $st -direct] \
-            [catch {c message send_direct -chat $::ftt::RBARE -timestamp $ts} err] $err
+            [catch {c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]} err] $err
     }
     tacky setting set -key file_direct_fallback -value ""
     set out
@@ -549,7 +549,7 @@ test jinglefile-upload-failure-no-offer-in-a-room-or-to-a-gateway {a room's fail
             update
             set st [lindex [::ftt::events c message <Status>] end]
             lappend out [dict get $st -server_status] [dict exists $st -direct] \
-                [catch {c message send_direct -chat $chat -timestamp $ts}]
+                [catch {c message send_direct -chat $chat -id [row_id_of c $chat $ts]}]
         }
         lappend out [c message DirectOffer room@conference.capulet.lit 1000] \
             [c message DirectOffer stranger@montague.lit 1000] \
@@ -2564,7 +2564,7 @@ test jinglefile-request-direct-asks-again {a declined offer's file is asked for 
     lassign [::ftt::declined_offer] path ts
     set before [dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] p2p_state]
     set ::ftt::Wire(d) {}
-    set id [d file request_direct -chat $::ftt::JBARE -timestamp $ts]
+    set id [d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]]
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
     set init [lindex [::ftt::jingles d session-initiate] 0]
     set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
@@ -2603,7 +2603,7 @@ test jinglefile-retry-of-a-declined-file-offers-it-again {retry_upload on a decl
     c conn clear
     set ::ftt::Wire(c) {}
     set ::tacky_tap_offers 0
-    set back [c message retry_upload -chat $::ftt::RBARE -timestamp $cts]
+    set back [c message retry_upload -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $cts]]
     set asked [::ftt::upload_asked c]
     ::ftt::pump
     set during [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
@@ -2625,7 +2625,7 @@ test jinglefile-retry-of-a-declined-file-with-no-device-is-refused {retry_upload
     set cts [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] timestamp]
     c conn feed [j presence -from $::ftt::RFULL -type unavailable]
     c conn clear
-    set rc [catch {c message retry_upload -chat $::ftt::RBARE -timestamp $cts} err]
+    set rc [catch {c message retry_upload -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $cts]} err]
     set asked [::ftt::upload_asked c]
     ::ftt::pump
     set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
@@ -2639,7 +2639,7 @@ test jinglefile-request-for-a-file-no-longer-held {a request for a file its send
     lassign [::ftt::declined_offer] path ts
     file delete -- $path
     set ::ftt::Wire(c) {}
-    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]
     ::ftt::until {[llength [::ftt::sids d]] == 0} 200
     set term [lindex [::ftt::jingles c session-terminate] 0]
     set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
@@ -2717,11 +2717,12 @@ test jinglefile-request-direct-refusals {request_direct refuses a row that is no
     {*}$::ftt::common -body {
     lassign [::ftt::declined_offer] path ts
     set out {}
-    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp 12345} e] $e
-    d file request_direct -chat $::ftt::JBARE -timestamp $ts
-    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp $ts} e] $e
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -id no-such-row} e] \
+        [expr {$e eq "no message no-such-row in $::ftt::JBARE" ? "no such message" : $e}]
+    d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]} e] $e
     ::ftt::until {[llength [::ftt::sids d]] == 0} 400
-    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp $ts} e] $e
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]} e] $e
 } -result {1 {no such message} 1 {a transfer of it is in progress} 1 {not a direct offer still without its file}}
 
 test jinglefile-request-direct-over-the-data-channel {a request over the data channel: the requester offers the channel, the device holding the file answers and sends on it} \
@@ -2737,7 +2738,7 @@ test jinglefile-request-direct-over-the-data-channel {a request over the data ch
     ::ftt::pump
     tacky setting set -key attachment_autofetch_max -value ""
     set ts [dict get $offered -message]
-    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]
     ::ftt::pump
     set sid [lindex [::ftt::sids d] 0]
     mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
@@ -2868,7 +2869,7 @@ test jinglefile-request-carries-the-range {a request for a file whose start is k
     set f [open $part wb]; puts -nonewline $f [string range [::ftt::read_file $path] 0 4999]; close $f
     d jinglefile StatePut p2p_partial $key $part
     set ::ftt::Wire(d) {}
-    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
     set init [lindex [::ftt::jingles d session-initiate] 0]
     set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
@@ -2997,7 +2998,7 @@ test jinglefile-upload-needed-for-a-host-without-http {a host that cannot upload
     set needed [lindex [::ftt::events c message <UploadNeeded>] end]
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
     c conn clear
-    c message uploaded -chat $::ftt::RBARE -timestamp [dict get $row timestamp] \
+    c message uploaded -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE [dict get $row timestamp]] \
         -url https://files.capulet.lit/pic.png
     update
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]

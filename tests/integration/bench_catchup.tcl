@@ -811,9 +811,9 @@ namespace eval ::bench::catchup {
             incr sends
             if {$i % 10 == 9} {
                 set row [newestRow $u@$HOST $ME]
-                $peer message edit -chat $ME -timestamp [dict get $row timestamp] -body "$u says $i (edited)"
+                $peer message edit -chat $ME -id [row_id_of $peer $ME [dict get $row timestamp]] -body "$u says $i (edited)"
                 incr sends
-                catch {$peer message react -chat $ME -timestamp [dict get $row timestamp] -emoji "👍"}
+                catch {$peer message react -chat $ME -id [row_id_of $peer $ME [dict get $row timestamp]] -emoji "👍"}
             }
             [tacky client juliet@$HOST] muc say -jid $ROOM -body "room line $i"
             if {$i % 50 == 49} {

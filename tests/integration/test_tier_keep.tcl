@@ -259,8 +259,8 @@ namespace eval ::test::tierkeep {
         variable T
         until {[set r [row $T $chat $body]] ne "" && [dict get $r server_id] ne ""} 20000
         set r [row $T $chat $body]
-        $T message mark_own_read -chat $chat -timestamp [dict get $r timestamp]
-        $T message mark_displayed -chat $chat -timestamp [dict get $r timestamp]
+        $T message mark_own_read -chat $chat -id [row_id_of $T $chat [dict get $r timestamp]]
+        $T message mark_displayed -chat $chat -id [row_id_of $T $chat [dict get $r timestamp]]
     }
 
     proc setupMds {} {

@@ -604,7 +604,7 @@ namespace eval ::test::mx_int {
             set got [until { retractedOf $acc $evid } 1]
             set row [rowOf $acc $evid]
             list $got [expr {[llength [rows $acc [bobJid]]] == $n}] \
-                [lindex [lmap v [$acc message revisions -chat [bobJid] -timestamp [dict get $row timestamp]] { dict get $v body }] 0]
+                [lindex [lmap v [$acc message revisions -chat [bobJid] -id [row_id_of $acc [bobJid] [dict get $row timestamp]]] { dict get $v body }] 0]
         } -result {1 1 {echo: but soft}}
 
     test matrix-int-a-file-from-bob-is-fetched-and-decrypted \

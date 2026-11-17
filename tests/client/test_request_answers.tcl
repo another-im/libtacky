@@ -128,12 +128,12 @@ test answers-iq-respond {iq respond answers once the response is written} \
         list [llength $::ra_got] [xsearch $out -get @id] [xsearch $out -get @type]
     } -result {1 q1 result}
 
-test answers-message-retryupload {message retry_upload answers, even when there is nothing to retry} \
+test answers-message-retryupload {message retry_upload answers, an error for an id no row has} \
     {*}$answers_common \
     -body {
-        c message retry_upload -chat a@example.com -timestamp 1 -command [ra_cmd] -onerror [ra_err]
+        c message retry_upload -chat a@example.com -id no-such-row -command [ra_cmd] -onerror [ra_err]
         set ::ra_got
-    } -result {{ok {}}}
+    } -result {{err {no message no-such-row in a@example.com}}}
 
 test answers-message-sendfile {message send_file of an uploaded url answers once the row is stored, with the row's timestamp} \
     {*}$answers_common \

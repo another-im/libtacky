@@ -486,7 +486,7 @@ test ds-resend-too-large-fails-again {resending a too-large message fails it aga
         c.conn set_max_bytes 500
         set ts [c message send -chat bob@example.com -body [string repeat x 1000]]
         ds_status_events
-        c message resend -chat bob@example.com -timestamp $ts
+        c message resend -chat bob@example.com -id [row_id_of c bob@example.com $ts]
         list $::ds_statuses [llength [c.conn get_written]]
     } -result {{{pending {}} {failed too-large}} 0}
 

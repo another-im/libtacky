@@ -549,7 +549,7 @@ namespace eval ::test::message_int {
             set ev [sendAndReceive "to be forwarded"]
             set ts [dict get $ev -message timestamp]
             set got [awaitEvent message <New> -acc $JULIET -jid $ROMEO {
-                tacky message forward -acc $ROMEO -chat $JULIET -timestamp $ts -to $JULIET
+                tacky message forward -acc $ROMEO -chat $JULIET -id [row_id $ROMEO $JULIET $ts] -to $JULIET
             }]
             set row [ms $JULIET rowAt $ROMEO [dict get $got -message timestamp]]
             list [dict get $got -message forward_from] \

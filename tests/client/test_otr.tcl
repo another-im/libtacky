@@ -285,18 +285,18 @@ test otr-edit-and-retract-go-through-the-session \
         set ts [c message send -chat $::otrt::RFULL -body "helo"]
         ::otrt::pump
         set ::otrt::Wire(c) {}
-        c message edit -chat $::otrt::RFULL -timestamp $ts -body "hello"
+        c message edit -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -body "hello"
         ::otrt::pump
         set edited [::otrt::bodies d $::otrt::JFULL]
         set replace [xsearch [lindex $::otrt::Wire(c) 0] replace -ns urn:xmpp:message-correct:0 -get @id]
         set ::otrt::Wire(c) {}
-        c message retract -chat $::otrt::RFULL -timestamp $ts
+        c message retract -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts]
         ::otrt::pump
         set retract [xsearch [lindex $::otrt::Wire(c) 0] retract -ns urn:xmpp:message-retract:1 -get @id]
         set row [lindex [d message messagestore rows $::otrt::JFULL] 0]
         set kept [lmap side {c d} jid [list $::otrt::RFULL $::otrt::JFULL] {
             set r [lindex [$side message messagestore rows $jid] 0]
-            lmap v [$side message revisions -chat $jid -timestamp [dict get $r timestamp]] {
+            lmap v [$side message revisions -chat $jid -id [row_id_of $side $jid [dict get $r timestamp]]] {
                 list [dict get $v kind] [dict get $v body]
             }
         }]
@@ -314,10 +314,10 @@ test otr-what-otr-cannot-carry-is-refused \
         c conn clear
         set out {}
         lappend out [::otrt::code {c message send_file -chat $::otrt::RFULL -url https://capulet.lit/a.png -name a.png -size 5 -mime image/png}]
-        lappend out [::otrt::code {c message react -chat $::otrt::RFULL -timestamp $ts -emoji 👍}]
+        lappend out [::otrt::code {c message react -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -emoji 👍}]
         lappend out [::otrt::code {c message send_location -acc $::otrt::JBARE -jid $::otrt::RFULL -lat 45.4 -lon 10.9}]
-        lappend out [::otrt::code {c message forward -chat $::otrt::RFULL -timestamp $ts -to $::otrt::RBARE}]
-        lappend out [::otrt::code {c message forward -chat $::otrt::RBARE -timestamp $plainTs -to $::otrt::RFULL}]
+        lappend out [::otrt::code {c message forward -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -to $::otrt::RBARE}]
+        lappend out [::otrt::code {c message forward -chat $::otrt::RBARE -id [row_id_of c $::otrt::RBARE $plainTs] -to $::otrt::RFULL}]
         lappend out [llength [c conn get_written]]
     } -result {{OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} 0}
 
@@ -330,7 +330,7 @@ test otr-no-chat-state-marker-or-read-point-leaves \
         c conn clear
         set ts [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] timestamp]
         c message chat_state -chat $::otrt::RFULL -state composing
-        c message mark_displayed -chat $::otrt::RFULL -timestamp $ts
+        c message mark_displayed -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts]
         update
         list [llength [c conn get_written]] [dict get [c message own_read -chat $::otrt::RFULL] unread]
     } -result {0 0}
@@ -656,7 +656,9 @@ test otr-a-secret-chat-mark-unread-stays-here \
         set marked [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
         c chatlist applyRemoteMarks [expr {[clock microseconds] + 60000000}] [list a@x.lit 5]
         set through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
-        c message mark_own_read -chat $::otrt::RFULL -timestamp 1
+        # A row to read up to (1.3.0 names it by its id, no bare stamp).
+        set mts [c message send -chat $::otrt::RFULL -body "read here"]
+        c message mark_own_read -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $mts]
         list $marked [string match "*$::otrt::RFULL*" $xml] $pub [expr {$ts eq "" || $ts == 0}] \
             $through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread] \
             [dict keys [c setting get -key chatlist_unread]]
@@ -872,7 +874,7 @@ test otr-a-changed-fingerprint-holds-the-chat-until-seen \
         lappend out [::otrt::code {c message send -chat $::otrt::RFULL -body "held"}]
         set row [lindex [c message messagestore rows $::otrt::RFULL] end]
         lappend out [dict get $row server_status] [dict get $row fail_reason] \
-            [::otrt::code {c message edit -chat $::otrt::RFULL -timestamp $ts0 -body "x"}] \
+            [::otrt::code {c message edit -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts0] -body "x"}] \
             [llength [c conn get_written]]
         c otr verify -jid $::otrt::RFULL -fingerprint $newFp -value 0
         lappend out [dict get [::otrt::last $::otrt::JBARE otr <State>] -fingerprint_changed]
@@ -1038,7 +1040,7 @@ test otr-without-sm-a-row-is-settled-once-written \
         c message RetryPending
         lappend out [llength [::otrt::messages c]]
         c conn clear
-        c message edit -chat $::otrt::RFULL -timestamp $ts -body "once more"
+        c message edit -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -body "once more"
         set id [xsearch [lindex [::otrt::messages c] 0] -get @id]
         if {$id eq ""} { error "no correction went out" }
         lappend out [c message IsWired $id]
@@ -1097,7 +1099,7 @@ test otr-turning-otr-off-ends-every-live-session \
             [::otrt::state d $::otrt::JFULL] [dict get [d otr state -jid $::otrt::JFULL] by]]
         c conn clear
         lappend out [::otrt::code {c message send -chat $::otrt::RFULL -body "y"}] \
-            [::otrt::code {c message edit -chat $::otrt::RFULL -timestamp $ts -body "z"}] \
+            [::otrt::code {c message edit -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -body "z"}] \
             [::otrt::code {c otr smp_start -jid $::otrt::RFULL -secret s}] \
             [llength [::otrt::messages c]]
     } -result {finished us finished peer {OTR REFUSED disabled} {OTR REFUSED disabled} {OTR REFUSED disabled} 0}
@@ -1170,8 +1172,8 @@ test otr-every-stanza-is-off-the-record-on-the-wire \
         ::otrt::pump
         d message send -chat $::otrt::JFULL -body "second"
         ::otrt::pump
-        c message edit -chat $::otrt::RFULL -timestamp $ts -body "first!"
-        c message retract -chat $::otrt::RFULL -timestamp $ts
+        c message edit -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -body "first!"
+        c message retract -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts]
         ::otrt::pump
         c otr smp_start -jid $::otrt::RFULL -secret s -question q
         ::otrt::pump
@@ -1214,7 +1216,7 @@ test otr-an-incoming-receipt-or-marker-request-is-never-answered \
             [j active -ns http://jabber.org/protocol/chatstates]]
         update
         set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
-        c message mark_displayed -chat $::otrt::RFULL -timestamp [dict get $row timestamp]
+        c message mark_displayed -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL [dict get $row timestamp]]
         update
         list [dict get $row body] [llength [c conn get_written]] \
             [llength [c message messagestore rows $::otrt::RBARE]]

@@ -210,7 +210,7 @@ namespace eval ::test::album_int {
                 until {[thumbRow $::test::album_int::JULIET $::test::album_int::ROMEO \
                     $::test::album_int::mark] ne ""} 90000
                 set r [thumbRow $JULIET $ROMEO $::test::album_int::mark]
-                set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -timestamp [dict get $r timestamp]]
+                set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $r timestamp]]]
                 # The next send's row comes after this one.
                 set ::test::album_int::mark [dict get $r timestamp]
                 # What juliet's stream carried: in the clear, a share with

@@ -299,7 +299,7 @@ test pte-reseal-fresh-device-holds-its-pins {as the mute list, the message pins:
             j stanza-id -ns urn:xmpp:sid:0 -id sid-9 -by $acc
         }]
         tacky chats pin_message -acc $acc -jid dave@example.com \
-            -timestamp [$::_client message max_timestamp -chat dave@example.com]
+            -id [row_id $acc dave@example.com [$::_client message max_timestamp -chat dave@example.com]]
         ::drafts_h::settle $acc
         set held [rs_published]
         set me [::drafts_h::self $::_client]
