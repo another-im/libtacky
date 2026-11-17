@@ -1143,6 +1143,37 @@ test matrixrtc-crossing-our-legacy-call-gives-way-to-the-peers-rtc-call \
             [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
     } -result {1 {<Outgoing> <Ended>} 0 bob%matrix.org@mx.example 1 2}
 
+# The Fable review of r13, M12: a third member of a DM-shaped room ringing is
+# not the peer answering our legacy call.
+test matrixrtc-crossing-a-third-members-ring-does-not-take-our-legacy-call \
+    {our legacy call to bob unanswered when carol, a third member of the DM's room, rings a MatrixRTC call: ours is not hung up, her call is not joined, her ring rings as any other} \
+    {*}$::mxr::env -body {
+        ::mxg::up c
+        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]]
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        mockmedia::drive localDescription [lindex [lindex [mockmedia::calls CreatePeer] end] 0] [::mxr::sdp] offer
+        ::mxg::pump
+        set carol @carol:matrix.org
+        set mc [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] \
+            scope [::mxg::M jstr m.room] device_id [::mxg::M jstr CAROLDEV] \
+            membershipID [::mxg::M jstr "$carol:CAROLDEV"] \
+            created_ts [::mxg::M jint [expr {[clock milliseconds] - 1000}]] expires [::mxg::M jint 14400000] \
+            focus_active [::mxg::M jobj type [::mxg::M jstr livekit] focus_selection [::mxg::M jstr oldest_membership]] \
+            foci_preferred [::mxg::M jarr [::mxg::M jobj type [::mxg::M jstr livekit] \
+                livekit_service_url [::mxg::M jstr https://rtc.matrix.org/livekit/jwt] \
+                livekit_alias [::mxg::M jstr [::mxg::roomOfJid $::mxg::BOBJID]]]] \
+            m.call.intent [::mxg::M jstr audio]]
+        ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $carol $mc -state_key "_$carol\_CAROLDEV"
+        ::mxr::roomEvent $::mxg::BOBJID org.matrix.msc4075.rtc.notification $carol \
+            [::mxg::M jobj notification_type [::mxg::M jstr ring] lifetime [::mxg::M jint 30000] \
+                sender_ts [::mxg::M jint [clock milliseconds]] call_intent [::mxg::M jstr audio] \
+                m.mentions [::mxg::M jobj user_ids [::mxg::M jarr [::mxg::M jstr $::mxg::ME]]]]
+        ::mxg::pump
+        list [::mxr::legacySent m.call.hangup] [lmap e [calls_events] { lindex $e 0 }] \
+            [llength [::mxr::ev <Invited>]] [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
+    } -result {{} <Outgoing> 1 0 0}
+
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
     {*}$::mxr::env -body {

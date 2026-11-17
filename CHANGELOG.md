@@ -163,6 +163,9 @@ Internal
 - urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
 - A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
   blanked in a `<MethodError>` trace and the logs, as a password is.
+- MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
+  only when the DM's peer rings it; a third member of the room rings as
+  anyone does.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`

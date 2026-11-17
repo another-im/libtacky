@@ -1110,7 +1110,9 @@ snit::type tacky_matrixrtc {
     # SENDER (event EVID) meets the DM's legacy calls: one ringing here or
     # up turns the ring away with MSC4310's decline (its row declined);
     # our own legacy call still unanswered is hung up and the peer's
-    # MatrixRTC call joined in its place, since the peer answered in the
+    # MatrixRTC call joined in its place -- only when SENDER is the DM's
+    # peer (the Fable review of r13, M12; anyone else's ring rings as any
+    # other) --, since the peer answered in the
     # only kind it speaks (Element X has no legacy calls). 1 when the ring
     # was dealt with here. The other order is matrixcall.tcl's (Invited:
     # a legacy invite while Busy is hung up user_busy).
@@ -1130,6 +1132,14 @@ snit::type tacky_matrixrtc {
             return 1
         }
         if {![llength $ours]} { return 0 }
+        # Only the DM's peer answers our call: a third member of the room
+        # ringing is an ordinary ring, our legacy call left as it is.
+        set peer ""
+        catch {set peer [$m PeerMxid $jid]}
+        if {$sender ne $peer} {
+            jlog inform "matrixrtc: a MatrixRTC ring in $jid from $sender, not the peer ($peer), while our legacy call is out: rings as any"
+            return 0
+        }
         set v $video
         foreach sid $ours {
             if {![catch {$client calls MatrixState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
