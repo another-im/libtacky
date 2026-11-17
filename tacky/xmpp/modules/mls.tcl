@@ -1,37 +1,61 @@
 # tacky_mls - Messaging Layer Security (RFC 9420) for a group chat's
 # messages (urn:tacky:mls:0, docs/protocol/mls-0.md). One per account.
+# Experimental, since 1.3.0, and only in a build made with WITH_MLS=1.
 #
 # OMEMO wraps a message's key once per device, so a room's message grows
 # with the room. MLS keeps one group secret that every member derives, and a
 # message costs nothing per member. This module runs an MLS group beside a
-# room: the room stays an ordinary XEP-0045 room, the server sees ordinary
-# groupchat stanzas, and a client that does not speak this sees a line
-# saying so in place of each message.
+# room: the room stays an ordinary XEP-0045 room (members-only and
+# non-anonymous, as OMEMO's), the server sees ordinary groupchat stanzas,
+# and a client that does not speak this sees a line saying so in place of
+# each message.
 #
 # The state is tacky::mls's (ext/mls over OpenMLS): this device's signature
 # key, its key packages, its groups. One group per room, its id the room's
-# bare JID.
+# bare JID. Saved through the account's module store after every change.
 #
 # Who a member is. An MLS credential here states
 #     <bare JID>/<OMEMO device id>/<base64 signature>
 # the signature the device's OMEMO identity made over
 #     NS 0x00 <bare JID> 0x00 <device id> 0x00 <MLS signature key>
-# so whoever holds that device's OMEMO identity key can check that the MLS
-# key is its own, and the trust the user gave the device in OMEMO is the
-# trust it has here. A credential that does not check is not added, and a
-# message from one is not shown.
+# so whoever pinned that device's OMEMO identity can check that the MLS key
+# is its own. A credential that does not check is never added, and a
+# message from one is not shown. A device is added only when OMEMO would
+# encrypt to it (omemo Usable: trusted, or undecided under blind trust),
+# and removed once OMEMO would not (untrusted, compromised, off its JID's
+# device list), once its JID loses its affiliation, or once it said
+# `leave`. Rows it opens are `encryption` mls, `sender_fp` the sender's
+# OMEMO fingerprint, and untrusted_sender as OMEMO's.
 #
-# Key packages. Each device publishes, in the PEP node NS (open, as OMEMO's
-# bundles are), the item <device xmlns=NS id='D'><kp>B64</kp>...</device>:
-# KP_COUNT key packages. Whoever adds the device takes one.
+# Whoever speaks next. Before a message is sealed the sending device
+# reconciles the group with the room: its members (muc members) x their
+# devices' key packages x OMEMO's trust -> devices to add (at most ADD_MAX a
+# commit, the group at most DEVICES_MAX) and leaves to remove. Either is a
+# commit to the room, applied when the room hands it back; the message then
+# goes. Not more than once a SYNC_GAP_MS unless a marker came. Removes and
+# adds are two commits (OpenMLS 0.6 puts one kind of proposal inline).
+#
+# Key packages. One package per item of the PEP node NS (open, max items,
+# persistent): `kp-<16 hex of its reference>`, KP_COUNT of them, and the
+# last-resort one `kp-last-<device>` (last='1'), used when no other is
+# left and replaced weekly. An adder takes a random one-time item; the
+# joiner retracts the item its welcome used and tops up.
 #
 # In the room, a groupchat message carries
 #     <mls xmlns=NS type='application|commit'>B64 MLS message</mls>
 # beside a <body/> that says what it is, for a client that cannot read it,
-# and a XEP-0380 hint. An application message's plaintext is
-#     <envelope xmlns=NS>...the message's own children...</envelope>
-# (its body, a correction, a reaction, a reply), which the reader puts back
-# into the stanza. A commit changes the membership.
+# a XEP-0380 hint and <store/>. An application message's plaintext is a
+# XEP-0420 envelope (urn:xmpp:sce:1: <content/>, <rpad/> to a 256-byte
+# bucket, <from/>, <to/> the room, <time/>) holding the message's own
+# children; what the server or room needs stays outside (OUTSIDE). A
+# reader checks the envelope's <from/>, the credential's JID and the real
+# JID the room names for the occupant all agree.
+#
+# Markers, bodyless groupchat messages with <store/>:
+#     <mls xmlns=NS type='hello|rejoin|leave' device='D'/>
+# hello: a device of a member that has no group for the room and wants in;
+# rejoin: a device out of step (an epoch it never saw); leave: a device that
+# turned MLS off for the room. Whoever speaks next acts on them.
 #
 # A welcome goes to each added member's bare JID as a chat message,
 #     <mls xmlns=NS type='welcome' room='ROOM'>B64</mls>
@@ -42,43 +66,89 @@
 # room relayed first counts. A device sends its commit, keeps it pending,
 # and applies it when the room hands it back; if another device's commit
 # for that epoch comes first, it drops its own, applies that one and makes
-# its change again. What the user sends meanwhile waits.
+# its change again. Two devices that made the room's group at once: the
+# one whose first commit came second drops its group and says hello.
 #
 # Tacky API (mls):
 #   available                  -> whether this build carries MLS
-#   enable -jid ROOM           turn it on for a room; the group is made, or
-#                              the welcome waited for
-#   disable -jid ROOM          messages to the room go as they did before
-#   status -jid ROOM           -> {on B ready B members N epoch N}
-#   <Status> -jid ROOM -on -ready -members -epoch
+#   enable -jid ROOM           turn it on for a room (refused: not_available,
+#                              not_private, members_without_mls,
+#                              members_untrusted, too_many_devices)
+#   disable -jid ROOM          this device sends in the clear again, says leave
+#   status -jid ROOM           -> MlsStatus
+#   members -jid ROOM          -> {MlsMember ...}
+#   <Status> -jid ROOM -on -ready -members -people -epoch -strangers -full
+
+catch {package require tacky::xmpp::sce}
+catch {package require sha256}
 
 snit::type tacky_mls {
     option -client -readonly yes
 
     typevariable NS urn:tacky:mls:0
     typevariable MODULE mls
+    # One-time key packages kept published.
     typevariable KP_COUNT 10
     # How long the members of a room are not looked up again.
     typevariable SYNC_GAP_MS 60000
+    # Key packages in one commit; devices in a group (§4.11 of the design).
+    typevariable ADD_MAX 32
+    typevariable DEVICES_MAX 128
+    # The epochs back a message still opens (tacky-mls PAST_EPOCHS).
+    typevariable PAST_EPOCHS 8
+    # Messages opened that are remembered, against a replay.
+    typevariable REPLAY_KEEP 64
+    typevariable HELLO_RETRY_MS 120000
+    typevariable HELLO_HOURLY_MS 3600000
+    typevariable REJOIN_GAP_MS 120000
+    typevariable DAY_MS 86400000
+    # A group of more devices than this updates weekly, not daily.
+    typevariable UPDATE_SLOW_OVER 50
+    typevariable TICK_MS 3600000
+    typevariable FALLBACK "This message is encrypted with MLS, which this app cannot read."
     # Children of a message that stay beside the ciphertext: what the
-    # server, the room or the archive needs to see.
+    # server, the room or the archive needs to see, and the signals with no
+    # content of their own (chat states, markers, call invites).
     typevariable OUTSIDE {
         origin-id urn:xmpp:sid:0  stanza-id urn:xmpp:sid:0
         store urn:xmpp:hints  no-store urn:xmpp:hints  no-copy urn:xmpp:hints
-        no-permanent-store urn:xmpp:hints
+        no-permanent-store urn:xmpp:hints  no-notify urn:xmpp:hints
         delay urn:xmpp:delay  addresses http://jabber.org/protocol/address
+        occupant-id urn:xmpp:occupant-id:0
         x http://jabber.org/protocol/muc#user  subject jabber:client
         mls urn:tacky:mls:0  encryption urn:xmpp:eme:0
+        active http://jabber.org/protocol/chatstates
+        composing http://jabber.org/protocol/chatstates
+        paused http://jabber.org/protocol/chatstates
+        inactive http://jabber.org/protocol/chatstates
+        gone http://jabber.org/protocol/chatstates
+        markable urn:xmpp:chat-markers:0  received urn:xmpp:chat-markers:0
+        displayed urn:xmpp:chat-markers:0  acknowledged urn:xmpp:chat-markers:0
+        request urn:xmpp:receipts  received urn:xmpp:receipts
+        invite urn:xmpp:call-invites:0  accept urn:xmpp:call-invites:0
+        reject urn:xmpp:call-invites:0  retract urn:xmpp:call-invites:0
+        left urn:xmpp:call-invites:0
     }
     # Children whose presence makes a message one to seal.
     typevariable CONTENT {body replace retract reactions apply-to reply fallback file-sharing x}
+    # What an envelope's content may not say: the server's side of a stanza.
+    typevariable SERVER_SIDE {
+        stanza-id urn:xmpp:sid:0  origin-id urn:xmpp:sid:0  delay urn:xmpp:delay
+        occupant-id urn:xmpp:occupant-id:0  x http://jabber.org/protocol/muc#user
+    }
 
     variable client
     # The tacky::mls handle, "" until first needed.
     variable Dev ""
-    # room -> {on 0|1 pending B64-or-"" held {stanza ...} synced MS adding 0|1}
+    # room -> its state (Fresh)
     variable Rooms {}
     variable Published 0
+    # The clock, in ms: "" for the wall clock (SetClock, for the suites).
+    variable Clock ""
+    # Messages this device sealed: sha256 hex -> what they held, for the
+    # room's reflection (its row takes the stanza-id from it).
+    variable Sent {}
+    variable TickId ""
 
     constructor args {
         $self configurelist $args
@@ -88,15 +158,49 @@ snit::type tacky_mls {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         # The OMEMO identity the credential is signed with may come later.
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnReady]
-        foreach room [$self Stored rooms] { dict set Rooms $room [$self Fresh 1] }
+        # A change of who belongs is reconciled at the next speak.
+        $client bus subscribe $self muc:<MembersChanged> [mymethod OnMembersChanged]
+        set kept [$self Stored rooms]
+        if {![catch {dict size $kept}]} {
+            dict for {room v} $kept {
+                if {[catch {dict size $v}]} continue
+                set r [$self Fresh]
+                foreach k {on disabled left joined last_commit} {
+                    if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
+                }
+                dict set Rooms $room $r
+            }
+        }
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        if {$TickId ne ""} { catch {after cancel $TickId} }
+        foreach room [dict keys $Rooms] {
+            catch {after cancel [dict get $Rooms $room hello_timer]}
+        }
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
     }
 
-    method Fresh {on} { dict create on $on pending "" held {} synced 0 adding 0 }
+    method Fresh {} {
+        dict create on 0 disabled 0 creating 0 created 0 pending "" kind "" removing {} \
+            held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
+            left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
+            hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {}
+    }
+
+    method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
+
+    # For the suites: the clock stands at $ms ("" for the wall clock).
+    method SetClock {ms} { set Clock $ms }
+
+    # For the suites: the device read back from the store, as after a
+    # restart (what this run sealed is forgotten with it).
+    method Reload {} {
+        if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
+        set Dev ""
+        set Sent {}
+    }
 
     # -- the store -------------------------------------------------------------
 
@@ -117,7 +221,12 @@ snit::type tacky_mls {
     }
 
     method SaveRooms {} {
-        $self Store rooms [dict keys [dict filter $Rooms script {room r} { dict get $r on }]]
+        set out {}
+        dict for {room r} $Rooms {
+            if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0} continue
+            dict set out $room [dict filter $r key on disabled left joined last_commit]
+        }
+        catch {$self Store rooms $out}
     }
 
     # -- this device -----------------------------------------------------------
@@ -135,6 +244,8 @@ snit::type tacky_mls {
     }
 
     method Me {} { jid norm [jid bare [$client cget -jid]] }
+
+    method MyDev {} { [$client omemo handle] device_id }
 
     proc BindMessage {jid dev key} {
         binary format a*ca*ca*ca* $NS 0 $jid 0 $dev 0 $key
@@ -164,37 +275,142 @@ snit::type tacky_mls {
     # Who an identity names, once its signature checks under the OMEMO
     # identity pinned for that device: {jid dev}, "" when it does not.
     method Bound {identity key} {
-        if {![regexp {^(.+)/([0-9]+)/([A-Za-z0-9+/=]+)$} $identity -> jid dev sig]} { return "" }
+        if {[string length $identity] > 4096
+                || ![regexp {^([^/]+)/([0-9]{1,10})/([A-Za-z0-9+/=]+)$} $identity -> jid dev sig]} { return "" }
         if {[catch {binary decode base64 -strict $sig} sig]} { return "" }
+        if {[catch {jid norm $jid} jid]} { return "" }
         set h [$client omemo handle]
-        if {$jid eq [$self Me] && $dev == [$h device_id]} { return [list $jid $dev] }
+        if {$jid eq [$self Me] && $dev == [$h device_id]} {
+            if {$key ne [lindex [tacky::mls::call signature_key [$self Device]] 0]} { return "" }
+            return [list $jid $dev]
+        }
         if {[catch {$h verify $jid $dev [BindMessage $jid $dev $key] $sig} verdict] || $verdict ne "ok"} {
             return ""
         }
         return [list $jid $dev]
     }
 
-    method OnReady {args} {
-        if {$Published || ![$self Usable]} return
-        if {[catch {$self Publish} err]} { jlog inform "mls: the key packages were not published: $err" }
+    # Whether a device may be in a group of ours: OMEMO would encrypt to it
+    # (Usable: trusted, or undecided under blind trust with no device of
+    # that JID verified) and it is still on its JID's device list.
+    method Allowed {jid dev} {
+        if {$jid eq [$self Me] && $dev == [$self MyDev]} { return 1 }
+        if {[catch {$client omemo Usable $jid $dev [$client omemo AnyVerified $jid]} ok] || !$ok} { return 0 }
+        return [expr {![$self Gone $jid $dev]}]
     }
 
-    # This device's key packages, published for whoever adds it.
-    method Publish {} {
+    # A device OMEMO knows and whose JID's list, as last fetched, no longer
+    # names it.
+    method Gone {jid dev} {
+        if {[catch {$client omemo Devices $jid} devices]} { return 0 }
+        set listed 0
+        set gone 0
+        foreach d $devices {
+            if {[dict get $d active]} { set listed 1 }
+            if {[dict get $d device] == $dev && ![dict get $d active]} { set gone 1 }
+        }
+        expr {$gone && $listed}
+    }
+
+    method OnReady {args} {
+        if {![$self Usable]} return
+        if {[catch {$self TopUp} err]} { jlog inform "mls: the key packages were not published: $err" }
+        if {$TickId eq ""} { set TickId [after $TICK_MS [mymethod Tick]] }
+    }
+
+    method OnMembersChanged {args} {
+        set room [dict getdef $args -jid ""]
+        if {[dict exists $Rooms $room]} { dict set Rooms $room synced 0 }
+    }
+
+    # Hourly: each room's daily update, when it is due.
+    method Tick {} {
+        if {$TickId ne ""} { catch {after cancel $TickId} }
+        set TickId [after $TICK_MS [mymethod Tick]]
+        dict for {room r} $Rooms {
+            if {[dict get $r on] && [$self Has $room] && [$self UpdateDue $room]} {
+                catch {$self Sync $room}
+            }
+        }
+    }
+
+    # -- key packages: the PEP node ----------------------------------------------
+
+    method Kps {} {
+        set v [$self Stored kps]
+        if {[catch {dict size $v}]} { return {} }
+        return $v
+    }
+
+    method Publish {} { $self TopUp }
+
+    # KP_COUNT one-time packages published and a last-resort one under a
+    # week old; a replaced last-resort package is forgotten a day later, so
+    # a welcome made with it in flight still opens.
+    method TopUp {} {
         set d [$self Device]
-        set dev [[$client omemo handle] device_id]
-        set kps {}
-        for {set i 0} {$i < $KP_COUNT} {incr i} {
-            lappend kps [binary encode base64 [lindex [tacky::mls::call key_package $d] 0]]
+        set dev [$self MyDev]
+        set kps [$self Kps]
+        set now [$self Now]
+        set once 0
+        set last ""
+        dict for {ref e} $kps {
+            if {[dict exists $e retire]} {
+                if {$now >= [dict get $e retire]} {
+                    catch {tacky::mls::call forget_key_package $d [binary decode hex $ref]}
+                    dict unset kps $ref
+                }
+                continue
+            }
+            if {[dict get $e last]} { set last $ref } else { incr once }
+        }
+        set items {}
+        for {} {$once < $KP_COUNT} {incr once} {
+            lassign [tacky::mls::call key_package $d 0] kp ref
+            set hex [binary encode hex $ref]
+            set id kp-[string range $hex 0 15]
+            dict set kps $hex [dict create id $id last 0 made $now]
+            lappend items $id 0 $kp
+        }
+        if {$last eq "" || $now - [dict get $kps $last made] >= 7 * $DAY_MS} {
+            if {$last ne ""} { dict set kps $last retire [expr {$now + $DAY_MS}] }
+            lassign [tacky::mls::call key_package $d 1] kp ref
+            set hex [binary encode hex $ref]
+            dict set kps $hex [dict create id kp-last-$dev last 1 made $now]
+            lappend items kp-last-$dev 1 $kp
         }
         $self Save
+        $self Store kps $kps
         set Published 1
-        $client pubsub publishItem $NS [j item -id $dev {
-            j device -ns $NS -id $dev { foreach kp $kps { j kp -body $kp } }
-        }] {pubsub#access_model open} [list apply {{args} {}}]
+        foreach {id isLast kp} $items {
+            set attrs [list -ns $NS -id $dev]
+            if {$isLast} { lappend attrs -last 1 }
+            $client pubsub publishItem $NS [j item -id $id {
+                j device {*}$attrs { j kp -body [binary encode base64 $kp] }
+            }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
+                [list apply {{args} {}}]
+        }
     }
 
-    # -- the seams: who is in a room, and what they published -----------------
+    # The welcome used one of our packages: its item goes, and another comes.
+    method Spent {welcome} {
+        if {[catch {tacky::mls::call welcome_refs $welcome} refs]} return
+        set kps [$self Kps]
+        set changed 0
+        foreach ref $refs {
+            set hex [binary encode hex $ref]
+            if {![dict exists $kps $hex] || [dict get $kps $hex last]} continue
+            set id [dict get $kps $hex id]
+            dict unset kps $hex
+            set changed 1
+            catch {$client pubsub retract -jid [$self Me] -node $NS -id $id -notify 0}
+        }
+        if {!$changed} return
+        $self Store kps $kps
+        if {[catch {$self TopUp} err]} { jlog inform "mls: the key packages were not topped up: $err" }
+    }
+
+    # -- the seams: who is in a room, what they published, whether it is private
 
     # $command hears the bare JIDs of the room's members, ours included.
     method Roster {room command} {
@@ -203,25 +419,34 @@ snit::type tacky_mls {
         }} $command] -onerror [list apply {{command args} { {*}$command {} }} $command]
     }
 
-    # $command hears the key packages $jid's devices published: raw bytes.
+    # $command hears the key-package items $jid published, each
+    # {id ID dev D last 0|1 kp BYTES}.
     method Packages {jid command} {
-        $client pubsub Items $jid $NS {} {} [list apply {{command result} {
+        $client pubsub Items $jid $NS {} {} [list apply {{command ns result} {
             set out {}
-            foreach item [dict getdef $result items {}] {
+            foreach item [lrange [dict getdef $result items {}] 0 499] {
                 set node [dict getdef $item payload ""]
-                if {$node eq ""} continue
-                # One per device: the others are for other groups.
-                foreach kp [lrange [xsearch $node kp -get body] 0 0] {
-                    if {![catch {binary decode base64 -strict $kp} bytes]} { lappend out $bytes }
-                }
+                if {$node eq "" || [dict get $node tag] ne "device" || [dict getdef $node ns ""] ne $ns} continue
+                set dev [xsearch $node -get @id]
+                if {![string is digit -strict $dev] || [string length $dev] > 10} continue
+                set kp [lindex [xsearch $node kp -get body] 0]
+                if {[catch {binary decode base64 -strict $kp} bytes] || $bytes eq ""} continue
+                lappend out [dict create id [dict getdef $item id ""] dev $dev \
+                    last [expr {[xsearch $node -get @last] eq "1"}] kp $bytes]
             }
             {*}$command $out
-        }} $command] [list apply {{command args} { {*}$command {} }} $command]
+        }} $command $NS] [list apply {{command args} { {*}$command {} }} $command]
+    }
+
+    # Whether the room is one MLS may run in: members-only and
+    # non-anonymous, as OMEMO's rooms (muc RoomReasons).
+    method Private {room} {
+        expr {![catch {$client muc RoomReasons $room} reasons] && ![llength $reasons]}
     }
 
     # -- a room ----------------------------------------------------------------
 
-    method Room {room} { dict getdef $Rooms $room [$self Fresh 0] }
+    method Room {room} { dict getdef $Rooms $room [$self Fresh] }
 
     method Has {room} {
         expr {$Dev ne "" && [lindex [tacky::mls::call has $Dev $room] 0] eq "1"}
@@ -231,12 +456,32 @@ snit::type tacky_mls {
         $client emit mls <Status> -jid $room {*}[$self StatusOf $room]
     }
 
+    # The group's leaves, bound: {index jid dev ...}; jid "" for one whose
+    # credential does not check.
+    method Leaves {room} {
+        set out {}
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            set who [$self Bound $identity $key]
+            lappend out $i [lindex $who 0] [lindex $who 1]
+        }
+        return $out
+    }
+
     method StatusOf {room} {
         set r [$self Room $room]
         set ready [$self Has $room]
-        list -on [dict get $r on] -ready $ready \
-            -members [expr {$ready ? [llength [tacky::mls::call members $Dev $room]] / 2 : 0}] \
-            -epoch [expr {$ready ? [lindex [tacky::mls::call epoch $Dev $room] 0] : 0}]
+        set members 0
+        set people {}
+        if {$ready} {
+            foreach {i jid dev} [$self Leaves $room] {
+                incr members
+                if {$jid ne ""} { dict set people $jid 1 }
+            }
+        }
+        list -on [expr {[dict get $r on] && !([dict get $r disabled])}] -ready $ready \
+            -members $members -people [dict size $people] \
+            -epoch [expr {$ready ? [lindex [tacky::mls::call epoch $Dev $room] 0] : 0}] \
+            -strangers [dict get $r strangers] -full [dict get $r full]
     }
 
     tackymethod status {args} {
@@ -247,102 +492,323 @@ snit::type tacky_mls {
         return $out
     }
 
-    tackymethod enable {args} {
+    tackymethod members {args} {
         set room [jid norm [dict get $args -jid]]
-        if {![$self Usable]} { error "MLS is not available: this build has none, or the account has no OMEMO identity yet" }
-        $self Device
-        if {!$Published} { catch {$self Publish} }
-        set r [$self Room $room]
-        dict set r on 1
-        dict set Rooms $room $r
-        $self SaveRooms
-        $self Sync $room 1
-        $self Tell $room
-        return ""
+        if {[catch {$self Device}] || ![$self Has $room]} { return {} }
+        set me [$self Me]
+        set mine [$self MyDev]
+        set out {}
+        foreach {i jid dev} [$self Leaves $room] {
+            if {$jid eq ""} continue
+            if {$jid eq $me && $dev == $mine} {
+                set fp [$client omemo Fingerprint $me $mine]
+                set trust own
+            } else {
+                set fp [$client omemo Fingerprint $jid $dev]
+                set trust [$client omemo trustOf $jid $dev]
+            }
+            lappend out [dict create jid $jid device $dev fingerprint $fp trust $trust]
+        }
+        return $out
     }
 
+    # enable -jid ROOM ?-command C? ?-onerror E?: the members and their key
+    # packages are looked up first; refused (onerror, the reason's word and
+    # the JIDs it names, a line each) unless every other member has a device
+    # with a key package that OMEMO would encrypt to, and the devices fit.
+    method enable {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set onerror [tacky_onerror $client mls enable $opts(-command) $opts(-onerror)]
+        set room [jid norm $opts(-jid)]
+        if {![$self Usable]} {
+            return [$self Refuse $onerror not_available {}]
+        }
+        if {![$self Private $room]} {
+            return [$self Refuse $onerror not_private {}]
+        }
+        $self Device
+        if {!$Published} { catch {$self TopUp} }
+        set r [$self Room $room]
+        dict set r disabled 0
+        dict set Rooms $room $r
+        $self Gather $room [mymethod Gate $room $opts(-command) $onerror]
+        return
+    }
+
+    method Refuse {onerror reason jids} {
+        set text [join [list $reason {*}$jids] \n]
+        if {$onerror ne ""} {
+            after 0 [list {*}$onerror $text]
+            return
+        }
+        return -code error $text
+    }
+
+    method Gate {room command onerror} {
+        if {[$self Has $room]} {
+            $self TurnOn $room
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
+        set g [dict get $Rooms $room cache]
+        set me [$self Me]
+        set without {}
+        set untrusted {}
+        set count 1
+        foreach jid [dict get $g roster] {
+            set items [dict getdef [dict get $g items] $jid {}]
+            set devs {}
+            foreach it $items { dict set devs [dict get $it dev] 1 }
+            if {$jid eq $me} { dict unset devs [$self MyDev] }
+            if {![dict size $devs]} {
+                if {$jid ne $me} { lappend without $jid }
+                continue
+            }
+            set ok 0
+            foreach dev [dict keys $devs] {
+                if {[$self Allowed $jid $dev] && [$self Pick $jid $dev $items] ne ""} { incr ok }
+            }
+            incr count $ok
+            if {!$ok && $jid ne $me} { lappend untrusted $jid }
+        }
+        foreach {reason jids} [list members_without_mls $without members_untrusted $untrusted] {
+            if {[llength $jids]} {
+                if {$onerror ne ""} { {*}$onerror [join [list $reason {*}$jids] \n] }
+                return
+            }
+        }
+        if {$count > $DEVICES_MAX} {
+            if {$onerror ne ""} { {*}$onerror too_many_devices }
+            return
+        }
+        dict set Rooms $room creating 1
+        $self TurnOn $room
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    method TurnOn {room} {
+        dict set Rooms $room on 1
+        dict set Rooms $room disabled 0
+        $self SaveRooms
+        $self Decide $room
+        $self Tell $room
+    }
+
+    # disable -jid ROOM: this device stops sealing, says `leave` (whoever
+    # speaks next removes its leaf) and sends in the clear from then on;
+    # what waited for the group goes as it would have without it.
     tackymethod disable {args} {
         set room [jid norm [dict get $args -jid]]
         if {![dict exists $Rooms $room]} { return "" }
         set held [dict get $Rooms $room held]
         dict set Rooms $room on 0
+        dict set Rooms $room disabled 1
+        dict set Rooms $room creating 0
         dict set Rooms $room held {}
         $self SaveRooms
-        # What waited for the group goes as it would have without it.
+        if {[$self Has $room]} { $self SendMarker $room leave }
         foreach stanza $held { catch {$client write $stanza} }
         $self Tell $room
         return ""
     }
 
-    # Look the room's members up and add the devices the group lacks; the
-    # group is made first when there is none. Not more often than
-    # SYNC_GAP_MS unless $force.
-    method Sync {room {force 0}} {
+    # -- reconcile: whoever speaks next --------------------------------------------
+
+    # Look the room's members and their key packages up, then call $command.
+    method Gather {room command} {
         set r [$self Room $room]
-        if {![dict get $r on] || [dict get $r adding] || [dict get $r pending] ne ""} return
-        set now [clock milliseconds]
-        if {!$force && $now - [dict get $r synced] < $SYNC_GAP_MS} return
-        dict set r synced $now
-        dict set r adding 1
+        dict set r gathering 1
+        dict lappend r waiters $command
         dict set Rooms $room $r
+        if {[llength [dict get $r waiters]] > 1} return
         $self Roster $room [mymethod OnRoster $room]
     }
 
     method OnRoster {room jids} {
-        if {![dict exists $Rooms $room] || ![dict get $Rooms $room on]} return
+        if {![dict exists $Rooms $room]} return
         set me [$self Me]
         if {$me ni $jids} { lappend jids $me }
-        set state [dict create left [llength $jids] kps {}]
-        dict set Rooms $room gather $state
-        foreach jid $jids { $self Packages $jid [mymethod OnPackages $room] }
+        dict set Rooms $room gather [dict create left [llength $jids] roster $jids items {}]
+        foreach jid $jids { $self Packages $jid [mymethod OnPackages $room $jid] }
     }
 
-    method OnPackages {room kps} {
+    method OnPackages {room jid items} {
         if {![dict exists $Rooms $room gather]} return
         set g [dict get $Rooms $room gather]
-        dict set g kps [concat [dict get $g kps] $kps]
+        dict set g items $jid $items
         dict incr g left -1
         dict set Rooms $room gather $g
         if {[dict get $g left] > 0} return
         dict unset Rooms $room gather
-        dict set Rooms $room adding 0
-        if {[catch {$self Add $room [dict get $g kps]} err opts]} {
-            jlog warn "mls: the members of $room were not added: $err"
+        set r [dict get $Rooms $room]
+        dict set r cache [dict create roster [dict get $g roster] items [dict get $g items]]
+        dict set r synced [$self Now]
+        dict set r gathering 0
+        set waiters [dict get $r waiters]
+        dict set r waiters {}
+        dict set Rooms $room $r
+        foreach command $waiters {
+            if {[catch {{*}$command} err]} { jlog warn "mls: $room: $err" }
         }
     }
 
-    # Add the devices of $kps the group does not hold, by a commit sent to
-    # the room and a welcome sent to each. The room's first group is made
-    # here.
-    method Add {room kps} {
-        set d [$self Device]
-        if {![dict get [$self Room $room] on]} return
-        if {![$self Has $room]} { tacky::mls::call create $d $room }
-        set have {}
-        foreach {identity key} [tacky::mls::call members $d $room] {
-            set who [$self Bound $identity $key]
-            if {$who ne ""} { dict set have [join $who /] 1 }
-        }
-        set add {}
-        set to {}
-        foreach kp $kps {
-            if {[catch {tacky::mls::call key_package_identity $kp} ik]} continue
-            set who [$self Bound {*}$ik]
-            if {$who eq "" || [dict exists $have [join $who /]]} continue
-            dict set have [join $who /] 1
-            lappend add $kp
-            dict set to [lindex $who 0] 1
-        }
-        if {![llength $add]} {
-            $self Save
-            $self Flush $room
-            $self Tell $room
+    # Reconcile now when the members were looked up lately, else look them
+    # up first. Not while a commit is pending or a lookup runs.
+    method Sync {room {force 0}} {
+        set r [$self Room $room]
+        if {![dict get $r on] || [dict get $r gathering] || [dict get $r pending] ne ""} return
+        if {!$force && [dict get $r cache] ne "" && [$self Now] - [dict get $r synced] < $SYNC_GAP_MS} {
+            $self Decide $room
             return
         }
-        lassign [tacky::mls::call add $d $room {*}$add] commit welcome
+        $self Gather $room [mymethod Decide $room]
+    }
+
+    # A device's key package to add it with: a random one-time item, else
+    # its last-resort one; "" when it published none whose credential
+    # checks for that device.
+    method Pick {jid dev items} {
+        set once {}
+        set last {}
+        foreach it $items {
+            if {[dict get $it dev] != $dev} continue
+            if {[dict get $it last]} { lappend last $it } else { lappend once $it }
+        }
+        foreach pool [list $once $last] {
+            while {[llength $pool]} {
+                set i [expr {int(rand() * [llength $pool])}]
+                set it [lindex $pool $i]
+                set pool [lreplace $pool $i $i]
+                if {[catch {tacky::mls::call key_package_identity [dict get $it kp]} ik]} continue
+                if {[$self Bound {*}$ik] eq [list $jid $dev]} { return [dict get $it kp] }
+            }
+        }
+        return ""
+    }
+
+    # What the room's group should become: {remove {LEAF ...} add {KP ...}
+    # to {JID ...} strangers N full 0|1}.
+    method Plan {room} {
+        set r [dict get $Rooms $room]
+        set g [dict get $r cache]
+        set roster [expr {$g eq "" ? "" : [dict get $g roster]}]
+        set items [expr {$g eq "" ? {} : [dict get $g items]}]
+        set me [$self Me]
+        set mine [$self MyDev]
+        set own [lindex [tacky::mls::call own_leaf $Dev $room] 0]
+        set have {}
+        set remove {}
+        set strangers 0
+        set count 0
+        foreach {i jid dev} [$self Leaves $room] {
+            incr count
+            if {$i == $own} continue
+            set key $jid/$dev
+            if {$jid eq ""} {
+                lappend remove $i
+            } elseif {$g ne "" && $jid ni $roster} {
+                incr strangers
+                lappend remove $i
+            } elseif {![$self Allowed $jid $dev] || [dict exists $r left $key]
+                    || [dict exists $r rejoins $key]} {
+                lappend remove $i
+            } else {
+                dict set have $key 1
+            }
+        }
+        set count [expr {$count - [llength $remove]}]
+        set add {}
+        set to {}
+        set full 0
+        foreach jid $roster {
+            set devs {}
+            foreach it [dict getdef $items $jid {}] { dict set devs [dict get $it dev] 1 }
+            foreach dev [dict keys $devs] {
+                set key $jid/$dev
+                if {[dict exists $have $key] || ($jid eq $me && $dev == $mine)
+                        || [dict exists $r left $key] || [dict exists $r rejoins $key]} continue
+                if {![$self Allowed $jid $dev]} continue
+                set kp [$self Pick $jid $dev [dict get $items $jid]]
+                if {$kp eq ""} continue
+                if {$count >= $DEVICES_MAX} { set full 1; break }
+                if {[llength $add] >= $ADD_MAX} break
+                lappend add $kp
+                dict set to $jid 1
+                incr count
+            }
+        }
+        dict create remove $remove add $add to [dict keys $to] strangers $strangers full $full
+    }
+
+    # Whether this device's daily (weekly over UPDATE_SLOW_OVER devices)
+    # empty commit is due: a day after its last commit, at a minute of the
+    # day fixed for the room and the device.
+    method UpdateDue {room} {
+        set last [dict get [$self Room $room] last_commit]
+        if {$last <= 0} { return 0 }
+        set n [expr {[llength [tacky::mls::call leaves $Dev $room]] / 3}]
+        set period [expr {$n > $UPDATE_SLOW_OVER ? 7 * $DAY_MS : $DAY_MS}]
+        set now [$self Now]
+        if {$now - $last < $period} { return 0 }
+        set slot [expr {([zlib crc32 $room/[$self MyDev]] % 1440) * 60000}]
+        expr {$now % $DAY_MS >= $slot}
+    }
+
+    # Make the room's group what Plan says, one commit at a time: 1 when a
+    # commit went (what is sent waits for it), else 0, and with $flush what
+    # waited goes now.
+    method Decide {room {flush 1}} {
+        if {![dict exists $Rooms $room]} { return 0 }
+        set r [dict get $Rooms $room]
+        if {![dict get $r on] || [dict get $r pending] ne "" || [dict get $r gathering]} { return 0 }
+        set d [$self Device]
+        if {![$self Has $room]} {
+            if {![dict get $r creating]} { return 0 }
+            tacky::mls::call create $d $room
+            $self Save
+            dict set Rooms $room creating 0
+            dict set Rooms $room created 1
+            dict set Rooms $room joined 0
+            dict set Rooms $room last_commit [$self Now]
+            $self SaveRooms
+        }
+        set plan [$self Plan $room]
+        dict set Rooms $room strangers [dict get $plan strangers]
+        dict set Rooms $room full [dict get $plan full]
+        if {[llength [dict get $plan remove]]} {
+            set gone {}
+            foreach {i jid dev} [$self Leaves $room] {
+                if {$i in [dict get $plan remove]} { lappend gone $jid/$dev }
+            }
+            lassign [tacky::mls::call commit $d $room 0 {*}[dict get $plan remove]] commit
+            dict set Rooms $room removing $gone
+            $self SendCommit $room remove $commit
+            return 1
+        }
+        if {[llength [dict get $plan add]]} {
+            set adds [dict get $plan add]
+            lassign [tacky::mls::call commit $d $room [llength $adds] {*}$adds] commit welcome
+            dict set Rooms $room welcome [list [binary encode base64 $welcome] [dict get $plan to]]
+            $self SendCommit $room add $commit
+            return 1
+        }
+        if {[$self UpdateDue $room]} {
+            lassign [tacky::mls::call commit $d $room 0] commit
+            $self SendCommit $room update $commit
+            return 1
+        }
+        if {$flush} {
+            $self Flush $room
+            $self Tell $room
+        }
+        return 0
+    }
+
+    method SendCommit {room what commit} {
         $self Save
         dict set Rooms $room pending [binary encode base64 $commit]
-        dict set Rooms $room welcome [list [binary encode base64 $welcome] [dict keys $to]]
+        dict set Rooms $room kind $what
         $client write [j message -to $room -type groupchat -id mls-[binary encode hex [tacky::crypto::random 8]] {
             j mls -ns $NS -type commit -body [binary encode base64 $commit]
             j store -ns urn:xmpp:hints
@@ -355,19 +821,37 @@ snit::type tacky_mls {
         tacky::mls::call merge $d $room
         $self Save
         set r [dict get $Rooms $room]
-        dict set Rooms $room pending ""
-        if {[dict exists $r welcome]} {
-            lassign [dict get $r welcome] welcome jids
-            dict unset Rooms $room welcome
+        set kind [dict get $r kind]
+        dict set r pending ""
+        dict set r kind ""
+        dict set r created 0
+        dict set r last_commit [$self Now]
+        foreach key [dict get $r removing] {
+            dict unset r rejoins $key
+        }
+        dict set r removing {}
+        if {$kind eq "add"} { dict set r hellos {} }
+        set welcome [dict get $r welcome]
+        dict set r welcome ""
+        dict set Rooms $room $r
+        $self SaveRooms
+        if {$welcome ne ""} {
+            lassign $welcome bytes jids
             foreach jid $jids {
                 $client write [j message -to $jid -type chat -id mls-[binary encode hex [tacky::crypto::random 8]] {
-                    j mls -ns $NS -type welcome -room $room -body $welcome
+                    j mls -ns $NS -type welcome -room $room -body $bytes
                     j store -ns urn:xmpp:hints
                 }]
             }
         }
-        $self Flush $room
-        $self Tell $room
+        # What the commit left to do (adds after removes, more than ADD_MAX)
+        # is the next commit; what waited goes when there is none.
+        if {$kind in {add remove}} {
+            $self Decide $room
+        } else {
+            $self Flush $room
+            $self Tell $room
+        }
     }
 
     # What waited for the group, sealed and written now.
@@ -382,6 +866,44 @@ snit::type tacky_mls {
         }
     }
 
+    method SendMarker {room kind} {
+        $client write [j message -to $room -type groupchat -id mls-[binary encode hex [tacky::crypto::random 8]] {
+            j mls -ns $NS -type $kind -device [$self MyDev]
+            j store -ns urn:xmpp:hints
+        }]
+    }
+
+    # A device of the room's that has no group for it says hello: once, again
+    # after HELLO_RETRY_MS if no welcome came, then at most hourly.
+    method HelloMaybe {room} {
+        if {![$self Usable] || [$self Has $room]} return
+        set r [$self Room $room]
+        if {[dict get $r disabled]} return
+        set now [$self Now]
+        set n [dict get $r hello_n]
+        set gap [expr {$n == 0 ? 0 : $n == 1 ? $HELLO_RETRY_MS : $HELLO_HOURLY_MS}]
+        if {$n > 0 && $now - [dict get $r hello_at] < $gap} return
+        if {!$Published} { catch {$self TopUp} }
+        dict set r hello_n [incr n]
+        dict set r hello_at $now
+        catch {after cancel [dict get $r hello_timer]}
+        dict set r hello_timer [after [expr {$n == 1 ? $HELLO_RETRY_MS : $HELLO_HOURLY_MS}] \
+            [list catch [mymethod HelloMaybe $room]]]
+        dict set Rooms $room $r
+        $self SendMarker $room hello
+    }
+
+    # Out of step (a message of an epoch this device never saw): rejoin.
+    method Rejoin {room} {
+        set r [$self Room $room]
+        set now [$self Now]
+        if {[dict get $r rejoin_at] > 0 && $now - [dict get $r rejoin_at] < $REJOIN_GAP_MS} return
+        dict set r rejoin_at $now
+        dict set Rooms $room $r
+        jlog inform "mls: $room is out of step; asking to be added again"
+        $self SendMarker $room rejoin
+    }
+
     # -- outgoing ---------------------------------------------------------------
 
     proc IsOutside {child} {
@@ -391,9 +913,17 @@ snit::type tacky_mls {
         return 0
     }
 
+    proc ServerSide {child} {
+        foreach {tag ns} $SERVER_SIDE {
+            if {[dict get $child tag] eq $tag && [dict getdef $child ns ""] eq $ns} { return 1 }
+        }
+        return 0
+    }
+
     # A <message> on its way out (client.tcl write): as it is, unless it is
     # a groupchat message with content to a room MLS is on for -- then the
-    # sealed one, or "" when it waits for the group and is written later.
+    # sealed one, or "" when it waits (for the group, or for a commit the
+    # reconcile made first) and is written later.
     method outgoing {stanza} {
         if {[dict get $stanza tag] ne "message" || [xsearch $stanza -get @type] ne "groupchat"} { return $stanza }
         if {[catch {jid norm [jid bare [xsearch $stanza -get @to]]} room]} { return $stanza }
@@ -404,17 +934,25 @@ snit::type tacky_mls {
             if {![IsOutside $child] && [dict get $child tag] in $CONTENT} { set content 1 }
         }
         if {!$content} { return $stanza }
-        if {![$self Has $room] || [dict get $Rooms $room pending] ne ""} {
-            set held [dict get $Rooms $room held]
-            lappend held $stanza
-            dict set Rooms $room held $held
-            $self Sync $room
+        set r [dict get $Rooms $room]
+        set stale [expr {[dict get $r cache] eq "" || [$self Now] - [dict get $r synced] >= $SYNC_GAP_MS
+            || [dict size [dict get $r hellos]] || [dict size [dict get $r rejoins]]}]
+        if {![$self Has $room] || [dict get $r pending] ne "" || [dict get $r gathering] || $stale} {
+            $self Hold $room $stanza
+            $self Sync $room $stale
             return ""
         }
-        set sealed [$self Seal $room $stanza]
-        # New devices of the members are added as the room is spoken in.
-        after idle [list catch [mymethod Sync $room]]
-        return $sealed
+        if {[$self Decide $room 0]} {
+            $self Hold $room $stanza
+            return ""
+        }
+        return [$self Seal $room $stanza]
+    }
+
+    method Hold {room stanza} {
+        set held [dict get $Rooms $room held]
+        lappend held $stanza
+        dict set Rooms $room held $held
     }
 
     method Seal {room stanza} {
@@ -428,9 +966,17 @@ snit::type tacky_mls {
                 lappend inside $child
             }
         }
-        set text [::tacky::core::xml::write [j envelope -ns $NS { foreach c $inside { j #as-is $c } }]]
-        set ct [lindex [tacky::mls::call encrypt [$self Device] $room [encoding convertto utf-8 $text]] 0]
+        set env [::tacky::xmpp::sce::wrap $inside -to $room -from [$self Me] -time 1 -rpad 0]
+        # <rpad/> fills the envelope to a 256-byte bucket (RFC 9420 §15.1).
+        set size [string length [::tacky::xmpp::sce::serialize $env]]
+        set n [expr {(256 - ($size + 13) % 256) % 256}]
+        if {$n == 0} { set n 256 }
+        set pad [string range [binary encode base64 [tacky::crypto::random [expr {$n + 3}]]] 0 [expr {$n - 1}]]
+        dict lappend env children [dict create tag rpad ns urn:xmpp:sce:1 attrs {} body $pad children {} tail {}]
+        set plain [::tacky::xmpp::sce::serialize $env]
+        set ct [lindex [tacky::mls::call encrypt [$self Device] $room $plain] 0]
         $self Save
+        $self RememberSent $ct $inside
         set attrs {}
         foreach a {to type id} {
             set v [xsearch $stanza -get @$a]
@@ -438,107 +984,325 @@ snit::type tacky_mls {
         }
         return [j message {*}$attrs {
             j mls -ns $NS -type application -body [binary encode base64 $ct]
-            j body -body "This message is encrypted with MLS, which this app cannot read."
+            j body -body $FALLBACK
             j encryption -ns urn:xmpp:eme:0 -namespace $NS -name MLS
             j store -ns urn:xmpp:hints
             foreach c $outside { j #as-is $c }
         }]
     }
 
+    method RememberSent {ct inside} {
+        dict set Sent [::sha2::sha256 -hex $ct] $inside
+        if {[dict size $Sent] > $REPLAY_KEEP} { set Sent [dict remove $Sent [lindex [dict keys $Sent] 0]] }
+        set kept [$self Stored sent]
+        lappend kept [::sha2::sha256 -hex $ct]
+        catch {$self Store sent [lrange $kept end-[expr {$REPLAY_KEEP - 1}] end]}
+    }
+
     # -- incoming ---------------------------------------------------------------
 
-    # A message as it came (message.tcl Open): as it is when it carries no
-    # <mls/>; the message it held, put back together, for one this device
-    # opened; "" for one that is no row (a commit, a welcome).
+    # A message as it came (muc.tcl live, message.tcl Open from the archive
+    # with its stamp $ts): as it is when it carries no <mls/>; the message it
+    # held, put back together, for one this device opened; "" for one that
+    # is no row (a commit, a welcome, a marker, a replay, one whose sender
+    # does not check); for one it cannot open, the node marked
+    # `unreadable:NS` (not in the group) or `not_for_us` (in it, but an
+    # epoch it was not there for), whose body is the sender's line.
     method decryptForwarded {msgNode {ts 0}} {
         set mls [lindex [xsearch $msgNode mls -ns $NS] 0]
         if {$mls eq ""} { return $msgNode }
-        if {![$self Usable] || [catch {binary decode base64 -strict [xsearch $mls -get body]} bytes]} {
-            return $msgNode
-        }
         set type [xsearch $mls -get @type]
-        if {[catch {$self Device} d]} { return $msgNode }
-        if {$type eq "welcome"} {
-            $self OnWelcome $msgNode $mls $bytes
+        set isMam [expr {$ts ne "" && $ts != 0}]
+        if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
+        if {$type in {hello rejoin leave}} {
+            if {[$self Usable]} { $self OnMarker $from $type $mls $msgNode $isMam }
             return ""
         }
-        if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} room]} { return $msgNode }
-        if {$type eq "commit"} {
-            $self OnCommit $room $bytes
+        if {$type ni {application commit welcome}} { return "" }
+        if {![$self Usable] || [catch {$self Device} d]
+                || [catch {binary decode base64 -strict [xsearch $mls -get body]} bytes]} {
+            if {$type eq "application"} { return [$self Unreadable $msgNode] }
             return ""
         }
-        if {![$self Has $room]} { return $msgNode }
+        switch -- $type {
+            welcome {
+                $self OnWelcome $msgNode $mls $bytes
+                return ""
+            }
+            commit {
+                $self OnCommit $from $bytes
+                return ""
+            }
+        }
+        set room $from
+        if {![$self Has $room]} {
+            if {!$isMam} { $self HelloMaybe $room }
+            return [$self Unreadable $msgNode]
+        }
+        if {[catch {tacky::mls::call peek $bytes} at] || [lindex $at 0] ne $room} {
+            return [$self Unreadable $msgNode]
+        }
+        set epoch [lindex $at 1]
+        set hash [::sha2::sha256 -hex $bytes]
+        # Our own, reflected: what it held.
+        if {[dict exists $Sent $hash]} {
+            return [$self Opened $msgNode [dict get $Sent $hash] [$self Me] [$self MyDev]]
+        }
+        if {$hash in [$self Stored sent]} { return "" }
+        set key [list $room $epoch $hash]
+        if {$key in [$self Stored replay]} {
+            jlog inform "mls: a message of $room opened before came again; not shown"
+            return ""
+        }
+        set r [$self Room $room]
+        set ours [lindex [tacky::mls::call epoch $d $room] 0]
+        if {$epoch > $ours} {
+            $self Rejoin $room
+            return [$self NotForUs $msgNode]
+        }
+        if {$epoch < [dict get $r joined] || $epoch + $PAST_EPOCHS < $ours} {
+            return [$self NotForUs $msgNode]
+        }
         if {[catch {tacky::mls::call process $d $bytes} got]} {
             jlog debug "mls: a message of $room does not open: $got"
-            return $msgNode
+            return [$self NotForUs $msgNode]
         }
         $self Save
+        set replay [$self Stored replay]
+        lappend replay $key
+        catch {$self Store replay [lrange $replay end-[expr {$REPLAY_KEEP - 1}] end]}
         lassign $got kind sender plain
         if {$kind ne "application"} { return "" }
         set key ""
         foreach {identity k} [tacky::mls::call members $d $room] {
             if {$identity eq $sender} { set key $k; break }
         }
-        if {[$self Bound $sender $key] eq ""
-                || [catch {::tacky::core::xml::parse [encoding convertfrom utf-8 $plain]} envelope]
-                || [dict get $envelope tag] ne "envelope" || [dict getdef $envelope ns ""] ne $NS} {
+        set who [$self Bound $sender $key]
+        if {$who eq ""} {
             jlog inform "mls: a message of $room from a member whose key does not check is not shown"
-            return $msgNode
+            return ""
         }
+        lassign $who jid dev
+        # The room's word for who sent it (omemo's RoomSender: the occupant's
+        # real JID live, the vouched occupant-id from the archive), never what
+        # the occupant wrote.
+        if {[catch {$client omemo RoomSender $room $msgNode $isMam} real] || $real eq ""} {
+            jlog inform "mls: a message of $room from an occupant the room did not name; not shown"
+            set node [$self NotForUs $msgNode]
+            dict set node omemo_unreadable unknown_sender
+            return $node
+        }
+        if {$real ne $jid} {
+            jlog warn "mls: a message of $room the room gives to $real is signed by $jid; not shown"
+            return ""
+        }
+        if {[catch {::tacky::xmpp::sce::unwrap $plain -from $jid -to $room -groupchat 1} env]} {
+            jlog warn "mls: a message of $room from $jid has an envelope that does not check: $env"
+            return ""
+        }
+        return [$self Opened $msgNode [dict get $env content] $jid $dev]
+    }
+
+    # The message $msgNode held: the envelope's $content (but what is the
+    # server's to say) and the outer children that may stand in the clear.
+    method Opened {msgNode content jid dev} {
         set children {}
+        foreach c $content {
+            if {[ServerSide $c]} continue
+            lappend children $c
+        }
         foreach child [dict get $msgNode children] {
-            set tag [dict get $child tag]
-            if {$tag eq "mls" || $tag eq "body" || ($tag eq "encryption" && [dict getdef $child ns ""] eq "urn:xmpp:eme:0")} continue
+            if {[dict get $child tag] in {mls encryption body} || ![IsOutside $child]} continue
             lappend children $child
         }
-        dict set msgNode children [concat [dict get $envelope children] $children]
+        dict set msgNode children $children
+        dict set msgNode mls_decrypted 1
+        dict set msgNode sender_fp [$client omemo Fingerprint $jid $dev]
         return $msgNode
+    }
+
+    # One this device cannot read, not being in the group (or having no MLS):
+    # the sender's line, as `unreadable:NS` (XEP-0380).
+    method Unreadable {msgNode} {
+        dict set msgNode children [lmap c [dict get $msgNode children] {
+            if {[dict get $c tag] eq "mls"} continue
+            set c
+        }]
+        dict set msgNode unreadable unreadable:$NS
+        return $msgNode
+    }
+
+    # One of an epoch this device was not there for: counted in the chat's
+    # run of messages it could not read (message.tcl, absorbUnreadable), for
+    # the history relay to ask another device of ours for.
+    method NotForUs {msgNode} {
+        dict set msgNode children [lmap c [dict get $msgNode children] {
+            if {[dict get $c tag] eq "mls"} continue
+            set c
+        }]
+        dict set msgNode mls_decrypted 1
+        dict set msgNode omemo_unreadable not_for_us
+        return $msgNode
+    }
+
+    method OnMarker {room kind mls msgNode isMam} {
+        set dev [xsearch $mls -get @device]
+        if {![string is digit -strict $dev] || [string length $dev] > 10} return
+        if {[catch {$client omemo RoomSender $room $msgNode $isMam} jid] || $jid eq ""} return
+        if {$jid eq [$self Me] && $dev == [$self MyDev]} return
+        set key $jid/$dev
+        set r [$self Room $room]
+        switch -- $kind {
+            hello {
+                dict unset r left $key
+                dict set r hellos $key 1
+            }
+            rejoin { dict set r rejoins $key 1 }
+            leave { dict set r left $key 1 }
+        }
+        dict set r synced 0
+        dict set Rooms $room $r
+        if {$kind ne "rejoin"} { $self SaveRooms }
     }
 
     method OnWelcome {msgNode mls bytes} {
         set room [xsearch $mls -get @room]
         if {$room eq "" || [catch {jid norm $room} room]} return
-        # A room we already share a group in keeps it: a second welcome is
-        # somebody's second group, and taking it would split the room.
-        if {[$self Has $room] && [llength [tacky::mls::call members $Dev $room]] > 2} return
+        set r [$self Room $room]
+        # A room we share a group in with others keeps it, unless this device
+        # asked to be added again: a second welcome is somebody's second
+        # group, and taking it would split the room.
+        if {[$self Has $room] && [llength [tacky::mls::call leaves $Dev $room]] > 3
+                && [dict get $r rejoin_at] == 0} return
         if {[catch {tacky::mls::call join $Dev $bytes} gid]} return
-        if {[lindex $gid 0] ne $room} return
+        if {[lindex $gid 0] ne $room} {
+            catch {tacky::mls::call delete $Dev [lindex $gid 0]}
+            $self Save
+            return
+        }
         $self Save
+        set r [$self Room $room]
+        catch {after cancel [dict get $r hello_timer]}
+        dict set r hello_timer ""
+        dict set r hello_n 0
+        dict set r rejoin_at 0
+        dict set r pending ""
+        dict set r creating 0
+        dict set r created 0
+        dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
+        dict set r last_commit [$self Now]
+        if {![dict get $r disabled]} { dict set r on 1 }
+        dict set Rooms $room $r
+        $self SaveRooms
         # The key package the welcome used up is replaced.
-        catch {$self Publish}
-        if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh 0] }
-        dict set Rooms $room pending ""
+        $self Spent $bytes
         $self Flush $room
         $self Tell $room
     }
 
     method OnCommit {room bytes} {
-        if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh 0] }
+        if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
         set d $Dev
         set pending [dict get $Rooms $room pending]
         if {$pending ne "" && $pending eq [binary encode base64 $bytes]} {
             $self Merged $room
             return
         }
-        if {![$self Has $room]} return
+        if {![$self Has $room]} {
+            $self HelloMaybe $room
+            return
+        }
+        if {[catch {tacky::mls::call peek $bytes} at] || [lindex $at 0] ne $room} return
+        set epoch [lindex $at 1]
+        set ours [lindex [tacky::mls::call epoch $d $room] 0]
+        if {$epoch < $ours} return
+        if {$epoch > $ours} {
+            $self Rejoin $room
+            return
+        }
+        set redo 0
         if {$pending ne ""} {
             # Another device's commit for the epoch ours was made in came
             # first: ours is dropped, and the change made again after it.
-            if {![catch {tacky::mls::call peek $bytes} at]
-                    && [lindex $at 1] == [lindex [tacky::mls::call epoch $d $room] 0]} {
-                catch {tacky::mls::call discard $d $room}
-                dict set Rooms $room pending ""
-                dict unset Rooms $room welcome
-                dict set Rooms $room synced 0
-                after idle [list catch [mymethod Sync $room 1]]
-            }
+            catch {tacky::mls::call discard $d $room}
+            dict set Rooms $room pending ""
+            dict set Rooms $room kind ""
+            dict set Rooms $room removing {}
+            dict set Rooms $room welcome ""
+            set redo 1
         }
+        set before [$self Leaves $room]
         if {[catch {tacky::mls::call process $d $bytes} got]} {
+            if {[dict get $Rooms $room created]} {
+                # Two devices made the room's group at once, and the room
+                # took the other's first: ours goes, and we ask to be added.
+                jlog inform "mls: $room's group was made by another device first; joining it"
+                catch {tacky::mls::call delete $d $room}
+                $self Save
+                dict set Rooms $room created 0
+                dict set Rooms $room joined -1
+                dict set Rooms $room hello_n 0
+                $self HelloMaybe $room
+                $self Tell $room
+                return
+            }
             jlog debug "mls: a commit of $room does not apply: $got"
             return
         }
         $self Save
+        dict set Rooms $room created 0
+        lassign $got kind epoch active committer
+        if {!$active} {
+            jlog inform "mls: this device was taken out of $room's group"
+            catch {tacky::mls::call delete $d $room}
+            $self Save
+            dict set Rooms $room joined -1
+            dict set Rooms $room hello_n 0
+            $self HelloMaybe $room
+            $self Tell $room
+            return
+        }
+        $self Strangers $room $before $committer
+        if {$redo} { after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
         $self Tell $room
+    }
+
+    # A commit added a device whose JID has no affiliation in the room: it
+    # is applied (refusing it would split the group), counted, told as a
+    # notice naming who added it, and removed by whoever speaks next.
+    method Strangers {room before committer} {
+        set r [dict get $Rooms $room]
+        set g [dict get $r cache]
+        if {$g eq ""} return
+        set roster [dict get $g roster]
+        set had {}
+        foreach {i jid dev} $before { dict set had $i/$jid/$dev 1 }
+        set by [lindex [split $committer /] 0]
+        set n 0
+        foreach {i jid dev} [$self Leaves $room] {
+            if {$jid eq "" || $jid in $roster} continue
+            incr n
+            if {[dict exists $had $i/$jid/$dev]} continue
+            jlog warn "mls: $by added $jid ($dev), who is no member of $room"
+            $self StrangerNotice $room $jid $dev $by
+        }
+        dict set Rooms $room strangers $n
+        dict set Rooms $room synced 0
+    }
+
+    method StrangerNotice {room jid dev by} {
+        set chat ${room}?join
+        set notice [dict create type mls_stranger jid $jid device $dev by $by]
+        set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
+            body "$by added $jid, who is not a member, to the encrypted group" \
+            server_status "" notice $notice]
+        if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
+            jlog warn "mls: $room: a notice could not be filed: $inserted"
+            return
+        }
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chat \
+            -message [lindex [$client message messagestore get ids $chat $inserted] 0]
     }
 }

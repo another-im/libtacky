@@ -157,7 +157,7 @@ namespace eval ::tacky::core::wire {
             participants register_nick retract set_access set_config set_nick
         }
         mls {
-            available disable enable status
+            available disable enable members status
         }
         mood {
             clear get list set
@@ -579,6 +579,7 @@ namespace eval ::tacky::core::wire {
         mls/available {acc}
         mls/disable {acc jid}
         mls/enable {acc jid}
+        mls/members {acc jid}
         mls/status {acc jid}
         mood/clear {acc}
         mood/get {acc jid}
@@ -1286,6 +1287,7 @@ namespace eval ::tacky::core::wire {
         mls/available {acc jid}
         mls/disable {acc jid jid jid}
         mls/enable {acc jid jid jid}
+        mls/members {acc jid jid jid}
         mls/status {acc jid jid jid}
         mood/clear {acc jid}
         mood/get {acc jid jid jid}
