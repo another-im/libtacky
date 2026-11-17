@@ -140,6 +140,22 @@ test chatmail-first-contact-in-the-clear-then-encrypted {
         [dict get [c chatmail contact -jid [::mf::bobJid]] source]
 } -result {1 {hello ann} 1 {} 1 1 {hello ann} {hi bob} openpgp 1 autocrypt}
 
+test chatmail-a-key-not-verified-by-securejoin-marks-the-row {
+    a row of an encrypted mail signed by a key bob only learned from Autocrypt is served untrusted_sender 1 (RowToDict); once SecureJoin verified ann the same row is not (review r13p2 M4)
+} {*}$::mf::common -body {
+    ::mf::hello
+    set chat [::mf::annJid]
+    set ts [dict get [::mf::last e $chat] timestamp]
+    set before [lindex [e message messagestore get ids $chat [list $ts]] 0]
+    set code [dict get [c chatmail invite] code]
+    ::mf::pump
+    e chatmail join -code $code
+    ::mf::pump
+    set after [lindex [e message messagestore get ids $chat [list $ts]] 0]
+    list [dict get $before encryption] [dict getdef $before untrusted_sender 0] \
+        [dict get [e chatmail contact -jid $chat] verified] [dict getdef $after untrusted_sender 0]
+} -result {openpgp 1 1 0}
+
 test chatmail-our-row-is-confirmed-by-the-gateways-receipt {
     the gateway's XEP-0184 receipt for the Message-ID marks our row received
 } {*}$::mf::common -body {

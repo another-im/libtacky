@@ -4909,7 +4909,7 @@ snit::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1

@@ -9,8 +9,9 @@ Host-visible
   `remove_member`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
   the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
   `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
-  their rows carry `encryption` `openpgp`. Installation setting
-  `mail_enabled` (unset is on).
+  their rows carry `encryption` `openpgp`, and `untrusted_sender` true
+  while the signing key is not one SecureJoin verified. Installation
+  setting `mail_enabled` (unset is on).
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
