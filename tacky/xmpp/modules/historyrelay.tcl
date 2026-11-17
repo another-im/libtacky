@@ -69,6 +69,11 @@ snit::type tacky_historyrelay {
     # holds before the rest is left for the next request.
     typevariable ASK_MAX 50
     typevariable TOLD_BYTES 131072
+    # What the texts are padded to (XEP-0420's <rpad/>, last child): the
+    # server learns their sizes in these steps, not the count.
+    typevariable NS_SCE urn:xmpp:sce:1
+    typevariable ASK_PAD 1024
+    typevariable TOLD_PAD 16384
     # How old a request may be, and what one device is answered in a window.
     typevariable FRESH_MS 300000
     typevariable WINDOW_MS 3600000
@@ -165,6 +170,19 @@ snit::type tacky_historyrelay {
 
     proc Key {chat id origin} { list $chat $id $origin }
 
+    # The text {*}$build $fill writes, with $fill (the <rpad/>'s text)
+    # long enough that its UTF-8 bytes are a multiple of $step.
+    proc Padded {step build} {
+        set one [string length [encoding convertto utf-8 [{*}$build x]]]
+        set n [expr {$step - (($one - 1) % $step)}]
+        set alphabet ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
+        set fill ""
+        foreach b [split [tacky::crypto::random $n] ""] {
+            append fill [string index $alphabet [expr {[scan $b %c] % 62}]]
+        }
+        {*}$build $fill
+    }
+
     # -- the holder ------------------------------------------------------------
 
     method OnInfo {stanza} {
@@ -233,7 +251,6 @@ snit::type tacky_historyrelay {
         set missing {}
         foreach ask $asks {
             lassign $ask chat id origin sender
-            if {$bytes > $TOLD_BYTES} break
             set row [{*}$store transferLookup $chat $id $origin $sender]
             if {$row eq ""} {
                 lappend missing $ask
@@ -249,16 +266,22 @@ snit::type tacky_historyrelay {
                         [dict create stamp [::tacky_backup::Stamp [dict get $row timestamp]]]] \
                     [::tacky_backup::MessageElement $row $me]]] \
                 [::tacky_backup::RowExtension $row]]]
-            incr bytes [string length [::tacky::core::xml::write $el]]
+            set n [string length [encoding convertto utf-8 [::tacky::core::xml::write $el]]]
+            # The rest is asked for again; one message always goes.
+            if {[llength $results] && $bytes + $n > $TOLD_BYTES} break
+            incr bytes $n
             lappend results $el
         }
-        set told [::tacky::core::xml::write [j told -ns $NS -id $rid {
-            foreach el $results { j #as-is $el }
-            foreach m $missing {
-                lassign $m chat id origin
-                j missing -chat $chat -id $id -origin $origin
-            }
-        }]]
+        set told [Padded $TOLD_PAD [list apply {{ns nsSce rid results missing fill} {
+            ::tacky::core::xml::write [j told -ns $ns -id $rid {
+                foreach el $results { j #as-is $el }
+                foreach m $missing {
+                    lassign $m chat id origin
+                    j missing -chat $chat -id $id -origin $origin
+                }
+                j rpad -ns $nsSce -body $fill
+            }]
+        }} $NS $NS_SCE $rid $results $missing]]
         # To the request's one-time key, not to the asker's seal key: an
         # answer somebody kept is dead once the asker forgot the secret.
         set envelope [$self Seal $h $dev $rid $told $answerKey]
@@ -353,12 +376,15 @@ snit::type tacky_historyrelay {
         # The answer is sealed to this one-time key; its secret lives in
         # Out until the request ends.
         lassign [tacky::crypto::generate_keypair] secret pub
-        set text [::tacky::core::xml::write [j ask -ns $NS -id $rid -key [binary encode base64 $pub] {
-            foreach m $wanted {
-                lassign $m chat id origin sender
-                j msg -chat $chat -id $id -origin $origin -from $sender
-            }
-        }]]
+        set text [Padded $ASK_PAD [list apply {{ns nsSce rid key wanted fill} {
+            ::tacky::core::xml::write [j ask -ns $ns -id $rid -key $key {
+                foreach m $wanted {
+                    lassign $m chat id origin sender
+                    j msg -chat $chat -id $id -origin $origin -from $sender
+                }
+                j rpad -ns $nsSce -body $fill
+            }]
+        }} $NS $NS_SCE $rid [binary encode base64 $pub] $wanted]]
         set envelope [$self Seal $h $dev $rid $text]
         if {![llength $wanted] || $envelope eq ""} {
             $self Drop $jid

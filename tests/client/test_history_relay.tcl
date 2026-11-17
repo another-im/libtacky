@@ -252,6 +252,55 @@ test history-relay-holder-wants-a-one-time-key {a request without a key, or with
         lappend out [string match "*secret one*" [::tacky::core::xml::write [hr_open $other $rid $sealed]]]
     } -result {forbidden forbidden 1 1}
 
+test history-relay-sizes-in-steps {the sealed texts are padded with an <rpad/> as their last child: an ask to the next 1024 bytes, an answer to the next 16 KiB, whatever the count} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        set text {{o sealed rid} {
+            ::xmpp::client::pte_seal::open [list $::NS_HR $rid] [::xmpp::client::pte_seal::stampOf $sealed] \
+                $sealed [dict get $o dev] [expr {[info exists ::hr_keys($rid)] ? $::hr_keys($rid) : [dict get $o priv]}]
+        }}
+        set out {}
+        # Asks of 1 and of 50 ids.
+        foreach n {1 50} {
+            set ms [list $::_client message messagestore]
+            set db [set [{*}$ms info vars db]]
+            $db eval {DELETE FROM chat_unreadable_msg}
+            $db eval {DELETE FROM chat_message}
+            for {set i 1} {$i <= $n} {incr i} { hr_unreadable bob@example.com [expr {($n * 100 + $i) * 1000000}] }
+            set ::hr_events {}
+            $::_client conn clear
+            $::_client historyrelay ask
+            hr_until {[hr_written info] ne ""}
+            hr_iq result [xsearch [hr_written info] -get @id] [list j info -ns $NS_HR -device 777]
+            set node [lindex [xsearch [hr_written request] request -ns $NS_HR] 0]
+            set t [apply $text $other [lindex [xsearch $node sealed -ns $NS_S1] 0] [xsearch $node -get @id]]
+            set doc [::tacky::core::xml::parse $t]
+            lappend out [string length [encoding convertto utf-8 $t]] [llength [xsearch $doc msg]] \
+                [dict get [lindex [dict get $doc children] end] tag]
+            # Let the request end before the next one.
+            hr_tell $other {} {}
+            update
+        }
+        # Answers of 1 and of 30 rows.
+        set rows {}
+        for {set i 1} {$i <= 30} {incr i} { lappend rows [hr_msg [expr {$i * 1000000}] bob@example.com "secret $i [string repeat x 400]"] }
+        $::_client message messagestore store $rows
+        foreach n {1 30} {
+            set msgs {}
+            for {set i 1} {$i <= $n} {incr i} { lappend msgs [list bob@example.com s[expr {$i * 1000000}] "" bob@example.com] }
+            set rid [hr_ask a$n $other $msgs]
+            set sealed [lindex [xsearch [lindex [xsearch [hr_answer a$n] relay -ns $NS_HR] 0] sealed -ns $NS_S1] 0]
+            set t [apply $text $other $sealed $rid]
+            set doc [::tacky::core::xml::parse $t]
+            lappend out [expr {[string length [encoding convertto utf-8 $t]] % 16384}] \
+                [llength [xsearch $doc result -ns urn:xmpp:mam:2]] [dict get [lindex [dict get $doc children] end] tag]
+        }
+        set out
+    } -result {1024 1 rpad 5120 50 rpad 0 1 rpad 0 30 rpad}
+
 test history-relay-holder-leaves-the-secret-chats-out {a message of a secret chat is not handed over, whoever asks} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
