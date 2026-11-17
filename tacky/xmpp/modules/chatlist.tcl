@@ -198,6 +198,8 @@ snit::type tacky_chatlist {
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
         $client bus subscribe $self muc:<Space> [mymethod OnRoomState]
+        # Whether the room's space lists it (spaces Verified).
+        $client bus subscribe $self spaces:<Verified> [mymethod OnRoomState]
         # A room's urn:tacky:room:1 kind (`channel`), a contact's bot
         # identity (`bot`): learnt, kept and told by muc and caps.
         $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
@@ -788,6 +790,9 @@ snit::type tacky_chatlist {
         if {$isRoomEntry && ![catch {$client muc SpaceOf [regsub {\?join$} $chatJid {}]} sp]
                 && $sp ne ""} {
             dict set entry space $sp
+            # §5.5, since 1.3.0: whether the space lists the room.
+            dict set entry space_verified [expr {![catch {$client spaces Verified \
+                [regsub {\?join$} $chatJid {}]} v] && $v eq "1"}]
         }
         # A broadcast channel: the kind its urn:tacky:room:1 form names
         # (muc KindOf), kept across restarts.

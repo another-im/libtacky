@@ -80,6 +80,31 @@ namespace eval ::test::spaces_int {
                 $gone $empty [spaceOf $ROMEO $jid]
         } -result {pubsub.example.local 1 1 subscribed 1 1 {} {} {}}
 
+    # Since 1.3.0: juliet's kept spaces follow the node's notifications.
+    # Not on Prosody (the delete at the end leaves its subscriptions index
+    # broken for later suites, above) nor MongooseIM (no meta-data form).
+    test spaces-int-a-notification-reaches-a-member \
+        {juliet, in romeo's space, is told of the room romeo adds by the node's notification (<Changed>), her next list has it, and browse of the service finds the space} \
+        {*}$common -constraints {withServer notProsody notMongoose} -body {
+            variable ROMEO
+            variable JULIET
+            set name "Told [clock microseconds]"
+            set jid [wait_call tacky spaces create -acc $ROMEO -name $name]
+            wait_call tacky spaces join -acc $JULIET -jid $jid
+            set before [dict get [spaceOf $JULIET $jid] rooms]
+            set room "hall-[clock microseconds]@conference.example.local"
+            set seen [expect_events [list [list spaces <Changed> -acc $JULIET]]]
+            wait_call tacky spaces add_room -acc $ROMEO -jid $jid -room $room
+            wait_expected $seen
+            set after [dict get [spaceOf $JULIET $jid] rooms]
+            set found 0
+            foreach s [wait_call tacky spaces browse -acc $JULIET -jid pubsub.example.local] {
+                if {[dict get $s jid] eq $jid && [dict get $s name] eq $name} { set found 1 }
+            }
+            wait_call tacky spaces delete -acc $ROMEO -jid $jid
+            list $before [expr {$after eq [list $room]}] $found
+        } -result {{} 1 1}
+
     test spaces-int-a-stranger-may-not-add-rooms \
         {juliet, who joined romeo's space, is refused publishing a room to it in words} \
         {*}$common -body {

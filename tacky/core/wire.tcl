@@ -268,7 +268,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         tag         {builtin bool filter tag_filter}
         tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool chat_accounts {map list} exclude_accounts {map list}}
         tag_match   {}
-        space       {rooms list}
+        space       {rooms list subnodes list}
         socks5_proxy {port int}
         mix_channel {contact list nodes list}
         signal_status {linked bool device_id int}
@@ -286,7 +286,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -411,6 +411,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         tags/order              {list tag}
         tags/match              {list tag_match}
         spaces/list             {list space}
+        spaces/browse           {list space}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
         mix/list                {list mix_channel}

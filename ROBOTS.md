@@ -1611,6 +1611,23 @@ suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
 (test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
 `test-sqlite3` against `_build/ext/sqlite3/`.
 
+**Spaces kept and checked (2026-11-17, r13, since 1.3.0).** spaces.tcl
+keeps what a session's first `spaces list` read (Kept, in memory) and lays
+the space nodes' notifications over it; it takes them as pubsub's generic
+client does (`pubsub Remember SERVICE NODE spaces` on list, create and
+join, `pubsub kind spaces`), so only the service and node we hold a
+subscription to are believed, and a space node named like a PEP node
+steals nothing from that node's handler. A disconnect makes the next list
+ask again (notifications missed). §5.5's check is kept beside the claim,
+not instead of it: `ChatEntry.space` stays the room's word (so a host that
+showed it still does) and `space_verified` says whether the space's items
+list the room; the check reads a kept space or asks the space's items once
+a session (at most MaxChecks 200 spaces), on muc's `<RoomInfo>` and
+`<Space>`. Those items are asked of the service the room names, which may
+be another server's: it is the room's own word that sends us there, as a
+room's disco#info does. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
+(the specification's name).
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

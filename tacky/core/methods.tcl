@@ -231,7 +231,7 @@ namespace eval ::tacky::core::wire {
             devices fingerprint link status unlink verify
         }
         spaces {
-            add_room create delete join leave list remove_room
+            add_room browse create delete join leave list remove_room
         }
         status {
             clear get set
@@ -756,6 +756,7 @@ namespace eval ::tacky::core::wire {
         signal/unlink {acc}
         signal/verify {acc jid verified}
         spaces/add_room {acc jid room}
+        spaces/browse {acc jid}
         spaces/create {acc name}
         spaces/delete {acc jid}
         spaces/join {acc jid}
@@ -1454,6 +1455,7 @@ namespace eval ::tacky::core::wire {
         signal/unlink {acc jid}
         signal/verify {acc jid jid jid}
         spaces/add_room {acc jid jid jid room jid}
+        spaces/browse {acc jid jid jid}
         spaces/create {acc jid}
         spaces/delete {acc jid jid jid}
         spaces/join {acc jid jid jid}

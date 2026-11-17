@@ -3,6 +3,12 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- XEP-0503 spaces: `spaces list` keeps what it read and follows the
+  space nodes' notifications (`<Changed>` on each), answering later
+  calls with nothing sent; `spaces browse -jid SERVICE` lists another
+  service's spaces (XEP-0462 filter where offered); Space has `banner`
+  and `subnodes`; `ChatEntry.space_verified` says whether the room's
+  space lists it (§5.5).
 - XEP-0463: a room followed through MUC/Sub without joining keeps its
   affiliations version moving with the changes the room relays, so its
   next join asks only for what changed since.
