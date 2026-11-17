@@ -88,8 +88,6 @@ snit::type tacky_mix {
     # 1 when the account's disco#info named urn:xmpp:mix:pam:2, 0 when an
     # answer did not, "" before any (kept with the channels).
     variable Pam ""
-    # 1 when this session's roster get carried <annotate/>.
-    variable Annotated 0
     # channel -> {id {jid J nick N} ..}: the participants node as read or
     # told this session.
     variable Participants {}
@@ -215,7 +213,6 @@ snit::type tacky_mix {
 
     method OnReady {args} {
         $self Load
-        set Annotated 0
         set Participants {}
         set Online {}
         dict for {channel e} $Channels {
@@ -233,8 +230,10 @@ snit::type tacky_mix {
     }
 
     # The account's disco#info (pubsub.tcl): whether the server is a PAM
-    # one. Learnt the first time with this session's roster asked without
-    # <annotate/>, the roster is fetched again whole with it, once.
+    # one. When it becomes one (Pam, kept in the store, was not 1), every
+    # roster get so far went without <annotate/>, so the roster is fetched
+    # again whole with it: once per store, not at each sign-in, where the
+    # get already carried it and roster versioning stands.
     method OnOwnInfo {args} {
         $self Load
         set features [dict getdef $args -features {}]
@@ -242,7 +241,7 @@ snit::type tacky_mix {
         set was $Pam
         set Pam [expr {$::tacky::mix::NS_PAM in $features}]
         if {$Pam ne $was} { $self Save }
-        if {$Pam && !$Annotated} {
+        if {$Pam && $was ne "1"} {
             catch {$client roster request -full 1}
         }
     }
@@ -250,8 +249,7 @@ snit::type tacky_mix {
     # roster.tcl's get: whether it carries <annotate/>, and noted so.
     method RosterAnnotate {} {
         $self Load
-        set Annotated [expr {$Pam eq "1"}]
-        return $Annotated
+        expr {$Pam eq "1"}
     }
 
     # A whole roster as the server answered it (roster.tcl StoreResult):

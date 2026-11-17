@@ -293,6 +293,27 @@ test mix-a-pam-server-gets-a-roster-get-with-annotate \
         list $before $first [dict get $::fake annotate] [dict get $::fake roster_ver]
     } -result {0 {1 {}} 1 v1}
 
+test mix-the-whole-roster-is-fetched-again-once-per-store \
+    {once the server was seen a PAM one, a later sign-in's roster get carries <annotate/> with its version and the account's disco#info asks no second whole roster (FABLE-REVIEW M2)} \
+    {*}$mix_env -body {
+        $::_client conn set_features {urn:xmpp:features:rosterver}
+        $::_client bus publish pubsub:<OwnInfo> -pep supported -features {urn:xmpp:mix:pam:2}
+        fake_run
+        set m [mark]
+        # The next sign-in, in the order the modules hear it: roster's
+        # <Ready> asks the roster, mix's follows, then the disco#info.
+        $::_client roster request
+        $::_client bus publish <Ready>
+        fake_run
+        $::_client bus publish pubsub:<OwnInfo> -pep supported -features {urn:xmpp:mix:pam:2}
+        fake_run
+        lsort -unique [lmap iq [written iq $m] {
+            set q [xsearch $iq query -ns jabber:iq:roster -get node]
+            if {$q eq "" || [xsearch $iq -get @type] ne "get"} continue
+            list [llength [xsearch $q annotate]] [dict exists [dict get $q attrs] ver] [xsearch $q -get @ver]
+        }]
+    } -result {{1 1 v1}}
+
 test mix-a-server-without-pam-gets-no-annotate-and-join-is-refused \
     {an account disco#info without urn:xmpp:mix:pam:2: the roster get carries no <annotate/> and join says the server has no MIX-PAM, sending nothing} \
     {*}$mix_env -body {

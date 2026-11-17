@@ -164,8 +164,9 @@ Internal
   list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
 - `roster get` leaves out the XEP-0369 channels the server keeps in the
   roster; the roster get carries `<annotate/>` once the account's server
-  names urn:xmpp:mix:pam:2 (the roster fetched again whole the first
-  time).
+  names urn:xmpp:mix:pam:2 (the roster fetched again whole once per
+  store, when the server is first seen a PAM one; later sign-ins ask
+  with their roster version).
 - urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
 
 Rigs
