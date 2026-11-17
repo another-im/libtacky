@@ -78,9 +78,14 @@
 # unconfirmed the next one is refused for PROMPT_GAP_MS, and the next from
 # the same requesting device for a gap that doubles with each such request
 # (PROMPT_GAP_MS, then twice that, up to PROMPT_MAX_MS; forgotten when a
-# transfer from it ends well, and with the session), so a device that
-# keeps asking cannot keep putting the question to the person. A request nobody confirmed ends
-# after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
+# transfer from it ends well, and with the session; kept for BACKOFF_MAX
+# devices, the one whose wait ends first making room), so a device that
+# keeps asking cannot keep putting the question to the person. Whoever
+# asks, under whichever device id, this device answers at most
+# EXCHANGES_MAX requests with its transfer key in EXCHANGES_WINDOW_MS:
+# each is one blind guess at the code for a party in the middle, and one
+# that is never revealed shows nobody anything. A request nobody confirmed
+# ends after CONFIRM_TTL_MS, a transfer after TRANSFER_TTL_MS.
 #
 # The uploaded parts stay on the upload service until it expires them; the
 # key is in the ticket alone.
@@ -115,6 +120,12 @@ snit::type tacky_historytransfer {
     typevariable TRANSFER_TTL_MS 3600000
     typevariable PROMPT_GAP_MS 30000
     typevariable PROMPT_MAX_MS 3600000
+    # The most requests this device answers with a transfer key in the
+    # window, each one a blind guess at the code for whoever stands in the
+    # middle; and the most requesting devices it keeps a back-off for.
+    typevariable EXCHANGES_MAX 5
+    typevariable EXCHANGES_WINDOW_MS 600000
+    typevariable BACKOFF_MAX 64
     # A part's plaintext before gzip, the rows read per turn of the event
     # loop, the most a part may be on the wire or inflate to, and the most
     # parts a ticket may name.
@@ -139,6 +150,9 @@ snit::type tacky_historytransfer {
     # Per requesting OMEMO device: {gap MS until MS}, the back-off after its
     # requests that ended unconfirmed.
     variable Backoff {}
+    # When this device sent its transfer key in answer to a request, within
+    # the last EXCHANGES_WINDOW_MS.
+    variable Exchanged {}
     # `devices` calls waiting for the devices' answers: token -> {command
     # C rows L left N}.
     variable Info -array {}
@@ -300,6 +314,15 @@ snit::type tacky_historytransfer {
             set dev [dict get $t device]
             set gap [expr {[dict exists $Backoff $dev]
                 ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
+            # Full: the device whose wait ends first makes room, never all
+            # of them, so made-up device ids cannot wipe the waits there are.
+            if {[dict size $Backoff] >= $BACKOFF_MAX && ![dict exists $Backoff $dev]} {
+                set first ""
+                dict for {d b} $Backoff {
+                    if {$first eq "" || [dict get $b until] < [dict get $Backoff $first until]} { set first $d }
+                }
+                dict unset Backoff $first
+            }
             dict set Backoff $dev [dict create gap $gap until [expr {$Refused + $gap}]]
         }
         set t ""
@@ -512,6 +535,16 @@ snit::type tacky_historytransfer {
         }
         set fp [$self Pinned $h $dev]
         if {$fp eq ""} { ::tacky::xmpp::fail item-not-found -text "no key known for that device" }
+        # Counted where our transfer key goes out, whatever then becomes of
+        # the request: one that is never revealed is shown to nobody, so
+        # without the count whoever sits in the middle could ask again and
+        # again and reveal only for the exchange whose code it wants.
+        set since [expr {$now - $EXCHANGES_WINDOW_MS}]
+        set Exchanged [lmap at $Exchanged { if {$at <= $since} continue; set at }]
+        if {[llength $Exchanged] >= $EXCHANGES_MAX} {
+            ::tacky::xmpp::fail resource-constraint -text "asked too often"
+        }
+        lappend Exchanged $now
         lassign [tacky::crypto::generate_keypair] secret pub
         set In [dict create sid $sid jid $from state committed device $dev fingerprint $fp files {} \
             commit $commit secret $secret pub $pub]

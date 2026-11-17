@@ -73,7 +73,8 @@ receiver once its `<reveal/>` was answered (`<Accepted>`).
 The sender refuses the request (`OnRequest`): `<service-unavailable/>`
 with no OMEMO identity, `<bad-request/>` for a malformed `sid`, `device` or
 `commit` or its own device id, `<resource-constraint/>` while another
-request waits or too soon after one that ended unconfirmed (section 3.8),
+request waits, too soon after one that ended unconfirmed, or past the count
+of exchanges (section 3.8),
 `<item-not-found/>` when OMEMO pinned no key for device `R` of this
 account (its bundle is then asked for). A `<reveal/>` for no transfer
 waiting on one, or from another JID than the request's, is
@@ -102,9 +103,13 @@ The two screens show the same seven only when nothing sits between the two
 devices and each holds the other's real identity key. Since the receiver
 committed to `P_R` before it saw `P_D`, and the sender chose `P_D` before
 it saw `P_R`, a party between them cannot pick its keys to make two
-exchanges show one code: each attempt matches with a chance of 2^-42, and
-each one puts a prompt on the user's screens. Every transfer has a code of
-its own. The user compares and confirms on both. A confirmation is this
+exchanges show one code: each exchange matches with a chance of 2^-42.
+An exchange that missed is not seen, though: a request never revealed is
+shown to nobody, so such a party could run the exchange with the receiver,
+read the code off what it sent, and ask the sender again and again,
+revealing only for the exchange whose code is the same. The sender
+therefore counts the exchanges it answers (section 3.8): at most 5 guesses
+in 10 minutes. Every transfer has a code of its own. The user compares and confirms on both. A confirmation is this
 transfer's check
 alone: it does not change OMEMO trust (the other device is not marked
 verified, and the account's other devices that rely on blind trust keep
@@ -246,12 +251,26 @@ minutes, a confirmed transfer after an hour; both tell the other side so.
 
 ### 3.8 Asking again
 
-A device answers one request at a time. After a request that was
-cancelled or ran out before both confirmed, the sender refuses every
-request for 30 s, and the next one from the same requesting device for a
-gap that starts at 30 s and doubles with each such request, up to an hour
-(`<resource-constraint/>`). A transfer from that device that ends well
-forgets its gap; the gaps last as long as the sender's session.
+One rule, in three parts, all answered `<resource-constraint/>` before any
+transfer key goes out (`OnRequest`):
+
+- A device answers one request at a time.
+- After a request that was cancelled or ran out before both confirmed, the
+  sender refuses every request for 30 s, and the next one from the same
+  requesting device for a gap that starts at 30 s and doubles with each
+  such request, up to an hour. A transfer from that device that ends well
+  forgets its gap; the gaps last as long as the sender's session. The
+  sender keeps a gap for 64 devices; a 65th takes the place of the one
+  whose gap ends first, never of all of them.
+- Whoever asks, under whichever device id, the sender answers at most 5
+  requests with its transfer key in 10 minutes, whether they are then
+  revealed, cancelled or left to run out (`Exchanged`): each is one guess
+  at the code for a party in the middle (section 3.2).
+
+The device id in a request is the asker's word, so whoever can send a
+request in the account's name (the server, a device signed in with the
+password) can make a device of the account wait by asking as it and
+letting the request lapse; asking under new ids meets the count instead.
 
 ## 4. Security considerations
 
@@ -259,12 +278,15 @@ forgets its gap; the gaps last as long as the sender's session.
   shows a code no screen of the user's shows; the host must make the
   comparison explicit, and should ask for the store's unlock before
   `confirm` on the sender. Such a device cannot keep the question on the
-  user's screens: its requests back off (section 3.8).
+  user's screens: its requests back off (section 3.8), and it can hold the
+  user's other devices off for as long as its own gaps last.
 - The server can serve another key for either device id, or answer in
   the other device's place: the two codes then differ. It cannot search
   for keys that make them agree: the commitment fixes the receiver's
   transfer key before the sender's is known, and the sender's is chosen
-  before the receiver's is revealed (section 3.2).
+  before the receiver's is revealed (section 3.2). It gets one chance in
+  2^42 per exchange, and the sender answers 5 exchanges in 10 minutes
+  (section 3.8).
 - A confirmation verifies nothing for OMEMO: the account's trust and its
   other devices' blind trust stay as they were.
 - The parts stay on the upload service until it expires them. They are

@@ -502,11 +502,13 @@ test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each re
         ::drafts_h::up $::_client $acc phone
         set refused [lindex [$::_client historytransfer info vars Refused] 0]
         set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set exchanged [lindex [$::_client historytransfer info vars Exchanged] 0]
         set gaps {}
         set out {}
         for {set n 0} {$n < 9} {incr n} {
-            # What the clock would do: the gaps behind us.
+            # What the clock would do: the gaps and the count's window behind us.
             set $refused 0
+            set $exchanged {}
             if {[dict exists [set $backoff] 777]} { dict set $backoff 777 until 0 }
             set sid [ht_sid]
             ht_requested $other $sid r$n
@@ -520,6 +522,50 @@ test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each re
         list $gaps [xsearch [ht_answer again] error resource-constraint -get tag] \
             [xsearch [ht_answer r888] -get @type]
     } -result {{30000 60000 120000 240000 480000 960000 1920000 3600000 3600000} resource-constraint result}
+
+test history-transfer-sender-counts-the-exchanges-it-answers {whoever asks and under whichever device id, at most five requests in ten minutes are answered with this device's transfer key; the sixth is refused before any key goes out, and one is answered again once the window moved on} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set refused [lindex [$::_client historytransfer info vars Refused] 0]
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set exchanged [lindex [$::_client historytransfer info vars Exchanged] 0]
+        set out {}
+        for {set n 0} {$n < 5} {incr n} {
+            # The waits after an unconfirmed request behind us, the count not.
+            set $refused 0
+            set $backoff {}
+            set sid [ht_sid]
+            lappend out [xsearch [ht_requested $other $sid r$n] -get @type]
+            $::_client historytransfer cancel -id $sid
+        }
+        set $refused 0
+        set $backoff {}
+        ht_iq set r5 [ht_request [ht_sid] 888]
+        set sixth [ht_answer r5]
+        lappend out [xsearch $sixth error resource-constraint -get tag] [xsearch $sixth accepted -get @key]
+        set $exchanged [lmap at [set $exchanged] { expr {$at - 600001} }]
+        lappend out [xsearch [ht_requested $third [ht_sid] r6] -get @type]
+    } -result {result result result result result resource-constraint {} result}
+
+test history-transfer-sender-keeps-so-many-waits {the back-off is kept for 64 requesting devices; a new one takes the place of the one whose wait ends first, not of all of them} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set far [expr {[clock milliseconds] + 3000000}]
+        for {set d 1000} {$d < 1064} {incr d} {
+            dict set $backoff $d [dict create gap 3600000 until [expr {$far + $d}]]
+        }
+        # 1005 is the one whose wait ends first.
+        dict set $backoff 1005 until [expr {$far - 1}]
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer cancel -id $sid
+        list [dict size [set $backoff]] [dict exists [set $backoff] 1005] [dict exists [set $backoff] 777] \
+            [dict exists [set $backoff] 1000] [dict exists [set $backoff] 1063]
+    } -result {64 0 1 1 1}
 
 test history-transfer-sender-needs-the-asking-device's-seal-key {a device that published no seal key gets nothing: the transfer ends and says so} \
     {*}$ht_env -body {
