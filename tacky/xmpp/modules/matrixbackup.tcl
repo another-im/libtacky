@@ -103,6 +103,16 @@ snit::type tacky_matrixbackup {
     variable Typed ""
     # A key made for a create in flight.
     variable Making ""
+    # Whether this session (since <Ready>) made a backup unasked already:
+    # one a session, any further only from backup_enable (the Fable review
+    # of r13, M3: a gateway answering item-not-found to every put and
+    # version get otherwise had the device mint a key, make a version and
+    # republish the sealed secrets on every pass).
+    variable AutoMade 0
+    # Whether a put was refused conflict/item-not-found since the last one
+    # that went up: the first re-asks the version at once, every further
+    # one after the back-off.
+    variable Refused 0
     # The sessions of the put in flight: {room sid first ...}.
     variable Inflight {}
     variable Backoff 0
@@ -192,6 +202,8 @@ snit::type tacky_matrixbackup {
         set Putting 0
         set Inflight {}
         set Backoff 0
+        set AutoMade 0
+        set Refused 0
         set Theirs ""
         if {$State eq "unavailable"} { set State waiting }
         # Cross-signing ready (matrix's <OwnKeysReady>) starts the work.
@@ -295,7 +307,7 @@ snit::type tacky_matrixbackup {
                     $self SetState waiting
                     return
                 }
-                $self NoVersion
+                $self NoVersion $mode
                 return
             }
             set Error [Words $answer]
@@ -303,7 +315,8 @@ snit::type tacky_matrixbackup {
             $self RetryLater Start
             return
         }
-        set Backoff 0
+        # The back-off is reset by a put that went up alone (OnPut): a
+        # version answered between two refused puts does not shorten it.
         set v [xsearch $answer backup version -get node]
         set id [xsearch $v -get @id]
         set alg [xsearch $v -get @algorithm]
@@ -354,12 +367,19 @@ snit::type tacky_matrixbackup {
 
     # No backup on the gateway: one is made, once the account's secrets
     # list was read this session (another device may have sealed one, or
-    # the word "off", that this one has not seen yet).
-    method NoVersion {} {
+    # the word "off", that this one has not seen yet), and unasked (MODE
+    # not enable) only once a session (AutoMade).
+    method NoVersion {{mode ""}} {
         set Theirs ""
         if {![$matrix SecretsWereRead]} {
             $self SetState waiting
             $self RetryLater Start
+            return
+        }
+        if {$AutoMade && $mode ne "enable"} {
+            jlog inform "matrix: the key backup made this session is gone on the gateway; not made again unasked"
+            set Error "The key backup failed: the backup is not there."
+            $self SetState waiting
             return
         }
         $self Create
@@ -404,7 +424,7 @@ snit::type tacky_matrixbackup {
             $self Emit
             return
         }
-        set Backoff 0
+        set AutoMade 1
         set Error ""
         set Theirs ""
         set ops [$self ForgetMarksOps]
@@ -528,9 +548,17 @@ snit::type tacky_matrixbackup {
             set Busy ""
             if {[Unavailable $answer]} { $self SetState unavailable; return }
             if {[lindex $answer 0] eq "conflict" || [lindex $answer 0] eq "item-not-found"} {
-                # Another version is current (or ours is gone): asked again.
+                # Another version is current (or ours is gone): asked again,
+                # at once the first time, then after the back-off (a gateway
+                # answering so to every put must not have the device export
+                # and encrypt every pass).
                 jlog inform "matrix: the key backup's version $v is no longer current"
-                $self Later Start
+                if {$Refused} {
+                    $self RetryLater Start
+                } else {
+                    set Refused 1
+                    $self Later Start
+                }
                 return
             }
             set Error [Words $answer]
@@ -539,6 +567,7 @@ snit::type tacky_matrixbackup {
             return
         }
         set Backoff 0
+        set Refused 0
         set Error ""
         set ops {}
         foreach {room sid first} $items {

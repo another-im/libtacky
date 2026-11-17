@@ -491,12 +491,15 @@ What the device does:
   (`signatures.MXID."ed25519:MASTER"`), the private key sealed into the
   secrets item (above). A device never creates a version while the gateway
   has one whose key it does not hold, except on the user's
+  `backup_enable`, and creates one unasked at most once a connection: a
+  backup it made that is gone again waits for the next connection or
   `backup_enable`.
 - **Uploading.** Every inbound Megolm session the device holds (our own
   outbound sessions' too) goes up once per version and again only when the
   device comes to hold it from an earlier index; then each new one as it
-  is stored. A failed put waits 5 s, doubling to 10 min; `conflict` or
-  `item-not-found` asks the version again, and a version whose public key
+  is stored. A failed put waits 5 s, doubling to 10 min, reset only by a
+  put that goes up; `conflict` or `item-not-found` asks the version again,
+  at once the first time and after that wait on every repeat, and a version whose public key
   is not the key the device holds is not written to (the device waits for
   that backup's key).
 - **Restoring.** A device that holds the key of the gateway's current

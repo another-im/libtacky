@@ -389,4 +389,55 @@ test matrix-backup-a-new-version-elsewhere-stops-the-uploads \
             [llength [::mxg::bodies c $::mxg::BOBJID]]
     } -result {waiting 1 1 0 1 2}
 
+# The Fable review of r13, M3: conflict and item-not-found re-ask with a
+# back-off, and the device makes a backup unasked once a session.
+test matrix-backup-a-put-refused-every-time-backs-off \
+    {a gateway answering conflict to every put while its version stays current: c asks the version again once at once, puts once more, then waits the back-off (no third put while nothing else moves), the version made once} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        rename ::mxg::gw::backup ::mxg::bk::realBackup
+        proc ::mxg::gw::backup {cl s q to} {
+            set op [lindex [dict get $q children] 0]
+            if {[xsearch $s -get @type] eq "set" && [dict get $op tag] eq "keys"} {
+                ::mxg::answer $cl $s error [j error -type cancel { j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+                return
+            }
+            ::mxg::bk::realBackup $cl $s $q $to
+        }
+        try {
+            set before [llength [lsearch -all [::mxg::bk::iqs c] {set keys}]]
+            ::mxg::peer::rotate BOBPHONEAA $room
+            ::mxg::peer::say BOBPHONEAA $room "refused up"
+            ::mxg::pump 400
+            set iqs [::mxg::bk::iqs c]
+            list [expr {[llength [lsearch -all $iqs {set keys}]] - $before}] \
+                [llength [lsearch -all $iqs {set version}]] [llength [::mxg::bodies c $::mxg::BOBJID]]
+        } finally {
+            rename ::mxg::gw::backup {}
+            rename ::mxg::bk::realBackup ::mxg::gw::backup
+        }
+    } -result {2 1 1}
+
+test matrix-backup-a-vanished-backup-is-made-once-a-session \
+    {c made the backup this session; the gateway then answers item-not-found to the version and conflict to every put: c makes no second backup unasked (one <version/> set, the secrets item not published again), waits with the reason; backup_enable still makes one} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        set ::mxg::BkVersions {}
+        set ::mxg::BkKeys {}
+        set ::mxg::BkCur ""
+        lassign [c matrix SecretsItem] ts0
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "gone"
+        ::mxg::pump 400
+        lassign [c matrix SecretsItem] ts1
+        set st [c matrix backup_status]
+        set out [list [llength [lsearch -all [::mxg::bk::iqs c] {set version}]] [expr {$ts1 == $ts0}] \
+            [dict get $st state] [dict get $st error]]
+        c matrix backup_enable
+        ::mxg::pump
+        lappend out [llength [lsearch -all [::mxg::bk::iqs c] {set version}]] [dict get [c matrix backup_status] state]
+    } -result {1 1 waiting {The key backup failed: the backup is not there.} 2 ready}
+
 cleanupTests

@@ -170,6 +170,9 @@ Internal
 - MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
   only when the DM's peer rings it; a third member of the room rings as
   anyone does.
+- Matrix key backup: a put refused `conflict`/`item-not-found` again and
+  again asks the version after the back-off (reset only by a put that
+  goes up), and a device makes a backup unasked once a connection.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
