@@ -303,6 +303,22 @@ test microblog-publish-refuses-what-it-cannot-send \
         list $out [expr {[llength [mb_written]] == $n}]
     } -result {{error error error} 1}
 
+test microblog-a-post-can-carry-its-place \
+    {publish -geoloc {lat lon} puts XEP-0080's <geoloc/> with lat and lon into the entry (XEP-0277 §6, since 1.3.0), and a post read back has lat and lon; a place out of range or not two numbers is refused} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title Lost -comments 0 -geoloc {48.171761 -3.3667986}
+        set pub [mb_wire [mb_last]]
+        set geo [lindex [xsearch $pub pubsub publish item entry geoloc -ns http://jabber.org/protocol/geoloc] 0]
+        set v [$::_client.microblog PostView user@test.example.com $::MB [lindex [xsearch $pub pubsub publish item] 0]]
+        set plain [$::_client.microblog PostView alice@test.example.com $::MB [mb_item a1 Hi]]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call publish -acc $acc -title x -geoloc {91 0}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -geoloc {1}] 0] \
+            [lindex [mb_call publish -acc $acc -title x -geoloc {a b}] 0]]
+        list [xsearch $geo lat -get body] [xsearch $geo lon -get body] [dict get $v lat] [dict get $v lon] \
+            [dict exists $plain lat] $bad [expr {[llength [mb_written]] == $n}]
+    } -result {48.171761 -3.3667986 48.171761 -3.3667986 0 {error error error} 1}
+
 # -- reading ------------------------------------------------------------------
 
 test microblog-posts-answers-a-feeds-entries-newest-first \

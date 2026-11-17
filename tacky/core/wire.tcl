@@ -279,7 +279,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment_option {}
         receipt     {settled int}
         mam_prefs   {always list never list}
-        microblog_post {published int updated int links list categories list enclosures list verified bool}
+        microblog_post {published int updated int links list categories list enclosures list verified bool lat double lon double}
         microblog_attachment {noticed bool noticed_at int reactions list verified bool}
         microblog_feed {owners list social bool updated int}
         conference_info {focus bool version int user_count int users {list conference_user}}

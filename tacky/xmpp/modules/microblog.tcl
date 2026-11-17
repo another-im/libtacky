@@ -48,7 +48,8 @@ if 0 {
     Tacky API (since 1.2.0; FEED is ?-jid S? ?-node N?):
         microblog publish -acc A FEED -title T ?-content C? ?-id I?
             ?-reply_to URI? ?-via URI? ?-links L? ?-enclosures L?
-            ?-categories L? ?-comments 0|1? ?-access M?   -> the item id
+            ?-categories L? ?-comments 0|1? ?-access M?
+            ?-geoloc {LAT LON}?                          -> the item id
         microblog retract -acc A FEED -id I              -> ""
         microblog posts -acc A FEED ?-max M? ?-before I? -> list of MicroblogPost
         microblog comments -acc A FEED -id I ?-max M? ?-before I?
@@ -488,9 +489,10 @@ snit::type tacky_microblog {
         }
         set comments [microblog::link $e replies comments]
         if {[microblog::parse_item_uri $comments] eq ""} { set comments "" }
+        set place [expr {[dict get $e geoloc] eq "" ? "" : [geoloc_parse [dict get $e geoloc]]}]
         set xhtml [expr {[dict get $e title_xhtml] eq ""
             ? "" : [::tacky::core::xml::write [dict get $e title_xhtml]]}]
-        dict create id $id jid $service node $node \
+        set v [dict create id $id jid $service node $node \
             atom_id [dict get $e atom_id] title [dict get $e title] \
             content [dict get $e content] xhtml $xhtml \
             author [dict get $e author] author_jid [dict get $e author_jid] \
@@ -501,7 +503,12 @@ snit::type tacky_microblog {
             categories [dict get $e categories] links $links enclosures $enclosures \
             comments $comments \
             reply_to $replyTo via [microblog::link $e via] \
-            uri [microblog::item_uri $service $node $id]
+            uri [microblog::item_uri $service $node $id]]
+        if {$place ne ""} {
+            dict set v lat [dict get $place lat]
+            dict set v lon [dict get $place lon]
+        }
+        return $v
     }
 
     # The Atom author is the publisher's word: verified when the service
@@ -568,6 +575,7 @@ snit::type tacky_microblog {
         if {$access ni $ACCESS_MODELS} {
             error "microblog publish: -access is one of [join $ACCESS_MODELS {, }], not \"$access\""
         }
+        if {[dict exists $args -geoloc]} { GeolocArg [dict get $args -geoloc] }
         foreach k {-reply_to -via} {
             set u [dict getdef $args $k ""]
             if {$u ne "" && [microblog::parse_item_uri $u] eq ""} {
@@ -588,6 +596,22 @@ snit::type tacky_microblog {
             [list apply {{self service node id args command onerror msg} {
                 $self PublishPrepared $service $node $id $args "" "" $command $onerror
             }} $self $service $node $id $args $command $onerror]
+    }
+
+    # XEP-0277 §6: a post's place as XEP-0080's <geoloc/> in the entry,
+    # from -geoloc {LAT LON} (decimal degrees, WGS84; since 1.3.0); {} for
+    # none, an error for anything else.
+    proc GeolocArg {value} {
+        if {![llength $value]} { return "" }
+        if {[llength $value] != 2} { error "microblog publish: -geoloc is {latitude longitude}, not \"$value\"" }
+        lassign $value lat lon
+        if {[catch {::tacky_geoloc::CheckLocation [list -lat $lat -lon $lon]} loc]} {
+            error "microblog publish: -geoloc: [regsub {^geoloc: } $loc {}]"
+        }
+        j geoloc -ns $::microblog::NS_GEOLOC {
+            j lat -body [dict get $loc lat]
+            j lon -body [dict get $loc lon]
+        }
     }
 
     method OnEditFetched {service node id opts command onerror page} {
@@ -687,7 +711,8 @@ snit::type tacky_microblog {
             atom_id "tag:[jid domain $me],[string range $published 0 9]:posts-$id" \
             title [dict get $opts -title] content [dict getdef $opts -content ""] \
             author [jid username $me] author_jid $me published $published updated $now \
-            categories [dict getdef $opts -categories {}] links $links in_reply_to $replies]
+            categories [dict getdef $opts -categories {}] links $links in_reply_to $replies \
+            geoloc [GeolocArg [dict getdef $opts -geoloc {}]]]
         set pubOptions {}
         if {$service eq $me} {
             # XEP-0277 4.1: notify_retract true, so a retracted post goes

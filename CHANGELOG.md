@@ -10,6 +10,8 @@ Host-visible
   XEP-0277 metadata item (id 0, a `<feed/>`) when the node lacks one;
   `microblog feed` reads it (MicroblogFeed `atom_id`, `author`,
   `author_jid`, `updated`, and its title where the node has none).
+- `microblog publish -geoloc {lat lon}` puts the post's place in its
+  entry (XEP-0277 §6); MicroblogPost gains `lat` and `lon`.
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day

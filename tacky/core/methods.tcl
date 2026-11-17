@@ -911,7 +911,7 @@ namespace eval ::tacky::core::wire {
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
-        microblog/publish {categories list comments bool enclosures list links list}
+        microblog/publish {categories list comments bool enclosures list geoloc list links list}
         microblog/react {noticed bool reactions list}
         mix/join {presence bool}
         mix/messages {max int}
