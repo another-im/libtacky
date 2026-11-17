@@ -224,7 +224,7 @@ namespace eval ::test::mls_int {
         } -result {1 1 1}
 
     test mls-int-a-device-away-during-the-enable-joins-from-the-archives \
-        {a third device of htdev, its key packages published before and offline during the enable, is added; back, it joins by the welcome its account's archive kept, and reads what mlsb says next} \
+        {a third device of htdev, its key packages published before and offline during the enable, is added; back, it keeps the welcome its account's archive held until it is in the room again, joins by it then, and reads what mlsb says next} \
         {*}$common -setup { ::test::mls_int::setup 1 } -body {
             variable A
             variable B
@@ -237,10 +237,12 @@ namespace eval ::test::mls_int {
             waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
             set added [dict get [$a mls status -jid $ROOM] members]
             set C [twin devc2 $TwinDir devc-[clock microseconds]]
+            # A welcome is taken only for a room the client is in (mls-0.md
+            # §3.4): one that came first waits for the join.
+            joinAs $C $ROOM cee
             if {[catch {waitUntil {[ready $C $ROOM]} 90000} err]} {
                 error "$err; htdev's group: $added devices, [lmap m [$a mls members -jid $ROOM] { dict get $m device }]; the third device [$C omemo device_id] (first $::test::mls_int::FirstDev): [$C mls status -jid $ROOM]; the archive holds [archived $a $ROOM] ($::test::mls_int::LastMam)"
             }
-            joinAs $C $ROOM cee
             set line "for all three [clock microseconds]"
             tacky message send -acc $B -chat ${ROOM}?join -body $line
             waitUntil {[row $C ${ROOM}?join $line] ne ""} 60000
