@@ -97,6 +97,16 @@
  *       PBKDF2-HMAC (RFC 8018), ALGO as for hmac, ROUNDS 1 to 4294967295,
  *       LENGTH 1 to 65536 bytes out. PASSWORD and SALT are bytes: a caller
  *       encodes a password (to UTF-8, after SASLprep for SCRAM) first.
+ *   tacky::crypto::x25519 SECRET PUBLIC         -> sharedBytes
+ *       The X25519 shared secret (RFC 7748) of a 32-byte secret (a
+ *       generate_keypair private half) and another side's 32-byte public
+ *       key, 32 bytes; an all-zero result (a low-order public key) is the
+ *       CRYPTO error "key agreement failed", never a key. For a key
+ *       agreement of the caller's own (the history transfer's code, since
+ *       1.3.0); box_seal and box_open do theirs inside.
+ *   tacky::crypto::hkdf SALT IKM INFO LENGTH    -> keyBytes
+ *       HKDF-SHA256 (RFC 5869) of IKM under SALT (empty: the RFC's 32 zero
+ *       bytes) and INFO, LENGTH 1 to 8160 bytes out (255 * 32). Since 1.3.0.
  *   tacky::crypto::equal A B                    -> 1 or 0
  *       Whether two byte strings are equal, in time that depends on their
  *       lengths alone: for comparing a MAC or a server signature.
@@ -766,6 +776,51 @@ Pbkdf2Cmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "pbkdf2 failed");
 }
 
+/* ---- x25519 and hkdf ------------------------------------------------------ */
+
+static int
+X25519Cmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *secret, *pub;
+    Tcl_Size secretLen, pubLen;
+    unsigned char out[KEY_LEN];
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "secret public");
+    if ((secret = atcl_bytes(interp, objv[1], &secretLen)) == NULL) return TCL_ERROR;
+    if ((pub = atcl_bytes(interp, objv[2], &pubLen)) == NULL) return TCL_ERROR;
+    if (secretLen != KEY_LEN) return fail(interp, TACKYCRYPTO_E_ARG, "invalid private key");
+    if (pubLen != KEY_LEN) return fail(interp, TACKYCRYPTO_E_ARG, "invalid public key");
+    rc = tacky_crypto_x25519(secret, pub, out);
+    if (rc == 0) Tcl_SetObjResult(interp, atcl_new_bytes(out, sizeof out));
+    tacky_crypto_memzero(out, sizeof out);
+    return rc == 0 ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "key agreement failed");
+}
+
+#define HKDF_MAX (255 * 32)
+
+static int
+HkdfCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *salt, *ikm, *info;
+    Tcl_Size saltLen, ikmLen, infoLen;
+    size_t len;
+    unsigned char *out;
+    int ok;
+    (void) cd;
+    if (objc != 5) return atcl_wrong_args(interp, 1, objv, "salt ikm info length");
+    if ((salt = atcl_bytes(interp, objv[1], &saltLen)) == NULL) return TCL_ERROR;
+    if ((ikm = atcl_bytes(interp, objv[2], &ikmLen)) == NULL) return TCL_ERROR;
+    if ((info = atcl_bytes(interp, objv[3], &infoLen)) == NULL) return TCL_ERROR;
+    if (get_length(interp, objv[4], HKDF_MAX, "hkdf: 1 to 8160 bytes", &len) != TCL_OK) return TCL_ERROR;
+    out = scratch(len);
+    ok = tacky_crypto_hkdf_sha256(salt, (size_t) saltLen, ikm, (size_t) ikmLen,
+                                  info, (size_t) infoLen, out, len) == 0;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
+    scratch_free(out, len);
+    return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "hkdf failed");
+}
+
 /* ---- equal ---------------------------------------------------------------- */
 
 static int
@@ -810,5 +865,7 @@ Tackycrypto_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::hmac", HmacCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::pbkdf2", Pbkdf2Cmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::equal", EqualCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::x25519", X25519Cmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::hkdf", HkdfCmd, NULL, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

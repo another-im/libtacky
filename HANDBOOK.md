@@ -6416,6 +6416,16 @@ crypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto, include/tacky_crypto
       PBKDF2-HMAC (RFC 8018), ALGO as for hmac, ROUNDS 1 to 4294967295,
       LENGTH 1 to 65536 bytes out. PASSWORD and SALT are bytes: a caller
       encodes a password (to UTF-8, after SASLprep for SCRAM) first.
+  tacky::crypto::x25519 SECRET PUBLIC         -> sharedBytes
+      The X25519 shared secret (RFC 7748) of a 32-byte secret (a
+      generate_keypair private half) and another side's 32-byte public
+      key, 32 bytes; an all-zero result (a low-order public key) is the
+      CRYPTO error "key agreement failed", never a key. For a key
+      agreement of the caller's own (the history transfer's code, since
+      1.3.0); box_seal and box_open do theirs inside.
+  tacky::crypto::hkdf SALT IKM INFO LENGTH    -> keyBytes
+      HKDF-SHA256 (RFC 5869) of IKM under SALT (empty: the RFC's 32 zero
+      bytes) and INFO, LENGTH 1 to 8160 bytes out (255 * 32). Since 1.3.0.
   tacky::crypto::equal A B                    -> 1 or 0
       Whether two byte strings are equal, in time that depends on their
       lengths alone: for comparing a MAC or a server signature.
@@ -6425,7 +6435,7 @@ No state and no JSON: the Tcl byte array is the whole marshalling layer. Errors 
 
 Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackycrypto_Init.
 
-Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_open_file`, `tacky::crypto::aead_seal`, `tacky::crypto::aead_seal_file`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hmac`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`
+Commands: `tacky::crypto::aead_open`, `tacky::crypto::aead_open_file`, `tacky::crypto::aead_seal`, `tacky::crypto::aead_seal_file`, `tacky::crypto::aes_cbc_decrypt`, `tacky::crypto::aes_cbc_encrypt`, `tacky::crypto::aes_ctr`, `tacky::crypto::box_open`, `tacky::crypto::box_seal`, `tacky::crypto::digest`, `tacky::crypto::digest_file`, `tacky::crypto::equal`, `tacky::crypto::generate_keypair`, `tacky::crypto::hashcash_solve`, `tacky::crypto::hkdf`, `tacky::crypto::hmac`, `tacky::crypto::pbkdf2`, `tacky::crypto::random`, `tacky::crypto::x25519`
 
 ## tacky::otr (ext/otr)
 

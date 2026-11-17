@@ -25,10 +25,18 @@ set d [tacky::crypto::digest sha-256 $bytes]                ;# XEP-0300 function
 set t [tacky::crypto::hmac sha-256 $key $bytes]             ;# RFC 2104
 set k [tacky::crypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
 if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
+set s [tacky::crypto::x25519 $priv $theirPub]               ;# RFC 7748 shared secret
+set k [tacky::crypto::hkdf $salt $ikm $info 32]              ;# RFC 5869 HKDF-SHA256
 ```
 
 - `generate_keypair` -- a fresh X25519 keypair; the private half is the raw
   scalar.
+- `x25519 SECRET PUBLIC` -- the X25519 shared secret of a 32-byte
+  secret and another side's 32-byte public key (since 1.3.0, for the
+  history transfer's code); an all-zero result, from a low-order public
+  key, is the `CRYPTO` error "key agreement failed".
+- `hkdf SALT IKM INFO LENGTH` -- HKDF-SHA256 (RFC 5869), an empty SALT
+  the RFC's 32 zero bytes, 1 to 8160 bytes out (since 1.3.0).
 - `box_seal LABEL PUB PLAIN` / `box_open LABEL PRIV ENVELOPE` -- an
   envelope sealed to an X25519 public key, `version(1) || ephemeral X25519
   public key(32) || nonce(12) || AES-256-GCM tag(16) || ciphertext`: X25519,

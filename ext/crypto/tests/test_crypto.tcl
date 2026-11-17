@@ -500,6 +500,41 @@ check "the answer is 1 or 0, not a boolean word" {[tacky::crypto::equal a a] eq 
 set rc [catch {tacky::crypto::equal a} msg]
 check "equal wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
 
+# -- x25519: RFC 7748 6.1 --------------------------------------------------------
+set aPriv [binary decode hex 77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a]
+set aPub  [binary decode hex 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a]
+set bPriv [binary decode hex 5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb]
+set bPub  [binary decode hex de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f]
+set want 4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742
+check "x25519 gives RFC 7748's shared secret from Alice's side" {[binary encode hex [tacky::crypto::x25519 $aPriv $bPub]] eq $want}
+check "x25519 gives RFC 7748's shared secret from Bob's side" {[binary encode hex [tacky::crypto::x25519 $bPriv $aPub]] eq $want}
+lassign [tacky::crypto::generate_keypair] k1 p1
+lassign [tacky::crypto::generate_keypair] k2 p2
+check "two fresh keypairs agree" {[tacky::crypto::x25519 $k1 $p2] eq [tacky::crypto::x25519 $k2 $p1]}
+set rc [catch {tacky::crypto::x25519 $k1 [string repeat \x00 32]} msg]
+check "an all-zero public key fails the key agreement" {$rc == 1 && $msg eq "key agreement failed" && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tacky::crypto::x25519 $k1 [string range $p2 1 end]} msg]
+check "a short public key is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tacky::crypto::x25519 [string range $k1 1 end] $p2} msg]
+check "a short private key is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tacky::crypto::x25519 $k1} msg]
+check "x25519 wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- hkdf: RFC 5869 A.1 and A.3 --------------------------------------------------
+set ikm [string repeat \x0b 22]
+check "hkdf gives RFC 5869's case 1" {[binary encode hex [tacky::crypto::hkdf \
+    [binary decode hex 000102030405060708090a0b0c] $ikm [binary decode hex f0f1f2f3f4f5f6f7f8f9] 42]] eq \
+    "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"}
+check "hkdf gives RFC 5869's case 3 (no salt, no info)" {[binary encode hex [tacky::crypto::hkdf "" $ikm "" 42]] eq \
+    "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"}
+check "hkdf gives 8160 bytes at most" {[string length [tacky::crypto::hkdf "" $ikm "" 8160]] == 8160}
+foreach n {0 8161 x} {
+    set rc [catch {tacky::crypto::hkdf "" $ikm "" $n} msg]
+    check "hkdf of $n bytes is refused" {$rc == 1}
+}
+set rc [catch {tacky::crypto::hkdf "" $ikm ""} msg]
+check "hkdf wants four arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
 # -- random -------------------------------------------------------------------
 check "random 32 is 32 bytes" {[string length [tacky::crypto::random 32]] == 32}
 check "two draws differ" {[tacky::crypto::random 16] ne [tacky::crypto::random 16]}
