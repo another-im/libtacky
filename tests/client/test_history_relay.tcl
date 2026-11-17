@@ -313,6 +313,24 @@ test history-relay-sizes-in-steps {the sealed texts are padded with an <rpad/> a
         set out
     } -result {1024 1 rpad 5120 50 rpad 0 1 rpad 0 30 rpad}
 
+test history-relay-holder-hands-on-what-it-was-handed {a row another device of ours handed over here (transferred_from set) is handed on when asked for; the record does not say it was second hand, the asker marks it with this holder} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        set row [dict merge [::tacky_backup::EmptyRow] [hr_msg 1000000 bob@example.com "handed over once"]]
+        set stamps [$::_client message messagestore adoptAllTransferred [list $row] 555]
+        set kept [lindex [$::_client message messagestore rows bob@example.com] end]
+        set rid [hr_ask r1 $other {{bob@example.com s1000000 o1000000 bob@example.com}}]
+        set node [lindex [xsearch [hr_answer r1] relay -ns $NS_HR] 0]
+        set doc [hr_open $other $rid [lindex [xsearch $node sealed -ns $NS_S1] 0]]
+        set results [xsearch $doc result -ns urn:xmpp:mam:2]
+        set got [::tacky_backup::RowFromResult [lindex $results 0] $acc]
+        list [expr {$stamps ne {{}}}] [dict get $kept transferred_from] [llength $results] \
+            [dict get $got body] [dict getdef $got transferred_from 0]
+    } -result {1 555 1 {handed over once} 0}
+
 test history-relay-holder-leaves-the-secret-chats-out {a message of a secret chat is not handed over, whoever asks} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
