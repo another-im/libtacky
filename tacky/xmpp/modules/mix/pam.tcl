@@ -36,6 +36,9 @@ proc ::tacky::mix::client_join {channel nodes {nick ""}} {
 
 proc ::tacky::mix::parse_client_join {node} {
     set inner [xsearch $node join -ns $::tacky::mix::NS_CORE -get node]
+    # ejabberd 26.09 answers <client-join xmlns=core:1><join/>, the join
+    # in the parent's namespace.
+    if {$inner eq ""} { set inner [xsearch $node join -get node] }
     set d [dict create channel [xsearch $node -get @channel] jid "" nodes {} nick ""]
     if {$inner ne ""} { set d [dict merge $d [parse_join $inner]] }
     return $d
