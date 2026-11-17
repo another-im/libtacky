@@ -842,6 +842,37 @@ $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_
 	printf 'package ifneeded tacky::olm 0.1 [list load [file join $$dir tackyolm[info sharedlibextension]] Tackyolm]\n' \
 	    > $(EXT_DIR)/olm/pkgIndex.tcl
 
+## mls: the `tackymls` Tcl 9 extension over tacky-mls -> _build/ext/mls/
+##   Messaging Layer Security (RFC 9420) over OpenMLS (ext/mls/mls.c), one
+##   device's state behind a handle; the group chat protocol above it is
+##   tacky/xmpp/modules/mls.tcl's. Not one of protocols.mk's yet (a native
+##   build only: the cross, browser and static builds do not carry it), so
+##   it is built when asked for and tacky::mls is absent elsewhere.
+TACKY_MLS_DIR  := $(TACKY_DIR)/tacky-mls
+TACKY_MLS_A    := $(CARGO_TARGET_DIR)/release/libtacky_mls.a
+TACKY_MLS_SRCS := $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock
+
+$(TACKY_MLS_A): $(TACKY_MLS_SRCS)
+	$(CARGO) build --manifest-path $(TACKY_MLS_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+
+.PHONY: mls test-mls
+mls: $(EXT_DIR)/mls/tackymls.so
+
+$(EXT_DIR)/mls/tackymls.so: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_mls.h $(EXT_COMMON_H) $(TACKY_MLS_A)
+	mkdir -p $(EXT_DIR)/mls
+	printf '{ global: Tackymls_Init; tacky_mls_*; local: *; };\n' > $(EXT_DIR)/mls/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_MLS_DIR)/include -o $@.new $(EXT_SRC)/mls/mls.c \
+	    $(TACKY_MLS_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	    -Wl,-soname,tackymls.so -Wl,--version-script,$(EXT_DIR)/mls/exports.map && mv -f $@.new $@
+	printf 'package ifneeded tacky::mls 0.1 [list load [file join $$dir tackymls[info sharedlibextension]] Tackymls]\n' \
+	    > $(EXT_DIR)/mls/pkgIndex.tcl
+
+## test-mls: the crate's own tests (a group of three, a restart, two commits
+##   for one epoch, a removed device), then the extension's through Tcl.
+test-mls: mls
+	$(CARGO) test --manifest-path $(TACKY_MLS_DIR)/Cargo.toml $(CARGO_LOCKED)
+	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls.tcl $(abspath $(EXT_DIR)/mls)
+
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands
 ##   tacky::crypto::otr::* were until 1.3; the protocol above it is
