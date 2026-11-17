@@ -1,5 +1,13 @@
 # Changes
 
+## 1.2.18 — 2026-11-17
+
+Built on 1.2.17 (b051de68). A patch of the 1.2 line.
+
+Host-visible
+- An accepted direct file offer reports `active` and its progress from
+  the accept on, not `offered` until it is done.
+
 ## 1.2.17 — 2026-11-17
 
 Built on 1.2.16 (db2a901b). A patch of the 1.2 line: an account on a

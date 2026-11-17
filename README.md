@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.17. Licence GPL-3.0.
+Version 1.2.18. Licence GPL-3.0.
 
 ## What you get
 
@@ -111,9 +111,9 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 979 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 93,282 | 170,587 | 99.0 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 93,283 | 170,656 | 99.0 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,222 | 5,943 | -- |
-| **total** (without *everything else*) | Tcl 98,290 · C/C++ 22,532 · Rust 18,828 | | **139,650** | **208,961** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines |
+| **total** (without *everything else*) | Tcl 98,291 · C/C++ 22,532 · Rust 18,828 | | **139,651** | **209,030** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-17 at commit `61910432`.
 <!-- /stats:architecture -->
@@ -168,13 +168,13 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-139,650 lines of code, 208,961 lines of tests (24,414 of them integration suites), 11,402 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines (`make coverage-all` on 2026-11-17 at commit `61910432`).
+139,651 lines of code, 209,030 lines of tests (24,414 of them integration suites), 11,407 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines (`make coverage-all` on 2026-11-17 at commit `61910432`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 271 | 8630 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 271 | 8635 |
 | Tacky integration suites (tests/integration, need a server) | 88 | 514 |
 | Rust: tacky-core | 53 | 463 |
 | Rust: tacky-keyring | 6 | 54 |
@@ -184,7 +184,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1353 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **526** | **11402** |
+| **total** | **526** | **11407** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
