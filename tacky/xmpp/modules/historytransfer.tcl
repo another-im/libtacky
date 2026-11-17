@@ -709,10 +709,17 @@ snit::type tacky_historytransfer {
             set bytes [encoding convertto utf-8 [::tacky::core::xml::write $el]]
             append buffer [string length $bytes] \n $bytes
             incr n
+            # Written as soon as it is full, not once a page: a page of
+            # long rows would pass the bound the receiver inflates to.
+            if {[string length $buffer] >= $PART_BYTES} {
+                $self WritePart $buffer $n
+                set buffer ""
+                set n 0
+            }
         }
         dict set In cursor [dict get $page cursor]
         set more [dict get $page more]
-        if {$n && (!$more || [string length $buffer] >= $PART_BYTES)} {
+        if {$n && !$more} {
             $self WritePart $buffer $n
             set buffer ""
             set n 0

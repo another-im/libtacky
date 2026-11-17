@@ -436,6 +436,24 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
             [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid IN ('tg-secret@example.com', 'otr@example.com/desk')}]
     } -result {{omemo mls} 4 2}
 
+test history-transfer-sender-writes-a-part-when-it-is-full {a part is written as soon as its rows reach the part's size, not once a page of rows was read, so no part passes the bound by more than one row} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [lmap i {1 2 3 4 5} { ht_msg ${i}000000 bob@example.com "secret $i" }]
+        ht_with PART_BYTES 1 {
+            set sid [ht_sid]
+            ht_requested $other $sid
+            $::_client historytransfer confirm -id $sid
+            ht_until {[ht_written ticket] ne ""}
+        }
+        set sealed [lindex [xsearch [ht_written ticket] ticket sealed -ns $NS_S1] 0]
+        set doc [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $NS_HT $sid] \
+            [::xmpp::client::pte_seal::stampOf $sealed] $sealed 777 [dict get $other priv]]]
+        list [llength [xsearch $doc part]] [lmap p [xsearch $doc part] { xsearch $p -get @rows }] [ht_sent_bodies $other $sid]
+    } -result {5 {1 1 1 1 1} {{secret 1} {secret 2} {secret 3} {secret 4} {secret 5}}}
+
 test history-transfer-sender-pages-in-the-primary-key's-order {the export reads a range of the primary key's index per page, never a scan and sort of the table, and a page of a secret chat's rows alone does not end it} \
     {*}$ht_env -body {
         ::drafts_h::up $::_client $acc phone
