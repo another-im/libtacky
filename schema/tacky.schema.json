@@ -253,12 +253,13 @@
       }
     },
     "CapsSoftwareVersionReply": {
-      "doc": "An entity's XEP-0092 software version.",
+      "doc": "An entity's software: its XEP-0232 software information form, or its XEP-0092 software version.",
       "kind": "object",
       "open": true,
       "fields": {
         "name": {"type": "string", "required": true, "doc": "The software's name."},
-        "os": {"type": "string", "required": true, "doc": "The operating system, empty when the entity did not say."},
+        "os": {"type": "string", "required": true, "doc": "The operating system, empty when the entity did not say (from a XEP-0232 form its os and os_version)."},
+        "source": {"type": "string", "doc": "Since 1.3.0. Where the answer came from: softwareinfo (the XEP-0232 form of the resource's resolved caps, nothing asked) or version (a XEP-0092 query)."},
         "version": {"type": "string", "required": true, "doc": "The software's version."}
       }
     },
@@ -1812,7 +1813,11 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "features": {"type": "list<string>"}
+        "features": {"type": "list<string>"},
+        "os": {"type": "string", "doc": "Since 1.3.0. The os field of the XEP-0232 form the resolved caps carry; absent without one."},
+        "os_version": {"type": "string", "doc": "Since 1.3.0. Its os_version field; absent without one."},
+        "software": {"type": "string", "doc": "Since 1.3.0. Its software field; absent without one."},
+        "software_version": {"type": "string", "doc": "Since 1.3.0. Its software_version field; absent without one."}
       }
     },
     "PresenceOwnReply": {
@@ -4209,7 +4214,7 @@
         },
         "software_version": {
           "kind": "request",
-          "doc": "Ask an entity its XEP-0092 software version. A refusal, or an answer without a version, is an error reply with the entity's text (it used to be a reply with error set).",
+          "doc": "An entity's software. Since 1.3.0 a full JID whose presence named caps that resolved with a XEP-0232 software information form is answered from that form, nothing asked (XEP-0092 is deprecated in its favour); otherwise the entity is asked its XEP-0092 software version. A refusal, or an answer without a version, is an error reply with the entity's text (it used to be a reply with error set).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

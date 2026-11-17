@@ -1076,7 +1076,8 @@ Presence: ours, and what we know of our contacts'.
 
     Presence = {idle_since: int, priority: int, client?: PresenceClient, show?: string,
                 status?: string, ...}
-    PresenceClient = {features?: [string], ...}
+    PresenceClient = {features?: [string], os?: string, os_version?: string, software?: string,
+                      software_version?: string, ...}
     PresenceOwnReply = {explicit_status?: string, follow_mood?: bool, idle_since?: timestamp_us,
                         priority?: int, status?: string, ...}
 
@@ -1090,7 +1091,7 @@ Presence: ours, and what we know of our contacts'.
 
 `Presence`: A resource's presence.
 
-`PresenceClient`: A reply or event object; fields not listed arrive as strings.
+`PresenceClient`: A reply or event object; fields not listed arrive as strings. `os`: Since 1.3.0. The os field of the XEP-0232 form the resolved caps carry; absent without one. `os_version`: Since 1.3.0. Its os_version field; absent without one. `software`: Since 1.3.0. Its software field; absent without one. `software_version`: Since 1.3.0. Its software_version field; absent without one.
 
 `PresenceOwnReply`: A reply or event object; fields not listed arrive as strings. `explicit_status`: Since 1.0.0-beta8. The explicit status text, sent when the status does not follow the mood. `follow_mood`: Since 1.0.0-beta8. Whether the status follows our mood. `idle_since`: Our XEP-0319 idle time, 0 when not idle. `status`: The status our presence carries: the mood's text while it follows the mood, else the explicit one.
 
@@ -1113,15 +1114,15 @@ XEP-0115 capabilities and the server's disco#info, plus XEP-0092 software versio
     caps software_version {acc: jid, to?: jid}                  -> CapsSoftwareVersionReply
     caps time {acc: jid, to?: jid}                              -> CapsTimeReply
 
-    CapsSoftwareVersionReply = {name: string, os: string, version: string, ...}
+    CapsSoftwareVersionReply = {name: string, os: string, version: string, source?: string, ...}
     CapsTimeReply = {offset_ms: int, tzo: string, utc: string, ...}
 
 - `server_features`: The features our server announced in disco#info.
 - `server_identities`: The identities our server announced in disco#info.
-- `software_version`: Ask an entity its XEP-0092 software version. A refusal, or an answer without a version, is an error reply with the entity's text (it used to be a reply with error set).
+- `software_version`: An entity's software. Since 1.3.0 a full JID whose presence named caps that resolved with a XEP-0232 software information form is answered from that form, nothing asked (XEP-0092 is deprecated in its favour); otherwise the entity is asked its XEP-0092 software version. A refusal, or an answer without a version, is an error reply with the entity's text (it used to be a reply with error set).
 - `time`: Ask an entity, or our server when `to` is left out, its XEP-0202 time: its zone offset and UTC time as it said them, and its clock's offset from ours. A refusal, or an answer without a well-formed time, is an error reply with the entity's text.
 
-`CapsSoftwareVersionReply`: An entity's XEP-0092 software version. `name`: The software's name. `os`: The operating system, empty when the entity did not say. `version`: The software's version.
+`CapsSoftwareVersionReply`: An entity's software: its XEP-0232 software information form, or its XEP-0092 software version. `name`: The software's name. `os`: The operating system, empty when the entity did not say (from a XEP-0232 form its os and os_version). `source`: Since 1.3.0. Where the answer came from: softwareinfo (the XEP-0232 form of the resource's resolved caps, nothing asked) or version (a XEP-0092 query). `version`: The software's version.
 
 `CapsTimeReply`: An entity's XEP-0202 time, and how far its clock is from ours. `offset_ms`: The entity's clock less ours, in milliseconds, ours read at the round trip's midpoint: positive when the entity is ahead. `tzo`: The entity's offset from UTC as it said it (XEP-0082's TZD: Z or ±hh:mm). `utc`: The entity's time in UTC as it said it (XEP-0082 DateTime).
 
@@ -6611,7 +6612,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0199 | **XMPP Ping.** Answers pings and advertises the feature; pings the server as keepalive when there is no stream management; pings rooms for MUC self-ping. | 🔵 MOSTLY |
 | XEP-0201 | **Message Threads.** `<thread parent/>` sent, parsed, stored and paged; per-chat thread lists. | 🔵 MOSTLY |
 | XEP-0202 | **Entity Time.** Answers with the device's zone offset (±hh:mm) and UTC time (no fractions) and advertises the feature; told to roster contacts and our own resources only, like a told software version, and refused with service-unavailable to strangers, room occupants and servers. `caps time` asks a peer or the server its time and how far its clock is from ours (`offset_ms`, read at the round trip's midpoint). | 🔵 MOSTLY |
-| XEP-0203 | **Delayed Delivery.** A stamp is trusted by how the stanza arrived, not by its sender-written `from`: our server's only in the offline flush after login and in the queue resent on a resumed stream (never earlier than that session's start), a room's only in its join history; never later than now. Open issue: within the offline window after login or the resume window (each open until a live message, or 15 s without inbound traffic, 10 minutes at most) a peer can still backdate a message with a stamp naming our server. | 🟡 WIP |
+| XEP-0203 | **Delayed Delivery.** A stamp is trusted by how the stanza arrived, not by its sender-written `from`: our server's only in the offline flush after login and in the queue resent on a resumed stream (never earlier than that session's start), a room's only in its join history; never later than now. Since 1.3.0 both windows (each open until a live message, or 15 s without inbound traffic, 10 minutes at most) also refuse a stamp naming our server or account from more than a minute before the previous stream was last heard alive (the moment the drop stores, on the server's clock by its XEP-0202 offset; five minutes with no offset learnt): such a stamp is a peer's and the arrival time is used (test_message.tcl). Missing: inside a window a peer can still stamp its message with our server's name anywhere between that moment and now, which no rule here can tell from the flush's. | 🔵 MOSTLY |
 | XEP-0215 | **External Service Discovery.** STUN/TURN servers fetched for calls; credentials requested for restricted services, cached until they expire. | 🔵 MOSTLY |
 | XEP-0221 | **Data Forms Media Element.** Inline `cid:` media (checked against its cid), size hints and http(s) renderings handed to the host. | 🔵 MOSTLY |
 | XEP-0222 | **Persistent Storage of Public Data via PubSub.** Since 1.2.1 the profile visibility of modern XMPP (`vcard set_visibility`, `vcard visibility`): contacts (everything at access_model presence), basic (the avatar's nodes and the nick's at open, the vCard4 item at presence) or public (all open); the nodes that exist are reconfigured, later avatar and nick publishes carry the model, the vCard4 item is published again with its vcard-temp mirror. | 🔵 MOSTLY |

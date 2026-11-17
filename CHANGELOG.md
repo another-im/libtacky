@@ -15,6 +15,11 @@ Host-visible
   previous stream was last heard alive (on the server's clock; five
   minutes when its offset is unknown); an earlier one is a peer's
   backdating and the row takes the arrival time.
+- A peer's XEP-0232 software information form is read from its caps:
+  the presence's `client` gains `software`, `software_version`, `os` and
+  `os_version`, and `caps software_version` answers from the form when
+  the resource has one (new reply field `source`: softwareinfo or
+  version), asking XEP-0092 only otherwise.
 
 ## 1.2.15 — 2026-11-17
 
