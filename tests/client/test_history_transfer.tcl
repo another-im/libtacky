@@ -650,7 +650,12 @@ test history-transfer-says-which-device-it-is {another device of ours is told th
 # -- a backend that moves no files ------------------------------------------
 
 # The slot, without the disco and the iq: file.tcl's own suites have those.
+# With ::ht_slot_hold set the answer waits in ::ht_slot_held.
 snit::method tacky_file slot {args} {
+    if {[info exists ::ht_slot_hold]} {
+        set ::ht_slot_held $args
+        return
+    }
     after 0 [list {*}[dict get $args -command] [dict create \
         put_url https://up.example.com/put/[dict get $args -name] \
         get_url https://up.example.com/[dict get $args -name] headers {Authorization tok} max_file_size 0]]
@@ -707,6 +712,26 @@ test history-transfer-host-upload-that-fails-ends-the-transfer {a part the host 
         $::_client historytransfer part_failed -id $sid -index 0 -reason "403"
         list [ht_event <Failed>] [ht_written ticket]
     } -result [list [list -id * -role sender -reason upload] {}] -match glob
+
+test history-transfer-host-hears-of-no-slot-for-a-transfer-that-ended {a slot that comes after the transfer ended is not handed to the host and nothing waits on it} \
+    {*}$ht_mem_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        $::_client message messagestore store [list [ht_msg 1000000 bob@example.com "secret one"]]
+        set ::ht_slot_hold 1
+        set sid [ht_sid]
+        ht_requested $other $sid
+        $::_client historytransfer confirm -id $sid
+        ht_until {[info exists ::ht_slot_held]}
+        $::_client historytransfer cancel -id $sid
+        {*}[dict get $::ht_slot_held -command] [dict create put_url https://up.example.com/put/x \
+            get_url https://up.example.com/x headers {} max_file_size 0]
+        update
+        unset -nocomplain ::ht_slot_hold ::ht_slot_held
+        list [ht_event <Upload>] [array size [lindex [$::_client historytransfer info vars Host] 0]] \
+            [dict get [ht_event <Failed>] -reason]
+    } -result {{} 0 cancelled}
 
 test history-transfer-host-fetches-the-parts {where the backend moves no files the receiver asks the host for each part and keeps its rows from the bytes it is given} \
     {*}$ht_mem_env -body {

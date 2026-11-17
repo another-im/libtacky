@@ -802,6 +802,8 @@ snit::type tacky_historytransfer {
     }
 
     method OnHostSlot {id bytes command onerror slot} {
+        # The transfer ended while the slot was asked for: nothing to move.
+        if {$In eq "" || [dict getdef $In upload ""] ne $id} return
         set Host($id) [dict create command $command onerror $onerror url [dict get $slot get_url]]
         lassign [HostKey $id] sid index
         $client emit historytransfer <Upload> -id $sid -index $index \
