@@ -318,9 +318,7 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   within `min(sender_ts, ts) + lifetime` (20 s of clock slack), while we
   are not in the call, writes the chat's XEP-0482-shaped invite row
   (`kind call`, `room` the chat JID, `id` `<room_id>#<slot>`) and rings
-  (`groupcall <Invited>`); a legacy `m.call.invite` still ringing in the
-  same DM is ended then (rejected busy: `m.call.hangup` `user_busy`), the
-  newer call winning. Our own start sends one notification
+  (`groupcall <Invited>`). Our own start sends one notification
   (`org.matrix.msc4075.rtc.notification`, `notification_type ring`,
   `lifetime 30000`, `m.mentions` `{user_ids: [peer]}` in a DM and `{room:
   true}` in a room, `m.relates_to` our member event, `call_intent`).
@@ -334,6 +332,18 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   from the peer, it ends our call (`groupcall <Left>` and the ended
   `<State>` with reason `declined`, the chat's call row `declined`,
   outgoing); in a room it only marks that member (`<State>` `declined`).
+- **A legacy call crossing** (`Crossing`, `Busy`; matrixcall.tcl's
+  `Invited`): a legacy call (`m.call.*`, matrix-e2e-0.md's "Calls") and a
+  MatrixRTC call in the same DM, the first one rings and the second is
+  turned away, told as `groupcall <Warning>` `-code call-crossed`:
+
+  | first | then | what happens |
+  |---|---|---|
+  | the peer's `m.call.invite` (ringing or up) | the peer's RTC ring | the ring declined (MSC4310, above), its row `declined` |
+  | the peer's RTC ring (ringing), or our MatrixRTC call (joining or in it) | the peer's `m.call.invite` | answered `m.call.hangup` `reason user_busy` (the spec's busy; `m.call.reject` carries no reason), never rung |
+  | our `m.call.invite`, unanswered | the peer's RTC ring | ours hung up (`m.call.hangup`), the peer's MatrixRTC call joined: the peer answered in the only kind it speaks (Element X has no legacy calls) |
+  | our MatrixRTC call | the peer's `m.call.invite` | as the second row |
+
 - **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,

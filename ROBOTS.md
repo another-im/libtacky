@@ -1407,6 +1407,14 @@ ring's event id rides in the invite row's dict (`ring`), ours in the
 session (`ring_id`, from `<sent/>`). A DM peer's decline of our ring
 ends our call with reason `declined` (call row declined, outgoing), a
 room member's only marks them (`declined` in the state).
+Legacy and MatrixRTC calls crossing in one DM (2026-11-17, replacing the
+design's "the newer wins"): the first one rings and the second is turned
+away (`matrixrtc Crossing`/`Busy`, `matrixcall Invited`/`LiveIn`/
+`BusyReject`): a legacy invite meeting an RTC call (ours or a ring here)
+is answered `m.call.hangup user_busy` unrung, an RTC ring meeting a
+legacy call is declined (MSC4310); our unanswered legacy invite gives way
+to the peer's RTC ring, which is joined, since Element X speaks nothing
+else. Each says `groupcall <Warning> -code call-crossed`.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

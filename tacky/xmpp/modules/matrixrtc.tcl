@@ -61,9 +61,11 @@
 # lifetime running out makes it missed, the call ending (no live member
 # left) ended, our joining joined, our decline declined (and the room told
 # with MSC4310's decline of the ring, SendDecline). A decline of our own
-# ring (OnDecline) ends our call in a DM and marks the member in a room. A legacy
-# m.call.invite still ringing in the same DM is ended by the ring
-# (SupersedeLegacy: rejected busy; the newer call wins, design §6).
+# ring (OnDecline) ends our call in a DM and marks the member in a room. A
+# legacy call (m.call.*) and a MatrixRTC call crossing in one DM: the first
+# rings and the second is turned away (Crossing, Busy; matrixcall.tcl's
+# Invited for the legacy side), except that our own unanswered legacy call
+# gives way to the peer's MatrixRTC call, which is joined.
 #
 # Storage: module_state rows (module `matrixrtc`) `rtc/<room>/<slot>` =
 # {member_id delay_id key_index joined_ts} while in a call, so the next
@@ -179,6 +181,8 @@ snit::type tacky_matrixrtc {
     variable Gw
     # The ids of the notifications already rung, and the rows' lifetimes.
     variable Rung {}
+    # chat jid -> when the ring rung here runs out (ms), while it rings.
+    variable Ringing
     # chat jid -> the last <State> sent, and the flush due.
     variable Sent
     variable Dirty
@@ -196,6 +200,7 @@ snit::type tacky_matrixrtc {
         set Ev [dict create]
         set Slots [dict create]
         set Sess [dict create]
+        set Ringing [dict create]
         set Gw [dict create]
         set Sent [dict create]
         set Dirty [dict create]
@@ -1050,31 +1055,78 @@ snit::type tacky_matrixrtc {
         if {[llength $Rung] > 256} { set Rung [lrange $Rung end-255 end] }
         set now [clock milliseconds]
         set late [expr {$now > [dict get $r deadline] + [V RING_SLACK_MS]}]
-        set ts [$self InviteRow $jid [dict get $ev sender] [dict get $r video] [expr {$late ? "missed" : ""}] $evid]
+        set sender [dict get $ev sender]
+        # A legacy call (m.call.*) in the same DM: the first one rings
+        # (Crossing, below).
+        if {!$late && [$self Crossing $jid $evid $sender [dict get $r video]]} return
+        set ts [$self InviteRow $jid $sender [dict get $r video] [expr {$late ? "missed" : ""}] $evid]
         if {$ts eq "" || $late} return
-        $client emit groupcall <Invited> -jid $jid -from [MxidJid [dict get $ev sender] [$self Gateway $jid]] \
+        $client emit groupcall <Invited> -jid $jid -from [MxidJid $sender [$self Gateway $jid]] \
             -chat [$self ChatOf $jid] -timestamp $ts -video [dict get $r video] -kind matrixrtc
-        $self SupersedeLegacy $jid
         set wait [expr {max(0, [dict get $r deadline] + [V RING_SLACK_MS] - $now)}]
+        dict set Ringing $jid [expr {$now + $wait}]
         after $wait [mymethod RingOver $jid $ts]
     }
 
-    # A legacy m.call.invite still ringing in the same DM is ended by a
-    # MatrixRTC ring, the newer call (design §6): rejected busy through
-    # the call module (m.call.hangup user_busy to the caller, the call
-    # ended here at once rather than missed at its lifetime).
-    method SupersedeLegacy {jid} {
+    # A legacy call and a MatrixRTC call in one DM (the peer's m.call.invite
+    # and its RTC ring, either first, or one of ours against one of
+    # theirs): the first one rings and the second is turned away, told as
+    # a groupcall <Warning> -code call-crossed. Here a MatrixRTC ring from
+    # SENDER (event EVID) meets the DM's legacy calls: one ringing here or
+    # up turns the ring away with MSC4310's decline (its row declined);
+    # our own legacy call still unanswered is hung up and the peer's
+    # MatrixRTC call joined in its place, since the peer answered in the
+    # only kind it speaks (Element X has no legacy calls). 1 when the ring
+    # was dealt with here. The other order is matrixcall.tcl's (Invited:
+    # a legacy invite while Busy is hung up user_busy).
+    method Crossing {jid evid sender video} {
+        if {[RoomShaped $jid]} { return 0 }
         set m [$self Matrix]
-        if {$m eq "" || ![$client has calls]} return
-        if {[catch {$m Calls RingingIn [$self ChatOf $jid]} sids]} return
-        foreach sid $sids {
-            jlog inform "matrixrtc: the legacy call $sid in $jid ended by a MatrixRTC ring"
-            catch {$client calls reject -sid $sid -reason busy}
+        if {$m eq "" || ![$client has calls]} { return 0 }
+        set chat [$self ChatOf $jid]
+        if {[catch {$m Calls OutstandingTo $chat} ours]} { set ours {} }
+        if {[catch {$m Calls LiveIn $chat} live]} { set live {} }
+        set theirs [lmap sid $live { if {$sid in $ours} continue; set sid }]
+        if {[llength $theirs]} {
+            jlog inform "matrixrtc: a MatrixRTC ring in $jid while a legacy call is there: declined"
+            $self SendDecline $jid $evid
+            $self InviteRow $jid $sender $video declined $evid
+            $self Crossed $jid "[string range $sender 1 end] called again with a MatrixRTC call while the first call rang; it was declined"
+            return 1
         }
+        if {![llength $ours]} { return 0 }
+        set v $video
+        foreach sid $ours {
+            if {![catch {$client calls MatrixState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
+            jlog inform "matrixrtc: our legacy call $sid in $jid hung up for the peer's MatrixRTC call"
+            catch {$client calls hangup -sid $sid}
+        }
+        $self InviteRow $jid $sender $video "" $evid
+        $self Crossed $jid "[string range $sender 1 end] answered with a MatrixRTC call; the call goes on in it"
+        if {[catch {$self Join $jid $v 0 join} err]} {
+            jlog inform "matrixrtc: the peer's MatrixRTC call in $jid not joined: $err"
+            $self SettleRows $jid missed
+        }
+        return 1
+    }
+
+    # A <Warning> -code call-crossed of the chat JID's call.
+    method Crossed {jid why} {
+        $client emit groupcall <Warning> -jid $jid -reason $why -kind matrixrtc -code call-crossed
+    }
+
+    # Whether a MatrixRTC call holds the DM CHAT: we are in it (or joining,
+    # or starting it), or its ring rings here. matrixcall.tcl turns a
+    # legacy m.call.invite away while it does.
+    method Busy {chat} {
+        if {$chat eq "" || [catch {Bare $chat} jid]} { return 0 }
+        if {[dict exists $Sess $jid]} { return 1 }
+        expr {[dict exists $Ringing $jid] && [clock milliseconds] < [dict get $Ringing $jid]}
     }
 
     # The ring's lifetime is over: a row still pending was missed.
     method RingOver {jid ts} {
+        dict unset Ringing $jid
         set chat [$self ChatOf $jid]
         set at [$client message messagestore inviteAt $chat $ts]
         if {$at eq "" || [dict get $at state] ne ""} return
@@ -1131,6 +1183,7 @@ snit::type tacky_matrixrtc {
 
     # Every pending row of the chat's call becomes STATE.
     method SettleRows {jid state} {
+        dict unset Ringing $jid
         if {![$client has message]} return
         set chat [$self ChatOf $jid]
         foreach row [$self Ms invitesById $chat [$self InviteId $jid]] {
@@ -1210,6 +1263,7 @@ snit::type tacky_matrixrtc {
 
     method Join {jid video ours verb} {
         if {[dict exists $Sess $jid]} return
+        dict unset Ringing $jid
         if {!$Native} { $self Refuse $verb "this build has no MatrixRTC" }
         if {![$self Enabled]} { $self Refuse $verb "Matrix is off (matrix_e2e_enabled)" }
         if {![$self GwRtc $jid]} { $self Refuse $verb "the chat's gateway does not carry MatrixRTC calls" }
@@ -2474,6 +2528,7 @@ snit::type tacky_matrixrtc {
         $self Ms setInviteState $opts(-chat) $opts(-timestamp) declined
         $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
         set inv [dict get $at invite]
+        catch {dict unset Ringing [Bare [dict getdef $inv room $opts(-chat)]]}
         $self SendDecline [Bare [dict getdef $inv room $opts(-chat)]] [dict getdef $inv ring ""]
         return
     }

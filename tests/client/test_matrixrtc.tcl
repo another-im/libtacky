@@ -1061,27 +1061,85 @@ test matrixrtc-a-ring-sealed-in-megolm-rings-too \
         list [llength [::mxr::ev <Invited>]] [lmap r [::mxg::rows c $::mxg::BOBJID] { dict getdef [dict get $r invite] kind "" }]
     } -result {1 call}
 
-test matrixrtc-a-ring-ends-a-legacy-call-ringing-in-the-same-dm \
-    {design §6, the newer wins: bob's legacy m.call.invite rings the call module in the plain DM; his MatrixRTC ring in the same DM then rings groupcall and ends the legacy call at once (rejected busy: m.call.hangup user_busy to bob, the call <Ended> declined), not missed at its lifetime} \
+# A legacy m.call.* call and a MatrixRTC call crossing in one DM (plain,
+# so our legacy events are the gateway's <event/>s, ::mxg::Events).
+proc ::mxr::plainDm {} {
+    ::mxg::up c
+    ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+}
+proc ::mxr::sdp {} {
+    return "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
+}
+proc ::mxr::legacyInvite {room {id legacy1}} {
+    ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr $id] party_id [::mxg::M jstr BOBPARTY] \
+        version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
+        offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr [::mxr::sdp]]]]
+    ::mxg::pump
+}
+# Our plain legacy events of TYPE: {call_id reason}.
+proc ::mxr::legacySent {type} {
+    lmap e $::mxg::Events {
+        if {[lindex $e 0] ne "message" || [lindex $e 3] ne $type} continue
+        list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
+    }
+}
+proc ::mxr::crossed {} {
+    lmap e [::mxr::ev <Warning>] { if {[dict getdef $e -code ""] ne "call-crossed"} continue; dict get $e -jid }
+}
+
+test matrixrtc-crossing-a-legacy-invite-first-keeps-ringing-and-declines-the-ring \
+    {the first call rings: bob's legacy m.call.invite rings the call module; his MatrixRTC ring in the same DM after it does not ring (no <Invited>), is declined with MSC4310 (its row declined) and told as a <Warning> -code call-crossed; the legacy call rings on} \
     {*}$::mxr::env -body {
-        ::mxg::up c
-        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
-        set sdp "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
-        ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr legacy1] party_id [::mxg::M jstr BOBPARTY] \
-            version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
-            offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr $sdp]]]
+        set room [::mxr::plainDm]
+        ::mxr::legacyInvite $room
+        ::mxr::bobJoins $::mxg::BOBJID
+        set ring [::mxr::bobRings $::mxg::BOBJID]
         ::mxg::pump
-        set out [list [lmap e [calls_events] { lrange $e 0 2 }]]
+        set d [lindex [::mxr::sends org.matrix.msc4310.rtc.decline] 0 4]
+        list [lmap e [calls_events] { lrange $e 0 2 }] [llength [::mxr::ev <Invited>]] \
+            [expr {[::mxg::M jval $d m.relates_to event_id] eq $ring}] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }] \
+            [::mxr::crossed] [::mxr::legacySent m.call.hangup]
+    } -result {{{<Incoming> -sid legacy1}} 0 1 declined bob%matrix.org@mx.example {}}
+
+test matrixrtc-crossing-a-ring-first-turns-the-legacy-invite-away-busy \
+    {the first call rings: bob's MatrixRTC ring rings groupcall; his legacy m.call.invite in the same DM after it never rings the call module and is answered m.call.hangup user_busy, told as a <Warning> -code call-crossed; the ring rings on} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxr::legacyInvite $room
+        list [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
+            [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }]
+    } -result {1 {} {{legacy1 user_busy}} bob%matrix.org@mx.example {{}}}
+
+test matrixrtc-crossing-our-call-first-turns-the-legacy-invite-away-busy \
+    {the first call rings: while our MatrixRTC call in the DM is starting (our ring sent), bob's legacy m.call.invite is answered m.call.hangup user_busy and never rings; our call goes on} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::legacyInvite $room
+        list [lmap e [calls_events] { lrange $e 0 2 }] [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {{} {{legacy1 user_busy}} bob%matrix.org@mx.example 1}
+
+test matrixrtc-crossing-our-legacy-call-gives-way-to-the-peers-rtc-call \
+    {our legacy call to bob unanswered when bob answers with a MatrixRTC call (Element X has no legacy calls): ours is hung up (m.call.hangup, <Ended>), no ring, and his MatrixRTC call is joined (its room state read, our membership sent), told as a <Warning> -code call-crossed} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        mockmedia::drive localDescription [lindex [lindex [mockmedia::calls CreatePeer] end] 0] [::mxr::sdp] offer
+        ::mxg::pump
         ::mxr::bobJoins $::mxg::BOBJID
         ::mxr::bobRings $::mxg::BOBJID
         ::mxg::pump
-        set hang [lmap e $::mxg::Events {
-            if {[lindex $e 0] ne "message" || [lindex $e 3] ne "m.call.hangup"} continue
-            list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
-        }]
-        lappend out [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
-            [lmap e [calls_events] { if {[lindex $e 0] ne "<Ended>"} continue; dict get [lrange $e 1 end] -outcome }] $hang
-    } -result {{{<Incoming> -sid legacy1}} 1 {{<Incoming> -sid legacy1} {<Ended> -sid legacy1}} declined {{legacy1 user_busy}}}
+        list [expr {[lindex [::mxr::legacySent m.call.hangup] 0 0] eq $sid}] \
+            [lmap e [calls_events] { lindex $e 0 }] [llength [::mxr::ev <Invited>]] [::mxr::crossed] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
+    } -result {1 {<Outgoing> <Ended>} 0 bob%matrix.org@mx.example 1 2}
 
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \

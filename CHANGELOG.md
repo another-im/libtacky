@@ -8,6 +8,11 @@ Host-visible
   a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
   row `declined`); in a room the decliners are listed in the state's new
   `declined`.
+- MatrixRTC and legacy Matrix calls crossing in one DM: the first one
+  rings and the second is turned away (a legacy invite answered busy, a
+  MatrixRTC ring declined), told as `groupcall <Warning>` with the new
+  code `call-crossed`; our unanswered legacy call gives way to the
+  peer's MatrixRTC call, which is joined. Before, the newer call won.
 
 ## 1.2.15 — 2026-11-17
 
