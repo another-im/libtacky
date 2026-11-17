@@ -518,7 +518,7 @@ test history-transfer-sender-answers-one-request-at-a-time {a second request whi
             [xsearch [ht_answer r3] error resource-constraint -get tag] [ht_row 777]
     } -result [list resource-constraint * 1 resource-constraint {undecided 0}] -match glob
 
-test history-transfer-sender-lets-an-unrevealed-request-give-way {a request whose key was not revealed yet was shown to nobody: the next request takes its place, from another device at once, and the first is cancelled with its device backed off} \
+test history-transfer-sender-lets-an-unrevealed-request-give-way {a request whose key was not revealed yet was shown to nobody: the next request takes its place, from another device at once, and the first is cancelled without its device being backed off} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         set third [::drafts_h::other $acc 888]
@@ -532,7 +532,34 @@ test history-transfer-sender-lets-an-unrevealed-request-give-way {a request whos
             [expr {[ht_event <Failed>] eq [list -id $first -role sender -reason cancelled]}] \
             [dict exists [set [lindex [$::_client historytransfer info vars Backoff] 0]] 777] \
             [$::_client historytransfer active]
-    } -result [list result result 1 $ht_peer 1 1 1]
+    } -result [list result result 1 $ht_peer 1 0 1]
+
+test history-transfer-sender-a-refused-request-displaces-nothing {a request refused for the gap or for the count of exchanges leaves an unrevealed request standing, its device's back-off as it was, and that request is revealed and shown afterwards (review r13p2 M2)} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc phone
+        set backoff [lindex [$::_client historytransfer info vars Backoff] 0]
+        set exchanged [lindex [$::_client historytransfer info vars Exchanged] 0]
+        set first [ht_sid]
+        ht_iq set r1 [ht_request $first 777]
+        # 888 still waits out a gap of its own: refused, too soon.
+        dict set $backoff 888 [dict create gap 30000 until [expr {[clock milliseconds] + 30000}]]
+        ht_iq set r2 [ht_request [ht_sid] 888] $acc/desk
+        # 888's gap is over, but five exchanges were made in the window.
+        dict unset $backoff 888
+        set now [clock milliseconds]
+        set $exchanged [list $now $now $now $now $now]
+        ht_iq set r3 [ht_request [ht_sid] 888] $acc/desk
+        set cancels [expr {[ht_written cancel] ne ""}]
+        lassign $::ht_rk($first) priv pub
+        ht_iq set r1-reveal [list j reveal -ns $NS_HT -sid $first -key [binary encode base64 $pub]]
+        list [xsearch [ht_answer r1] -get @type] \
+            [xsearch [ht_answer r2] error resource-constraint -get tag] \
+            [xsearch [ht_answer r3] error resource-constraint -get tag] \
+            $cancels [ht_event <Failed>] [dict exists [set $backoff] 777] \
+            [xsearch [ht_answer r1-reveal] -get @type] [expr {[lindex [ht_event <Requested>] 1] eq $first}]
+    } -result {result resource-constraint resource-constraint 0 {} 0 result 1}
 
 test history-transfer-sender-backs-off-a-device-that-keeps-asking {after each request of a device that ended unconfirmed its next one waits twice as long, up to an hour, while another device of ours is not held back} \
     {*}$ht_env -body {

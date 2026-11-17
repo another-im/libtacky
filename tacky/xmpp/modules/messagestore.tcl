@@ -1394,14 +1394,17 @@ snit::type tacky_messagestore {
     # mark moves up to $ts, the newest row kept, but never past a message
     # that reached this device itself and is unread -- that one was not
     # handed over, and neither it nor what follows it is read by this
-    # (historytransfer.tcl Finish, review L1). Answers markOwnRead's.
+    # (historytransfer.tcl Finish, review L1). A row that is never unread
+    # (a notice, a call, a retraction, a caption's attached row; unreadTally's
+    # filter) does not stop it (review r13p2 L4). Answers markOwnRead's.
     method markTransferredRead {chatJid ts} {
         if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
         set ts [Int $ts]
         set prev [dict get [$self ownRead $chatJid] read_ts]
         set first [One $db {SELECT MIN(timestamp) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND own_id='' AND transferred_from=0 AND unreadable='' AND timestamp > $prev}]
+              AND attached_ts=0 AND call='' AND own_id='' AND retracted=0
+              AND unreadable='' AND notice='' AND transferred_from=0 AND timestamp > $prev}]
         if {$first ne "" && $first <= $ts} {
             set ts [One $db {SELECT MAX(timestamp) FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp < $first}]
@@ -3092,10 +3095,9 @@ snit::type tacky_messagestore {
         set cols $::tacky_backup::RowColumns
         set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
         set out ""
-        # The TR lane widens encryption to ('omemo','mls').
         $db eval "SELECT [join $cols {, }] FROM chat_message
             WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
-              AND kind='message' AND unreadable='' AND encryption='omemo'
+              AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
               AND notice='' AND call='' AND server_status=''
               AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
             LIMIT 1" r {
@@ -4910,7 +4912,7 @@ snit::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1

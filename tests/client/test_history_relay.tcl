@@ -333,6 +333,36 @@ test history-relay-holder-hands-on-what-it-was-handed {a row another device of o
             [dict get $got body] [dict getdef $got transferred_from 0]
     } -result {1 555 1 {handed over once} 0}
 
+test history-relay-hands-over-mls-rows {a room's MLS message the holder read (encryption mls, as the mls module files it) is handed over when asked for, and the asker keeps it as an mls row marked with the holder; a matrix row beside it stays missing} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        set room room@conference.example.com
+        $::_client message messagestore store [list \
+            [hr_msg 1000000 $room "sealed for the group" from_jid $room/bob encryption mls sender_fp aabb] \
+            [hr_msg 2000000 $room "of a matrix room" from_jid $room/bob encryption matrix]]
+        set rid [hr_ask r1 $other [list [list $room s1000000 o1000000 $room/bob] \
+            [list $room s2000000 o2000000 $room/bob]]]
+        set node [lindex [xsearch [hr_answer r1] relay -ns $NS_HR] 0]
+        set doc [hr_open $other $rid [lindex [xsearch $node sealed -ns $NS_S1] 0]]
+        set results [xsearch $doc result -ns urn:xmpp:mam:2]
+        set handed [lmap r $results { dict get [::tacky_backup::RowFromResult $r $acc] encryption }]
+        set missing [lmap m [xsearch $doc missing] { xsearch $m -get @id }]
+        # The asker: the same row, handed over by device 777 for its run.
+        set chat dave@example.com
+        hr_unreadable $chat 5000000
+        hr_asked $other
+        hr_tell $other [list [hr_msg 5000000 $chat "sealed for the asker" encryption mls sender_fp ccdd]]
+        hr_until {[llength $::hr_events]}
+        set kept [lmap m [$::_client message messagestore rows $chat] {
+            if {[dict get $m body] eq ""} continue
+            list [dict get $m body] [dict get $m encryption] [dict getdef $m transferred_from 0]
+        }]
+        list $handed $missing $kept
+    } -result {mls s2000000 {{{sealed for the asker} mls 777}}}
+
 test history-relay-holder-leaves-the-secret-chats-out {a message of a secret chat is not handed over, whoever asks} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]

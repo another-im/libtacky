@@ -9,8 +9,9 @@ Host-visible
   `remove_member`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
   the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
   `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
-  their rows carry `encryption` `openpgp`. Installation setting
-  `mail_enabled` (unset is on).
+  their rows carry `encryption` `openpgp`, and `untrusted_sender` true
+  while the signing key is not one SecureJoin verified. Installation
+  setting `mail_enabled` (unset is on).
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
@@ -128,7 +129,8 @@ Host-visible
   `Message.transferred_from` (the sending device's id) and no
   `sender_fp`. Contributed (PR #40), with the review's changes.
   The read mark after a transfer stops below a message the receiving
-  device got itself and has not read; `mls` rows go and are kept as
+  device got itself and has not read (never at a notice, a call log or a
+  retraction, which are never unread); `mls` rows go and are kept as
   `omemo` ones are.
   From asxpi's later review fixes: each chat that gained rows is told
   message `<CatchupDone>` with the count, so a host reads an open chat
@@ -136,7 +138,8 @@ Host-visible
   for the receiver's new `<done/>`, that it kept the rows (`<Progress>`
   phase `wait` until then); a device answers at most 5 requests with
   its transfer key in 10 minutes, whoever asks (`busy`), and a request
-  not revealed yet gives way to the next; a part is held to the size and
+  not revealed yet gives way to the next (its device not backed off; a
+  request refused for the gap or the count displaces nothing); a part is held to the size and
   rows its ticket names; a run of unreadable messages is read again off
   what it still counts and stands at the last of them.
 - urn:tacky:history-relay:0 (new module `historyrelay`, spec
@@ -146,8 +149,8 @@ Host-visible
   such a device comes online or is verified, after a history transfer,
   or on `historyrelay ask`; a verified device answers by itself, at most
   2000 messages an hour, sealed to a one-time key of the request and
-  padded; an unverified device is told nothing. OMEMO rows only, never
-  a secret chat's; a kept row has `Message.transferred_from` (the
+  padded; an unverified device is told nothing. OMEMO and MLS rows
+  only, never a secret chat's; a kept row has `Message.transferred_from` (the
   holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
   `chats`, `device`); the setting `history_relay` `0` turns both sides
   off. Contributed (asxpi), with the design's changes. From asxpi's
