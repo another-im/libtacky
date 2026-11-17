@@ -293,3 +293,34 @@ test stories-a-story-stamped-in-the-future-lives-a-day-from-now \
         list [expr {[dict get $s published] <= [clock seconds]}] \
             [expr {[dict get $s expires] <= [clock seconds] + 86400}]
     } -result {1 1}
+
+test stories-a-kept-story-that-expires-is-told-retracted \
+    {a contact's story kept here is told as <Retracted> once its expiry comes (since 1.3.0), and is gone from the list} \
+    {*}$common -body {
+        set ::st_expire(alice@test.example.com) 60
+        st_notify alice@test.example.com { j #as-is [st_item a1 59]; j #as-is [st_item a2 10] }
+        set before [st_events <Retracted>]
+        set until [expr {[clock milliseconds] + 5000}]
+        while {![llength [st_events <Retracted>]] && [clock milliseconds] < $until} {
+            after 50 { set ::st_tick 1 }; vwait ::st_tick
+        }
+        set kept [dict keys [set [$::_client.stories info vars Seen]]]
+        list $before [st_events <Retracted>] $kept
+    } -result {{} {{-jid alice@test.example.com -id a1}} {{alice@test.example.com a2}}}
+
+test stories-a-story-that-expired-while-away-is-told-at-ready \
+    {a kept story whose expiry passed while the account was away (read from the store) is told as <Retracted> at the next <Ready> (since 1.3.0) and dropped from the store} \
+    {*}$common -body {
+        set now [clock seconds]
+        set old [dict create [list alice@test.example.com a9] [dict create id a9 jid alice@test.example.com \
+            url https://up.example/a9.jpg mime image/jpeg caption {} published [expr {$now - 90000}] \
+            expires [expr {$now - 3600}] viewed 0]]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] stories seen $old]]
+        set [$::_client.stories info vars Loaded] 0
+        set [$::_client.stories info vars Seen] {}
+        $::_client stories OnReady
+        list [st_events <Retracted>] \
+            [[$::_client store] module_get_text [$::_client account_id] stories seen]
+    } -result {{{-jid alice@test.example.com -id a9}} {}}
+

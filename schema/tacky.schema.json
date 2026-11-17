@@ -12158,7 +12158,7 @@
           }
         },
         "Retracted": {
-          "doc": "A story was retracted by its publisher; a host drops it. An expired story is not told: its Story.expires says when to drop it.",
+          "doc": "A story was retracted by its publisher, or (since 1.3.0) one kept here expired: at its Story.expires, or at the first <Ready> after it when the account was away (before 1.3.0 an expiry went untold). A host drops it. The account's own expire by their retraction, told by its notification.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

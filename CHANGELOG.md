@@ -10,6 +10,8 @@ Host-visible
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day
   when it names none (`Story.expires`).
+- `stories <Retracted>` also tells a kept story that expired, at its
+  expiry or at the first `<Ready>` after it.
 
 ## 1.2.15 — 2026-11-17
 

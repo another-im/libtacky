@@ -34,9 +34,10 @@ if 0 {
     Events:
         tacky listen stories <Published>   ;# -acc $acc -jid $bare -story $Story
         tacky listen stories <Retracted>   ;# -acc $acc -jid $bare -id $itemId
-                                           ;# (retracted by its publisher; an
-                                           ;# expired story is not told, its
-                                           ;# Story.expires says when)
+                                           ;# (retracted by its publisher, or
+                                           ;# since 1.3.0 a kept one expired:
+                                           ;# at its Story.expires, or at the
+                                           ;# first <Ready> after it)
 
     The pure procs:
         stories::entry_node story     -> the Atom <entry/> of a story dict
@@ -130,6 +131,8 @@ snit::type tacky_stories {
     # commands waiting for one asked.
     variable Lifetimes {}
     variable LifetimeWait {}
+    # The `after` that tells the next kept story's expiry.
+    variable SeenTimer ""
 
     constructor args {
         $self configurelist $args
@@ -144,6 +147,7 @@ snit::type tacky_stories {
         catch {$client pubsub unhandler $NS}
         catch {$client bus unsubscribe $self}
         dict for {id t} $Timers { after cancel $t }
+        after cancel $SeenTimer
     }
 
     # -- state ------------------------------------------------------------------
@@ -219,18 +223,50 @@ snit::type tacky_stories {
         $self Save seen
     }
 
-    # The expired go, and past MaxSeen the oldest.
+    # The expired go (told, Expired), and past MaxSeen the oldest.
     method Prune {} {
-        set now [Now]
-        dict for {key s} $Seen {
-            if {[dict get $s expires] <= $now} { dict unset Seen $key }
-        }
+        $self Expired
         if {[dict size $Seen] > $MaxSeen} {
             set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
             foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
         }
         dict for {key _} $Viewed {
             if {![dict exists $Seen $key]} { dict unset Viewed $key }
+        }
+    }
+
+    # Every kept story whose expiry has come goes from the store and is told
+    # as <Retracted> (since 1.3.0: before, it went unsaid, Story.expires
+    # being the host's to watch); the next expiry is then waited for. A
+    # restart tells at its <Ready> what expired meanwhile. Our own expire
+    # by their retraction (Expire), whose notification tells them.
+    method Expired {} {
+        after cancel $SeenTimer
+        set SeenTimer ""
+        set now [Now]
+        set gone {}
+        set next ""
+        dict for {key s} $Seen {
+            set at [dict get $s expires]
+            if {$at <= $now} {
+                lappend gone $key
+            } elseif {$next eq "" || $at < $next} {
+                set next $at
+            }
+        }
+        foreach key $gone {
+            dict unset Seen $key
+            dict unset Viewed $key
+        }
+        if {[llength $gone]} { $self Save seen viewed }
+        foreach key $gone {
+            lassign $key jid id
+            $client emit stories <Retracted> -jid $jid -id $id
+        }
+        if {$next ne ""} {
+            # `after` takes at most a 32-bit count of milliseconds.
+            set left [expr {min(($next - $now) * 1000, 2000000000)}]
+            set SeenTimer [after $left [list catch [mymethod Expired]]]
         }
     }
 
@@ -343,6 +379,7 @@ snit::type tacky_stories {
         set Lifetimes {}
         $self Load
         dict for {id _} $Own { $self Schedule $id }
+        $self Expired
     }
 
     # -- others' stories -------------------------------------------------------------
