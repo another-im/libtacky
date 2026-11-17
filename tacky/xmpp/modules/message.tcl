@@ -4501,6 +4501,11 @@ snit::type tacky_message {
         # (matrix.tcl FpOf, since 1.3.0): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
+        # A Delta Chat row's signer (chatmail.tcl): pgp:<OpenPGP fingerprint>.
+        if {[string match pgp:* $fp]} {
+            if {![$client has chatmail] || [catch {$client chatmail senderUntrusted $fromJid $fp} r]} { return 1 }
+            return $r
+        }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
         # an OMEMO fingerprint hex.
         if {[string length $fp] == 43 && ![string is xdigit $fp]} {
@@ -6019,6 +6024,11 @@ snit::type tacky_message {
         if {[$self MatrixRoutes $opts(-chat)]} {
             return [$client matrix Send {*}[array get opts]]
         }
+        # A Delta Chat chat (chatmail.tcl): the chatmail MIME, OpenPGP,
+        # through the mail gateway.
+        if {[$self MailRoutes $opts(-chat)]} {
+            return [$client chatmail Send {*}[array get opts]]
+        }
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
@@ -6442,6 +6452,9 @@ snit::type tacky_message {
         # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix SendFile {*}[array get opts]]
+        }
+        if {[$self MailRoutes $chatJid]} {
+            return [$client chatmail SendFile {*}[array get opts]]
         }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
@@ -8546,6 +8559,10 @@ snit::type tacky_message {
             if {[$client has matrix]} { return [$client matrix Resend $msg] }
             return
         }
+        if {[dict getdef [$messagestore rowByOwnId $chatJid [dict get $msg own_id]] encryption ""] eq "openpgp"} {
+            if {[$client has chatmail]} { return [$client chatmail Resend $msg] }
+            return
+        }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -8917,6 +8934,11 @@ snit::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
+        # A Delta Chat message read: its MDN is an encrypted mail of ours
+        # (chatmail.tcl Displayed), never an XEP-0333 marker.
+        if {[dict get $row encryption] eq "openpgp" && [$self MailRoutes $opts(-chat)]} {
+            catch {$client chatmail Displayed $opts(-chat) $opts(-timestamp)}
+        }
         if {[IsRoomChatJid $opts(-chat)]} {
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
@@ -9474,6 +9496,7 @@ snit::type tacky_message {
         if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
+        if {[$self MailRoutes $chatJid]} { return [$client chatmail Edit {*}$args] }
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -10020,6 +10043,7 @@ snit::type tacky_message {
         # A Matrix chat's message is redacted through its gateway, and the
         # row here retracted with its history kept (matrix.tcl).
         if {[$self MatrixChat $chatJid]} { return [$client matrix Retract {*}$args] }
+        if {[$self MailRoutes $chatJid]} { return [$client chatmail Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -10535,6 +10559,10 @@ snit::type tacky_message {
         $self EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
             $client matrix React $chatJid $targetTs $old $emojis
+            return
+        }
+        if {[$self MailRoutes $chatJid]} {
+            $client chatmail React $chatJid $targetTs $old $emojis
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -12328,6 +12356,14 @@ snit::type tacky_message {
         set wireNode $msgNode
         # A Matrix event (matrix.tcl) opened first: a plaintext node, a
         # placeholder waiting for its key, or "" for what is no row.
+        # A Delta Chat mail (chatmail.tcl) likewise: opened, a placeholder,
+        # or "" for what is no row (a SecureJoin step, one being fetched).
+        if {[$client has chatmail]} {
+            set msgNode [$client chatmail decryptForwarded $msgNode $ts]
+            if {$msgNode eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
         if {[$client has matrix]} {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
             if {$msgNode eq ""} {
@@ -12734,6 +12770,7 @@ snit::type tacky_message {
         }
         dict set sender from [xsearch $msgNode -get @from]
         set enc [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
+            : [dict exists $plainNode openpgp_decrypted] ? "openpgp"
             : [dict exists $plainNode decrypted] ? "omemo" : ""}]
         set senderFp [expr {[dict exists $plainNode sender_fp] \
             ? [dict get $plainNode sender_fp] : ""}]
@@ -12789,7 +12826,7 @@ snit::type tacky_message {
                 [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
-        if {[dict get $row encryption] in {omemo matrix}
+        if {[dict get $row encryption] in {omemo matrix openpgp}
                 && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
         # A Matrix row opened from the key backup (sender_fp `backup`)
         # names no identity.
@@ -13156,7 +13193,7 @@ snit::type tacky_message {
         }
         # A Matrix target likewise (matrix.tcl): its gateway carries the
         # chat and could write a plaintext attachment as the peer.
-        if {[dict get $target encryption] in {omemo matrix}
+        if {[dict get $target encryption] in {omemo matrix openpgp}
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }
@@ -13250,6 +13287,11 @@ snit::type tacky_message {
     }
     method MatrixRoutes {chatJid} {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
+    }
+    # A Delta Chat chat (chatmail.tcl): a contact or room of a mail gateway
+    # (urn:tacky:mail:0), its sends the chatmail module's.
+    method MailRoutes {chatJid} {
+        expr {[$client has chatmail] && ![catch {$client chatmail Routes $chatJid} r] && $r}
     }
 
     method RefuseSecret {chatJid what} {
@@ -13501,7 +13543,8 @@ snit::type tacky_message {
                 # the room and the call already, and a peer with OMEMO 0.3
                 # alone cannot read a sealed one (interop vm/batch-2 G).
                 if {![dict exists $msgNode decrypted]
-                        && ![dict exists $msgNode matrix_decrypted]} {
+                        && ![dict exists $msgNode matrix_decrypted]
+                        && ![dict exists $msgNode openpgp_decrypted]} {
                     dict set invite clear 1
                 }
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
@@ -13637,6 +13680,7 @@ snit::type tacky_message {
         # (`unreadable:<namespace>`: a message encrypted with a method we
         # cannot read, which tacky_omemo replaced by a notice; no lock.)
         set enc [expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
+            : [dict exists $msgNode openpgp_decrypted] ? "openpgp"
             : [dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
         set senderFp [dict getdef $msgNode sender_fp ""]
         set originId [dict getdef $args -origin_id ""]
@@ -13742,7 +13786,7 @@ snit::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0
@@ -13855,6 +13899,7 @@ snit::type tacky_message {
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
             encryption [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
+                : [dict exists $plainNode openpgp_decrypted] ? "openpgp"
                 : [dict exists $plainNode decrypted] ? "omemo" : ""}] \
             sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
         set v [dict create target_id $targetId sources $sources author $author \
@@ -15202,6 +15247,12 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         set url ""
         foreach target [xsearch $fs sources url-data -gather @target] {
             if {[is_remote_attachment_url $target]} {
+                set url $target
+                break
+            }
+            # A decrypted Delta Chat file (chatmail.tcl LandFile) is at
+            # rest under a p2p: url already; off the wire one names nothing.
+            if {[dict exists $msgNode openpgp_decrypted] && [is_p2p_url $target]} {
                 set url $target
                 break
             }

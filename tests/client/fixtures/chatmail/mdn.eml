@@ -1,0 +1,17 @@
+Content-Type: multipart/report; report-type=disposition-notification; boundary="b1"; protected-headers="v1"; hp="cipher"
+From: bob@example.org
+To: ann@another.im
+Message-ID: <Mr.mDn0000000a@example.org>
+Chat-Version: 1.0
+
+--b1
+Content-Type: text/plain
+
+This is a receipt notification.
+--b1
+Content-Type: message/disposition-notification
+
+Original-Message-ID: <Mr.Qz9rT2wX5yZ@another.im>
+Disposition: manual-action/MDN-sent-automatically; displayed
+
+--b1--

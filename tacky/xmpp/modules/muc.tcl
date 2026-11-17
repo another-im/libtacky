@@ -4565,6 +4565,11 @@ snit::type tacky_muc {
             set stanza [$client matrix decryptRoom $roomJid $stanza]
             if {$stanza eq ""} return
         }
+        # A Delta Chat group's mail (chatmail.tcl): opened, or nothing.
+        if {[$client has chatmail]} {
+            set stanza [$client chatmail decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);

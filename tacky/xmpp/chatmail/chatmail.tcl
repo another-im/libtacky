@@ -1,0 +1,523 @@
+# tacky::xmpp::chatmail -- the chatmail messages of Delta Chat (chatmail
+# spec 0.37, chatmail core's src/mimefactory.rs and src/mimeparser.rs), both
+# ways, with no XMPP: what modules/chatmail.tcl puts inside an encrypted mail
+# (or into a cleartext one's <mime>) and what it reads out of one. The
+# OpenPGP layer is the module's (tacky::crypto::openpgp); this package sees
+# the plaintext MIME only.
+#
+#   chatmail::compose OPTS        -> {message BYTES body BYTES headers {{N v} ...}}
+#       message: the whole inner message, every header protected (RFC 9788:
+#                the top entity's Content-Type has protected-headers="v1"
+#                hp="cipher", HP-Outer copies of what the gateway writes
+#                outside) -- what gets encrypted;
+#       body:    the content entity alone, for a cleartext mail's <mime>;
+#       headers: the headers a cleartext mail needs outside (Chat-*,
+#                In-Reply-To, References, Secure-Join*, Ephemeral-Timer),
+#                for its <header>s.
+#     OPTS (a dict; all optional but from and msgid):
+#       from {name N addr A}   to {A ...} (the recipients)   msgid   date (unix)
+#       subject   text   quote (the replied-to text, quoted on top)
+#       in_reply_to MSGID   references {MSGID ...}
+#       files {{name N mime M data BYTES} ...}   sticker 0|1
+#       voice 0|1   duration MS   location {lat L lon L}
+#       reaction {EMOJI ...} (to in_reply_to; {} retracts)   edit_of MSGID
+#       delete_of {MSGID ...}   mdn_for MSGID (an RFC 8098 receipt for it)
+#       request_mdn 0|1   ephemeral SECONDS
+#       group {id G name N}   member_added A   member_removed A
+#       name_changed OLDNAME   group_avatar FILENAME|0
+#       user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
+#       autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
+#       protect 0|1 (default 1)
+#   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
+#       the outer headers the gateway relayed ({name value ...} lower-cased),
+#       read under the inner ones (RFC 9788: a protected header wins)
+#   chatmail::date RFC5322        -> unix seconds, or "" when it does not parse
+#   chatmail::rfcdate UNIX        -> an RFC 5322 date, UTC
+#   chatmail::unflow TEXT DELSP   -> format=flowed text joined (RFC 3676)
+#   chatmail::footer TEXT         -> {text footer}, cut at the "-- " line
+#   chatmail::vcard TEXT          -> {email E fn F key BYTES} of a contact card
+#   chatmail::kml TEXT            -> {lat L lon L} of a message.kml, or ""
+#
+# chatmail::read's dict: msgid from {name N addr A} to {A ...} date subject
+# text quote in_reply_to references files {{name mime data part} ...}
+# sticker voice duration reaction (a list of emoji, or "" for none)
+# is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
+# member_added member_removed name_changed avatar} user_avatar securejoin
+# (securejoin::step's dict) autocrypt (the inner header's value) gossip
+# {VALUE ...} location vcards {{email fn key} ...} forwarded protected
+# headers (the merged header dict, lower-cased names).
+
+package require tacky::crypto
+namespace eval ::tacky::xmpp::chatmail {
+    variable dir [file dirname [info script]]
+    # The headers a cleartext mail carries outside (mail-0.md "Device ->
+    # gateway"): the gateway's whitelist.
+    variable OUTSIDE {chat-* in-reply-to references secure-join* autocrypt-gossip ephemeral-timer}
+    variable EDIT_MARK "✏️"
+    variable MAX_TEXT [expr {1024 * 1024}]
+}
+source [file join $::tacky::xmpp::chatmail::dir mime.tcl]
+source [file join $::tacky::xmpp::chatmail::dir autocrypt.tcl]
+source [file join $::tacky::xmpp::chatmail::dir securejoin.tcl]
+source [file join $::tacky::xmpp::chatmail::dir groups.tcl]
+package provide tacky::xmpp::chatmail 0.1
+
+
+proc ::tacky::xmpp::chatmail::rfcdate {unix} {
+    clock format $unix -format "%a, %d %b %Y %H:%M:%S +0000" -timezone :UTC -locale C
+}
+
+proc ::tacky::xmpp::chatmail::date {value} {
+    set v [string trim [regsub {\(.*\)} $value ""]]
+    if {![regexp {(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([+-]\d{4}|[A-Za-z]+)?} \
+            $v -> d mon y hh mm ss zone]} {
+        return ""
+    }
+    set months {jan 1 feb 2 mar 3 apr 4 may 5 jun 6 jul 7 aug 8 sep 9 oct 10 nov 11 dec 12}
+    set m [dict getdef $months [string tolower $mon] ""]
+    if {$m eq ""} { return "" }
+    if {[string length $y] == 2} { set y [expr {$y < 50 ? 2000 + $y : 1900 + $y}] }
+    if {$ss eq ""} { set ss 0 }
+    set off 0
+    if {[regexp {^([+-])(\d{2})(\d{2})$} $zone -> sg zh zm]} {
+        set off [expr {(1 - 2 * ($sg eq "-")) * ([scan $zh %d] * 3600 + [scan $zm %d] * 60)}]
+    }
+    if {[catch {clock scan [format "%04d-%02d-%02d %02d:%02d:%02d" $y $m [scan $d %d] [scan $hh %d] [scan $mm %d] [scan $ss %d]] \
+            -format "%Y-%m-%d %H:%M:%S" -timezone :UTC} t]} {
+        return ""
+    }
+    expr {$t - $off}
+}
+
+proc ::tacky::xmpp::chatmail::unflow {text delsp} {
+    set out ""
+    set lines [split [string map {"\r\n" "\n"} $text] "\n"]
+    set n [llength $lines]
+    for {set i 0} {$i < $n} {incr i} {
+        set l [lindex $lines $i]
+        if {[string index $l 0] eq " "} { set l [string range $l 1 end] }
+        if {$l ne "-- " && [string index $l end] eq " " && $i < $n - 1} {
+            if {$delsp} { set l [string range $l 0 end-1] }
+            append out $l
+        } else {
+            append out $l "\n"
+        }
+    }
+    string range $out 0 end-1
+}
+
+proc ::tacky::xmpp::chatmail::footer {text} {
+    set t [string map {"\r\n" "\n"} $text]
+    if {[string range $t 0 3] eq "-- \n" || $t eq "-- "} { return [list "" [string range $t 4 end]] }
+    set i [string first "\n-- \n" $t]
+    if {$i < 0} {
+        if {[string range $t end-3 end] eq "\n-- "} { return [list [string range $t 0 end-4] ""] }
+        return [list $t ""]
+    }
+    list [string range $t 0 [expr {$i - 1}]] [string range $t [expr {$i + 5}] end]
+}
+
+# A leading block of "> " lines and the blank after it: {quote rest}.
+proc ::tacky::xmpp::chatmail::CutQuote {text} {
+    set lines [split $text "\n"]
+    set q {}
+    set i 0
+    # An attribution line ("On ..., x wrote:") right before the quote.
+    if {[llength $lines] > 1 && [regexp {:\s*$} [lindex $lines 0]]
+            && [string match ">*" [lindex $lines 1]]} {
+        set i 1
+    }
+    set start $i
+    while {$i < [llength $lines] && [string match ">*" [lindex $lines $i]]} {
+        lappend q [regsub {^> ?} [lindex $lines $i] ""]
+        incr i
+    }
+    if {![llength $q]} { return [list "" $text] }
+    while {$i < [llength $lines] && [string trim [lindex $lines $i]] eq ""} { incr i }
+    list [join $q "\n"] [join [lrange $lines $i end] "\n"]
+}
+
+proc ::tacky::xmpp::chatmail::Quoted {text} {
+    join [lmap l [split $text "\n"] { expr {$l eq "" ? ">" : "> $l"} }] "\n"
+}
+
+proc ::tacky::xmpp::chatmail::IsOutside {name} {
+    variable OUTSIDE
+    set n [string tolower $name]
+    foreach p $OUTSIDE { if {[string match $p $n]} { return 1 } }
+    return 0
+}
+
+proc ::tacky::xmpp::chatmail::compose {opts} {
+    variable EDIT_MARK
+    set o [dict merge {from {} to {} msgid "" date "" subject "" text "" quote ""
+        in_reply_to "" references {} files {} sticker 0 voice 0 duration ""
+        location {} reaction -none- edit_of "" delete_of {} mdn_for "" request_mdn 0
+        ephemeral "" group {} member_added "" member_removed "" name_changed ""
+        group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} protect 1} $opts]
+    set M ::tacky::xmpp::chatmail::mime
+    set from [dict get $o from]
+    set fromAddr [string tolower [dict get $from addr]]
+    set date [expr {[dict get $o date] eq "" ? [clock seconds] : [dict get $o date]}]
+    set group [dict get $o group]
+    set gid [dict getdef $group id ""]
+    set gname [dict getdef $group name ""]
+    set subject [dict get $o subject]
+    if {$subject eq ""} {
+        set subject [expr {$gid ne "" ? $gname : "Message from [expr {[dict getdef $from name ""] ne "" ? [dict get $from name] : $fromAddr}]"}]
+    }
+
+    # Headers, in mimefactory.rs's order where it matters.
+    set h {}
+    set to [dict get $o to]
+    lappend h [list Chat-Version 1.0]
+    if {$gid ne ""} {
+        lappend h [list Chat-Group-ID $gid] [list Chat-Group-Name [$M encodeWord $gname]]
+        if {[dict get $o member_added] ne ""} { lappend h [list Chat-Group-Member-Added [dict get $o member_added]] }
+        if {[dict get $o member_removed] ne ""} { lappend h [list Chat-Group-Member-Removed [dict get $o member_removed]] }
+        if {[dict get $o name_changed] ne ""} { lappend h [list Chat-Group-Name-Changed [$M encodeWord [dict get $o name_changed]]] }
+        if {[dict get $o group_avatar] ne ""} { lappend h [list Chat-Group-Avatar [dict get $o group_avatar]] }
+    }
+    if {[dict get $o in_reply_to] ne ""} { lappend h [list In-Reply-To "<[dict get $o in_reply_to]>"] }
+    set refs [dict get $o references]
+    if {![llength $refs] && [dict get $o in_reply_to] ne ""} { set refs [list [dict get $o in_reply_to]] }
+    if {[llength $refs]} { lappend h [list References [join [lmap r $refs { string cat < $r > }] " "]] }
+    if {[dict get $o edit_of] ne ""} { lappend h [list Chat-Edit "<[dict get $o edit_of]>"] }
+    if {[llength [dict get $o delete_of]]} {
+        lappend h [list Chat-Delete [join [lmap r [dict get $o delete_of] { string cat < $r > }] " "]]
+    }
+    if {[dict get $o request_mdn]} { lappend h [list Chat-Disposition-Notification-To $fromAddr] }
+    if {[dict get $o ephemeral] ne "" && [dict get $o ephemeral] > 0} {
+        lappend h [list Ephemeral-Timer [dict get $o ephemeral]]
+    }
+    if {[dict get $o sticker]} { lappend h [list Chat-Content sticker] }
+    if {[dict get $o voice]} { lappend h [list Chat-Voice-Message 1] }
+    if {[dict get $o duration] ne ""} { lappend h [list Chat-Duration [dict get $o duration]] }
+    foreach {k v} [dict get $o securejoin] { lappend h [list $k $v] }
+    set ua [dict get $o user_avatar]
+    if {$ua eq "0"} {
+        lappend h [list Chat-User-Avatar 0]
+    } elseif {$ua ne ""} {
+        # Spaces every 76 characters for the fold (base64 readers skip them):
+        # no header line over RFC 5322's 998.
+        lappend h [list Chat-User-Avatar "base64:[join [regexp -all -inline {.{1,76}} [binary encode base64 $ua]] { }]"]
+    }
+    foreach g [dict get $o gossip] { lappend h [list Autocrypt-Gossip $g] }
+
+    # The content.
+    set reaction [dict get $o reaction]
+    if {[dict get $o mdn_for] ne ""} {
+        set text [$M entity -type text/plain -body "This is a receipt notification."]
+        set report [$M entity -type message/disposition-notification -raw 1 \
+            -body "Original-Message-ID: <[dict get $o mdn_for]>\r\nDisposition: manual-action/MDN-sent-automatically; displayed\r\n"]
+        set body [MultipartBody "multipart/report" {report-type disposition-notification} [list $text $report]]
+    } elseif {$reaction ne "-none-"} {
+        set body [ContentEntity text/plain {} [join $reaction " "] reaction]
+    } else {
+        set text [dict get $o text]
+        if {[dict get $o edit_of] ne ""} { set text "$EDIT_MARK$text" }
+        if {[dict get $o quote] ne ""} { set text "[Quoted [dict get $o quote]]\n\n$text" }
+        if {[llength [dict get $o delete_of]] && $text eq ""} { set text "Message deleted" }
+        set textPart [ContentEntity text/plain {format flowed delsp no} $text ""]
+        set parts {}
+        foreach f [dict get $o files] {
+            set mt [dict getdef $f mime application/octet-stream]
+            if {![regexp {^[a-z0-9.+-]+/[a-z0-9.+-]+$} $mt]} { set mt application/octet-stream }
+            lappend parts [$M entity -type $mt -disposition attachment -filename [dict get $f name] \
+                -body [dict get $f data]]
+        }
+        if {[llength [dict get $o location]]} {
+            lappend parts [$M entity -type application/vnd.google-earth.kml+xml \
+                -disposition attachment -filename message.kml \
+                -body [Kml [dict get $o location] $date]]
+        }
+        if {[llength $parts]} {
+            set body [MultipartBody multipart/mixed {} [list $textPart {*}$parts]]
+        } else {
+            set body $textPart
+        }
+    }
+
+    # The cleartext form: the content entity, and the headers that go
+    # outside as <header>s.
+    set outside [lmap x $h { if {![IsOutside [lindex $x 0]]} continue; set x }]
+
+    # The protected form: every header inside the top entity.
+    set top {}
+    lappend top [list Date [rfcdate $date]] [list From [$M mailbox [dict getdef $from name ""] $fromAddr]]
+    if {[llength $to]} {
+        lappend top [list To [join [lmap t $to { string tolower $t }] ", "]]
+    } else {
+        lappend top [list To "\"hidden-recipients\": ;"]
+    }
+    lappend top [list Message-ID "<[dict get $o msgid]>"] [list Subject [$M encodeWord $subject]]
+    if {[dict get $o autocrypt] ne ""} { lappend top [list Autocrypt [dict get $o autocrypt]] }
+    lappend top {*}$h
+    if {[dict get $o protect]} {
+        lappend top [list HP-Outer "Message-ID: <[dict get $o msgid]>"] \
+            [list HP-Outer "Subject: \[...\]"] [list HP-Outer "To: \"hidden-recipients\": ;"]
+    }
+    set message [Protect $body $top [dict get $o protect]]
+    dict create message $message body $body headers $outside
+}
+
+# A text entity's bytes (Content-Disposition D when not "").
+proc ::tacky::xmpp::chatmail::ContentEntity {type params text disp} {
+    set args [list -type $type -params $params -body $text]
+    if {$disp ne ""} { lappend args -disposition $disp }
+    ::tacky::xmpp::chatmail::mime::entity {*}$args
+}
+
+proc ::tacky::xmpp::chatmail::MultipartBody {type params parts} {
+    ::tacky::xmpp::chatmail::mime::entity -type $type -params $params -parts $parts
+}
+
+# BODY (an entity's bytes) with HEADERS put on its own header block and,
+# protected, protected-headers="v1" hp="cipher" on its Content-Type.
+proc ::tacky::xmpp::chatmail::Protect {body headers protect} {
+    set M ::tacky::xmpp::chatmail::mime
+    lassign [::tacky::xmpp::chatmail::mime::SplitHead $body] head rest
+    set lines {}
+    foreach x $headers { lappend lines [$M fold [lindex $x 0] [lindex $x 1]] }
+    lappend lines "MIME-Version: 1.0"
+    # The entity's own header lines, folded as written; Content-Type gains
+    # the RFC 9788 parameters.
+    set own [split [string map {"\r\n" "\n"} [string trimright $head "\r\n"]] "\n"]
+    # A folded Content-Type continues on the next lines: the parameters go
+    # at the end of its last one.
+    set out {}
+    set inCt 0
+    set ctEnd -1
+    foreach l $own {
+        if {[string index $l 0] in {" " "\t"}} {
+            if {$inCt} { set ctEnd [llength $out] }
+        } else {
+            set inCt [string match -nocase content-type:* $l]
+            if {$inCt} { set ctEnd [llength $out] }
+        }
+        lappend out $l
+    }
+    if {$protect && $ctEnd >= 0} {
+        lset out $ctEnd "[string trimright [lindex $out $ctEnd] {; }]; protected-headers=\"v1\"; hp=\"cipher\""
+    }
+    return "[join [concat $lines $out] "\r\n"]\r\n\r\n$rest"
+}
+
+proc ::tacky::xmpp::chatmail::Kml {loc date} {
+    set when [clock format $date -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+    set lat [dict get $loc lat]
+    set lon [dict get $loc lon]
+    if {![string is double -strict $lat] || ![string is double -strict $lon]} {
+        return -code error -errorcode {CHATMAIL BAD_LOCATION} "a location needs numbers"
+    }
+    string cat {<?xml version="1.0" encoding="UTF-8"?>} "\n" \
+        {<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>} \
+        "<Timestamp><when>$when</when></Timestamp>" \
+        "<Point><coordinates>[format %.6f $lon],[format %.6f $lat]</coordinates></Point>" \
+        {</Placemark></Document></kml>}
+}
+
+proc ::tacky::xmpp::chatmail::kml {text} {
+    if {![regexp {<coordinates[^>]*>\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)} $text -> lon lat]} { return "" }
+    if {![string is double -strict $lat] || ![string is double -strict $lon]
+            || abs($lat) > 90 || abs($lon) > 180} { return "" }
+    dict create lat $lat lon $lon
+}
+
+proc ::tacky::xmpp::chatmail::vcard {text} {
+    set out [dict create email "" fn "" key ""]
+    set lines {}
+    # Unfold (RFC 6350 3.2).
+    foreach l [split [string map {"\r\n" "\n"} $text] "\n"] {
+        if {[string index $l 0] in {" " "\t"} && [llength $lines]} {
+            lset lines end "[lindex $lines end][string range $l 1 end]"
+        } else {
+            lappend lines $l
+        }
+    }
+    foreach l $lines {
+        set c [string first : $l]
+        if {$c <= 0} continue
+        set name [string toupper [lindex [split [string range $l 0 [expr {$c - 1}]] ";"] 0]]
+        set v [string range $l [expr {$c + 1}] end]
+        switch -- $name {
+            EMAIL { if {[dict get $out email] eq ""} { dict set out email [string tolower [string trim $v]] } }
+            FN { dict set out fn [string map {\\, , \\; ; \\n "\n" \\\\ \\} $v] }
+            KEY {
+                regsub {^data:[^,]*,} $v "" v
+                if {![catch {binary decode base64 -strict [regsub -all {\s} $v ""]} b]} {
+                    dict set out key $b
+                }
+            }
+        }
+    }
+    return $out
+}
+
+# The lower-cased header dict of an entity: the first value of each name,
+# Autocrypt-Gossip and HP-Outer kept as lists apart.
+proc ::tacky::xmpp::chatmail::HeaderDict {e} {
+    set out {}
+    foreach x [dict get $e headers] {
+        set n [string tolower [lindex $x 0]]
+        if {$n in {autocrypt-gossip hp-outer}} continue
+        if {![dict exists $out $n]} { dict set out $n [lindex $x 1] }
+    }
+    return $out
+}
+
+proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
+    variable EDIT_MARK
+    variable MAX_TEXT
+    set M ::tacky::xmpp::chatmail::mime
+    set top [$M parse $bytes]
+    set protected [expr {[dict getdef [dict get $top params] protected-headers ""] ne ""}]
+    # Inner headers over the outer ones (RFC 9788 4.3: the protected value
+    # wins, an outer one never fills a protected message's From, To or
+    # Subject).
+    set h [dict create {*}[concat {*}[lmap {k v} $outer { list [string tolower $k] $v }]]]
+    if {$protected} {
+        foreach k {from to subject cc date} { dict unset h $k }
+    }
+    set h [dict merge $h [HeaderDict $top]]
+    set gossip [$M headers $top Autocrypt-Gossip]
+
+    set from [$M address [dict getdef $h from ""]]
+    set fromAddr [lindex $from 1]
+    set out [dict create msgid [$M msgid [dict getdef $h message-id ""]] \
+        from [dict create name [lindex $from 0] addr $fromAddr] \
+        to [lmap a [$M addresses [dict getdef $h to ""]] { lindex $a 1 }] \
+        date [date [dict getdef $h date ""]] \
+        subject [$M words [dict getdef $h subject ""]] \
+        text "" quote "" \
+        in_reply_to [lindex [$M msgids [dict getdef $h in-reply-to ""]] 0] \
+        references [$M msgids [dict getdef $h references ""]] \
+        files {} sticker 0 voice 0 duration "" reaction "" is_reaction 0 \
+        edit_of [$M msgid [dict getdef $h chat-edit ""]] \
+        delete_of [$M msgids [dict getdef $h chat-delete ""]] \
+        mdn_for {} request_mdn [expr {[string trim [dict getdef $h chat-disposition-notification-to ""]] ne ""}] \
+        ephemeral "" group {} user_avatar "" \
+        securejoin [::tacky::xmpp::chatmail::securejoin::step $h] \
+        autocrypt [dict getdef $h autocrypt ""] gossip $gossip location "" vcards {} \
+        forwarded 0 protected $protected headers $h]
+    if {[llength [dict get $out delete_of]] == 0 && [dict exists $h chat-delete]} {
+        set d [string trim [dict get $h chat-delete]]
+        if {$d ne ""} { dict set out delete_of [list $d] }
+    }
+    set eph [string trim [dict getdef $h ephemeral-timer ""]]
+    if {[string is entier -strict $eph] && $eph >= 0 && $eph < 2**31} { dict set out ephemeral $eph }
+    if {[string tolower [string trim [dict getdef $h chat-content ""]]] eq "sticker"} { dict set out sticker 1 }
+    if {[string trim [dict getdef $h chat-voice-message ""]] eq "1"} { dict set out voice 1 }
+    set dur [string trim [dict getdef $h chat-duration ""]]
+    if {[string is entier -strict $dur] && $dur >= 0} { dict set out duration $dur }
+
+    # The group.
+    set gid [::tacky::xmpp::chatmail::groups::find $h [dict get $out msgid] \
+        [list [dict get $out in_reply_to]] [dict get $out references]]
+    if {$gid ne ""} {
+        set gav [string trim [dict getdef $h chat-group-avatar ""]]
+        dict set out group [dict create id $gid \
+            name [$M words [dict getdef $h chat-group-name ""]] \
+            member_added [string tolower [$M msgid [dict getdef $h chat-group-member-added ""]]] \
+            member_removed [string tolower [$M msgid [dict getdef $h chat-group-member-removed ""]]] \
+            name_changed [expr {[dict exists $h chat-group-name-changed]}] \
+            avatar $gav]
+    }
+
+    # The parts: an MDN, a reaction, the text and the files.
+    if {[dict get $top type] eq "multipart/report"
+            && [dict getdef [dict get $top params] report-type ""] eq "disposition-notification"} {
+        foreach p [$M leaves $top] {
+            if {[dict get $p type] eq "message/disposition-notification"} {
+                set f [$M Headers [dict get $p body]]
+                set ids [$M msgids [lindex [$M Find $f Original-Message-ID] 0]]
+                lappend ids {*}[$M msgids [lindex [$M Find $f Additional-Message-IDs] 0]]
+                dict set out mdn_for $ids
+            }
+        }
+        return $out
+    }
+    set textDone 0
+    set idx 0
+    foreach p [$M leaves $top] {
+        incr idx
+        set type [dict get $p type]
+        set disp [dict get $p disposition]
+        # A header inside a part (older Delta Chat put Chat-User-Avatar there).
+        set pua [$M header $p Chat-User-Avatar]
+        if {$pua ne "" && [dict get $out user_avatar] eq ""} { dict set out user_avatar [Avatar $pua] }
+        if {$disp eq "reaction"} {
+            dict set out is_reaction 1
+            dict set out reaction [lmap e [split [string trim [$M text $p]]] { if {$e eq ""} continue; set e }]
+            continue
+        }
+        set fname [dict getdef [dict get $p dparams] filename [dict getdef [dict get $p params] name ""]]
+        if {$type eq "text/plain" && $disp ne "attachment" && !$textDone} {
+            set t [$M text $p]
+            if {[string tolower [dict getdef [dict get $p params] format ""]] eq "flowed"} {
+                set t [unflow $t [expr {[string tolower [dict getdef [dict get $p params] delsp no]] eq "yes"}]]
+            }
+            set t [lindex [footer $t] 0]
+            if {[string length $t] > $MAX_TEXT} { set t [string range $t 0 [expr {$MAX_TEXT - 1}]] }
+            if {[string match "---------- Forwarded message ----------\n*" $t]} {
+                dict set out forwarded 1
+                set t [join [lrange [split $t "\n"] 2 end] "\n"]
+                set t [string trimleft $t "\n"]
+            }
+            if {[dict get $out in_reply_to] ne "" || [dict get $out edit_of] ne ""} {
+                lassign [CutQuote $t] q t
+                dict set out quote $q
+            }
+            if {[dict get $out edit_of] ne ""} {
+                set t [string trimleft $t]
+                if {[string first $EDIT_MARK $t] == 0} {
+                    set t [string range $t [string length $EDIT_MARK] end]
+                } elseif {[string index $t 0] eq "✏"} {
+                    set t [string range $t 1 end]
+                }
+            }
+            dict set out text [string trim $t "\n"]
+            set textDone 1
+            continue
+        }
+        if {$type eq "text/html" && $disp ne "attachment"} continue
+        if {$type in {application/pgp-keys application/pgp-signature}} continue
+        if {$fname eq ""} {
+            if {[string match text/* $type] && !$textDone} continue
+            set fname "file$idx"
+        }
+        set fname [file tail [string map {\\ /} [$M words $fname]]]
+        if {$fname in {"" . ..}} { set fname "file$idx" }
+        set data [dict get $p body]
+        set lname [string tolower $fname]
+        if {$lname in {message.kml location.kml}} {
+            set loc [kml [encoding convertfrom utf-8 $data]]
+            if {$loc ne "" && $lname eq "message.kml"} { dict set out location $loc }
+            continue
+        }
+        if {$type in {text/vcard text/x-vcard} || [string match *.vcf $lname]} {
+            dict lappend out vcards [vcard [$M Convert $data utf-8]]
+        }
+        dict lappend out files [dict create name $fname mime $type data $data part $idx]
+    }
+    set ua [string trim [dict getdef $h chat-user-avatar ""]]
+    if {$ua ne ""} { dict set out user_avatar [Avatar $ua] }
+    return $out
+}
+
+# Chat-User-Avatar's value: "0" (removed), the image bytes of base64:..., or
+# "" (an old-style attachment name, not taken).
+proc ::tacky::xmpp::chatmail::Avatar {v} {
+    set v [string trim $v]
+    if {$v eq "0"} { return 0 }
+    if {[string match -nocase base64:* $v]} {
+        set b [::tacky::xmpp::chatmail::mime::B64Decode [string range $v 7 end]]
+        if {[string length $b] > 0 && [string length $b] <= 262144} { return $b }
+    }
+    return ""
+}
+
+namespace eval ::tacky::xmpp::chatmail {
+    namespace export *
+    namespace ensemble create
+}
