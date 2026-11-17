@@ -1390,6 +1390,26 @@ snit::type tacky_messagestore {
         return $moved
     }
 
+    # What another device of ours handed over was read there: the read
+    # mark moves up to $ts, the newest row kept, but never past a message
+    # that reached this device itself and is unread -- that one was not
+    # handed over, and neither it nor what follows it is read by this
+    # (historytransfer.tcl Finish, review L1). Answers markOwnRead's.
+    method markTransferredRead {chatJid ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
+        set ts [Int $ts]
+        set prev [dict get [$self ownRead $chatJid] read_ts]
+        set first [One $db {SELECT MIN(timestamp) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id='' AND transferred_from=0 AND unreadable='' AND timestamp > $prev}]
+        if {$first ne "" && $first <= $ts} {
+            set ts [One $db {SELECT MAX(timestamp) FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp < $first}]
+            if {$ts eq ""} { return 0 }
+        }
+        $self markOwnRead $chatJid $ts
+    }
+
     # --- XEP-0466 expiry (ephemeral.tcl) -------------------------------------
 
     # A gateway's chat (ephemeral fromSend): its received rows still
@@ -2858,7 +2878,7 @@ snit::type tacky_messagestore {
     # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
     # cursor of the last row read, more whether a page was full (the rows
     # of a secret chat are read and left out, so R may be shorter). Only
-    # OMEMO rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
+    # OMEMO and MLS rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
     # method and any kind added later stay out, and so does every row of a
     # secret chat), not a run or a placeholder (this device could not read
     # those either), a notice, a call, a send still on its way or failed,
@@ -2890,7 +2910,7 @@ snit::type tacky_messagestore {
         set where [expr {$after ? {AND (chat_jid, timestamp) > ($curChat, $curTs)} : ""}]
         return "SELECT [join $cols {, }] FROM chat_message
             WHERE account_id=\$account $where AND kind='message' AND unreadable=''
-              AND encryption='omemo' AND notice='' AND call=''
+              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
             ORDER BY chat_jid, timestamp LIMIT \$limit"
     }
@@ -2901,7 +2921,7 @@ snit::type tacky_messagestore {
         set now [clock microseconds]
         One $db {SELECT COUNT(*) FROM chat_message
             WHERE account_id=$account AND kind='message' AND unreadable=''
-              AND encryption='omemo' AND notice='' AND call=''
+              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
               AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
     }
 
@@ -2909,7 +2929,7 @@ snit::type tacky_messagestore {
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
     # device has (IsDuplicate), one the user deleted here (IsDeleted) or
-    # one that is no OMEMO message (the allow-list transferRows has) or is
+    # one that is no OMEMO or MLS message (the allow-list transferRows has) or is
     # in a secret chat here. A placeholder of the
     # same message goes, and a message counted in a run of unreadable ones
     # is taken out of the count, the run with it when it was the last.
@@ -2924,7 +2944,7 @@ snit::type tacky_messagestore {
         set jid [dict get $row chat_jid]
         set ts [dict get $row timestamp]
         if {$jid eq "" || ![string is entier -strict $ts] || $ts <= 0
-                || [dict get $row encryption] ne "omemo"
+                || [dict get $row encryption] ni {omemo mls}
                 || [dict get $row kind] ne "message" || [dict get $row call] ne ""
                 || [dict get $row notice] ne "" || $jid in $secret || [$self OtrOnly $jid]} { return "" }
         set ts [Int $ts]

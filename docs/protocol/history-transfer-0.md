@@ -116,14 +116,15 @@ ends the transfer (`key_changed`).
 
 The sender (`ExportStep`, `WritePart`) writes the rows of
 `messagestore transferRows`, chosen by an allow-list: messages whose
-`encryption` is `omemo` (what another device of the account could have
-read itself; cleartext, OTR, MTProto, Matrix, an `unreadable:<namespace>`
+`encryption` is `omemo` or `mls` (what another device of the account could
+have read itself; cleartext, OTR, MTProto, Matrix, an `unreadable:<namespace>`
 method and any kind added later are left out), in a chat that is no secret
 chat on the sender (OTR, MTProto), that are not a run or a placeholder of
 unreadable messages, a notice, a call, or a send still waiting or failed.
 A retracted or moderated row goes as its tombstone, and an ephemeral row
 whose end has not come goes with its end (`eph_expires`), as the backup
-has them; one whose end has passed is left out.
+has them; one whose end has passed is left out. `mls` rows exist only in
+a build that carries MLS for rooms (mls-0.md).
 
 A part's plaintext is a sequence of records, each the decimal byte length,
 a line feed, and that many bytes of UTF-8: the XEP-0227 archive element the
@@ -201,8 +202,9 @@ that does not open, or inflates past 64 MiB, ends the transfer.
 ### 3.5 Keeping the rows
 
 Each record becomes a row (`backup.tcl:RowFromResult`) and is kept by
-`messagestore adoptTransferred` unless: it is not an `omemo` row (the same
-allow-list); its chat is a secret chat here; the user deleted it here; or
+`messagestore adoptTransferred` unless: its `encryption` is not `omemo`
+or `mls` (the same allow-list; `mls` only in a build that carries MLS,
+mls-0.md); its chat is a secret chat here; the user deleted it here; or
 it is here already (`IsDuplicate`). A kept row is the other device's
 word, not this device's own reading: its `sender_fp` is cleared (no trust
 is read from it) and it is marked with the sending device's id
@@ -211,7 +213,9 @@ handed over and not with the mark of a message it decrypted. The mark is
 not in the backup's `urn:tacky:pie:0` row.
 A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
-its last one. A chat's read mark moves up to its newest kept message.
+its last one. A chat's read mark moves up to its newest kept message, but
+not past a message this device received itself and has not read
+(`messagestore markTransferredRead`).
 
 ### 3.6 Which device
 
@@ -225,6 +229,8 @@ picks from (`devices`, `OnInfo`): the asking device then shows the name
 device `D` gave itself, its OMEMO 2 label read under the key pinned for
 `D`. The answer proves nothing and nothing rests on it; a device that
 does not answer in five seconds is listed by its resource.
+history-relay-0 §3.1 asks the same question under its namespace; a device
+answers both or neither.
 
 ### 3.7 Cancel
 
