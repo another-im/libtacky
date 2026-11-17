@@ -811,6 +811,42 @@ test history-transfer-receiver-hears-a-refusal {a device that answers the reques
             [catch {$::_client historytransfer request -jid mallory@example.com/x}]
     } -result {1 1}
 
+test history-transfer-active-while-one-runs {`active` answers 1 from a request until <Done> or <Failed>, on the asking side and on the asked one, and 0 otherwise} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        set ht [list $::_client historytransfer]
+        set out [{*}$ht active]
+        # Asking, refused.
+        set sid [{*}$ht request -jid $ht_peer]
+        lappend out [{*}$ht active]
+        ht_iq error [xsearch [ht_written request] -get @id] {
+            j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        lappend out [expr {[ht_event <Failed>] ne ""}] [{*}$ht active]
+        # Asking, done.
+        set ::ht_events {}
+        set sid [ht_asked $other]
+        lappend out [{*}$ht active]
+        {*}$ht confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        lappend out [{*}$ht active]
+        # Asked, done.
+        set ::ht_events {}
+        $::_client message messagestore store [list [ht_msg 2000000 bob@example.com "secret two"]]
+        set sid [ht_sid]
+        ht_requested $other $sid r2
+        lappend out [{*}$ht active]
+        {*}$ht confirm -id $sid
+        ht_until {[ht_written ticket] ne ""}
+        lappend out [{*}$ht active]
+        ht_iq result [xsearch [ht_written ticket] -get @id] {}
+        lappend out [expr {[ht_event <Done>] ne ""}] [{*}$ht active]
+    } -result {0 1 1 0 1 0 1 1 1 0}
+
 # -- what may go wrong on the way -------------------------------------------
 
 test history-transfer-receiver-refuses-a-tampered-part {a part whose ciphertext was changed does not open, the transfer ends and the other device is told} \
