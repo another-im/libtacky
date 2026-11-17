@@ -1094,9 +1094,10 @@ snit::type tacky_historytransfer {
         after cancel $OutTimer
         $self Sweep $Out
         set Out ""
-        # What was handed over was read on the device that had it.
+        # What was handed over was read on the device that had it; a
+        # message that reached this device itself and is unread stays so.
         dict for {chat ts} $chats {
-            catch {$client message messagestore markOwnRead $chat $ts}
+            catch {$client message messagestore markTransferredRead $chat $ts}
             catch {$client chats OnMessage $chat $ts}
             catch {$client chatlist EmitEntry $chat}
         }

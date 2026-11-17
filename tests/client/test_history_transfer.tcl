@@ -674,6 +674,21 @@ test history-transfer-receiver-marks-what-was-handed-over {a kept row carries th
         set wire
     } -result {{{secret one} 777 {} 0} {{read here} - {} 0}}
 
+test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the read mark moves up to the newest message kept, but not past a message that reached this device itself and is unread: that one and what follows stay unread} \
+    {*}$ht_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc phone
+        set store [list $::_client message messagestore]
+        {*}$store store [list [ht_msg 1500000 bob@example.com "live, unread"]]
+        set sid [ht_asked $other]
+        $::_client historytransfer confirm -id $sid
+        ht_iq set t1 [list j ticket -ns $NS_HT -sid $sid [list j #as-is [ht_ticket $other $sid [list \
+            [ht_msg 1000000 bob@example.com "secret one"] [ht_msg 2000000 bob@example.com "secret two"]]]]]
+        ht_until {[ht_event <Done>] ne ""}
+        list [ht_bodies bob@example.com] [dict get [{*}$store ownRead bob@example.com] read_ts] \
+            [{*}$store unreadCount bob@example.com]
+    } -result {{{secret one} {live, unread} {secret two}} 1000000 2}
+
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]

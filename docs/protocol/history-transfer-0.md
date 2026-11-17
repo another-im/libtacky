@@ -211,7 +211,9 @@ handed over and not with the mark of a message it decrypted. The mark is
 not in the backup's `urn:tacky:pie:0` row.
 A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count, and the run goes with
-its last one. A chat's read mark moves up to its newest kept message.
+its last one. A chat's read mark moves up to its newest kept message, but
+not past a message this device received itself and has not read
+(`messagestore markTransferredRead`).
 
 ### 3.6 Which device
 
