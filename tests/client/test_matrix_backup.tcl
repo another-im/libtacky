@@ -440,4 +440,41 @@ test matrix-backup-a-vanished-backup-is-made-once-a-session \
         lappend out [llength [lsearch -all [::mxg::bk::iqs c] {set version}]] [dict get [c matrix backup_status] state]
     } -result {1 1 waiting {The key backup failed: the backup is not there.} 2 ready}
 
+# The Fable review of r13, M4: a disable wins over a create in flight.
+test matrix-backup-a-disable-wins-over-a-create-in-flight \
+    {c's create of a backup (backup_enable, the gateway's backup gone) is on its way when the user disables it: the create's answer is not taken (state off, no key held, the secrets item still off) and the version it made is deleted on the gateway} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set ::mxg::BkVersions {}
+        set ::mxg::BkKeys {}
+        set ::mxg::BkCur ""
+        rename ::mxg::gw::backup ::mxg::bk::realBackup
+        set ::mxg::bk::Held {}
+        proc ::mxg::gw::backup {cl s q to} {
+            set op [lindex [dict get $q children] 0]
+            if {[xsearch $s -get @type] eq "set" && [dict get $op tag] eq "version"} {
+                lappend ::mxg::bk::Held [list $cl $s $q $to]
+                return
+            }
+            ::mxg::bk::realBackup $cl $s $q $to
+        }
+        try {
+            c matrix backup_enable
+            ::mxg::pump
+            c matrix backup_disable
+            ::mxg::pump
+            set held $::mxg::bk::Held
+            set ::mxg::bk::Held {}
+            foreach h $held { ::mxg::bk::realBackup {*}$h }
+            ::mxg::pump
+        } finally {
+            rename ::mxg::gw::backup {}
+            rename ::mxg::bk::realBackup ::mxg::gw::backup
+        }
+        lassign [c matrix SecretsItem] ts xml
+        set st [c matrix backup_status]
+        list [llength $held] [dict get $st state] [dict get $st key_held] \
+            [xsearch [::tacky::core::xml::parse $xml] backup -get @state] [dict size $::mxg::BkVersions] $::mxg::BkCur
+    } -result {1 off 0 off 0 {}}
+
 cleanupTests

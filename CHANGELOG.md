@@ -173,6 +173,8 @@ Internal
 - Matrix key backup: a put refused `conflict`/`item-not-found` again and
   again asks the version after the back-off (reset only by a put that
   goes up), and a device makes a backup unasked once a connection.
+- Matrix key backup: a `backup_disable` (or another device's sealed off)
+  wins over a create in flight: the version it made is deleted.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`

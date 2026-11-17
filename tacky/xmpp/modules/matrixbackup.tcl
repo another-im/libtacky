@@ -424,6 +424,18 @@ snit::type tacky_matrixbackup {
             $self Emit
             return
         }
+        # Turned off while the create was on its way (backup_disable here,
+        # or the sealed "off" of another device): the off stands, the new
+        # version is deleted and its key dropped (the Fable review of r13,
+        # M4: the create's answer re-enabled the backup with a newer stamp
+        # than the user's off).
+        if {[$self B off 0]} {
+            jlog inform "matrix: the key backup made as it was turned off (version $id) is deleted"
+            $self Iq set [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j delete -version $id }] \
+                [mymethod OnDeleted $id]
+            $self SetState off
+            return
+        }
         set AutoMade 1
         set Error ""
         set Theirs ""

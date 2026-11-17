@@ -528,7 +528,9 @@ What the device does:
   current version before it is kept and sealed.
 - **Off.** The user's `backup_disable` deletes the version (`<delete/>`),
   forgets the key and seals `<backup state='off'/>`, so no device of the
-  account makes a backup until `backup_enable`.
+  account makes a backup until `backup_enable`. A version whose create was
+  answered after the backup was turned off (here, or by another device's
+  sealed "off") is deleted at once and its key dropped: the off stands.
 - The scheme's MAC is libolm's, computed over no ciphertext, and the spec
   has it so: a session_data is not authenticated, and anyone with the
   public key (the gateway, the homeserver) can write one. The session-id
