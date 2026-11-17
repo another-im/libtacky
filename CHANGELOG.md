@@ -6,6 +6,10 @@ Host-visible
 - `microblog create_feed` makes a community's feed with
   `pubsub#deliver_payloads false` (XEP-0472's base profile); its
   notifications name the item alone and are fetched before `<Post>`.
+- `stories publish` gives the stories node XEP-0501's `pubsub#type` and
+  `pubsub#item_expire` (from `-expires`); a contact's story expires by
+  their node's `pubsub#item_expire` (its disco#info meta-data), a day
+  when it names none (`Story.expires`).
 
 ## 1.2.15 — 2026-11-17
 

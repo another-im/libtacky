@@ -2267,7 +2267,7 @@
       "open": true,
       "fields": {
         "caption": {"type": "string", "doc": "The caption, empty when none."},
-        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: a day after it was published (the publisher's node may say otherwise; that is not read), or for the account's own, when publish's -expires said."},
+        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: for the account's own, when publish's -expires said; else its publication plus the publisher's node's pubsub#item_expire as the node's disco#info meta-data says (since 1.3.0, asked once a session per person, at most a week), a day when it says none."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what delete and mark_viewed take."},
         "jid": {"type": "jid", "required": true, "doc": "Whose story it is (the bare JID of the node's owner)."},
         "mime": {"type": "string", "required": true, "doc": "The media's type."},
@@ -12136,7 +12136,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max). It is retracted when it expires. Answers the story's id.",
+          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max, and since 1.3.0 XEP-0501 §4.1.1's pubsub#type urn:xmpp:pubsub-social-feed:stories:0 and pubsub#item_expire from expires; a service refusing those two is asked again without them). It is retracted when it expires. The node's item_expire is the latest publish's. Answers the story's id.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
