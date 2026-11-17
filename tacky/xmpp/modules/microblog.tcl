@@ -58,8 +58,8 @@ if 0 {
         microblog comment -acc A FEED -id I -content T   -> the comment's id
         microblog retract_comment -acc A FEED -id I -comment C
         microblog subscribe / unsubscribe -acc A FEED    -> state / ""
-        microblog react -acc A FEED -id I ?-reactions L? ?-noticed 0|1?
-        microblog attachments -acc A FEED -id I          -> list of MicroblogAttachment
+        microblog react -acc A FEED -id I|-item I ?-reactions L? ?-noticed 0|1?
+        microblog attachments -acc A FEED -id I|-item I  -> list of MicroblogAttachment
         microblog feed -acc A FEED                       -> MicroblogFeed
         microblog feeds -acc A ?-jid S?                  -> list of MicroblogFeed
         microblog create_feed -acc A ?-jid S? ?-node N? -title T
@@ -1232,10 +1232,24 @@ snit::type tacky_microblog {
 
     # -- XEP-0470 attachments ------------------------------------------------------
 
+    # XEP-0470 works on any pubsub item (its introduction): -item names one
+    # of any node, a comment or a gallery's picture as well as a post, in
+    # place of -id (since 1.3.0; the attachments node is the item URI's
+    # either way, §4.1.1).
+    proc ItemArg {who args} {
+        set id [dict getdef $args -id ""]
+        set item [dict getdef $args -item ""]
+        if {$id ne "" && $item ne "" && $id ne $item} {
+            error "microblog $who: -id and -item name two items: give one"
+        }
+        if {$id eq ""} { set id $item }
+        if {$id eq ""} { error "microblog $who: -id or -item is required" }
+        return $id
+    }
+
     method react {args} {
         lassign [$self FeedOf react {*}$args] service node
-        set id [dict getdef $args -id ""]
-        if {$id eq ""} { error "microblog react: -id is required" }
+        set id [ItemArg react {*}$args]
         set reactions {}
         if {[dict exists $args -reactions]} {
             foreach r [dict get $args -reactions] {
@@ -1315,7 +1329,7 @@ snit::type tacky_microblog {
             [list apply {{command id} { ::tacky_microblog::Answer $command "" }} $command] \
             [list apply {{onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
-                    set msg "$msg (the post takes no attachments: its publisher made no node for them)"
+                    set msg "$msg (the item takes no attachments: its publisher made no node for them)"
                 }
                 ::tacky_microblog::Fail $onerror $msg
             }} $onerror]
@@ -1323,8 +1337,7 @@ snit::type tacky_microblog {
 
     method attachments {args} {
         lassign [$self FeedOf attachments {*}$args] service node
-        set id [dict getdef $args -id ""]
-        if {$id eq ""} { error "microblog attachments: -id is required" }
+        set id [ItemArg attachments {*}$args]
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog attachments \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]

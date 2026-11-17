@@ -523,7 +523,7 @@ namespace eval ::tacky::core::wire {
         message/threads {acc chat}
         message/upload_slot {acc chat name size}
         message/uploaded {acc chat url}
-        microblog/attachments {acc id}
+        microblog/attachments {acc}
         microblog/comment {acc content id jid}
         microblog/comments {acc id jid}
         microblog/create_feed {acc title}
@@ -532,7 +532,7 @@ namespace eval ::tacky::core::wire {
         microblog/posts {acc}
         microblog/posts_page {acc}
         microblog/publish {acc title}
-        microblog/react {acc id}
+        microblog/react {acc}
         microblog/retract {acc id}
         microblog/retract_comment {acc comment id jid}
         microblog/subscribe {acc jid}

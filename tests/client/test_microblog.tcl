@@ -730,6 +730,24 @@ test microblog-attachments-in-another-namespace-are-not-read \
             [xsearch $a reactions reaction -gather body]
     } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 1}} reactions 🎉}
 
+test microblog-react-takes-any-item \
+    {react and attachments take -item, any pubsub item of -jid's -node (a comment here), its attachments node the item URI's (XEP-0470, since 1.3.0); -id and -item naming two items, or neither, are refused} \
+    {*}$common -body {
+        set cn urn:xmpp:microblog:0:comments/p1
+        mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -item c7 -noticed 1
+        set get [mb_last]
+        mb_answer result [mb_items "urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7" {}]
+        set pub [mb_last]
+        mb_call attachments -acc $acc -jid pubsub.test.example.com -node $cn -item c7
+        mb_disco pubsub.test.example.com
+        set aget [mb_last]
+        set n [llength [mb_written]]
+        set bad [list [lindex [mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -id a -item b -noticed 1] 0] \
+            [lindex [mb_call react -acc $acc -jid pubsub.test.example.com -node $cn -noticed 1] 0]]
+        list [mb_what $get] [xsearch $get pubsub items item -get @id] [lindex [mb_what $pub] 1] [lindex [mb_what $aget] 2] \
+            $bad [expr {[llength [mb_written]] == $n}]
+    } -result {{pubsub.test.example.com items {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7}} user@test.example.com publish {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0%3Acomments%2Fp1;item=c7} {error error} 1}
+
 test microblog-attachments-on-our-posts-are-told \
     {a followed attachments node's items are <Attachments> for the post once the service's disco#info says whether it checks ids: one stamped with its publisher, a retract an empty set for that JID; an unstamped one from a service that does not check, and one stamped with another publisher, are not} \
     {*}$common -body {
