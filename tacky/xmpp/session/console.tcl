@@ -222,8 +222,12 @@ proc ::tacky::xmpp::session::console::Text {node} {
 }
 
 # What redaction does to this element itself: keep, text, attrs NAMES, or
-# values (a data form field's <value/>s).
-proc ::tacky::xmpp::session::console::Rule {node} {
+# values (a data form field's <value/>s). NS is the element's namespace
+# where it inherits its parent's (a node we build, `j field` inside `j x -ns
+# jabber:x:data`, carries none of its own); until 1.2.17 such an element was
+# read as in no namespace, so a form we sent (a push enable's secret, an
+# ad-hoc command's password) kept its private values in the console.
+proc ::tacky::xmpp::session::console::Rule {node {ns ""}} {
     variable NS_SASL
     variable NS_SASL2
     variable NS_SCRAM_UPGRADE
@@ -231,7 +235,7 @@ proc ::tacky::xmpp::session::console::Rule {node} {
     variable NS_SM
     variable NS_DATA
     variable NS_UPLOAD
-    set ns [dict get $node ns]
+    if {[dict get $node ns] ne ""} { set ns [dict get $node ns] }
     set name [dict get $node tag]
     set a [dict get $node attrs]
     switch -- $ns \
@@ -321,18 +325,20 @@ proc ::tacky::xmpp::session::console::MayNeedRedaction {xml} {
     regexp -nocase {password=|preauth=|ibr-token=} $xml
 }
 
-proc ::tacky::xmpp::session::console::NeedsRedaction {node} {
-    if {[Rule $node] ne "keep"} { return 1 }
+proc ::tacky::xmpp::session::console::NeedsRedaction {node {ns ""}} {
+    if {[dict get $node ns] ne ""} { set ns [dict get $node ns] }
+    if {[Rule $node $ns] ne "keep"} { return 1 }
     foreach c [dict get $node children] {
-        if {[NeedsRedaction $c]} { return 1 }
+        if {[NeedsRedaction $c $ns]} { return 1 }
     }
     return 0
 }
 
 # A copy of `node` with the secrets taken out of it and everything in it.
-proc ::tacky::xmpp::session::console::Redact {node} {
+proc ::tacky::xmpp::session::console::Redact {node {ns ""}} {
     variable REDACTED
-    set rule [Rule $node]
+    if {[dict get $node ns] ne ""} { set ns [dict get $node ns] }
+    set rule [Rule $node $ns]
     switch -- [lindex $rule 0] {
         text {
             if {[Text $node] ne ""} {
@@ -377,7 +383,7 @@ proc ::tacky::xmpp::session::console::Redact {node} {
         }
     }
     set kids {}
-    foreach c [dict get $node children] { lappend kids [Redact $c] }
+    foreach c [dict get $node children] { lappend kids [Redact $c $ns] }
     dict set node children $kids
     return $node
 }

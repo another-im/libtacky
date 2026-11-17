@@ -75,16 +75,46 @@ if 0 {
         added or changed, a room joined or left, a mute's end passing),
         every declared apush target is enabled again with the new lists,
         once, after push_mute_debounce_ms (2000) of quiet. Other XEP-0357
-        services get none of this.
+        services get none of this, and neither does a public target
+        (set_public_target), whatever its fields.
         What that discloses: mod_apush keeps every apush* field on the
         server, so the App Server never sees them; the user's own server
         learns the account's rooms, its nicks there and whom it muted, kept
         fresh on every change. A plain XEP-0357 server would forward the
         form to its App Server as publish-options (XEP-0357 §5): a host
         registers apush targets with an apush server only.
+        tacky push support -acc $acc
+            -> {standard S tacky {{jid J features {F ...}} ...}} (since 1.2.17):
+            standard is what `supported` answers (urn:xmpp:push:0 on our
+            bare JID), tacky the services of the account's own server
+            (search's sweep, `search services`) whose features name
+            urn:tacky:push:*, each with those features alone; {} when there
+            is none or the sweep has not answered. The two apart: a server
+            with plain XEP-0357 (ejabberd's mod_push, Prosody's
+            mod_cloud_notify) and no App Server of ours has `supported` and
+            no tacky service.
+        tacky push set_public_target -acc $acc -serviceJid $jid -node $n
+            -module $m ?-tag $t? ?-command $cb? ?-onerror $ecb?
+            (since 1.2.17) A target at a public App Server (apushd's public
+            path, push.another.im) for an account whose own server is not
+            ours: runs the App Server's ad-hoc command
+            urn:tacky:push:register:0 (push-module, node, tag), takes the
+            `secret` it answers (XEP-0357 §5, bound to the module, the node,
+            the tag and our domain), and declares the target as set_target
+            does, persisted and enabled with every other target on each
+            fresh session. Its enable's publish-options are pushModule,
+            secret and apushTag (left out when -tag is "") and nothing else:
+            never the mute lists or any other apush field, since the
+            account's own server forwards every field to the App Server
+            (§5) and both are someone else's. A refused command while the
+            same target is declared keeps that one (its stored secret) and
+            answers as a success. Declaring it again runs the command again,
+            so a rotated key heals; an unchanged answer sends no second
+            enable this session. remove_target withdraws it. Callback:
+            {*}$cb {} | {*}$ecb $message.
         tacky push targets -acc $acc
             -> declared targets, as a list of {serviceJid ... node ... options ...}
-            dicts (introspection/tests).
+            dicts (introspection/tests); a public one has `public 1`.
         tacky push encryption_public_key_base64 -acc $acc
             -> this account's apushEncryptionPublicKey value (base64),
             generating and persisting the keypair on first call.
@@ -124,6 +154,9 @@ snit::type tacky_push {
     # The fields the server writes itself (mod_apush), never the caller's.
     typevariable SERVER_FIELDS {apushAccount apushResource}
     typevariable MUTE_CAP 1000
+    # apushd's registration command for a public target (set_public_target).
+    typevariable NS_COMMANDS http://jabber.org/protocol/commands
+    typevariable REGISTER_NODE urn:tacky:push:register:0
     typevariable DefaultMuteDebounceMs 2000
 
     variable client
@@ -278,6 +311,20 @@ snit::type tacky_push {
     }
 
     tackymethod supported {args} { return $Support }
+
+    # XEP-0357 on the account apart from our own App Servers on its server
+    # (the module doc).
+    tackymethod support {args} {
+        set services {}
+        catch {set services [$client search services]}
+        set tacky {}
+        foreach s $services {
+            if {[catch {dict get $s jid} sjid]} continue
+            set f [lsearch -all -inline -glob [dict getdef $s features {}] urn:tacky:push:*]
+            if {[llength $f]} { lappend tacky [dict create jid $sjid features $f] }
+        }
+        dict create standard $Support tacky $tacky
+    }
 
     # ---- envelope encryption ----------------------------------------------
     #
@@ -581,10 +628,18 @@ snit::type tacky_push {
         }
         if {$err ne ""} { error "push set_target: $err" }
 
-        set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
-        set target [dict create \
+        $self Declare [dict create \
             serviceJid $opts(-serviceJid) node $opts(-node) options $opts(-options) \
             muteLists [expr {$opts(-muteLists) ? 1 : 0}]]
+        return
+    }
+
+    # The target declared (set_target, set_public_target): stored, and its
+    # enable sent now when a session is up -- unless it is the one stored,
+    # taken this session and not pending removal, with the lists the server
+    # has.
+    method Declare {target} {
+        set key [$self TargetKey [dict get $target serviceJid] [dict get $target node]]
         if {$Ready && [dict exists $Targets $key] && [dict get $Targets $key] eq $target
                 && [dict getdef $Acked $key ""] eq $target && ![dict exists $Removed $key]
                 && (![WantsLists $target] || [dict getdef $Sent $key ""] eq [$self MuteLists])} {
@@ -596,7 +651,83 @@ snit::type tacky_push {
         if {$Ready && $Support ne "unsupported"} {
             $self SendTarget $key [dict get $Targets $key]
         }
-        return
+    }
+
+    # A target at a public App Server (the module doc): the registration
+    # command first, its secret into the target's publish-options.
+    method set_public_target {args} {
+        array set opts [list -serviceJid "" -node $UNSET -module "" -tag "" -command "" -onerror ""]
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client push set_public_target $opts(-command) $opts(-onerror)]
+        if {$opts(-node) eq $UNSET || $opts(-node) eq ""} {
+            error "push set_public_target: -node is required"
+        }
+        set err [$self ValidateJidNode $opts(-serviceJid) $opts(-node)]
+        if {$err eq "" && $opts(-module) eq ""} { set err "-module is required" }
+        # What apushd takes as a tag (its own rule): asked here, before the round trip.
+        if {$err eq "" && ![regexp {^[A-Za-z0-9_-]{0,64}$} $opts(-tag)]} {
+            set err "-tag must be at most 64 of A-Z a-z 0-9 - _"
+        }
+        if {$err ne ""} { error "push set_public_target: $err" }
+        if {$Support eq "unsupported"} {
+            if {$opts(-onerror) ne ""} {
+                {*}$opts(-onerror) "The account's server does not support XEP-0357 push"
+            }
+            return
+        }
+        set values [list push-module $opts(-module) node $opts(-node)]
+        if {$opts(-tag) ne ""} { lappend values tag $opts(-tag) }
+        $client iq request -type set -to $opts(-serviceJid) \
+            -payload [j command -ns $NS_COMMANDS -node $REGISTER_NODE -action execute {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden { j value -body $REGISTER_NODE }
+                    foreach {var_ val_} $values {
+                        j field -var $var_ { j value -body $val_ }
+                    }
+                }
+            }] \
+            -command [mymethod OnPublicRegistered $opts(-serviceJid) $opts(-node) \
+                $opts(-module) $opts(-tag) $opts(-command) $opts(-onerror)]
+    }
+
+    method OnPublicRegistered {serviceJid node module tag command onerror stanza} {
+        set key [$self TargetKey $serviceJid $node]
+        set secret ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            xsearch $stanza command x field -script f {
+                if {[xsearch $f -get @var] eq "secret"} { set secret [xsearch $f value -get body] }
+            }
+            set why "The push service answered no secret"
+        } else {
+            # The condition said beside the text: a host tells a rate limit
+            # (resource-constraint) from a refusal (forbidden).
+            set why [$self ErrorText $stanza "The push service refused the registration"]
+            set condition [dict get [stanza_error $stanza] condition]
+            if {$condition ne "unknown"} { append why " ($condition)" }
+        }
+        if {$secret eq ""} {
+            # The same target declared before keeps its secret: a refusal
+            # (a rate limit, the service away) does not undo a registration
+            # that stands.
+            if {[dict exists $Targets $key]} {
+                set had [dict get $Targets $key]
+                set hadOpts [dict get $had options]
+                if {[dict getdef $had public 0] && [dict getdef $hadOpts pushModule ""] eq $module
+                        && [dict getdef $hadOpts apushTag ""] eq $tag} {
+                    jlog warn "push: public registration not renewed, the declared one stands" \
+                        -service $serviceJid -reason $why
+                    if {$command ne ""} { {*}$command {} }
+                    return
+                }
+            }
+            if {$onerror ne ""} { {*}$onerror $why }
+            return
+        }
+        set form [list pushModule $module secret $secret]
+        if {$tag ne ""} { lappend form apushTag $tag }
+        $self Declare [dict create serviceJid $serviceJid node $node options $form \
+            muteLists 0 public 1]
+        if {$command ne ""} { {*}$command {} }
     }
 
     method remove_target {args} {
@@ -650,7 +781,8 @@ snit::type tacky_push {
             if {$lists eq ""} { set lists [$self MuteLists] }
             dict set Pending $key $lists
         } elseif {[IsApush $optList]} {
-            # Declined (-muteLists 0): empty lists, so neither field goes out.
+            # Declined (-muteLists 0) or a public target: empty lists, so
+            # neither field goes out.
             set lists [dict create muted {} mentions {}]
         }
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
@@ -671,7 +803,7 @@ snit::type tacky_push {
     # existed has no key and takes them).
     proc WantsLists {target} {
         expr {[IsApush [dict get $target options]]
-            && [dict getdef $target muteLists 1]}
+            && [dict getdef $target muteLists 1] && ![dict getdef $target public 0]}
     }
 
     # notify <Settings>: remember when a chat became muted, for the cap's

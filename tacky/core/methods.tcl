@@ -202,7 +202,8 @@ namespace eval ::tacky::core::wire {
             unsubscribe
         }
         push {
-            decrypt_envelope disable enable remove_target set_target supported
+            decrypt_envelope disable enable remove_target set_public_target
+            set_target support supported
         }
         register {
             cancel connect create_account form invite media set_challenge
@@ -702,7 +703,9 @@ namespace eval ::tacky::core::wire {
         push/disable {acc}
         push/enable {acc node}
         push/remove_target {acc node}
+        push/set_public_target {acc module node serviceJid}
         push/set_target {acc node}
+        push/support {acc}
         push/supported {acc}
         register/create_account {acc}
         register/invite {acc}
@@ -1403,7 +1406,9 @@ namespace eval ::tacky::core::wire {
         push/disable {acc jid serviceJid jid}
         push/enable {acc jid serviceJid jid}
         push/remove_target {acc jid serviceJid jid}
+        push/set_public_target {acc jid serviceJid jid}
         push/set_target {acc jid serviceJid jid}
+        push/support {acc jid}
         push/supported {acc jid}
         register/create_account {acc jid}
         register/invite {acc jid}
