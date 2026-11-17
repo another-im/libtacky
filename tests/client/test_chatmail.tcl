@@ -192,6 +192,86 @@ test chatmail-a-file-in-an-encrypted-mail {
         [llength [xsearch [lindex [::mf::mails e] end] mail encrypted -gather node]]
 } -result {look openpgp 1 pic.png 1 1}
 
+test chatmail-a-large-mail-goes-by-url-both-ways {
+    a 200 KiB photo: bob's ciphertext is over 64 KiB, uploaded through his upload service and sent as <encrypted url size/>; ann's device fetches it, bounded by size, decrypts it and keeps the photo
+} {*}$::mf::common -body {
+    ::mf::hello
+    set bytes [string cat {*}[lmap i {1 2 3 4} { ::tacky::crypto::random 51200 }]]
+    set path [makeFile "" big.jpg]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    e message send_file -chat [::mf::annJid] -path $path -name big.jpg -mime image/jpeg -caption "big"
+    ::mf::pump
+    set m [lindex [::mf::mails e] end]
+    set enc [xsearch $m mail encrypted -get node]
+    set r [::mf::last c [::mf::bobJid]]
+    set att [lindex [dict get $r attachments] 0]
+    set ::got ""
+    c file read -url [dict get $att url] -command [list set ::got]
+    ::mf::pump
+    set data [expr {[catch {dict get $::got data} d] ? $::got : $d}]
+    list [string match https://upload.example.org/get/* [xsearch $enc -get @url]] \
+        [expr {[xsearch $enc -get @size] > 65536}] [xsearch $enc -get body] \
+        [dict get $r body] [dict get $r encryption] \
+        [expr {[binary decode base64 $data] eq $bytes || $data eq $bytes}]
+} -result {1 1 {} big openpgp 1}
+
+test chatmail-a-url-mail-past-its-size-is-not-taken {
+    an <encrypted url size/> whose blob is far larger than its size says: the fetch is bounded, and the mail is kept as the notice rather than dropped
+} {*}$::mf::common -body {
+    ::mf::hello
+    set ::mf::Blobs(https://upload.example.org/get/99/x.pgp) [string repeat A 300000]
+    c conn feed [j message -type chat -from [::mf::bobJid] -to ann@another.im -id Mr.bigbigbigbig1@example.org {
+        j mail -ns urn:tacky:mail:0 -id Mr.bigbigbigbig1@example.org -from bob@example.org {
+            j encrypted -url https://upload.example.org/get/99/x.pgp -size 100
+        }
+        j body -body "Encrypted message from Delta Chat"
+    }]
+    ::mf::pump
+    lmap r [::mf::rowsOf c [::mf::bobJid]] { if {[dict get $r origin_id] ne "Mr.bigbigbigbig1@example.org"} continue; dict get $r body }
+} -result {{Encrypted message (Delta Chat)}}
+
+test chatmail-our-avatar-once-per-change {
+    ann's profile picture goes inside her next encrypted mail to bob (Chat-User-Avatar), not again while unchanged; bob's device hints it to his gateway; a removed picture is sent as 0 once
+} {*}$::mf::common -body {
+    ::mf::hello
+    set img [binary format a*c* "\x89PNG" {13 10 26 10 1 2 3 4 5}]
+    set hash [binary encode hex [::tacky::crypto::digest sha-1 $img]]
+    [c store] commit [list [::tacky::core::storage::op_module_put [c account_id] avatar_data $hash $img] \
+        [::tacky::core::storage::op_module_put_text [c account_id] avatar_meta ann@another.im \
+            [dict create hash $hash type image/png bytes [string length $img] width 1 height 1 source pep]]]
+    set n0 [llength [::mf::hints e avatar]]
+    c message send -chat [::mf::bobJid] -body "with picture"
+    ::mf::pump
+    set n1 [llength [::mf::hints e avatar]]
+    set h [lindex [::mf::hints e avatar] end]
+    c message send -chat [::mf::bobJid] -body "again"
+    ::mf::pump
+    set n2 [llength [::mf::hints e avatar]]
+    [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] avatar_meta ann@another.im]]
+    c message send -chat [::mf::bobJid] -body "no picture"
+    ::mf::pump
+    set h3 [lindex [::mf::hints e avatar] end]
+    list [expr {$n1 - $n0}] [lindex $h 0] [xsearch [lindex $h 1] -get @sha1] [expr {[binary decode base64 [xsearch [lindex $h 1] -get body]] eq $img}] \
+        [expr {$n2 - $n1}] [llength [::mf::hints e avatar]] [xsearch [lindex $h3 1] -get body]
+} -result [list 1 [::mf::contact e ann@another.im] [binary encode hex [::tacky::crypto::digest sha-1 [binary format a*c* "\x89PNG" {13 10 26 10 1 2 3 4 5}]]] 1 0 [expr {0 + 2}] {}]
+
+test chatmail-sticker-send {
+    stickers send's message send -sticker in a mail chat: one encrypted mail with Chat-Content: sticker and the picture; bob's row is a sticker with the file
+} {*}$::mf::common -body {
+    ::mf::hello
+    set img [binary format a*c* "RIFF" {0 0 0 0}]
+    append img WEBPVP8
+    set path [makeFile "" st.webp]
+    set f [open $path wb]; puts -nonewline $f $img; close $f
+    c message send -chat [::mf::bobJid] -body "cat" -sticker [dict create pack p1 attachment \
+        [dict create url "" path $path name cat.webp mime image/webp size [string length $img]]]
+    ::mf::pump
+    set r [::mf::last e [::mf::annJid]]
+    set own [::mf::last c [::mf::bobJid]]
+    list [dict get $r sticker] [dict get $r encryption] [llength [dict get $r attachments]] \
+        [dict get [lindex [dict get $r attachments] 0] name] [dict get $own sticker]
+} -result {1 openpgp 1 cat.webp 1}
+
 # ---- SecureJoin ------------------------------------------------------------------
 
 test chatmail-securejoin-verifies-both-sides {
@@ -275,5 +355,28 @@ test chatmail-group-send-refused-without-every-key {
     ::mf::pump
     expr {[llength [::mf::mails c]] - $n}
 } -result 0
+
+test chatmail-group-rename-and-avatar {
+    ann renames the group and sets its picture: Chat-Group-Name-Changed and Chat-Group-Avatar mails reach bob, whose device hints the new name and the picture to his gateway's room; ann's own hints went to her room; removing the picture sends Chat-Group-Avatar 0
+} {*}$::mf::common -body {
+    ::mf::hello
+    foreach cl {c e} { $cl chatmail PutGroup abcdefghijk [dict create id abcdefghijk name Team members {ann@another.im bob@example.org}] }
+    c chatmail rename_group -room abcdefghijk@delta.another.im -name "Dream Team"
+    ::mf::pump
+    set img [binary format a*c* "\x89PNG" {13 10 26 10 9 9}]
+    set path [makeFile "" g.png]
+    set f [open $path wb]; puts -nonewline $f $img; close $f
+    c chatmail set_group_avatar -room abcdefghijk@delta.another.im -path $path
+    ::mf::pump
+    set eName [lindex [::mf::hints e name] end]
+    set eAv [lindex [::mf::hints e avatar] end]
+    set cName [lindex [::mf::hints c name] end]
+    c chatmail set_group_avatar -room abcdefghijk@delta.another.im
+    ::mf::pump
+    set eAv0 [lindex [::mf::hints e avatar] end]
+    list [dict get [e chatmail Group abcdefghijk] name] [lindex $eName 0] [xsearch [lindex $eName 1] -get body] \
+        [lindex $cName 0] [lindex $eAv 0] [expr {[binary decode base64 [xsearch [lindex $eAv 1] -get body]] eq $img}] \
+        [xsearch [lindex $eAv0 1] -get body] [xsearch [lindex $eAv0 1] -get @sha1]
+} -result {{Dream Team} abcdefghijk@delta.example.org {Dream Team} abcdefghijk@delta.another.im abcdefghijk@delta.example.org 1 {} {}}
 
 cleanupTests

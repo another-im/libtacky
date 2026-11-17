@@ -31,6 +31,7 @@
 #                             account (<prefs/>), set when given, then read
 #   create_group -name -members {JID ...}  -> the new room's JID
 #   add_member -room -jid / remove_member -room -jid
+#   rename_group -room -name / set_group_avatar -room ?-path?
 # Events: chatmail <SecureJoin> -jid -step -role inviter|joiner -group,
 #   chatmail <Verified> -jid -fpr, chatmail <NoKey> -jid (a message held: the
 #   contact prefers encryption and no key is known yet).
@@ -51,6 +52,8 @@
 #   join/<addr>     {fpr F inv I auth A gid G group NAME step S at T} ours
 #   group/<gid>     {name N members {A ...}} the group as the headers say
 #   mdn/<msgid>     1: the sender asked for a receipt of this message
+#   avatar/<addr>   the hash of our profile picture last sent to ADDR (0:
+#                   its removal), the spec's user_avatar_update_state
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -77,6 +80,9 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable INVITE_TTL [expr {7 * 86400}]
     variable INVITES_MAX 16
     variable FETCHED_MAX 16
+    # The largest profile picture sent in Chat-User-Avatar (inside the
+    # encryption; the spec recommends 20 KB, the host scales it).
+    variable AVATAR_MAX 65536
 }
 
 snit::type tacky_chatmail {
@@ -447,8 +453,13 @@ snit::type tacky_chatmail {
         dict lappend Fetching $url [list $stanza $ctx]
         if {[llength [dict get $Fetching $url]] == 1} {
             set id chatmail-[clock microseconds]
+            # The account's certificate answers apply when the backend knows
+            # the account; a bare client (a test's) fetches under the
+            # installation's.
+            set acc [list -acc [$self Me]]
+            if {[catch {[$client cget -owner] account get -acc [$self Me]}]} { set acc {} }
             if {[catch {[$client cget -owner] http download -id $id -url $url -max_bytes $max \
-                    -acc [$self Me] -command [mymethod OnFetched $url] -onerror [mymethod OnFetchFailed $url]} err]} {
+                    {*}$acc -command [mymethod OnFetched $url] -onerror [mymethod OnFetchFailed $url]} err]} {
                 $self OnFetchFailed $url $err
             }
         }
@@ -483,9 +494,22 @@ snit::type tacky_chatmail {
         }
     }
 
+    # A ciphertext that could not be had (gone, over its size, the network):
+    # the mail is kept as its notice, never dropped.
     method OnFetchFailed {url why} {
+        set waiting [dict getdef $Fetching $url {}]
         dict unset Fetching $url
         jlog inform "chatmail: an encrypted mail could not be fetched: $why"
+        foreach w $waiting {
+            lassign $w stanza ctx
+            set node [$self Unreadable $stanza "the message could not be fetched"]
+            if {$ctx eq "room"} {
+                catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
+                    [jid resource [xsearch $stanza -get @from]] $node}
+            } else {
+                $client message OnMessage $node
+            }
+        }
     }
 
     proc Node {tag attrs children {body ""} {ns ""}} {
@@ -1083,6 +1107,10 @@ snit::type tacky_chatmail {
         array set opts {-body "" -reply_to_ts "" -chat ""}
         array set opts $args
         set chat $opts(-chat)
+        # stickers send's sticker: a picture with Chat-Content: sticker.
+        if {[info exists opts(-sticker)] && $opts(-sticker) ne ""} {
+            return [$self SendSticker $chat $opts(-body) $opts(-sticker) $opts(-reply_to_ts)]
+        }
         set msgid [$self NewMsgid $chat]
         set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts) $msgid]
         set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
@@ -1126,6 +1154,53 @@ snit::type tacky_chatmail {
         return [dict get $row timestamp]
     }
 
+    # A sticker (stickers send: {pack ID attachment ATT}): our row a sticker
+    # row, the picture's bytes where the device holds them (file
+    # plain_copy) or downloaded once, then the mail with Chat-Content:
+    # sticker and the picture as its file.
+    method SendSticker {chat name sticker replyTs} {
+        set att [dict get $sticker attachment]
+        dict set att type image
+        set msgid [$self NewMsgid $chat]
+        set row [$self OwnRow $chat $name $replyTs $msgid]
+        dict set row attachments [list $att]
+        dict set row sticker 1
+        dict set row sticker_pack [dict getdef $sticker pack ""]
+        $client message messagestore store [list $row]
+        $client message HandleInsertion $chat [list [dict get $row timestamp]]
+        set job [dict create kind message chat $chat msgid $msgid text "" reply [dict get $row reply_id] \
+            quote "" location "" sticker 1 files {}]
+        $self StickerBytes $job $att 0
+        return [dict get $row timestamp]
+    }
+
+    method StickerBytes {job att fetched args} {
+        set url [dict getdef $att url ""]
+        set path ""
+        if {[catch {$client file plain_copy -url $url -path [dict getdef $att path ""]} path] || ![file isfile $path]} {
+            if {$fetched || $url eq ""} {
+                $self FailJob $job "the sticker's picture is not here"
+                return
+            }
+            if {[catch {$client file download -url $url -command [mymethod StickerBytes $job $att 1] \
+                    -onerror [mymethod FailJob $job]} err]} {
+                $self FailJob $job "the sticker's picture could not be fetched: $err"
+            }
+            return
+        }
+        set fh [open $path rb]
+        try { set data [read $fh] } finally { close $fh }
+        set mime [dict getdef $att mime ""]
+        if {$mime eq ""} { set mime image/webp }
+        set name [file tail [dict getdef $att name ""]]
+        if {$name eq ""} {
+            set ext [dict getdef {image/png .png image/gif .gif image/jpeg .jpg image/webp .webp} $mime .webp]
+            set name sticker$ext
+        }
+        dict set job files [list [dict create name $name mime $mime data $data]]
+        $self Deliver $job
+    }
+
     method Edit {args} {
         array set opts $args
         set chat $opts(-chat)
@@ -1163,8 +1238,18 @@ snit::type tacky_chatmail {
         set chat [dict get $msg chat_jid]
         set row [$client message messagestore rowByOwnId $chat [dict get $msg own_id]]
         if {$row eq "" || [dict get $row server_status] ni {pending failed}} return
+        set files {}
+        foreach att [dict getdef $row attachments {}] {
+            set p [dict getdef $att path ""]
+            if {$p eq "" || ![file isfile $p]} continue
+            set fh [open $p rb]
+            try { set data [read $fh] } finally { close $fh }
+            lappend files [dict create name [dict getdef $att name [file tail $p]] \
+                mime [dict getdef $att mime application/octet-stream] data $data]
+        }
         $self Later Deliver [dict create kind message chat $chat msgid [dict get $row own_id] \
-            text [dict get $row body] reply [dict get $row reply_id] quote "" files {} location ""]
+            text [dict get $row body] reply [dict get $row reply_id] quote "" files $files location "" \
+            sticker [dict getdef $row sticker 0]]
     }
 
     # mark_displayed on a mail chat: an encrypted MDN for a message that
@@ -1200,16 +1285,24 @@ snit::type tacky_chatmail {
         set g [$self Group $gid]
         set opts [dict create from [dict create addr $me name [$self OwnName]] to $to msgid $msgid \
             autocrypt [::tacky::xmpp::chatmail::autocrypt header $me $own]]
-        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin} {
+        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin sticker} {
             if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
         }
         if {[dict exists $job reaction]} { dict set opts reaction [dict get $job reaction] }
         set reply [dict getdef $job reply ""]
         if {$reply ne ""} { dict set opts in_reply_to $reply }
         if {[dict get $job kind] eq "message"} { dict set opts request_mdn 1 }
+        # Our profile picture, once per change to each recipient (the
+        # spec's user_avatar_update_state): only on our own mails that a
+        # person reads, never on a step, a receipt or a reaction.
+        set avatar {}
+        if {[dict get $job kind] in {message edit member}} {
+            set avatar [$self AvatarToSend $to]
+            if {[llength $avatar]} { dict set opts user_avatar [lindex $avatar 1] }
+        }
         if {$gid ne ""} {
             dict set opts group [dict create id $gid name [dict getdef $g name $gid]]
-            foreach k {member_added member_removed name_changed} {
+            foreach k {member_added member_removed name_changed group_avatar} {
                 if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
             }
         }
@@ -1225,10 +1318,14 @@ snit::type tacky_chatmail {
                 $client emit chatmail <NoKey> -jid $chat
             }
             dict set opts protect 0
+            # No picture in the clear: it waits for the first encrypted mail.
+            dict unset opts user_avatar
+            set avatar {}
             set c [::tacky::xmpp::chatmail compose $opts]
             $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to [dict get $c headers] "" \
                 [dict get $c body] [dict getdef $job text ""] [$self OwnName]
             $self SetCleartext $chat $msgid
+            $self AvatarSent $to $avatar
             return
         }
         if {$gid ne "" || [dict get $job kind] eq "member"} {
@@ -1247,11 +1344,45 @@ snit::type tacky_chatmail {
         }
         set hdrs {}
         if {$reply ne ""} { lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"] }
+        $self AvatarSent $to $avatar
         if {[string length $ct] > $::tacky::xmpp::client::chatmail::INLINE_MAX} {
             $self UploadMail $chat $job $to $hdrs $ct
             return
         }
         $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to $hdrs $ct "" "" ""
+    }
+
+    # Our own avatar: {hash bytes} now, {"" ""} for none.
+    method OwnAvatar {} {
+        set me [$self Me]
+        if {[catch {$client avatar metadata -jid $me} meta] || ![dict exists $meta hash]
+                || [dict get $meta hash] eq ""} { return [list "" ""] }
+        set hash [dict get $meta hash]
+        if {[catch {$client avatar data -hash $hash} b] || $b eq ""} { return [list "" ""] }
+        list $hash $b
+    }
+
+    # {HASH VALUE} to send to the recipients TO: VALUE the image bytes, or 0
+    # when our avatar was removed since one was sent; {} when every
+    # recipient has the current one (avatar/<addr> the hash last sent).
+    # An image over AVATAR_MAX is not sent.
+    method AvatarToSend {to} {
+        lassign [$self OwnAvatar] hash bytes
+        if {[string length $bytes] > $::tacky::xmpp::client::chatmail::AVATAR_MAX} { return {} }
+        set need 0
+        foreach a $to {
+            set sent [$self Get avatar/$a]
+            if {$hash eq "" && $sent ne "" && $sent ne "0"} { set need 1 }
+            if {$hash ne "" && $sent ne $hash} { set need 1 }
+        }
+        if {!$need} { return {} }
+        if {$hash eq ""} { return [list 0 0] }
+        list $hash $bytes
+    }
+
+    method AvatarSent {to avatar} {
+        if {![llength $avatar]} return
+        foreach a $to { $self Put avatar/$a [lindex $avatar 0] }
     }
 
     method OwnName {} {
@@ -1408,6 +1539,60 @@ snit::type tacky_chatmail {
         set g [$self Group $gid]
         dict set g members [lsearch -all -inline -not -exact [dict getdef $g members {}] $a]
         $self PutGroup $gid $g
+        return
+    }
+
+    # The group's new name: Chat-Group-Name-Changed (the old name) to every
+    # member, the room's name hinted.
+    tackymethod rename_group {args} {
+        set gid [$self GidOf [dict get $args -room]]
+        if {$gid eq ""} { error "chatmail rename_group: no Delta Chat group" }
+        set gid [$self GroupId $gid]
+        set name [string trim [dict get $args -name]]
+        if {$name eq ""} { error "chatmail rename_group: a group needs a name" }
+        set g [$self Group $gid]
+        set old [dict getdef $g name $gid]
+        if {$old eq $name} return
+        dict set g name $name
+        $self PutGroup $gid $g
+        set room [Bare [dict get $args -room]]
+        $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
+        $self Deliver [dict create kind member chat $room msgid [::tacky::xmpp::chatmail::groups msgid \
+            [jid domain [$self Me]] $gid] text "Group name changed from \"$old\" to \"$name\"." \
+            name_changed $old]
+        return
+    }
+
+    # The group's picture (-path, an image file) or none (no -path):
+    # Chat-Group-Avatar with the image attached, or Chat-Group-Avatar: 0;
+    # the room's avatar hinted.
+    tackymethod set_group_avatar {args} {
+        set gid [$self GidOf [dict get $args -room]]
+        if {$gid eq ""} { error "chatmail set_group_avatar: no Delta Chat group" }
+        set gid [$self GroupId $gid]
+        set room [Bare [dict get $args -room]]
+        set path [dict getdef $args -path ""]
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]] $gid]
+        if {$path eq ""} {
+            $self Hint $room [j avatar -ns $::tacky::xmpp::client::chatmail::NS]
+            $self Deliver [dict create kind member chat $room msgid $msgid \
+                text "Group image deleted." group_avatar 0]
+            return
+        }
+        if {![file isfile $path] || [file size $path] == 0} {
+            error "chatmail set_group_avatar: the file is empty or not readable: [file tail $path]"
+        }
+        set fh [open $path rb]
+        try { set data [read $fh] } finally { close $fh }
+        if {[string length $data] > $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
+            error "chatmail set_group_avatar: the image is over $::tacky::xmpp::client::chatmail::AVATAR_MAX bytes"
+        }
+        set type [ImageType $data]
+        set name avatar[dict get {image/png .png image/gif .gif image/webp .webp image/jpeg .jpg} $type]
+        $self Hint $room [j avatar -ns $::tacky::xmpp::client::chatmail::NS -type $type \
+            -sha1 [binary encode hex [::tacky::crypto::digest sha-1 $data]] -body [binary encode base64 $data]]
+        $self Deliver [dict create kind member chat $room msgid $msgid text "Group image changed." \
+            group_avatar $name files [list [dict create name $name mime $type data $data]]]
         return
     }
 

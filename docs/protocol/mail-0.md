@@ -281,6 +281,13 @@ message it names on the device.
 
 ## Files
 
+- A photo is always over 64 KiB, so the url form is the common case: the
+  device puts its ciphertext (the whole OpenPGP message, as one `.pgp`
+  file) into the user's own XEP-0363 service and sends
+  `<encrypted url size/>`; the gateway fetches it (its `fetch.allow` learns
+  the slot). The other way the device fetches the gateway's url, bounded by
+  `size`, and a mail it cannot fetch is kept as its notice, never dropped.
+
 - Inside an encrypted mail a file is a MIME part of the encrypted message
   (so the device's `<encrypted>` grows past 64 KiB and goes by `url`).
   The device stores a received file as it stores an OMEMO file it decrypted

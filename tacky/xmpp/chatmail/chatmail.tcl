@@ -198,7 +198,9 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     if {$ua eq "0"} {
         lappend h [list Chat-User-Avatar 0]
     } elseif {$ua ne ""} {
-        lappend h [list Chat-User-Avatar "base64:[binary encode base64 $ua]"]
+        # Spaces every 76 characters for the fold (base64 readers skip them):
+        # no header line over RFC 5322's 998.
+        lappend h [list Chat-User-Avatar "base64:[join [regexp -all -inline {.{1,76}} [binary encode base64 $ua]] { }]"]
     }
     foreach g [dict get $o gossip] { lappend h [list Autocrypt-Gossip $g] }
 

@@ -46,6 +46,11 @@ proc ::mf::reset {} {
     set ::mf::Features 1
     set ::mf::Receipts 1
     set ::mf::Deaf {}
+    # The upload services' blobs (GET url -> bytes), the transfers answered.
+    array unset ::mf::Blobs
+    array set ::mf::Blobs {}
+    set ::mf::Handled {}
+    set ::mf::NextBlob 0
 }
 
 proc ::mf::answer {cl iq type {payload ""}} {
@@ -78,7 +83,41 @@ proc ::mf::pump {{rounds 60}} {
             }
         }
         update
+        if {[::mf::transfers]} { set moved 1 }
     }
+}
+
+# The host's transfers (-transfer host): a PUT lands its bytes under the
+# slot's GET url, a GET of a blob writes it to the transfer's file.
+proc ::mf::transfers {} {
+    set moved 0
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+        set d [lrange $e 2 end]
+        set tok [dict get $d -id]
+        if {$tok in $::mf::Handled} continue
+        lappend ::mf::Handled $tok
+        set moved 1
+        if {[dict get $d -method] eq "PUT"} {
+            set f [open [dict get $d -path] rb]; set bytes [read $f]; close $f
+            set ::mf::Blobs([string map {/put/ /get/} [dict get $d -url]]) $bytes
+            tacky file transfer_done -id $tok -status 201 -error ""
+        } else {
+            set url [dict get $d -url]
+            set max [dict getdef $d -max_bytes 0]
+            if {[info exists ::mf::Blobs($url)] && $max > 0 && [string length $::mf::Blobs($url)] > $max} {
+                tacky file transfer_done -id $tok -status 0 -error "too large"
+                continue
+            }
+            if {![info exists ::mf::Blobs($url)]} {
+                tacky file transfer_done -id $tok -status 404 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] wb]; puts -nonewline $f $::mf::Blobs($url); close $f
+            tacky file transfer_done -id $tok -status 200 -error ""
+        }
+    }
+    return $moved
 }
 
 proc ::mf::iq {cl s} {
@@ -88,6 +127,27 @@ proc ::mf::iq {cl s} {
     set q [lindex [dict get $s children] 0]
     set ns [dict getdef $q ns ""]
     set domain [lindex [split [lindex [split $to /] 0] @] end]
+    # The account's upload service (XEP-0363): a slot per request.
+    if {$to eq "upload.[domainOf $cl]"} {
+        switch -- $ns {
+            http://jabber.org/protocol/disco#info {
+                answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category store -type file
+                    j feature -var urn:xmpp:http:upload:0
+                }]
+            }
+            urn:xmpp:http:upload:0 {
+                set name [xsearch $q -get @filename]
+                set n [incr ::mf::NextBlob]
+                answer $cl $s result [j slot -ns urn:xmpp:http:upload:0 {
+                    j put -url https://$to/put/$n/$name
+                    j get -url https://$to/get/$n/$name
+                }]
+            }
+            default { refuse $cl $s service-unavailable }
+        }
+        return
+    }
     if {$to eq "" || $to eq [bare $cl] || $to eq [domainOf $cl]} {
         ::mf::server $cl $s $q $ns
         return
@@ -123,6 +183,7 @@ proc ::mf::server {cl s q ns} {
         http://jabber.org/protocol/disco#items {
             answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {
                 j item -jid [::mf::gwOf $cl]
+                j item -jid upload.[::mf::domainOf $cl]
             }]
         }
         http://jabber.org/protocol/disco#info {
@@ -206,7 +267,11 @@ proc ::mf::message {cl s} {
                 }
                 j auth -spf pass -dkim pass -domain [lindex [split $from @] 1]
                 set enc [xsearch $mail encrypted -get node]
-                if {$enc ne ""} {
+                if {$enc ne "" && [xsearch $enc -get @url] ne ""} {
+                    # The gateway hands the device's url on as is: both
+                    # upload services' blobs are this fixture's.
+                    j encrypted -url [xsearch $enc -get @url] -size [xsearch $enc -get @size]
+                } elseif {$enc ne ""} {
                     j encrypted -body [xsearch $enc -get body]
                 }
             }

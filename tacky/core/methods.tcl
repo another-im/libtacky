@@ -62,7 +62,7 @@ namespace eval ::tacky::core::wire {
         }
         chatmail {
             add_member contact create_group invite join prefs remove_member
-            status
+            rename_group set_group_avatar status
         }
         chats {
             draft drafts hide latest looking mute pin_message pin_shared
@@ -389,6 +389,8 @@ namespace eval ::tacky::core::wire {
         chatmail/join {acc code}
         chatmail/prefs {acc}
         chatmail/remove_member {acc jid room}
+        chatmail/rename_group {acc name room}
+        chatmail/set_group_avatar {acc room}
         chatmail/status {acc}
         chats/draft {acc jid text}
         chats/drafts {acc}
@@ -1112,6 +1114,8 @@ namespace eval ::tacky::core::wire {
         chatmail/join {acc jid}
         chatmail/prefs {acc jid}
         chatmail/remove_member {acc jid jid jid room jid}
+        chatmail/rename_group {acc jid room jid}
+        chatmail/set_group_avatar {acc jid room jid}
         chatmail/status {acc jid}
         chats/draft {acc jid jid jid}
         chats/drafts {acc jid}
