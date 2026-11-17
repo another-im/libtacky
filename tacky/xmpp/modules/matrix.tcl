@@ -32,6 +32,8 @@
 #   reset_cross_signing   new master/self/user keys, uploaded and re-sealed
 #   request_keys -jid     m.room_key_request again for the chat's pending sessions
 #   pull -event State|Sas|Members ?-jid?
+#   backup_status|backup_enable|backup_disable|backup_recovery_key|backup_restore
+#                         the server-side key backup: matrixbackup.tcl's (since 1.3.0)
 # Events: matrix <State> -jid -encrypted -attention, <Sas> -txn -mxid
 # -device -stage -emoji -decimal -reason, <Members> -jid, <KeyChanged>
 # -mxid -device, <DecryptFailed> -jid -reason -text, <NewDevice> -mxid
@@ -231,6 +233,9 @@ snit::type tacky_matrix {
     # arguments are written into a trace whole (Hold, Take, Via).
     variable Held {}
     variable HeldSeq 0
+    # The server-side key backup (matrixbackup.tcl, since 1.3.0), which
+    # hears of every inbound session stored.
+    variable Backup ""
 
     constructor args {
         $self configurelist $args
@@ -250,6 +255,7 @@ snit::type tacky_matrix {
         # to be had): the module is inert, Enabled 0 whatever the setting.
         set Crypto [expr {[::tacky::core::build::has olm] && ![catch {package require tacky::olm}]}]
         $self Load
+        set Backup [tacky_matrixbackup %AUTO% -client $client -matrix $self]
         if {[$client has calls]} {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
         }
@@ -287,6 +293,7 @@ snit::type tacky_matrix {
         catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS}
         catch {$client bus unsubscribe $self}
         if {$Driver ne ""} { catch {$Driver destroy} }
+        catch {$Backup destroy}
         if {$TickTimer ne ""} { after cancel $TickTimer }
         foreach id $Afters { after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
@@ -1794,6 +1801,7 @@ snit::type tacky_matrix {
             dict set old alts $alts
             $self Put $k $old
         }
+        $Backup Noted $room $sid
         $self Cancel $room $sid
         $self Opened $room $sid
     }
@@ -1923,6 +1931,8 @@ snit::type tacky_matrix {
         set k pending/$room/$sid
         set p [$self Get $k]
         if {$p eq ""} return
+        # The account's key backup, when it has one, is asked too.
+        $Backup Wanted $room $sid
         set now [clock milliseconds]
         if {!$force && $now - [dict get $p requested_at] < $::tacky::xmpp::client::matrix::KEYREQ_MS} return
         # At most KEYREQ_PER_MIN requests a minute in all; one over it is
@@ -2929,6 +2939,7 @@ snit::type tacky_matrix {
             first_index [::tacky::olm inbound first_index $h] seen {}]
         ::tacky::olm inbound free $h
         $store commit [list [$self PutOp megolm_out/$room $o] [$self PutOp megolm_in/$room/$sid $in]]
+        $Backup Noted $room $sid
         return $o
     }
 
@@ -4194,13 +4205,19 @@ snit::type tacky_matrix {
         $self Query [list [$self OwnMxid]] [myproc Ignore]
     }
 
-    # The secrets list (pte_seal sync matrix-secrets).
-    method SecretsTs {} { dict getdef [$self Get xsign] ts 0 }
+    # The secrets list (pte_seal sync matrix-secrets): the seeds, and the
+    # key backup's private key or its word that the user turned it off
+    # (matrixbackup.tcl's <backup/>, stamped on its own).
+    method SecretsTs {} { expr {max([dict getdef [$self Get xsign] ts 0], [$Backup SealedTs])} }
+    method SecretsWereRead {} { return $SecretsRead }
     method SecretsItem {} {
         set xs [$self Get xsign]
         if {$xs eq ""} { return [list 0 ""] }
-        list [dict get $xs ts] [::tacky::core::xml::write [j secrets -ns $::tacky::xmpp::client::matrix::NS_SECRETS \
-            -master [dict get $xs master] -self [dict get $xs self] -user [dict get $xs user]]]
+        set backup [$Backup SealedNode]
+        list [$self SecretsTs] [::tacky::core::xml::write [j secrets -ns $::tacky::xmpp::client::matrix::NS_SECRETS \
+            -master [dict get $xs master] -self [dict get $xs self] -user [dict get $xs user] {
+                if {$backup ne ""} { j #as-is $backup }
+            }]]
     }
     method ApplySecrets {ts xml from} {
         set n [::tacky::core::xml::parse $xml]
@@ -4214,6 +4231,7 @@ snit::type tacky_matrix {
             dict set xs $k $v
         }
         $self Put xsign $xs
+        $Backup TakeSealed $ts [xsearch $n backup -get node]
         set SecretsRead 1
         $self Later MaybeBootstrap
         return 0
@@ -4571,6 +4589,13 @@ snit::type tacky_matrix {
         }
         return ""
     }
+
+    # The server-side key backup's (matrixbackup.tcl).
+    tackymethod backup_status {args} { $Backup Status }
+    tackymethod backup_enable {args} { $Backup Enable }
+    tackymethod backup_disable {args} { $Backup Disable }
+    tackymethod backup_recovery_key {args} { $Backup RecoveryKey }
+    tackymethod backup_restore {args} { $Backup RestoreVerb [dict getdef $args -recovery_key ""] }
 
     tackymethod pull {args} {
         set jid [dict getdef $args -jid ""]

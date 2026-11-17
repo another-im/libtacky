@@ -123,9 +123,10 @@ namespace eval ::tacky::core::wire {
             query set_prefs
         }
         matrix {
-            devices members own_keys pull request_keys reset_cross_signing
-            sas_accept sas_cancel sas_match sas_mismatch set_encrypted state
-            trust verify_user
+            backup_disable backup_enable backup_recovery_key backup_restore
+            backup_status devices members own_keys pull request_keys
+            reset_cross_signing sas_accept sas_cancel sas_match sas_mismatch
+            set_encrypted state trust verify_user
         }
         media {
             backend backends capabilities host_event list status
@@ -461,6 +462,11 @@ namespace eval ::tacky::core::wire {
         mam/prefs {acc}
         mam/query {acc}
         mam/set_prefs {acc default}
+        matrix/backup_disable {acc}
+        matrix/backup_enable {acc}
+        matrix/backup_recovery_key {acc}
+        matrix/backup_restore {acc}
+        matrix/backup_status {acc}
         matrix/devices {acc mxid}
         matrix/members {acc jid}
         matrix/own_keys {acc}
@@ -1170,6 +1176,11 @@ namespace eval ::tacky::core::wire {
         mam/prefs {acc jid}
         mam/query {acc jid to jid}
         mam/set_prefs {acc jid always list never list}
+        matrix/backup_disable {acc jid}
+        matrix/backup_enable {acc jid}
+        matrix/backup_recovery_key {acc jid}
+        matrix/backup_restore {acc jid}
+        matrix/backup_status {acc jid}
         matrix/devices {acc jid}
         matrix/members {acc jid jid jid}
         matrix/own_keys {acc jid}

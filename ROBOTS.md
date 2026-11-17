@@ -1350,6 +1350,36 @@ client replays the call inbox. Unit suite
 `tacky::mockmedia`; the rig scenario in
 `tests/integration/test_matrix_gateway.tcl`.
 
+**Matrix key backup (2026-11-17, since 1.3.0, WIP).** The design's 3.6
+had none in v1; the r13 brief: the device side of
+`m.megolm_backup.v1.curve25519-aes-sha2` and the wire to a gateway that
+proxies the homeserver's `/room_keys` (docs/protocol/matrix-e2e-0.md, "Key
+backup"; the gateway half is anotherim-server's). Decided: **on by default
+while Matrix E2EE is on**, as Element has it, with no setting of its own:
+the first cross-signed device that finds no backup, once it has read the
+account's secrets list, makes one, and its private key travels to the
+account's verified devices inside the matrix-secrets item (a `<backup/>`
+child beside the seeds, the item's stamp the newer of the two), never to a
+device blind trust takes; the recovery key is shown only when the host asks
+(`backup_recovery_key`). A device never replaces a backup whose key it does
+not hold unless the user says so (`backup_enable`); `backup_disable` deletes
+the version and seals "off" so no other device makes one. The module is
+`tacky/xmpp/modules/matrixbackup.tcl` (`tacky_matrixbackup`, a component of
+the matrix module as the call driver is, its own module_state rows of module
+`matrixbackup`, outside backup.tcl's whitelist); matrix.tcl hands it every
+session stored (`Noted`, from OnRoomKey and Outbound) and every placeholder
+asked for (`Wanted`, from MaybeRequest), and a session restored goes back
+through `OnRoomKey ... 1`, the forwarded path with its session-id check: a
+session_data is not authenticated (the scheme's MAC covers nothing, the
+spec's flaw), so that check, not the MAC, keeps a planted one from opening
+another sender's events. The crypto is `tacky::olm backup` (vodozemac's
+`pk_encryption`, which needs its `insecure-pk-encryption` feature and with
+it libolm-compat in the library; the ABI calls none of libolm-compat's
+importers). `tests/client/test_matrix_backup.tcl` on the matrix fixture,
+whose gateway answers `<backup/>` feature-not-implemented unless a suite
+turns `::mxg::BackupOn` on; `tests/integration/test_matrix_key_backup.tcl`
+on the rigs.
+
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
 *group call* to the host: groupcall.tcl's verbs on a Matrix chat go to

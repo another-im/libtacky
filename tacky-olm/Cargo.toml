@@ -22,8 +22,7 @@
 # within the 1.91 floor below. Nothing this crate calls changed in the move
 # from 0.10 (0.11 added HPKE, a skip-3DH session constructor, a
 # `precomputed-tables` switch -- off here with the other defaults -- and a
-# libolm-pickle import fix; libolm-compat is off and there are no libolm
-# pickles to read). 0.11.2 also mends the fault src/ffi.rs works around
+# libolm-pickle import fix; there are no libolm pickles to read). 0.11.2 also mends the fault src/ffi.rs works around
 # (Ed25519PublicKey::from_base64 panicking on 44 unpadded characters); the
 # workaround stays, it costs nothing.
 [workspace]
@@ -50,9 +49,14 @@ default = ["capi"]
 capi = []
 
 [dependencies]
-# Without libolm-compat (its default): no libolm pickles to import, and
-# not the old SAS MAC with the broken base64, which this ABI does not offer.
-vodozemac = { version = "=0.11.2", default-features = false }
+# Without the defaults. `insecure-pk-encryption` (since 1.3.0) is libolm's
+# PkEncryption, which is the server-side key backup's
+# m.megolm_backup.v1.curve25519-aes-sha2 (its MAC covers no ciphertext, the
+# spec's own flaw, hence the name; the caller checks what it opens: a
+# session's id against its key). vodozemac makes it pull in libolm-compat,
+# which brings the libolm pickle importers and the old SAS MAC with the
+# broken base64 into the library too: this ABI offers neither.
+vodozemac = { version = "=0.11.2", default-features = false, features = ["insecure-pk-encryption"] }
 # The pickles: vodozemac's pickle structs as JSON (serde for the trait
 # bounds; both already in the tree through vodozemac).
 serde = "1"
@@ -76,8 +80,8 @@ bare_urls = "warn"
 indexing_slicing = "warn"
 
 # The tests read libolm's pickles of tests/fixtures (gen.py's, python-olm's)
-# with vodozemac's own importer: libolm-compat in the test build only, never
-# in the library (a dev-dependency's features reach the tests' build alone).
+# with vodozemac's own importer (libolm-compat, which the library has
+# since 1.3.0 only as part of insecure-pk-encryption and never calls).
 [dev-dependencies]
 vodozemac = { version = "=0.11.2", default-features = false, features = ["libolm-compat"] }
 # The SAS of the spec, written out in tests/fixtures.rs to hold ours against

@@ -400,6 +400,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         matrix/devices          {list matrix_device}
         matrix/verify_user      matrix_sas
         matrix/own_keys         {dict {cross_signing_ready bool}}
+        matrix/backup_status    {dict {enabled bool backed_up int total int key_held bool}}
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
@@ -670,6 +671,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/<Screenshot>    {dict {ids list}}
         matrix/<State>          {dict {encrypted bool attention int}}
         matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}
+        matrix/<BackupChanged>  {dict {enabled bool backed_up int total int key_held bool restored int}}
         blocking/<Changed>      {dict {list list}}
         blocking/<GatewayError> {dict {jids list}}
         ephemeral/<TimerChanged> {dict {seconds int}}

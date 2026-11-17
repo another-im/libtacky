@@ -4,8 +4,9 @@ The Tcl 9 extension over `tacky-olm`: one command per function of its C ABI
 (`include/tacky_olm.h`), converting arguments and results and nothing more.
 The crate does the cryptography of Matrix's end-to-end encryption over
 vodozemac: Olm (`m.olm.v1.curve25519-aes-sha2`), Megolm
-(`m.megolm.v1.aes-sha2`), the SAS of interactive verification (`m.sas.v1`)
-and Ed25519. Everything else, the JSON and its signatures, device lists,
+(`m.megolm.v1.aes-sha2`), the SAS of interactive verification (`m.sas.v1`),
+Ed25519 and, since 1.3.0, server-side key backup's encryption
+(`m.megolm_backup.v1.curve25519-aes-sha2`) with its recovery key. Everything else, the JSON and its signatures, device lists,
 who gets a room key, the to-device envelopes and their checks, rotation,
 trust and what is kept on disk, is `tacky/xmpp/matrix.tcl` and its module.
 
@@ -22,7 +23,8 @@ trust and what is kept on disk, is `tacky/xmpp/matrix.tcl` and its module.
   U+00FF is Tcl's own error. The SAS's info and input must be UTF-8, or it
   is ENCODING.
 - An Olm message type is 0 (pre-key) or 1 (normal).
-- A seed is 32 bytes, RFC 8032's Ed25519 private key.
+- A seed is 32 bytes, RFC 8032's Ed25519 private key. A SECRET is 32 bytes
+  too, a key backup's Curve25519 private key.
 - Handles are `olmaccountN`, `olmsessionN`, `olmgroupN`, `olminboundN`,
   `olmsasN` and `olmkeypairN`, the interpreter's own; each kind's `free`
   frees one, and the interpreter frees the rest when it is deleted.
@@ -97,6 +99,24 @@ Keypairs are the cross-signing keys (master, self-signing, user-signing),
 which belong to no device's account. A keypair has no pickle: its seed is
 the caller's to keep, and `from_seed` makes the same keypair again.
 
+### Key backup (since 1.3.0)
+
+    tacky::olm backup new                                   -> SECRET (32 fresh bytes)
+    tacky::olm backup public SECRET                         -> B64, auth_data.public_key
+    tacky::olm backup encrypt PUBLIC BYTES                  -> {"ciphertext":B64,"ephemeral":B64,"mac":B64}
+    tacky::olm backup decrypt SECRET EPHEMERAL MAC CIPHERTEXT -> BYTES
+    tacky::olm backup recovery_key SECRET                   -> "EsXX XXXX ..." (twelve groups)
+    tacky::olm backup recovery_secret TEXT                  -> SECRET, or raises ENCODING "not a recovery key"
+
+`encrypt` makes a backup's `session_data` (libolm's PkEncryption, the
+spec's m.megolm_backup.v1.curve25519-aes-sha2) as canonical JSON text, from
+the BackupSessionData's bytes; `decrypt` opens its three fields. The scheme's
+MAC covers no ciphertext (libolm's, and the spec's, flaw): a session_data is
+not authenticated, so the caller checks what it opens (the session id the
+exported key imports to against the one it was filed under). The recovery
+key is the spec's: base58 of 0x8B 0x01, the key and a parity byte, in
+groups of four; `recovery_secret` ignores whitespace and refuses a typo.
+
 ### SAS
 
     tacky::olm sas new                                      -> SAS
@@ -133,7 +153,7 @@ without the prefix:
 The message is the command's full name and the status's words, or "bad
 signature" and "bad MAC". An argument the binding refuses before the ABI
 sees it raises `{TACKY tacky::olm 1 ARG}`: a handle this interpreter does not
-have (or of another kind), a seed of another length, a count of one-time keys
+have (or of another kind), a seed or SECRET of another length, a count of one-time keys
 or a Megolm index out of range, a message type other than 0 and 1. A wrong
 count of arguments, a word that is no integer and a value that is no byte
 array are Tcl's own errors.
@@ -148,7 +168,7 @@ browser build has no `tacky::olm`.
 
 `make test-olm` runs `tests/test_olm.tcl` (every command and refusal, an Olm
 conversation both ways, a room's session shared, exported and imported, a
-SAS, the keypairs with RFC 8032's vector, handles across interpreters, and
+SAS, the keypairs with RFC 8032's vector, a key backup and its recovery key, handles across interpreters, and
 libolm's vectors from `tests/client/fixtures/matrix` read back through the
 commands) and then `tests/test_olm_faults.tcl` under the fault shim
 (`tests/c/fault_shim.c`) for the statuses no input makes the ABI give.

@@ -454,3 +454,60 @@ fn the_sas_against_libolm() {
     );
     unsafe { tacky_olm_sas_free(ours) };
 }
+
+// ---- key backup ------------------------------------------------------------------
+
+/// libolm's PkEncryption is the backup's m.megolm_backup.v1.curve25519-aes-sha2:
+/// the public key of libolm's private key is ours, the recovery key gen.py
+/// derived (a base58 of its own) is ours without the spaces, libolm's
+/// session_data opens to its BackupSessionData whose exported key imports
+/// to the Megolm session above, a session_data of ours opens there too
+/// (as it would in libolm: the same scheme, the same bytes once the
+/// ephemeral key is drawn), and the wrong key opens neither.
+#[test]
+fn the_backup_against_libolm() {
+    let vectors = vectors();
+    let pk = find(&vectors, "backup", "key");
+    let secret = pk.hex("secret");
+    let public = key(|out| unsafe { tacky_olm_backup_public(secret.as_ptr(), out) });
+    assert_eq!(public, pk.get("public"));
+
+    let recovery = fetch(|o, n, l| unsafe { tacky_olm_recovery_key_encode(secret.as_ptr(), o, n, l) }).unwrap();
+    let recovery = String::from_utf8(recovery).unwrap();
+    assert_eq!(recovery.replace(' ', ""), pk.get("recovery"));
+    let mut back = [0u8; 32];
+    assert_eq!(unsafe { tacky_olm_recovery_key_decode(c(pk.get("recovery")).as_ptr(), back.as_mut_ptr()) }, 0);
+    assert_eq!(back.to_vec(), secret);
+
+    let session = find(&vectors, "backup", "session");
+    let (eph, mac, ct) = (c(session.get("ephemeral")), c(session.get("mac")), c(session.get("ciphertext")));
+    let open = |secret: &[u8], eph: &CString, mac: &CString, ct: &CString| {
+        fetch(|o, n, l| unsafe { tacky_olm_backup_decrypt(secret.as_ptr(), eph.as_ptr(), mac.as_ptr(), ct.as_ptr(), o, n, l) })
+    };
+    let plain = open(&secret, &eph, &mac, &ct).unwrap();
+    assert_eq!(plain, session.hex("plain"));
+    let data: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    let exported = c(data["session_key"].as_str().unwrap());
+    let mut inbound = null_mut();
+    assert_eq!(unsafe { tacky_olm_inbound_import(exported.as_ptr(), &mut inbound) }, 0);
+    assert_eq!(key(|out| unsafe { tacky_olm_inbound_id(inbound, out) }), session.get("id"));
+    assert_eq!(unsafe { tacky_olm_inbound_first_index(inbound) }, 0);
+    unsafe { tacky_olm_inbound_free(inbound) };
+
+    let mut other = [0u8; 32];
+    assert_eq!(unsafe { tacky_olm_backup_new(other.as_mut_ptr()) }, 0);
+    assert_eq!(open(&other, &eph, &mac, &ct), Err(TACKY_OLM_E_CRYPTO));
+
+    let pc = c(pk.get("public"));
+    let ours = fetch(|o, n, l| unsafe { tacky_olm_backup_encrypt(pc.as_ptr(), plain.as_ptr(), plain.len(), o, n, l) }).unwrap();
+    let ours: serde_json::Value = serde_json::from_slice(&ours).unwrap();
+    let field = |k: &str| c(ours[k].as_str().unwrap());
+    assert_eq!(open(&secret, &field("ephemeral"), &field("mac"), &field("ciphertext")).unwrap(), plain);
+    // libolm's MAC of the empty input under the derived key: the same eight
+    // bytes for every session_data made with one ephemeral key, which a
+    // wrong private key does not give.
+    assert_eq!(
+        open(&other, &field("ephemeral"), &field("mac"), &field("ciphertext")),
+        Err(TACKY_OLM_E_CRYPTO)
+    );
+}

@@ -8,7 +8,10 @@ in encrypted Matrix rooms and direct chats through a gateway: an Olm account
 keys), Olm sessions with other devices (`m.olm.v1.curve25519-aes-sha2`),
 Megolm sessions outbound and inbound (`m.megolm.v1.aes-sha2`), the SAS of
 interactive verification (`m.sas.v1`, `hkdf-hmac-sha256.v2` MACs), Ed25519
-keypairs for the cross-signing keys, and Ed25519 verification.
+keypairs for the cross-signing keys, Ed25519 verification and, since 1.3.0,
+the encryption of server-side key backup
+(`m.megolm_backup.v1.curve25519-aes-sha2`, vodozemac's `pk_encryption`,
+libolm's PkEncryption) with the spec's base58 recovery key.
 
 Nothing of Matrix above the ratchets is here: the JSON (canonical, signed,
 checked), the device lists, who gets a room key, the to-device envelopes and
@@ -23,7 +26,7 @@ has no use for.
 
 | file | what |
 |---|---|
-| `src/lib.rs` | the Matrix session configurations (`olm_config`, `megolm_config`: version 1 of each) and `key_lines`, the one-time keys as text |
+| `src/lib.rs` | the Matrix session configurations (`olm_config`, `megolm_config`: version 1 of each), `key_lines`, the one-time keys as text, and base58 with the recovery key (`recovery_key`, `recovery_secret`) |
 | `src/ffi.rs`, `include/tacky_olm.h` | the C ABI: the handles (account, session, outbound and inbound group session, SAS, keypair), status codes, every result into a caller's buffer; the header is where each function's contract is written |
 | `tests/ffi.rs` | the C ABI called as C would: an Olm conversation both ways, a Megolm session shared and exported, the account's keys, a SAS run, RFC 8032's keypair vector, every refusal and every NULL, a probe that changes nothing, the header compiled with `-Werror` |
 | `tests/fixtures.rs` | the crate against libolm: `tests/fixtures/vectors.txt` (libolm 3.2.16 through python-olm, written by `tests/client/fixtures/matrix/gen.py` at the repository's root) and `pickles.txt`, libolm's accounts and sessions as vodozemac pickles |
@@ -63,7 +66,9 @@ root and chain key unzeroized in freed heap). It was on 0.10.0 until then,
 libtacky 1.2.0. Nothing this crate calls changed from 0.10: 0.11 added HPKE,
 a skip-3DH session constructor and a `precomputed-tables` switch (off here
 with the other default features), and fixed a libolm-pickle import that only
-the tests do (`libolm-compat` is off in the library): the account pickles in
+the tests do (the library has `libolm-compat` since 1.3.0 only because
+vodozemac's `insecure-pk-encryption`, the key backup's scheme, pulls it in;
+the ABI calls none of its importers): the account pickles in
 `tests/fixtures/pickles.txt` were written again for it, their next one-time
 key id one higher.
 
@@ -101,7 +106,10 @@ the fallback key, which stays; normal messages out of order; a duplicate
 refused), the Megolm session key decrypting ten messages at their indices,
 its export at index 3 libolm's byte for byte and decrypting only from 3, the
 outbound session restored from libolm giving libolm's key at index 10 and
-encrypting on. The SAS: vodozemac takes no ephemeral secret from outside, so
+encrypting on. The key backup: libolm's private key gives libolm's public key
+and the recovery key `gen.py` derived with a base58 of its own, libolm's
+`session_data` opens to the BackupSessionData whose exported key imports to
+the Megolm session, ours opens with the key and with no other. The SAS: vodozemac takes no ephemeral secret from outside, so
 the test writes the SAS of the spec out over RustCrypto (X25519, HKDF and
 HMAC from the dev-dependencies, not from this crate), shows it gives libolm's
 bytes, emoji, decimals and MACs from the private keys `gen.py` recorded, and

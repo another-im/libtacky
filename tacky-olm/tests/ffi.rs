@@ -726,3 +726,60 @@ fn keypairs() {
         tacky_olm_keypair_free(fresh);
     }
 }
+
+#[test]
+fn a_key_backup() {
+    let mut secret = [0u8; 32];
+    assert_eq!(unsafe { tacky_olm_backup_new(secret.as_mut_ptr()) }, 0);
+    let mut again = [0u8; 32];
+    assert_eq!(unsafe { tacky_olm_backup_new(again.as_mut_ptr()) }, 0);
+    assert_ne!(secret, again);
+    let public = key(|out| unsafe { tacky_olm_backup_public(secret.as_ptr(), out) });
+    let pc = c(&public);
+    let plain = br#"{"algorithm":"m.megolm.v1.aes-sha2","session_key":"x"}"#;
+    let sealed = fetch(|o, n, l| unsafe { tacky_olm_backup_encrypt(pc.as_ptr(), plain.as_ptr(), plain.len(), o, n, l) });
+    let sealed = text(sealed.unwrap());
+    assert!(sealed.starts_with(r#"{"ciphertext":""#) && sealed.contains(r#"","ephemeral":""#) && sealed.contains(r#"","mac":""#));
+    let field = |k: &str| {
+        let start = sealed.find(&format!("\"{k}\":\"")).unwrap() + k.len() + 4;
+        c(&sealed[start..start + sealed[start..].find('"').unwrap()])
+    };
+    let (eph, mac, ct) = (field("ephemeral"), field("mac"), field("ciphertext"));
+    let open = |secret: &[u8; 32], eph: &CString, mac: &CString, ct: &CString| {
+        fetch(|o, n, l| unsafe { tacky_olm_backup_decrypt(secret.as_ptr(), eph.as_ptr(), mac.as_ptr(), ct.as_ptr(), o, n, l) })
+    };
+    assert_eq!(open(&secret, &eph, &mac, &ct).unwrap(), plain);
+    assert_eq!(open(&again, &eph, &mac, &ct), Err(TACKY_OLM_E_CRYPTO));
+    // A ciphertext cut short no longer unpads; one that is no base64 does
+    // not decode; an ephemeral key of 31 bytes is no key.
+    let block = vodozemac::base64_decode(ct.to_str().unwrap()).unwrap();
+    let short = c(&vodozemac::base64_encode(&block[..16]));
+    assert_eq!(open(&secret, &eph, &mac, &short), Err(TACKY_OLM_E_CRYPTO));
+    assert_eq!(open(&secret, &eph, &mac, &c("!!")), Err(TACKY_OLM_E_ENCODING));
+    assert_eq!(open(&secret, &c("AAAA"), &mac, &ct), Err(TACKY_OLM_E_ENCODING));
+    // A public key of small order (all zeroes) makes no shared secret.
+    let zero = c("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let mut len = 0;
+    assert_eq!(unsafe { tacky_olm_backup_encrypt(zero.as_ptr(), plain.as_ptr(), plain.len(), null_mut(), 0, &mut len) }, TACKY_OLM_E_CRYPTO);
+    assert_eq!(unsafe { tacky_olm_backup_encrypt(c("nope").as_ptr(), plain.as_ptr(), plain.len(), null_mut(), 0, &mut len) }, TACKY_OLM_E_ENCODING);
+
+    let recovery = text(fetch(|o, n, l| unsafe { tacky_olm_recovery_key_encode(secret.as_ptr(), o, n, l) }).unwrap());
+    assert_eq!(recovery.len(), 59);
+    let mut back = [0u8; 32];
+    assert_eq!(unsafe { tacky_olm_recovery_key_decode(c(&recovery).as_ptr(), back.as_mut_ptr()) }, 0);
+    assert_eq!(back, secret);
+    let typo = recovery.replacen(|ch: char| ch.is_ascii_alphanumeric(), "1", 1);
+    if typo != recovery {
+        assert_eq!(unsafe { tacky_olm_recovery_key_decode(c(&typo).as_ptr(), back.as_mut_ptr()) }, TACKY_OLM_E_ENCODING);
+    }
+    assert_eq!(unsafe { tacky_olm_recovery_key_decode(c("Es").as_ptr(), back.as_mut_ptr()) }, TACKY_OLM_E_ENCODING);
+
+    assert_eq!(unsafe { tacky_olm_backup_new(null_mut()) }, TACKY_OLM_E_NULL);
+    assert_eq!(unsafe { tacky_olm_backup_public(null(), null_mut()) }, TACKY_OLM_E_NULL);
+    assert_eq!(unsafe { tacky_olm_backup_public(secret.as_ptr(), null_mut()) }, TACKY_OLM_E_NULL);
+    assert_eq!(unsafe { tacky_olm_recovery_key_decode(null(), back.as_mut_ptr()) }, TACKY_OLM_E_NULL);
+    assert_eq!(unsafe { tacky_olm_recovery_key_decode(c(&recovery).as_ptr(), null_mut()) }, TACKY_OLM_E_NULL);
+    let mut len = 0;
+    assert_eq!(unsafe { tacky_olm_recovery_key_encode(null(), null_mut(), 0, &mut len) }, TACKY_OLM_E_NULL);
+    assert_eq!(unsafe { tacky_olm_backup_decrypt(null(), eph.as_ptr(), mac.as_ptr(), ct.as_ptr(), null_mut(), 0, &mut len) }, TACKY_OLM_E_NULL);
+}

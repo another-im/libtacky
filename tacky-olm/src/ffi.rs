@@ -23,10 +23,13 @@ use vodozemac::megolm::{
 };
 use vodozemac::olm::{Account, AccountPickle, OlmMessage, PreKeyMessage, Session, SessionPickle};
 use vodozemac::sas::{EstablishedSas, Mac, Sas};
-use vodozemac::{Curve25519PublicKey, Ed25519PublicKey, Ed25519SecretKey, Ed25519Signature, base64_decode, base64_encode};
+use vodozemac::pk_encryption::{Message as PkMessage, PkDecryption, PkEncryption};
+use vodozemac::{
+    Curve25519PublicKey, Curve25519SecretKey, Ed25519PublicKey, Ed25519SecretKey, Ed25519Signature, base64_decode, base64_encode,
+};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{key_lines, megolm_config, olm_config};
+use crate::{key_lines, megolm_config, olm_config, recovery_key, recovery_secret};
 
 /// The operating system gave no random bytes. vodozemac panics then, which
 /// the boundary reports as [`TACKY_OLM_E_INTERNAL`]; the code is reserved.
@@ -945,6 +948,138 @@ pub unsafe extern "C" fn tacky_olm_keypair_sign(
 pub unsafe extern "C" fn tacky_olm_keypair_free(keypair: *mut Ed25519SecretKey) {
     // SAFETY: the header hands the handle back, never to be used again.
     unsafe { free(keypair) }
+}
+
+// ---- key backup -------------------------------------------------------------------
+
+/// A backup's private key from 32 bytes.
+fn backup_key(secret: &[u8]) -> Result<PkDecryption, c_int> {
+    let secret = <&[u8; 32]>::try_from(secret).map_err(|_| TACKY_OLM_E_NULL)?;
+    Ok(PkDecryption::from_key(Curve25519SecretKey::from_slice(secret)))
+}
+
+/// A fresh backup private key.
+///
+/// # Safety
+/// As the header states for `tacky_olm_backup_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_backup_new(out: *mut u8) -> c_int {
+    run(|| {
+        if out.is_null() {
+            return Err(TACKY_OLM_E_NULL);
+        }
+        let mut secret = Curve25519SecretKey::new().to_bytes();
+        // SAFETY: the header asks for 32 writable bytes at `out`.
+        unsafe { slice::from_raw_parts_mut(out, 32) }.copy_from_slice(&*secret);
+        secret.as_mut().zeroize();
+        Ok(())
+    })
+}
+
+/// The public key of a backup's private key.
+///
+/// # Safety
+/// As the header states for `tacky_olm_backup_public`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_backup_public(secret: *const u8, out: *mut c_char) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 32 readable bytes at `secret`.
+        let key = backup_key(unsafe { bytes(secret, 32) }?)?;
+        // SAFETY: the header asks for 43 writable bytes at `out`.
+        unsafe { fixed(&key.public_key().to_base64(), out, TACKY_OLM_KEY_B64) }
+    })
+}
+
+/// A backup's session_data: the plaintext encrypted to the backup's public
+/// key, as `{"ciphertext":..,"ephemeral":..,"mac":..}`.
+///
+/// # Safety
+/// As the header states for `tacky_olm_backup_encrypt`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_backup_encrypt(
+    public: *const c_char,
+    plain: *const u8,
+    len: usize,
+    out: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a string and `len` readable bytes at `plain`.
+        let (public, plain) = unsafe { (cstr(public)?, bytes(plain, len)?) };
+        let encryption = PkEncryption::from_key(curve_key(public)?);
+        // A key of small order makes a shared secret of zeroes.
+        let message = encryption.encrypt(plain).map_err(|_| TACKY_OLM_E_CRYPTO)?;
+        // Canonical JSON (keys in order; base64 needs no escape).
+        let json = format!(
+            "{{\"ciphertext\":\"{}\",\"ephemeral\":\"{}\",\"mac\":\"{}\"}}",
+            base64_encode(&message.ciphertext),
+            message.ephemeral_key.to_base64(),
+            base64_encode(&message.mac)
+        );
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(json.as_bytes(), out, out_cap, out_len) }
+    })
+}
+
+/// A backup's session_data opened with the backup's private key.
+///
+/// # Safety
+/// As the header states for `tacky_olm_backup_decrypt`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_backup_decrypt(
+    secret: *const u8,
+    ephemeral: *const c_char,
+    mac: *const c_char,
+    ciphertext: *const c_char,
+    out: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 32 readable bytes at `secret` and three strings.
+        let (secret, ephemeral, mac, ciphertext) =
+            unsafe { (bytes(secret, 32)?, cstr(ephemeral)?, cstr(mac)?, cstr(ciphertext)?) };
+        let key = backup_key(secret)?;
+        let message = PkMessage::from_base64(ciphertext, mac, ephemeral).map_err(|_| TACKY_OLM_E_ENCODING)?;
+        let plain = Zeroizing::new(key.decrypt(&message).map_err(|_| TACKY_OLM_E_CRYPTO)?);
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&plain, out, out_cap, out_len) }
+    })
+}
+
+/// The recovery key of a backup's private key, for the user to write down.
+///
+/// # Safety
+/// As the header states for `tacky_olm_recovery_key_encode`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_recovery_key_encode(secret: *const u8, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 32 readable bytes at `secret`.
+        let secret = <&[u8; 32]>::try_from(unsafe { bytes(secret, 32) }?).map_err(|_| TACKY_OLM_E_NULL)?;
+        let text = recovery_key(secret);
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(text.as_bytes(), out, out_cap, out_len) }
+    })
+}
+
+/// The backup private key a recovery key names.
+///
+/// # Safety
+/// As the header states for `tacky_olm_recovery_key_decode`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_olm_recovery_key_decode(text: *const c_char, out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a string.
+        let text = unsafe { cstr(text) }?;
+        if out.is_null() {
+            return Err(TACKY_OLM_E_NULL);
+        }
+        let secret = recovery_secret(text).ok_or(TACKY_OLM_E_ENCODING)?;
+        // SAFETY: the header asks for 32 writable bytes at `out`.
+        unsafe { slice::from_raw_parts_mut(out, 32) }.copy_from_slice(&*secret);
+        Ok(())
+    })
 }
 
 // ---- SAS -------------------------------------------------------------------------

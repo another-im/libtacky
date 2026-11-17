@@ -4,8 +4,9 @@
  * A device's Olm account (its Ed25519 and Curve25519 identity keys, its
  * one-time and fallback keys), Olm sessions with other devices
  * (m.olm.v1.curve25519-aes-sha2), Megolm group sessions outbound and inbound
- * (m.megolm.v1.aes-sha2), the SAS of interactive verification (m.sas.v1)
- * and Ed25519 verification, implemented in Rust (tacky-olm, over
+ * (m.megolm.v1.aes-sha2), the SAS of interactive verification (m.sas.v1),
+ * Ed25519 verification and server-side key backup's encryption with its
+ * recovery key (m.megolm_backup.v1.curve25519-aes-sha2), implemented in Rust (tacky-olm, over
  * vodozemac). What the Tcl glue calls, and nothing of Matrix above the
  * ratchets: the caller builds and checks the JSON, publishes the keys,
  * carries the ciphertext, keeps every handle's bytes and decides whom to
@@ -268,6 +269,50 @@ int  tacky_olm_keypair_public(const tacky_olm_keypair_t *k, char out[43]);
 int  tacky_olm_keypair_sign(const tacky_olm_keypair_t *k, const uint8_t *msg, size_t n, char out[86]);
 
 void tacky_olm_keypair_free(tacky_olm_keypair_t *k);
+
+/* ---- key backup (since 1.3.0) ------------------------------------------------------ */
+
+/* Server-side key backup, m.megolm_backup.v1.curve25519-aes-sha2: libolm's
+ * PkEncryption (an ephemeral X25519 key against the backup's Curve25519 key,
+ * HKDF-SHA256, AES-256-CBC and an HMAC-SHA256 truncated to 8 bytes that, as
+ * libolm wrote it and the spec took it, covers no ciphertext: a session_data
+ * is not authenticated, and the caller checks what it opens). A backup's
+ * private key is 32 bytes the caller keeps (and seals to its own devices);
+ * none of these functions keeps a handle. */
+
+/* A fresh backup private key, 32 bytes to `out`. */
+int tacky_olm_backup_new(uint8_t out[32]);
+
+/* The backup's public key (auth_data.public_key), 43 base64 characters. */
+int tacky_olm_backup_public(const uint8_t secret[32], char out[43]);
+
+/* A session_data: `plain` (a BackupSessionData's canonical JSON) encrypted to
+ * the backup's public key (base64), written as the JSON object
+ * {"ciphertext":B64,"ephemeral":B64,"mac":B64}, keys in canonical order, by
+ * the out_cap convention (an asking again draws a new ephemeral key).
+ * TACKY_OLM_E_ENCODING for a key that does not decode, TACKY_OLM_E_CRYPTO for
+ * one of small order. */
+int tacky_olm_backup_encrypt(const char *public_b64, const uint8_t *plain, size_t n,
+                             uint8_t *out, size_t cap, size_t *len);
+
+/* A session_data's three fields (base64) opened with the backup's private
+ * key: the plaintext by the out_cap convention. TACKY_OLM_E_ENCODING for a
+ * field that does not decode, TACKY_OLM_E_CRYPTO for a MAC that does not
+ * match (only a key other than the one it was made for: see above), a
+ * padding that does not, or an ephemeral key of small order. */
+int tacky_olm_backup_decrypt(const uint8_t secret[32], const char *ephemeral, const char *mac,
+                             const char *ciphertext, uint8_t *out, size_t cap, size_t *len);
+
+/* The recovery key of a backup private key, the spec's form for the user to
+ * write down: base58 (bitcoin's alphabet) of 0x8B 0x01, the key and a parity
+ * byte (the XOR of the 34 before it), in groups of four characters with a
+ * space between; ASCII by the out_cap convention (59 bytes). */
+int tacky_olm_recovery_key_encode(const uint8_t secret[32], uint8_t *out, size_t cap, size_t *len);
+
+/* The backup private key a recovery key names, 32 bytes to `out`; whitespace
+ * anywhere is ignored. TACKY_OLM_E_ENCODING for text that is not base58, not
+ * 35 bytes, not the prefix, or whose parity does not match (a typo). */
+int tacky_olm_recovery_key_decode(const char *text, uint8_t out[32]);
 
 /* ---- SAS ---------------------------------------------------------------------------- */
 
