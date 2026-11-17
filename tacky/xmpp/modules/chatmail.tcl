@@ -139,6 +139,15 @@ snit::type tacky_chatmail {
             $::tacky::xmpp::client::chatmail::MODULE $key]]
     }
     method Keys {pattern} { lsort [dict keys $St $pattern] }
+    # A group's row, keyed without case (a room JID's localpart is
+    # case-folded; a group id is not): {id name members}, id as the
+    # headers spell it.
+    method Group {gid} { $self Get group/[string tolower $gid] }
+    method PutGroup {gid g} {
+        if {![dict exists $g id]} { dict set g id $gid }
+        $self Put group/[string tolower $gid] $g
+    }
+    method GroupId {gid} { dict getdef [$self Group $gid] id $gid }
 
     method Later {args} {
         set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
@@ -742,7 +751,7 @@ snit::type tacky_chatmail {
     # ================================================================ groups
 
     method GroupHeaders {gid sender r own} {
-        set g [$self Get group/$gid]
+        set g [$self Group $gid]
         set first [expr {$g eq ""}]
         set gr [dict get $r group]
         set h [dict get $r headers]
@@ -752,7 +761,7 @@ snit::type tacky_chatmail {
         if {$name eq ""} { set name [dict getdef $g name ""] }
         set changed [expr {$first || [llength [dict get $res changes]]}]
         set renamed [expr {$name ne [dict getdef $g name ""]}]
-        $self Put group/$gid [dict create name $name members [dict get $res members]]
+        $self PutGroup $gid [dict create id $gid name $name members [dict get $res members]]
         if {$own} return
         set domain ""
         foreach d [$self Gateways] { set domain $d; break }
@@ -791,8 +800,6 @@ snit::type tacky_chatmail {
 
     # ================================================================ SecureJoin
 
-    method Emit {event args} { $client emit chatmail $event {*}$args }
-
     # A cleartext step: the joiner's vc-request (or vg-request) to us.
     method ClearStep {stanza mail h} {
         set sender [string tolower [xsearch $mail -get @from]]
@@ -811,7 +818,7 @@ snit::type tacky_chatmail {
         }
         set kind [expr {[dict getdef $i gid ""] ne "" ? "vg" : "vc"}]
         $self SendStep $sender [list Secure-Join $kind-auth-required] [dict get $st public_key]
-        $self Emit <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter \
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter \
             -group [dict getdef $i gid ""]
     }
 
@@ -841,7 +848,7 @@ snit::type tacky_chatmail {
                 if {$key eq "" || [catch {::tacky::crypto::openpgp fingerprint $key} f]
                         || [string toupper $f] ne [dict get $j fpr] || $signer ne [dict get $j fpr]} {
                     jlog warn "chatmail: SecureJoin with $sender stopped: the key is not the code's"
-                    $self Emit <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
+                    $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
                         -group [dict getdef $j gid ""]
                     $self Del join/$sender
                     return
@@ -853,7 +860,7 @@ snit::type tacky_chatmail {
                 $self SendStep $sender $hdrs $key
                 dict set j step auth-sent
                 $self Put join/$sender $j
-                $self Emit <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
+                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
                     -group [dict getdef $j gid ""]
             }
             request-with-auth {
@@ -879,7 +886,7 @@ snit::type tacky_chatmail {
                 } else {
                     $self AddMemberMail $gid $sender 1
                 }
-                $self Emit <SecureJoin> -jid [$self ContactJid $sender] -step done -role inviter -group $gid
+                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role inviter -group $gid
             }
             contact-confirm {
                 set j [$self Get join/$sender]
@@ -894,7 +901,7 @@ snit::type tacky_chatmail {
         set st [$self Peer $sender]
         if {[dict get $st public_key] ne ""} { $self Verify $sender [dict get $st public_key] }
         $self Del join/$sender
-        $self Emit <SecureJoin> -jid [$self ContactJid $sender] -step done -role joiner -group [dict getdef $j gid ""]
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role joiner -group [dict getdef $j gid ""]
     }
 
     method Verify {addr key} {
@@ -903,7 +910,7 @@ snit::type tacky_chatmail {
         dict set st verified_at [clock seconds]
         $self SavePeer $addr $st
         catch {
-            $self Emit <Verified> -jid [$self ContactJid $addr] \
+            $client emit chatmail <Verified> -jid [$self ContactJid $addr] \
                 -fpr [string toupper [::tacky::crypto::openpgp fingerprint $key]]
         }
     }
@@ -937,7 +944,8 @@ snit::type tacky_chatmail {
         if {$room ne ""} {
             set gid [$self GidOf $room]
             if {$gid eq ""} { error "chatmail invite: $room is no Delta Chat group" }
-            set gname [dict getdef [$self Get group/$gid] name $gid]
+            set gid [$self GroupId $gid]
+            set gname [dict getdef [$self Group $gid] name $gid]
         }
         if {[llength [$self Keys invite/*]] >= $::tacky::xmpp::client::chatmail::INVITES_MAX} {
             $self Del [lindex [lsort -command [mymethod ByExpiry] [$self Keys invite/*]] 0]
@@ -998,7 +1006,7 @@ snit::type tacky_chatmail {
             }
             j store -ns urn:xmpp:hints
         }]
-        $self Emit <SecureJoin> -jid $to -step request -role joiner -group [dict get $c gid]
+        $client emit chatmail <SecureJoin> -jid $to -step request -role joiner -group [dict get $c gid]
         if {[dict get $c gid] ne ""} { return [dict get $c gid]@$domain }
         return $to
     }
@@ -1016,8 +1024,8 @@ snit::type tacky_chatmail {
         if {$addr ne ""} { return [list [list $addr] ""] }
         set gid [$self GidOf $chat]
         set me [$self Me]
-        set members [lsearch -all -inline -not -exact [dict getdef [$self Get group/$gid] members {}] $me]
-        list $members $gid
+        set members [lsearch -all -inline -not -exact [dict getdef [$self Group $gid] members {}] $me]
+        list $members [$self GroupId $gid]
     }
 
     # The keys of ADDRS: {keys missing}.
@@ -1065,6 +1073,7 @@ snit::type tacky_chatmail {
 
     method NewMsgid {chat} {
         set gid [$self GidOf $chat]
+        if {$gid ne ""} { set gid [$self GroupId $gid] }
         ::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]] $gid
     }
 
@@ -1186,7 +1195,7 @@ snit::type tacky_chatmail {
             $client ox ensure [mymethod Deliver $job] [mymethod FailJob $job]
             return
         }
-        set g [$self Get group/$gid]
+        set g [$self Group $gid]
         set opts [dict create from [dict create addr $me name [$self OwnName]] to $to msgid $msgid \
             autocrypt [::tacky::xmpp::chatmail::autocrypt header $me $own]]
         foreach k {text quote edit_of delete_of mdn_for location voice duration files} {
@@ -1211,7 +1220,7 @@ snit::type tacky_chatmail {
             # holds: there is no key).
             set st [$self Peer [lindex $to 0]]
             if {[dict get $st prefer_encrypt] eq "mutual" && [dict get $st last_seen] > 0} {
-                $self Emit <NoKey> -jid $chat
+                $client emit chatmail <NoKey> -jid $chat
             }
             dict set opts protect 0
             set c [::tacky::xmpp::chatmail compose $opts]
@@ -1342,7 +1351,7 @@ snit::type tacky_chatmail {
         }
         set gid [::tacky::xmpp::chatmail::groups newId]
         set me [$self Me]
-        $self Put group/$gid [dict create name $name members [lsort -unique [list $me {*}$members]]]
+        $self PutGroup $gid [dict create name $name members [lsort -unique [list $me {*}$members]]]
         set room $gid@$domain
         $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
         $self Hint $room [j members -ns $::tacky::xmpp::client::chatmail::NS {
@@ -1356,10 +1365,10 @@ snit::type tacky_chatmail {
     # The member-added mail for ADDR to the whole group (SecureJoin's
     # vg-member-added when SJ).
     method AddMemberMail {gid addr sj} {
-        set g [$self Get group/$gid]
+        set g [$self Group $gid]
         set members [lsort -unique [list {*}[dict getdef $g members {}] $addr]]
         dict set g members $members
-        $self Put group/$gid $g
+        $self PutGroup $gid $g
         set domain ""
         foreach d [$self Gateways] { set domain $d; break }
         if {$domain eq ""} return
@@ -1375,6 +1384,7 @@ snit::type tacky_chatmail {
     tackymethod add_member {args} {
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail add_member: no Delta Chat group" }
+        set gid [$self GroupId $gid]
         set a [$self AddrOf [dict get $args -jid]]
         if {$a eq ""} { set a [jid norm [jid bare [dict get $args -jid]]] }
         $self AddMemberMail $gid $a 0
@@ -1384,6 +1394,7 @@ snit::type tacky_chatmail {
     tackymethod remove_member {args} {
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail remove_member: no Delta Chat group" }
+        set gid [$self GroupId $gid]
         set a [$self AddrOf [dict get $args -jid]]
         if {$a eq ""} { set a [jid norm [jid bare [dict get $args -jid]]] }
         set room [Bare [dict get $args -room]]
@@ -1391,9 +1402,9 @@ snit::type tacky_chatmail {
         # list shrinks.
         $self Deliver [dict create kind member chat $room msgid [::tacky::xmpp::chatmail::groups msgid \
             [jid domain [$self Me]] $gid] text "Member $a removed." member_removed $a]
-        set g [$self Get group/$gid]
+        set g [$self Group $gid]
         dict set g members [lsearch -all -inline -not -exact [dict getdef $g members {}] $a]
-        $self Put group/$gid $g
+        $self PutGroup $gid $g
         return
     }
 

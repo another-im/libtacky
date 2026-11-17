@@ -1,0 +1,22 @@
+### Delta Chat
+
+A server that runs the Delta Chat gateway (deltagram) makes every account a
+Delta Chat address: `ann@another.im` is reachable from any Delta Chat app.
+The gateway is only the post office. The device does the rest: it holds the
+account's OpenPGP key, writes and reads the mail, and encrypts it.
+
+- The key: `ox ensure` makes it once and publishes the public half; other
+  devices of the account get it when the user has verified them, or with
+  the code from `ox backup` (`ox restore`). Show the code once.
+- Contacts are JIDs of the gateway (`bob\40example.org@delta.another.im`),
+  groups its rooms. Write to them as to anyone: `message send`, files,
+  replies, edits, reactions and retractions all work.
+- Invite and Join: `chatmail invite` gives a code and a link to show as a
+  QR code; `chatmail join` takes one scanned or pasted. Both sides end up
+  verified (`<Verified>`), which is the lock on their messages.
+- `chatmail prefs` sets what the gateway lets in: classic mail (none,
+  contacts, all), strangers' first messages, read receipts.
+
+The first message to a new contact goes in the clear, as Delta Chat's do;
+after that everything is encrypted. A group message is never sent in the
+clear.

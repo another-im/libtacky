@@ -60,6 +60,10 @@ namespace eval ::tacky::core::wire {
         chatlist {
             close get mark_unread move pin reopen unpin
         }
+        chatmail {
+            add_member contact create_group invite join prefs remove_member
+            status
+        }
         chats {
             draft drafts hide latest looking mute pin_message pin_shared
             pinned_messages shared_pins show unmute unpin_message unpin_shared
@@ -196,6 +200,9 @@ namespace eval ::tacky::core::wire {
         otr {
             accept decline end fingerprint forget pull resources smp_abort
             smp_respond smp_start start state verify
+        }
+        ox {
+            backup ensure restore status
         }
         payment {
             dismiss get_invoice invoices pay
@@ -375,6 +382,14 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid}
         chatlist/reopen {acc jid}
         chatlist/unpin {acc jid}
+        chatmail/add_member {acc jid room}
+        chatmail/contact {acc jid}
+        chatmail/create_group {acc name}
+        chatmail/invite {acc}
+        chatmail/join {acc code}
+        chatmail/prefs {acc}
+        chatmail/remove_member {acc jid room}
+        chatmail/status {acc}
         chats/draft {acc jid text}
         chats/drafts {acc}
         chats/hide {acc jid}
@@ -699,6 +714,10 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid}
         otr/state {acc jid}
         otr/verify {acc fingerprint jid value}
+        ox/backup {acc}
+        ox/ensure {acc}
+        ox/restore {acc code}
+        ox/status {acc}
         payment/dismiss {acc session}
         payment/get_invoice {acc jid service}
         payment/invoices {acc}
@@ -864,6 +883,8 @@ namespace eval ::tacky::core::wire {
         captcha/answer {values dict}
         chatlist/mark_unread {on bool}
         chatlist/move {place int}
+        chatmail/create_group {members list}
+        chatmail/prefs {mdn bool strangers bool}
         chats/mute {mentions bool}
         color/batch {jids list lightness double nicks list saturation double texts list}
         color/of {lightness double saturation double}
@@ -1084,6 +1105,14 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid jid jid}
         chatlist/reopen {acc jid jid jid}
         chatlist/unpin {acc jid jid jid}
+        chatmail/add_member {acc jid jid jid room jid}
+        chatmail/contact {acc jid jid jid}
+        chatmail/create_group {acc jid members list}
+        chatmail/invite {acc jid room jid}
+        chatmail/join {acc jid}
+        chatmail/prefs {acc jid}
+        chatmail/remove_member {acc jid jid jid room jid}
+        chatmail/status {acc jid}
         chats/draft {acc jid jid jid}
         chats/drafts {acc jid}
         chats/hide {acc jid jid jid}
@@ -1402,6 +1431,10 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid jid jid}
         otr/state {acc jid jid jid}
         otr/verify {acc jid jid jid}
+        ox/backup {acc jid}
+        ox/ensure {acc jid}
+        ox/restore {acc jid}
+        ox/status {acc jid}
         payment/dismiss {acc jid}
         payment/get_invoice {acc jid jid jid target jid}
         payment/invoices {acc jid}
