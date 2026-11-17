@@ -47,13 +47,18 @@
 # WINDOW_MS per device. The setting `history_relay` "0" turns the answering
 # off (the asking too).
 #
-# The asker asks after a catch-up stored something, and when told to
-# (`ask`): the messages its runs count and its placeholders, newest first,
-# of one device at a time -- an own device online that speaks this, that
-# the user verified here. It keeps what comes as a transfer's rows are
-# kept (messagestore adoptTransferred: in place of the run, marked
-# `transferred_from` with the holder's device id, no sender_fp). What a device said it has not, or left
-# out, is not asked of it again in this session.
+# The asker asks START_MS after the last catch-up that stored something,
+# when an own device that speaks this comes online or is verified, once
+# when a history transfer here ends (never while one runs), and when told
+# to (`ask`): the messages its runs count and its placeholders, newest
+# first, of one device at a time (Candidates: own devices online that
+# speak this and that the user verified here, present ones first, then
+# the one active last). It keeps what comes as a transfer's rows are kept
+# (messagestore adoptTransferred: in place of the run, `transferred_from`
+# the holder's device id, no sender_fp) and tells the chats as a transfer
+# does. What a device said it has not, or left out, is not asked of it
+# again in this session; a device that answered nothing usable is not
+# asked for DEAF_MS, one at its bound for BOUND_MS.
 #
 # Tacky API (historyrelay):
 #   ask                        ask now; -> how many messages are asked for

@@ -122,13 +122,15 @@ Host-visible
 - urn:tacky:history-relay:0 (new module `historyrelay`, spec
   docs/protocol/history-relay-0.md): a device asks the account's other
   devices that the user verified (OMEMO's own verification, both ways)
-  for the messages it cannot read, by their ids, after a catch-up or on
-  `historyrelay ask`, and a verified device answers by itself; an
-  unverified device is told nothing. OMEMO rows only, never a secret
-  chat's; a kept row has `Message.transferred_from` (the holder's device
-  id) and no `sender_fp`. Event `<Relayed>`; the setting `history_relay`
-  `0` turns both sides off. Contributed (asxpi), with the design's
-  changes.
+  for the messages it cannot read, by their ids, after a catch-up, when
+  such a device comes online or is verified, after a history transfer,
+  or on `historyrelay ask`; a verified device answers by itself, at most
+  2000 messages an hour, sealed to a one-time key of the request and
+  padded; an unverified device is told nothing. OMEMO rows only, never
+  a secret chat's; a kept row has `Message.transferred_from` (the
+  holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
+  `chats`, `device`); the setting `history_relay` `0` turns both sides
+  off. Contributed (asxpi), with the design's changes.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

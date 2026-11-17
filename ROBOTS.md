@@ -1040,6 +1040,31 @@ chat on either side); a kept row has `transferred_from` and no
 unconfirmed is backed off, 30 s doubling to an hour, per device and per
 session. Still `:0`: none of the PR's wire ever shipped.
 
+**Messages asked of a verified own device (2026-11-17, since 1.3.0, round
+r13 lane RL).** Contributed by asxpi (feat/history-relay 3002b52:
+urn:tacky:history-relay:0, historyrelay.tcl, docs/protocol/history-relay-0.md)
+and taken into 1.3 with the changes of mls-relay-transfer-design-1.3.md §3.
+The answer, which carries the bodies, is sealed to a one-time X25519 key
+the asker draws per request (`key` on the signed `<ask/>`) and forgets when
+the request ends; the request stays sealed to the holder's long-lived seal
+key, since it names only chats and stanza-ids the server archives anyway,
+and sealed-1 needed no change (`<key rid>` is box_seal to any X25519 key).
+Both texts end in XEP-0420's `<rpad/>` (1 KiB steps for the ask, 16 KiB for
+the answer), the standard element rather than one of ours. A device that
+answered nothing usable is deaf for 10 minutes and one at its bound for an
+hour, not for the session, since a sleeping phone answers nothing and must
+be asked again later; nothing wakes it (no push hint for iqs, no
+phone-home). The holder's bound is 2000 messages an hour per asker (the
+fork had 5000): a stolen verified device drains less in an hour, a new
+device of the user's still gets what it needs. Only `verified` counts
+(OwnDeviceVerified), never blind trust or a transfer's compared code; the
+`<info/>` goes to no resource while no own device is verified, since
+nothing maps a resource to its OMEMO device before it answers
+(r13/QUESTIONS.md RL-1). The relay waits while a history transfer runs
+(`historytransfer active`) and asks once when it ends. Kept rows carry
+`transferred_from` (the holder, last hop only) and the chats are told as a
+transfer tells them, never by a second message <CatchupDone>.
+
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
 Under `attachment_autofetch` `contacts` a sender must be at subscription
