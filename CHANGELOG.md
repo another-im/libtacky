@@ -19,6 +19,9 @@ Host-visible
   it came).
 - `microblog publish` refuses a post without enclosures to a gallery
   feed (XEP-0472's gallery profile, read from the node's disco#info).
+- `microblog posts` takes `-after` (an RSM page forwards); new
+  `microblog posts_page` answers a MicroblogPage: the posts with the
+  service's RSM `first`, `last` and `count`.
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day

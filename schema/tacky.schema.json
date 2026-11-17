@@ -1238,6 +1238,17 @@
         "updated": {"type": "timestamp_s", "doc": "Since 1.3.0, `feed` only: the metadata item's <updated/>, 0 when none."}
       }
     },
+    "MicroblogPage": {
+      "doc": "A page of a feed's posts with the service's XEP-0059 <set/> (since 1.3.0, microblog posts_page).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "count": {"type": "string", "required": true, "doc": "The RSM <count/>, the node's items in all; '' when not given."},
+        "first": {"type": "string", "required": true, "doc": "The RSM <first/>, the first item id of the page in the service's order; '' when the service did not page."},
+        "last": {"type": "string", "required": true, "doc": "The RSM <last/>, what after takes for the next page; '' when the service did not page."},
+        "posts": {"type": "list<MicroblogPost>", "required": true, "doc": "The page's posts, newest first."}
+      }
+    },
     "MicroblogPost": {
       "doc": "A post or comment on a XEP-0472 feed (XEP-0277's being the microblog profile): an Atom entry (RFC 4287) published as a pubsub item, a post on its feed's node, a comment on the post's comments node. Since 1.2.0 returned by posts and comments and carried by <Post> and <Comment>.",
       "kind": "object",
@@ -7777,12 +7788,27 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
             "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
             "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
             "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}
           },
           "reply": "list<MicroblogPost>"
+        },
+        "posts_page": {
+          "kind": "request",
+          "doc": "A page of a feed's posts as posts answers them, newest first, with XEP-0059's <set/> echoed: always asked as an RSM page (<max/>, and <after/> or <before/> when given), so first, last and count say where the page stands in the service's order; a host asks the next with after = last, the one before with before = first, until a page comes back empty. A feed that does not exist has none (all '').",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
+            "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
+            "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}
+          },
+          "reply": "MicroblogPage"
         },
         "publish": {
           "kind": "request",

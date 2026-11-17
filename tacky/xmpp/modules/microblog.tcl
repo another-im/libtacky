@@ -51,7 +51,9 @@ if 0 {
             ?-categories L? ?-comments 0|1? ?-access M?
             ?-geoloc {LAT LON}?                          -> the item id
         microblog retract -acc A FEED -id I              -> ""
-        microblog posts -acc A FEED ?-max M? ?-before I? -> list of MicroblogPost
+        microblog posts -acc A FEED ?-max M? ?-before I|-after I?
+                                                         -> list of MicroblogPost
+        microblog posts_page (the same)                  -> MicroblogPage
         microblog comments -acc A FEED -id I ?-max M? ?-before I?
         microblog comment -acc A FEED -id I -content T   -> the comment's id
         microblog retract_comment -acc A FEED -id I -comment C
@@ -708,8 +710,11 @@ snit::type tacky_microblog {
         }
         if {$max > $::tacky_microblog::MaxPage} { set max $::tacky_microblog::MaxPage }
         set page [dict create max $max]
-        if {[dict getdef $args -before ""] ne ""} {
-            dict set page before [dict get $args -before]
+        if {[dict getdef $args -before ""] ne "" && [dict getdef $args -after ""] ne ""} {
+            error "microblog $who: -before and -after page two ways: give one"
+        }
+        foreach k {before after} {
+            if {[dict getdef $args -$k ""] ne ""} { dict set page $k [dict get $args -$k] }
         }
         return $page
     }
@@ -1073,6 +1078,32 @@ snit::type tacky_microblog {
             [list apply {{command onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
                     ::tacky_microblog::Answer $command {}
+                } else {
+                    ::tacky_microblog::Fail $onerror $msg
+                }
+            }} $command $onerror]
+    }
+
+    # A page of posts with XEP-0059's <set/> echoed (since 1.3.0): always
+    # asked as an RSM page (its <max/>, and <after/> or <before/> when
+    # given), so the answer's first, last and count say where it stands.
+    method posts_page {args} {
+        lassign [$self FeedOf posts_page {*}$args] service node
+        set page [Page posts_page {*}$args]
+        dict set page rsm 1
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client microblog posts_page \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+        $client pubsub Items $service $node $page {} \
+            [list apply {{self service node max command page} {
+                set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
+                ::tacky_microblog::Answer $command [dict create \
+                    posts [lrange $posts 0 [expr {$max - 1}]] first [dict get $page first] \
+                    last [dict get $page last] count [dict get $page count]]
+            }} $self $service $node [dict get $page max] $command] \
+            [list apply {{command onerror msg} {
+                if {[::tacky_microblog::Absent $msg]} {
+                    ::tacky_microblog::Answer $command {posts {} first {} last {} count {}}
                 } else {
                     ::tacky_microblog::Fail $onerror $msg
                 }

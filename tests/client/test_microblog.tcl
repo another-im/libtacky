@@ -417,6 +417,45 @@ test microblog-posts-of-a-feed-that-is-not-there-are-none-and-before-pages \
             [dict get [lindex [lindex $r 1] 0] verified]
     } -result {{ok {}} 5 x9 1}
 
+test microblog-posts-pages-forwards-with-after \
+    {posts -after asks an RSM page after that id (since 1.3.0); -before with -after is refused} \
+    {*}$common -body {
+        mb_call posts -acc $acc -jid alice@test.example.com -max 2 -after a2
+        set get [mb_last]
+        set r [mb_answer result [mb_items $::MB [list [mb_item a3 Three]]]]
+        set n [llength [mb_written]]
+        set bad [mb_call posts -acc $acc -jid alice@test.example.com -before a1 -after a2]
+        list [xsearch $get pubsub set max -get body] [xsearch $get pubsub set after -get body] \
+            [llength [xsearch $get pubsub items -get @max_items]] [lmap p [lindex $r 1] { dict get $p id }] \
+            [lindex $bad 0] [expr {[llength [mb_written]] == $n}]
+    } -result {2 a2 0 a3 error 1}
+
+test microblog-posts-page-echoes-the-services-set \
+    {posts_page always asks an RSM page, the first with <max/> alone, and answers the posts with the service's <set/> first, last and count; a feed not there is an empty page (since 1.3.0)} \
+    {*}$common -body {
+        mb_call posts_page -acc $acc -jid alice@test.example.com -max 2
+        set get [mb_last]
+        set r [mb_answer result {
+            j pubsub -ns $::PS {
+                j items -node $::MB {
+                    j #as-is [mb_item a1 One published 2026-10-01T00:00:00Z]
+                    j #as-is [mb_item a2 Two published 2026-10-02T00:00:00Z]
+                }
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body a1
+                    j last -body a2
+                    j count -body 7
+                }
+            }
+        }]
+        set page [lindex $r 1]
+        mb_call posts_page -acc $acc -jid bob@test.example.com
+        set none [mb_refuse item-not-found]
+        list [xsearch $get pubsub set max -get body] [llength [xsearch $get pubsub set after]] \
+            [lmap p [dict get $page posts] { dict get $p id }] [dict get $page first] [dict get $page last] \
+            [dict get $page count] $none
+    } -result {2 0 {a2 a1} a1 a2 7 {ok {posts {} first {} last {} count {}}}}
+
 test microblog-a-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, a refusal of the feed (forbidden) is an error <MethodError> naming the method and the account; it was only logged} \
     {*}$common -body {
@@ -887,13 +926,13 @@ test microblog-the-schema-the-dispatch-and-the-module-name-the-same-methods \
             set m
         }]]
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] $schema
-    } -result {1 1 {attachments comment comments create_feed feed feeds posts publish react retract retract_comment subscribe unsubscribe}}
+    } -result {1 1 {attachments comment comments create_feed feed feeds posts posts_page publish react retract retract_comment subscribe unsubscribe}}
 
 test microblog-replies-and-events-are-typed-on-the-wire \
     {posts, comments, attachments, feed and feeds answer objects and lists, and <Post>, <Comment> and <Attachments> carry them, so tacky::core::wire types each} \
     -body {
-        lmap key {microblog/posts microblog/comments microblog/attachments microblog/feed microblog/feeds
+        lmap key {microblog/posts microblog/posts_page microblog/comments microblog/attachments microblog/feed microblog/feeds
                   microblog/<Post> microblog/<Comment> microblog/<Attachments>} {
             ::tacky::core::wire::jsonify has_schema $key
         }
-    } -result {1 1 1 1 1 1 1 1}
+    } -result {1 1 1 1 1 1 1 1 1}
