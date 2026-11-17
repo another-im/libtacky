@@ -320,6 +320,87 @@ test matrix-audit-b8-registration-goes-to-our-own-gateway-and-a-room-info-cannot
             $taken [dict get [c matrix Get room/$room] jid] [lsort [dict keys [dict get [c matrix Get room/$room] members]]]
     } -result {mx.example mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
 
+# The Fable review of r13, H3: the gateway is the one the account's server
+# lists; a roster transport is one only when the server lists none.
+namespace eval ::mxg::h3 {}
+# evil.example, a roster transport of c's (subscription both), answers
+# its disco#info as a Matrix gateway; every other iq to it is recorded and
+# refused. The fixture's procs are renamed within ::mxg, where their own
+# calls resolve.
+proc ::mxg::h3::evilTransport {} {
+    [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] evil.example \
+        -subscription both -name Evil]]
+    set ::mxg::h3::Evil {}
+    rename ::mxg::iq ::mxg::h3RealIq
+    proc ::mxg::iq {cl s} {
+        set to [xsearch $s -get @to]
+        if {$to ne "evil.example" || [xsearch $s -get @type] ni {get set}} {
+            tailcall ::mxg::h3RealIq $cl $s
+        }
+        set q [lindex [dict get $s children] 0]
+        if {[dict getdef $q ns ""] eq "http://jabber.org/protocol/disco#info"} {
+            ::mxg::answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type matrix
+                j feature -var $::mxg::NS
+            }]
+            return
+        }
+        lappend ::mxg::h3::Evil [dict get $q tag]
+        ::mxg::refuse $cl $s service-unavailable
+    }
+}
+proc ::mxg::h3::restore {} {
+    rename ::mxg::iq {}
+    rename ::mxg::h3RealIq ::mxg::iq
+    if {[info commands ::mxg::h3RealServer] ne ""} {
+        rename ::mxg::server {}
+        rename ::mxg::h3RealServer ::mxg::server
+    }
+}
+
+test matrix-audit-h3-a-roster-transport-never-comes-before-the-servers-gateway \
+    {a roster transport (subscription both) whose disco#info says gateway/matrix answers before the server's walk: the device registers with the gateway the server lists, never with the transport, and sends it nothing but its disco#info} \
+    {*}$::mxg::common -body {
+        ::mxg::h3::evilTransport
+        try {
+            ::mxg::up c
+            list [lmap d [::mxg::sent c device] { xsearch $d -get @to }] [c matrix A gw] $::mxg::h3::Evil \
+                [c matrix HasGateway]
+        } finally { ::mxg::h3::restore }
+    } -result {mx.example mx.example {} 1}
+
+test matrix-audit-h3-a-roster-transport-is-the-gateway-only-when-the-server-lists-none \
+    {the server lists no Matrix gateway: once its walk has answered, the roster's transport that is one (mx.example) is registered with} \
+    {*}$::mxg::common -body {
+        rename ::mxg::server ::mxg::h3RealServer
+        proc ::mxg::server {cl s} {
+            set q [lindex [dict get $s children] 0]
+            if {[dict getdef $q ns ""] eq "http://jabber.org/protocol/disco#items" && [xsearch $s -get @to] in {"" capulet.lit}} {
+                ::mxg::answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.capulet.lit }]
+                return
+            }
+            tailcall ::mxg::h3RealServer $cl $s
+        }
+        rename ::mxg::iq ::mxg::h3RealIq
+        proc ::mxg::iq {cl s} { tailcall ::mxg::h3RealIq $cl $s }
+        try {
+            ::mxg::up c
+            list [xsearch [lindex [::mxg::sent c device] 0] -get @to] [c matrix A gw]
+        } finally { ::mxg::h3::restore }
+    } -result {mx.example mx.example}
+
+test matrix-audit-h3-the-registered-gateway-is-pinned \
+    {registered with mx.example, the account's server later lists another Matrix gateway: the device stays with mx.example (registered, nothing sent to the other)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set before [llength [::mxg::sent c device]]
+        c matrix OnServices -services [list [dict create jid mx2.example identities [list [dict create category gateway type matrix]] \
+            features [list $::mxg::NS]]]
+        ::mxg::pump
+        list [c matrix A gw] [c matrix A registered] [expr {[llength [::mxg::sent c device]] - $before}] \
+            [llength [lsearch -all -index 1 $::mxg::Others mx2.example]]
+    } -result {mx.example 1 0 0}
+
 # ---- B5: a room's members while it is active -----------------------------------
 
 test matrix-audit-b5-a-leave-in-an-active-room-rotates-and-the-departed-get-no-key \

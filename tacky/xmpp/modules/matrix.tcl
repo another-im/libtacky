@@ -236,6 +236,15 @@ snit::type tacky_matrix {
     # domain -> the features of a gateway that speaks the protocol (its
     # disco#info or the services walk), for GatewayHas.
     variable GwFeat
+    # The Matrix gateways the account's server lists (its disco#items, as
+    # the services walk of this session found them, in its order), and 1
+    # once that walk has answered this session: a roster transport may be
+    # the gateway only when the walk listed none (the Fable review of r13,
+    # H3; ChooseGateway).
+    variable ServerGw {}
+    variable Walked 0
+    # 1 once this session logged the pinned gateway against the server's.
+    variable PinWarned 0
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
     # token -> a value a callback needs that holds a secret (a room key,
@@ -510,6 +519,9 @@ snit::type tacky_matrix {
         set Uploading 0
         set SendBusy [dict create]
         set Fresh [dict create]
+        set ServerGw {}
+        set Walked 0
+        set PinWarned 0
         if {![$self Enabled]} return
         # The domains to ask: the gateway we registered with and the
         # roster's transports (our server's items come as <Services>). A
@@ -530,6 +542,8 @@ snit::type tacky_matrix {
     # same walk every <Ready> starts): a gateway/matrix among them with the
     # feature is a Matrix gateway.
     method OnServices {args} {
+        set Walked 1
+        set ServerGw {}
         foreach svc [dict getdef $args -services {}] {
             set feat [expr {$::tacky::xmpp::client::matrix::NS in [dict getdef $svc features {}]}]
             set ident 0
@@ -539,13 +553,34 @@ snit::type tacky_matrix {
             if {$feat && $ident} {
                 dict set Gw [jid norm [dict get $svc jid]] 1
                 dict set GwFeat [jid norm [dict get $svc jid]] [dict getdef $svc features {}]
+                lappend ServerGw [jid norm [dict get $svc jid]]
                 set found 1
             }
         }
-        if {[info exists found]} {
-            $self Advertise
-            $self Start
+        if {[info exists found]} { $self Advertise }
+        # The walk is in: a gateway to register with may be chosen now
+        # (the server's, or with none listed a roster transport's).
+        $self Start
+    }
+
+    # The gateway to register with when the account has none yet: the first
+    # the server lists that speaks the protocol; only when the server's
+    # walk this session listed none, a roster transport that does (the
+    # Fable review of r13, H3: since Matrix is on by default, any bare
+    # domain the user was ever subscribed to could otherwise become the
+    # account's gateway ahead of the server's and get its keys, to-device
+    # messages and backup). "" while there is none (or the walk has not
+    # answered).
+    method ChooseGateway {} {
+        foreach d $ServerGw {
+            if {[dict getdef $Gw $d ""] eq "1"} { return $d }
         }
+        if {!$Walked || [llength $ServerGw]} { return "" }
+        foreach d [$self Transports] {
+            if {[catch {jid norm $d} n]} continue
+            if {[dict getdef $Gw $n ""] eq "1"} { return $n }
+        }
+        return ""
     }
 
     # A Matrix room joined that this device has not heard of: its
@@ -748,13 +783,25 @@ snit::type tacky_matrix {
     method Start {} {
         if {!$Live || ![$self Enabled]} return
         set gw [$self A gw]
+        if {$gw ne "" && [$self A mxid] eq "" && [llength $ServerGw]
+                && [jid norm $gw] ni $ServerGw && [$self ChooseGateway] ne ""} {
+            # Chosen but never registered with (no Matrix user yet), and the
+            # server lists another: the server's.
+            jlog inform "matrix: $gw was never registered with; the server's gateway is taken instead"
+            set gw ""
+        }
         if {$gw eq ""} {
-            foreach {d v} $Gw {
-                if {$v eq "1"} { set gw $d; break }
-            }
+            set gw [$self ChooseGateway]
             if {$gw eq ""} return
+            if {[$self A gw] ne ""} { $self SetA gw $gw }
         } elseif {[dict getdef $Gw $gw ""] ne "1"} {
             return
+        } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
+            # The gateway this account registered with is pinned: the
+            # server listing another changes nothing but this line, never
+            # a silent switch of where the keys go.
+            set PinWarned 1
+            jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
         }
         # A gateway speaks Matrix: the account's lists are read, once a
         # session.
@@ -1763,7 +1810,17 @@ snit::type tacky_matrix {
 
     # An m.room_key: the inbound session stored, bound to the device whose
     # Olm session brought it (rule 3), then its placeholders opened.
-    method OnRoomKey {sender dev d c forwarded} {
+    # BACKUP 1 (matrixbackup's ImportOne, since 1.3.0): a session restored
+    # from the key backup, whose session_data anyone holding the backup's
+    # public key (the gateway among them) can have written. It is bound to
+    # no device (its claimed keys are kept, never looked up), its rows read
+    # sender_fp `backup` (FpOf) and untrusted_sender, and it never replaces
+    # or downgrades a record that came over Olm or from a verified device's
+    # forward; another backup copy replaces it only at a lower first index
+    # (the handle's own, not the gateway's claim). Any key that came over
+    # Olm or from a verified device replaces it (the Fable review of r13,
+    # H1 and M6).
+    method OnRoomKey {sender dev d c forwarded {backup 0}} {
         if {[::tacky::xmpp::matrix::jval $c algorithm] ne $::tacky::xmpp::client::matrix::MEGOLM} return
         set room [::tacky::xmpp::matrix::jval $c room_id]
         set sid [::tacky::xmpp::matrix::jval $c session_id]
@@ -1789,8 +1846,9 @@ snit::type tacky_matrix {
             set senderMxid ""
             set senderDev ""
             # The device the key claims, when we know it by both its keys,
-            # names the sender.
-            foreach uk [$self Keys user/*] {
+            # names the sender; never for a backup's copy, which vouches for
+            # nothing.
+            foreach uk [expr {$backup ? {} : [$self Keys user/*]}] {
                 set u [string range $uk 5 end]
                 set f [$self DeviceByCurve $u $senderKey]
                 if {[llength $f] && [dict get [lindex $f 1] ed25519] eq $senderEd} {
@@ -1801,18 +1859,25 @@ snit::type tacky_matrix {
         set first [::tacky::olm inbound first_index $h]
         set new [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] \
             sender_key $senderKey ed25519 $senderEd mxid $senderMxid device $senderDev \
-            forwarded $forwarded first_index $first]
+            forwarded $forwarded first_index $first backup [expr {$backup ? 1 : 0}]]
         ::tacky::olm inbound free $h
         set k megolm_in/$room/$sid
         set old [$self Get $k]
+        if {$backup && ![$self BackupMayFile $old $senderKey $first]} {
+            jlog inform "matrix: a backed-up session of $room held already from its sender or at a lower index; kept"
+            return
+        }
         if {$old eq ""} {
             $self Put $k [dict merge $new [dict create seen {} alts {}]]
         } elseif {[dict get $old sender_key] eq $senderKey} {
             # The same binding again: a key we had from its sender is not
-            # replaced by a forward, nor by its own copy at a later index.
-            if {![dict getdef $old forwarded 0] && $forwarded} return
-            if {!$forwarded && [dict getdef $old first_index 0] <= $first
-                    && [dict get $old ed25519] eq $senderEd} return
+            # replaced by a forward, nor by its own copy at a later index; a
+            # backup's copy is replaced by any other.
+            if {$backup || ![dict getdef $old backup 0]} {
+                if {![dict getdef $old forwarded 0] && $forwarded} return
+                if {!$forwarded && [dict getdef $old first_index 0] <= $first
+                        && [dict get $old ed25519] eq $senderEd} return
+            }
             $self Put $k [dict merge $new [dict create seen [dict getdef $old seen {}] \
                 alts [dict getdef $old alts {}]]]
         } else {
@@ -1826,10 +1891,11 @@ snit::type tacky_matrix {
             # (AUDIT-B B4).
             set alts [dict getdef $old alts {}]
             set a [dict getdef $alts $senderKey ""]
-            if {$a ne ""} {
+            if {$a ne "" && ($backup || ![dict getdef $a backup 0])} {
                 if {![dict getdef $a forwarded 0] && $forwarded} return
                 if {!$forwarded && [dict getdef $a first_index 0] <= $first
                         && [dict get $a ed25519] eq $senderEd} return
+            } elseif {$a ne ""} {
             } elseif {[dict size $alts] >= $::tacky::xmpp::client::matrix::ALTS_MAX} {
                 jlog inform "matrix: a room key from $sender for a session held already dropped (bindings full)"
                 return
@@ -1842,6 +1908,32 @@ snit::type tacky_matrix {
         $Backup Noted $room $sid
         $self Cancel $room $sid
         $self Opened $room $sid
+    }
+
+    # Whether a backup's copy of a session (sender key SENDERKEY, first index
+    # FIRST, the handle's) may be filed beside or over the record OLD: only
+    # where OLD holds no binding of that key, or holds a backup's copy of it
+    # at a higher first index.
+    method BackupMayFile {old senderKey first} {
+        if {$old eq ""} { return 1 }
+        if {[dict get $old sender_key] eq $senderKey} {
+            set a $old
+        } else {
+            set a [dict getdef [dict getdef $old alts {}] $senderKey ""]
+            if {$a eq ""} { return 1 }
+            # An alt carries its own backup mark (Binding merges it over
+            # the record's).
+            if {![dict exists $a backup]} { dict set a backup 0 }
+        }
+        expr {[dict getdef $a backup 0] && $first < [dict getdef $a first_index 0]}
+    }
+
+    # The sender_fp of a row opened with the session record REC: the
+    # sending device's Ed25519 key, or `backup` for a session restored
+    # from the key backup (OnRoomKey), which names no device.
+    method FpOf {rec} {
+        if {[dict getdef $rec backup 0]} { return backup }
+        dict get $rec ed25519
     }
 
     method OnForwardedKey {sender dev d c} {
@@ -1870,6 +1962,14 @@ snit::type tacky_matrix {
         if {$sender ne [$self OwnMxid] || [dict get $d trust] ne "verified"} {
             $self ToDevice m.room_key.withheld [list [list $sender $rdev \
                 [::tacky::xmpp::matrix::withheld $room $sid [dict get $rec sender_key] m.unauthorised]]]
+            return
+        }
+        # A backup's copy is not forwarded: our device would take it as a
+        # verified device's forward (OnForwardedKey) and vouch for it. The
+        # other device restores it from the backup itself.
+        if {[dict getdef $rec backup 0]} {
+            $self ToDevice m.room_key.withheld [list [list $sender $rdev \
+                [::tacky::xmpp::matrix::withheld $room $sid [dict get $rec sender_key] m.unavailable]]]
             return
         }
         set h [::tacky::olm inbound from_bytes [binary decode base64 [dict get $rec pickle]]]
@@ -3806,7 +3906,7 @@ snit::type tacky_matrix {
                 $self Put $dk $d
             }
         }
-        $self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] $ctx
+        $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] $ctx
     }
 
     # Why a decrypted Megolm event may not stand as its stanza has it, as
@@ -4137,7 +4237,7 @@ snit::type tacky_matrix {
         }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
         set rowTs [dict get $row timestamp]
-        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] inplace]
+        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] inplace]
         if {$node eq ""} {
             $self Handled $chat $rowTs
             return
@@ -4170,7 +4270,7 @@ snit::type tacky_matrix {
         set columns [dict create location [ParseLocation $node $body] \
             sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
-            [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId $columns]
+            [$self FpOf $rec] [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]

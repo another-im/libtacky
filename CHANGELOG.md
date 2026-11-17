@@ -70,6 +70,14 @@ Host-visible
   `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
   it answers feature-not-implemented and nothing changes. Tried against
   a fake gateway only.
+- The Matrix gateway is the one the account's server lists; a roster
+  transport is taken only when the server lists none, and once registered
+  the gateway is pinned to the account (another listed later is logged,
+  never switched to).
+- A Matrix row opened with a session restored from the key backup has
+  `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
+  not authenticated, so it names no sending device. Such a session never
+  replaces one that came over Olm or from a verified device.
 
 Internal
 - `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
@@ -79,7 +87,8 @@ Internal
   `0` in 1.2). An account whose server has no Matrix gateway registers
   no device, uploads no keys and advertises neither
   `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
-  found among its server's items or roster transports; `0` still turns
+  found among its server's items (a roster transport only when the
+  server lists none); `0` still turns
   it all off. The cross-signing seeds still reach only the own devices
   the user verified.
 - A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,
@@ -161,6 +170,16 @@ Internal
   names urn:xmpp:mix:pam:2 (the roster fetched again whole the first
   time).
 - urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
+- A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
+  blanked in a `<MethodError>` trace and the logs, as a password is.
+- MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
+  only when the DM's peer rings it; a third member of the room rings as
+  anyone does.
+- Matrix key backup: a put refused `conflict`/`item-not-found` again and
+  again asks the version after the back-off (reset only by a put that
+  goes up), and a device makes a backup unasked once a connection.
+- Matrix key backup: a `backup_disable` (or another device's sealed off)
+  wins over a create in flight: the version it made is deleted.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`

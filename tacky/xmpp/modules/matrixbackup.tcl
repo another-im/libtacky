@@ -103,6 +103,16 @@ snit::type tacky_matrixbackup {
     variable Typed ""
     # A key made for a create in flight.
     variable Making ""
+    # Whether this session (since <Ready>) made a backup unasked already:
+    # one a session, any further only from backup_enable (the Fable review
+    # of r13, M3: a gateway answering item-not-found to every put and
+    # version get otherwise had the device mint a key, make a version and
+    # republish the sealed secrets on every pass).
+    variable AutoMade 0
+    # Whether a put was refused conflict/item-not-found since the last one
+    # that went up: the first re-asks the version at once, every further
+    # one after the back-off.
+    variable Refused 0
     # The sessions of the put in flight: {room sid first ...}.
     variable Inflight {}
     variable Backoff 0
@@ -192,6 +202,8 @@ snit::type tacky_matrixbackup {
         set Putting 0
         set Inflight {}
         set Backoff 0
+        set AutoMade 0
+        set Refused 0
         set Theirs ""
         if {$State eq "unavailable"} { set State waiting }
         # Cross-signing ready (matrix's <OwnKeysReady>) starts the work.
@@ -295,7 +307,7 @@ snit::type tacky_matrixbackup {
                     $self SetState waiting
                     return
                 }
-                $self NoVersion
+                $self NoVersion $mode
                 return
             }
             set Error [Words $answer]
@@ -303,7 +315,8 @@ snit::type tacky_matrixbackup {
             $self RetryLater Start
             return
         }
-        set Backoff 0
+        # The back-off is reset by a put that went up alone (OnPut): a
+        # version answered between two refused puts does not shorten it.
         set v [xsearch $answer backup version -get node]
         set id [xsearch $v -get @id]
         set alg [xsearch $v -get @algorithm]
@@ -354,12 +367,19 @@ snit::type tacky_matrixbackup {
 
     # No backup on the gateway: one is made, once the account's secrets
     # list was read this session (another device may have sealed one, or
-    # the word "off", that this one has not seen yet).
-    method NoVersion {} {
+    # the word "off", that this one has not seen yet), and unasked (MODE
+    # not enable) only once a session (AutoMade).
+    method NoVersion {{mode ""}} {
         set Theirs ""
         if {![$matrix SecretsWereRead]} {
             $self SetState waiting
             $self RetryLater Start
+            return
+        }
+        if {$AutoMade && $mode ne "enable"} {
+            jlog inform "matrix: the key backup made this session is gone on the gateway; not made again unasked"
+            set Error "The key backup failed: the backup is not there."
+            $self SetState waiting
             return
         }
         $self Create
@@ -404,7 +424,19 @@ snit::type tacky_matrixbackup {
             $self Emit
             return
         }
-        set Backoff 0
+        # Turned off while the create was on its way (backup_disable here,
+        # or the sealed "off" of another device): the off stands, the new
+        # version is deleted and its key dropped (the Fable review of r13,
+        # M4: the create's answer re-enabled the backup with a newer stamp
+        # than the user's off).
+        if {[$self B off 0]} {
+            jlog inform "matrix: the key backup made as it was turned off (version $id) is deleted"
+            $self Iq set [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j delete -version $id }] \
+                [mymethod OnDeleted $id]
+            $self SetState off
+            return
+        }
+        set AutoMade 1
         set Error ""
         set Theirs ""
         set ops [$self ForgetMarksOps]
@@ -528,9 +560,17 @@ snit::type tacky_matrixbackup {
             set Busy ""
             if {[Unavailable $answer]} { $self SetState unavailable; return }
             if {[lindex $answer 0] eq "conflict" || [lindex $answer 0] eq "item-not-found"} {
-                # Another version is current (or ours is gone): asked again.
+                # Another version is current (or ours is gone): asked again,
+                # at once the first time, then after the back-off (a gateway
+                # answering so to every put must not have the device export
+                # and encrypt every pass).
                 jlog inform "matrix: the key backup's version $v is no longer current"
-                $self Later Start
+                if {$Refused} {
+                    $self RetryLater Start
+                } else {
+                    set Refused 1
+                    $self Later Start
+                }
                 return
             }
             set Error [Words $answer]
@@ -539,6 +579,7 @@ snit::type tacky_matrixbackup {
             return
         }
         set Backoff 0
+        set Refused 0
         set Error ""
         set ops {}
         foreach {room sid first} $items {
@@ -692,9 +733,13 @@ snit::type tacky_matrixbackup {
             forwarding_curve25519_key_chain $chain]
         # The matrix module's own checks: the key imports, to the session id
         # it is filed under (a session_data is not authenticated: the
-        # gateway knows the public key); a binding never re-bound.
+        # gateway knows the public key); a binding never re-bound. Filed as
+        # a backup's copy: bound to no device, its rows unvouched, never
+        # over a session that came over Olm or from a verified device, and
+        # over another backup copy only at a lower first index (the handle's
+        # own; the claimed first_message_index above only saves the work).
         set Importing 1
-        set err [catch {$matrix OnRoomKey [$matrix OwnMxid] "" {curve25519 "" ed25519 ""} $c 1} msg]
+        set err [catch {$matrix OnRoomKey [$matrix OwnMxid] "" {curve25519 "" ed25519 ""} $c 1 1} msg]
         set Importing 0
         if {$err} { jlog inform "matrix: a backed-up session of $room not taken: $msg" }
         set now [$matrix Get megolm_in/$room/$sid]

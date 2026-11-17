@@ -4497,6 +4497,10 @@ snit::type tacky_message {
     # of a 1:1 sender (a room's row names an occupant, which omemo looks
     # past).
     method SenderUntrusted {fromJid fp} {
+        # A Matrix row opened with a session restored from the key backup
+        # (matrix.tcl FpOf, since 1.3.0): its sender is vouched for by
+        # nothing.
+        if {$fp eq "backup"} { return 1 }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
         # an OMEMO fingerprint hex.
         if {[string length $fp] == 43 && ![string is xdigit $fp]} {
@@ -12781,8 +12785,10 @@ snit::type tacky_message {
         }
         if {[dict get $row encryption] in {omemo matrix}
                 && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
+        # A Matrix row opened from the key backup (sender_fp `backup`)
+        # names no identity.
         set targetFp [dict get $row sender_fp]
-        if {$targetFp ne "" && [dict get $corr sender_fp] ne $targetFp} { return 0 }
+        if {$targetFp ni {"" backup} && [dict get $corr sender_fp] ne $targetFp} { return 0 }
         return 1
     }
 
@@ -13147,7 +13153,7 @@ snit::type tacky_message {
         if {[dict get $target encryption] in {omemo matrix}
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
-        if {$fp ne "" && [dict get $cap sender_fp] ne $fp} { return 0 }
+        if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }
         return 1
     }
 

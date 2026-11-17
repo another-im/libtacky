@@ -57,6 +57,16 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   1.3.0: an account whose server has no Matrix gateway costs one disco#info
   per roster transport a connect, shared with the client's other askers for
   the session, beside the walk of the server's items it makes anyway).
+- **Which gateway** (since 1.3.0). The device registers with the first
+  Matrix gateway its server's disco#items lists; a roster transport that
+  is one is taken only when that walk, answered this connection, lists
+  none (a transport is any domain the user was once subscribed to, and
+  the gateway receives the device's keys, its to-device traffic and the
+  key backup). Once registered the gateway is pinned to the account: a
+  server that lists another later, or a roster transport, changes nothing
+  but a warning in the log; the device never moves on its own. One chosen
+  but never registered with (no Matrix user yet) gives way to the one the
+  server lists.
 
 ## Transport
 
@@ -491,12 +501,15 @@ What the device does:
   (`signatures.MXID."ed25519:MASTER"`), the private key sealed into the
   secrets item (above). A device never creates a version while the gateway
   has one whose key it does not hold, except on the user's
+  `backup_enable`, and creates one unasked at most once a connection: a
+  backup it made that is gone again waits for the next connection or
   `backup_enable`.
 - **Uploading.** Every inbound Megolm session the device holds (our own
   outbound sessions' too) goes up once per version and again only when the
   device comes to hold it from an earlier index; then each new one as it
-  is stored. A failed put waits 5 s, doubling to 10 min; `conflict` or
-  `item-not-found` asks the version again, and a version whose public key
+  is stored. A failed put waits 5 s, doubling to 10 min, reset only by a
+  put that goes up; `conflict` or `item-not-found` asks the version again,
+  at once the first time and after that wait on every repeat, and a version whose public key
   is not the key the device holds is not written to (the device waits for
   that backup's key).
 - **Restoring.** A device that holds the key of the gateway's current
@@ -506,9 +519,17 @@ What the device does:
   waits for its key (at most once per session per ten minutes). Each
   session_data is opened with the private key, its BackupSessionData taken
   as an `m.forwarded_room_key` is (the session's key must import to the
-  session id it is filed under; a binding is never re-bound; the sender is
-  the device its claimed keys match) and its placeholders are decrypted in
-  place. A session_data that does not open, or opens to anything else, is
+  session id it is filed under; a binding is never re-bound) and its
+  placeholders are decrypted in place. Unlike a forward it is bound to no
+  device (its claimed keys are kept, never matched to a device) and marked
+  a backup's copy: the rows it opens name no sending device (sender_fp
+  `backup`, flagged untrusted). It never replaces or downgrades a session
+  that came over Olm or from a verified device's forward, and replaces
+  another backup's copy only at a lower first index (the imported
+  session's own, not the claimed `first_message_index`); any key that
+  comes over Olm or from a verified device later replaces it. A device does
+  not forward a backup's copy to its own devices (`m.room_key.withheld`
+  `m.unavailable`): they restore it from the backup themselves. A session_data that does not open, or opens to anything else, is
   skipped.
 - **The recovery key** is the spec's: base58 (Bitcoin's alphabet) of 0x8B
   0x01, the 32-byte private key and the XOR of those 34 bytes, written in
@@ -517,14 +538,19 @@ What the device does:
   current version before it is kept and sealed.
 - **Off.** The user's `backup_disable` deletes the version (`<delete/>`),
   forgets the key and seals `<backup state='off'/>`, so no device of the
-  account makes a backup until `backup_enable`.
+  account makes a backup until `backup_enable`. A version whose create was
+  answered after the backup was turned off (here, or by another device's
+  sealed "off") is deleted at once and its key dropped: the off stands.
 - The scheme's MAC is libolm's, computed over no ciphertext, and the spec
   has it so: a session_data is not authenticated, and anyone with the
   public key (the gateway, the homeserver) can write one. The session-id
-  check keeps a planted session_data from opening another sender's events;
-  a session the gateway makes up of its own opens only events it would
-  inject itself, which the room's sender checks still meet. The
-  authenticated backups of MSC4048 are not followed.
+  check keeps a planted session_data from opening another sender's events
+  of a session the device holds. What a restore can vouch for: that a
+  session's key opens the events filed under its id. What it cannot: who
+  wrote them -- a session the gateway makes up, claiming any user's
+  device keys, opens events it injects itself -- so a restored session is
+  never taken as that device's, and its rows say so. The authenticated
+  backups of MSC4048 are not followed.
 
 ## Not here
 

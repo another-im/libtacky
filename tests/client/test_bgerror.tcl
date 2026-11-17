@@ -335,3 +335,17 @@ test methoderror-trace-is-redacted {tacky_call's <MethodError> blanks the secret
             [string match *hunter2* [dict get $eargs -message]] \
             [string match "*-password <redacted>*" [dict get $eargs -errorinfo]]
     } -result {{error <MethodError>} 0 0 1}
+
+# The Fable review of r13, M5: a Matrix key backup's recovery key, typed by
+# the user, is named -recovery_key, which the -key alternative never matched.
+test methoderror-trace-blanks-a-recovery-key {a failing matrix backup_restore's <MethodError> carries no -recovery_key value in its -message or -errorinfo} \
+    {*}$bgenv -body {
+        set ::_bgRk "EsTc LW2K PGiF wKEo TGSs Q9Fv 8aZ1"
+        proc ::_bgThrowingTaco {args} { error "MATRIX ARG not a recovery key: $::_bgRk" }
+        tacky_call ::_bgThrowingTaco matrix backup_restore -acc a@b -recovery_key $::_bgRk -command {list}
+        rename ::_bgThrowingTaco {}
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        list [string match "*PGiF wKEo*" [dict get $eargs -errorinfo]] \
+            [string match "*PGiF wKEo*" [dict get $eargs -message]] \
+            [dict get $eargs -message]
+    } -result {0 0 {MATRIX ARG not a recovery key: [redacted]}}

@@ -1359,7 +1359,11 @@ album's on its last file; until 1.2 SendFile sent a `-caption` as a text
 of its own after the file), and a received `body` beside a `filename` that
 differs is the row's caption. Since 1.3.0 (lane MXC of r13): on by
 default (`matrix_e2e_enabled` unset is 1, nothing advertised or
-registered until a gateway is found, `matrix Advertised`); forwards,
+registered until a gateway is found, `matrix Advertised`; after the Fable
+review of r13, H3, the gateway is the server's first listed one
+(`ChooseGateway`, the services walk's `ServerGw`), a roster transport only
+when that walk listed none, and `A gw` once registered never moves by
+itself); forwards,
 `m.location` and `m.sticker` are carried; and a reaction is taken back from
 any device. For that last the least new wire was chosen: the gateway's
 existing `<sent/>` goes to every device of the account bound to it, not
@@ -1424,10 +1428,18 @@ the matrix module as the call driver is, its own module_state rows of module
 `matrixbackup`, outside backup.tcl's whitelist); matrix.tcl hands it every
 session stored (`Noted`, from OnRoomKey and Outbound) and every placeholder
 asked for (`Wanted`, from MaybeRequest), and a session restored goes back
-through `OnRoomKey ... 1`, the forwarded path with its session-id check: a
+through `OnRoomKey ... 1 1`, the forwarded path with its session-id check: a
 session_data is not authenticated (the scheme's MAC covers nothing, the
 spec's flaw), so that check, not the MAC, keeps a planted one from opening
-another sender's events. The crypto is `tacky::olm backup` (vodozemac's
+another sender's events. Decided after the Fable review of r13 (H1, M6): a
+restored session is a backup's copy (`backup 1` on the record), bound to no
+device whatever keys it claims, its rows `sender_fp backup` and
+`untrusted_sender` (Element's "authenticity cannot be guaranteed"); it never
+replaces a record that came over Olm or from a verified forward, another
+backup copy only at a lower first index of its own handle, and any real key
+replaces it; it is not forwarded to our own devices (withheld
+`m.unavailable`), which would take it as a verified device's. A correction
+of such a row is not held to a sender_fp. The crypto is `tacky::olm backup` (vodozemac's
 `pk_encryption`, which needs its `insecure-pk-encryption` feature and with
 it libolm-compat in the library; the ABI calls none of libolm-compat's
 importers). `tests/client/test_matrix_backup.tcl` on the matrix fixture,
