@@ -88,6 +88,13 @@ snit::type tacky_mucsub {
     # How long a room that challenged a subscribe is not asked again
     # (ChallengedSubscribe): its CAPTCHA is on every subscribe.
     typevariable CAPTCHA_HOLD_SECS 86400
+    # Events from a room our rows do not list, on one of the domain's
+    # MUC/Sub services (OnUnknown): room -> {at S asking 0|1 held {...}},
+    # the stanzas kept (at most UNKNOWN_HELD_MAX) while the service is
+    # asked for our subscriptions, at most once per UNKNOWN_ASK_SECS.
+    variable Unknown -array {}
+    typevariable UNKNOWN_ASK_SECS 300
+    typevariable UNKNOWN_HELD_MAX 100
 
     option -client -readonly yes
 
@@ -550,6 +557,8 @@ snit::type tacky_mucsub {
                     jlog debug "mucsub: event from '$from' before its subscribe result: dropped"
                     return 1
                 }
+            } elseif {$room ne "" && !$unsubscribed && [$self OnUnknown $room $stanza]} {
+                return 1
             } else {
                 jlog warn "mucsub: event from '$from', no room we are subscribed to: dropped"
                 return 1
@@ -571,6 +580,75 @@ snit::type tacky_mucsub {
         return 1
     }
 
+    # An event from a room our rows do not list may be a subscription this
+    # device has not heard of: another device of the account subscribed
+    # after this one's last connect read them (OnServices), and each of its
+    # events was dropped until the next connect -- hours on a PC whose
+    # stream resumes; the phone had the room's messages, the PC none (r14,
+    # the report of 2026-11-18). A room of one of our domain's MUC/Sub
+    # services has its events held while that service is asked for our
+    # subscriptions (Replace), and read once it lists the room; any other
+    # sender's are dropped as before. 1 when the stanza was taken.
+    method OnUnknown {room stanza} {
+        set service [jid domain $room]
+        if {[jid username $room] eq "" || ![$self IsOurService $service]} { return 0 }
+        if {![info exists Unknown($room)]} {
+            set Unknown($room) [dict create at 0 asking 0 held {}]
+        }
+        set u $Unknown($room)
+        if {![dict get $u asking]
+                && [clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
+        if {[llength [dict get $u held]] < $UNKNOWN_HELD_MAX} {
+            dict lappend u held $stanza
+        }
+        if {![dict get $u asking]} {
+            jlog inform "mucsub: an event from $room, which our subscriptions do not list; asking $service"
+            dict set u asking 1
+            dict set u at [clock seconds]
+            $client iq request -type get -to $service -payload [j subscriptions -ns $NS] \
+                -command [mymethod OnUnknownListed $room $service]
+        }
+        set Unknown($room) $u
+        return 1
+    }
+
+    method IsOurService {service} {
+        if {[catch {$client search services} services]} { return 0 }
+        foreach s $services {
+            if {[IsMucSubService $s] && [string equal -nocase [dict get $s jid] $service]} { return 1 }
+        }
+        return 0
+    }
+
+    # The service's subscriptions: they replace our rows on it, as a
+    # connect's do, and the held events are read if the room is among them.
+    method OnUnknownListed {room service stanza} {
+        if {![info exists Unknown($room)]} return
+        set held [dict get $Unknown($room) held]
+        dict set Unknown($room) asking 0
+        dict set Unknown($room) held {}
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog warn "mucsub: $service did not list our subscriptions:\
+                [dict get [stanza_error $stanza] condition]; [llength $held] event(s) of $room dropped"
+            return
+        }
+        set rows {}
+        foreach row [ParseRows [xsearch $stanza subscriptions -ns $NS -get node]] {
+            set r [dict get $row jid]
+            if {[jid resource $r] ne "" || [jid username $r] eq ""
+                    || ![string equal -nocase [jid domain $r] $service]} continue
+            lappend rows $row
+        }
+        $self Replace [list [jid norm $service] $rows]
+        if {![$self subscribed -jid $room]} {
+            jlog warn "mucsub: $service does not list $room among our subscriptions;\
+                [llength $held] event(s) of it dropped"
+            return
+        }
+        unset Unknown($room)
+        foreach st $held { $self OnMessage $st }
+    }
+
     method OnEvent {room name inner} {
         if {$name eq "subscribers"} {
             $self OnSubscriberEvent $room $inner
@@ -588,6 +666,11 @@ snit::type tacky_mucsub {
             return
         }
         set tag [dict get $inner tag]
+        # A room we think we are in sends us neither its messages nor its
+        # subject this way (muc HeardAsSubscriber): it is asked whether it
+        # still has us. Not its subscribers node, which tells every
+        # subscriber, an occupant or not.
+        if {$name in {messages subject}} { catch {$client muc HeardAsSubscriber $room} }
         switch -- $name {
             messages {
                 if {$tag ne "message" || [xsearch $inner -get @type] ne "groupchat"} return

@@ -1469,14 +1469,48 @@ test muc-tidy-room-chat-of-challenges-keeps-what-is-in-doubt {a challenge row fr
             [dict create timestamp 1000005 chat_jid room@muc.example.com \
                 from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
         c message messagestore store [list [muc_challenge_row bob@example.com 1000010 other@muc.example.com]]
-        c bookmarks Put [dict create jid room@muc.example.com name "" \
-            autojoin 1 nick me password "" extensions ""]
         set ::removed {}
         tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
         c message TidyRoomChats
         list $::removed [muc_rows room@muc.example.com] [muc_rows bob@example.com] \
             [muc_info_query bob@example.com]
     } -result {{} 2 1 {}}
+
+# The user, 2026-11-18 (app 0.8.11): a room's notice opened a 1:1 chat with
+# discuss@conference.another.im holding the room's words of June and August
+# (an older build had filed the room's traffic there), not its challenges.
+proc muc_room_word_row {chat ts body} {
+    dict create timestamp $ts chat_jid $chat from_jid $chat from_resource alice \
+        body $body server_id s-$ts own_id "" origin_id o-$ts \
+        raw_xml "<message xmlns='jabber:client' type='groupchat' from='$chat/alice' id='o-$ts'><body>$body</body></message>"
+}
+
+test muc-tidy-room-chat-of-a-known-room-takes-back-its-words {a 1:1 chat with the JID of a bookmarked room, or of a room with rows in room?join, holding the room's words is archived and told removed, also with preserve_history off; an unknown JID's is kept} \
+    {*}$muc_common \
+    -body {
+        tacky setting set -key preserve_history -value 0
+        c message messagestore store [list [muc_room_word_row room@muc.example.com 1000000 "tried the desktop app"] \
+            [muc_room_word_row room@muc.example.com 1000001 "no sound from Android"]]
+        c message messagestore store [list [muc_own_row room@muc.example.com 1000005 hi]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        # Not bookmarked, its room?join chat holds rows.
+        c message messagestore store [list [muc_room_word_row lobby@muc.example.com 1000010 hello]]
+        c message messagestore store [list [dict create timestamp 1000011 \
+            chat_jid lobby@muc.example.com?join from_jid lobby@muc.example.com/bob \
+            body "in the room" server_id s-r own_id "" raw_xml ""]]
+        # A JID on no record: someone's words, kept and nobody asked.
+        c message messagestore store [list [muc_room_word_row bob@example.com 1000020 hey]]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        set db [[c store] db]
+        list [lsort $::removed] [muc_rows room@muc.example.com] [muc_rows lobby@muc.example.com] \
+            [muc_rows lobby@muc.example.com?join] [muc_rows bob@example.com] \
+            [$db onecolumn {SELECT count(*) FROM message_archive WHERE chat_jid='room@muc.example.com'}] \
+            [$db onecolumn {SELECT count(*) FROM message_archive WHERE chat_jid='lobby@muc.example.com'}] \
+            [muc_info_query bob@example.com]
+    } -result {{lobby@muc.example.com room@muc.example.com} 0 0 1 1 3 1 {}}
 
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.
@@ -7659,3 +7693,85 @@ test muc-join-of-a-room-with-pep-is-not-refused {a room whose disco#info has a c
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         c muc is_joined -jid room@muc.example.com
     } -result 1
+
+# r14 (the report of 2026-11-18): signs that a room we think we are in no
+# longer has us are answered with a self-ping at once, not after the idle
+# wait (PingIdleMs, ten minutes of nothing from the room, which a room's
+# MUC/Sub traffic to the account never broke).
+proc muc_hint_pings {} { llength [muc_self_ping_iqs] }
+
+test muc-ghost-mucsub-event-while-joined-pings \
+    {a MUC/Sub message from a room we think we are in (ejabberd sends none to an occupant's account) self-pings it at once, once per PingRetryMs; one from a room we are not in pings nothing} \
+    {*}$muc_common \
+    -body {
+        muc_ping_stream_up
+        muc_join room@muc.example.com me
+        c.conn clear
+        c muc HeardAsSubscriber room@muc.example.com
+        set first [muc_hint_pings]
+        muc_self_ping_error not-acceptable
+        set out [c muc is_joined -jid room@muc.example.com]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c muc HeardAsSubscriber room@muc.example.com
+        set spaced [muc_hint_pings]
+        c muc HeardAsSubscriber other@muc.example.com
+        list $first $out $spaced [muc_hint_pings]
+    } -result {1 0 0 0}
+
+test muc-ghost-mucsub-event-reaches-the-hint \
+    {mucsub.tcl hands a subscribed room's message event to muc HeardAsSubscriber, not its subscribers node} \
+    {*}$muc_common \
+    -body {
+        muc_ping_stream_up
+        muc_join room@muc.example.com me
+        c mucsub Put room@muc.example.com me {messages subscribers}
+        c.conn clear
+        c.conn feed [j message -from room@muc.example.com -to user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:subscribers {
+                    j item -id 1 {
+                        j subscribe -ns urn:xmpp:mucsub:0 -jid user@test.example.com -nick me
+                    }
+                }
+            }
+        }]
+        update idletasks
+        set fromSubscribers [muc_hint_pings]
+        c.conn feed [j message -from room@muc.example.com -to user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id 1 {
+                        j message -type groupchat -from room@muc.example.com/other -id m1 {
+                            j body -body hello
+                        }
+                    }
+                }
+            }
+        }]
+        update idletasks
+        list $fromSubscribers [muc_hint_pings] [xsearch [muc_last_self_ping_iq] -get @to]
+    } -result {0 1 room@muc.example.com/me}
+
+test muc-ghost-own-groupchat-unreflected-pings \
+    {a message of ours to a room we are in that nothing from the room followed within ReflectWaitMs self-pings the room; one the room reflected does not} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::ReflectWaitMs
+        set ::tacky_muc::ReflectWaitMs 40
+        try {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            muc_join echo@muc.example.com me
+            c.conn clear
+            c write [j message -type groupchat -to room@muc.example.com -id g1 { j body -body hi }]
+            c write [j message -type groupchat -to echo@muc.example.com -id g2 { j body -body hi }]
+            c.conn feed [j message -type groupchat -from echo@muc.example.com/me -id g2 {
+                j body -body hi
+            }]
+            muc_wait 100
+            lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }
+        } finally {
+            set ::tacky_muc::ReflectWaitMs $old
+        }
+    } -result {room@muc.example.com/me}

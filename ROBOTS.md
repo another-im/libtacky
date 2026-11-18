@@ -739,6 +739,56 @@ until its owner configures it (muc_room_locking, on by default, 5 minutes,
 item-not-found to anyone else, our own other device under our nick too;
 the rig's conference service has it off, lockedconf.example.local on).
 
+**A room that lost us unheard (r14, 2026-11-18).** ejabberd gives a
+MUC/Sub subscriber no message or subject event while any resource of its
+account is an occupant (mod_muc_room get_users_and_subscribers_aux; the
+subscribers node alone goes to every subscriber), and takes a subscriber's
+groupchat although it is no occupant, reflecting it to no one of ours. A
+device out of the room unheard (a room process that came back from its
+database, a lost unavailable) while another device of the account is in
+hears nothing at all and its sends still land. So: a MUC/Sub message or
+subject from a room we think we are in self-pings it at once (muc
+HeardAsSubscriber), and so does a groupchat of ours nothing from the room
+followed within ReflectWaitMs, 20 s (NoteOwnGroupchat, from client.tcl
+write); one hint ping per room per PingRetryMs. A failed join of an
+autojoin room is asked again after JoinRetryMs (30 s doubling to 30 min,
+bookmarks RetryJoinLater; a resumed stream keeps the timers) unless the
+room decided it: forbidden, registration-required, conflict,
+item-not-found, gone, jid-malformed, not-acceptable, not-allowed,
+bad-request, feature-not-implemented, or not-authorized with a password
+(ejabberd's CAPTCHA limiter answers resource-constraint, a CAPTCHA that
+failed or expired not-authorized). A room put out of after MUC/Sub rows
+newer than its last occupant traffic (muc HeardAt) walks from the row it
+was last heard with (message RoomOutFrom), not after the newest. A MUC/Sub
+event from a room of our domain's service missing in our rows is held
+while that service is asked for our subscriptions (mucsub OnUnknown), at
+most once per five minutes a room, and read if it lists the room.
+integration/test_muc_ghost.tcl drives all of it on two devices of one
+account (a privacy list keeps the room's presences from a device while it
+leaves raw); run it on the production beams (XMPP_IMAGE with the patched
+mod_muc_room and ejabberd_captcha, XMPP_NO_CAPTCHA_CMD=1) and, for the
+limiter case, with XMPP_CAPTCHA_LIMIT=1 and captcha_cmd.
+
+**Room read markers, back (r14, 2026-11-18, since 1.2.20).** The user:
+"bring it back" -- 1.1.14's outgoing room markers (ccce2e05), which
+41d935e4 took out before any tag shipped them. What we send a room is
+`<markable/>` again (no receipt request: a groupchat has none), and
+`message mark_displayed` in a room sends one groupchat `<displayed/>` with
+`<store/>` (message RoomDisplayed) beside the XEP-0490 publish: it names
+the room's stanza-id of the newest message up to our read point that is
+not ours and is markable, looking back past at most 50 newer unmarkable
+ones (messagestore inboundServerIds), once per message and never behind
+the last (RoomMarked, memory only), and only while `send_chat_markers` is
+not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
+never held for a sync). Gateways' rooms get it too, as their contacts get
+1:1 markers: tackygram (muc.tcl Marker: Telegram's read history),
+anotherim-server's mod_matrix_gw (m.read) and deltagram (an MDN where the
+sender asked) each take a room's `displayed` as the user's read on their
+network and mark their rooms' messages markable, so it is no junk there.
+A room's private chat is a 1:1 chat (its marker type chat, to the
+occupant); our own marker reflected by the room makes no reader
+(RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or
@@ -870,6 +920,20 @@ room's invites, answers disco#info as a conference: its invites filed in
 room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
+Since 1.2.20 (r14, the user's report of 2026-11-18: a room's notice on
+Android opened a 1:1 chat with discuss@conference.another.im holding the
+room's words of June and August): for a JID that is a room on record
+(a bookmark, known, subscribed, or rows in room?join; TidyRoomChats also
+takes the plain chats of rooms with room?join rows as candidates,
+messagestore plainChatsOfRooms) every row from the chat's own JID is the
+room's traffic, not someone's word (onlyRoomChatRows $known), so such a
+chat comes back too; RecoverRoomChat archives it whatever
+preserve_history says (clearChat $keep). How the rows got there, now
+closed: gwhistory paged a bookmarked room on a subscribed transport's
+domain as a contact's archive (capable now refuses a KnownRoom), and a
+1:1 page asked of a room's bare JID filed a groupchat or the MUC/Sub
+event our archive keeps as a 1:1 row (ParseResultNode drops either on a
+page that is not a room's).
 Also since 1.2.8 (user GO, round r11): `muc direct_invite` sends a body
 beside the XEP-0249 <x/> ("<account> invites you to the room <room>", the
 reason in brackets, never the password) marked the XEP-0428 whole-body

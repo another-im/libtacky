@@ -376,6 +376,45 @@ Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
+
+## Unreleased (1.2.20)
+
+Host-visible
+- Rooms get our read markers again (since 1.2.20): what we send a room
+  carries XEP-0333 `<markable/>`, and `message mark_displayed` in a room
+  sends one groupchat `<displayed/>` (with `<store/>`) naming the room's
+  stanza-id of the newest markable message of someone else up to our
+  read point, once per message, beside the XEP-0490 publish. Under
+  `send_chat_markers` like a 1:1 marker; gateways' rooms included, whose
+  gateways take it as a read. Other clients' `message readers` list us.
+
+Build
+- OpenBSD 8 builds (PR #45, desa):
+- **[tcl.mk](libtacky/tcl.mk)**:
+  - sed's in-place flag was detected wrongly on OpenBSD.
+  - The script zip is embedded with `.incbin`, because lld refuses `ld -r -b binary` without `-m`.
+  - Tcl names its archive `libtcl90.a` there.
+- **[keyring.c](libtacky/ext/core/keyring.c)**: `_BSD_SOURCE` added so `flock` is visible under `_POSIX_C_SOURCE`.
+
+## 1.2.19 — 2026-11-18
+
+Built on 1.2.18 (ebe85f55). A patch of the 1.2 line: a device left out
+of a room without a word finds out and goes back in, and reads what it
+missed.
+
+Host-visible
+- An autojoin room whose join failed (a CAPTCHA limit, a CAPTCHA that
+  failed or expired, a timeout) is joined again after 30 s, doubling to
+  30 min, also on a resumed stream; a refusal the room decided is final.
+- A room we think we are in is self-pinged at once when a MUC/Sub event
+  arrives from it or our own groupchat is not reflected within 20 s;
+  out, it is rejoined and its gap read.
+- A MUC/Sub event from a room another device subscribed to is held, the
+  service asked for our subscriptions, and the event read, not dropped
+  until the next connect.
+- A room left unheard is caught up from the last message heard as an
+  occupant, not from the newest MUC/Sub row.
+
 ## 1.2.18 — 2026-11-17
 
 Built on 1.2.17 (b051de68). A patch of the 1.2 line.

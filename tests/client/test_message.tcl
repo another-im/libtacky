@@ -7169,14 +7169,14 @@ test message-outgoing-requests-markers \
     } -result {1 1}
 
 test message-outgoing-groupchat-no-markers \
-    {groupchat outgoing omits receipt/marker requests} \
+    {groupchat outgoing asks for read markers but no receipt (since 1.2.20)} \
     {*}$msg_common \
     -body {
         set s [$::_client message BuildMessageStanza wire \
             room@conf.example.com body oid2 groupchat room@conf.example.com ""]
         list [llength [xsearch $s request -ns urn:xmpp:receipts]] \
              [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
-    } -result {0 0}
+    } -result {0 1}
 
 # =============================================================================
 # Reactions (XEP-0444)

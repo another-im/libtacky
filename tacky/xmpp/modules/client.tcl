@@ -1014,6 +1014,12 @@ snit::type tacky_client {
         }
         if {$content} { $self Settle write }
         $conn write $stanza
+        # A message of ours to a room comes back from it (muc.tcl
+        # NoteOwnGroupchat: one that sends nothing back may not have us).
+        if {$content && [dict get $stanza tag] eq "message"
+                && [dict getdef [dict get $stanza attrs] type ""] eq "groupchat"} {
+            catch {$self muc NoteOwnGroupchat [dict getdef [dict get $stanza attrs] to ""]}
+        }
         if {$own} {
             set WirePresence $xml
             set WireCaps [CapsOf $stanza]

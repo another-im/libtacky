@@ -221,6 +221,10 @@ USERS=(
   # test_mucsub.tcl: the rooms' owner and the subscriber.
   "mucsa:mucsapass"
   "mucsb:mucsbpass"
+  # test_muc_ghost.tcl: the account with two devices (a PC and a phone) out
+  # of a room they follow, and the room's member who talks in it.
+  "ghosta:ghostapass"
+  "ghostb:ghostbpass"
   # test_stickers.tcl (stka publishes the rig's catalogue) and
   # test_message.tcl's mixed-case case.
   "stka:stkapass"
