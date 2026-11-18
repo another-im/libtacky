@@ -486,6 +486,79 @@ test groupcall-set-video-reaches-every-leg {set_video turns the camera off and o
         list $off $on
     } -result {{1 1} {0 0}}
 
+# The <mute/>s of the legs' session-infos written, as "sid tag name".
+proc gc_mutes_written {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle eq "" || [dict get $jingle attrs action] ne "session-info"} continue
+        foreach ch [dict get $jingle children] {
+            if {[dict get $ch tag] ni {mute unmute}} continue
+            lappend out [list [dict get $jingle attrs sid] [dict get $ch tag] \
+                [dict getdef [dict get $ch attrs] name ""]]
+        }
+    }
+    return $out
+}
+
+# Each leg asked for its own STUN/TURN services: answer them all, for
+# the legs' sessions to go on the wire.
+proc gc_answer_services {} {
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "iq"
+                && [xsearch $w services -ns urn:xmpp:extdisco:2 -get node] ne ""} {
+            c.conn feed [j iq -type result -from test.example.com \
+                -to user@test.example.com -id [xsearch $w -get @id] {
+                j services -ns urn:xmpp:extdisco:2
+            }]
+        }
+    }
+}
+
+proc gc_audio_muted {sids} {
+    set muted {}
+    foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row audio_muted] }
+    lmap sid $sids { dict getdef $muted $sid "" }
+}
+
+test groupcall-set-mute-reaches-every-leg {set_mute mutes our microphone on every leg, each participant told with XEP-0167 <mute/> for the audio, <unmute/> after; the state's muted follows; nothing for a call we are not in} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        gc_answer_services
+        set sids [list [gc_sid_of bob] [gc_sid_of carol]]
+        foreach sid $sids {
+            mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp] offer
+        }
+        c.conn clear
+        c.groupcall set_mute -jid $ROOM -enabled 1
+        set on [list [gc_audio_muted $sids] [dict get [lindex [c.groupcall get -jid $ROOM] 0] muted] \
+            [lsort [lmap m [gc_mutes_written] { lrange $m 1 2 }]]]
+        c.conn clear
+        c.groupcall set_mute -jid $ROOM -enabled 0
+        set off [list [gc_audio_muted $sids] [dict get [lindex [c.groupcall get -jid $ROOM] 0] muted] \
+            [lsort [lmap m [gc_mutes_written] { lrange $m 1 2 }]]]
+        c.groupcall set_mute -jid other@muc.example.com -enabled 1
+        list $on $off
+    } -result {{{1 1} 1 {{mute audio} {mute audio}}} {{0 0} 0 {{unmute audio} {unmute audio}}}}
+
+test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session is on the wire: the leg starts silent, nothing said yet, and its participant is told as it goes active} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        c.groupcall set_mute -jid $ROOM -enabled 1
+        set before [list [gc_audio_muted [list $sid]] [gc_mutes_written]]
+        gc_answer_services
+        mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp] offer
+        c.conn clear
+        c emit calls <Active> -sid $sid
+        list $before [gc_audio_muted [list $sid]] [lmap m [gc_mutes_written] { lrange $m 1 2 }]
+    } -result {{1 {}} 1 {{mute audio}}}
+
 test groupcall-hidden-jid-warns {a room hiding a participant's JID gets a warning, not a leg} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
@@ -2768,14 +2841,14 @@ test groupcall-state-disconnect-drops-the-banner {a stream gone takes the banner
 test groupcall-state-json {<State> and get reach the host typed: bools, numbers, the preview an object, the participants objects} \
     -setup {package require tacky::core::wire} -body {
         set st {jid r@muc.example.com chat r@muc.example.com hosted 0 phase live reason {}
-            warning {} since 1700000000000000 video 1 camera 0 preview {name /tmp/tv-1}
+            warning {} since 1700000000000000 video 1 camera 0 muted 1 preview {name /tmp/tv-1}
             count 2 participants {{nick bob jid bob@example.com joined 1 video 0
                 leg active reason {} warning {} stream {} audio_muted 1 video_muted 0}}}
-        set want {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{"name":"/tmp/tv-1"},"count":2,"participants":[{"nick":"bob","jid":"bob@example.com","joined":true,"video":false,"leg":"active","reason":"","warning":"","stream":"","audio_muted":true,"video_muted":false}]}}
+        set want {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"muted":true,"preview":{"name":"/tmp/tv-1"},"count":2,"participants":[{"nick":"bob","jid":"bob@example.com","joined":true,"video":false,"leg":"active","reason":"","warning":"","stream":"","audio_muted":true,"video_muted":false}]}}
         list [expr {[::tacky::core::wire::jsonify convert groupcall/<State> $st] eq $want}] \
             [expr {[::tacky::core::wire::jsonify convert groupcall/get [list $st]] eq "\[$want\]"}] \
             [::tacky::core::wire::jsonify convert groupcall/<State> [dict replace $st preview {} participants {}]]
-    } -result {1 1 {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{},"count":2,"participants":[]}}}
+    } -result {1 1 {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"muted":true,"preview":{},"count":2,"participants":[]}}}
 
 # -- The client going (tacky_client shutdown) ---------------------------------
 

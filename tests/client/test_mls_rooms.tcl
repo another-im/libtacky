@@ -451,6 +451,30 @@ test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another me
             [xsearch $still body -get body] [dict getdef $other omemo_unreadable ""]
     } -result {11 1 1 1 {} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {welcome in} w1 {glad to be here} 1 1 1 1 {still the one group} not_for_us}
 
+test mls-old-one-time-key-packages-are-replaced {a one-time key package older than half of OpenMLS's lifetime (42 days) is retracted from the node and replaced at the next top-up, and forgotten a day later; younger ones are kept} \
+    -constraints mls {*}$mls_env -body {
+        set t0 [expr {1000 * 86400000}]
+        $::_client mls SetClock $t0
+        mls_up
+        mls_until {[llength [mls_published]] >= 33}
+        set first [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
+        $::_client conn clear
+        $::_client mls SetClock [expr {$t0 + 41 * 86400000}]
+        $::_client mls TopUp
+        set young [list [llength [mls_retracted]] [llength [lmap {id last kp} [mls_published] { if {$last} continue; set id }]]]
+        $::_client conn clear
+        $::_client mls SetClock [expr {$t0 + 42 * 86400000}]
+        $::_client mls TopUp
+        set gone [mls_retracted]
+        set fresh [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
+        set held [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
+        $::_client mls SetClock [expr {$t0 + 43 * 86400000}]
+        $::_client mls TopUp
+        set after [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
+        list $young [expr {[lsort $gone] eq [lsort -unique $first]}] [llength $fresh] \
+            [llength [lmap id $fresh { if {$id in $first} continue; set id }]] $held $after
+    } -result {{0 0} 1 10 10 10 0}
+
 # ---- who may send a welcome -------------------------------------------------
 
 test mls-a-welcome-naming-another-room-evicts-nothing {a welcome whose group is this room's but which says it is for another room this client is in is refused before anything changes: the group shared with the others is kept and still opens their messages} \
@@ -543,6 +567,24 @@ test mls-a-welcome-before-the-room-is-joined-waits-for-the-join {a welcome that 
         mls_until {[dict get [$::_client mls status -jid $room] ready]}
         list $before [dict get [$::_client mls status -jid $room] members]
     } -result {0 2}
+
+test mls-stray-pre-join-welcomes-evict-only-their-senders-own {welcomes for rooms not known yet are held per sender: one account naming many rooms keeps its latest few and evicts nothing of another's, so the member's welcome that came first is still taken once its room is joined} \
+    -constraints mls {*}$mls_env -body {
+        ::drafts_h::up $::_client $::acc phone
+        set peer [mls_peer [mls_other $acc 777]]
+        set kps [mls_own_kps]
+        mls create $peer $room
+        lassign [mls add $peer $room [lindex $kps 0]] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        for {set i 0} {$i < 70} {incr i} {
+            mls_welcome $w eve@example.com/x room$i@conference.example.com
+        }
+        mls_settle
+        mls_in_room $room
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        dict get [$::_client mls status -jid $room] members
+    } -result 2
 
 test mls-a-rejoin-takes-only-a-welcome-that-carries-the-group-on {a device that missed a commit says rejoin; a welcome then is taken only from one of its group's leaves and for a later epoch: a fresh group of another device of the member's is refused, the group kept; the welcome of the member that took its old leaf out and added it anew is taken, and it reads that member again} \
     -constraints mls {*}$mls_env -body {
@@ -1430,6 +1472,39 @@ test mls-key-packages-are-held-against-the-node-each-session {once a session the
         mls_settle
         list [llength $first] [expr {$again eq $first}] [llength [lsearch -all [mls_retracted] $usedId]]
     } -result {11 1 2}
+
+test mls-a-room-message-from-no-room-of-ours-is-not-acted-on {an MLS message that comes as a chat message from a user JID (no room this client knows), whatever type it claims, makes no room state and no hello: it is an unreadable row} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls create $peer $room
+        set bytes [mls_text $peer "hi"]
+        $::_client conn clear
+        set app [$::_client mls decryptForwarded [j message -from mallory@example.com/x -type chat {
+            j mls -ns $::NS_MLS -type application -body [binary encode base64 $bytes]
+        }]]
+        set commit [$::_client mls decryptForwarded [j message -from mallory@example.com/x -type chat {
+            j mls -ns $::NS_MLS -type commit -body [binary encode base64 $bytes]
+        }]]
+        mls_settle
+        list [llength [mls_written hello]] [dict get $app unreadable] [dict get $commit unreadable]
+    } -result {0 unreadable:urn:tacky:mls:0 unreadable:urn:tacky:mls:0}
+
+test mls-a-wiped-device's-key-packages-are-retracted {omemo wiping a device of ours off every list (omemo:<Wiped>) retracts every key-package item of that device on the account's node, its kp-last by name and its one-time ones by their device id; another device's items stay} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        mls_settle
+        dict set ::mls_kps $acc [list \
+            [dict create id kp-00000000000000aa dev 555 last 0 kp x] \
+            [dict create id kp-00000000000000bb dev 555 last 0 kp x] \
+            [dict create id kp-last-555 dev 555 last 1 kp x] \
+            [dict create id kp-00000000000000cc dev 556 last 0 kp x] \
+            [dict create id kp-last-556 dev 556 last 1 kp x]]
+        $::_client conn clear
+        $::_client bus publish omemo:<Wiped> -devices {555 junk}
+        mls_settle
+        lsort [mls_retracted]
+    } -result {kp-00000000000000aa kp-00000000000000bb kp-last-555}
 
 test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package node answers (payload XML text) are read one package each, with their device and last-resort mark; what is not such an item, or too large, is left out} \
     -constraints mls -body {

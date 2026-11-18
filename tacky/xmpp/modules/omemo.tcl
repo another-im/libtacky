@@ -6944,6 +6944,16 @@ snit::type tacky_omemo {
             if {!$clean} { set ok 0; continue }
             dict lappend gone $d $p
         }
+        # Devices of ours now on no list: told on the bus (omemo:<Wiped>),
+        # for what else they published to go too (mls: key packages).
+        set offAll {}
+        dict for {d ps} $gone {
+            set listed 0
+            foreach q {legacy v2} {
+                if {$d in [dict getdef [dict get $w remaining] $q [dict get $inv lists $q]]} { set listed 1 }
+            }
+            if {!$listed} { lappend offAll $d }
+        }
         if {$Keys ne ""} {
             dict for {d ps} $gone {
                 if {$d == $own} {
@@ -6975,6 +6985,7 @@ snit::type tacky_omemo {
             $self RenewIdentity [lsort -unique -integer $taken] [dict get $w remaining]
         }
         if {$Keys ne ""} { $self EmitTrustList $accountJid }
+        if {[llength $offAll]} { $client bus publish omemo:<Wiped> -devices $offAll }
         set rows [list]
         foreach key [lsort -index 0 -integer [dict keys $results]] {
             lassign $key d p

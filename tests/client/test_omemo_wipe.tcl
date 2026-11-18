@@ -318,6 +318,20 @@ test omemo-wipe-one-keeps-what-the-other-list-still-names {a device wiped under 
         list [expr {$before ne "" && $before eq $after}] [lindex $after 0 0]
     } -match glob -result {1 ?*}
 
+test omemo-wipe-tells-the-bus-of-devices-on-no-list {a wipe that takes a device of ours off every list says omemo:<Wiped> with it, for the other modules' publications of it to go; one still on the other profile's list is not said} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set ::wiped {}
+        c bus subscribe ::test::omwipe omemo:<Wiped> [list apply {{args} { lappend ::wiped [dict get $args -devices] }}]
+        ::test::omwipe::call wipe_own_device -device 222 -profile v2
+        set one $::wiped
+        ::test::omwipe::call wipe_own_device -device 111 -profile v2
+        set two $::wiped
+        ::test::omwipe::call wipe_own_device -device 111 -profile legacy
+        c bus unsubscribe ::test::omwipe
+        list $one $two $::wiped
+    } -result {222 222 {222 111}}
+
 test omemo-wipe-one-orphan-bundle {a legacy bundle no list names is deleted, and its row says the list had nothing to take} \
     {*}$common -body {
         ::test::omwipe::upSeeded

@@ -120,6 +120,32 @@ Host-visible
 - MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
   only when the DM's peer rings it; a third member of the room rings as
   anyone does.
+- `groupcall set_mute -jid -enabled` mutes our microphone in a group
+  call, and GroupcallState gains `muted`: a Muji call's legs each send
+  XEP-0167's `<mute/>` (a leg that comes up later starts muted), a
+  MatrixRTC call tells the SFU (LiveKit's mute of our audio track), so
+  Element Call shows us muted; a backend that owns the microphone stops
+  sending it, a host or page that owns its track follows `muted`.
+- MatrixRTC: the camera turned on in a call joined without it is
+  announced to the SFU, and `video`/`camera` on in the state, only once
+  the backend's new offer carries the video; a backend that cannot add
+  it (the page's `calls media_failed` after `<MediaAddVideo>`, or an
+  offer without it) leaves the camera off with a `groupcall <Warning>`.
+  Before, the SFU held a dead video track and the state said on.
+- MLS: a one-time key package 42 days old (half of OpenMLS's 84-day
+  lifetime) is retracted and replaced at the next top-up, so an adder
+  does not find only expired ones and fall back to the last-resort
+  package (mls-0.md §3.2).
+- MLS: welcomes for a room not joined yet are held per sender (four
+  rooms each, 64 in all) instead of in one 16-room list, so one account
+  naming many rooms no longer pushes a member's welcome out.
+- MLS: `omemo wipe_own_device` and `wipe_own_devices` retract the MLS
+  key packages of every device they take off all our OMEMO lists, so a
+  member whose copy of our device list is older adds no dead device to
+  a new group.
+- MLS: a room's MLS message (application or commit) that comes from no
+  room this client knows, such as a user JID's chat message, makes no
+  room state and sends no `hello` back; it is an unreadable row.
 - urn:tacky:history-transfer:0 (new module `historytransfer`, spec
   docs/protocol/history-transfer-0.md): a device of the account that
   read the OMEMO history hands it to another device of the account

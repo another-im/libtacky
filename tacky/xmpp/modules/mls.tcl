@@ -115,6 +115,10 @@ snit::type tacky_mls {
     # each of these, the same bytes, then dropped and its change made again.
     typevariable RESEND_MS {30000 60000 120000 240000 480000}
     typevariable DAY_MS 86400000
+    # A one-time key package is replaced once this old: half of OpenMLS's
+    # default lifetime (84 days, which `validate` enforces), so an adder
+    # never finds only expired ones and falls back to the last-resort one.
+    typevariable KP_REFRESH_MS [expr {42 * 86400000}]
     # A group of more devices than this updates weekly, not daily.
     typevariable UPDATE_SLOW_OVER 50
     typevariable TICK_MS 3600000
@@ -168,7 +172,11 @@ snit::type tacky_mls {
     variable Pins {}
     variable PinSerial 0
     # Welcomes to a room this client is not in yet (offline storage comes
-    # before the joins): room -> {msgNode mls bytes}, the latest, WAIT_MAX rooms.
+    # before the joins): {room sender} -> {msgNode mls bytes}, the latest
+    # of each sender for each room; WAIT_PER_SENDER rooms a sender (its
+    # oldest out first) and WAIT_MAX in all (R13-MLS-13: the room unknown,
+    # nobody's membership can be checked yet, so one sender naming many
+    # rooms evicts only its own).
     variable Waiting {}
     # Bundle fetches for a group's leaves whose OMEMO key is not pinned
     # here: JID/device -> pending (with its timer) or done (fetched, still
@@ -178,7 +186,8 @@ snit::type tacky_mls {
     # the fetch ends: ciphertext hash -> {got room node jid dev}.
     variable Unpinned {}
     typevariable UNPINNED_MAX 64
-    typevariable WAIT_MAX 16
+    typevariable WAIT_MAX 64
+    typevariable WAIT_PER_SENDER 4
 
     constructor args {
         $self configurelist $args
@@ -192,6 +201,8 @@ snit::type tacky_mls {
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMembersChanged]
         # A welcome that came before the room was joined is looked at then.
         $client bus subscribe $self muc:<Joined> [mymethod OnJoined]
+        # Devices of ours wiped off every OMEMO list: their packages go.
+        $client bus subscribe $self omemo:<Wiped> [mymethod OnWiped]
         $self Restore
     }
 
@@ -479,10 +490,11 @@ snit::type tacky_mls {
 
     method OnJoined {args} {
         set room [jid norm [dict getdef $args -jid ""]]
-        if {![dict exists $Waiting $room]} return
-        set w [dict get $Waiting $room]
-        dict unset Waiting $room
-        if {[$self Usable] && ![catch {$self Device}]} { $self OnWelcome {*}$w }
+        set ws [dict filter $Waiting script {k v} { expr {[lindex $k 0] eq $room} }]
+        if {![dict size $ws]} return
+        foreach k [dict keys $ws] { dict unset Waiting $k }
+        if {![$self Usable] || [catch {$self Device}]} return
+        dict for {k w} $ws { $self OnWelcome {*}$w }
     }
 
     method OnMembersChanged {args} {
@@ -513,7 +525,10 @@ snit::type tacky_mls {
 
     # KP_COUNT one-time packages published and a last-resort one under a
     # week old; a replaced last-resort package is forgotten a day later, so
-    # a welcome made with it in flight still opens.
+    # a welcome made with it in flight still opens. A one-time package
+    # older than KP_REFRESH_MS (R13-MLS-6) is retracted from the node and
+    # replaced, and forgotten a day later alike. TopUp runs once a session
+    # (Reconcile) and after a welcome spent one.
     method TopUp {} {
         set d [$self Device]
         set dev [$self MyDev]
@@ -529,7 +544,14 @@ snit::type tacky_mls {
                 }
                 continue
             }
-            if {[dict get $e last]} { set last $ref } else { incr once }
+            if {[dict get $e last]} {
+                set last $ref
+            } elseif {$now - [dict getdef $e made $now] >= $KP_REFRESH_MS} {
+                dict set kps $ref retire [expr {$now + $DAY_MS}]
+                catch {$client pubsub retract -jid [$self Me] -node $NS -id [dict get $e id] -notify 0}
+            } else {
+                incr once
+            }
         }
         set items {}
         for {} {$once < $KP_COUNT} {incr once} {
@@ -601,6 +623,31 @@ snit::type tacky_mls {
         if {$dropped} {
             $self Store kps $kps
             $self TopUp
+        }
+    }
+
+    # omemo wipe_own_device (or wipe_own_devices) took these devices of
+    # ours off every OMEMO list (R13-INTEROP-8): every key-package item of
+    # theirs on the account's node is retracted, `kp-last-D` by name and
+    # the one-time ones by their <device id/>, so a member whose copy of
+    # our device list is older adds no dead device to a new group.
+    method OnWiped {args} {
+        set devs [lmap d [dict getdef $args -devices {}] {
+            if {![string is digit -strict $d]} continue
+            expr {$d + 0}
+        }]
+        if {![llength $devs]} return
+        $self Packages [$self Me] [mymethod RetractWiped $devs]
+    }
+
+    method RetractWiped {devs items} {
+        set ids {}
+        foreach d $devs { dict set ids kp-last-$d 1 }
+        foreach it $items {
+            if {[dict get $it dev] in $devs} { dict set ids [dict get $it id] 1 }
+        }
+        foreach id [dict keys $ids] {
+            catch {$client pubsub retract -jid [$self Me] -node $NS -id $id -notify 0}
         }
     }
 
@@ -1478,6 +1525,13 @@ snit::type tacky_mls {
         } else {
             set handshake [expr {[lindex $at 2] eq "1"}]
         }
+        # A room's message comes from a room this client knows (joined,
+        # joining, bookmarked): one from anywhere else, a user JID's chat
+        # message among them, makes no room state and no hello (P2 L7).
+        if {[catch {$client muc IsKnown $from} known] || !$known} {
+            jlog debug "mls: an MLS $type from $from, no room of ours, not acted on"
+            return [expr {$handshake ? "" : [$self Unreadable $msgNode]}]
+        }
         if {$handshake} {
             $self OnCommit $from $bytes $msgNode $isMam
             return ""
@@ -1674,9 +1728,12 @@ snit::type tacky_mls {
         if {$room eq "" || [catch {jid norm $room} room]} return
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} return
         if {[catch {$client muc IsKnown $room} known] || !$known} {
-            dict unset Waiting $room
-            dict set Waiting $room [list $msgNode $mls $bytes]
-            if {[dict size $Waiting] > $WAIT_MAX} { set Waiting [dict remove $Waiting [lindex [dict keys $Waiting] 0]] }
+            set k [list $room $from]
+            dict unset Waiting $k
+            dict set Waiting $k [list $msgNode $mls $bytes]
+            set mine [lmap key [dict keys $Waiting] { if {[lindex $key 1] ne $from} continue; set key }]
+            if {[llength $mine] > $WAIT_PER_SENDER} { dict unset Waiting [lindex $mine 0] }
+            if {[dict size $Waiting] > $WAIT_MAX} { dict unset Waiting [lindex [dict keys $Waiting] 0] }
             return
         }
         if {[catch {tacky::mls::call welcome_sender $Dev $bytes $room} sender]} {

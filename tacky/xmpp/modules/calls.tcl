@@ -1228,13 +1228,30 @@ snit::type tacky_calls {
         dict set Calls $sid $key $on
         $self ApplyLocalMedia $sid
         if {$media eq "video" && !$on} { $self NativeCameraUp $sid }
-        if {$quiet || ![dict get $Calls $sid jingle]} return
-        set tag [expr {$on ? "mute" : "unmute"}]
+        if {$quiet} return
+        $self TellMute $sid $media
+    }
+
+    # The peer told a medium's mute as it stands, a <mute/> or <unmute/>
+    # per content of it; nothing while the session is not on the wire.
+    method TellMute {sid media} {
+        if {![dict exists $Calls $sid] || ![dict get $Calls $sid jingle]} return
+        set tag [expr {[dict get $Calls $sid ${media}_muted] ? "mute" : "unmute"}]
         set payload {}
         foreach {name creator} [$self ContentsOf $sid $media] {
             lappend payload [j $tag -ns $NS_RTP_INFO -creator $creator -name $name]
         }
         if {[llength $payload]} { $self SendSessionInfo $sid $payload }
+    }
+
+    # A group-call leg's mute (groupcall set_mute, since 1.3.0): set_mute
+    # of one medium, but also on a leg whose session is not on the wire
+    # yet, whose media then starts silent (AttachMedia). 1 when the peer
+    # could be told, 0 when the caller is to TellMute once it can.
+    method MuteLeg {sid media on} {
+        if {![dict exists $Calls $sid]} { return 1 }
+        $self SetMuted $sid $media [expr {$on ? 1 : 0}]
+        return [dict get $Calls $sid jingle]
     }
 
     # name creator ... of the session's contents of $media, not removed.
