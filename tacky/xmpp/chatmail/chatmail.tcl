@@ -31,6 +31,20 @@
 #   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
 #       the outer headers the gateway relayed ({name value ...} lower-cased),
 #       read under the inner ones (RFC 9788: a protected header wins)
+#   chatmail::decrypt CT SECRET ?-sender A? ?-peer STATE? ?-self KEY? ?-own 0|1?
+#       -> {read R signer FPR signer_key KEY authorized 0|1 skipped {KEY ...}}:
+#       an encrypted mail (CT, binary OpenPGP) opened with SECRET and read
+#       (R is chatmail::read's dict of the inner message alone). The keys a
+#       signature may be by: -self (our own public key, for our own mail)
+#       or else -peer's verified and Autocrypt keys (an autocrypt peer
+#       state; never a gossiped key). SIGNER is a verified signature's
+#       fingerprint among those ("" for none) and AUTHORIZED 1 then: only
+#       such a mail may change a group or gossip keys. A sender with no
+#       verified key whose mail is signed by the key in its own inner
+#       Autocrypt header gets that signer (a key change), not authorized.
+#       Unless -own 1, an inner From other than -sender leaves it unsigned.
+#       SKIPPED the verify keys the binding could not use (not keys). Errors
+#       {CHATMAIL DECRYPT}, chatmail::read's {CHATMAIL MIME ...}
 #   chatmail::date RFC5322        -> unix seconds, or "" when it does not parse
 #   chatmail::rfcdate UNIX        -> an RFC 5322 date, UTC
 #   chatmail::unflow TEXT DELSP   -> format=flowed text joined (RFC 3676)
@@ -507,6 +521,82 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
     set ua [string trim [dict getdef $h chat-user-avatar ""]]
     if {$ua ne ""} { dict set out user_avatar [Avatar $ua] }
     return $out
+}
+
+# One encrypted mail opened and read, with the rules of who signed it.
+proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
+    set o [dict merge {-sender "" -peer {} -self "" -own 0} $args]
+    foreach k [dict keys $o] {
+        if {$k ni {-sender -peer -self -own}} {
+            return -code error -errorcode {CHATMAIL USAGE} "chatmail decrypt: unknown option $k"
+        }
+    }
+    set sender [string tolower [dict get $o -sender]]
+    set own [string is true -strict [dict get $o -own]]
+    # The keys a signature may be by: ours for our own mail, else the
+    # sender's verified and Autocrypt keys -- never a gossiped one.
+    set verify {}
+    set verified ""
+    if {[dict get $o -self] ne ""} {
+        lappend verify [dict get $o -self]
+    } else {
+        set st [autocrypt::state]
+        set st [dict merge $st [dict get $o -peer]]
+        set verified [dict get $st verified_key]
+        foreach k {verified_key public_key} {
+            if {[dict get $st $k] ne ""} { lappend verify [dict get $st $k] }
+        }
+    }
+    set max $::tacky::xmpp::chatmail::mime::MAX_BYTES
+    if {[catch {::tacky::crypto::openpgp decrypt $ct -key $secret -max $max -verify $verify} d]} {
+        return -code error -errorcode {CHATMAIL DECRYPT} "the message could not be decrypted"
+    }
+    set skipped [lmap i [dict getdef $d skipped {}] { lindex $verify $i }]
+    # An encrypted mail's headers are the inner ones alone; nothing the
+    # gateway wrote outside fills one in.
+    set r [read [dict get $d plain] {}]
+    # The signer counts only with a signature that verified (signed_by
+    # alone is an unverified claim); SIGNERKEY the key that verified it.
+    set signer ""
+    set signerKey ""
+    if {[dict get $d valid]} {
+        set signer [string toupper [dict get $d signed_by]]
+        foreach k $verify {
+            if {![catch {::tacky::crypto::openpgp fingerprint $k} f] && [string toupper $f] eq $signer} {
+                set signerKey $k
+            }
+        }
+        if {$signerKey eq ""} { set signer "" }
+    }
+    # AUTHORIZED: the signer is a key known before this mail (the verified
+    # one, or the Autocrypt key held): only such a mail may change a group
+    # or gossip keys.
+    set authorized [expr {$signer ne ""}]
+    # A first contact's (or an unverified contact's changed) key: the
+    # mail's own inner, signed Autocrypt header for the sender, checked by
+    # opening the mail again against that key alone -- never for a sender
+    # with a verified key (only that key speaks for them), and only for a
+    # key not tried already. Such a signer is a plain Autocrypt key change:
+    # it signs the mail, it authorizes nothing.
+    if {$signer eq "" && !$own && $verified eq ""} {
+        set ac [autocrypt parse [dict get $r autocrypt]]
+        if {$ac ne "" && [dict get $ac addr] eq $sender && [dict get $ac keydata] ni $verify
+                && ![catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]} f]
+                && ![catch {::tacky::crypto::openpgp decrypt $ct -key $secret -max $max \
+                        -verify [list [dict get $ac keydata]]} d2]
+                && [dict get $d2 valid]} {
+            set signer [string toupper $f]
+            set signerKey [dict get $ac keydata]
+        }
+    }
+    # The inner From is the sender's own word; the envelope is the
+    # gateway's. A mismatch is a forwarded or forged message: unsigned.
+    if {!$own && [dict get $r from addr] ne $sender} {
+        set signer ""
+        set signerKey ""
+        set authorized 0
+    }
+    dict create read $r signer $signer signer_key $signerKey authorized $authorized skipped $skipped
 }
 
 # Chat-User-Avatar's value: "0" (removed), the image bytes of base64:..., or

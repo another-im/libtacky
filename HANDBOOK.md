@@ -98,6 +98,8 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::xmpp::otr (tacky/xmpp)](#tackyxmppotr-tackyxmpp)
   - [tacky::xmpp::mtproto (tacky/xmpp)](#tackyxmppmtproto-tackyxmpp)
   - [tacky::xmpp::matrix (tacky/xmpp)](#tackyxmppmatrix-tackyxmpp)
+  - [tacky::xmpp::chatmail (tacky/xmpp/chatmail)](#tackyxmppchatmail-tackyxmppchatmail)
+  - [tacky::xmpp::chatmail::ox (tacky/xmpp/chatmail)](#tackyxmppchatmailox-tackyxmppchatmail)
   - [tacky::xmpp::session (tacky/xmpp/session)](#tackyxmppsession-tackyxmppsession)
   - [tacky::xmpp::component (tacky/xmpp/component)](#tackyxmppcomponent-tackyxmppcomponent)
   - [tacky::xmpp::directory (tacky/xmpp/directory)](#tackyxmppdirectory-tackyxmppdirectory)
@@ -222,28 +224,7 @@ used, and extra headers and pings are not available.
 
 `make tackyd` builds `dist/tackyd`, the same library running a Tcl program
 with no UI: `tackyd SCRIPT ?ARG ...?`, or one of the programs it carries,
-`tackyd directory`, `tackyd stickers` and `tackyd companion`.
-
-**A Delta Chat companion.** `tackyd companion run` signs in as the user
-beside their OpenPGP client and translates between the domain's Delta
-Chat gateway and it (docs/modules/chatmail.md, "Companion"):
-
-    tackyd companion run -acc ann@example.net -password-file ~/.ann-pass \
-        -data-dir /var/lib/companion/ann -mode ox -backup-code-file ~/.ann-code
-
-- `-mode`: `ox` for XEP-0374 clients (Gajim, Profanity, the default),
-  `legacy` for XEP-0027 (Dino), `both`. It sets `chatmail_companion`.
-- The account's OpenPGP key must be on the companion: `-backup-code-file`
-  (the code from `ox backup`) restores it when the device has none, or
-  verify the companion from another device.
-- `-data-dir` keeps the device across restarts. Without it each start is a
-  new device, and mail that came while it was stopped is not relayed.
-- `-password`, `-backup-code` and the environment variables
-  `TACKY_COMPANION_PASSWORD`, `TACKY_COMPANION_BACKUP_CODE` work too; files
-  keep secrets off the command line. `-tls-ca`, `-connect-host` and
-  `-connect-port` are for a test server.
-- It runs until stopped and logs to stderr. Exit 2 is a usage error, 1 a
-  sign-in the server refused.
+`tackyd directory` and `tackyd stickers`.
 
 ## Storage layout
 
@@ -2932,7 +2913,8 @@ Chat mail. A libtacky device with the installation setting
   from `chatmail contact -jid … -export 1` (field `key`).
 - Text and files only: no groups, reactions or receipts.
 
-The usual companion is `tackyd companion` on a server (docs/using.md).
+The gateway can be the companion instead, for users who opt in there
+(mail-0.md "Companion").
 
 ## chatsync
 
@@ -4980,6 +4962,241 @@ Ids:
 Errors raise with -errorcode {MATRIX \<WHAT\> ...}; nothing a peer sends is run through eval.
 
 Commands: `tacky::xmpp::matrix::b64`, `tacky::xmpp::matrix::canonical`, `tacky::xmpp::matrix::check_chain`, `tacky::xmpp::matrix::check_csk`, `tacky::xmpp::matrix::check_device_keys`, `tacky::xmpp::matrix::check_key_object`, `tacky::xmpp::matrix::decrypt_file`, `tacky::xmpp::matrix::device_id`, `tacky::xmpp::matrix::device_keys`, `tacky::xmpp::matrix::encrypt_file`, `tacky::xmpp::matrix::encrypted_file`, `tacky::xmpp::matrix::fallback_key_json`, `tacky::xmpp::matrix::forwarded_room_key`, `tacky::xmpp::matrix::jarr`, `tacky::xmpp::matrix::jbool`, `tacky::xmpp::matrix::jdel`, `tacky::xmpp::matrix::jget`, `tacky::xmpp::matrix::jhas`, `tacky::xmpp::matrix::jint`, `tacky::xmpp::matrix::jkeys`, `tacky::xmpp::matrix::jkind`, `tacky::xmpp::matrix::jlist`, `tacky::xmpp::matrix::jobj`, `tacky::xmpp::matrix::jparse`, `tacky::xmpp::matrix::jplain`, `tacky::xmpp::matrix::jput`, `tacky::xmpp::matrix::jstr`, `tacky::xmpp::matrix::jtext`, `tacky::xmpp::matrix::jval`, `tacky::xmpp::matrix::location_content`, `tacky::xmpp::matrix::location_of`, `tacky::xmpp::matrix::media_content`, `tacky::xmpp::matrix::media_of`, `tacky::xmpp::matrix::media_parse`, `tacky::xmpp::matrix::media_url`, `tacky::xmpp::matrix::megolm_body`, `tacky::xmpp::matrix::megolm_check`, `tacky::xmpp::matrix::megolm_event`, `tacky::xmpp::matrix::megolm_wrap`, `tacky::xmpp::matrix::needs_rotation`, `tacky::xmpp::matrix::olm_body`, `tacky::xmpp::matrix::olm_check`, `tacky::xmpp::matrix::olm_event`, `tacky::xmpp::matrix::olm_wrap`, `tacky::xmpp::matrix::one_time_keys_json`, `tacky::xmpp::matrix::room_key`, `tacky::xmpp::matrix::room_key_request`, `tacky::xmpp::matrix::sas`, `tacky::xmpp::matrix::sas::accept`, `tacky::xmpp::matrix::sas::cancel`, `tacky::xmpp::matrix::sas::check_mac`, `tacky::xmpp::matrix::sas::describe`, `tacky::xmpp::matrix::sas::free`, `tacky::xmpp::matrix::sas::key`, `tacky::xmpp::matrix::sas::mac`, `tacky::xmpp::matrix::sas::new`, `tacky::xmpp::matrix::sas::ready`, `tacky::xmpp::matrix::sas::receive`, `tacky::xmpp::matrix::sas::request`, `tacky::xmpp::matrix::sas::start`, `tacky::xmpp::matrix::sas::tick`, `tacky::xmpp::matrix::sign_device_keys`, `tacky::xmpp::matrix::sign_json`, `tacky::xmpp::matrix::sign_master`, `tacky::xmpp::matrix::sticker_content`, `tacky::xmpp::matrix::sticker_of`, `tacky::xmpp::matrix::txn_id`, `tacky::xmpp::matrix::unb64`, `tacky::xmpp::matrix::verify_json`, `tacky::xmpp::matrix::withheld`, `tacky::xmpp::matrix::xsign_keys`, `tacky::xmpp::matrix::xsign_new`, `tacky::xmpp::matrix::xsign_public`
+
+## tacky::xmpp::chatmail (tacky/xmpp/chatmail)
+
+### chatmail.tcl
+
+tacky::xmpp::chatmail -- the chatmail messages of Delta Chat (chatmail spec 0.37, chatmail core's src/mimefactory.rs and src/mimeparser.rs), both ways, with no XMPP: what modules/chatmail.tcl puts inside an encrypted mail (or into a cleartext one's \<mime\>) and what it reads out of one. The OpenPGP layer is the module's (tacky::crypto::openpgp); this package sees the plaintext MIME only.
+
+```
+  chatmail::compose OPTS        -> {message BYTES body BYTES headers {{N v} ...}}
+      message: the whole inner message, every header protected (RFC 9788:
+               the top entity's Content-Type has protected-headers="v1"
+               hp="cipher", HP-Outer copies of what the gateway writes
+               outside) -- what gets encrypted;
+      body:    the content entity alone, for a cleartext mail's <mime>;
+      headers: the headers a cleartext mail needs outside (Chat-*,
+               In-Reply-To, References, Secure-Join*, Ephemeral-Timer),
+               for its <header>s.
+    OPTS (a dict; all optional but from and msgid):
+      from {name N addr A}   to {A ...} (the recipients)   msgid   date (unix)
+      subject   text   quote (the replied-to text, quoted on top)
+      in_reply_to MSGID   references {MSGID ...}
+      files {{name N mime M data BYTES} ...}   sticker 0|1
+      voice 0|1   duration MS   location {lat L lon L}
+      reaction {EMOJI ...} (to in_reply_to; {} retracts)   edit_of MSGID
+      delete_of {MSGID ...}   mdn_for MSGID (an RFC 8098 receipt for it)
+      request_mdn 0|1   ephemeral SECONDS
+      group {id G name N}   member_added A   member_removed A
+      name_changed OLDNAME   group_avatar FILENAME|0
+      user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
+      autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
+      protect 0|1 (default 1)
+  chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
+      the outer headers the gateway relayed ({name value ...} lower-cased),
+      read under the inner ones (RFC 9788: a protected header wins)
+  chatmail::decrypt CT SECRET ?-sender A? ?-peer STATE? ?-self KEY? ?-own 0|1?
+      -> {read R signer FPR signer_key KEY authorized 0|1 skipped {KEY ...}}:
+      an encrypted mail (CT, binary OpenPGP) opened with SECRET and read
+      (R is chatmail::read's dict of the inner message alone). The keys a
+      signature may be by: -self (our own public key, for our own mail)
+      or else -peer's verified and Autocrypt keys (an autocrypt peer
+      state; never a gossiped key). SIGNER is a verified signature's
+      fingerprint among those ("" for none) and AUTHORIZED 1 then: only
+      such a mail may change a group or gossip keys. A sender with no
+      verified key whose mail is signed by the key in its own inner
+      Autocrypt header gets that signer (a key change), not authorized.
+      Unless -own 1, an inner From other than -sender leaves it unsigned.
+      SKIPPED the verify keys the binding could not use (not keys). Errors
+      {CHATMAIL DECRYPT}, chatmail::read's {CHATMAIL MIME ...}
+  chatmail::date RFC5322        -> unix seconds, or "" when it does not parse
+  chatmail::rfcdate UNIX        -> an RFC 5322 date, UTC
+  chatmail::unflow TEXT DELSP   -> format=flowed text joined (RFC 3676)
+  chatmail::footer TEXT         -> {text footer}, cut at the "-- " line
+  chatmail::vcard TEXT          -> {email E fn F key BYTES} of a contact card
+  chatmail::kml TEXT            -> {lat L lon L} of a message.kml, or ""
+```
+
+chatmail::read's dict: msgid from {name N addr A} to {A ...} date subject text quote in_reply_to references files {{name mime data part} ...} sticker voice duration reaction (a list of emoji, or "" for none) is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name member_added member_removed name_changed avatar} user_avatar securejoin (securejoin::step's dict) autocrypt (the inner header's value) gossip {VALUE ...} location vcards {{email fn key} ...} forwarded protected headers (the merged header dict, lower-cased names).
+
+### mime.tcl
+
+tacky::xmpp::chatmail::mime -- the MIME of chatmail messages, both ways: a bounded RFC 5322 / RFC 2045-2047 / RFC 2231 reader and a writer of the shapes Delta Chat's core writes (chatmail core src/mimefactory.rs). No XMPP, no I/O. Written here rather than taken from tcllib's mime, which pulls a stack of packages into every build (wasm, mobile) for the little a chat message needs, and parses with more trust than a peer's bytes deserve: every limit below is a refusal, never a truncation.
+
+```
+  mime::parse BYTES            -> an entity dict:
+      headers   {{Name value} ...} in order, unfolded, raw (RFC 2047 kept)
+      type      the content type lower-cased ("text/plain" when none)
+      params    {name value ...} its parameters (RFC 2231 joined, lower names)
+      disposition / dparams  Content-Disposition, likewise ("" when none)
+      body      the decoded body bytes (base64, quoted-printable undone;
+                a multipart's preamble dropped)
+      parts     the child entities of a multipart, else {}
+    Errors {CHATMAIL MIME <WHAT>}: TOO_DEEP (nesting over 8), TOO_MANY
+    (over 128 entities), TOO_LARGE (over 64 MiB in), BAD (no header end).
+  mime::header E NAME          -> the first value of NAME ("" when none)
+  mime::headers E NAME         -> every value of NAME
+  mime::text E                 -> a text part's body as a string (charset)
+  mime::words VALUE            -> RFC 2047 encoded words decoded
+  mime::params VALUE           -> {value params}: a structured header
+  mime::address VALUE          -> {name addr} of one mailbox ({} when none)
+  mime::addresses VALUE        -> list of {name addr}
+  mime::msgid VALUE            -> a msg-id without its angle brackets
+  mime::msgids VALUE           -> every msg-id of References/In-Reply-To
+  mime::walk E SCRIPT-VAR BODY -- not provided; use mime::leaves
+  mime::leaves E               -> every non-multipart entity, depth first
+
+  mime::entity -type T ?-params {k v}? ?-headers {{N v} ...}?
+               ?-disposition D? ?-filename F? ?-body BYTES? ?-parts LIST?
+      -> the entity's bytes, CRLF line ends: a text body 7bit when ASCII
+         with short lines else base64, any other body base64 in 76-column
+         lines, a multipart's parts (each entity bytes) under a random
+         boundary. Header values are written as given (callers encode
+         names with mime::encodeWord).
+  mime::encodeWord TEXT        -> TEXT, or one RFC 2047 B word when not ASCII
+  mime::fold NAME VALUE        -> "Name: value" folded at spaces under 78
+```
+
+The caller decides what the headers mean; nothing here is trusted beyond its shape.
+
+### autocrypt.tcl
+
+tacky::xmpp::chatmail::autocrypt -- Autocrypt Level 1 (autocrypt.org/level1.html): the `Autocrypt` and `Autocrypt-Gossip` headers both ways and one peer's state, a dict the caller keeps per address. No I/O, no clock but the NOW a caller passes.
+
+```
+  autocrypt::parse VALUE        -> {addr A prefer mutual|nopreference keydata BYTES}
+                                   or "" for a header Level 1 says to ignore
+                                   (no addr, no keydata, an unknown critical
+                                   attribute, keydata not base64)
+  autocrypt::header ADDR KEY ?PREFER?  -> the header's value (keydata in one
+                                   line; mime::fold folds it)
+  autocrypt::state              -> an empty peer state
+  autocrypt::update STATE ADDR HEADER DATE NOW
+      -> the state after a message from ADDR dated DATE (unix seconds)
+         carrying HEADER (autocrypt::parse's dict, or "" for none):
+         Level 1 2.3. The effective date is DATE, or NOW when DATE is
+         later or missing. A header for another address is no header.
+  autocrypt::gossip STATE HEADER DATE NOW
+      -> the state after an Autocrypt-Gossip header for its address in a
+         decrypted message (Level 1 2.4: gossip_key and gossip_timestamp)
+  autocrypt::key STATE          -> {key BYTES source autocrypt|gossip|verified}
+                                   the key to encrypt to, or {} for none: a
+                                   verified key first, then the Autocrypt
+                                   key, then a gossiped one
+  autocrypt::recommend STATE    -> disable | discourage | available | encrypt
+                                   (Level 1 2.4.3, our own prefer mutual)
+```
+
+A peer state: last_seen autocrypt_timestamp public_key prefer_encrypt gossip_timestamp gossip_key (Level 1's names), and verified_key (the key SecureJoin confirmed, never replaced by a header: only another SecureJoin changes it) with verified_at. Keys are binary transferable OpenPGP keys.
+
+### securejoin.tcl
+
+tacky::xmpp::chatmail::securejoin -- SecureJoin's codes and steps (securejoin.delta.chat "Setup Contact protocol" and "Verified Group protocol"; header names and code schemes as chatmail core's src/securejoin.rs and src/qr.rs have them). No I/O: the module (modules/chatmail.tcl) keeps the invites and the joins and sends the steps.
+
+```
+  securejoin::token             -> 24 characters of base64url (18 random
+                                   bytes): an INVITENUMBER or an AUTH
+  securejoin::code -fpr F -addr A ?-name N? -inv I -auth S ?-group NAME -gid ID?
+      -> OPENPGP4FPR:<F>#a=<A>&n=<N>&i=<I>&s=<S> (&g=&x= for a group),
+         values percent-encoded, a space as +
+  securejoin::link ...          -> the same as https://i.delta.chat/#<F>&a=...
+  securejoin::parse CODE        -> {fpr F addr A name N inv I auth S
+                                    group NAME gid ID v3 0|1}
+      either scheme (and %23 for #, as iOS writes it); errors
+      {CHATMAIL SECUREJOIN BAD_CODE} for anything that is no invite with
+      an address, a fingerprint, an AUTH and (for us) an INVITENUMBER
+  securejoin::step HEADERS      -> {step S kind vc|vg inv I auth A fpr F gid G}
+      from a message's (protected) headers, a dict of lower-cased name ->
+      value: S request (a Secure-Join-Invitenumber, whatever Secure-Join
+      says), auth-required, request-with-auth, contact-confirm,
+      member-added, deprecated, or "" when no SecureJoin message
+  securejoin::fprOk F           -> 1 for 40 hex digits
+  securejoin::body STEP         -> the text a step's message carries
+```
+
+### groups.tcl
+
+tacky::xmpp::chatmail::groups -- chatmail groups (chatmail spec 0.37 "Groups"): the group id, where a message names it, and the member list's rules. No I/O.
+
+```
+  groups::newId                 -> 22 characters of [0-9A-Za-z_-] (the
+                                   spec's 11 to 32), random
+  groups::idOk ID               -> 1 for a valid group id
+  groups::ofMsgid MSGID         -> the id in a Gr.<id>.<unique> Message-ID, or ""
+  groups::find H MSGID INREPLYTO REFERENCES
+      -> the group id a message names: Chat-Group-ID (H, the lower-cased
+         header dict), then the Message-ID, In-Reply-To and References
+         (the spec's order), "" for none
+  groups::apply MEMBERS H FROM TO SELF FIRST
+      -> {members M changes {{added A} {removed R} ...}}: the member list
+         (lower-cased addresses, SELF included when a member) after a
+         group message from FROM to the addresses TO with headers H.
+         FIRST says the group is new here: the list is then From and To.
+         Chat-Group-Member-Added adds every From/To address still missing
+         and the one named; Chat-Group-Member-Removed removes exactly the
+         one named; any other message changes nothing (the spec's "MUST
+         NOT construct the member list on other group messages").
+  groups::msgid DOMAIN ?GID?    -> a new Message-ID: Mr.<rand>@DOMAIN, or
+                                   Gr.<gid>.<rand>@DOMAIN in a group
+```
+
+Commands: `tacky::xmpp::chatmail`, `tacky::xmpp::chatmail::autocrypt`, `tacky::xmpp::chatmail::autocrypt::gossip`, `tacky::xmpp::chatmail::autocrypt::header`, `tacky::xmpp::chatmail::autocrypt::key`, `tacky::xmpp::chatmail::autocrypt::parse`, `tacky::xmpp::chatmail::autocrypt::recommend`, `tacky::xmpp::chatmail::autocrypt::state`, `tacky::xmpp::chatmail::autocrypt::update`, `tacky::xmpp::chatmail::compose`, `tacky::xmpp::chatmail::date`, `tacky::xmpp::chatmail::decrypt`, `tacky::xmpp::chatmail::footer`, `tacky::xmpp::chatmail::groups`, `tacky::xmpp::chatmail::groups::apply`, `tacky::xmpp::chatmail::groups::find`, `tacky::xmpp::chatmail::groups::idOk`, `tacky::xmpp::chatmail::groups::msgid`, `tacky::xmpp::chatmail::groups::newId`, `tacky::xmpp::chatmail::groups::ofMsgid`, `tacky::xmpp::chatmail::kml`, `tacky::xmpp::chatmail::mime`, `tacky::xmpp::chatmail::mime::address`, `tacky::xmpp::chatmail::mime::addresses`, `tacky::xmpp::chatmail::mime::encodeWord`, `tacky::xmpp::chatmail::mime::entity`, `tacky::xmpp::chatmail::mime::fold`, `tacky::xmpp::chatmail::mime::header`, `tacky::xmpp::chatmail::mime::headers`, `tacky::xmpp::chatmail::mime::leaves`, `tacky::xmpp::chatmail::mime::mailbox`, `tacky::xmpp::chatmail::mime::msgid`, `tacky::xmpp::chatmail::mime::msgids`, `tacky::xmpp::chatmail::mime::params`, `tacky::xmpp::chatmail::mime::parse`, `tacky::xmpp::chatmail::mime::text`, `tacky::xmpp::chatmail::mime::words`, `tacky::xmpp::chatmail::read`, `tacky::xmpp::chatmail::rfcdate`, `tacky::xmpp::chatmail::securejoin`, `tacky::xmpp::chatmail::securejoin::body`, `tacky::xmpp::chatmail::securejoin::code`, `tacky::xmpp::chatmail::securejoin::fprOk`, `tacky::xmpp::chatmail::securejoin::link`, `tacky::xmpp::chatmail::securejoin::parse`, `tacky::xmpp::chatmail::securejoin::step`, `tacky::xmpp::chatmail::securejoin::token`, `tacky::xmpp::chatmail::unflow`, `tacky::xmpp::chatmail::vcard`
+
+## tacky::xmpp::chatmail::ox (tacky/xmpp/chatmail)
+
+tacky::xmpp::chatmail::ox -- the two OpenPGP forms of XMPP clients, with no XMPP session, no client and no store: XEP-0374 (OpenPGP for XMPP Instant Messaging, Gajim and Profanity) and XEP-0027 (the older "Current Jabber OpenPGP Usage", Dino). Keys and bytes in, nodes and dicts out: the client's ox and chatmail modules call it with the account's key, the Delta Chat gateway's companion with the key it holds for a user. Keys are binary transferable OpenPGP keys (tacky::crypto::openpgp's).
+
+XEP-0374:
+
+```
+  ox::signcrypt TOS PAYLOAD KEYS SECRET
+      -> the <openpgp xmlns='urn:xmpp:openpgp:0'/> node of a <signcrypt/>
+         naming the bare JIDs TOS, with <time/> now and an <rpad/>, its
+         <payload/> the nodes PAYLOAD (an element of no namespace is
+         jabber:client's), encrypted to KEYS (the sender's own included
+         by the caller) and signed with SECRET; SEIPDv1 (-format v1),
+         since the other XEP-0374 clients are GnuPG's and read no SEIPDv2
+  ox::opencrypt EL SECRET VERIFY ?AT?
+      -> {to {JID ...} time T payload {NODE ...} signer FPR}: EL (an
+         <openpgp/> node) opened with SECRET, the signature checked against
+         the keys VERIFY (signer "" when none of them verified it), the
+         <time/> within TIME_WINDOW of AT (unix seconds, "" for now), the
+         payload's children but those of UNSAFE_NS, jabber:client's in
+         the stanza's namespace (""). Errors {OX MALFORMED} (not base64,
+         no <signcrypt/>, no <to/>, no <time/>, no <payload/>), {OX
+         DECRYPT}, {OX STALE} (the time out of the window)
+  ox::payload BODY ?URL?         -> the payload of a chat message: <body/>,
+         and a jabber:x:oob <x/> with URL (a file, as Gajim and Dino send
+         one: the url as the body when BODY is "")
+  ox::content PAYLOAD            -> {text T urls {URL ...}}: what an opened
+         payload says (the body; a body that is a file's url is no text)
+  ox::stamp ?UNIX?               -> a XEP-0082 DateTime, UTC
+  ox::scantime S                 -> unix seconds of a XEP-0082 DateTime
+         (offset and fraction allowed), "" when it does not parse
+```
+
+XEP-0027:
+
+```
+  ox::legacy_encrypt TEXT KEYS SECRET
+      -> the <x xmlns='jabber:x:encrypted'/> node: TEXT encrypted to KEYS,
+         signed with SECRET (SEIPDv1), ASCII armor without its header and
+         footer lines
+  ox::legacy_decrypt EL SECRET   -> {text T urls {URL ...}}: EL opened;
+         a text that is only the https url of a <name>.pgp is Dino's file
+         (urls, text ""). Error {OX DECRYPT}. XEP-0027 signs nothing a
+         client checks (Dino does not), so no signer is read.
+  ox::file_encrypt DATA KEYS SECRET -> the OpenPGP message of a file as
+         Dino sends one in such a chat (uploaded as <name>.pgp)
+  ox::file_decrypt DATA SECRET   -> the file's bytes; error {OX DECRYPT}
+  ox::legacy_body ARMOR / ox::legacy_armor BODY  the armor and the
+         element's text, both ways
+```
+
+Variables: NS, NS_LEGACY, TIME_WINDOW, SIGNCRYPT_MAX, UNSAFE_NS, FALLBACK_BODY (the notice body beside either form).
+
+Commands: `tacky::xmpp::chatmail::ox`, `tacky::xmpp::chatmail::ox::content`, `tacky::xmpp::chatmail::ox::file_decrypt`, `tacky::xmpp::chatmail::ox::file_encrypt`, `tacky::xmpp::chatmail::ox::legacy_armor`, `tacky::xmpp::chatmail::ox::legacy_body`, `tacky::xmpp::chatmail::ox::legacy_decrypt`, `tacky::xmpp::chatmail::ox::legacy_encrypt`, `tacky::xmpp::chatmail::ox::opencrypt`, `tacky::xmpp::chatmail::ox::payload`, `tacky::xmpp::chatmail::ox::scantime`, `tacky::xmpp::chatmail::ox::signcrypt`, `tacky::xmpp::chatmail::ox::stamp`
 
 ## tacky::xmpp::session (tacky/xmpp/session)
 
@@ -7088,7 +7305,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0369 | **MIX-CORE.** Version 0.14.6 (Experimental). Group chat as channels of pubsub nodes (participants, information, messages) on a MIX service. Since 1.3.0 (a skeleton since 1.1.6): a channel's chat is `channel?join`, the shape of a room's, kind `mix` in the chat list; a groupchat from a channel of ours with its `<mix/>` is a row from `channel/nick`, the participant id as its occupant id (the channel's word; any the sender put in dropped), the channel's message id as its stanza-id (any other by the channel dropped), and a `<mix/>` from a JID that is no channel of ours is dropped; `message send` to the chat writes a groupchat to the channel, and its copy from our participant id confirms the row (its `<submission-id/>` names which send; a message is ours by our participant id alone, never by a submission id or nick, and only the channel's own `<mix/>` is read: core:0 where both are present, as ejabberd 26.09 stamps, or the namespace the channel was seen to stamp alone, kept with the channel in the store; two in that namespace drop the message); a channel's refusal fails it. The history is the channel's MAM archive (§6.2): read at the join and each sign-in as a room's catch-up, and by `mix messages`. `mix create`, `destroy`, `participants` (and participants events, `<ParticipantsChanged>`), `info` (the information node, kept for the row's name; a service without one answered with what the account knows) and `set_nick`; OMEMO is refused in a channel. `urn:xmpp:mix:core:1` is advertised. Tested in test_mix.tcl and on ejabberd 26.09's mod_mix (integration/test_mix.tcl: create, join, a message each way with the reflection, participants, history, nick, leave, destroy; the rig runs mod_mix with its create crash fixed, and the module reads 26.09's core:0 `<mix/>` on relayed messages and its core:1-named `<client-join/>` answer). Missing: ejabberd keeps no information node, so `info` from a real one is tested in the unit suite only; no channel search or disco of a service's channels; until a channel's first message with one `<mix/>` namespace alone has been seen (stamp kept since 1.3.0), a sender's `<mix/>` in the other namespace can name the sender of a core:1 channel's message (display only, not ownership); `update-subscription` not offered; untested against another client. | 🟡 WIP |
 | XEP-0372 | **References.** Used as the SIMS wrapper; `type='mention'` sent and read (code-point ranges, kept past reply quotes), beside XEP-0513's explicit mentions; nick mentions match punctuated nicks; feature advertised. | 🔵 MOSTLY |
 | XEP-0373 | **OpenPGP for XMPP (the key only).** Since 1.3.0, module `ox`: the account's one OpenPGP key (`tacky::crypto::openpgp`, Ed25519 with a Cv25519 subkey) made at first need (`ox ensure`), kept in the account's store, its public half published to PEP (`urn:xmpp:openpgp:0:public-keys` and the per-fingerprint node, access model open; re-published when PEP lacks it), never a second key while PEP lists one this device has no secret for; carried to the user's verified devices on the sealed synced list `urn:tacky:openpgp-secret:0`; backed up under a 24-character code on the 5 secret-key node (`ox backup`, `ox restore`). Used by the Delta Chat gateway's mail (urn:tacky:mail:0). Without OpenPGP in the build (`WITH_OPENPGP=0`) the key list's `+notify` is not advertised and `ensure`, `backup` and `restore` answer `{TACKY NOT_BUILT openpgp}`. Tried against a scripted server only, on tacky-crypto's OpenPGP (rPGP). | 🔵 MOSTLY |
-| XEP-0374 | **OpenPGP for XMPP Instant Messaging.** Since 1.3.0, module `ox` with the XEP-0373 key: `<signcrypt/>` (`<to/>`, `<time/>`, `<rpad/>`, `<payload/>`) signed and encrypted to the recipients and ourselves; a received 1:1 message opened (our key; the signer checked against the sender's key from PEP; `<to/>` must name us, `<time/>` within a day of the stanza's), stored as an `openpgp` row, its payload's body and XEP-0066 url taken, what would speak for the server or another encryption dropped; an archived one likewise, with the keys known then. Disco `urn:xmpp:openpgp:0` where OpenPGP is built. A host cannot send one: only the internal `ox send` (the test client playing an OX client) and the Delta Chat companion (chatmail's `chatmail_companion`, mail-0.md "Companion", which also speaks XEP-0027 for Dino) write them. Missing: rooms, a host verb and chat routing for sending. Tried against a scripted server only. | 🔵 MOSTLY |
+| XEP-0374 | **OpenPGP for XMPP Instant Messaging.** Since 1.3.0, module `ox` with the XEP-0373 key: `<signcrypt/>` (`<to/>`, `<time/>`, `<rpad/>`, `<payload/>`) signed and encrypted to the recipients and ourselves; a received 1:1 message opened (our key; the signer checked against the sender's key from PEP; `<to/>` must name us, `<time/>` within a day of the stanza's), stored as an `openpgp` row, its payload's body and XEP-0066 url taken, what would speak for the server or another encryption dropped; an archived one likewise, with the keys known then. Disco `urn:xmpp:openpgp:0` where OpenPGP is built. A host cannot send one: only the internal `ox send` (the test client playing an OX client) and the Delta Chat companion (chatmail's `chatmail_companion`, mail-0.md "Companion", which also speaks XEP-0027 for Dino) write them; the package `tacky::xmpp::chatmail::ox` does both forms with no session, for a gateway's companion. Missing: rooms, a host verb and chat routing for sending. Tried against a scripted server only. | 🔵 MOSTLY |
 | XEP-0377 | **Spam Reporting.** Version 0.4.1. Since 1.1.9 `blocking report -jid -reason spam|abuse ?-text? ?-ids? ?-report_origin? ?-third_party?` blocks the JID (XEP-0191) with a `<report xmlns='urn:xmpp:reporting:1'/>` in the block item: the reason, the user's text (2000 characters at most), a `<stanza-id/>` per reported message (XEP-0359 server ids, at most 64, `by` the reported bare JID as the XEP's example has it) and the processing opt-ins `<report-origin/>` and `<third-party/>` only when the user gives them; the report rides along only when the server's disco#info names urn:xmpp:reporting:1, else the JID is blocked alone, and the answer (`reported` or `blocked`) says which. blocking.tcl's `reporting::` procs build and read it, tested on the XEP's examples. Nothing is advertised (a server feature). Not done: reading reports (a server's job). | 🔵 MOSTLY |
 | XEP-0379 | **Pre-Authenticated Subscription.** CSPRNG invite tokens with expiry, strict `xmpp:` URI decoding, auto-approve (on arrival) and reciprocate. | 🔵 MOSTLY |
 | XEP-0380 | **Explicit Message Encryption.** A message encrypted with something this client cannot read (OpenPGP, OTR, an unknown method) is stored as a notice naming it (since 1.2.9 once, a name the peer gives with its controls and invisible format characters taken out and cut at 64 characters; interop#29 B7-6); the hint is never trusted for the lock state. Every OMEMO message with a payload carries the hint naming the profile sent (OMEMO 2's whenever a :2 element is there, else 0.3's); an empty OMEMO 2 message (a heartbeat, a heal) names OMEMO 2 too. Since 1.2.4 the stored record of a message we sent (raw_xml, a host's "View XML") names the profile its wire stanza went out in, not 0.3's always (interop#9 M27). Every OTR secret chat stanza names OTR (`urn:xmpp:otr:0`). An encrypted Delta Chat mail (urn:tacky:mail:0) names OpenPGP (`urn:xmpp:openpgp:0`); its row's lock is the decrypted state, never the hint. | 🔵 MOSTLY |

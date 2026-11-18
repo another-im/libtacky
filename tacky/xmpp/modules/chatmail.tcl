@@ -3,8 +3,9 @@
 # (docs/protocol/mail-0.md). The user's bare JID is their mail address; a
 # Delta Chat contact bob@example.org is the JID bob\40example.org@D, a group
 # the room <group id>@D. The gateway is a courier: this module composes and
-# reads the chatmail MIME (tacky::xmpp::chatmail), encrypts and decrypts it
-# with the account's OpenPGP key (ox.tcl, tacky::crypto::openpgp), keeps the
+# reads the chatmail MIME (tacky::xmpp::chatmail; its `decrypt` the rules
+# of who signed a mail), encrypts and decrypts it with the account's OpenPGP
+# key (ox.tcl, tacky::crypto::openpgp), keeps the
 # Autocrypt peer state, runs SecureJoin and the groups' rules, and renders
 # what a mail says into the ordinary message store as the XEPs would: a
 # decrypted mail becomes a plaintext stanza (openpgp_decrypted, as matrix.tcl
@@ -48,14 +49,17 @@
 #   OnSetting KEY VALUE    mail_enabled, chatmail_companion
 #
 # Companion mode (installation setting chatmail_companion, default off;
-# mail-0.md "Companion"): the device translates for the user's OpenPGP
+# mail-0.md "Companion", the device's companion; the gateway has its own for
+# users who opt in there, on the same packages): the device translates for
+# the user's OpenPGP
 # clients, which share the account's key but not the chatmail MIME: Gajim
 # and Profanity speak XEP-0374 (`ox`, what any true value means), Dino
 # XEP-0027 (`legacy`); `both` relays in both forms. Every decrypted 1:1
 # mail from a contact (live, or from the archive since the companion was
 # on) goes again to our own key -- a XEP-0374 <signcrypt/> (ox signcrypt),
 # its files uploaded anew as XEP-0454 aesgcm:// urls; or XEP-0027's
-# <x xmlns='jabber:x:encrypted'/> of the text, a file as the https url of
+# <x xmlns='jabber:x:encrypted'/> of the text (both forms built by
+# tacky::xmpp::chatmail::ox), a file as the https url of
 # an OpenPGP message named <file>.pgp -- in the hint <relay from='ADDR'
 # id='ox-MSGID'> (pgp-MSGID for XEP-0027) to the contact's JID, which the
 # gateway turns into a message from the contact (MaybeRelay, Relay). The
@@ -140,6 +144,7 @@ snit::type tacky_chatmail {
         set store [$client store]
         set accountId [$client account_id]
         package require tacky::xmpp::chatmail
+        package require tacky::xmpp::chatmail::ox
         catch {package require tacky::crypto}
         # tacky::crypto has the ensemble in every build; `available` says
         # whether the build carries OpenPGP (WITH_OPENPGP). The suites'
@@ -665,74 +670,32 @@ snit::type tacky_chatmail {
             return [$self Unreadable $stanza $ct]
         }
         if {$ct eq ""} { return "" }
-        # The keys a signature may be by: ours for our own mail, else the
-        # sender's verified and Autocrypt keys -- never a gossiped one (H3).
-        set verify {}
-        set verified ""
+        # The rules of who signed (chatmail::decrypt): ours for our own mail,
+        # else the sender's verified and Autocrypt keys, the mail's own
+        # Autocrypt key for a first contact; the inner From the sender's.
+        set a [list -sender $sender -own $own]
         if {$own || $sender eq [$self Me]} {
-            lappend verify [$client ox public]
+            lappend a -self [$client ox public]
         } else {
-            set st [$self Peer $sender]
-            set verified [dict get $st verified_key]
-            foreach k {verified_key public_key} {
-                if {[dict get $st $k] ne ""} { lappend verify [dict get $st $k] }
+            lappend a -peer [$self Peer $sender]
+        }
+        if {[catch {::tacky::xmpp::chatmail decrypt $ct $sec {*}$a} o]} {
+            if {[lindex $::errorCode 1] eq "DECRYPT"} {
+                jlog inform "chatmail: a mail from $sender does not open"
+                return [$self Unreadable $stanza "the message could not be decrypted"]
             }
-        }
-        if {[catch {::tacky::crypto::openpgp decrypt $ct -key $sec -max $::tacky::xmpp::chatmail::mime::MAX_BYTES -verify $verify} d]} {
-            jlog inform "chatmail: a mail from $sender does not open"
-            return [$self Unreadable $stanza "the message could not be decrypted"]
-        }
-        # A stored key that is no key (the binding's `skipped`) goes.
-        if {!$own && $sender ne [$self Me]} {
-            foreach i [dict getdef $d skipped {}] { $self DropKey $sender [lindex $verify $i] }
-        }
-        # H1: an encrypted mail's headers are the inner ones alone; nothing
-        # the gateway wrote outside fills one in.
-        if {[catch {::tacky::xmpp::chatmail read [dict get $d plain] {}} r]} {
             jlog inform "chatmail: a mail from $sender does not parse: [lindex $::errorCode 2]"
             return [$self Unreadable $stanza "the message could not be read"]
         }
+        # A stored key that is no key (the binding's `skipped`) goes.
+        if {!$own && $sender ne [$self Me]} {
+            foreach k [dict get $o skipped] { $self DropKey $sender $k }
+        }
+        set r [dict get $o read]
         if {[dict get $r msgid] eq ""} { dict set r msgid [xsearch $mail -get @id] }
-        # The signer counts only with a signature that verified (signed_by
-        # alone is an unverified claim); SIGNERKEY the key that verified it.
-        set signer ""
-        set signerKey ""
-        if {[dict get $d valid]} {
-            set signer [string toupper [dict get $d signed_by]]
-            foreach k $verify {
-                if {![catch {::tacky::crypto::openpgp fingerprint $k} f] && [string toupper $f] eq $signer} {
-                    set signerKey $k
-                }
-            }
-            if {$signerKey eq ""} { set signer "" }
-        }
-        # AUTHORIZED: the signer is a key known before this mail (the
-        # verified one, or the Autocrypt key we held): only such a mail may
-        # change a group or gossip keys (N1).
-        set authorized [expr {$signer ne ""}]
-        # A first contact's (or an unverified contact's changed) key: the
-        # mail's own inner, signed Autocrypt header for the sender, checked
-        # by opening the mail again against that key alone -- never for a
-        # sender with a verified key (only that key speaks for them), and
-        # only for a key not tried already (N2). Such a signer is a plain
-        # Autocrypt key change: it signs the row, it authorizes nothing.
-        if {$signer eq "" && !$own && $verified eq ""} {
-            set ac [::tacky::xmpp::chatmail::autocrypt parse [dict get $r autocrypt]]
-            if {$ac ne "" && [dict get $ac addr] eq $sender && [dict get $ac keydata] ni $verify
-                    && ![catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]} f]
-                    && ![catch {::tacky::crypto::openpgp decrypt $ct -key $sec -max $::tacky::xmpp::chatmail::mime::MAX_BYTES -verify [list [dict get $ac keydata]]} d2]
-                    && [dict get $d2 valid]} {
-                set signer [string toupper $f]
-                set signerKey [dict get $ac keydata]
-            }
-        }
-        # The inner From is the sender's own word; the envelope is the
-        # gateway's. A mismatch is a forwarded or forged message: unsigned.
-        if {!$own && [dict get $r from addr] ne $sender} {
-            set signer ""
-            set signerKey ""
-            set authorized 0
-        }
+        set signer [dict get $o signer]
+        set signerKey [dict get $o signer_key]
+        set authorized [dict get $o authorized]
         # M1 in a room: a nick that is an address must be the signer's.
         if {!$own && [xsearch $stanza -get @type] eq "groupchat"} {
             set nick [Unescape [jid resource [xsearch $stanza -get @from]]]
@@ -1946,8 +1909,8 @@ snit::type tacky_chatmail {
         if {$form eq "legacy"} {
             set enc 0
             append name .pgp
-            if {[catch {::tacky::crypto::openpgp encrypt $data -to [list [$client ox public]] \
-                    -sign [$client ox secret] -format v1} data]} {
+            if {[catch {::tacky::xmpp::chatmail::ox file_encrypt $data [list [$client ox public]] \
+                    [$client ox secret]} data]} {
                 $self OnRelayFileFailed $form $to $sender $msgid $text $rest $urls "" $data
                 return
             }
@@ -1997,8 +1960,7 @@ snit::type tacky_chatmail {
             if {$form eq "legacy"} {
                 set el [$self LegacyEncrypt $body]
             } else {
-                set payload [list [j body -body $body]]
-                if {$url ne ""} { lappend payload [j x -ns jabber:x:oob { j url -body $url }] }
+                set payload [::tacky::xmpp::chatmail::ox payload $body $url]
                 if {[catch {$client ox signcrypt [list [$self Me]] $payload} el]} { set el "" }
             }
             if {$el eq ""} {
@@ -2009,27 +1971,14 @@ snit::type tacky_chatmail {
         }
     }
 
-    # XEP-0027: TEXT encrypted to our own key and signed (SEIPDv1, -format
-    # v1: GnuPG's clients read no SEIPDv2), ASCII armor
-    # without its header and footer lines, in <x xmlns='jabber:x:encrypted'/>.
+    # XEP-0027: TEXT encrypted to our own key and signed, in <x
+    # xmlns='jabber:x:encrypted'/> (ox::legacy_encrypt), "" when it fails.
     method LegacyEncrypt {text} {
-        if {[catch {::tacky::crypto::openpgp armor [::tacky::crypto::openpgp encrypt \
-                [encoding convertto utf-8 $text] -to [list [$client ox public]] -sign [$client ox secret] -format v1]} a]} {
+        if {[catch {::tacky::xmpp::chatmail::ox legacy_encrypt $text [list [$client ox public]] \
+                [$client ox secret]} el]} {
             return ""
         }
-        j x -ns $::tacky::xmpp::client::chatmail::NS_LEGACY -body [LegacyBody $a]
-    }
-    proc LegacyBody {armor} {
-        set lines [split [string trim $armor] \n]
-        set lines [lrange $lines 1 end-1]
-        # The armor headers end at the first empty line.
-        set i [lsearch -exact $lines ""]
-        if {$i >= 0} { set lines [lrange $lines [expr {$i + 1}] end] }
-        join $lines \n
-    }
-    # The bytes of an <x xmlns='jabber:x:encrypted'/> as armor again.
-    proc LegacyArmor {body} {
-        return "-----BEGIN PGP MESSAGE-----\n\n[string trim $body]\n-----END PGP MESSAGE-----\n"
+        return $el
     }
 
     # The carbon of an OpenPGP message our other device sent to a contact:
@@ -2056,28 +2005,18 @@ snit::type tacky_chatmail {
                 jlog warn "chatmail: an OX message of ours not signed by our key, or for another, not mailed"
                 return
             }
-            foreach n [dict get $r payload] {
-                if {[dict get $n tag] eq "body" && [dict getdef $n ns ""] eq ""} { set text [dict get $n body] }
-                if {[dict get $n tag] eq "x" && [dict getdef $n ns ""] eq "jabber:x:oob"} {
-                    set u [xsearch $n url -get body]
-                    if {$u ne ""} { lappend urls $u }
-                }
-            }
-            if {$text in $urls} { set text "" }
+            set c [::tacky::xmpp::chatmail::ox content [dict get $r payload]]
+            set text [dict get $c text]
+            set urls [dict get $c urls]
         } else {
-            if {[catch {::tacky::crypto::openpgp dearmor [LegacyArmor [dict get [LegacyEl $stanza] body]]} ct]
-                    || [catch {::tacky::crypto::openpgp decrypt $ct \
-                    -key [$client ox secret] -max $::tacky::xmpp::client::ox::SIGNCRYPT_MAX} d]
-                    || [catch {encoding convertfrom -profile strict utf-8 [dict get $d plain]} text]} {
+            # Dino's file in a legacy chat comes as the url of an OpenPGP
+            # message (ox::legacy_decrypt's urls).
+            if {[catch {::tacky::xmpp::chatmail::ox legacy_decrypt [LegacyEl $stanza] [$client ox secret]} c]} {
                 jlog inform "chatmail: an XEP-0027 message of ours does not open"
                 return
             }
-            # Dino's file in a legacy chat: the url of an OpenPGP message.
-            set t [string trim $text]
-            if {[regexp -nocase {^https://\S+\.pgp$} $t]} {
-                set urls [list $t]
-                set text ""
-            }
+            set text [dict get $c text]
+            set urls [dict get $c urls]
         }
         if {$text eq "" && ![llength $urls]} return
         if {[$self Seen oxout $xid]} return
@@ -2114,11 +2053,10 @@ snit::type tacky_chatmail {
         }
         set name [file tail [lindex [split [lindex [split $u #] 0] ?] 0]]
         if {[regexp -nocase {^https://} $u] && [string match -nocase *.pgp $name]} {
-            if {[catch {::tacky::crypto::openpgp decrypt $data -key [$client ox secret]} d]} {
+            if {[catch {::tacky::xmpp::chatmail::ox file_decrypt $data [$client ox secret]} data]} {
                 $self OnOxFileFailed $job $urls "the file does not open"
                 return
             }
-            set data [dict get $d plain]
             set name [string range $name 0 end-4]
         }
         if {$name eq ""} { set name file }

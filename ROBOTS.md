@@ -218,6 +218,13 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
+  `tacky/xmpp/chatmail/` is likewise free of any session or store:
+  `tacky::xmpp::chatmail` (Delta Chat's MIME, Autocrypt peer state as a
+  dict, SecureJoin codes and steps, groups, `decrypt` with the signer
+  rules) and `tacky::xmpp::chatmail::ox` (XEP-0374 and XEP-0027 on keys and
+  bytes); the ox and chatmail modules hold them to the account's key, a
+  gateway's companion uses them with its own (tests/tcl/test_chatmail_package.tcl
+  loads them in a bare tackyd).
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
