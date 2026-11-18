@@ -4689,6 +4689,11 @@ snit::type tacky_message {
                 accept  { if {$own} { set to elsewhere } }
                 reject  { if {$own} { set to declined } }
             }
+            # Another device of ours answered a direct Jingle session's
+            # invite: its ring here stops (since 1.3.0, R13-XEP-2).
+            if {$own && $tag in {accept reject} && $room eq ""} {
+                catch {$client calls OnInviteAnsweredElsewhere $chatJid [dict get $r id]}
+            }
             set moved [expr {$tag in {accept left retract}}]
             if {$moved && $room ne ""} { catch {$client groupcall ForgetLiveness $room} }
             if {$to ne "" && $state eq ""} {
@@ -12508,7 +12513,7 @@ snit::type tacky_message {
         # fallback) or an answer naming one is told to the meetings module
         # too. A sealed one is told once it is opened (Open), its envelope's
         # and never what lies beside the ciphertext (since 1.3.0).
-        if {!$sealed} { $self ObserveMeeting $chatJid $msgNode }
+        if {!$sealed} { $self ObserveMeeting $chatJid $msgNode [lindex $ids 0] }
         # XEP-0482 answers to a call invite patch that invite's row, and are
         # never stored themselves; one naming no invite is dropped.
         foreach tag {accept reject retract left} {
@@ -12619,12 +12624,14 @@ snit::type tacky_message {
 
     # A message carrying XEP-0482 call-invites elements, told to meetings.tcl
     # (Classify, Open).
-    method ObserveMeeting {chatJid msgNode} {
+    # $serverId is the archive's stanza-id Classify trusted (a room's names
+    # an invitation there, XEP-0482 0.1.0 section 3.1).
+    method ObserveMeeting {chatJid msgNode {serverId ""}} {
         if {![$client has meetings]
                 || ![llength [xsearch $msgNode * -ns urn:xmpp:call-invites:0]]} return
         set sender [$self resolveSender $chatJid $msgNode]
         if {[catch {$client meetings Observe $chatJid $msgNode \
-                [dict get $sender is_own] $LiveUndelayed} err]} {
+                [dict get $sender is_own] $LiveUndelayed $serverId} err]} {
             jlog warn "meetings: $err"
         }
     }
@@ -12702,7 +12709,7 @@ snit::type tacky_message {
                 }
             }
         }
-        if {$sealed} { $self ObserveMeeting $chatJid $msgNode }
+        if {$sealed} { $self ObserveMeeting $chatJid $msgNode $serverId }
         # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
         # read as it was opened, is the instance's and never a row.
         if {[$client has webxdc]
@@ -15140,8 +15147,14 @@ proc ParseCallInvite {msgNode} {
         if {![regexp {^[A-Za-z0-9._~:@+=/-]{1,128}$} $sid]} { return "" }
         set peer [xsearch $jn -get @jid]
         if {$peer ne "" && [jid resource $peer] eq ""} { return "" }
-        if {$peer eq ""} { set peer [xsearch $msgNode -get @from] }
+        set from [xsearch $msgNode -get @from]
+        if {$peer eq ""} { set peer $from }
         if {$peer eq "" || ![jid valid $peer]} { return "" }
+        # The jid is the inviter's word: only one of the inviter's own
+        # resources is taken, so the session's peer is the account the
+        # stranger rule judged and <Incoming> names (R13-XEP-1). An
+        # invite naming another account is no call invite.
+        if {$from eq "" || ![jid valid $from] || ![jid matches-bare $peer $from]} { return "" }
         return [dict create kind call room "" id [xsearch $inv -get @id] \
             video $video sid $sid peer $peer jingle_jid [xsearch $jn -get @jid]]
     }

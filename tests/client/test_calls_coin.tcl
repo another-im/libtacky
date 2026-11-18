@@ -270,3 +270,28 @@ test coin-the-wire-types-the-conference \
         list [string match {*"focus":false*} $j] [string match {*"version":1,*} $j] \
             [string match {*"user_count":3*} $j] [string match {*"users":\[\{*} $j]
     } -result {1 1 1 1}
+
+proc coin_log_capture {record} { lappend ::coin_log [dict get $record -text] }
+
+test coin-a-document-of-many-bad-users-is-scanned-to-a-bound-and-logged-once \
+    {R13-XEP-12: past coin::MaxScan users nothing more of a document is read (a good user after 2000 bad ones is not kept), and what was dropped is one log line, not one a user} \
+    {*}$coin_env -body {
+        set users ""
+        for {set i 0} {$i < 2000} {incr i} { append users "<user entity='mailto:u$i@x'/>" }
+        append users "<user entity='xmpp:ok@x'/>"
+        set ::coin_log {}
+        set saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -logproc coin_log_capture -defaultlevel debug
+        set info [coin::parse_info [coin_doc "" 1 full $users]]
+        jlog configure -logproc [lindex $saved 0] -defaultlevel [lindex $saved 1]
+        set lines [lsearch -all -inline $::coin_log {coin: *}]
+        list [dict get $info users] [llength $lines] \
+            [string match "coin: $::coin::MaxScan conference user*" [lindex $lines 0]]
+    } -result {{} 1 1}
+
+test coin-a-user-uri-with-a-control-character-is-dropped \
+    {a sip: or tel: entity with a CR, LF or other control character in its rest is no call URI} \
+    {*}$coin_env -body {
+        list [coin::user_uri "sip:alice@example.com"] [coin::user_uri "sip:alice@example.com\r\nBob"] \
+            [coin::user_uri "tel:+1\n555"] [coin::user_uri "sip:a\x01b@x"]
+    } -result {1 0 0 0}

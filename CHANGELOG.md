@@ -257,10 +257,23 @@ Host-visible
   `calls reject` answer it with XEP-0482's `<accept/>` and `<reject/>`
   and the session-initiate with that sid is taken as after a proceed.
   `groupcall join` on such a row says to use `calls accept`.
+- XEP-0482: an invite to a direct Jingle session whose `<jingle jid/>`
+  names another account than the inviter's is no call invite (no row,
+  no ring): the session's peer is always the account the stranger rule
+  (`calls_from_strangers`, which governs these invites too) judged and
+  `calls <Incoming>` names.
+- XEP-0482: another device of ours accepting or rejecting an invite to a
+  direct Jingle session stops its ring here at once (`calls <Ended>`
+  outcome `other_device`, no missed call), and `calls accept` here can
+  no longer send a second `<accept/>`.
 - XEP-0298: a conference-info user whose entity is not an `xmpp:`,
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
   a log line.
+- XEP-0298: a conference-info document is read to its first 1024 users,
+  kept or dropped (256 kept at most, as before), its dropped users told
+  in one log line, and a user entity with a control character in it is
+  dropped.
 - XEP-0507: a video content's categories are written as RFC 4796's
   `a=content:` into the SDP handed to the media backend, and an SDP's
   `a=content:` (a Matrix peer's) is read as the video's categories, so
@@ -273,6 +286,16 @@ Host-visible
 - XEP-0483: meeting invitations, sent and received (the newest 256),
   are kept in the account's store, so `<Answered>` and `<Retracted>`
   after a restart are still told and `accept` still carries the meeting.
+- XEP-0483: `meetings accept`, `reject`, `leave` and `retract` naming a
+  known invitation with `-jid` another chat than its own are refused
+  (`MEETINGS NOT_FOUND`), nothing sent: the meeting's URL, its bearer
+  secret, and an answer in the clear never go to another chat.
+- XEP-0483: invitations are named as XEP-0482 0.1.0 section 3.1 has
+  answers name them: in a room the room's stanza-id, elsewhere the
+  origin-id, else the message id. `meetings <Invited>` in a room tells
+  the stanza-id (it told the message id), our answers name it, and an
+  answer to our invitation to a room naming its stanza-id is
+  `<Answered>`; an answer naming the message id still finds it.
 - XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
   go inside an OMEMO 2 envelope as group call invites do (the invite
   with XEP-0384's fallback body beside it) instead of being refused;

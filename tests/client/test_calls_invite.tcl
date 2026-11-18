@@ -204,3 +204,49 @@ test invite-a-muji-invite-is-still-a-group-call \
         }]
         list [inv_rows] [inv_named <Incoming>]
     } -result {{{g1 call@muc.example.com {} pending {Group call}}} {}}
+
+test invite-a-jingle-jid-of-another-bare-jid-does-not-ring \
+    {an invite whose <jingle jid/> names another account than the inviter (R13-XEP-1) is no call invite: no call_invite row, no <Incoming>, no call, and a session-initiate from the named JID with that sid is unknown-session} \
+    {*}$inv_env -body {
+        c.conn feed [inv_invite inv10 tk-j10 stranger@evil.example/x]
+        set rows [inv_rows]
+        set incoming [inv_named <Incoming>]
+        set ::INV_PEER stranger@evil.example/x
+        c.conn feed [inv_initiate tk-j10 0]
+        set ::INV_PEER peer@example.com/phone
+        list $rows $incoming [dict exists [calls_state] tk-j10] [inv_ack si1]
+    } -result {{} {} 0 error}
+
+# A carbon of our other device's XEP-0482 answer $tag (accept or reject)
+# to invite $id in the peer's chat.
+proc inv_own_answer {tag id sid} {
+    j message -from user@test.example.com -to user@test.example.com/res {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -id own-$id -from user@test.example.com/phone -to peer@example.com {
+                    j $tag -ns $::NS_CI -id $id {
+                        if {$tag eq "accept"} { j jingle -ns $::NS_CI -sid $sid }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test invite-our-other-devices-accept-stops-the-ring \
+    {our other device's carbon-copied <accept id/> (R13-XEP-2) ends the ring here as answered elsewhere (other_device, no missed call), the row reads elsewhere, and accept here refuses: no second <accept/> goes out} \
+    {*}$inv_env -body {
+        c.conn feed [inv_invite inv11 tk-j11]
+        c.conn feed [inv_own_answer accept inv11 tk-j11]
+        set ended [lrange [lindex [inv_named <Ended>] 0] 0 4]
+        set err [catch {c.calls accept -sid tk-j11}]
+        list $ended [dict exists [calls_state] tk-j11] [lindex [inv_rows] 0 3] $err [inv_answers]
+    } -result {{<Ended> -sid tk-j11 -outcome other_device} 0 elsewhere 1 {}}
+
+test invite-our-other-devices-reject-stops-the-ring \
+    {our other device's carbon-copied <reject id/> ends the ring here as other_device, the row reads declined} \
+    {*}$inv_env -body {
+        c.conn feed [inv_invite inv12 tk-j12]
+        c.conn feed [inv_own_answer reject inv12 tk-j12]
+        list [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j12] [lindex [inv_rows] 0 3]
+    } -result {{<Ended> -sid tk-j12 -outcome other_device} 0 declined}

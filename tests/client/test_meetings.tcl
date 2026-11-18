@@ -474,3 +474,73 @@ test meetings-the-kept-invitations-are-bounded \
         set keys [dict keys [[$::_client store] module_prefix [$::_client account_id] meetings inv:]]
         list [llength $keys] [expr {"inv:inv-3" in $keys}] [expr {"inv:inv-4" in $keys}] [expr {"inv:inv-259" in $keys}]
     } -result {256 0 1 1}
+
+test meetings-an-answer-to-another-chat-than-the-invitations-is-refused \
+    {accept, reject and leave naming juliet's clear invitation with -jid another chat (R13-XEP-3) are refused MEETINGS NOT_FOUND and write nothing, so its meeting URL never reaches that chat; to juliet the accept still goes with it} \
+    {*}$mt_common -body {
+        $::_client conn feed [j message -type chat -id invite_31 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+            }
+        }]
+        update
+        $::_client conn clear
+        set out {}
+        foreach verb {accept reject leave} {
+            set c [catch {$::_client meetings $verb -jid benvolio@montague.tld -id invite_31} msg opts]
+            lappend out $c [dict getdef $opts -errorcode ""]
+        }
+        lappend out [llength [mt_written message]]
+        tacky meetings accept -acc $acc -jid juliet@capulet.example -id invite_31
+        set m [lindex [mt_written message] end]
+        lappend out [xsearch $m -get @to] [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri]
+    } -result [list 1 {MEETINGS NOT_FOUND} 1 {MEETINGS NOT_FOUND} 1 {MEETINGS NOT_FOUND} 0 juliet@capulet.example $URL]
+
+test meetings-in-a-room-an-answer-naming-the-rooms-stanza-id-is-told \
+    {XEP-0482 section 3.1 (R13-XEP-11): our invitation to a room, once the room reflects it with its stanza-id, is answered by that id (<Answered> naming the id invite gave) and our retract names it; a room occupant's invitation is <Invited> by the room's stanza-id, our accept names it, and its retract by either id is told} \
+    {*}$mt_common -body {
+        mt_join_room
+        set id [tacky meetings invite -acc $acc -jid room@muc.example.com -url $URL -type jitsi]
+        $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/me {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi
+            }
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -id room-sid-1 -by room@muc.example.com
+        }]
+        $::_client conn feed [j message -type groupchat -id bob-a1 -from room@muc.example.com/bob {
+            j accept -ns $::NS_CI -id room-sid-1
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id room-sid-2 -by room@muc.example.com
+        }]
+        update
+        $::_client conn clear
+        tacky meetings retract -acc $acc -jid room@muc.example.com -id $id
+        set ours [lindex [mt_written message] end]
+        set out [list [string map [list $id ID] $::mt_events] \
+            [xsearch $ours retract -ns $NS_CI -get @id]]
+        set ::mt_events {}
+        $::_client conn feed [j message -type groupchat -id bob-inv -from room@muc.example.com/bob {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi
+            }
+            j origin-id -ns urn:xmpp:sid:0 -id bob-inv
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id room-sid-3 -by room@muc.example.com
+        }]
+        update
+        $::_client conn clear
+        tacky meetings accept -acc $acc -jid room@muc.example.com -id room-sid-3
+        set acc1 [lindex [mt_written message] end]
+        $::_client conn feed [j message -type groupchat -id bob-r -from room@muc.example.com/bob {
+            j retract -ns $::NS_CI -id room-sid-3
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id room-sid-4 -by room@muc.example.com
+        }]
+        update
+        lappend out [lmap e $::mt_events { lrange $e 0 4 }] [xsearch $acc1 accept -ns $NS_CI -get @id]
+    } -result {{{Answered -jid room@muc.example.com?join -id ID -answer accept}} room-sid-1 {{Invited -jid room@muc.example.com?join -id room-sid-3} {Retracted -jid room@muc.example.com?join -id room-sid-3}} room-sid-3}

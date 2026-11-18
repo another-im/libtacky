@@ -29,7 +29,9 @@
 # since 1.3.0 a user whose entity is not an xmpp:, sip:, sips: or tel: URI
 # (coin::user_uri: RFC 3986's scheme and a non-empty rest, an xmpp: one
 # read by the RFC 5122 reader to a valid JID) is dropped from the document
-# with a log line, never handed on. Whose a URI is, and whether the mixer
+# with a log line (one a document), never handed on; one with a control
+# character in it is dropped too, and at most MaxScan users of a document
+# are read, kept or not. Whose a URI is, and whether the mixer
 # may say so, is still the implementation's to judge, not the parser's.
 #   coin::user_uri entity           -> 1 when a user's entity may be kept
 
@@ -41,6 +43,9 @@ namespace eval coin {
     variable MaxUsers 256
     variable MaxEndpoints 16
     variable MaxMedia 16
+    # The <user/>s read of one document, kept or dropped: dropped ones do
+    # not count against MaxUsers, but past this many nothing more is read.
+    variable MaxScan [expr {4 * 256}]
 }
 
 proc coin::focus_node {isfocus} {
@@ -125,6 +130,9 @@ proc coin::UserNode {u} {
 }
 
 proc coin::user_uri {entity} {
+    # No control character anywhere: a CR or LF in a sip: or tel: rest
+    # would ride into a host's display.
+    if {[regexp {[[:cntrl:]]} $entity]} { return 0 }
     if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*):(.+)$} $entity -> scheme rest]} { return 0 }
     switch -- [string tolower $scheme] {
         sip - sips - tel { return [expr {[string trim $rest] ne ""}] }
@@ -142,6 +150,7 @@ proc coin::parse_info {node} {
     variable MaxUsers
     variable MaxEndpoints
     variable MaxMedia
+    variable MaxScan
     if {[dict get $node tag] ne "conference-info" || [dict get $node ns] ne $NS_INFO} {
         set node [lindex [xsearch $node conference-info -ns $NS_INFO] 0]
         if {$node eq ""} { return "" }
@@ -156,11 +165,14 @@ proc coin::parse_info {node} {
     set users [lindex [xsearch $node users -ns $NS_INFO] 0]
     if {$users eq ""} { return $info }
     set kept 0
-    foreach u [xsearch $users user -ns $NS_INFO] {
+    set dropped 0
+    set first ""
+    foreach u [lrange [xsearch $users user -ns $NS_INFO] 0 $MaxScan-1] {
         if {$kept >= $MaxUsers} break
         set uentity [xsearch $u -get @entity]
         if {![user_uri $uentity]} {
-            jlog debug "coin: a conference user whose entity is no xmpp:, sip:, sips: or tel: URI dropped: [string range $uentity 0 80]"
+            if {!$dropped} { set first $uentity }
+            incr dropped
             continue
         }
         incr kept
@@ -183,6 +195,10 @@ proc coin::parse_info {node} {
         }
         dict lappend info users [dict create entity $uentity \
             state $ustate display [Text $u display-text] endpoints $eps]
+    }
+    # One line a document, however many it dropped.
+    if {$dropped} {
+        jlog debug "coin: $dropped conference user(s) whose entity is no xmpp:, sip:, sips: or tel: URI dropped, the first: [string map {\r \\r \n \\n} [string range $first 0 80]]"
     }
     return $info
 }
