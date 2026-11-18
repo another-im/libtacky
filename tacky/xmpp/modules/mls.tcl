@@ -184,7 +184,7 @@ snit::type tacky_mls {
             dict for {room v} $kept {
                 if {[catch {dict size $v}]} continue
                 set r [$self Fresh]
-                foreach k {on disabled left joined last_commit} {
+                foreach k {on disabled left joined last_commit seen} {
                     if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
                 }
                 dict set Rooms $room $r
@@ -199,6 +199,7 @@ snit::type tacky_mls {
         foreach room [dict keys $Rooms] {
             catch {after cancel [dict get $Rooms $room hello_timer]}
             catch {after cancel [dict get $Rooms $room contest_timer]}
+            catch {after cancel [dict get $Rooms $room await_timer]}
         }
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
     }
@@ -208,7 +209,7 @@ snit::type tacky_mls {
             held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
-            contested 0 contest_timer ""
+            contested 0 contest_timer "" seen 0 awaiting 0 await_timer ""
     }
 
     method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
@@ -245,8 +246,9 @@ snit::type tacky_mls {
     method SaveRooms {} {
         set out {}
         dict for {room r} $Rooms {
-            if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0} continue
-            dict set out $room [dict filter $r key on disabled left joined last_commit]
+            if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0
+                    && ![dict get $r seen]} continue
+            dict set out $room [dict filter $r key on disabled left joined last_commit seen]
         }
         catch {$self Store rooms $out}
     }
@@ -576,9 +578,13 @@ snit::type tacky_mls {
         $self Device
         if {!$Published} { catch {$self TopUp} }
         set r [$self Room $room]
+        # Whether the room may have a group already: this device held one,
+        # said hello, or saw the room's MLS traffic (Gate).
+        set known [expr {[dict get $r joined] >= 0 || [dict get $r disabled]
+            || [dict get $r hello_n] > 0 || [dict get $r seen]}]
         dict set r disabled 0
         dict set Rooms $room $r
-        $self Gather $room [mymethod Gate $room $opts(-command) $onerror]
+        $self Gather $room [mymethod Gate $room $opts(-command) $onerror $known]
         return
     }
 
@@ -591,7 +597,7 @@ snit::type tacky_mls {
         return -code error $text
     }
 
-    method Gate {room command onerror} {
+    method Gate {room command onerror {known 0}} {
         if {[$self Has $room]} {
             $self TurnOn $room
             if {$command ne ""} { {*}$command "" }
@@ -628,9 +634,42 @@ snit::type tacky_mls {
             if {$onerror ne ""} { {*}$onerror too_many_devices }
             return
         }
-        dict set Rooms $room creating 1
-        $self TurnOn $room
+        if {!$known} {
+            dict set Rooms $room creating 1
+            $self TurnOn $room
+        } else {
+            # A room that may have a group: a second one made at epoch 0
+            # would split it for good (the others ignore its commit and
+            # refuse its welcome). This device says hello and waits; the
+            # group is made only when no welcome came (Unawaited).
+            dict set Rooms $room creating 0
+            $self TurnOn $room
+            $self Await $room
+        }
         if {$command ne ""} { {*}$command "" }
+    }
+
+    method Await {room} {
+        set r [dict get $Rooms $room]
+        catch {after cancel [dict get $r await_timer]}
+        dict set r awaiting 1
+        dict set r await_timer [after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
+        dict set r hello_n 0
+        dict set Rooms $room $r
+        $self HelloMaybe $room
+    }
+
+    # No welcome came while this device waited after `enable`: nobody holds
+    # the room's group, and this device makes it.
+    method Unawaited {room} {
+        if {![dict exists $Rooms $room] || ![dict get $Rooms $room awaiting]} return
+        catch {after cancel [dict get $Rooms $room await_timer]}
+        dict set Rooms $room await_timer ""
+        dict set Rooms $room awaiting 0
+        if {![dict get $Rooms $room on] || [$self Has $room]} return
+        jlog inform "mls: $room: no welcome came; this device makes the room's group"
+        dict set Rooms $room creating 1
+        $self Decide $room
     }
 
     method TurnOn {room} {
@@ -652,6 +691,9 @@ snit::type tacky_mls {
         dict set Rooms $room disabled 1
         dict set Rooms $room creating 0
         dict set Rooms $room held {}
+        catch {after cancel [dict get $Rooms $room await_timer]}
+        dict set Rooms $room awaiting 0
+        dict set Rooms $room await_timer ""
         $self SaveRooms
         if {[$self Has $room]} { $self SendMarker $room leave }
         foreach stanza $held { catch {$client write $stanza} }
@@ -1172,6 +1214,7 @@ snit::type tacky_mls {
         set type [xsearch $mls -get @type]
         set isMam [expr {$ts ne "" && $ts != 0}]
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
+        if {$type ne "welcome" && [xsearch $msgNode -get @type] eq "groupchat"} { $self Seen $from }
         if {$type in {hello rejoin leave}} {
             if {[$self Usable]} { $self OnMarker $from $type $mls $msgNode $isMam }
             return ""
@@ -1284,6 +1327,14 @@ snit::type tacky_mls {
         dict set msgNode mls_decrypted 1
         dict set msgNode sender_fp [$client omemo Fingerprint $jid $dev]
         return $msgNode
+    }
+
+    # The room's MLS traffic was seen: it may have a group (enable, Gate).
+    method Seen {room} {
+        if {[dict exists $Rooms $room] && [dict get $Rooms $room seen]} return
+        if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
+        dict set Rooms $room seen 1
+        $self SaveRooms
     }
 
     # One this device cannot read, not being in the group (or having no MLS):
@@ -1405,6 +1456,9 @@ snit::type tacky_mls {
         catch {after cancel [dict get $r contest_timer]}
         dict set r contest_timer ""
         dict set r contested 0
+        catch {after cancel [dict get $r await_timer]}
+        dict set r await_timer ""
+        dict set r awaiting 0
         dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
         dict set r last_commit [$self Now]
         if {![dict get $r disabled]} { dict set r on 1 }

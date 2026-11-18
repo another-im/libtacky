@@ -353,6 +353,10 @@ Host-visible
   commit, an application message sent as `commit` is opened, and a commit
   of ours that no longer applies when the room hands it back no longer
   leaves what is sent to the room waiting until a restart (mls-0.md §3.3).
+  `enable` on a device that is out of a room's existing group (it held
+  one, turned MLS off, said `hello`, or saw the room's MLS messages) no
+  longer makes a second group: it says `hello` and waits, and makes the
+  group only when no welcome comes within 2 minutes (mls-0.md §3.8).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

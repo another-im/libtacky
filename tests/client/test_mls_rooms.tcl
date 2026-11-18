@@ -731,6 +731,61 @@ test mls-off-says-leave-and-sends-as-before {turned off, the device says leave t
     } -result [list [list $room groupchat] 1 0 1 {back in the clear} 0 {still sealed} \
         {on 0 ready 1 members 2 people 1 epoch 1 strangers 0 full 0}]
 
+test mls-enable-after-off-and-removal-says-hello-and-waits {a device that turned MLS off and was then taken out of the room's group makes no second group when it turns MLS on again: it says hello and waits, and the member who adds it back hands it the room's group} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        $::_client mls disable -jid $room
+        lassign [mls remove $peer $room [lindex [mls identity [$::_client mls Device]] 0]] out
+        mls merge $peer $room
+        $::_client mls decryptForwarded [mls_node commit $out]
+        set gone [list [dict get [$::_client mls status -jid $room] ready] [llength [mls_written hello]]]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written hello]] == 1}
+        mls_settle
+        set waiting [list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] on] \
+            [dict get [$::_client mls Room $room] awaiting]]
+        lassign [mls add $peer $room [lindex [mls_own_kps] 0]] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        list $gone $waiting [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] epoch] \
+            [dict get [$::_client mls Room $room] awaiting]
+    } -result {{0 0} {1 1 1} 1 3 0}
+
+test mls-enable-after-removal-by-another-makes-the-group-only-when-no-welcome-comes {a device another member took out of the room's group (it said hello since) makes no second group on enable: it says hello again and waits; with no welcome in the time it waits, nobody holds the group and it makes it} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        lassign [mls remove $peer $room [lindex [mls identity [$::_client mls Device]] 0]] out
+        mls merge $peer $room
+        $::_client mls decryptForwarded [mls_node commit $out]
+        set hellos [llength [mls_written hello]]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written hello]] == $hellos + 1}
+        mls_settle
+        set before [llength [mls_written commit]]
+        $::_client mls Unawaited $room
+        mls_until {[llength [mls_written commit]] == 2}
+        list $hellos $before [llength [mls_written commit]]
+    } -result {1 1 2}
+
+test mls-enable-in-a-room-with-mls-traffic-says-hello {a device that never held the room's group but saw its MLS messages (ready 0) says hello on enable instead of making a second group} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls create $peer $room
+        set ::mls_kps [dict create $acc [list [mls_item $peer]]]
+        $::_client mls decryptForwarded [mls_node application [lindex [mls encrypt $peer $room hidden] 0]]
+        set hellos [llength [mls_written hello]]
+        $::_client mls enable -jid $room
+        mls_until {[dict get [$::_client mls Room $room] awaiting]}
+        mls_settle
+        list $hellos [llength [mls_written hello]] [llength [mls_written commit]] [dict get [$::_client mls Room $room] seen]
+    } -result {1 2 0 1}
+
 test mls-a-device-that-said-leave-is-removed-at-the-next-speak {a member device's leave marker: the next message this device sends first commits that device's removal, and it is not added back} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

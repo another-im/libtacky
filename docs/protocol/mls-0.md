@@ -304,8 +304,14 @@ is refused, so the room is not split:
 | `members_untrusted` | a member none of whose devices passes §3.1 (the JIDs named) |
 | `too_many_devices` | more than 128 devices to add |
 
-Then the device makes the group and adds the devices (§3.6). `disable`
-says `leave` and sends in the clear from then on (§3.5).
+Then the device makes the group and adds the devices (§3.6), unless the
+room may have one already: `enable` on a device that is out of a room's
+existing group (it held one, turned MLS off, said `hello`, or saw the
+room's `<mls/>` messages) says hello and waits, holding what is sent; it
+makes the group only when no welcome came within 2 minutes. A group made
+beside the room's would be one nobody else takes: its commit is for an
+epoch the others are past, and its welcome is one they did not ask for.
+`disable` says `leave` and sends in the clear from then on (§3.5).
 
 ## 4. Security considerations
 
