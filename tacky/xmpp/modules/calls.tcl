@@ -2576,6 +2576,17 @@ snit::type tacky_calls {
         # call missed for a clock set wrong is worse than a ring for one
         # the caller gave up, whose retract follows in the same flush.
         set age [$self TrustedAge $stanza]
+        # Before this session's answer the offset in hand is an earlier
+        # session's, and a clock set since (hours, a manual time zone put
+        # right) outdates it by more than the allowance: one that would
+        # make the propose older than its stamp as written is not believed
+        # until it is measured again, as with no offset at all.
+        if {$age ne "" && ![$self OffsetFresh]} {
+            set off [$self KnownOffset]
+            if {[string is wide -strict $off] && $off > 0} {
+                set age [expr {max(0, $age - $off)}]
+            }
+        }
         if {$age ne "" && $age > [$self StaleLimitUs]} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
@@ -3017,6 +3028,16 @@ snit::type tacky_calls {
             return $fresh
         }
         return $ServerOffsetFresh
+    }
+
+    # The offset as known in this tier: the message module's in the full
+    # tier, CallTierOffset here; "" when none.
+    method KnownOffset {} {
+        if {[$client has message]} {
+            if {[catch {$client message ServerOffset} off]} { return "" }
+            return $off
+        }
+        return [$self CallTierOffset]
     }
 
     # $us, a stamp on the server's clock, on ours, by the offset as known

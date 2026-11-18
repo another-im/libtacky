@@ -365,6 +365,21 @@ test calls-stale-verdict-forgives-the-skew-until-this-session-measured-it {a pro
             [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk3]
     } -result {ringing 0 {missed in 0 0 tk-sk3}}
 
+# An offset kept from an earlier session that would age the propose (the
+# server ahead by two hours then: a device clock set right since) is not
+# believed until this session measured it again.
+test calls-stale-stored-offset-does-not-age-a-fresh-propose {with an offset of +2 h kept from an earlier session and this session's answer not in, a propose our server stamped ten seconds ago rings} \
+    {*}$calls_env -body {
+        c message OnServerTime [dict create offset_ms 7200000]
+        # Away three hours (the offline floor below the two), then the next
+        # fresh stream: the kept offset is no longer this session's.
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] message activity [expr {[clock microseconds] - 3 * 3600 * 1000000}]]]
+        c.conn fire_ready 0
+        c.conn feed [calls_delayed_propose tk-sk5 $::PEER test.example.com 10]
+        dict get [calls_state] tk-sk5 state
+    } -result ringing
+
 test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
