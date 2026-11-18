@@ -82,7 +82,7 @@ namespace eval ::test::p2p_int {
         catch {tacky unlisten p2p_int}
         server_tacky_destroy
         catch {tacky setting set -key file_direct_fallback -value ""}
-        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin p2p-relay.bin} { file delete -force [file join [temporaryDirectory] $f] }
+        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin p2p-relay.bin p2p-twin.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
     proc file_of {name n} {
@@ -290,6 +290,77 @@ namespace eval ::test::p2p_int {
                 same=[expr {[$jc file read -url [dict get $jatt url]] eq [read_file $path]}] \
                 sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
         } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
+
+    # Lane DF of r14 (the user, 2026-11-18): juliet has a second device,
+    # away, beside the one she is at. Romeo's direct file goes to the one
+    # she is at (available before away), and on the away device, which
+    # the session did not go to, the encrypted announcement is the file's
+    # row alone: no "📎 NAME (file offered directly)" beside it (1.2.20
+    # sealed it under OMEMO 2 without its XEP-0428 fallback).
+    variable Twin ""
+
+    proc twin {} {
+        variable HOST
+        variable Twin
+        set Twin [tacky_client [namespace current]::devtwo -username ftpb \
+            -password ftpbpass -host $HOST -resource devtwo -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $Twin connect
+        waitUntil {[jid resource [$Twin cget -jid]] ne "" && [$Twin conn isReady]} 20000
+        $Twin presence set -show away
+        return $Twin
+    }
+
+    proc twin_gone {} {
+        variable Twin
+        if {$Twin eq ""} return
+        # Its presence is kept in the account's settings: back as it was.
+        catch {$Twin presence set -show available}
+        catch {$Twin disconnect}
+        catch {$Twin destroy}
+        set Twin ""
+    }
+
+    test p2p-int-omemo-other-device-row-is-one-line \
+        {with a second device of juliet's away, the file goes to the one she is at, and the away device shows the encrypted announcement as the file row without its fallback words} \
+        -constraints withServer \
+        -setup { ::test::p2p_int::setup 1; ::test::p2p_int::capture } \
+        -cleanup { ::test::p2p_int::twin_gone; ::test::p2p_int::cleanup } \
+        -body {
+            set rc [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            set tw [twin]
+            set twres [jid resource [$tw cget -jid]]
+            # The away device is known to romeo with its caps, and its key
+            # is on his lists, so the announcement is sealed for it too.
+            waitUntil {[dict exists [$rc presence resources -jid $JULIET] $twres]
+                && [dict get [$rc presence resources -jid $JULIET] $twres show] eq "away"
+                && [dict get [$rc presence resources -jid $JULIET] $twres client] ne ""} 30000
+            waitUntil {[$tw omemo device_id] ni {"" 0}} 30000
+            set twdev [$tw omemo device_id]
+            waitUntil {$twdev in [$rc omemo device_list -jid $JULIET]} 30000
+            foreach {c peer} [list $rc $JULIET $jc $ROMEO $tw $ROMEO] {
+                set ::test::p2p_int::_prep 0
+                $c omemo prepare_chat -jid $peer -command {apply {args { set ::test::p2p_int::_prep 1 }}}
+                if {!$::test::p2p_int::_prep} { vwait ::test::p2p_int::_prep }
+            }
+            waitUntil {![catch {$rc omemo PlanWith $JULIET v2}]} 20000
+            # In-band: what this case is about is the targeting and the
+            # announcement, not the transport.
+            $rc jinglefile set_transports -transports {ibb}
+            set path [file_of p2p-twin.bin 30000]
+            lassign [transfer $path] target rrow jrows
+            set oid [dict get $rrow own_id]
+            waitUntil {[llength [lmap r [$tw message messagestore rows $ROMEO] {
+                if {[dict get $r origin_id] ne $oid} continue; set r }]] > 0} 30000
+            set trow [lindex [lmap r [$tw message messagestore rows $ROMEO] {
+                if {[dict get $r origin_id] ne $oid} continue; set r }] 0]
+            set tatt [lindex [dict get $trow attachments] 0]
+            list target=[string equal $target $JULIET/[jid resource [$jc cget -jid]]] \
+                rows=[llength $jrows] enc=[dict get $trow encryption] \
+                twin=[dict get $tatt p2p]/[dict get $tatt url]/[dict get $tatt name] \
+                body=[dict get $trow body]
+        } -result {target=1 rows=1 enc=omemo twin=1//p2p-twin.bin body=}
 
     # ice_relay_only (since 1.2.13) on a rig with TURN (ejabberd's
     # ejabberd_stun, listed by mod_stun_disco): the file still crosses the
