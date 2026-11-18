@@ -37,9 +37,16 @@ joins later without MLS sees the line; a host warns before it turns it on.
 ## 3. Wire format
 
 The MLS messages are RFC 9420's, serialized as its `MLSMessage`, base64 in
-XML. One ciphersuite: `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, the
-RFC's mandatory one. A room's group id is the room's bare JID. The ratchet
-tree rides in every welcome (RFC 9420 §12.4.3.3).
+XML (RFC 4648 §4, padded, with no whitespace or line breaks: a reader
+refuses what does not decode strictly). One ciphersuite:
+`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, the RFC's mandatory one. A
+room's group id is the room's bare JID. The ratchet tree rides in every
+welcome (RFC 9420 §12.4.3.3). Every message of a group, the handshake
+messages (commits, proposals) as well as application messages, is a
+`PrivateMessage` (RFC 9420 §6.3; OpenMLS's pure-ciphertext wire-format
+policy): the server sees its group id, epoch and content type, not the
+key packages a commit adds or the leaves it removes. A `PublicMessage` is
+not accepted.
 
 ### 3.1 Who a member is
 
@@ -336,8 +343,9 @@ epoch the others are past, and its welcome is one they did not ask for.
 ## 4. Security considerations
 
 - **The server** sees who sends, when, how much, the epoch, the size of
-  each welcome (and so roughly the group's size), and the key packages,
-  which are public. It cannot read content, forge a member's message
+  each welcome (and so roughly the group's size), and the key packages
+  in the members' PEP nodes, which are public (not which of them a commit
+  adds: commits are `PrivateMessage`s, §3). It cannot read content, forge a member's message
   (every message is signed by its leaf, and the leaf's credential by a
   pinned OMEMO identity), re-attribute one to another occupant (§3.3's
   check), or replay one (its keys are used up, and the replay list). It
@@ -404,11 +412,15 @@ epoch the others are past, and its welcome is one they did not ask for.
 - Our own sent messages are stored without `encryption` `mls` (what
   others send is marked).
 - A device that joined by a welcome and has not spoken yet has not looked
-  the room's members up: a stranger a member adds is applied there with no
-  notice and not counted in `strangers` until it speaks. No notice names
+  the room's members up: a stranger (whose credential checks) a member
+  adds is applied there with no notice and not counted in `strangers`
+  until it speaks. No notice names
   the member who removed this device.
 - A message to a room MLS is on for waits while the device holds no group
   (until a welcome, or `disable`), with no event saying so and no time
   limit.
+- An `enable` that waited 2 minutes for a welcome in vain makes a group
+  (§3.8) even when the room's group exists and its members were only
+  silent; the two meet again when one of them speaks (`rejoin`, §3.5).
 - An owner's room-wide off: `disable` is per device.
 - One-to-one chats.

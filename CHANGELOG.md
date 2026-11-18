@@ -387,6 +387,10 @@ Host-visible
   welcome (no body, hints, ids and a delay only) for a room the account
   knows passes, live and from the archive, and the mls module checks the
   sender as before (mls-0.md §3.4).
+  mls-0.md §3 states the wire format OpenMLS already used: every message
+  of a group, commits and proposals included, is a `PrivateMessage`
+  (RFC 9420 §6.3) and a `PublicMessage` is refused; base64 is strict, no
+  whitespace or line breaks.
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 
