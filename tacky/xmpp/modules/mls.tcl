@@ -201,6 +201,8 @@ snit::type tacky_mls {
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMembersChanged]
         # A welcome that came before the room was joined is looked at then.
         $client bus subscribe $self muc:<Joined> [mymethod OnJoined]
+        # Devices of ours wiped off every OMEMO list: their packages go.
+        $client bus subscribe $self omemo:<Wiped> [mymethod OnWiped]
         $self Restore
     }
 
@@ -621,6 +623,31 @@ snit::type tacky_mls {
         if {$dropped} {
             $self Store kps $kps
             $self TopUp
+        }
+    }
+
+    # omemo wipe_own_device (or wipe_own_devices) took these devices of
+    # ours off every OMEMO list (R13-INTEROP-8): every key-package item of
+    # theirs on the account's node is retracted, `kp-last-D` by name and
+    # the one-time ones by their <device id/>, so a member whose copy of
+    # our device list is older adds no dead device to a new group.
+    method OnWiped {args} {
+        set devs [lmap d [dict getdef $args -devices {}] {
+            if {![string is digit -strict $d]} continue
+            expr {$d + 0}
+        }]
+        if {![llength $devs]} return
+        $self Packages [$self Me] [mymethod RetractWiped $devs]
+    }
+
+    method RetractWiped {devs items} {
+        set ids {}
+        foreach d $devs { dict set ids kp-last-$d 1 }
+        foreach it $items {
+            if {[dict get $it dev] in $devs} { dict set ids [dict get $it id] 1 }
+        }
+        foreach id [dict keys $ids] {
+            catch {$client pubsub retract -jid [$self Me] -node $NS -id $id -notify 0}
         }
     }
 

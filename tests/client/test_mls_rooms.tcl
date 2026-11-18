@@ -1473,6 +1473,22 @@ test mls-key-packages-are-held-against-the-node-each-session {once a session the
         list [llength $first] [expr {$again eq $first}] [llength [lsearch -all [mls_retracted] $usedId]]
     } -result {11 1 2}
 
+test mls-a-wiped-device's-key-packages-are-retracted {omemo wiping a device of ours off every list (omemo:<Wiped>) retracts every key-package item of that device on the account's node, its kp-last by name and its one-time ones by their device id; another device's items stay} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        mls_settle
+        dict set ::mls_kps $acc [list \
+            [dict create id kp-00000000000000aa dev 555 last 0 kp x] \
+            [dict create id kp-00000000000000bb dev 555 last 0 kp x] \
+            [dict create id kp-last-555 dev 555 last 1 kp x] \
+            [dict create id kp-00000000000000cc dev 556 last 0 kp x] \
+            [dict create id kp-last-556 dev 556 last 1 kp x]]
+        $::_client conn clear
+        $::_client bus publish omemo:<Wiped> -devices {555 junk}
+        mls_settle
+        lsort [mls_retracted]
+    } -result {kp-00000000000000aa kp-00000000000000bb kp-last-555}
+
 test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package node answers (payload XML text) are read one package each, with their device and last-resort mark; what is not such an item, or too large, is left out} \
     -constraints mls -body {
         set kp [binary encode base64 "not checked here"]

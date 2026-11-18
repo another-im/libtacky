@@ -107,7 +107,10 @@ when its session is ready and its OMEMO identity is, not on every
 welcome, and checks its node on each session: an item it holds that the
 node lacks (a publish that failed, an item the server evicted) is
 published again, the same id, and an item of the device that it no
-longer holds (a retract that failed) is retracted.
+longer holds (a retract that failed) is retracted. A device of the
+account taken off every OMEMO device list (a wipe, from any device of
+the account) has all its items retracted from the node by the device
+that wiped it, so an adder whose copy of the list is older finds none.
 
 ### 3.3 In the room
 
