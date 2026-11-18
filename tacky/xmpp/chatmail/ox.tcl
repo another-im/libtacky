@@ -2,8 +2,8 @@
 # no XMPP session, no client and no store: XEP-0374 (OpenPGP for XMPP
 # Instant Messaging, Gajim and Profanity) and XEP-0027 (the older "Current
 # Jabber OpenPGP Usage", Dino). Keys and bytes in, nodes and dicts out: the
-# client's ox and chatmail modules call it with the account's key, the
-# Delta Chat gateway's companion with the key it holds for a user.
+# client's ox module calls it with the account's key, the Delta Chat
+# gateway with the key it holds for a user who opted in there.
 # Keys are binary transferable OpenPGP keys (tacky::crypto::openpgp's).
 #
 # XEP-0374:

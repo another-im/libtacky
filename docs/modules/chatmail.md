@@ -25,25 +25,9 @@ client) does not hold up a group: the message is encrypted to everyone
 else, and they get the "encrypted message" notice. A member elsewhere
 without a key does: the message fails, naming them.
 
-#### Companion
+#### Other OpenPGP clients
 
-An OpenPGP client of the user's (Gajim and Profanity with XEP-0374, Dino
-with the older XEP-0027) shares the account's key but cannot read Delta
-Chat mail. A libtacky device with the installation setting
-`chatmail_companion` set translates for it:
-
-- `ox` (or any true value): XEP-0374; `legacy`: XEP-0027; `both`. Unset or
-  `0` is off.
-- Every 1:1 mail from a contact goes to the user's other devices again in
-  that form, from the contact's JID; files are uploaded again, encrypted.
-- What the client writes to a contact's JID is mailed by the companion.
-  While no companion is online the gateway answers the client with an
-  error after a while.
-- The companion hands the gateway each contact's key, so an XEP-0374
-  client finds it. A XEP-0027 client has no key lookup: import the key
-  from `chatmail contact -jid … -export 1` (field `key`).
-- Text and files only: no groups, reactions or receipts.
-
-The gateway can be the companion instead, for users who opt in there
-(mail-0.md "Companion").
+Gajim, Profanity and Dino cannot read Delta Chat mail. The gateway can
+translate for them if you turn that on there (mail-0.md "Companion");
+this device does nothing different either way.
 

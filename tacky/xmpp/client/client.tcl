@@ -1333,9 +1333,8 @@ snit::type tacky_type {
                 catch {$client matrixrtc OnSetting $key $value}
             }
         }
-        # `mail_enabled`: urn:tacky:mail:0 advertised or withdrawn; and
-        # `chatmail_companion`, the companion mode (chatmail.tcl).
-        if {$key in {mail_enabled chatmail_companion}} {
+        # `mail_enabled`: urn:tacky:mail:0 advertised or withdrawn (chatmail.tcl).
+        if {$key eq "mail_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client chatmail OnSetting $key $value}
             }

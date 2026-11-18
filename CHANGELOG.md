@@ -20,22 +20,17 @@ Host-visible
 - XEP-0374 (module `ox`): `<signcrypt/>` messages composed and opened
   with the account's key; a received 1:1 one is an `openpgp` row; disco
   `urn:xmpp:openpgp:0` where OpenPGP is built.
-- Delta Chat companion mode: installation setting `chatmail_companion`
-  (`ox`, `legacy` or `both`; unset is off) makes the device translate
-  between the gateway and the user's XEP-0374 or XEP-0027 client
-  (mail-0.md "Companion"; hints `<relay/>` and `<contactkey/>`).
-  `chatmail contact -export 1` answers the contact's key armored (`key`).
-  A device with mail on drops an OpenPGP message without `<mail/>` from
-  or to a gateway: the mail is the row.
-- Packages with no XMPP session for a gateway's companion: `tacky::xmpp::chatmail`
+- Packages with no XMPP session for the Delta Chat gateway: `tacky::xmpp::chatmail`
   gains `decrypt` (a mail opened and read with the rules of who signed it);
   the new `tacky::xmpp::chatmail::ox` holds XEP-0374 `signcrypt`/`opencrypt`
   and XEP-0027's `legacy_encrypt`/`legacy_decrypt` on keys and bytes. The
-  modules call them; both are in the handbook's Tcl reference.
+  modules call them; both are in the handbook's Tcl reference. The
+  translation for the user's other OpenPGP clients is the gateway's alone
+  (mail-0.md "Companion"); a device has no such mode.
 - `tacky::crypto::openpgp encrypt -format auto|v1|v2` (C ABI: flags in
   `compress`, `TACKY_CRYPTO_OPENPGP_V1`/`_V2`): `v1` writes v3 PKESKs
   naming the key ids and SEIPDv1 AES-256, what GnuPG reads; XEP-0374 and
-  the companion's XEP-0027 use it, chatmail keeps `auto`. Held to GnuPG
+  XEP-0027 (`chatmail::ox`) use it, chatmail keeps `auto`. Held to GnuPG
   2.4 by tacky-crypto/tests/openpgp_gnupg.rs where gpg is installed.
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes

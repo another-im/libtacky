@@ -1,16 +1,13 @@
 # tacky_ox's XEP-0374 (OpenPGP for XMPP Instant Messaging,
-# tacky/xmpp/modules/ox.tcl) and the chatmail module's companion mode
-# (chatmail.tcl, mail-0.md "Companion"), on the fixture of mail_fixture.tcl:
+# tacky/xmpp/modules/ox.tcl), on the fixture of mail_fixture.tcl:
 # ann@example.net (c) and bob@example.org (e). The <signcrypt/> both ways
 # with its <to/>, <time/> and <rpad/>, the payload's unsafe children
 # dropped, a received OX message stored as an openpgp row, and the vectors
 # of the XEP's own example and of Gajim's (python-nbxmpp's
 # create_signcrypt_node: jabber:client children, letters for the rpad)
-# opened from their plaintext. Then ann's device as the companion of an OX
-# client of hers: bob's mail relayed (<relay/> to his contact JID, the
-# <openpgp/> to her own key, a file re-uploaded as aesgcm://), the
-# gateway's relay dropped where the mail is the row, and the carbon of her
-# OX client's message to bob mailed under its id.
+# opened from their plaintext. Then a Delta Chat gateway's contact: an
+# <openpgp/> from its JID is an OX row, and a mail is only a row (mail-0.md
+# "Companion": the translation for other clients is the gateway's).
 # protocols: openpgp
 package require tcltest
 namespace import ::tcltest::*
@@ -21,10 +18,6 @@ set ::mf::common [::mf::makeEnv]
 
 proc ::mf::bobJid {} { ::mf::contact c bob@example.org }
 proc ::mf::annJid {} { ::mf::contact e ann@example.net }
-proc ::mf::companion {on} {
-    [c cget -owner] setting set -key chatmail_companion -value $on
-    c chatmail OnSetting chatmail_companion $on
-}
 proc ::mf::hello {} {
     ::mf::up
     ::mf::keys
@@ -49,23 +42,6 @@ proc ::mf::sealed {cl xml {sign ""}} {
     j openpgp -ns urn:xmpp:openpgp:0 -body [binary encode base64 $ct]
 }
 proc ::mf::now {} { clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }
-# A carbon of what ann's other device (her OX client, resource dino) sent.
-proc ::mf::sentCarbon {to id el} {
-    c conn feed [j message -from ann@example.net -to ann@example.net/phone -type chat {
-        j sent -ns urn:xmpp:carbons:2 {
-            j forwarded -ns urn:xmpp:forward:0 {
-                j message -ns jabber:client -type chat -from ann@example.net/dino -to $to -id $id {
-                    j #as-is $el
-                    j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
-                    j body -body "Encrypted message (OpenPGP)"
-                    j origin-id -ns urn:xmpp:sid:0 -id $id
-                }
-            }
-        }
-    }]
-    ::mf::pump
-}
-
 # ---- XEP-0374 ------------------------------------------------------------------
 
 test ox374-disco-feature {
@@ -114,12 +90,12 @@ proc ::mf::packets {m} {
 }
 
 test ox374-gnupg-readable {
-    a <signcrypt/> and a companion's XEP-0027 text are v3 PKESKs + SEIPDv1 (-format v1: GnuPG's clients read no SEIPDv2), though our keys advertise SEIPDv2; chatmail mail stays auto (SEIPDv2)
+    a <signcrypt/> and a XEP-0027 text (chatmail::ox legacy_encrypt) are v3 PKESKs + SEIPDv1 (-format v1: GnuPG's clients read no SEIPDv2), though our keys advertise SEIPDv2; chatmail mail stays auto (SEIPDv2)
 } -constraints realOpenpgp {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
     set el [c ox signcrypt [list bob@example.org] [list [j body -body x]] [list [e ox public]]]
-    set legacy [c chatmail LegacyEncrypt hi]
+    set legacy [::tacky::xmpp::chatmail::ox legacy_encrypt hi [list [c ox public]] [c ox secret]]
     set lct [::tacky::crypto::openpgp dearmor "-----BEGIN PGP MESSAGE-----\n\n[dict get $legacy body]\n-----END PGP MESSAGE-----\n"]
     list [::mf::packets [binary decode base64 [dict get $el body]]] [::mf::packets $lct] \
         [::mf::packets [::tacky::crypto::openpgp encrypt x -to [list [e ox public] [c ox public]]]]
@@ -237,254 +213,36 @@ test ox374-an-archived-message-opens {
     list [dict get $r body] [dict get $r encryption]
 } -result {{from the archive} openpgp}
 
-# ---- the companion ------------------------------------------------------------
+# ---- a Delta Chat gateway's contacts --------------------------------------------
 
-test companion-relays-a-mail {
-    with chatmail_companion on, bob's encrypted mail is relayed: <relay from='bob@example.org' id='ox-<Message-ID>'> (not the Message-ID, the courier stanza's id) to his contact JID wrapping an <openpgp/> to ann's own key, <to/> ann, the body the mail's text; off, nothing is relayed
-} {*}$::mf::common -body {
-    ::mf::hello
-    set none [llength [::mf::hints c relay]]
-    ::mf::companion 1
-    e message send -chat [::mf::annJid] -body "relay me"
-    ::mf::pump
-    set h [lindex [::mf::hints c relay] end]
-    lassign $h to rel
-    set msgid [xsearch [lindex [::mf::mails e] end] mail -get @id]
-    set r [c ox opencrypt [xsearch $rel openpgp -ns urn:xmpp:openpgp:0 -get node]]
-    ::mf::companion 0
-    e message send -chat [::mf::annJid] -body "not relayed"
-    ::mf::pump
-    list $none [llength [::mf::hints c relay]] [expr {$to eq [::mf::bobJid]}] [xsearch $rel -get @from] \
-        [expr {[xsearch $rel -get @id] eq "ox-$msgid"}] [dict get $r to] [dict get [lindex [dict get $r payload] 0] body] \
-        [expr {[dict get $r signer] eq [c ox fingerprint]}] [dict get [::mf::last c [::mf::bobJid]] body]
-} -result {0 1 1 bob@example.org 1 ann@example.net {relay me} 1 {not relayed}}
-
-test companion-relays-a-file-as-aesgcm {
-    a picture with a caption: the caption under ox-<Message-ID>, the picture under ox-<Message-ID>.1 as Dino sends files (the aesgcm:// url as the body and a jabber:x:oob), uploaded anew encrypted (XEP-0454)
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    set bytes [binary format a*c* "\x89PNG" {13 10 26 10 0 1 2 3 255}]
-    set path [makeFile "" pic.png]
-    set f [open $path wb]; puts -nonewline $f $bytes; close $f
-    e message send_file -chat [::mf::annJid] -path $path -name pic.png -mime image/png -caption "look"
-    ::mf::pump
-    set msgid [xsearch [lindex [::mf::mails e] end] mail -get @id]
-    set out {}
-    foreach h [::mf::hints c relay] {
-        set rel [lindex $h 1]
-        set p [dict get [c ox opencrypt [xsearch $rel openpgp -ns urn:xmpp:openpgp:0 -get node]] payload]
-        set url [expr {[llength $p] > 1 ? [xsearch [lindex $p 1] url -get body] : ""}]
-        lappend out [string map [list ox-$msgid M] [xsearch $rel -get @id]] [string match aesgcm://* [dict get [lindex $p 0] body]] \
-            [expr {$url eq [dict get [lindex $p 0] body]}]
-        if {$url ne ""} {
-            set https [string map {aesgcm:// https://} [lindex [split $url #] 0]]
-            lappend out [expr {[info exists ::mf::Blobs($https)] && $::mf::Blobs($https) ne $bytes}]
-        }
-    }
-    set out
-} -result {M 0 0 M.1 1 1 1}
-
-test companion-a-mail-relayed-once {
-    the same mail again (a stream replay) is not relayed a second time
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    e message send -chat [::mf::annJid] -body "once"
-    ::mf::pump
-    set m [lindex [::mf::mails e] end]
-    c chatmail Open [j message -type chat -from [::mf::bobJid] -to ann@example.net -id [xsearch $m -get @id] {
-        j mail -ns urn:tacky:mail:0 -id [xsearch $m mail -get @id] -from bob@example.org {
-            j to -body ann@example.net
-            j encrypted -body [xsearch $m mail encrypted -get body]
-        }
-    }] live
-    ::mf::pump
-    llength [::mf::hints c relay]
-} -result 1
-
-test companion-archived-mail-relayed-only-since-on {
-    an archived mail from before the companion was on is not relayed; one after it is
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    set since [c chatmail Get companion/since]
-    set out {}
-    foreach {id stamp} [list Mr.before0000001@example.org [expr {$since - 3600}] Mr.after00000001@example.org [expr {$since + 1}]] {
-        set m [::tacky::xmpp::chatmail compose [dict create msgid $id from {addr bob@example.org name Bob} \
-            to {ann@example.net} text "archived $id"]]
-        set ct [::tacky::crypto::openpgp encrypt [dict get $m message] -to [list [c ox public]] -sign [e ox secret]]
-        set node [j message -ns jabber:client -type chat -from [::mf::bobJid] -to ann@example.net -id $id {
-            j mail -ns urn:tacky:mail:0 -id $id -from bob@example.org {
-                j to -body ann@example.net
-                j encrypted -body [binary encode base64 $ct]
-            }
-        }]
-        c chatmail decryptForwarded $node [expr {$stamp * 1000000}] {}
-        ::mf::pump
-        lappend out [llength [::mf::hints c relay]]
-    }
-    set out
-} -result {0 1}
-
-test companion-the-gateways-relay-is-dropped {
-    an <openpgp/> with no <mail/> from a contact JID (the gateway's relay) is no row on a device with mail on, live or archived; with mail off it is an OX message like any other
+test ox374-a-gateway-contacts-openpgp-is-an-ox-row {
+    an <openpgp/> with no <mail/> from a contact JID at the Delta Chat gateway is an OX message like any other, live and archived (chatmail leaves it to ox), on a device with mail on
 } {*}$::mf::common -body {
     ::mf::hello
     set before [llength [::mf::rowsOf c [::mf::bobJid]]]
-    set el [c ox signcrypt [list ann@example.net] [list [j body -body "relayed"]]]
-    set relay [j message -type chat -from [::mf::bobJid] -to ann@example.net -id Mr.relay00000001@example.org {
+    set el [c ox signcrypt [list ann@example.net] [list [j body -body "from the gateway"]]]
+    set m [j message -type chat -from [::mf::bobJid] -to ann@example.net -id ox-1 {
         j #as-is $el
         j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
         j body -body "Encrypted message (OpenPGP)"
-        j origin-id -ns urn:xmpp:sid:0 -id Mr.relay00000001@example.org
     }]
-    c conn feed $relay
+    c conn feed $m
     ::mf::pump
-    set live [llength [::mf::rowsOf c [::mf::bobJid]]]
-    set arch [c chatmail decryptForwarded $relay]
-    [c cget -owner] setting set -key mail_enabled -value 0
-    c conn feed $relay
-    ::mf::pump
-    [c cget -owner] setting set -key mail_enabled -value ""
     set r [::mf::last c [::mf::bobJid]]
-    list [expr {$live - $before}] $arch [dict get $r body] [dict get $r encryption]
-} -result {0 {} relayed openpgp}
+    list [expr {[llength [::mf::rowsOf c [::mf::bobJid]]] - $before}] [dict get $r body] [dict get $r encryption] \
+        [expr {[c chatmail decryptForwarded $m] eq $m}]
+} -result {1 {from the gateway} openpgp 1}
 
-test companion-mails-our-ox-clients-message {
-    the carbon of ann's OX client's message to bob's contact JID: opened (signed by ann's key, <to/> bob's JID), mailed encrypted to bob under the OX message's id (stanza id and origin-id; <mail id/> a Message-ID of ann's); bob reads it; the carbon again mails nothing; without the companion setting nothing is mailed
+test ox374-a-mail-goes-nowhere-else {
+    bob's encrypted mail is a row and nothing more: no hint to the gateway relays it or hands his key over, and nothing is written to his contact JID
 } {*}$::mf::common -body {
     ::mf::hello
-    set n0 [llength [::mf::mails c]]
-    set el [c ox signcrypt [list [::mf::bobJid]] [list [j body -body "from dino"]] {}]
-    ::mf::sentCarbon [::mf::bobJid] dino-1 $el
-    set off [expr {[llength [::mf::mails c]] - $n0}]
-    ::mf::companion 1
-    ::mf::sentCarbon [::mf::bobJid] dino-2 $el
-    set m [lindex [::mf::mails c] end]
-    ::mf::sentCarbon [::mf::bobJid] dino-2 $el
-    list $off [expr {[llength [::mf::mails c]] - $n0}] [xsearch $m -get @id] [xsearch $m origin-id -get @id] \
-        [regexp {^Mr\.[A-Za-z0-9_-]+@example\.net$} [xsearch $m mail -get @id]] \
-        [expr {[xsearch $m mail encrypted -get body] ne ""}] [dict get [::mf::last e [::mf::annJid]] body]
-} -result {0 1 dino-2 dino-2 1 1 {from dino}}
-
-test companion-mails-a-file-of-our-ox-client {
-    the OX client's file (an aesgcm:// url as body and oob): fetched, decrypted and attached to the mail; bob gets the file, not the url
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    set bytes [binary format a*c* "GIF89a" {1 2 3 4 5}]
-    set path [makeFile "" up.gif]
-    set f [open $path wb]; puts -nonewline $f $bytes; close $f
-    set ::u ""
-    c file upload -id up1 -path $path -name up.gif -encrypt 1 -command [list set ::u]
+    set hints [llength [lsearch -all -exact -index 0 $::mf::Hints c]]
+    set mails [llength [::mf::mails c]]
+    e message send -chat [::mf::annJid] -body "just a mail"
     ::mf::pump
-    set el [c ox signcrypt [list [::mf::bobJid]] [list [j body -body $::u] [j x -ns jabber:x:oob { j url -body $::u }]] {}]
-    ::mf::sentCarbon [::mf::bobJid] dino-f $el
-    ::mf::pump
-    set r [::mf::last e [::mf::annJid]]
-    set att [lindex [dict get $r attachments] 0]
-    list [string match aesgcm://* $::u] [xsearch [lindex [::mf::mails c] end] -get @id] [dict get $att name] \
-        [string match *aesgcm* [dict get $r body]]
-} -result {1 dino-f up.gif 0}
-
-test companion-refuses-a-carbon-not-signed-by-us {
-    an OX message to bob whose signature is not by ann's key (or that names another <to/>) is not mailed
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    set n0 [llength [::mf::mails c]]
-    set t [::mf::now]
-    set xml "<signcrypt xmlns='urn:xmpp:openpgp:0'><to jid='[::mf::bobJid]'/><time stamp='$t'/><rpad/><payload><body xmlns='jabber:client'>forged</body></payload></signcrypt>"
-    ::mf::sentCarbon [::mf::bobJid] dino-x [::mf::sealed c $xml [e ox secret]]
-    set el [c ox signcrypt [list carol@example.net] [list [j body -body "elsewhere"]] {}]
-    ::mf::sentCarbon [::mf::bobJid] dino-y $el
-    expr {[llength [::mf::mails c]] - $n0}
-} -result 0
-
-test companion-legacy-relays-xep-0027 {
-    chatmail_companion legacy: bob's mail relayed as XEP-0027 (<relay id='pgp-<Message-ID>'> wrapping <x xmlns='jabber:x:encrypted'> of the text, armor without its header lines, to ann's own key); a file as the https url of <name>.pgp, an OpenPGP message of the file to ann's key; both: both forms
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion legacy
-    e message send -chat [::mf::annJid] -body "old school"
-    ::mf::pump
-    set msgid [xsearch [lindex [::mf::mails e] end] mail -get @id]
-    lassign [lindex [::mf::hints c relay] end] to rel
-    set x [xsearch $rel x -ns jabber:x:encrypted -get node]
-    set plain [dict get [::tacky::crypto::openpgp decrypt [::tacky::crypto::openpgp dearmor "-----BEGIN PGP MESSAGE-----\n\n[dict get $x body]\n-----END PGP MESSAGE-----\n"] -key [c ox secret]] plain]
-    set out [list [expr {[xsearch $rel -get @id] eq "pgp-$msgid"}] [string match "-----*" [dict get $x body]] $plain]
-    set bytes [binary format a*c* "\x89PNG" {13 10 26 10 9 9}]
-    set path [makeFile "" pic.png]
-    set f [open $path wb]; puts -nonewline $f $bytes; close $f
-    e message send_file -chat [::mf::annJid] -path $path -name pic.png -mime image/png
-    ::mf::pump
-    lassign [lindex [::mf::hints c relay] end] to rel
-    set x [xsearch $rel x -ns jabber:x:encrypted -get node]
-    set url [dict get [::tacky::crypto::openpgp decrypt [::tacky::crypto::openpgp dearmor "-----BEGIN PGP MESSAGE-----\n\n[dict get $x body]\n-----END PGP MESSAGE-----\n"] -key [c ox secret]] plain]
-    lappend out [string match https://*/pic.png.pgp $url] \
-        [expr {[dict get [::tacky::crypto::openpgp decrypt $::mf::Blobs($url) -key [c ox secret]] plain] eq $bytes}]
-    ::mf::companion both
-    set n [llength [::mf::hints c relay]]
-    e message send -chat [::mf::annJid] -body "both ways"
-    ::mf::pump
-    lappend out [lsort [lmap h [lrange [::mf::hints c relay] $n end] { string range [xsearch [lindex $h 1] -get @id] 0 2 }]]
-} -result {1 0 {old school} 1 1 {ox- pgp}}
-
-test companion-mails-a-legacy-carbon {
-    the carbon of ann's XEP-0027 client's message (Dino's <x xmlns='jabber:x:encrypted'>, unsigned, to her key) is mailed under its id; a file (the https url of a <name>.pgp) is fetched, opened and attached
-} {*}$::mf::common -body {
-    ::mf::hello
-    ::mf::companion 1
-    proc legacy {text} {
-        set a [::tacky::crypto::openpgp armor [::tacky::crypto::openpgp encrypt [encoding convertto utf-8 $text] -to [list [c ox public]]]]
-        set lines [lrange [split [string trim $a] \n] 1 end-1]
-        set i [lsearch -exact $lines ""]
-        j x -ns jabber:x:encrypted -body [join [lrange $lines [expr {$i + 1}] end] \n]
-    }
-    ::mf::sentCarbon [::mf::bobJid] dino-l1 [legacy "from dino legacy"]
-    set m [lindex [::mf::mails c] end]
-    set out [list [xsearch $m -get @id] [dict get [::mf::last e [::mf::annJid]] body]]
-    set bytes "GIF89a-legacy"
-    set url https://upload.example.net/get/99/cat.gif.pgp
-    set ::mf::Blobs($url) [::tacky::crypto::openpgp encrypt $bytes -to [list [c ox public]]]
-    ::mf::sentCarbon [::mf::bobJid] dino-l2 [legacy $url]
-    ::mf::pump
-    set r [::mf::last e [::mf::annJid]]
-    lappend out [xsearch [lindex [::mf::mails c] end] -get @id] [dict get [lindex [dict get $r attachments] 0] name]
-} -result {dino-l1 {from dino legacy} dino-l2 cat.gif}
-
-test companion-hands-contact-keys-to-the-gateway {
-    on, the companion hands the gateway each contact's key once (<contactkey addr fpr>base64</contactkey> to the contact's JID); off, none; contact -export answers the key armored
-} {*}$::mf::common -body {
-    ::mf::hello
-    set before [llength [::mf::hints c contactkey]]
-    ::mf::companion 1
-    ::mf::pump
-    set h [::mf::hints c contactkey]
-    lassign [lindex $h 0] to ck
-    e message send -chat [::mf::annJid] -body "again"
-    ::mf::pump
-    set ex [c chatmail contact -jid [::mf::bobJid] -export 1]
-    list $before [llength [::mf::hints c contactkey]] [expr {$to eq [::mf::bobJid]}] [xsearch $ck -get @addr] \
-        [expr {[xsearch $ck -get @fpr] eq [e ox fingerprint]}] \
-        [expr {[binary decode base64 [dict get $ck body]] eq [e ox public]}] \
-        [string match "-----BEGIN PGP PUBLIC KEY BLOCK-----*" [dict get $ex key]] \
-        [dict exists [c chatmail contact -jid [::mf::bobJid]] key]
-} -result {0 1 1 bob@example.org 1 1 1 0}
-
-test companion-legacy-relay-dropped-on-mail-devices {
-    a jabber:x:encrypted with no <mail/> from a contact JID (the gateway's XEP-0027 relay) is no row where mail is on, live or archived
-} {*}$::mf::common -body {
-    ::mf::hello
-    set before [llength [::mf::rowsOf c [::mf::bobJid]]]
-    set relay [j message -type chat -from [::mf::bobJid] -to ann@example.net -id pgp-x {
-        j x -ns jabber:x:encrypted -body QUJD
-        j body -body "This message is encrypted"
-    }]
-    c conn feed $relay
-    ::mf::pump
-    list [expr {[llength [::mf::rowsOf c [::mf::bobJid]]] - $before}] [c chatmail decryptForwarded $relay]
-} -result {0 {}}
+    list [expr {[llength [lsearch -all -exact -index 0 $::mf::Hints c]] - $hints}] \
+        [expr {[llength [::mf::mails c]] - $mails}] [dict get [::mf::last c [::mf::bobJid]] body]
+} -result {0 0 {just a mail}}
 
 cleanupTests

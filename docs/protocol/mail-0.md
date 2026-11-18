@@ -242,8 +242,6 @@ from the user's own full JIDs; the bare JID is the account), payload in
 | D | `<prefs classic='none\|contacts\|all' strangers='true\|false' mdn='true\|false'/>` | the user's settings (frames `prefs.set`); any attribute may be left out. `<iq type='get'>` with `<prefs/>` answers the current ones in the same element |
 | D | `<invite inv='INVITENUMBER' expires='unix seconds' group='id'?/>` | a SecureJoin code the device made: a cleartext `vc-request`/`vg-request` naming `inv` gets in until `expires` (at most 7 days; at most 16 live per user) |
 | D | `<key/>` | the user published (or removed) a key: the gateway reads PEP again at once |
-| a contact | `<relay from='addr' id='ID'><openpgp xmlns='urn:xmpp:openpgp:0'>…</openpgp></relay>` or the same around `<x xmlns='jabber:x:encrypted'>…</x>` | a companion's relay ("Companion" below): the gateway sends the element to the user as a message from the contact. `from` must be the contact's address |
-| a contact | `<contactkey addr='addr' fpr='FPR'>base64</contactkey>` | a companion's copy of the key it encrypts to for the contact: the gateway serves it at the contact's JID as XEP-0373 nodes |
 
 Errors: `bad-request` (malformed, a value out of range), `forbidden` (not the
 user's own device, or a domain the gateway does not serve), `item-not-found`
@@ -253,87 +251,30 @@ over the bound), `resource-constraint` (too many live invites),
 
 ## Companion
 
-The user's OpenPGP clients cannot read Delta Chat's MIME: Gajim and
+The user's other OpenPGP clients cannot read Delta Chat's MIME: Gajim and
 Profanity speak XEP-0374 (`<openpgp xmlns='urn:xmpp:openpgp:0'>` around a
-`<signcrypt/>`), Dino the older XEP-0027 (`<x xmlns='jabber:x:encrypted'>`,
-ASCII armor without its header and footer lines, of the body alone). A
-*companion* translates between the two. There are two:
+`<signcrypt/>`), Dino the older XEP-0027 (`<x xmlns='jabber:x:encrypted'>`).
+The gateway can translate for them: the *companion*. It exists only at the
+gateway; a device keeps none.
 
-- **The device companion**: a libtacky device of the user with the
-  installation setting `chatmail_companion` (`ox`, any true value; `legacy`
-  for XEP-0027; `both`). The OpenPGP client shares the account's key with
-  it; the gateway holds no key and sees no plaintext. Plaintext exists only
-  on the user's devices. Text and files only: no groups, reactions,
-  receipts or SecureJoin from such a client. The rest of this section is
-  this companion's wire.
-- **The gateway companion**: for a user with no libtacky device who opts in
-  at the gateway (its ad-hoc command). The gateway makes a key pair for the
-  user, adds its public key to the user's XEP-0373 list (beside the
-  client's own key, which it never removes) and puts it in the user's
-  Autocrypt header, so contacts encrypt to it. It decrypts the user's Delta
-  Chat mail, reads it with the same packages a device uses
+- **Opt-in at the gateway**, per user (its ad-hoc command); off by default.
+- **The gateway holds a companion key** for that user: it makes the key
+  pair, adds the public key to the user's XEP-0373 list (beside the
+  clients' own keys, which it never removes) and puts it in the user's
+  Autocrypt header, so contacts encrypt to it. It decrypts the user's mail
+  with it, reads it with the packages a device uses
   (`tacky::xmpp::chatmail`, `tacky::xmpp::chatmail::ox`) and delivers it
-  encrypted to the client's own keys; what the client writes to a contact
-  it opens and mails encrypted to the contact. The gateway reads that
-  user's messages: the trade-off the opt-in names. None of the hints below
-  are used; the gateway's own documentation has the details.
+  to the user's clients encrypted to their own keys, written as GnuPG
+  reads it (v3 PKESKs, SEIPDv1). What a client writes to a contact's JID
+  it opens, and mails encrypted to the contact and signed with the
+  companion key. The gateway reads that user's messages: the trade-off the
+  opt-in names.
+- **What the device sees: nothing new.** No hint of this protocol is
+  involved. A message with `<mail/>` is chatmail's as before; an
+  `<openpgp/>` from a contact's JID is an ordinary XEP-0374 message to the
+  device (module `ox`), whose key is one of the user's.
 
-**A mail in.** For every encrypted 1:1 mail from a contact the companion
-opens (live, or from the archive since it was turned on; once per
-Message-ID), it sends the hint, to the contact's JID:
-
-```xml
-<iq type='set' to='bob\40example.org@delta.example.net' id='r1'>
-  <relay xmlns='urn:tacky:mail:0' from='bob@example.org' id='ox-Mr.Xa7…@example.org'>
-    <openpgp xmlns='urn:xmpp:openpgp:0'>base64</openpgp>
-  </relay>
-</iq>
-```
-
-- The `<openpgp/>` is a XEP-0374 `<signcrypt/>` to the user's bare JID,
-  encrypted to the user's own key and signed with it; its payload the
-  mail's text as `<body/>`. Each file is its own relay: uploaded again to
-  the user's upload service encrypted (XEP-0454, an `aesgcm://` url), the
-  url as the `<body/>` and a `jabber:x:oob` beside it, as Gajim and Dino
-  send files.
-- XEP-0027 (`legacy`): `<x xmlns='jabber:x:encrypted'>` of the text instead,
-  to the user's key; a file is uploaded as an OpenPGP message of it to the
-  user's key named `<file>.pgp` (Dino's form) and its https url is the text.
-- `id`: `ox-<Message-ID>` (`pgp-<Message-ID>` for XEP-0027), files after a
-  text `ox-<Message-ID>.<n>`. Never the Message-ID itself: the gateway's
-  stanza of the mail already has it as its id and `<origin-id/>`.
-- The gateway sends the element in `<message type='chat' from='<contact JID>'
-  to='<user bare JID>' id='ID'>` with an `<origin-id/>`, the XEP-0380 hint
-  and a notice `<body/>`; the server archives and copies it to every device.
-- A device with mail on (the companion included) drops an `<openpgp/>` or
-  `jabber:x:encrypted` without `<mail/>` from or to a gateway's JID: the
-  mail is its row.
-
-Both forms are written as GnuPG reads them, whatever the user's key
-advertises: v3 PKESKs naming the key id and SEIPDv1 (AES-256 with its MDC),
-never SEIPDv2, which the GnuPG-based clients do not open. Mail to Delta
-Chat keeps chatmail's choice (SEIPDv2 when every key advertises it).
-
-**A message out.** The user's client writes to the contact's JID as to
-anyone. The gateway cannot read it and holds it, without `<mail/>`, for a
-while. The server's carbon of it reaches the companion, which opens it with
-the user's key (a XEP-0374 one must be signed by the user's key and name
-the contact's JID in `<to/>`; XEP-0027 signs nothing a client checks, so
-the companion takes the server's own carbon as it is), fetches its file
-(`aesgcm://`, or the https url of a `.pgp` message to the user's key), and
-mails it as any device's mail, its stanza `id` and `<origin-id/>` the
-client's message id and `<mail id/>` a Message-ID of its own. That send
-releases the held copy. When no companion sends in time, the gateway
-answers the client's message with an error. A companion mails each client
-id once.
-
-**Keys.** A XEP-0374 client encrypts to a contact only with a key it reads
-from the contact JID's PEP (XEP-0373 4). The companion hands the gateway
-the key it encrypts to for each contact once per key (`<contactkey/>`
-above, when it learns or changes one, and all it knows when turned on);
-the gateway serves it. XEP-0027 has no key discovery: the user imports the
-key into the client's keyring from `chatmail contact -jid … -export 1`
-(the `key` field, armored).
+The gateway's own documentation has the details.
 
 ## SecureJoin through the gateway
 

@@ -2818,7 +2818,7 @@ Events:
 Since 1.3.0. Delta Chat (chatmail) through the mail gateway of the account's domain (urn:tacky:mail:0, docs/protocol/mail-0.md). The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@\<gateway\> (XEP-0106), a group the room \<group id\>@\<gateway\>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `edit`, `retract`, `react`, `retry` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's Autocrypt key and our own and signed with the account's key (`ox`), or in the clear to a contact whose key is not known yet (never in a group). The account's profile picture goes inside the next encrypted mail to each contact after it changes (Chat-User-Avatar, at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; a row's lock is verified only for a contact verified by SecureJoin. The gateway is a courier and reads no encrypted mail. With the installation setting `mail_enabled` 0 urn:tacky:mail:0 is not advertised and mail is stored as the gateway's notice.
 
     chatmail add_member {acc: jid, jid: jid, room: jid}         -> string
-    chatmail contact {acc: jid, jid: jid, export?: bool}        -> ChatmailContact
+    chatmail contact {acc: jid, jid: jid}                       -> ChatmailContact
     chatmail create_group {acc: jid, name: string, members?: [jid]} -> jid
     chatmail invite {acc: jid, room?: jid}                      -> ChatmailInvite
     chatmail join {acc: jid, code: string}                      -> jid
@@ -2829,7 +2829,7 @@ Since 1.3.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     chatmail status {acc: jid}                                  -> ChatmailStatus
 
     ChatmailContact = {addr: string, fpr: string, prefer: string, recommendation: string,
-                       source: string, verified: bool, key?: string}
+                       source: string, verified: bool}
     ChatmailInvite = {code: string, expires: int, fpr: string, link: string}
     ChatmailPrefs = {classic: string, mdn: bool, strangers: bool}
     ChatmailStatus = {built: bool, enabled: bool, fpr: string, gateway: string,
@@ -2847,7 +2847,7 @@ Since 1.3.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 - `set_group_avatar`: A group's picture: the Chat-Group-Avatar mail with the image to every member, the room's avatar told to the gateway; without -path the picture is removed (Chat-Group-Avatar: 0).
 - `status`: Whether Delta Chat is on and built, the gateway found, the account's key.
 
-`ChatmailContact`: Since 1.3.0. A Delta Chat contact's key (`chatmail contact`). `addr`: The mail address. `fpr`: The key mail to them is encrypted to, "" for none. `key`: With -export: the key mail to them is encrypted to, an ASCII-armored public key block; "" for none. `prefer`: The contact's Autocrypt prefer-encrypt: mutual or nopreference. `recommendation`: Autocrypt Level 1's: disable, discourage, available or encrypt. `source`: Where the key came from: verified, autocrypt, gossip, or "". `verified`: Verified by SecureJoin.
+`ChatmailContact`: Since 1.3.0. A Delta Chat contact's key (`chatmail contact`). `addr`: The mail address. `fpr`: The key mail to them is encrypted to, "" for none. `prefer`: The contact's Autocrypt prefer-encrypt: mutual or nopreference. `recommendation`: Autocrypt Level 1's: disable, discourage, available or encrypt. `source`: Where the key came from: verified, autocrypt, gossip, or "". `verified`: Verified by SecureJoin.
 
 `ChatmailInvite`: Since 1.3.0. A SecureJoin invite (`chatmail invite`). `code`: OPENPGP4FPR:\<fingerprint\>#a=…&i=…&s=… `expires`: Unix seconds. `fpr`: The account's fingerprint. `link`: The same as https://i.delta.chat/#…
 
@@ -2894,27 +2894,11 @@ client) does not hold up a group: the message is encrypted to everyone
 else, and they get the "encrypted message" notice. A member elsewhere
 without a key does: the message fails, naming them.
 
-#### Companion
+#### Other OpenPGP clients
 
-An OpenPGP client of the user's (Gajim and Profanity with XEP-0374, Dino
-with the older XEP-0027) shares the account's key but cannot read Delta
-Chat mail. A libtacky device with the installation setting
-`chatmail_companion` set translates for it:
-
-- `ox` (or any true value): XEP-0374; `legacy`: XEP-0027; `both`. Unset or
-  `0` is off.
-- Every 1:1 mail from a contact goes to the user's other devices again in
-  that form, from the contact's JID; files are uploaded again, encrypted.
-- What the client writes to a contact's JID is mailed by the companion.
-  While no companion is online the gateway answers the client with an
-  error after a while.
-- The companion hands the gateway each contact's key, so an XEP-0374
-  client finds it. A XEP-0027 client has no key lookup: import the key
-  from `chatmail contact -jid … -export 1` (field `key`).
-- Text and files only: no groups, reactions or receipts.
-
-The gateway can be the companion instead, for users who opt in there
-(mail-0.md "Companion").
+Gajim, Profanity and Dino cannot read Delta Chat mail. The gateway can
+translate for them if you turn that on there (mail-0.md "Companion");
+this device does nothing different either way.
 
 ## chatsync
 
@@ -3747,7 +3731,7 @@ Events:
 
 ## ox
 
-Since 1.3.0. The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert. XEP-0374 messages with the same key (since 1.3.0): a received 1:1 \<openpgp/\> is opened (the signer checked against the sender's key from PEP, \<to/\> naming us, \<time/\> within a day) and stored as an openpgp row; disco urn:xmpp:openpgp:0 where OpenPGP is built. Only the Delta Chat companion (chatmail_companion) writes them; there is no host verb to send one.
+Since 1.3.0. The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert. XEP-0374 messages with the same key (since 1.3.0): a received 1:1 \<openpgp/\> is opened (the signer checked against the sender's key from PEP, \<to/\> naming us, \<time/\> within a day) and stored as an openpgp row; disco urn:xmpp:openpgp:0 where OpenPGP is built. There is no host verb to send one.
 
     ox backup {acc: jid}                                        -> OxBackup
     ox ensure {acc: jid}                                        -> string
@@ -5145,7 +5129,7 @@ Commands: `tacky::xmpp::chatmail`, `tacky::xmpp::chatmail::autocrypt`, `tacky::x
 
 ## tacky::xmpp::chatmail::ox (tacky/xmpp/chatmail)
 
-tacky::xmpp::chatmail::ox -- the two OpenPGP forms of XMPP clients, with no XMPP session, no client and no store: XEP-0374 (OpenPGP for XMPP Instant Messaging, Gajim and Profanity) and XEP-0027 (the older "Current Jabber OpenPGP Usage", Dino). Keys and bytes in, nodes and dicts out: the client's ox and chatmail modules call it with the account's key, the Delta Chat gateway's companion with the key it holds for a user. Keys are binary transferable OpenPGP keys (tacky::crypto::openpgp's).
+tacky::xmpp::chatmail::ox -- the two OpenPGP forms of XMPP clients, with no XMPP session, no client and no store: XEP-0374 (OpenPGP for XMPP Instant Messaging, Gajim and Profanity) and XEP-0027 (the older "Current Jabber OpenPGP Usage", Dino). Keys and bytes in, nodes and dicts out: the client's ox module calls it with the account's key, the Delta Chat gateway with the key it holds for a user who opted in there. Keys are binary transferable OpenPGP keys (tacky::crypto::openpgp's).
 
 XEP-0374:
 
@@ -7305,7 +7289,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0369 | **MIX-CORE.** Version 0.14.6 (Experimental). Group chat as channels of pubsub nodes (participants, information, messages) on a MIX service. Since 1.3.0 (a skeleton since 1.1.6): a channel's chat is `channel?join`, the shape of a room's, kind `mix` in the chat list; a groupchat from a channel of ours with its `<mix/>` is a row from `channel/nick`, the participant id as its occupant id (the channel's word; any the sender put in dropped), the channel's message id as its stanza-id (any other by the channel dropped), and a `<mix/>` from a JID that is no channel of ours is dropped; `message send` to the chat writes a groupchat to the channel, and its copy from our participant id confirms the row (its `<submission-id/>` names which send; a message is ours by our participant id alone, never by a submission id or nick, and only the channel's own `<mix/>` is read: core:0 where both are present, as ejabberd 26.09 stamps, or the namespace the channel was seen to stamp alone, kept with the channel in the store; two in that namespace drop the message); a channel's refusal fails it. The history is the channel's MAM archive (§6.2): read at the join and each sign-in as a room's catch-up, and by `mix messages`. `mix create`, `destroy`, `participants` (and participants events, `<ParticipantsChanged>`), `info` (the information node, kept for the row's name; a service without one answered with what the account knows) and `set_nick`; OMEMO is refused in a channel. `urn:xmpp:mix:core:1` is advertised. Tested in test_mix.tcl and on ejabberd 26.09's mod_mix (integration/test_mix.tcl: create, join, a message each way with the reflection, participants, history, nick, leave, destroy; the rig runs mod_mix with its create crash fixed, and the module reads 26.09's core:0 `<mix/>` on relayed messages and its core:1-named `<client-join/>` answer). Missing: ejabberd keeps no information node, so `info` from a real one is tested in the unit suite only; no channel search or disco of a service's channels; until a channel's first message with one `<mix/>` namespace alone has been seen (stamp kept since 1.3.0), a sender's `<mix/>` in the other namespace can name the sender of a core:1 channel's message (display only, not ownership); `update-subscription` not offered; untested against another client. | 🟡 WIP |
 | XEP-0372 | **References.** Used as the SIMS wrapper; `type='mention'` sent and read (code-point ranges, kept past reply quotes), beside XEP-0513's explicit mentions; nick mentions match punctuated nicks; feature advertised. | 🔵 MOSTLY |
 | XEP-0373 | **OpenPGP for XMPP (the key only).** Since 1.3.0, module `ox`: the account's one OpenPGP key (`tacky::crypto::openpgp`, Ed25519 with a Cv25519 subkey) made at first need (`ox ensure`), kept in the account's store, its public half published to PEP (`urn:xmpp:openpgp:0:public-keys` and the per-fingerprint node, access model open; re-published when PEP lacks it), never a second key while PEP lists one this device has no secret for; carried to the user's verified devices on the sealed synced list `urn:tacky:openpgp-secret:0`; backed up under a 24-character code on the 5 secret-key node (`ox backup`, `ox restore`). Used by the Delta Chat gateway's mail (urn:tacky:mail:0). Without OpenPGP in the build (`WITH_OPENPGP=0`) the key list's `+notify` is not advertised and `ensure`, `backup` and `restore` answer `{TACKY NOT_BUILT openpgp}`. Tried against a scripted server only, on tacky-crypto's OpenPGP (rPGP). | 🔵 MOSTLY |
-| XEP-0374 | **OpenPGP for XMPP Instant Messaging.** Since 1.3.0, module `ox` with the XEP-0373 key: `<signcrypt/>` (`<to/>`, `<time/>`, `<rpad/>`, `<payload/>`) signed and encrypted to the recipients and ourselves; a received 1:1 message opened (our key; the signer checked against the sender's key from PEP; `<to/>` must name us, `<time/>` within a day of the stanza's), stored as an `openpgp` row, its payload's body and XEP-0066 url taken, what would speak for the server or another encryption dropped; an archived one likewise, with the keys known then. Disco `urn:xmpp:openpgp:0` where OpenPGP is built. A host cannot send one: only the internal `ox send` (the test client playing an OX client) and the Delta Chat companion (chatmail's `chatmail_companion`, mail-0.md "Companion", which also speaks XEP-0027 for Dino) write them; the package `tacky::xmpp::chatmail::ox` does both forms with no session, for a gateway's companion. Missing: rooms, a host verb and chat routing for sending. Tried against a scripted server only. | 🔵 MOSTLY |
+| XEP-0374 | **OpenPGP for XMPP Instant Messaging.** Since 1.3.0, module `ox` with the XEP-0373 key: `<signcrypt/>` (`<to/>`, `<time/>`, `<rpad/>`, `<payload/>`) signed and encrypted to the recipients and ourselves; a received 1:1 message opened (our key; the signer checked against the sender's key from PEP; `<to/>` must name us, `<time/>` within a day of the stanza's), stored as an `openpgp` row, its payload's body and XEP-0066 url taken, what would speak for the server or another encryption dropped; an archived one likewise, with the keys known then. Disco `urn:xmpp:openpgp:0` where OpenPGP is built. A host cannot send one: only the internal `ox send` (the test client playing an OX client) writes them; the package `tacky::xmpp::chatmail::ox` does XEP-0374 and XEP-0027 with no session, for the Delta Chat gateway. Missing: rooms, a host verb and chat routing for sending. Tried against a scripted server only. | 🔵 MOSTLY |
 | XEP-0377 | **Spam Reporting.** Version 0.4.1. Since 1.1.9 `blocking report -jid -reason spam|abuse ?-text? ?-ids? ?-report_origin? ?-third_party?` blocks the JID (XEP-0191) with a `<report xmlns='urn:xmpp:reporting:1'/>` in the block item: the reason, the user's text (2000 characters at most), a `<stanza-id/>` per reported message (XEP-0359 server ids, at most 64, `by` the reported bare JID as the XEP's example has it) and the processing opt-ins `<report-origin/>` and `<third-party/>` only when the user gives them; the report rides along only when the server's disco#info names urn:xmpp:reporting:1, else the JID is blocked alone, and the answer (`reported` or `blocked`) says which. blocking.tcl's `reporting::` procs build and read it, tested on the XEP's examples. Nothing is advertised (a server feature). Not done: reading reports (a server's job). | 🔵 MOSTLY |
 | XEP-0379 | **Pre-Authenticated Subscription.** CSPRNG invite tokens with expiry, strict `xmpp:` URI decoding, auto-approve (on arrival) and reciprocate. | 🔵 MOSTLY |
 | XEP-0380 | **Explicit Message Encryption.** A message encrypted with something this client cannot read (OpenPGP, OTR, an unknown method) is stored as a notice naming it (since 1.2.9 once, a name the peer gives with its controls and invisible format characters taken out and cut at 64 characters; interop#29 B7-6); the hint is never trusted for the lock state. Every OMEMO message with a payload carries the hint naming the profile sent (OMEMO 2's whenever a :2 element is there, else 0.3's); an empty OMEMO 2 message (a heartbeat, a heal) names OMEMO 2 too. Since 1.2.4 the stored record of a message we sent (raw_xml, a host's "View XML") names the profile its wire stanza went out in, not 0.3's always (interop#9 M27). Every OTR secret chat stanza names OTR (`urn:xmpp:otr:0`). An encrypted Delta Chat mail (urn:tacky:mail:0) names OpenPGP (`urn:xmpp:openpgp:0`); its row's lock is the decrypted state, never the hint. | 🔵 MOSTLY |

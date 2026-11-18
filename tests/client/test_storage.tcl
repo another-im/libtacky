@@ -2002,7 +2002,7 @@ test storage-software-pin-refuses-a-device-key \
     } -result {{} 1 unlocked}
 
 test storage-device-key-must-accompany-a-pin \
-    {a device key is a companion to a pin, never to a passphrase} \
+    {a device key goes with a pin, never with a passphrase} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         tacky_driver create ::tacky -media-backend remote -transient 0 \

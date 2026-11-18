@@ -81,7 +81,7 @@ oo::class create tacky_base {
 
     # observe ?-tag $tag? module event ?-field $value ...? $command
     #
-    # State-bearing companion to listen: registers the listener, then calls
+    # State-bearing counterpart of listen: registers the listener, then calls
     # the module's `pull` method as `pull -event <Event> ?-field $v ...?`,
     # which re-emits the event with the current value. The synthesized
     # "initial" event flows through dispatch like any subsequent change,
