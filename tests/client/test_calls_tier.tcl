@@ -465,7 +465,7 @@ proc tier_answer_time {offset} {
     }
     if {$id eq ""} { error "no time request was written" }
     set utc [clock format [expr {[clock seconds] + $offset}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
-    c.conn feed [j iq -type result -to user@test.example.com/res -id $id {
+    c.conn feed [j iq -type result -from test.example.com -to user@test.example.com/res -id $id {
         j time -ns urn:xmpp:time {
             j tzo -body +00:00
             j utc -body $utc

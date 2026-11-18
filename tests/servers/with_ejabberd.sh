@@ -520,6 +520,7 @@ ${CLIENT_ACCESS_YAML}
     access_create: local
   mod_mix_pam: {}
   mod_ping: {}
+  mod_time: {}
   # XEP-0215: the STUN/TURN listener above, its TURN credentials made from
   # the secret for each asker (restricted services, short-lived).
   mod_stun_disco:

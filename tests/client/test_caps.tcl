@@ -904,8 +904,8 @@ proc caps_time_request {to type answer} {
     c caps time {*}$a -command {apply {{r} { set ::ct $r }}} \
         -onerror {apply {{m} { set ::cterr $m }}}
     set req [lindex [c.conn get_written] end]
-    set f {}
-    if {$to ne ""} { set f [list -from $to] }
+    # The answer comes from the entity asked: the server's domain when none was named.
+    set f [list -from [expr {$to ne "" ? $to : [jid domain [c cget -jid]]}]]
     c.conn feed [j iq -type $type {*}$f -id [xsearch $req -get @id] {
         if {$answer ne ""} { eval $answer }
     }]
@@ -929,12 +929,12 @@ test caps-time-request-reads-fractions-and-a-clock-behind {a utc with fractional
     list [dict get $got tzo] [expr {$off < -118000 && $off > -121000}]
 } -result {Z 1}
 
-test caps-time-request-without-to-asks-the-server {with no -to the request carries no to, and our server's answer is taken} {*}$caps_common -body {
+test caps-time-request-without-to-asks-the-server {with no -to the request goes to our server by its domain (XEP-0202 §4; an iq with no to is the account's own, which ejabberd's mod_time does not answer), and its answer is taken} {*}$caps_common -body {
     lassign [caps_time_request "" result {j time -ns urn:xmpp:time {
         j tzo -body +00:00; j utc -body 2006-12-19T17:58:35Z
     }}] to ns got err
-    list $to $ns [dict get $got tzo] [dict get $got utc] [string is entier -strict [dict get $got offset_ms]] $err
-} -result {{} urn:xmpp:time +00:00 2006-12-19T17:58:35Z 1 NONE}
+    list [expr {$to eq [jid domain [c cget -jid]]}] $ns [dict get $got tzo] [dict get $got utc] [string is entier -strict [dict get $got offset_ms]] $err
+} -result {1 urn:xmpp:time +00:00 2006-12-19T17:58:35Z 1 NONE}
 
 test caps-time-request-error-goes-to-onerror {a refusal reaches -onerror as the entity's text, or the condition when it gave none, and -command never hears it} {*}$caps_common -body {
     set out {}
