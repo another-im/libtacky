@@ -366,6 +366,7 @@
       "fields": {
         "addr": {"type": "string", "required": true, "doc": "The mail address."},
         "fpr": {"type": "string", "required": true, "doc": "The key mail to them is encrypted to, \"\" for none."},
+        "key": {"type": "string", "doc": "With -export: the key mail to them is encrypted to, an ASCII-armored public key block; \"\" for none."},
         "prefer": {"type": "string", "required": true, "doc": "The contact's Autocrypt prefer-encrypt: mutual or nopreference."},
         "recommendation": {"type": "string", "required": true, "doc": "Autocrypt Level 1's: disable, discourage, available or encrypt."},
         "source": {"type": "string", "required": true, "doc": "Where the key came from: verified, autocrypt, gossip, or \"\"."},
@@ -4609,6 +4610,7 @@
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "export": {"type": "bool", "doc": "Also answer the key itself, ASCII-armored (`key`): for a legacy OpenPGP client (XEP-0027) of the user, which has no key discovery of its own."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's JID at the gateway."}
           },
           "reply": "ChatmailContact"
@@ -10978,7 +10980,7 @@
       }
     },
     "ox": {
-      "doc": "Since 1.3.0. The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert.",
+      "doc": "Since 1.3.0. The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert. XEP-0374 messages with the same key (since 1.3.0): a received 1:1 <openpgp/> is opened (the signer checked against the sender's key from PEP, <to/> naming us, <time/> within a day) and stored as an openpgp row; disco urn:xmpp:openpgp:0 where OpenPGP is built. Only the Delta Chat companion (chatmail_companion) writes them; there is no host verb to send one.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/ox.tcl"],
       "methods": {

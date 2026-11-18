@@ -22,7 +22,7 @@
 #
 # Public API (wire methods; schema module `chatmail`):
 #   status                 -> ChatmailStatus {enabled fpr gateway key_state}
-#   contact -jid           -> ChatmailContact {addr fpr verified prefer source}
+#   contact -jid ?-export? -> ChatmailContact {addr fpr verified prefer source ?key?}
 #   invite ?-room?         -> ChatmailInvite {code link fpr expires}: a SecureJoin
 #                             code for the account (or for a group's room);
 #                             announced to the gateway (<invite/>)
@@ -45,7 +45,29 @@
 #   Routes CHAT            1 when message send goes through Send
 #   Send / SendFile / Edit / Retract / React / Resend / Displayed
 #   senderUntrusted FROM FP  1 unless the row's signer is the verified key
-#   OnSetting KEY VALUE    mail_enabled
+#   OnSetting KEY VALUE    mail_enabled, chatmail_companion
+#
+# Companion mode (installation setting chatmail_companion, default off;
+# mail-0.md "Companion"): the device translates for the user's OpenPGP
+# clients, which share the account's key but not the chatmail MIME: Gajim
+# and Profanity speak XEP-0374 (`ox`, what any true value means), Dino
+# XEP-0027 (`legacy`); `both` relays in both forms. Every decrypted 1:1
+# mail from a contact (live, or from the archive since the companion was
+# on) goes again to our own key -- a XEP-0374 <signcrypt/> (ox signcrypt),
+# its files uploaded anew as XEP-0454 aesgcm:// urls; or XEP-0027's
+# <x xmlns='jabber:x:encrypted'/> of the text, a file as the https url of
+# an OpenPGP message named <file>.pgp -- in the hint <relay from='ADDR'
+# id='ox-MSGID'> (pgp-MSGID for XEP-0027) to the contact's JID, which the
+# gateway turns into a message from the contact (MaybeRelay, Relay). The
+# other way, the carbon of either form that our other device sent to a
+# contact JID is opened and mailed as any of ours, its stanza id and
+# <origin-id/> the client's id so the gateway drops the copy it holds
+# (OnOx, CompanionOut). The key we encrypt to for each contact goes to the
+# gateway in <contactkey addr fpr>base64</contactkey> (ContactKey), which
+# it serves at the contact's JID for the OX clients' XEP-0373 lookup;
+# `contact -export` answers it armored for a XEP-0027 client's keyring.
+# On every device with mail on, an <openpgp/> or jabber:x:encrypted with
+# no <mail/> from or to a gateway is dropped: the mail is the row.
 #
 # Storage: module_state module `chatmail`, text dicts:
 #   peer/<addr>     the Autocrypt peer state (autocrypt.tcl's, keys base64),
@@ -56,6 +78,10 @@
 #   mdn/<msgid>     1: the sender asked for a receipt of this message
 #   avatar/<addr>   the hash of our profile picture last sent to ADDR (0:
 #                   its removal), the spec's user_avatar_update_state
+#   companion/since the companion's start (seconds), while it is on
+#   relayed, oxout  the Message-IDs relayed and the client ids mailed, the
+#                   newest RELAYED_MAX of each
+#   ckey/<addr>     the fingerprint last handed to the gateway (<contactkey/>)
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -75,6 +101,7 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable NS urn:tacky:mail:0
     variable NS_EME urn:xmpp:eme:0
     variable NS_OX urn:xmpp:openpgp:0
+    variable NS_LEGACY jabber:x:encrypted
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable MODULE chatmail
     variable INLINE_MAX 65536
@@ -87,6 +114,7 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # The largest profile picture sent in Chat-User-Avatar (inside the
     # encryption; the spec recommends 20 KB, the host scales it).
     variable AVATAR_MAX 65536
+    variable RELAYED_MAX 512
 }
 
 snit::type tacky_chatmail {
@@ -177,6 +205,7 @@ snit::type tacky_chatmail {
         return $st
     }
     method SavePeer {addr st} {
+        $self ContactKey $addr $st
         foreach k {public_key gossip_key verified_key} {
             if {[dict get $st $k] ne ""} { dict set st $k [binary encode base64 [dict get $st $k]] }
         }
@@ -200,6 +229,7 @@ snit::type tacky_chatmail {
         }
     }
     method OnSetting {key value} {
+        if {$key eq "chatmail_companion"} { $self CompanionSince; return }
         if {$key ne "mail_enabled"} return
         $self Advertise
     }
@@ -281,12 +311,15 @@ snit::type tacky_chatmail {
             set has [expr {$::tacky::xmpp::client::chatmail::NS in [xsearch $stanza query feature -gather @var]}]
         }
         dict set Gw $domain $has
+        if {$has} { $self KeySweep }
     }
 
     method OnServices {args} {
         foreach svc [dict getdef $args -services {}] {
             if {$::tacky::xmpp::client::chatmail::NS in [dict getdef $svc features {}]} {
+                set new [expr {[dict getdef $Gw [jid norm [dict get $svc jid]] ""] ne "1"}]
                 dict set Gw [jid norm [dict get $svc jid]] 1
+                if {$new} { $self KeySweep }
             }
         }
     }
@@ -326,6 +359,7 @@ snit::type tacky_chatmail {
         # The usual name of the domain's gateway, asked at once.
         $self Disco delta.$mine
         $self Prune
+        $self CompanionSince
     }
     method OnDown {args} { set Live 0 }
 
@@ -390,7 +424,8 @@ snit::type tacky_chatmail {
     method OnMessage {stanza} {
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         set mail [MailNode $stanza]
-        if {$mail eq "" || ![$self Enabled] || ![$self FromGateway $stanza]} { return 0 }
+        if {$mail eq ""} { return [$self OnOx $stanza] }
+        if {![$self Enabled] || ![$self FromGateway $stanza]} { return 0 }
         if {[xsearch $stanza -get @type] eq "groupchat"} { return 0 }
         if {[xsearch $mail encrypted -get node] ne ""} {
             set node [$self Open $stanza live]
@@ -424,6 +459,10 @@ snit::type tacky_chatmail {
     # comes (Archived), never as a live arrival.
     method decryptForwarded {node {ts ""} {at ""}} {
         set mail [MailNode $node]
+        # A gateway's relay, or our OX client's message to a contact: the
+        # mail is the row (OnOx).
+        if {$mail eq "" && [PgpEl $node] && $Crypto && [$self Enabled] && [$self FromGateway $node]
+                && [xsearch $node -get @type] ni {error groupchat}} { return "" }
         if {$mail eq "" || ![$self Enabled] || ![$self FromGateway $node]} { return $node }
         if {[xsearch $node -get @type] eq "error"} { return $node }
         if {[xsearch $mail encrypted -get node] eq ""} {
@@ -725,7 +764,9 @@ snit::type tacky_chatmail {
                 dict set stanza attrs from "[jid bare $from]/[Escape $sender]"
             }
         }
-        $self Render $stanza $r [expr {$signer ne "" ? "pgp:$signer" : ""}]
+        set n [$self Render $stanza $r [expr {$signer ne "" ? "pgp:$signer" : ""}]]
+        if {$n ne "" && !$own && $kind ne "room"} { $self MaybeRelay $stanza $ctx $sender $r }
+        return $n
     }
 
     # A stored key of ADDR that turned out to be no key: dropped.
@@ -1568,7 +1609,7 @@ snit::type tacky_chatmail {
             }
             set c [::tacky::xmpp::chatmail compose $opts]
             $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to [dict get $c headers] "" \
-                [dict get $c body] [dict getdef $job text ""] [$self OwnName]
+                [dict get $c body] [dict getdef $job text ""] [$self OwnName] "" "" [dict getdef $job xid ""]
             $self SetCleartext $chat $msgid
             $self AvatarSent $to $avatar
             return
@@ -1595,7 +1636,8 @@ snit::type tacky_chatmail {
             $self UploadMail $chat $job $to $hdrs $ct
             return
         }
-        $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to $hdrs $ct "" "" ""
+        $self WriteMail $chat [lindex [$self Addressing $chat] 0] $msgid $to $hdrs $ct "" "" "" "" "" \
+            [dict getdef $job xid ""]
     }
 
     # Our own avatar: {hash bytes} now, {"" ""} for none.
@@ -1683,7 +1725,9 @@ snit::type tacky_chatmail {
         set text [dict getdef $job text ""]
         set body [expr {$text ne "" ? $text : [dict get [lindex $shares 0] url]}]
         set name [$self OwnName]
-        set stanza [j message -to [Bare $chat] -type [lindex [$self Addressing $chat] 0] -id $msgid {
+        # The companion's mail of an OX message goes under that message's id.
+        set xid [dict getdef $job xid $msgid]
+        set stanza [j message -to [Bare $chat] -type [lindex [$self Addressing $chat] 0] -id $xid {
             j mail -ns $NS -id $msgid {
                 foreach a $to { j to -body $a }
                 if {$name ne ""} { j from -name $name }
@@ -1701,7 +1745,7 @@ snit::type tacky_chatmail {
                 }
                 j x -ns jabber:x:oob { j url -body [dict get $sh url] }
             }
-            j origin-id -ns urn:xmpp:sid:0 -id $msgid
+            j origin-id -ns urn:xmpp:sid:0 -id $xid
             j request -ns urn:xmpp:receipts
             j store -ns urn:xmpp:hints
         }]
@@ -1726,7 +1770,7 @@ snit::type tacky_chatmail {
         catch {file delete -- $tmp}
         if {$url eq ""} { $self FailJob $job "upload failed"; return }
         $self WriteMail $chat [lindex [$self Addressing $chat] 0] [dict get $job msgid] $to $hdrs "" "" "" "" \
-            $url $size
+            $url $size [dict getdef $job xid ""]
     }
     method OnUploadFailed {job tmp why} {
         catch {file delete -- $tmp}
@@ -1734,10 +1778,13 @@ snit::type tacky_chatmail {
     }
 
     # The <message/> of one mail: CT (ciphertext bytes, inline) or URL, or
-    # MIME (a cleartext entity) with BODY for other clients.
-    method WriteMail {to mtype msgid rcpts hdrs ct mime body name {url ""} {size ""}} {
+    # MIME (a cleartext entity) with BODY for other clients. XID the stanza
+    # id and <origin-id/> when not the Message-ID (the companion's mail of
+    # an OX message, under that message's id).
+    method WriteMail {to mtype msgid rcpts hdrs ct mime body name {url ""} {size ""} {xid ""}} {
         set NS $::tacky::xmpp::client::chatmail::NS
-        set stanza [j message -to [Bare $to] -type $mtype -id $msgid {
+        if {$xid eq ""} { set xid $msgid }
+        set stanza [j message -to [Bare $to] -type $mtype -id $xid {
             j mail -ns $NS -id $msgid {
                 foreach a $rcpts { j to -body $a }
                 if {$mime ne "" && $name ne ""} { j from -name $name }
@@ -1756,7 +1803,7 @@ snit::type tacky_chatmail {
             } elseif {$body ne ""} {
                 j body -body $body
             }
-            j origin-id -ns urn:xmpp:sid:0 -id $msgid
+            j origin-id -ns urn:xmpp:sid:0 -id $xid
             j request -ns urn:xmpp:receipts
             j store -ns urn:xmpp:hints
         }]
@@ -1770,6 +1817,317 @@ snit::type tacky_chatmail {
         if {$row ne ""} {
             catch {$client message messagestore setRawXml [dict get $row chat_jid] $msgid [::tacky::core::xml::write $stanza]}
         }
+    }
+
+    # ================================================================ companion
+
+    # The installation setting chatmail_companion (default off): this
+    # device translates between chatmail and the user's OpenPGP clients
+    # (mail-0.md "Companion"). The forms it relays mail in: ox (XEP-0374,
+    # what any true value means), legacy (XEP-0027) or both; "" when off.
+    method CompanionMode {} {
+        set v ""
+        catch {set v [string tolower [string trim [tacky_setting_get $client chatmail_companion 0]]]}
+        if {!$Crypto || ![$self Enabled] || $v eq "" || ([string is boolean -strict $v] && ![string is true -strict $v])} {
+            return ""
+        }
+        if {$v in {legacy both ox}} { return $v }
+        return ox
+    }
+    method Companion {} { expr {[$self CompanionMode] ne ""} }
+
+    # Since when the companion relays archived mail (seconds): none from
+    # before it was on, so a fresh companion does not replay the history.
+    # Turned on, every contact key known goes to the gateway (ContactKey).
+    method CompanionSince {} {
+        if {![$self Companion]} {
+            if {[$self Get companion/since] ne ""} { $self Del companion/since }
+            foreach k [$self Keys ckey/*] { $self Del $k }
+            return
+        }
+        if {[$self Get companion/since] eq ""} { $self Put companion/since [clock seconds] }
+        $self KeySweep
+    }
+    # Every contact key known, to the gateway (once a gateway is known).
+    method KeySweep {} {
+        if {![$self Companion]} return
+        foreach k [$self Keys peer/*] {
+            set addr [string range $k 5 end]
+            $self ContactKey $addr [$self Peer $addr]
+        }
+    }
+
+    # The companion's <contactkey/> hint: the key we encrypt to for ADDR
+    # (state ST), handed to the gateway to serve at the contact's JID as
+    # XEP-0373 nodes, so that an OX client can write to the contact; once
+    # per key (ckey/<addr> the fingerprint last handed over).
+    method ContactKey {addr st} {
+        if {!$Live || ![$self Companion]} return
+        set dom [string tolower [lindex [split $addr @] end]]
+        if {$dom eq [string tolower [jid domain [$self Me]]]} return
+        set k [::tacky::xmpp::chatmail::autocrypt key $st]
+        if {$k eq "" || [catch {string toupper [::tacky::crypto::openpgp fingerprint [dict get $k key]]} fpr]} return
+        if {[$self Get ckey/$addr] eq $fpr} return
+        set to [$self ContactJid $addr]
+        if {$to eq ""} return
+        $self Put ckey/$addr $fpr
+        $self Hint $to [j contactkey -ns $::tacky::xmpp::client::chatmail::NS -addr $addr -fpr $fpr \
+            -body [binary encode base64 [dict get $k key]]]
+    }
+
+    # A list row of at most RELAYED_MAX ids: 1 when ID was in it already.
+    method Seen {key id} {
+        set l [$self Get $key]
+        if {$id in $l} { return 1 }
+        $self Put $key [lrange [list {*}$l $id] end-[expr {$::tacky::xmpp::client::chatmail::RELAYED_MAX - 1}] end]
+        return 0
+    }
+
+    proc OxEl {stanza} {
+        lindex [xsearch $stanza openpgp -ns $::tacky::xmpp::client::chatmail::NS_OX] 0
+    }
+    # XEP-0027's <x xmlns='jabber:x:encrypted'/>.
+    proc LegacyEl {stanza} {
+        lindex [xsearch $stanza x -ns $::tacky::xmpp::client::chatmail::NS_LEGACY] 0
+    }
+    proc PgpEl {stanza} { expr {[OxEl $stanza] ne "" || [LegacyEl $stanza] ne ""} }
+
+    # An OpenPGP message with no <mail/> from or to a gateway (live), either
+    # form: the gateway's relay of a mail we have as the mail (dropped), or
+    # an OpenPGP client of ours writing to a contact, whose carbon the
+    # companion mails.
+    method OnOx {stanza} {
+        if {![PgpEl $stanza] || !$Crypto || ![$self Enabled] || ![$self FromGateway $stanza]} { return 0 }
+        if {[xsearch $stanza -get @type] eq "groupchat"} { return 0 }
+        if {[$self OwnStanza $stanza] && [$self Companion]
+                && ![catch {$client IsCarbon} k] && $k eq "sent"} {
+            $self CompanionOut $stanza
+        }
+        return 1
+    }
+
+    # A decrypted 1:1 mail R from SENDER (its stanza STANZA, CTX Open's):
+    # the companion's relay, once per Message-ID, live or from the archive
+    # since the companion was on. Text and files only (neither form has
+    # reactions, receipts or retractions we would map).
+    method MaybeRelay {stanza ctx sender r} {
+        set mode [$self CompanionMode]
+        if {$mode eq "" || [xsearch $stanza -get @type] eq "groupchat"} return
+        if {[dict getdef [dict get $r group] id ""] ne "" || [llength [dict get $r mdn_for]]
+                || [dict get $r is_reaction] || [llength [dict get $r delete_of]] || [dict get $r edit_of] ne ""} return
+        if {[lindex $ctx 0] eq "archive"} {
+            set since [$self Get companion/since]
+            set ts [lindex $ctx 1]
+            if {$since eq "" || ![string is entier -strict $ts] || $ts / 1000000 < $since} return
+        }
+        set msgid [dict get $r msgid]
+        if {$msgid eq "" || [dict get $r text] eq "" && ![llength [dict get $r files]]} return
+        if {[$self Seen relayed $msgid]} return
+        set to [Bare [xsearch $stanza -get @from]]
+        foreach form [expr {$mode eq "both" ? {ox legacy} : [list $mode]}] {
+            $self RelayFiles $form $to $sender $msgid [dict get $r text] [dict get $r files] {}
+        }
+    }
+
+    # The files of a relay up one by one, then Relay: for XEP-0374 by
+    # XEP-0454 (aesgcm://, which the OX clients read), for XEP-0027 as an
+    # OpenPGP message to our own key named <file>.pgp (Dino's form for
+    # files in a legacy OpenPGP chat).
+    method RelayFiles {form to sender msgid text files urls} {
+        if {![llength $files]} {
+            $self Relay $form $to $sender $msgid $text $urls
+            return
+        }
+        set f [lindex $files 0]
+        set rest [lrange $files 1 end]
+        set name [file tail [dict get $f name]]
+        set data [dict get $f data]
+        set enc 1
+        if {$form eq "legacy"} {
+            set enc 0
+            append name .pgp
+            if {[catch {::tacky::crypto::openpgp encrypt $data -to [list [$client ox public]] \
+                    -sign [$client ox secret]} data]} {
+                $self OnRelayFileFailed $form $to $sender $msgid $text $rest $urls "" $data
+                return
+            }
+        }
+        set tmp [file join [$client cget -cache-dir] attachments chatmail-relay \
+            "[clock microseconds]-[llength $urls]" $name]
+        if {[catch {
+            file mkdir [file dirname $tmp]
+            set fh [open $tmp wb]
+            try { puts -nonewline $fh $data } finally { close $fh }
+            $client file upload -id "relay-$form-$msgid-[llength $urls]" -path $tmp -name $name -encrypt $enc \
+                -command [mymethod OnRelayFileUp $form $to $sender $msgid $text $rest $urls $tmp] \
+                -onerror [mymethod OnRelayFileFailed $form $to $sender $msgid $text $rest $urls $tmp]
+        } err]} {
+            $self OnRelayFileFailed $form $to $sender $msgid $text $rest $urls $tmp $err
+        }
+    }
+    method OnRelayFileUp {form to sender msgid text rest urls tmp url} {
+        catch {file delete -- $tmp}
+        if {$url ne ""} { lappend urls $url }
+        $self RelayFiles $form $to $sender $msgid $text $rest $urls
+    }
+    method OnRelayFileFailed {form to sender msgid text rest urls tmp why} {
+        if {$tmp ne ""} { catch {file delete -- $tmp} }
+        jlog inform "chatmail: a file of a relayed mail was not uploaded: $why"
+        $self RelayFiles $form $to $sender $msgid $text $rest $urls
+    }
+
+    # The relay hints: the text under ox-<Message-ID> (pgp-<Message-ID>
+    # for XEP-0027), each file under that id when there is no text, else
+    # under ox-<Message-ID>.<n>. Not the Message-ID itself: the gateway's
+    # stanza of the mail has it as its id and origin-id, and a client that
+    # drops a second message under an id it has would keep the notice and
+    # lose the text. XEP-0374 files go as Dino's and Gajim's do (the url as
+    # the body and a jabber:x:oob); XEP-0027 has only the body, the url.
+    method Relay {form to sender msgid text urls} {
+        set NS $::tacky::xmpp::client::chatmail::NS
+        set base [expr {$form eq "legacy" ? "pgp-$msgid" : "ox-$msgid"}]
+        set out {}
+        if {$text ne ""} { lappend out [list $base $text ""] }
+        set i 0
+        foreach u $urls {
+            lappend out [list [expr {[llength $out] ? "$base.[incr i]" : $base}] $u $u]
+        }
+        foreach o $out {
+            lassign $o id body url
+            if {$form eq "legacy"} {
+                set el [$self LegacyEncrypt $body]
+            } else {
+                set payload [list [j body -body $body]]
+                if {$url ne ""} { lappend payload [j x -ns jabber:x:oob { j url -body $url }] }
+                if {[catch {$client ox signcrypt [list [$self Me]] $payload} el]} { set el "" }
+            }
+            if {$el eq ""} {
+                jlog warn "chatmail: a relay was not encrypted"
+                return
+            }
+            $self Hint $to [j relay -ns $NS -from $sender -id $id { j #as-is $el }]
+        }
+    }
+
+    # XEP-0027: TEXT encrypted to our own key and signed, ASCII armor
+    # without its header and footer lines, in <x xmlns='jabber:x:encrypted'/>.
+    method LegacyEncrypt {text} {
+        if {[catch {::tacky::crypto::openpgp armor [::tacky::crypto::openpgp encrypt \
+                [encoding convertto utf-8 $text] -to [list [$client ox public]] -sign [$client ox secret]]} a]} {
+            return ""
+        }
+        j x -ns $::tacky::xmpp::client::chatmail::NS_LEGACY -body [LegacyBody $a]
+    }
+    proc LegacyBody {armor} {
+        set lines [split [string trim $armor] \n]
+        set lines [lrange $lines 1 end-1]
+        # The armor headers end at the first empty line.
+        set i [lsearch -exact $lines ""]
+        if {$i >= 0} { set lines [lrange $lines [expr {$i + 1}] end] }
+        join $lines \n
+    }
+    # The bytes of an <x xmlns='jabber:x:encrypted'/> as armor again.
+    proc LegacyArmor {body} {
+        return "-----BEGIN PGP MESSAGE-----\n\n[string trim $body]\n-----END PGP MESSAGE-----\n"
+    }
+
+    # The carbon of an OpenPGP message our other device sent to a contact:
+    # mailed as any of ours, under the message's stanza id and with it as
+    # <origin-id/> (the gateway holds the message until it comes; <mail
+    # id/> stays a Message-ID of ours), its files fetched and attached.
+    # XEP-0374: signed by our key and naming the contact in <to/>. XEP-0027
+    # signs nothing a client must check (Dino does not), so its carbon is
+    # taken as the server hands it: our own sent copy, to our own key.
+    method CompanionOut {stanza} {
+        set xid [xsearch $stanza -get @id]
+        if {$xid eq ""} { set xid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id] }
+        set chat [Bare [xsearch $stanza -get @to]]
+        set addr [$self AddrOf $chat]
+        if {$xid eq "" || $addr eq ""} return
+        set text ""
+        set urls {}
+        if {[OxEl $stanza] ne ""} {
+            if {[catch {$client ox opencrypt [OxEl $stanza]} r]} {
+                jlog inform "chatmail: an OX message of ours does not open: [lindex $::errorCode 1]"
+                return
+            }
+            if {[dict get $r signer] ne [$client ox fingerprint] || $chat ni [dict get $r to]} {
+                jlog warn "chatmail: an OX message of ours not signed by our key, or for another, not mailed"
+                return
+            }
+            foreach n [dict get $r payload] {
+                if {[dict get $n tag] eq "body" && [dict getdef $n ns ""] eq ""} { set text [dict get $n body] }
+                if {[dict get $n tag] eq "x" && [dict getdef $n ns ""] eq "jabber:x:oob"} {
+                    set u [xsearch $n url -get body]
+                    if {$u ne ""} { lappend urls $u }
+                }
+            }
+            if {$text in $urls} { set text "" }
+        } else {
+            if {[catch {::tacky::crypto::openpgp dearmor [LegacyArmor [dict get [LegacyEl $stanza] body]]} ct]
+                    || [catch {::tacky::crypto::openpgp decrypt $ct \
+                    -key [$client ox secret] -max $::tacky::xmpp::client::ox::SIGNCRYPT_MAX} d]
+                    || [catch {encoding convertfrom -profile strict utf-8 [dict get $d plain]} text]} {
+                jlog inform "chatmail: an XEP-0027 message of ours does not open"
+                return
+            }
+            # Dino's file in a legacy chat: the url of an OpenPGP message.
+            set t [string trim $text]
+            if {[regexp -nocase {^https://\S+\.pgp$} $t]} {
+                set urls [list $t]
+                set text ""
+            }
+        }
+        if {$text eq "" && ![llength $urls]} return
+        if {[$self Seen oxout $xid]} return
+        set job [dict create kind message chat $chat msgid [$self NewMsgid $chat] xid $xid text $text \
+            reply "" quote "" location "" files {}]
+        $self OxFiles $job $urls
+    }
+
+    method OxFiles {job urls} {
+        if {![llength $urls]} {
+            $self Deliver $job
+            return
+        }
+        set u [lindex $urls 0]
+        if {![regexp -nocase {^(https|aesgcm)://} $u]} {
+            # Not a file we fetch: the link as text.
+            dict set job text [string trim "[dict get $job text]\n$u"]
+            $self OxFiles $job [lrange $urls 1 end]
+            return
+        }
+        if {[catch {$client file download -url $u -command [mymethod OnOxFile $job $urls] \
+                -onerror [mymethod OnOxFileFailed $job $urls]} err]} {
+            $self OnOxFileFailed $job $urls $err
+        }
+    }
+    # PATH is "" for a file kept encrypted at rest: its bytes are read
+    # through the file module either way. A <name>.pgp of https is an
+    # OpenPGP message to our key (XEP-0027's files): opened here.
+    method OnOxFile {job urls path} {
+        set u [lindex $urls 0]
+        if {[catch {$client file read -url $u} data] || $data eq ""} {
+            $self OnOxFileFailed $job $urls "not on disk"
+            return
+        }
+        set name [file tail [lindex [split [lindex [split $u #] 0] ?] 0]]
+        if {[regexp -nocase {^https://} $u] && [string match -nocase *.pgp $name]} {
+            if {[catch {::tacky::crypto::openpgp decrypt $data -key [$client ox secret]} d]} {
+                $self OnOxFileFailed $job $urls "the file does not open"
+                return
+            }
+            set data [dict get $d plain]
+            set name [string range $name 0 end-4]
+        }
+        if {$name eq ""} { set name file }
+        dict lappend job files [dict create name $name mime [attachment_mime $name] data $data]
+        $self OxFiles $job [lrange $urls 1 end]
+    }
+    # A file that could not be had: nothing is mailed (the gateway answers
+    # the client's message with its error when the hold runs out).
+    method OnOxFileFailed {job urls why} {
+        jlog inform "chatmail: a file of an OpenPGP message was not fetched, the message not mailed: $why"
     }
 
     # ================================================================ groups (ours)
@@ -1923,9 +2281,16 @@ snit::type tacky_chatmail {
         set k [::tacky::xmpp::chatmail::autocrypt key $st]
         set fpr ""
         if {$k ne "" && $Crypto} { catch {set fpr [string toupper [::tacky::crypto::openpgp fingerprint [dict get $k key]]]} }
-        dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
+        set out [dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
             prefer [dict get $st prefer_encrypt] source [expr {$k eq "" ? "" : [dict get $k source]}] \
-            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st]
+            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st]]
+        # -export: the key armored, for a legacy (XEP-0027) client's keyring.
+        if {[string is true -strict [dict getdef $args -export 0]]} {
+            set a ""
+            if {$fpr ne ""} { catch {set a [::tacky::crypto::openpgp armor [dict get $k key]]} }
+            dict set out key $a
+        }
+        return $out
     }
 
     method prefs {args} {
