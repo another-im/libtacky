@@ -1135,3 +1135,20 @@ test microblog-offline-posts-page-walked-with-after-last-meets-every-post-once \
         set back [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2 -before a1] 1]
         list $walk [lmap p [dict get $back posts] { dict get $p id }]
     } -result {{{a3 a2} a1} {a3 a2}}
+
+test microblog-an-attachments-reaction-over-64-utf8-bytes-is-left-out \
+    {a peer's reaction of 32 four-byte characters (128 bytes) is left out of attachments, as react would refuse it; one of 16 (64 bytes) is read (R13-XEP-13)} \
+    {*}$common -body {
+        mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        mb_disco alice@test.example.com
+        set long [string repeat 😀 32]
+        set ok [string repeat 😀 16]
+        set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id bob@test.example.com -publisher bob@test.example.com/pc {
+                j attachments -ns urn:xmpp:pubsub-attachments:1 {
+                    j reactions { j reaction -body $long; j reaction -body $ok }
+                }
+            }
+        }]]]
+        expr {[dict get [lindex [lindex $r 1] 0] reactions] eq [list $ok]}
+    } -result 1

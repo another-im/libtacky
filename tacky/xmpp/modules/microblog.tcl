@@ -1653,8 +1653,10 @@ snit::type tacky_microblog {
                     reactions {
                         foreach r [xsearch $c reaction] {
                             set text [string trim [dict get $r body]]
+                            # In UTF-8 bytes, as react checks it (R13-XEP-13:
+                            # characters here took one react then refused).
                             if {$text eq "" || $text in $reactions
-                                    || [string length $text] > $::tacky_microblog::MaxReactionBytes} continue
+                                    || [string length [encoding convertto utf-8 $text]] > $::tacky_microblog::MaxReactionBytes} continue
                             if {[llength $reactions] >= $::tacky_microblog::MaxReactions} break
                             lappend reactions $text
                         }

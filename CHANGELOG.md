@@ -222,7 +222,9 @@ Host-visible
   last id answered gives the next (older) kept posts and `before` =
   the first the newer ones.
 - `microblog react` and `microblog attachments` take `-item`: any
-  pubsub item of the node named, not only a post (XEP-0470).
+  pubsub item of the node named, not only a post (XEP-0470). A peer's
+  reaction is read up to 64 UTF-8 bytes, as `react` takes one (it was
+  64 characters).
 - The account's store keeps the posts of its own, its contacts' and
   followed feeds (at most 512 a feed, 64 KiB a post: a bigger one is
   told but not kept); `microblog posts` and
