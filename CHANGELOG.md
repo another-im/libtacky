@@ -372,6 +372,12 @@ Host-visible
   the node lacks (a publish that failed, an item the server evicted, a
   node purged) is published again, and an item of the device it holds no
   more (a retract that failed) is retracted (mls-0.md §3.2).
+  A member's message that comes before this device fetched the sender
+  device's OMEMO identity is no longer opened and lost: the identity is
+  fetched and the message read then (one from the archive is counted as
+  unread, for the history relay); the identities of a group's leaves are
+  fetched at a welcome and after each commit, and a leaf is not removed
+  for a credential not checked yet (mls-0.md §3.3).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

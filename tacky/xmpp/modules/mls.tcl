@@ -170,6 +170,14 @@ snit::type tacky_mls {
     # Welcomes to a room this client is not in yet (offline storage comes
     # before the joins): room -> {msgNode mls bytes}, the latest, WAIT_MAX rooms.
     variable Waiting {}
+    # Bundle fetches for a group's leaves whose OMEMO key is not pinned
+    # here: JID/device -> pending (with its timer) or done (fetched, still
+    # no key: the credential cannot check).
+    variable LeafPins {}
+    # Messages opened from a leaf whose key was not pinned yet, held until
+    # the fetch ends: ciphertext hash -> {got room node jid dev}.
+    variable Unpinned {}
+    typevariable UNPINNED_MAX 64
     typevariable WAIT_MAX 16
 
     constructor args {
@@ -207,6 +215,7 @@ snit::type tacky_mls {
         catch {$client bus unsubscribe $self}
         if {$TickId ne ""} { catch {after cancel $TickId} }
         dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
+        dict for {k p} $LeafPins { catch {after cancel [dict get $p timer]} }
         foreach room [dict keys $Rooms] {
             catch {after cancel [dict get $Rooms $room hello_timer]}
             catch {after cancel [dict get $Rooms $room contest_timer]}
@@ -336,6 +345,88 @@ snit::type tacky_mls {
             return ""
         }
         return [list $jid $dev]
+    }
+
+    # Why a leaf's credential binds or not: {ok JID DEV}; {unpinned JID DEV}
+    # while the OMEMO key of the device it names is not pinned here and no
+    # fetch of it has ended (it may well check once fetched); {bad JID DEV}
+    # when it does not check under the pinned key, the fetch found none,
+    # or it names no device at all (JID and DEV "").
+    method Classify {identity key} {
+        set who [$self Bound $identity $key]
+        if {$who ne ""} { return [list ok {*}$who] }
+        if {[string length $identity] > 4096
+                || ![regexp {^([^/]+)/([0-9]{1,10})/[A-Za-z0-9+/=]+$} $identity -> jid dev]
+                || [catch {jid norm $jid} jid]} { return {bad "" ""} }
+        if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} { return [list bad $jid $dev] }
+        if {[dict exists $LeafPins $jid/$dev] && [dict get $LeafPins $jid/$dev state] eq "done"} {
+            return [list bad $jid $dev]
+        }
+        list unpinned $jid $dev
+    }
+
+    # The group's leaves as Classify says: {index state jid dev ...}.
+    method LeavesWhy {room} {
+        set out {}
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            lappend out $i {*}[$self Classify $identity $key]
+        }
+        return $out
+    }
+
+    # The OMEMO keys of the group's leaves not pinned here are fetched, so
+    # their credentials can be checked (at a welcome, after a commit).
+    method PinLeaves {room} {
+        if {$Dev eq "" || ![$self Has $room]} return
+        foreach {i state jid dev} [$self LeavesWhy $room] {
+            if {$state eq "unpinned"} { $self PinLeaf $room $jid $dev }
+        }
+    }
+
+    method PinLeaf {room jid dev} {
+        set k $jid/$dev
+        if {[dict exists $LeafPins $k]} return
+        dict set LeafPins $k [dict create state pending room $room \
+            timer [after $PIN_WAIT_MS [list catch [mymethod LeafPinned $jid $dev]]]]
+        $self PinLeafBy $jid $dev $::xmpp::client::omemo::PROFILES
+    }
+
+    method PinLeafBy {jid dev profiles} {
+        if {![llength $profiles] || [catch {$client omemo FetchBundle $jid $dev [lindex $profiles 0] \
+                [mymethod OnLeafPin [lrange $profiles 1 end]]}]} {
+            $self LeafPinned $jid $dev
+        }
+    }
+
+    method OnLeafPin {rest jid dev p ok} {
+        if {!$ok && [llength $rest]} {
+            $self PinLeafBy $jid $dev $rest
+            return
+        }
+        $self LeafPinned $jid $dev
+    }
+
+    # A leaf's fetch ended (or timed out): what was held for it is read
+    # again, through the room's own path.
+    method LeafPinned {jid dev} {
+        set k $jid/$dev
+        if {![dict exists $LeafPins $k] || [dict get $LeafPins $k state] ne "pending"} return
+        catch {after cancel [dict get $LeafPins $k timer]}
+        if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} {
+            dict unset LeafPins $k
+        } else {
+            dict set LeafPins $k [dict create state done]
+        }
+        dict for {hash u} $Unpinned {
+            if {[dict get $u jid] ne $jid || [dict get $u dev] != $dev} continue
+            set node [dict get $u node]
+            set room [dict get $u room]
+            if {[catch {jid resource [xsearch $node -get @from]} nick]} { set nick "" }
+            if {[catch {$client muc OnGroupchatMessage $room $nick $node} err]} {
+                jlog warn "mls: a message of $room held for its sender's key: $err"
+            }
+            dict unset Unpinned $hash
+        }
     }
 
     # Whether a device may be in a group of ours: OMEMO would encrypt to it
@@ -934,11 +1025,18 @@ snit::type tacky_mls {
         set remove {}
         set strangers 0
         set count 0
-        foreach {i jid dev} [$self Leaves $room] {
+        foreach {i state jid dev} [$self LeavesWhy $room] {
             incr count
             if {$i == $own} continue
             set key $jid/$dev
-            if {$jid eq ""} {
+            if {$state eq "unpinned"} {
+                # Not checked yet, for want of its key here: kept (and not
+                # added twice) until the fetch says.
+                $self PinLeaf $room $jid $dev
+                dict set have $key 1
+                continue
+            }
+            if {$state ne "ok"} {
                 lappend remove $i
             } elseif {$g ne "" && $jid ni $roster} {
                 incr strangers
@@ -1385,6 +1483,15 @@ snit::type tacky_mls {
         }
         if {$hash in [$self Stored sent]} { return "" }
         set key [list $room $epoch $hash]
+        # Opened before, held for its sender's key (LeafPinned reads it
+        # again once the fetch ended): a copy meanwhile is not shown.
+        if {[dict exists $Unpinned $hash]} {
+            set u [dict get $Unpinned $hash]
+            set k [dict get $u jid]/[dict get $u dev]
+            if {[dict exists $LeafPins $k] && [dict get $LeafPins $k state] eq "pending"} { return "" }
+            dict unset Unpinned $hash
+            return [$self Read $room [dict get $u got] $msgNode $isMam 1]
+        }
         if {$key in [$self Stored replay]} {
             jlog inform "mls: a message of $room opened before came again; not shown"
             return ""
@@ -1406,18 +1513,44 @@ snit::type tacky_mls {
         set replay [$self Stored replay]
         lappend replay $key
         catch {$self Store replay [lrange $replay end-[expr {$REPLAY_KEEP - 1}] end]}
+        $self Read $room $got $msgNode $isMam 0 $hash
+    }
+
+    # An application message $msgNode of $room that `process` opened
+    # ($got): the message it held, or "" (not shown), or held for its
+    # sender's OMEMO key ($again: read again after that fetch ended).
+    method Read {room got msgNode isMam again {hash ""}} {
         lassign $got kind sender plain
         if {$kind ne "application"} { return "" }
         set key ""
-        foreach {identity k} [tacky::mls::call members $d $room] {
+        foreach {identity k} [tacky::mls::call members $Dev $room] {
             if {$identity eq $sender} { set key $k; break }
         }
-        set who [$self Bound $sender $key]
-        if {$who eq ""} {
+        lassign [$self Classify $sender $key] state jid dev
+        if {$state eq "unpinned"} {
+            # A member whose key this device has not fetched yet (it joined
+            # by a welcome and has not spoken): the message is kept and
+            # read again once the key is here, else counted as one this
+            # device could not read, for the history relay.
+            $self PinLeaf $room $jid $dev
+            if {!$isMam && !$again && $hash ne ""} {
+                dict set Unpinned $hash [dict create got $got room $room node $msgNode jid $jid dev $dev]
+                if {[dict size $Unpinned] > $UNPINNED_MAX} {
+                    set Unpinned [dict remove $Unpinned [lindex [dict keys $Unpinned] 0]]
+                }
+                return ""
+            }
+            jlog inform "mls: a message of $room from $jid ($dev), whose key is not here, is counted as unread"
+            return [$self NotForUs $msgNode]
+        }
+        if {$state ne "ok"} {
+            if {$again} {
+                jlog inform "mls: a message of $room from $jid ($dev), whose key was not found, is counted as unread"
+                return [$self NotForUs $msgNode]
+            }
             jlog inform "mls: a message of $room from a member whose key does not check is not shown"
             return ""
         }
-        lassign $who jid dev
         # The room's word for who sent it (omemo's RoomSender: the occupant's
         # real JID live, the vouched occupant-id from the archive), never what
         # the occupant wrote.
@@ -1602,6 +1735,8 @@ snit::type tacky_mls {
         $self SaveRooms
         # The key package the welcome used up is replaced.
         $self Spent $bytes
+        # The members' OMEMO keys, for their credentials (and messages).
+        $self PinLeaves $room
         $self Flush $room
         $self Tell $room
     }
@@ -1672,6 +1807,7 @@ snit::type tacky_mls {
             return
         }
         $self Strangers $room $before $committer
+        $self PinLeaves $room
         if {$redo} { after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
         $self Tell $room

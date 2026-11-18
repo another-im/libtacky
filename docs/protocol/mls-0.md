@@ -159,7 +159,12 @@ logged. The reader puts the content back into the stanza in place of
 `<mls/>`, the fallback body and the hint; of the outer children it keeps
 only those listed above. A message opened once is not shown a second
 time (the last 64 opened are kept by group, epoch and ciphertext hash,
-across restarts).
+across restarts). A reader that has not fetched the sender device's OMEMO
+identity yet (it joined by a welcome and has not looked the members up)
+fetches it and reads the message then; one from the archive, or one
+whose identity is not found, is counted as below. A reader fetches the
+identities of its group's leaves at a welcome and after each commit, and
+does not remove a leaf for a credential it could not check yet (§3.6).
 
 A message this device cannot read is stored as the sender's line marked
 `unreadable:urn:tacky:mls:0` when the device is in no group for the room;
@@ -387,9 +392,6 @@ epoch the others are past, and its welcome is one they did not ask for.
   uploaded as the chat's other settings say.
 - Our own sent messages are stored without `encryption` `mls` (what
   others send is marked).
-- A message from a member whose OMEMO identity this device has not
-  fetched yet when the message arrives is not opened, and not tried again
-  once the identity is there.
 - A device that joined by a welcome and has not spoken yet has not looked
   the room's members up: a stranger a member adds is applied there with no
   notice and not counted in `strangers` until it speaks. No notice names

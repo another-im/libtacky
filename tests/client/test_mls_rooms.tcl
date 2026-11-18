@@ -727,6 +727,55 @@ test mls-rows-are-mls-with-the-sender's-fingerprint-and-trust {a sealed message 
             [llength [dict get [$::_client message messagestore get latest $room?join] messages]]
     } -result {2 {through the front door} mls 1 0 1 1}
 
+# A device of $acc under $dev whose OMEMO bundle is on the server but not
+# fetched by this client, and an MLS device bound to it.
+proc mls_unpinned {dev} {
+    set o [::drafts_h::other $::acc $dev]
+    lassign [mls new ""] d
+    lappend ::mls_peers $d
+    set key [lindex [mls signature_key $d] 0]
+    set sig [[dict get $o h] sign [binary format a*ca*ca*ca* $::NS_MLS 0 $::acc 0 $dev 0 $key]]
+    mls set_identity $d "$::acc/$dev/[binary encode base64 $sig]"
+    set ::mls_dev($d) [list $::acc $dev]
+    return $d
+}
+
+test mls-a-member's-message-before-its-key-is-here-is-read-once-it-is {a member device's message that comes before this device fetched that device's OMEMO key (it joined by a welcome and has not spoken) is held, not dropped: once the key is fetched it is read and stored, once; and the next speak keeps that device's leaf} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pu [mls_unpinned 555]
+        set fp0 [$::_client omemo Fingerprint $acc 555]
+        set kps [mls_own_kps]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex $kps 0] [lindex [mls key_package $pu] 0]] c w
+        mls merge $pa $room
+        mls join $pu $w $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        set node [mls_node application [mls_text $pu "before the key"] tablet]
+        dict set node attrs to $acc/phone
+        $::_client conn feed $node
+        update
+        set rows [llength [dict get [$::_client message messagestore get latest $room?join] messages]]
+        # The bundle is served.
+        mls_settle
+        mls_until {[llength [dict get [$::_client message messagestore get latest $room?join] messages]] == 1}
+        set m [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        $::_client conn feed $node
+        update
+        # Its JID's device list as the server has it now.
+        catch {$::_client omemo FetchDevicelist $acc legacy}
+        mls_settle
+        set ::mls_roster [list $acc]
+        set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pu]]]
+        $::_client write [j message -to $room -type groupchat -id up1 { j body -body "all here" }]
+        mls_until {[llength [mls_written application]]}
+        list $fp0 $rows [dict get $m content body] [dict get $m encryption] \
+            [llength [dict get [$::_client message messagestore get latest $room?join] messages]] \
+            [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members]
+    } -result {{} 0 {before the key} mls 1 0 3}
+
 test mls-a-message-the-room-gives-to-another-occupant-is-not-shown {the credential's JID, the envelope's from and the real JID the room names for the stanza's occupant must agree: a member's sealed message relayed as another occupant's, or with an envelope from another JID, is not shown} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop mallory mallory@example.com/x]
