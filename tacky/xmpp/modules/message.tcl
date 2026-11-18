@@ -437,6 +437,10 @@ snit::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
+    # Since 1.2.20, room chat -> {stanza-id stamp} of the message the room
+    # was last told we displayed (RoomDisplayed), so none is marked twice
+    # and no marker goes back behind it.
+    variable RoomMarked {}
     # 1 once this stream's fetch of the node (OnReady) was answered: from
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
@@ -5280,7 +5284,9 @@ snit::type tacky_message {
         }
         # The peer signals: XEP-0085's <active/> (we are here, in the
         # conversation, its section 5.1) and, to a 1:1 peer, the requests
-        # for delivery and read markers (XEP-0184/0333). Not the server's
+        # for delivery and read markers (XEP-0184/0333); to a room's
+        # occupants (since 1.2.20) the request for read markers alone, a
+        # groupchat having no receipts (XEP-0184 §5.3). Not the server's
         # (XEP-0420 section 9: only its Table 2 stands outside an
         # envelope), so under OMEMO 2 they ride inside, where our reader
         # takes them too (omemo.tcl SynthesisePlain), and beside the
@@ -5292,6 +5298,8 @@ snit::type tacky_message {
         if {$msgType eq "chat"} {
             lappend signals [j request -ns urn:xmpp:receipts] \
                 [j markable -ns urn:xmpp:chat-markers:0]
+        } elseif {$msgType eq "groupchat"} {
+            lappend signals [j markable -ns urn:xmpp:chat-markers:0]
         }
         set encNodes {}
         set pointersInside 0
@@ -8821,8 +8829,9 @@ snit::type tacky_message {
     # Send a `displayed` marker for a read message, and publish the read
     # point for our other devices (XEP-0490). The setting send_chat_markers
     # is the peer's side alone: it stops the marker to the peer, never the
-    # sync of our own read point, which no one else sees. A room gets no
-    # marker, only the read point.
+    # sync of our own read point, which no one else sees. A room gets one
+    # groupchat marker too (since 1.2.20, RoomDisplayed), under the same
+    # setting.
     tackymethod mark_displayed {args} {
         set args [$self RowArgs $args]
         array set opts $args
@@ -8832,6 +8841,7 @@ snit::type tacky_message {
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
+            $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
         }
@@ -8855,6 +8865,51 @@ snit::type tacky_message {
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
         $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+    }
+
+    # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room
+    # read up to $ts tells the room so: one groupchat `displayed` marker
+    # (XEP-0333 §5) naming, by the stanza-id the room gave it, the newest
+    # message at or before the read point that is not ours and asked for
+    # markers (<markable/>; XEP-0333 §4: one that did not MUST NOT be
+    # marked), looking back over at most RoomMarkLookback messages past
+    # those of clients that ask for none. A marker covers every message
+    # before it, so its sender and everyone else there who counts readers
+    # (message readers) sees us among them. Under the same setting as a
+    # 1:1 marker (send_chat_markers), once per message and never behind
+    # the last one sent (RoomMarked); with the <store/> hint, as a 1:1
+    # `displayed` has, for the occupants' devices that were away to learn
+    # it from the room's archive. A gateway's room gets it as any room
+    # does, as a gateway's contact gets a 1:1 marker: tackygram, the Matrix
+    # gateway and deltagram each take a room's `displayed` as the user's
+    # read on their network (Telegram's read history, m.read, an MDN) and
+    # mark their rooms' messages markable for it. A room's private chat is
+    # a 1:1 chat here (its own markers, mark_displayed below).
+    typevariable RoomMarkLookback 50
+    method RoomDisplayed {chatJid ts} {
+        if {![$self MarkersEnabled]} return
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
+        set found ""
+        foreach c [$messagestore inboundServerIds $chatJid $ts $RoomMarkLookback] {
+            lassign $c serverId at xml
+            if {[RowMarkable [dict create raw_xml $xml]]} {
+                set found $c
+                break
+            }
+        }
+        if {$found eq ""} return
+        lassign $found serverId at
+        if {[dict exists $RoomMarked $chatJid]} {
+            lassign [dict get $RoomMarked $chatJid] lastId lastAt
+            if {$lastId eq $serverId || $at <= $lastAt} return
+        }
+        dict set RoomMarked $chatJid [list $serverId $at]
+        regsub {\?join$} $chatJid {} roomJid
+        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
+            j store -ns urn:xmpp:hints
+        }]
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the

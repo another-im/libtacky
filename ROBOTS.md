@@ -621,6 +621,26 @@ leaves raw); run it on the production beams (XMPP_IMAGE with the patched
 mod_muc_room and ejabberd_captcha, XMPP_NO_CAPTCHA_CMD=1) and, for the
 limiter case, with XMPP_CAPTCHA_LIMIT=1 and captcha_cmd.
 
+**Room read markers, back (r14, 2026-11-18, since 1.2.20).** The user:
+"bring it back" -- 1.1.14's outgoing room markers (ccce2e05), which
+41d935e4 took out before any tag shipped them. What we send a room is
+`<markable/>` again (no receipt request: a groupchat has none), and
+`message mark_displayed` in a room sends one groupchat `<displayed/>` with
+`<store/>` (message RoomDisplayed) beside the XEP-0490 publish: it names
+the room's stanza-id of the newest message up to our read point that is
+not ours and is markable, looking back past at most 50 newer unmarkable
+ones (messagestore inboundServerIds), once per message and never behind
+the last (RoomMarked, memory only), and only while `send_chat_markers` is
+not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
+never held for a sync). Gateways' rooms get it too, as their contacts get
+1:1 markers: tackygram (muc.tcl Marker: Telegram's read history),
+anotherim-server's mod_matrix_gw (m.read) and deltagram (an MDN where the
+sender asked) each take a room's `displayed` as the user's read on their
+network and mark their rooms' messages markable, so it is no junk there.
+A room's private chat is a 1:1 chat (its marker type chat, to the
+occupant); our own marker reflected by the room makes no reader
+(RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or

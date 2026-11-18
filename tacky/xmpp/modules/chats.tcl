@@ -544,8 +544,9 @@ snit::type tacky_chats {
         }
     }
 
-    # Only a forward move, so the displayed marker goes out once. In a room
-    # mark_displayed sends no marker, only the XEP-0490 read point. A view
+    # Only a forward move, so the displayed marker goes out once: a 1:1's,
+    # or in a room (since 1.2.20) one groupchat marker for the newest
+    # markable message read, beside the XEP-0490 read point. A view
     # that moves nothing is still the user reading the chat here
     # (message:<ReadHere>, which mark_own_read tells for a move): a chat
     # marked unread is so no more.

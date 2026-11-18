@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- Rooms get our read markers again (since 1.2.20): what we send a room
+  carries XEP-0333 `<markable/>`, and `message mark_displayed` in a room
+  sends one groupchat `<displayed/>` (with `<store/>`) naming the room's
+  stanza-id of the newest markable message of someone else up to our
+  read point, once per message, beside the XEP-0490 publish. Under
+  `send_chat_markers` like a 1:1 marker; gateways' rooms included, whose
+  gateways take it as a read. Other clients' `message readers` list us.
+
 ## 1.2.19 — 2026-11-18
 
 Built on 1.2.18 (ebe85f55). A patch of the 1.2 line: a device left out

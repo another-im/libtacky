@@ -3934,6 +3934,24 @@ snit::type tacky_messagestore {
             ORDER BY timestamp DESC LIMIT 1}
     }
 
+    # The newest $limit messages at or before $ts that are not ours (no
+    # own_id) and have a stanza-id, newest first, as {server_id timestamp
+    # raw_xml} triples: the candidates a room's displayed marker may name
+    # (message.tcl RoomDisplayed, which takes the first that asked for
+    # markers). Since 1.2.20.
+    method inboundServerIds {chatJid ts limit} {
+        set ts [Int $ts]
+        set limit [Int $limit]
+        set out {}
+        $db eval {SELECT server_id, timestamp, raw_xml FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND own_id = '' AND timestamp <= $ts
+            ORDER BY timestamp DESC LIMIT $limit} {
+            lappend out [list $server_id $timestamp $raw_xml]
+        }
+        return $out
+    }
+
     # Newest real message timestamp for a chat, or "". One chat's MAX on
     # the (account, chat, timestamp) index: every live row's <Tail> asks
     # this, and the whole account's `activity` GROUP BY per arrival grew
