@@ -327,8 +327,9 @@
 #     and the age on ours, so the rule needs the offset between them
 #     (XEP-0202): the call tier reads the copy the full tier keeps in
 #     accounts.db and measures its own at each fresh <Ready> (caps time,
-#     CallTierOffset), and until this session's measurement is in the
-#     verdict forgives StaleSkewAllowanceUs of skew (the user's iPhone
+#     CallTierOffset); the bound is the ring after the shift, and only
+#     with no offset known at all does the verdict forgive
+#     StaleSkewAllowanceUs of skew (the user's iPhone
 #     of 2026-11-18, two minutes fast: a propose held ten seconds read
 #     as 130 and was missed without a ring).
 #   - The call's history row goes to the backend (tacky_type
@@ -2570,11 +2571,11 @@ snit::type tacky_calls {
         # rings is over: it is logged as missed and does not ring, nor
         # tell the caller we are here. Only our server's stamp (or our
         # account's) is taken; a sender's own <delay/> says nothing. The
-        # age is on our clock (TrustedAge); until this session has
-        # measured the server's clock against ours, the verdict forgives
-        # the skew a stored or absent offset may hide (StaleLimitUs): a
-        # call missed for a clock set wrong is worse than a ring for one
-        # the caller gave up, whose retract follows in the same flush.
+        # age is on our clock (TrustedAge), the bound the ring after the
+        # shift; with no offset known at all the verdict forgives the skew
+        # an absent one may hide (StaleLimitUs): a call missed for a clock
+        # set wrong is worse than a ring for one the caller gave up, whose
+        # retract follows in the same flush.
         set age [$self TrustedAge $stanza]
         # Before this session's answer the offset in hand is an earlier
         # session's, and a clock set since (hours, a manual time zone put
@@ -3021,13 +3022,13 @@ snit::type tacky_calls {
     }
 
     # The age past which a propose is missed without a ring: a ring, plus
-    # StaleSkewAllowanceUs until this session has measured the server's
-    # clock against ours (OffsetFresh). An offset kept from an earlier
-    # session is the best guess for the stamp and is used for it, but a
-    # clock set since (the person correcting the phone, or the reverse)
-    # makes it wrong by that much, and no offset at all (the first session,
-    # a server without urn:xmpp:time) leaves the whole skew; a propose
-    # within the allowance rings as a live one. The allowance is the skew
+    # StaleSkewAllowanceUs while no offset is known at all and this
+    # session's answer is not in (the first session, a server without
+    # urn:xmpp:time): that leaves the whole skew, and a propose within the
+    # allowance rings as a live one. With an offset (this session's, or one
+    # kept from an earlier session, the best guess for the stamp; one kept
+    # that would age the propose is not believed before this session's
+    # answer, HandleJmiPropose) the bound is the ring after the shift. The allowance is the skew
     # the message module forgives its windows (ResumeSkewUs). What a caller
     # writing our domain on its own propose can do is unchanged: outside
     # the windows the stamp is its claim and the propose rings; inside
@@ -3112,7 +3113,7 @@ snit::type tacky_calls {
     variable ServerOffsetUs ""
     variable ServerOffsetRead 0
     variable ServerOffsetFresh 0
-    # What the stale verdict forgives until this session's offset is in
+    # What the stale verdict forgives while no offset is known
     # (StaleLimitUs): the skew message.tcl forgives its windows.
     typevariable StaleSkewAllowanceUs [expr {5 * 60 * 1000000}]
 
