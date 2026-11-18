@@ -603,6 +603,13 @@ snit::type tacky_meetings {
         set clear 0
         if {[dict exists $Invites $id]} {
             set known [dict get $Invites $id]
+            # An answer goes to the invitation's own chat alone: its
+            # meeting (the URL, a bearer secret) and its clear flag never
+            # cross to another (R13-XEP-3).
+            if {[dict get $known chat] ne $chat} {
+                return -code error -errorcode {MEETINGS NOT_FOUND} \
+                    "meetings $kind: no invitation $id in [dict get $args -jid]"
+            }
             set meeting [dict get $known meeting]
             # Answered the way it came (since 1.3.0): ours to an invitation
             # that arrived in the clear go in the clear.

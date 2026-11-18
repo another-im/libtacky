@@ -474,3 +474,25 @@ test meetings-the-kept-invitations-are-bounded \
         set keys [dict keys [[$::_client store] module_prefix [$::_client account_id] meetings inv:]]
         list [llength $keys] [expr {"inv:inv-3" in $keys}] [expr {"inv:inv-4" in $keys}] [expr {"inv:inv-259" in $keys}]
     } -result {256 0 1 1}
+
+test meetings-an-answer-to-another-chat-than-the-invitations-is-refused \
+    {accept, reject and leave naming juliet's clear invitation with -jid another chat (R13-XEP-3) are refused MEETINGS NOT_FOUND and write nothing, so its meeting URL never reaches that chat; to juliet the accept still goes with it} \
+    {*}$mt_common -body {
+        $::_client conn feed [j message -type chat -id invite_31 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+            }
+        }]
+        update
+        $::_client conn clear
+        set out {}
+        foreach verb {accept reject leave} {
+            set c [catch {$::_client meetings $verb -jid benvolio@montague.tld -id invite_31} msg opts]
+            lappend out $c [dict getdef $opts -errorcode ""]
+        }
+        lappend out [llength [mt_written message]]
+        tacky meetings accept -acc $acc -jid juliet@capulet.example -id invite_31
+        set m [lindex [mt_written message] end]
+        lappend out [xsearch $m -get @to] [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri]
+    } -result [list 1 {MEETINGS NOT_FOUND} 1 {MEETINGS NOT_FOUND} 1 {MEETINGS NOT_FOUND} 0 juliet@capulet.example $URL]

@@ -266,6 +266,10 @@ Host-visible
 - XEP-0483: meeting invitations, sent and received (the newest 256),
   are kept in the account's store, so `<Answered>` and `<Retracted>`
   after a restart are still told and `accept` still carries the meeting.
+- XEP-0483: `meetings accept`, `reject`, `leave` and `retract` naming a
+  known invitation with `-jid` another chat than its own are refused
+  (`MEETINGS NOT_FOUND`), nothing sent: the meeting's URL, its bearer
+  secret, and an answer in the clear never go to another chat.
 - XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
   go inside an OMEMO 2 envelope as group call invites do (the invite
   with XEP-0384's fallback body beside it) instead of being refused;
