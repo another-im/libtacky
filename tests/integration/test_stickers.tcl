@@ -191,6 +191,49 @@ namespace eval ::test::stickers_int {
                 [dict get $m content caption] [dict get $m encryption]
         } -result {ok * 1 1 ok 1 {rose s2} rose {}} -match glob
 
+    # The user, 2026-11-18: "replies with stickers do not work". A sticker
+    # romeo sends as the answer to his own words arrives at juliet as a
+    # sticker that answers them: her row's reply names her copy of his
+    # message and quotes it, and his body is the picture's url whole (no
+    # quote span over it).
+    test stickers-int-sticker-as-a-reply {a sticker sent with -reply_to_ts answers the message it names on the other side too: a sticker row whose reply_to_ts is that message's and whose reply_body its words} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [images reply 1]
+            lassign [call stickers create_pack -acc $ROMEO -name "Answers" \
+                -files [list [dict create path [file join $dir s1.png] name lily]]] cok id
+            if {$cok ne "ok"} { error "create_pack: $id" }
+            set p [lindex [lmap q [tacky stickers packs -acc $ROMEO] {
+                if {[dict get $q id] ne $id} continue; set q }] 0]
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+            set ts [tacky message send -acc $ROMEO -chat $JULIET -body "a flower for you"]
+            # Juliet's copy of his words, and later her sticker: read off
+            # her store as they land.
+            set landed {{who pred} {
+                for {set i 0} {$i < 200} {incr i} {
+                    foreach r [[tacky client $::test::stickers_int::JULIET] message messagestore rows $who] {
+                        if {[apply [list r $pred] $r]} { return $r }
+                    }
+                    after 100 {set ::test::stickers_int::tick 1}
+                    vwait ::test::stickers_int::tick
+                }
+                error "nothing landed"
+            }}
+            set w [apply $landed $ROMEO {expr {[dict get $r body] eq "a flower for you"}}]
+            set mine [lindex [lmap r [[tacky client $ROMEO] message messagestore rows $JULIET] {
+                if {[dict get $r body] ne "a flower for you"} continue; set r }] 0]
+            tacky stickers send -acc $ROMEO -jid $JULIET -pack_id $id \
+                -sticker_id [dict get [lindex [dict get $p stickers] 0] id] \
+                -reply_to_ts [dict get $mine timestamp]
+            set s [apply $landed $ROMEO {expr {[dict getdef $r sticker 0] && [dict get $r body] eq "lily"}}]
+            # The row as the host reads it, its reply resolved.
+            set m [lindex [lmap q [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
+                if {[dict get $q timestamp] != [dict get $s timestamp]} continue; set q }] 0]
+            list [dict get $m sticker] [expr {[dict get $m reply_to_ts] == [dict get $w timestamp]}] \
+                [dict get $m reply_body] [dict get $m content caption]
+        } -result {1 1 {a flower for you} lily}
+
     # Under OMEMO the body a client without stickers reads is the aesgcm://
     # url of a copy romeo uploads encrypted for the send (the user,
     # 2026-10-25: Conversations showed our stickers as their names); juliet,

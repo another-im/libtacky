@@ -3654,7 +3654,7 @@ XEP-0449 Stickers (0.2.0) over XEP-0447 Stateless File Sharing: the account's st
     stickers remove {acc: jid, pack_id: string, sticker_id: string} -> StickerRemoved
     stickers remove_pack {acc: jid, id: string}                 -> string
     stickers send {acc: jid, jid: jid, pack_id: string, sticker_id: string, at?: timestamp_us,
-                   silent?: bool}   -> timestamp_us
+                   reply_to_id?: string, reply_to_ts?: timestamp_us, silent?: bool}   -> timestamp_us
 
     StickerAdded = {ids: [string], pack_id: string}
     StickerPack = {id: string, name: string, stickers: [Sticker], hash?: string, held?: bool,

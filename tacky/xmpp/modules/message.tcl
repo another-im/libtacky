@@ -6111,8 +6111,13 @@ snit::type tacky_message {
             # an aesgcm:// copy, uploaded first (PrepareStickerFallback), with
             # RetrySend sending the row once it is there.
             if {$encMode eq ""} {
-                lassign [StickerFallbackWire $stickerAtt $wireBody 1] wireBody fbNodes
+                lassign [StickerFallbackWire $stickerAtt $wireBody 1] fbBody fbNodes
                 lappend extra {*}$fbNodes
+                # The url stands for the whole body, a reply's quote with it:
+                # a sticker answers by its <reply/> alone, as a retry's does
+                # (RowParts), never by a quote span over the url.
+                if {$fbBody ne $wireBody} { set fbEnd 0 }
+                set wireBody $fbBody
             } elseif {$at eq ""} {
                 set stickerLater 1
             }
