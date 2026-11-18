@@ -14961,8 +14961,14 @@ proc ParseCallInvite {msgNode} {
         if {![regexp {^[A-Za-z0-9._~:@+=/-]{1,128}$} $sid]} { return "" }
         set peer [xsearch $jn -get @jid]
         if {$peer ne "" && [jid resource $peer] eq ""} { return "" }
-        if {$peer eq ""} { set peer [xsearch $msgNode -get @from] }
+        set from [xsearch $msgNode -get @from]
+        if {$peer eq ""} { set peer $from }
         if {$peer eq "" || ![jid valid $peer]} { return "" }
+        # The jid is the inviter's word: only one of the inviter's own
+        # resources is taken, so the session's peer is the account the
+        # stranger rule judged and <Incoming> names (R13-XEP-1). An
+        # invite naming another account is no call invite.
+        if {$from eq "" || ![jid valid $from] || ![jid matches-bare $peer $from]} { return "" }
         return [dict create kind call room "" id [xsearch $inv -get @id] \
             video $video sid $sid peer $peer jingle_jid [xsearch $jn -get @jid]]
     }

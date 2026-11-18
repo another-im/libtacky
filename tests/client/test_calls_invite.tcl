@@ -204,3 +204,15 @@ test invite-a-muji-invite-is-still-a-group-call \
         }]
         list [inv_rows] [inv_named <Incoming>]
     } -result {{{g1 call@muc.example.com {} pending {Group call}}} {}}
+
+test invite-a-jingle-jid-of-another-bare-jid-does-not-ring \
+    {an invite whose <jingle jid/> names another account than the inviter (R13-XEP-1) is no call invite: no call_invite row, no <Incoming>, no call, and a session-initiate from the named JID with that sid is unknown-session} \
+    {*}$inv_env -body {
+        c.conn feed [inv_invite inv10 tk-j10 stranger@evil.example/x]
+        set rows [inv_rows]
+        set incoming [inv_named <Incoming>]
+        set ::INV_PEER stranger@evil.example/x
+        c.conn feed [inv_initiate tk-j10 0]
+        set ::INV_PEER peer@example.com/phone
+        list $rows $incoming [dict exists [calls_state] tk-j10] [inv_ack si1]
+    } -result {{} {} 0 error}

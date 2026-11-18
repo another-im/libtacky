@@ -241,6 +241,11 @@ Host-visible
   `calls reject` answer it with XEP-0482's `<accept/>` and `<reject/>`
   and the session-initiate with that sid is taken as after a proceed.
   `groupcall join` on such a row says to use `calls accept`.
+- XEP-0482: an invite to a direct Jingle session whose `<jingle jid/>`
+  names another account than the inviter's is no call invite (no row,
+  no ring): the session's peer is always the account the stranger rule
+  (`calls_from_strangers`, which governs these invites too) judged and
+  `calls <Incoming>` names.
 - XEP-0298: a conference-info user whose entity is not an `xmpp:`,
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
