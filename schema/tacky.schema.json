@@ -1138,7 +1138,7 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Absent when none, on a tombstone, and in a room's chat."},
+        "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Since 1.3.0 also on a message of ours sent with them (`message send -actions`), for drawing them as a reader does; ours are never pressed here (select_action refuses our own), and a peer's press is message <ActionSelected>. Absent when none, on a tombstone, and in a room's chat."},
         "caption_id": {"type": "string", "doc": "Since 1.2.0. Beside `caption_ts`: the id (Message.id) of the caption's own row, what `message edit -id` and `message retract -id` take to change or remove the caption."},
         "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that row (`caption_id`), or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
@@ -1183,7 +1183,7 @@
         "reply_to": {"type": "jid"},
         "reply_to_id": {"type": "string", "doc": "Since 1.2.0. The id (Message.id) of the message this one answers (XEP-0461), when it is stored here; with `reply_to_ts`, its stamp."},
         "reply_to_ts": {"type": "timestamp_us", "required": true, "doc": "The stamp of the message this one answers (XEP-0461); `reply_to_id` is its id."},
-        "responses": {"type": "list<QuickResponse>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the replies the message suggests, in the order sent. XEP-0439 has a client offer them for the chat's most recent received message with text only, which is the host's to pick; choosing one sends its value with `message send`. The fallback lines naming them are not in the body. Replaced by the sender's corrections as `actions` are. Absent when none, on a tombstone, and in a room's chat."},
+        "responses": {"type": "list<QuickResponse>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the replies the message suggests, in the order sent. XEP-0439 has a client offer them for the chat's most recent received message with text only, which is the host's to pick; choosing one sends its value with `message send`. The fallback lines naming them are not in the body. Replaced by the sender's corrections as `actions` are. Since 1.3.0 also on a message of ours sent with them (`message send -responses`). Absent when none, on a tombstone, and in a room's chat."},
         "retract_reason": {"type": "string", "doc": "Since 1.2.6. The reason a room's moderator gave for retracting the message (XEP-0425), as <Retracted> -reason told, kept beside `moderated_by`. Absent when none was given, on every row that is no moderated tombstone, and on one stored before 1.2.6."},
         "retracted": {"type": "bool", "required": true},
         "schedule_id": {"type": "string", "doc": "Since 1.1.4, on a row of `schedule list` only: the scheduler's id for it, \"\" while it has not been taken."},
@@ -7574,9 +7574,11 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "actions": {"type": "list<QuickAction>", "required": false, "doc": "Since 1.3.0 (XEP-0439). The buttons the message offers from now on, as `send` takes them; an empty list takes them away. Not given: the message keeps what it offers, sent again with the correction. A correction changing the buttons alone keeps no revision and leaves the row unmarked as edited, as its reader does."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
+            "responses": {"type": "list<string>", "required": false, "doc": "Since 1.3.0 (XEP-0439). The replies the message offers from now on, as `send` takes them; an empty list takes them away, and not given they are kept, as `actions`."}
           },
           "reply": "string"
         },
@@ -7918,6 +7920,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "actions": {"type": "list<QuickAction>", "required": false, "doc": "Since 1.3.0 (XEP-0439 Quick Responses). Buttons to offer the reader, {id label} each (the label defaults to the id): at most 64, an id of 1 to 256 characters and a label of 1 to 64 after cleaning, neither with a control or bidi-override character, no two ids or labels alike; keep ids apart across messages (XEP-0439 §5), since a press names the action alone. Written as <action id label/> beside the body and as a line of labels after the responses' one, as `responses` are, with the same refusals and fallback. Our row keeps them as `actions`; a peer's press is told as message <ActionSelected>."},
             "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, a secret chat, a room's private message, or since 1.2.12 an encrypted Matrix chat), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
@@ -7925,6 +7928,7 @@
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. A person (kind unset or `user`) needs begin, end and uri, and goes out as a XEP-0372 reference and, since 1.0.5, a XEP-0513 <mention/>: by the occupant_id or bare jid given, else by the occupant id (room vouching for ids) or real JID (a non-anonymous room alone) of whoever is in the room under the uri's nick; since 1.1.5 a room that neither vouches for ids nor says it is non-anonymous (or has not answered its disco#info) is never sent a real JID a moderator sees there, and a jid given beside a room/nick uri is dropped, else by the uri's bare JID when it names no room occupant; an occupant known by neither gets the reference alone. Since 1.0.5 kind `everyone` and kind `role` (role moderator, participant or visitor) mention the room or a role in it (#channel, #moderators, ...) with no reference; their begin, end and uri are optional, and outside a room they are an error. The row keeps what was sent, and a retry sends it again; noping and active are not sent."},
             "reply_to_id": {"type": "string", "required": false, "doc": "Since 1.2.0. The id (Message.id) of the message this one answers (XEP-0461)."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461). Deprecated since 1.2.0, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
+            "responses": {"type": "list<string>", "required": false, "doc": "Since 1.3.0 (XEP-0439 Quick Responses). Replies to offer the reader, each a value its client sends back as a body when chosen (the value is the label): at most 64, each 1 to 64 characters after cleaning, with no control or bidi-override character, no two alike. Written as <response value/> beside the body, and as one line \"[Yes] [No]\" after the words with the XEP-0428 fallback naming it, so a reader without XEP-0439 (or of OMEMO 0.3 alone) reads them as text; inside the OMEMO 2 envelope in an encrypted chat. Our row keeps them as `responses`. Refused in a room's chat and in a secret chat (OTR {OTR REFUSED secret}, MTProto {MTPROTO REFUSED quick}); an encrypted Matrix chat or a mail chat sends the fallback line alone, in the body."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from; the thread itself is refused (RFC 6121 §5.2.5, since 1.2.1)."}
@@ -8088,6 +8092,17 @@
         }
       },
       "events": {
+        "ActionSelected": {
+          "doc": "Since 1.3.0 (XEP-0439). The peer of a 1:1 chat (a contact, or a room occupant in a private chat) pressed an action of a message of ours: a message from it with <action-selected id/> and no body. The element names no message, so it is the newest of ours in the chat (among its 200 newest with buttons) that offers the id; a press naming none is dropped, and so is one from anyone but the chat's peer. Told once per press: the same action of the same message again is not told twice (one press per message held in memory, nothing stored).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat."},
+            "from": {"type": "string", "required": true, "doc": "Who pressed it: the stanza's sender, the contact's full JID or the occupant's room/nick."},
+            "id": {"type": "string", "required": true, "doc": "The action's id (QuickAction.id)."},
+            "message_id": {"type": "string", "required": true, "doc": "The message's id (Message.id)."}
+          }
+        },
         "Blocked": {
           "doc": "A message from a blocked sender was dropped.",
           "since": "0.18.0-alpha1",

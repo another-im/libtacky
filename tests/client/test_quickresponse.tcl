@@ -2,7 +2,12 @@
 # message.tcl ParseQuick, select_action, QuickOnlyEdit; messagestore.tcl
 # applyQuickAt): the actions and responses a received message offers, their
 # fallback lines left out of the body, kept across a reload, replaced by the
-# sender's corrections, and an action pressed as a body-less message.
+# sender's corrections, and an action pressed as a body-less message; since
+# 1.3.0 the sending side (QuickFromArgs, QuickWire, QuickRoute, RowParts, edit;
+# messagestore ownActionRow): send -responses/-actions with their fallback
+# lines, in the clear and inside the OMEMO 2 envelope, a retry, an edit's
+# keep/replace/take-away, the refusals, and a peer's press told as
+# <ActionSelected>, with a two-client round trip.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -203,3 +208,301 @@ test quickresponse-feature-advertised {urn:xmpp:tmp:quick-response is among our 
     {*}$qr_common -body {
         expr {"urn:xmpp:tmp:quick-response" in [xsearch [$::_client disco query] feature -gather @var]}
     } -result 1
+
+# --- sending them (message send -responses / -actions, since 1.3.0) ----------
+
+# The last stanza written.
+proc qr_written {} { lindex [$::_client conn get_written] end }
+# Our own newest row in $chat.
+proc qr_own {{chat bot@gw.example}} {
+    lindex [dict get [$::_client message messagestore get latest $chat] messages] end
+}
+# A snit method of $type stood in for by $body for the script $script.
+proc qr_stub {type method params body script} {
+    set name ::${type}::Snit_method$method
+    rename $name $name.real
+    proc $name [list type selfns win self {*}$params] $body
+    try {
+        uplevel 1 $script
+    } finally {
+        rename $name {}
+        rename $name.real $name
+    }
+}
+
+test quickresponse-send-writes-the-elements-and-fallback-lines {a send with responses and actions writes them beside the body, their lines after a blank line with the XEP-0428 fallback naming exactly those lines; our row keeps them and the words alone} \
+    {*}$qr_common -body {
+        $::_client conn clear
+        tacky message send -acc $acc -chat bot@gw.example -body "Deploy?" \
+            -responses {Yes No} -actions {{id go-42 label Ship} {id stop-42}}
+        set st [qr_written]
+        set body [xsearch $st body -get body]
+        set fb [lindex [xsearch $st fallback -ns urn:xmpp:fallback:0] 0]
+        set start [xsearch $fb body -get @start]
+        set end [xsearch $fb body -get @end]
+        set m [qr_own]
+        list $body [xsearch $fb -get @for] [string range $body $start [expr {$end - 1}]] \
+            [xsearch $st response -ns $::NS_QR -gather @value] \
+            [xsearch $st action -ns $::NS_QR -gather @id] [xsearch $st action -ns $::NS_QR -gather @label] \
+            [dict get $m content body] [dict get $m actions] [dict get $m responses]
+    } -result [list "Deploy?\n\n\[Yes\] \[No\]\n\[Ship\] \[stop-42\]" $NS_QR "\[Yes\] \[No\]\n\[Ship\] \[stop-42\]" \
+        {Yes No} {go-42 stop-42} {Ship stop-42} Deploy? \
+        {{id go-42 label Ship} {id stop-42 label stop-42}} {{value Yes label Yes} {value No label No}}]
+
+test quickresponse-send-is-read-back-as-sent {a second client reading what we sent keeps the same actions and responses and the words without the button lines} \
+    {*}$qr_common -body {
+        $::_client conn clear
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" \
+            -responses {A B} -actions {{id x1 label X}}
+        set st [qr_written]
+        dict set st attrs from user@test.example.com/res
+        set row [$::_client message ParseMessage $st -chat_jid user@test.example.com \
+            -timestamp 1 -server_id "" -own_id "" -origin_id ""]
+        list [dict get $row body] [dict get $row quick]
+    } -result {Pick {actions {{id x1 label X}} responses {{value A label A} {value B label B}}}}
+
+test quickresponse-send-buttons-alone {a send with no words is its button lines alone, the fallback from 0} \
+    {*}$qr_common -body {
+        $::_client conn clear
+        tacky message send -acc $acc -chat bot@gw.example -body "" -actions {{id go label Go}}
+        set st [qr_written]
+        list [xsearch $st body -get body] [xsearch $st fallback -ns urn:xmpp:fallback:0 body -get @start] \
+            [xsearch $st fallback -ns urn:xmpp:fallback:0 body -get @end] [dict get [qr_own] content body]
+    } -result {{[Go]} 0 4 {}}
+
+test quickresponse-send-a-reply-counts-the-quote {a reply's quote is part of the body the fallback offsets count in} \
+    {*}$qr_common -body {
+        qr_feed_keyboard
+        set ts [dict get [qr_row] timestamp]
+        $::_client conn clear
+        tacky message send -acc $acc -chat bot@gw.example -body "ok" \
+            -reply_to_id [row_id $acc bot@gw.example $ts] -responses {Fine}
+        set st [qr_written]
+        set body [xsearch $st body -get body]
+        set fb [lindex [lmap f [xsearch $st fallback -ns urn:xmpp:fallback:0] {
+            if {[xsearch $f -get @for] ne $::NS_QR} continue; set f }] 0]
+        string range $body [xsearch $fb body -get @start] [expr {[xsearch $fb body -get @end] - 1}]
+    } -result {[Fine]}
+
+test quickresponse-send-refuses-bad-sets {too many, too long, a control character, a duplicate value, id or label, and a malformed action are refused in words, nothing stored or written} \
+    {*}$qr_common -body {
+        $::_client conn clear
+        set many [lmap i [lrepeat 65 x] { incr n }]
+        set errs {}
+        foreach a [list [list -responses $many] [list -responses [list [string repeat a 65]]] \
+                [list -responses [list "a‮b"]] [list -responses {Yes Yes}] \
+                [list -actions {{id a label L} {id a label M}}] \
+                [list -actions {{id a label L} {id b label L}}] \
+                [list -actions {{label NoId}}] [list -actions [list [list id x label [string repeat y 65]]]]] {
+            lappend errs [catch {tacky message send -acc $acc -chat bot@gw.example -body hi {*}$a}]
+        }
+        list $errs [llength [$::_client conn get_written]] [llength [qr_rows]]
+    } -result {{1 1 1 1 1 1 1 1} 0 0}
+
+test quickresponse-send-label-is-cleaned {an action's label is cleaned of line breaks and runs of spaces as a reader cleans it; a response is its value as given} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body hi \
+            -actions [list [list id a label "  two\n lines "]]
+        list [xsearch [qr_written] action -ns $::NS_QR -get @label] [dict get [qr_own] actions]
+    } -result {{two lines} {{id a label {two lines}}}}
+
+test quickresponse-send-refused-in-a-room {a room's chat is refused, nothing written: no reader of ours keeps a room's buttons} \
+    {*}$qr_common -body {
+        $::_client conn clear
+        list [catch {tacky message send -acc $acc -chat room@muc.example?join -body hi -responses {Yes}} err] \
+            [string match "*in a room*" $err] [llength [$::_client conn get_written]]
+    } -result {1 1 0}
+
+test quickresponse-send-refused-in-secret-chats {an OTR and an MTProto secret chat refuse them in words with their REFUSED codes, before their module stores a row} \
+    {*}$qr_common -body {
+        set out {}
+        foreach kind {otr mtproto} {
+            set ::_qr_kind $kind
+            qr_stub tacky_message PrivateChat {chatJid} { return $::_qr_kind } {
+                lappend out [catch {tacky message send -acc $acc -chat bob@x.example/s -body hi \
+                    -actions {{id a label A}}} err opts] [lrange [dict get $opts -errorcode] 0 2]
+                lappend out [catch {tacky message edit -acc $acc -chat bob@x.example/s -id 1 -body hi \
+                    -actions {{id a label A}}}]
+            }
+        }
+        set out
+    } -result {1 {OTR REFUSED secret} 1 1 {MTPROTO REFUSED quick} 1}
+
+test quickresponse-send-matrix-gets-the-fallback-lines {an encrypted Matrix chat is handed the body with the button lines and no buttons} \
+    {*}$qr_common -body {
+        set ::_qr_mx {}
+        qr_stub tacky_message MatrixRoutes {chatJid} { return 1 } {
+            qr_stub tacky_matrix Send {args} { set ::_qr_mx $args; return 7 } {
+                tacky message send -acc $acc -chat "!r@matrix.example" -body "Go?" \
+                    -responses {Yes No}
+            }
+        }
+        list [dict get $::_qr_mx -body] [dict exists $::_qr_mx -responses] [dict exists $::_qr_mx -actions]
+    } -result [list "Go?\n\n\[Yes\] \[No\]" 0 0]
+
+test quickresponse-retry-sends-them-again {a failed send retried carries the buttons and their lines again} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -actions {{id p label P}}
+        set m [qr_own]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET server_status='failed' WHERE chat_jid='bot@gw.example'
+        }
+        $::_client conn clear
+        tacky message retry -acc $acc -chat bot@gw.example -id [dict get $m id]
+        set st [qr_written]
+        list [xsearch $st body -get body] [xsearch $st action -ns $::NS_QR -get @id] \
+            [xsearch $st fallback -ns urn:xmpp:fallback:0 -get @for]
+    } -result [list "Pick\n\n\[P\]" p $NS_QR]
+
+# Under OMEMO, the ratchet stood in for: profile $p (v2 or legacy).
+proc qr_under_omemo {p script} {
+    set ::_enc_seen {}
+    set ::_enc_plain ""
+    set ::_enc_profile $p
+    qr_stub tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
+        set ::_enc_seen $extra
+        set ::_enc_plain $plaintext
+        return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+    } {
+        $::_client omemo set_enabled -jid bot@gw.example -value 1
+        uplevel 1 $script
+    }
+}
+
+test quickresponse-send-under-omemo-2-inside-the-envelope {an encrypted send hands the buttons and their fallback to the envelope, the lines in the encrypted body, and writes none of them beside the ciphertext} \
+    -constraints omemoBuilt {*}$qr_common -body {
+        qr_under_omemo v2 {
+            $::_client conn clear
+            tacky message send -acc $acc -chat bot@gw.example -body "Pick" \
+                -responses {Yes} -actions {{id a1 label A}}
+        }
+        set st [qr_written]
+        list [lmap n $::_enc_seen { if {[dict get $n ns] ne $::NS_QR && [dict get $n tag] ne "fallback"} continue
+                  dict get $n tag }] \
+            $::_enc_plain [llength [xsearch $st * -ns $::NS_QR]] \
+            [llength [xsearch $st fallback -ns urn:xmpp:fallback:0]] [dict get [qr_own] actions]
+    } -result [list {response action fallback} "Pick\n\n\[Yes\]\n\[A\]" 0 0 {{id a1 label A}}]
+
+test quickresponse-edit-keeps-them-when-not-given {an edit of the words without -actions sends the buttons again and the row keeps them, marked edited} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -actions {{id a label A}}
+        set m [qr_own]
+        $::_client conn clear
+        tacky message edit -acc $acc -chat bot@gw.example -id [dict get $m id] -body "Pick one"
+        set st [qr_written]
+        set m [qr_own]
+        list [xsearch $st body -get body] [xsearch $st action -ns $::NS_QR -get @id] \
+            [dict get $m content body] [dict get $m actions] [dict get $m edited]
+    } -result [list "Pick one\n\n\[A\]" a {Pick one} {{id a label A}} 1]
+
+test quickresponse-edit-replaces-and-takes-away {an edit with new actions replaces them, keeping the responses not named; one with empty lists takes them all away and its correction carries none} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -responses {Y} -actions {{id a label A}}
+        set id [dict get [qr_own] id]
+        tacky message edit -acc $acc -chat bot@gw.example -id $id -body "Pick2" -actions {{id b label B}}
+        set m [qr_own]
+        set out [list [dict get $m actions] [dict get $m responses]]
+        $::_client conn clear
+        tacky message edit -acc $acc -chat bot@gw.example -id $id -body "Done" -actions {} -responses {}
+        set st [qr_written]
+        set m [qr_own]
+        lappend out [xsearch $st body -get body] [llength [xsearch $st * -ns $::NS_QR]] \
+            [dict exists $m actions] [dict exists $m responses]
+    } -result {{{id b label B}} {{value Y label Y}} Done 0 0 0}
+
+test quickresponse-edit-of-the-buttons-alone-is-no-revision {an edit changing only the buttons keeps no revision and leaves the row unedited, as its reader does} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -actions {{id a label A}}
+        set id [dict get [qr_own] id]
+        $::_client conn clear
+        tacky message edit -acc $acc -chat bot@gw.example -id $id -body "Pick" -actions {{id b label B}}
+        set st [qr_written]
+        set m [qr_own]
+        list [expr {[xsearch $st replace -ns urn:xmpp:message-correct:0 -get @id] ne ""}] \
+            [xsearch $st action -ns $::NS_QR -get @id] [dict get $m actions] [dict get $m edited] \
+            [dict getdef $m has_history 0]
+    } -result {1 b {{id b label B}} 0 0}
+
+# --- a press of ours told (message <ActionSelected>, since 1.3.0) -------------
+
+proc qr_selected {} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<ActionSelected>"} continue
+        set d [lrange $e 2 end]
+        list [dict get $d -chat] [dict get $d -id] [dict get $d -message_id] [dict get $d -from]
+    }
+}
+proc qr_press {from id} {
+    $::_client conn feed [j message -type chat -from $from -to user@test.example.com/res -id p[incr ::_qr_p] {
+        j action-selected -ns $::NS_QR -id $id
+    }]
+}
+
+test quickresponse-action-selected-from-the-peer {the chat's peer pressing an action of a message of ours is told once with the message's id; the same press again is not told twice, another action is; nothing is stored} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -actions {{id y label Yes} {id n label No}}
+        set mid [dict get [qr_own] id]
+        set ::_emitted {}
+        qr_press bot@gw.example/kb y
+        qr_press bot@gw.example/kb y
+        qr_press bot@gw.example/kb n
+        list [expr {[qr_selected] eq [list [list bot@gw.example y $mid bot@gw.example/kb] \
+                [list bot@gw.example n $mid bot@gw.example/kb]]}] [llength [qr_rows]]
+    } -result {1 1}
+
+test quickresponse-action-selected-names-the-newest-offering-it {an id two messages of ours offer names the newer} \
+    {*}$qr_common -body {
+        tacky message send -acc $acc -chat bot@gw.example -body "One" -actions {{id ok label OK}}
+        tacky message send -acc $acc -chat bot@gw.example -body "Two" -actions {{id ok label OK}}
+        set mid [dict get [qr_own] id]
+        set ::_emitted {}
+        qr_press bot@gw.example ok
+        expr {[lindex [qr_selected] 0 2] eq $mid}
+    } -result 1
+
+test quickresponse-action-selected-spoofed-or-unknown-is-ignored {a press from anyone but the chat's peer (another JID, our own bare JID), of an id no message of ours offers, of a received message's action, or with a body beside it is not told} \
+    {*}$qr_common -body {
+        qr_feed_keyboard
+        tacky message send -acc $acc -chat bot@gw.example -body "Pick" -actions {{id y label Yes}}
+        set ::_emitted {}
+        qr_press mallory@evil.example/x y
+        qr_press user@test.example.com/other y
+        qr_press bot@gw.example nope
+        qr_press bot@gw.example 55:WWVz
+        $::_client conn feed [j message -type chat -from bot@gw.example -id pb {
+            j body -body y
+            j action-selected -ns $::NS_QR -id y
+        }]
+        llength [qr_selected]
+    } -result 0
+
+test quickresponse-two-clients-press-and-tell {A sends actions, B's row has them as A's message offers them, B presses one, A is told which of its messages and by whom} \
+    {*}$qr_common -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        $::_client conn clear
+        tacky message send -acc $acc -chat bob@test.example.com -body "Lunch?" \
+            -actions {{id l-1 label Pizza} {id l-2 label Soup}}
+        set mid [dict get [qr_own bob@test.example.com] id]
+        set st [qr_written]
+        tacky account add -acc bob@test.example.com
+        set b [tacky client bob@test.example.com]
+        $b configure -enabled 1
+        $b omemo set_enabled -jid user@test.example.com -value 0
+        $b conn configure -bound-jid bob@test.example.com/phone
+        $b conn fire_ready 0
+        dict set st attrs from user@test.example.com/res
+        dict set st attrs to bob@test.example.com/phone
+        $b conn feed $st
+        set brow [lindex [dict get [$b message messagestore get latest user@test.example.com] messages] end]
+        set out [list [dict get $brow content body] [dict get $brow actions]]
+        $b conn clear
+        tacky message select_action -acc bob@test.example.com -chat user@test.example.com \
+            -message_id [dict get $brow id] -id l-2
+        set press [lindex [$b conn get_written] end]
+        dict set press attrs from bob@test.example.com/phone
+        dict set press attrs to user@test.example.com/res
+        set ::_emitted {}
+        $::_client conn feed $press
+        lappend out [expr {[qr_selected] eq [list [list bob@test.example.com l-2 $mid bob@test.example.com/phone]]}]
+    } -result {Lunch? {{id l-1 label Pizza} {id l-2 label Soup}} 1}
+
