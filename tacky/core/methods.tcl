@@ -951,6 +951,7 @@ namespace eval ::tacky::core::wire {
         register/create_account {roster bool}
         register/submit {values dict}
         roster/add {groups list}
+        roster/approve {reciprocate bool}
         roster/invite {reusable bool ttl int}
         roster/item {groups list}
         schedule/cancel {timestamp int}

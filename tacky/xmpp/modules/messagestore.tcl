@@ -3873,14 +3873,27 @@ snit::type tacky_messagestore {
     # The newest message of one chat as a message dict, or "" when it has
     # none. A hole is not a message and is never the answer, nor is an OMEMO
     # message this device cannot read (a placeholder, a run): the newest
-    # message it can read is what a chat previews.
+    # message it can read is what a chat previews. Notices are not, but for
+    # the subscription notices (roster.tcl Notice, since 1.2.23: a contact
+    # request and its answer), which date and preview a chat that has
+    # nothing else, so a request's chat stays in the list once answered;
+    # their dict is stored with `type` first, which the test reads.
     method lastMessage {chatJid} {
         set row [lindex [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND unreadable=''
-              AND notice=''
+              AND (notice='' OR substr(notice, 1, 17)='type subscription')
             ORDER BY timestamp DESC LIMIT 1}] 0]
         if {$row eq ""} { return "" }
         return [$self RowToDict $row]
+    }
+
+    # The newest subscription notice of a chat (roster.tcl Notice) as its
+    # notice dict, "" when it has none.
+    method lastSubscriptionNotice {chatJid} {
+        lindex [$db eval {SELECT notice FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND substr(notice, 1, 17)='type subscription'
+            ORDER BY timestamp DESC LIMIT 1}] 0
     }
 
     # chat_jid -> newest message dict, for every chat with history, in one
@@ -3902,7 +3915,8 @@ snit::type tacky_messagestore {
                 SELECT COLS FROM chat_message WHERE rowid IN (
                     SELECT (SELECT rowid FROM chat_message
                             WHERE account_id=$account AND chat_jid=chats.jid AND kind='message'
-                              AND attached_ts=0 AND unreadable='' AND notice=''
+                              AND attached_ts=0 AND unreadable=''
+                              AND (notice='' OR substr(notice, 1, 17)='type subscription')
                             ORDER BY timestamp DESC LIMIT 1)
                         FROM chats WHERE jid IS NOT NULL)
                 ORDER BY timestamp DESC}] {
@@ -3945,7 +3959,8 @@ snit::type tacky_messagestore {
                     FROM chats WHERE chats.jid IS NOT NULL)
             SELECT jid, (SELECT timestamp FROM chat_message
                     WHERE account_id=$account AND chat_jid=chats.jid
-                      AND kind='message' AND unreadable='' AND notice='' AND attached_ts >= 0
+                      AND kind='message' AND unreadable='' AND attached_ts >= 0
+                      AND (notice='' OR substr(notice, 1, 17)='type subscription')
                     ORDER BY timestamp DESC LIMIT 1) AS ts
                 FROM chats WHERE jid IS NOT NULL} {
             if {$ts ne ""} { lappend out [list $jid $ts] }
@@ -4734,6 +4749,19 @@ proc NoticeBody {n} {
         }
         mtproto_screenshot {
             return "The peer took a screenshot"
+        }
+        subscription_request {
+            # roster.tcl Notice (since 1.2.23): their contact request, with
+            # the line it carried.
+            set text [dict getdef $n status ""]
+            if {$text eq ""} { return "Subscription request" }
+            return "Subscription request: $text"
+        }
+        subscription_approved {
+            return "Contact request accepted"
+        }
+        subscription_accepted {
+            return "Added to contacts"
         }
         ephemeral_timer {
             # XEP-0466 (ephemeral.tcl): a chat's timer set or turned off.
