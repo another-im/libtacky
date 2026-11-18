@@ -2874,7 +2874,10 @@ account's OpenPGP key, writes and reads the mail, and encrypts it.
 
 The first message to a new contact goes in the clear, as Delta Chat's do;
 after that everything is encrypted. A group message is never sent in the
-clear.
+clear. A member of your own server without a key (someone on a plain XMPP
+client) does not hold up a group: the message is encrypted to everyone
+else, and they get the "encrypted message" notice. A member elsewhere
+without a key does: the message fails, naming them.
 
 ## chatsync
 
