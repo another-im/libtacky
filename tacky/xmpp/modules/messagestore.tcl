@@ -3874,7 +3874,7 @@ snit::type tacky_messagestore {
     # none. A hole is not a message and is never the answer, nor is an OMEMO
     # message this device cannot read (a placeholder, a run): the newest
     # message it can read is what a chat previews. Notices are not, but for
-    # the subscription notices (roster.tcl Notice, since 1.2.23: a contact
+    # the subscription notices (roster.tcl Notice, since 1.2.22: a contact
     # request and its answer), which date and preview a chat that has
     # nothing else, so a request's chat stays in the list once answered;
     # their dict is stored with `type` first, which the test reads.
@@ -4751,7 +4751,7 @@ proc NoticeBody {n} {
             return "The peer took a screenshot"
         }
         subscription_request {
-            # roster.tcl Notice (since 1.2.23): their contact request, with
+            # roster.tcl Notice (since 1.2.22): their contact request, with
             # the line it carried.
             set text [dict getdef $n status ""]
             if {$text eq ""} { return "Subscription request" }

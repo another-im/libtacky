@@ -5,14 +5,14 @@
 # tacky roster subscription -acc $jid -jid $contactJid
 # tacky roster subscribe -acc $jid -jid $contact
 # tacky roster approve -acc $jid -jid $contact ?-reciprocate 0|1?
-#   subscribed, and (since 1.2.23, unless -reciprocate 0) subscribe back
+#   subscribed, and (since 1.2.22, unless -reciprocate 0) subscribe back
 #   when we neither see them nor asked
 # tacky roster preapprove -acc $jid -jid $contact   (RFC 6121 3.4; errors
 #   when the server did not offer urn:xmpp:features:pre-approval)
 # tacky roster unsubscribe -acc $jid -jid $contact
 # tacky roster deny -acc $jid -jid $contact
 # tacky roster add -acc $jid -jid $contact ?-name ...? ?-groups ...? ?-nick ...? ?-status ...?
-#   item + subscribe, and (since 1.2.23) a pre-approval ahead where the
+#   item + subscribe, and (since 1.2.22) a pre-approval ahead where the
 #   server offers urn:xmpp:features:pre-approval
 #
 # XEP-0379 pre-authenticated roster subscription (docs/discovery.md): an
@@ -58,7 +58,7 @@
 #   -reason $why     why a subscribe came pre-approved (since 1.2.1):
 #                    `expected` (an inviter whose invitation we accepted),
 #                    `token` (one of our invitation tokens), `transport` (a
-#                    transport's user), `asked` (since 1.2.23: someone we
+#                    transport's user), `asked` (since 1.2.22: someone we
 #                    see, asked first or pre-approved, asking back; never
 #                    one the account blocks); "" with -preauth 0
 #   A subscribe repeated with the same nick and status inside 60 s is the
@@ -520,7 +520,7 @@ snit::type tacky_roster {
         $client write [$self SubscribeStanza $jid {*}[dict remove $args -jid -acc]]
     }
 
-    # Accepting a request is one action (since 1.2.23, the user's report of
+    # Accepting a request is one action (since 1.2.22, the user's report of
     # 2026-11-18; docs.modernxmpp.org, as Conversations and Dino do): we
     # let them see us, and ask to see them back unless we already do or
     # have asked (RFC 6121 3.1), so the subscription ends at both with no
@@ -549,7 +549,7 @@ snit::type tacky_roster {
         $client write [j presence -type subscribed -to $jid]
     }
 
-    # -- Subscription notices (since 1.2.23) ---------------------------------
+    # -- Subscription notices (since 1.2.22) ---------------------------------
     #
     # The user's ruling of 2026-11-18: a contact request is a row of the
     # chat, not a pseudo-row that goes once answered, so the chat stays with
@@ -614,7 +614,7 @@ snit::type tacky_roster {
     }
 
     # Whether a subscribe from $bare is one we expect, answered here
-    # without a question (since 1.2.23): we have their presence or asked
+    # without a question (since 1.2.22): we have their presence or asked
     # for it (subscription to or both, ask="subscribe"), or pre-approved
     # them (approved='true', which a server that holds pre-approvals
     # answers itself and should not deliver at all). Someone the account
@@ -656,7 +656,7 @@ snit::type tacky_roster {
         $client write [j presence -type unsubscribed -to $jid]
     }
 
-    # Adding a contact is one action (since 1.2.23): the item, our request
+    # Adding a contact is one action (since 1.2.22): the item, our request
     # for their presence, and -- where the server holds pre-approvals
     # (urn:xmpp:features:pre-approval, RFC 6121 3.4) -- our approval of
     # theirs ahead, so their accepting ends the subscription at both with
@@ -722,7 +722,7 @@ snit::type tacky_roster {
             } elseif {[$self ExpectsAsk $bare]} {
                 # Asked back by someone we asked first (or see, or
                 # pre-approved): the other half of a contact both sides
-                # want, answered without a second question (since 1.2.23).
+                # want, answered without a second question (since 1.2.22).
                 set preauth asked
                 $self Grant $bare
             } elseif {[$self TransportAsks $bare]} {

@@ -579,7 +579,7 @@ test roster-transport-user-helper {transportUser reads the gateway's subscriptio
         lappend out [$::_client roster transportUser gw.example.org]
     } -result {0 1 1 0 0}
 
-# -- One action on each side (since 1.2.23, the user's report of 2026-11-18) ---
+# -- One action on each side (since 1.2.22, the user's report of 2026-11-18) ---
 #
 # Adding a contact asks for their presence and, where the server holds
 # pre-approvals, approves theirs ahead; accepting a request also asks back;
@@ -674,7 +674,7 @@ test roster-asked-back-never-a-stranger-or-blocked {a stranger, an item at none 
         list [llength [lsearch -all -index 0 [roster_written_types] presence]] $::evs
     } -result {0 {{eve@example.com 0} {none@example.com 0} {from@example.com 0} {blk@example.com 0}}}
 
-# -- Subscription notices (since 1.2.23, the user's ruling of 2026-11-18) -----
+# -- Subscription notices (since 1.2.22, the user's ruling of 2026-11-18) -----
 #
 # A contact request and its answer are rows of the chat (notices), which
 # date and preview it, so the chat stays in the list once answered.

@@ -101,7 +101,7 @@ test subone-add-then-accept-once-is-both \
             if {[lindex $e 2] ne "subscribe" || [lindex $e 3]} continue
             set e
         }]
-        # The chats say it in rows (since 1.2.23): B's the request with its
+        # The chats say it in rows (since 1.2.22): B's the request with its
         # line and that B accepted it; A's that B added A.
         list $pre [lrange $askB 1 4] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA \
             [::test::subone::notices $B $A] [::test::subone::notices $A $B]
