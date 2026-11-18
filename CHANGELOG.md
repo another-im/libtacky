@@ -3,6 +3,16 @@
 ## Unreleased
 
 Host-visible
+- Contacts in one action each side (since 1.2.23; the user's report of
+  2026-11-18, docs.modernxmpp.org): `roster add` also pre-approves the
+  contact (RFC 6121 3.4) where the server advertises
+  urn:xmpp:features:pre-approval (not a gateway or service, a transport's
+  user, one at from or both or approved already, or one expected);
+  `roster approve` also asks for their presence back unless we see them
+  or asked already (`reciprocate` 0 only grants); a subscribe from someone
+  we see, asked first or pre-approved is answered here without a question
+  (`roster <Subscribe>` preauth 1, reason `asked`; never one the account
+  blocks, never a stranger). A adds, B accepts once: both read both.
 - Room read markers go to private rooms alone by default (since
   1.2.22): a room gets our XEP-0333 `displayed` when its disco#info
   says members-only and non-anonymous, as Conversations does; a room at

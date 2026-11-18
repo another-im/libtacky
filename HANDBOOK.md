@@ -960,7 +960,7 @@ The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.
 
     roster accept_invite {acc: jid, uri: string, name?: string, nick?: string} -> string
     roster add {acc: jid, jid: jid, groups?: [string], name?: string, nick?: string, status?: string}
-    roster approve {acc: jid, jid: jid}
+    roster approve {acc: jid, jid: jid, reciprocate?: bool}
     roster deny {acc: jid, jid: jid}
     roster get {acc: jid}                                       -> [RosterItem]
     roster invite {acc: jid, reusable?: bool, ttl?: int}        -> string
@@ -981,8 +981,8 @@ The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.
     LastActivity = {seconds: int, status: string}
 
 - `accept_invite`: Accept a XEP-0379 invitation URI and answer the inviter's bare JID: the inviter is added and asked for their presence with the token, and their own request back is approved on arrival, which \<Subscribe\> reports with preauth set. Fails on a URI that is not an xmpp: roster query naming an account, or whose percent-encoding does not decode (RFC 3986, strictly: + is +).
-- `add`: Add a contact and ask for their presence in one step.
-- `approve`: Approve a contact's subscription request.
+- `add`: Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (\<Subscribe\> reason `asked`).
+- `approve`: Approve a contact's subscription request: accepting it is one action (since 1.2.23), so unless `reciprocate` is 0 it also asks for their presence back (RFC 6121 3.1) when we neither have it (subscription to or both) nor asked for it (ask subscribe); their client, or their server's pre-approval, answers that without a question, and the subscription ends at both.
 - `deny`: Deny a contact's subscription request, or revoke the one we granted them so they stop receiving our presence (RFC 6121 3.2); it also cancels a pre-approval.
 - `get`: The roster from the store.
 - `invite`: Make a XEP-0379 invitation URI.
@@ -6120,7 +6120,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | RFC 5122 | **XMPP URIs.** One strict `xmpp:` parser (authority, path, query, fragment; RFC 3986 percent-decoding, `+` kept, non-UTF-8 refused) and builder, used for roster invitations and device-link logins and, since 1.2.0, every query type of XEP-0147's registry (`account parse_uri`). The `roster`, `register` and `login` query types are acted on; the others are read for the host to act on. | 🔵 MOSTLY |
 | RFC 5929 | **tls-server-end-point binding.** Computed from the server certificate with its own signature hash (SHA-256 for MD5/SHA-1, and for Ed25519/Ed448, which name none and which RFC 5929 leaves undefined: the choice other XMPP implementations make), none for a signature algorithm it does not know, on the native transports (tacky-core `certtrust.rs`). Used for SCRAM-*-PLUS when the server's XEP-0440 list names `tls-server-end-point` and not `tls-exporter` (ejabberd names the end point alone), and by HT-SHA-256-ENDP FAST tokens. | 🔵 MOSTLY |
 | RFC 6120 | **XMPP Core.** Sans-io stream: mandatory STARTTLS, SASL, resource binding, stream errors (the redial backs off across the same one after each bind), bound-JID check, stream header and bind-reply checks, `<see-other-host/>` redirects; unhandled IQs answered service-unavailable. An XML console per account (`account xml_console`, `<XmlConsole>` events) shows the whole stream with SASL/FAST secrets, the resume id and passwords redacted, never stored or logged, and the session reports what it negotiated (`account server_info`'s connection block, `conn status`'s link). | 🔵 MOSTLY |
-| RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised, and on any Bind 2 session, whose get goes before the server's own post-auth features) and pushes (from no `from`, our own bare JID or our server's bare domain); subscriptions and pre-approval; per-resource presence. | 🔵 MOSTLY |
+| RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised, and on any Bind 2 session, whose get goes before the server's own post-auth features) and pushes (from no `from`, our own bare JID or our server's bare domain); subscriptions and pre-approval (since 1.2.23 one action each side: `add` pre-approves where offered, `approve` asks back, a request back from someone we asked is answered unasked); per-resource presence. | 🔵 MOSTLY |
 | RFC 7395 | **WebSocket.** Native and browser transport, `xmpp` subprotocol, `<open/>`/`<close/>` framing with the `<open/>` checked, `see-other-uri` redirects (wss:// never downgraded); SCRAM there says gs2 `n` when not offered -PLUS, the TLS being the HTTP server's and not the XMPP server's to bind (ejabberd refuses `y` over wss://). | 🔵 MOSTLY |
 | RFC 7590 | **TLS.** rustls, TLS 1.2/1.3, WebPKI against the XMPP domain plus user pins; no plaintext fallback. | 🔵 MOSTLY |
 | RFC 7622 | **Address format.** JIDs split, length- and character-checked and case-folded in Tcl (width mapping; an `xn--` A-label kept as written, so 0.9.9-alpha1's stored JIDs are found, and compared as the U-label it spells), the `jid` crate in Rust. Since 1.2.11 Tcl refuses the Unicode noncharacters in every part (RFC 8264 9.14). Missing: NFC and the other PRECIS disallowed-code-point checks in Tcl, so Tcl and Rust can disagree on compatibility forms. | 🟡 WIP |

@@ -130,6 +130,10 @@ USERS=(
   "trustdb:trustdbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
+  # test_subscription_one_action.tcl: two fresh accounts that become
+  # contacts with one action each, on no other suite's roster.
+  "subonea:suboneapass"
+  "suboneb:subonebpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
   # omemo-bot smoke test's three clients (one per OMEMO mode).
   "omemo2:omemo2pass"

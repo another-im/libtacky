@@ -4,12 +4,16 @@
 # tacky roster remove -acc $jid -jid $contactJid
 # tacky roster subscription -acc $jid -jid $contactJid
 # tacky roster subscribe -acc $jid -jid $contact
-# tacky roster approve -acc $jid -jid $contact
+# tacky roster approve -acc $jid -jid $contact ?-reciprocate 0|1?
+#   subscribed, and (since 1.2.23, unless -reciprocate 0) subscribe back
+#   when we neither see them nor asked
 # tacky roster preapprove -acc $jid -jid $contact   (RFC 6121 3.4; errors
 #   when the server did not offer urn:xmpp:features:pre-approval)
 # tacky roster unsubscribe -acc $jid -jid $contact
 # tacky roster deny -acc $jid -jid $contact
 # tacky roster add -acc $jid -jid $contact ?-name ...? ?-groups ...? ?-nick ...? ?-status ...?
+#   item + subscribe, and (since 1.2.23) a pre-approval ahead where the
+#   server offers urn:xmpp:features:pre-approval
 #
 # XEP-0379 pre-authenticated roster subscription (docs/discovery.md): an
 # invitation is a token the account hands out in person -- shown as a QR code
@@ -54,7 +58,9 @@
 #   -reason $why     why a subscribe came pre-approved (since 1.2.1):
 #                    `expected` (an inviter whose invitation we accepted),
 #                    `token` (one of our invitation tokens), `transport` (a
-#                    transport's user); "" with -preauth 0
+#                    transport's user), `asked` (since 1.2.23: someone we
+#                    see, asked first or pre-approved, asking back; never
+#                    one the account blocks); "" with -preauth 0
 #   A subscribe repeated with the same nick and status inside 60 s is the
 #   same question and is said once (a transport repeats its contacts'
 #   pending requests at every login); approve, deny or any other type from
@@ -514,10 +520,47 @@ snit::type tacky_roster {
         $client write [$self SubscribeStanza $jid {*}[dict remove $args -jid -acc]]
     }
 
+    # Accepting a request is one action (since 1.2.23, the user's report of
+    # 2026-11-18; docs.modernxmpp.org, as Conversations and Dino do): we
+    # let them see us, and ask to see them back unless we already do or
+    # have asked (RFC 6121 3.1), so the subscription ends at both with no
+    # second question on either side -- their client answers our subscribe
+    # unasked (OnSubscription's `asked`, or their server's pre-approval).
+    # -reciprocate 0 only grants: the one-way "share my status".
     method approve {args} {
         set jid [jid norm [dict get $args -jid]]
         unset -nocomplain AskedAt($jid)
         $client write [j presence -type subscribed -to $jid]
+        if {[string is false -strict [dict getdef $args -reciprocate 1]]} return
+        if {![$self SeesOrAsked $jid]} {
+            $client write [$self SubscribeStanza $jid]
+        }
+    }
+
+    # Whether we have $jid's presence or asked for it: a roster item at to
+    # or both, or at ask="subscribe" (RFC 6121 2.1.2.2).
+    method SeesOrAsked {jid} {
+        set item [[$self S] roster_item [$self A] $jid]
+        expr {$item ne "" && ([dict get $item subscription] in {to both}
+            || [dict get $item ask] eq "subscribe")}
+    }
+
+    # Whether a subscribe from $bare is one we expect, answered here
+    # without a question (since 1.2.23): we have their presence or asked
+    # for it (subscription to or both, ask="subscribe"), or pre-approved
+    # them (approved='true', which a server that holds pre-approvals
+    # answers itself and should not deliver at all). Someone the account
+    # blocks never is; a stranger -- no such item -- stays a question.
+    method ExpectsAsk {bare} {
+        set item [[$self S] roster_item [$self A] $bare]
+        if {$item eq ""} { return 0 }
+        if {[dict get $item subscription] ni {to both}
+                && [dict get $item ask] ne "subscribe"
+                && ![dict get $item approved]} {
+            return 0
+        }
+        if {[catch {$client blocking covers $bare} blocked] || $blocked} { return 0 }
+        return 1
     }
 
     # RFC 6121 3.4: approve a subscription before it is asked for, so the
@@ -545,10 +588,35 @@ snit::type tacky_roster {
         $client write [j presence -type unsubscribed -to $jid]
     }
 
-    # Convenience: add roster item + request subscription in one call
+    # Adding a contact is one action (since 1.2.23): the item, our request
+    # for their presence, and -- where the server holds pre-approvals
+    # (urn:xmpp:features:pre-approval, RFC 6121 3.4) -- our approval of
+    # theirs ahead, so their accepting ends the subscription at both with
+    # no question here; without it OnSubscription answers their subscribe
+    # unasked (`asked`: we asked first). Not ahead for a JID without a
+    # localpart (a gateway or service, approved when its own subscribe
+    # comes: see Expect), a transport's user (approved as one), one we
+    # already let see us, or one that is expected anyway.
     method add {args} {
+        set jid [jid norm [dict get $args -jid]]
         $self item {*}[dict remove $args -nick -status -preauth]
-        $self subscribe -jid [dict get $args -jid] {*}[dict remove $args -jid -acc -name -groups]
+        if {[$self PreapproveOnAdd $jid]} {
+            $client write [j presence -type subscribed -to $jid]
+        }
+        $self subscribe -jid $jid {*}[dict remove $args -jid -acc -name -groups]
+    }
+
+    method PreapproveOnAdd {jid} {
+        if {![$self StreamHas urn:xmpp:features:pre-approval]} { return 0 }
+        if {[string first @ $jid] < 0} { return 0 }
+        if {[$self transportUser $jid]} { return 0 }
+        if {[dict exists [$self Expected] $jid]} { return 0 }
+        set item [[$self S] roster_item [$self A] $jid]
+        if {$item ne "" && ([dict get $item subscription] in {from both}
+                || [dict get $item approved])} {
+            return 0
+        }
+        return 1
     }
 
     # Handle incoming subscription presence (called from client OnStanza)
@@ -573,16 +641,22 @@ snit::type tacky_roster {
             if {[$self TakeExpected $bare]} {
                 # An inviter whose invitation we accepted asks back.
                 set preauth expected
-                $self approve -jid $bare
+                $self approve -jid $bare -reciprocate 0
             } elseif {$token ne "" && [$self TakeInvite $token]} {
                 # Ours: they were invited, so approve, add them, and ask for
                 # their presence back, all without a question.
                 set preauth token
-                $self approve -jid $bare
+                $self approve -jid $bare -reciprocate 0
                 set nameArgs {}
                 if {$nick ne ""} { lappend nameArgs -name $nick }
                 $self item -jid $bare {*}$nameArgs
                 $self subscribe -jid $bare
+            } elseif {[$self ExpectsAsk $bare]} {
+                # Asked back by someone we asked first (or see, or
+                # pre-approved): the other half of a contact both sides
+                # want, answered without a second question (since 1.2.23).
+                set preauth asked
+                $self approve -jid $bare -reciprocate 0
             } elseif {[$self TransportAsks $bare]} {
                 # A subscribed transport's user (XEP-0100): approved without a
                 # question only once the domain says it is a gateway (disco
@@ -605,7 +679,7 @@ snit::type tacky_roster {
     # yes): the gateway asks on its users' behalf, so approve, and ask back
     # unless we already have or asked for their presence, so it ends at both.
     method TransportApprove {bare nick status} {
-        $self approve -jid $bare
+        $self approve -jid $bare -reciprocate 0
         set item [[$self S] roster_item [$self A] $bare]
         if {$item eq "" || ([dict get $item subscription] ni {to both}
                 && [dict get $item ask] ne "subscribe")} {

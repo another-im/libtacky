@@ -10722,7 +10722,7 @@
         },
         "add": {
           "kind": "notify",
-          "doc": "Add a contact and ask for their presence in one step.",
+          "doc": "Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (<Subscribe> reason `asked`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10735,11 +10735,12 @@
         },
         "approve": {
           "kind": "notify",
-          "doc": "Approve a contact's subscription request.",
+          "doc": "Approve a contact's subscription request: accepting it is one action (since 1.2.23), so unless `reciprocate` is 0 it also asks for their presence back (RFC 6121 3.1) when we neither have it (subscription to or both) nor asked for it (ask subscribe); their client, or their server's pre-approval, answers that without a question, and the subscription ends at both.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "reciprocate": {"type": "bool", "required": false, "doc": "Since 1.2.23. 0 only lets them see us, asking nothing back (a one-way \"share my status\"); left out or 1 also asks for theirs."}
           }
         },
         "deny": {
@@ -10889,7 +10890,7 @@
             "jid": {"type": "jid"},
             "nick": {"type": "string"},
             "preauth": {"type": "bool", "doc": "1 when a subscribe was approved (and reciprocated) without asking the host: it carried one of our XEP-0379 tokens, came from an inviter whose invitation we accepted, or (since 1.1.0-rc3) from a user of a transport we are subscribed to (XEP-0100: its domain a bare domain JID in the roster at to or both; never a JID the account blocks), answered subscribed and, unless we have or asked for their presence, subscribe back."},
-            "reason": {"type": "string", "doc": "Since 1.2.1. Why a subscribe came pre-approved (`preauth` 1): `expected`, an inviter whose invitation we accepted (`accept_invite`) asking back; `token`, someone presenting one of our XEP-0379 tokens; `transport`, a user of a transport we are subscribed to. \"\" when `preauth` is 0."},
+            "reason": {"type": "string", "doc": "Since 1.2.1. Why a subscribe came pre-approved (`preauth` 1): `expected`, an inviter whose invitation we accepted (`accept_invite`) asking back; `token`, someone presenting one of our XEP-0379 tokens; `transport`, a user of a transport we are subscribed to; since 1.2.23 `asked`, someone whose presence we have or asked for (subscription to or both, ask subscribe) or whom we pre-approved, asking back -- never one the account blocks. \"\" when `preauth` is 0."},
             "status": {"type": "string"},
             "type": {"type": "string"}
           }

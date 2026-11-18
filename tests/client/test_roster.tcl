@@ -578,3 +578,98 @@ test roster-transport-user-helper {transportUser reads the gateway's subscriptio
         }
         lappend out [$::_client roster transportUser gw.example.org]
     } -result {0 1 1 0 0}
+
+# -- One action on each side (since 1.2.23, the user's report of 2026-11-18) ---
+#
+# Adding a contact asks for their presence and, where the server holds
+# pre-approvals, approves theirs ahead; accepting a request also asks back;
+# a request back from someone we asked first is answered without a question.
+
+test roster-approve-asks-back {accepting a request also asks for their presence when we neither see them nor asked} \
+    {*}$roster_common \
+    -body {
+        tacky roster approve -acc user@example.com -jid alice@example.com
+        roster_written_types
+    } -result {{presence subscribed alice@example.com} {presence subscribe alice@example.com}}
+
+test roster-approve-reciprocate-0-only-grants {approve -reciprocate 0 lets them see us and asks nothing} \
+    {*}$roster_common \
+    -body {
+        tacky roster approve -acc user@example.com -jid alice@example.com -reciprocate 0
+        roster_written_types
+    } -result {{presence subscribed alice@example.com}}
+
+test roster-approve-does-not-ask-twice {approve asks nothing back of a contact we see or asked already} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid to@example.com -subscription to]
+        $::_client roster StoreItem [j item -jid asked@example.com -subscription none -ask subscribe]
+        $::_client roster StoreItem [j item -jid none@example.com -subscription none]
+        foreach u {to asked none} { tacky roster approve -acc user@example.com -jid $u@example.com }
+        roster_written_types
+    } -result {{presence subscribed to@example.com} {presence subscribed asked@example.com} {presence subscribed none@example.com} {presence subscribe none@example.com}}
+
+test roster-add-preapproves-where-offered {with urn:xmpp:features:pre-approval, add sends the item, a pre-approving subscribed, and the subscribe} \
+    {*}$roster_common \
+    -body {
+        $_client.conn set_features {urn:xmpp:features:pre-approval}
+        tacky roster add -acc user@example.com -jid alice@example.com -name Alice
+        roster_written_types
+    } -result {{iq set {}} {presence subscribed alice@example.com} {presence subscribe alice@example.com}}
+
+test roster-add-no-preapproval-unoffered {without the stream feature add sends no subscribed ahead (RFC 6121 3.4.1)} \
+    {*}$roster_common \
+    -body {
+        tacky roster add -acc user@example.com -jid alice@example.com
+        roster_written_types
+    } -result {{iq set {}} {presence subscribe alice@example.com}}
+
+test roster-add-no-preapproval-for-services-and-granted {no pre-approval for a gateway's domain, a transport's user, or one at from or already approved} \
+    {*}$roster_common \
+    -body {
+        $_client.conn set_features {urn:xmpp:features:pre-approval}
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid from@example.com -subscription from]
+        $::_client roster StoreItem [j item -jid appr@example.com -subscription none -approved true]
+        $_client.conn clear
+        foreach jid {gw2.example.org 5@gw.example.org from@example.com appr@example.com} {
+            tacky roster add -acc user@example.com -jid $jid
+        }
+        lsearch -all -inline -index 1 [roster_written_types] subscribed
+    } -result {}
+
+test roster-asked-back-is-answered {a subscribe from someone we see, asked first or pre-approved is approved without a question, told with preauth 1 reason asked} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid to@example.com -subscription to]
+        $::_client roster StoreItem [j item -jid asked@example.com -subscription none -ask subscribe]
+        $::_client roster StoreItem [j item -jid appr@example.com -subscription none -approved true]
+        set ::evs {}
+        tacky listen roster <Subscribe> {apply {{ev} {
+            lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth] [dict get $ev -reason]]
+        }}}
+        $_client.conn clear
+        foreach u {to asked appr} { $_client.conn feed [j presence -type subscribe -from $u@example.com/x] }
+        update idletasks
+        list [roster_written_types] $::evs
+    } -result {{{presence subscribed to@example.com} {presence subscribed asked@example.com} {presence subscribed appr@example.com}} {{to@example.com 1 asked} {asked@example.com 1 asked} {appr@example.com 1 asked}}}
+
+test roster-asked-back-never-a-stranger-or-blocked {a stranger, an item at none or from, and a blocked contact we asked stay a question} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid none@example.com -subscription none]
+        $::_client roster StoreItem [j item -jid from@example.com -subscription from]
+        $::_client roster StoreItem [j item -jid blk@example.com -subscription to]
+        $_client.conn feed [j iq -type set -id b1 {
+            j block -ns urn:xmpp:blocking { j item -jid blk@example.com }
+        }]
+        update idletasks
+        set ::evs {}
+        tacky listen roster <Subscribe> {apply {{ev} {
+            lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth]]
+        }}}
+        $_client.conn clear
+        foreach u {eve none from blk} { $_client.conn feed [j presence -type subscribe -from $u@example.com/x] }
+        update idletasks
+        list [llength [lsearch -all -index 0 [roster_written_types] presence]] $::evs
+    } -result {0 {{eve@example.com 0} {none@example.com 0} {from@example.com 0} {blk@example.com 0}}}
