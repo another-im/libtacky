@@ -13,7 +13,8 @@ account's OpenPGP key, writes and reads the mail, and encrypts it.
   replies, edits, reactions and retractions all work.
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
-  verified (`<Verified>`), which is the lock on their messages.
+  verified (`<Verified>`), which is the lock on their messages. A code
+  works for anyone who scans it for 7 days; `invite` again makes a new one.
 - `chatmail prefs` sets what the gateway lets in: classic mail (none,
   contacts, all), strangers' first messages, read receipts.
 
