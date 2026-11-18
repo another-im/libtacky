@@ -20,8 +20,11 @@ if 0 {
     node's namespace) or a subscription; they are kept in the store until
     they expire (their <published/> and the node's pubsub#item_expire as
     its disco#info meta-data says, asked once a session per person, since
-    1.3.0; a day when it says none; at most 512), so `list` without -jid
-    answers every contact's and our own. Viewed state is the account's
+    1.3.0; a day when it says none; at most 512, since 1.3.0 at most 64 of
+    one person's, one pushed out told <Retracted>), so `list` without -jid
+    answers every contact's and our own. Ours published on another device
+    are kept as ours (since 1.3.0): any device online retracts one when it
+    expires. Viewed state is the account's
     (since 1.3.0; before, this device's): a sealed list of ours,
     urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md, pte_seal
     as the chat list's marks), kept in step with the other devices by
@@ -731,6 +734,15 @@ snit::type tacky_stories {
                         if {![dict exists $Seen $key]} { dict set fresh $key 1 }
                         dict set Seen $key $s
                         set dirty 1
+                    } elseif {![dict exists $Own $id]} {
+                        # Ours from another device (R13-XEP-14): kept as
+                        # ours, its expiry its <published/> and our node's
+                        # item_expire, so this device retracts it when it
+                        # expires too (one that is gone is item-not-found,
+                        # done) and a device that went away leaves none.
+                        dict set Own $id [dict get $s expires]
+                        $self Save own
+                        $self Schedule $id
                     }
                     lappend told $s
                 }
@@ -741,6 +753,7 @@ snit::type tacky_stories {
                     dict unset Seen [list $from $id]
                     dict unset Viewed [list $from $id]
                     set dirty 1
+                    if {$own && [dict exists $Own $id]} { $self OnRetracted $id "" "" }
                     $client emit stories <Retracted> -jid $from -id $id
                 }
             }

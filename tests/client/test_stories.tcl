@@ -421,3 +421,26 @@ test stories-one-contacts-burst-leaves-the-others-kept \
             [expr {"n0" in $alice && "n63" in $alice && "n64" ni $alice}] \
             [st_events <Retracted>] [llength [st_events <Published>]]
     } -result {1 64 1 {{-jid alice@test.example.com -id old}} 66}
+
+test stories-an-own-story-from-another-device-is-retracted-here-when-it-expires \
+    {a story of ours told from another device is kept as ours, its expiry its published time and our node's item_expire, and retracted from here when that comes (R13-XEP-14); its retraction by the other device first drops it here with nothing sent} \
+    {*}$common -body {
+        set ::st_expire(user@test.example.com) 60
+        st_notify user@test.example.com { j #as-is [st_item o1 59]; j #as-is [st_item o2 30] }
+        set own [dict keys [set [$::_client.stories info vars Own]]]
+        st_notify user@test.example.com { j retract -id o2 }
+        set until [expr {[clock milliseconds] + 5000}]
+        set ret ""
+        while {$ret eq "" && [clock milliseconds] < $until} {
+            after 50 { set ::st_tick 1 }; vwait ::st_tick
+            foreach iq [$::_client conn get_written] {
+                if {[xsearch $iq pubsub retract -get @node] eq $::SN} { set ret $iq }
+            }
+        }
+        set retracts [lmap iq [$::_client conn get_written] {
+            set id [xsearch $iq pubsub retract item -get @id]
+            if {$id eq ""} continue
+            set id
+        }]
+        list $own $retracts [llength [st_events <Published>]]
+    } -result {{o1 o2} o1 2}

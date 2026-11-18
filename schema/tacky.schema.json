@@ -12950,7 +12950,7 @@
       },
       "events": {
         "Published": {
-          "doc": "A story was published, by a contact (through +notify) or a person followed, or by the account on another device; kept until it expires.",
+          "doc": "A story was published, by a contact (through +notify) or a person followed, or by the account on another device; kept until it expires. Since 1.3.0 one of the account's own from another device is kept as this device's own are: retracted when it expires (its published time and the node's item_expire) by whichever device is online then.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
