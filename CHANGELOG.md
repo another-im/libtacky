@@ -382,6 +382,11 @@ Host-visible
   `strangers` and told as an `mls_stranger` notice with `jid` '' and
   `device` 0; the notice's `by` is the committer's JID only when its own
   credential checks, '' otherwise (mls-0.md §4).
+  An MLS welcome from a room member who is no contact is no longer
+  dropped by the stranger rule (`messages_from_strangers` off): a bare
+  welcome (no body, hints, ids and a delay only) for a room the account
+  knows passes, live and from the archive, and the mls module checks the
+  sender as before (mls-0.md §3.4).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

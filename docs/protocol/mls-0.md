@@ -198,7 +198,10 @@ A welcome, once the room relayed the commit that added the devices:
 ```
 
 to the bare JID of each account a commit added a device of, sent by the
-device that made the commit. Every device of the account tries it; the
+device that made the commit. The room's members need not be contacts: a
+client that drops messages from strangers lets a bare welcome (nothing
+beside it but hints, ids and a delay) for a room it knows through, and
+the rules below say whether it is taken. Every device of the account tries it; the
 one whose key package it was made for joins and seals what it sends to
 the room from then on.
 

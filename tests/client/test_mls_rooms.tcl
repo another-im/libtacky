@@ -495,6 +495,39 @@ test mls-a-welcome-from-a-stranger-or-a-non-member-is-not-taken {a welcome is ta
         list $byEve $forwarded [$::_client mls status -jid $room] [xsearch $got body -get body]
     } -result {0 0 {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {the member's group}}
 
+test mls-a-room-member's-welcome-passes-the-stranger-rule {with messages_from_strangers off, a welcome from a member of a room this client is in who is no contact passes and is taken, with no <Blocked>; the same from a stranger for a room this client does not know is dropped as a stranger's, and a welcome carrying a body is no bare welcome} \
+    -constraints mls {*}$mls_env -body {
+        tacky setting set -key messages_from_strangers -value 0
+        set ::blocked {}
+        tacky listen message <Blocked> [list apply {{ev} { lappend ::blocked [dict get $ev -from] }}]
+        set far stranger@other.example
+        mls_up [list far $far/pc]
+        set sp [mls_peer [mls_other $far 601] $far]
+        set ::mls_roster [list $acc $far]
+        set kps [mls_own_kps]
+        mls create $sp $room
+        lassign [mls add $sp $room [lindex $kps 0]] c w
+        mls merge $sp $room
+        set mk {{r w extra} {
+            j message -from stranger@other.example/pc -to user@example.com/phone -type chat -id w-[clock microseconds] {
+                j archived -ns urn:xmpp:mam:tmp -by user@example.com -id a[clock microseconds]
+                j stanza-id -ns urn:xmpp:sid:0 -by user@example.com -id a[clock microseconds]
+                j mls -ns urn:tacky:mls:0 -type welcome -room $r -body [binary encode base64 $w]
+                j store -ns urn:xmpp:hints
+                if {$extra} { j body -body "hello there" }
+            }
+        }}
+        $::_client conn feed [apply $mk lost@conference.example.com $w 0]
+        $::_client conn feed [apply $mk $room $w 1]
+        mls_settle
+        set before [list [dict get [$::_client mls status -jid $room] ready] [lsort -unique $::blocked] [llength $::blocked]]
+        $::_client conn feed [apply $mk $room $w 0]
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        list $before [dict get [$::_client mls status -jid $room] ready] [llength $::blocked] \
+            [llength [dict get [$::_client message messagestore get latest $far] messages]]
+    } -result [list [list 0 stranger@other.example 2] 1 2 0]
+
 test mls-a-welcome-before-the-room-is-joined-waits-for-the-join {a welcome that comes before this client is in the room (offline storage, at login) is looked at once the room is joined, and taken then} \
     -constraints mls {*}$mls_env -body {
         ::drafts_h::up $::_client $::acc phone

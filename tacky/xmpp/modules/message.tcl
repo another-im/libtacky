@@ -3464,7 +3464,31 @@ snit::type tacky_message {
         # account's own and asked afresh each time, so nothing here goes
         # stale.
         if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
+        # An MLS welcome (mls.tcl, since 1.3.0) for a room this account
+        # knows: the room's members need not be contacts, and the room's
+        # word says who may send one (mls takes it only from an account with
+        # an affiliation there that signed it). Nothing else may ride along.
+        if {[$self IsMlsWelcome $stanza]} { return 0 }
         return 1
+    }
+
+    # Whether $stanza is a bare MLS welcome (mls-0.md §3.4) for a room this
+    # account knows: <mls type='welcome' room='R'/> beside hints, ids, a
+    # delay and the server's archive marks only, which makes no row.
+    method IsMlsWelcome {stanza} {
+        if {![$client has mls] || [xsearch $stanza -get @type] ne "chat"} { return 0 }
+        set room ""
+        foreach child [dict get $stanza children] {
+            set ns [dict getdef $child ns ""]
+            if {$ns eq "urn:tacky:mls:0" && [dict get $child tag] eq "mls"} {
+                if {$room ne "" || [xsearch $child -get @type] ne "welcome"} { return 0 }
+                set room [xsearch $child -get @room]
+                continue
+            }
+            if {$ns ni {urn:xmpp:hints urn:xmpp:sid:0 urn:xmpp:delay urn:xmpp:mam:tmp}} { return 0 }
+        }
+        if {$room eq "" || [catch {jid norm $room} room]} { return 0 }
+        $self IsKnownRoom $room
     }
 
     # XEP-0085 in: a peer's <composing/>, <paused/>, <active/>, <inactive/>
