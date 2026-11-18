@@ -422,7 +422,8 @@ Host-visible
   sign-in, invitation links, our nick at `muc join`).
 - A `<delay/>` naming our server or account in the offline flush or a
   resumed stream's queue is believed only from a minute before the
-  previous stream was last heard alive (on the server's clock; five
+  previous stream was last heard alive (on our clock, a believed stamp
+  moved onto it by the server offset first; five
   minutes when its offset is unknown); an earlier one is a peer's
   backdating and the row takes the arrival time.
 - A peer's XEP-0232 software information form is read from its caps:

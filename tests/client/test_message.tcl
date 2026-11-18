@@ -714,7 +714,7 @@ test message-live-offline-floor-is-stored-across-sessions \
 # since 1.3.0): what the server held for us came after the previous stream
 # was last heard (module_state message/link_heard, which the drop stores),
 # so a stamp naming our server from more than BackdateMarginUs before it,
-# on the server's clock, is a peer's. A fresh session over a stored moment
+# once moved onto our clock by the server offset, is a peer's. A fresh session over a stored moment
 # $heardAgo seconds back and a server offset (or none), and one flushed
 # message stamped $stampAgo seconds back: 1 when its stamp is the row time.
 proc msg_heard_floor_case {heardAgo offsetUs stampAgo} {
@@ -731,7 +731,10 @@ proc msg_heard_floor_case {heardAgo offsetUs stampAgo} {
         j body -body "flushed"
         j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
     }]
-    expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+    # The row time is the stamp moved onto our clock by the offset ("One
+    # clock", since 1.2.23): the server's stamp less the server's lead.
+    set off [expr {$offsetUs eq "" ? 0 : $offsetUs}]
+    expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp] - $off}
 }
 
 test message-live-offline-stamp-before-the-link-was-last-heard-is-the-peers \
@@ -744,8 +747,8 @@ test message-live-offline-stamp-after-the-link-was-last-heard-is-kept \
     {*}$msg_common \
     -body { msg_heard_floor_case 600 0 630 } -result 1
 
-test message-live-offline-heard-floor-follows-the-server-clock \
-    {the bound is on the server's clock: a server five minutes behind moves it back by as much} \
+test message-live-offline-heard-floor-weighs-the-stamp-on-our-clock \
+    {the stamp is moved onto our clock by the server offset before the bound weighs it: a server five minutes behind, a stamp twelve minutes back on its clock is seven minutes back on ours, within the bound, and the row time is that} \
     {*}$msg_common \
     -body { msg_heard_floor_case 600 -300000000 720 } -result 1
 

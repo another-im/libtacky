@@ -1342,13 +1342,15 @@ snit::type tacky_message {
     }
 
     # HeardFloorUs for the windows a <Ready> or a <Resumed> opens: the
-    # stored last-heard moment on the server's clock, less the margin.
+    # stored last-heard moment, on our clock, less the margin. A believed
+    # stamp is moved onto our clock by the server offset before the floor
+    # weighs it (trusted_stamp, "One clock"); with no offset learnt it
+    # cannot be, so the floor allows the five minutes' skew instead.
     method HeardFloor {} {
         set heard [$self StoredLinkHeard]
         if {$heard eq ""} { return "" }
-        set off [$self ServerOffset]
-        if {$off eq ""} { return [expr {$heard - $ResumeSkewUs}] }
-        expr {$heard + $off - $BackdateMarginUs}
+        if {[$self ServerOffset] eq ""} { return [expr {$heard - $ResumeSkewUs}] }
+        expr {$heard - $BackdateMarginUs}
     }
 
     # The moment NoteLinkHeard last stored, in microseconds, or "".
@@ -4329,9 +4331,10 @@ snit::type tacky_message {
     #   resume            1 while the resume window is open, with
     #   session_start_us  when the resumed session began, and
     #   resume_floor_us   the drop the resume ends ("" for either: none)
-    #   heard_floor_us    the server-clock moment no stamp of either window
-    #                     may precede (the previous stream last heard, less
-    #                     the margin; "" none), since 1.3.0
+    #   heard_floor_us    the moment, on our clock, no believed stamp of
+    #                     either window may precede once moved onto our
+    #                     clock (the previous stream last heard, less the
+    #                     margin; "" none), since 1.3.0
     #   join              the rooms whose join history is still arriving
     #   server_offset_us  our server's clock less ours (XEP-0202), "" when
     #                     never learnt: a stamp believed is moved onto our
