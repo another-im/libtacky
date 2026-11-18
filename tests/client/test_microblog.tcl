@@ -550,7 +550,7 @@ test microblog-a-post-is-told-once-and-kept \
     } -result {{Hello Edited} 1 {}}
 
 test microblog-posts-answers-from-the-store-when-offline \
-    {posts read online keeps a contact's posts and tells <Post> for the new ones; offline, posts and posts_page answer from the store, newest first, paging by before and after, with nothing sent (since 1.3.0)} \
+    {posts read online keeps a contact's posts and tells <Post> for the new ones; offline, posts and posts_page answer from the store, newest first, after paging to the older ones and before to the newer, with nothing sent (since 1.3.0)} \
     {*}$common -body {
         mb_call posts -acc $acc -jid alice@test.example.com
         mb_answer result [mb_items $::MB [list \
@@ -567,8 +567,8 @@ test microblog-posts-answers-from-the-store-when-offline \
         $::_client conn fire_state disconnected
         set n [llength [mb_written]]
         set all [mb_call posts -acc $acc -jid alice@test.example.com]
-        set older [mb_call posts -acc $acc -jid alice@test.example.com -before a3 -max 1]
-        set newer [mb_call posts -acc $acc -jid alice@test.example.com -after a1 -max 1]
+        set older [mb_call posts -acc $acc -jid alice@test.example.com -after a3 -max 1]
+        set newer [mb_call posts -acc $acc -jid alice@test.example.com -before a1 -max 1]
         set page [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2] 1]
         set none [mb_call posts -acc $acc -jid bob@test.example.com]
         list $told $again [lmap p [lindex $all 1] { dict get $p id }] [lmap p [lindex $older 1] { dict get $p id }] \
@@ -1119,3 +1119,19 @@ test microblog-a-post-over-the-stored-entry-cap-is-told-but-not-kept \
         trace remove execution $store enter [lindex [trace info execution $store] 0 1]
         list [lmap e [mb_events <Post>] { dict get [dict get $e -post] id }] [mb_kept] $::mb_reads
     } -result {{big1 s1} s1 {}}
+
+test microblog-offline-posts-page-walked-with-after-last-meets-every-post-once \
+    {offline, posts_page walked as the schema says, the next page with after = last until one comes back empty, answers every kept post once, newest first; before = first steps back (R13-XEP-7)} \
+    {*}$common -body {
+        mb_keep_alice {a1 a2 a3}
+        $::_client conn fire_state disconnected
+        set walk {}
+        set page [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2] 1]
+        while {[llength [dict get $page posts]] && [llength $walk] < 10} {
+            lappend walk [lmap p [dict get $page posts] { dict get $p id }]
+            set page [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2 \
+                -after [dict get $page last]] 1]
+        }
+        set back [lindex [mb_call posts_page -acc $acc -jid alice@test.example.com -max 2 -before a1] 1]
+        list $walk [lmap p [dict get $back posts] { dict get $p id }]
+    } -result {{{a3 a2} a1} {a3 a2}}

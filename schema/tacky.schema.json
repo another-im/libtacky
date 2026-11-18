@@ -8393,8 +8393,8 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
-            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered, for the next page. Offline the kept posts older than it. Not with before."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id, as an RSM <before/> (XEP-0059): the first id posts_page answered, for the page before it; the newest page when left out. Offline (since 1.3.0) the kept posts just newer than it."},
             "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
             "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}
@@ -8407,8 +8407,8 @@
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered. Not with before."},
-            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "after": {"type": "string", "required": false, "doc": "Since 1.3.0. Page forwards from this item id, as an RSM <after/> (XEP-0059): the last id posts_page answered, for the next page. Offline the kept posts older than it. Not with before."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id, as an RSM <before/> (XEP-0059): the first id posts_page answered, for the page before it; the newest page when left out. Offline (since 1.3.0) the kept posts just newer than it."},
             "jid": {"type": "jid", "required": false, "doc": "Since 1.2.0. The feed's service: a person's PEP service or a pubsub service (a community's feed on pubsub.<domain>); the account's own when left out."},
             "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."},
             "node": {"type": "string", "required": false, "doc": "Since 1.2.0. The feed's node (XEP-0472: any pubsub node); urn:xmpp:microblog:0, the person's microblog, when left out."}

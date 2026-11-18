@@ -893,18 +893,21 @@ snit::type tacky_microblog {
         return $out
     }
 
-    # A page of the kept posts as `posts` pages the service's: at most max,
-    # the ones older than before's, or the newest ones newer than after's.
+    # A page of the kept posts, newest first: at most max, the next ones
+    # (older) after after's, or the ones just before before's (newer), so
+    # a host walking with after = last meets every kept post once and
+    # before = first steps back (R13-XEP-7: after gave the newer ones, and
+    # the walk the schema documents never left the newest).
     # {posts first last count}.
     method StoredPage {service node page} {
         set all [Sorted decreasing [$self StoredPosts $service $node]]
         set ids [lmap p $all { dict get $p id }]
         set max [dict get $page max]
-        if {[dict exists $page before]} {
-            set i [lsearch -exact $ids [dict get $page before]]
-            set list [expr {$i < 0 ? {} : [lrange $all $i+1 $i+$max]}]
-        } elseif {[dict exists $page after]} {
+        if {[dict exists $page after]} {
             set i [lsearch -exact $ids [dict get $page after]]
+            set list [expr {$i < 0 ? {} : [lrange $all $i+1 $i+$max]}]
+        } elseif {[dict exists $page before]} {
+            set i [lsearch -exact $ids [dict get $page before]]
             set list [expr {$i <= 0 ? {} : [lrange $all [expr {max(0, $i - $max)}] $i-1]}]
         } else {
             set list [lrange $all 0 $max-1]

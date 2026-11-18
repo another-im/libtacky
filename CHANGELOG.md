@@ -218,7 +218,9 @@ Host-visible
   feed (XEP-0472's gallery profile, read from the node's disco#info).
 - `microblog posts` takes `-after` (an RSM page forwards); new
   `microblog posts_page` answers a MicroblogPage: the posts with the
-  service's RSM `first`, `last` and `count`.
+  service's RSM `first`, `last` and `count`. Offline, `after` = the
+  last id answered gives the next (older) kept posts and `before` =
+  the first the newer ones.
 - `microblog react` and `microblog attachments` take `-item`: any
   pubsub item of the node named, not only a post (XEP-0470).
 - The account's store keeps the posts of its own, its contacts' and
