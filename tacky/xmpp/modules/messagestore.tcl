@@ -3087,26 +3087,37 @@ snit::type tacky_messagestore {
 
     # One message of transferRows' kind, for a device of ours that asks
     # for it by its ids (historyrelay.tcl): the row in $chatJid the archive
-    # names $serverId, or without one the row of $originId from $from; ""
-    # when this device has no such row it may hand over. TransferSql's
-    # WHERE, so a row handed over to this device is handed on.
+    # names $serverId; else (none asked, or none here by it) the row of
+    # $originId from $from -- after a stanza-id that found nothing, only a
+    # row that has no stanza-id itself, as our own send keeps until a
+    # catch-up fills it (review13 R13-INTEROP-4); "" when this device has
+    # no such row it may hand over. TransferSql's WHERE, so a row handed
+    # over to this device is handed on.
     method transferLookup {chatJid serverId originId from} {
         if {$serverId eq "" && $originId eq ""} { return "" }
         if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
         set now [clock microseconds]
         set cols $::tacky_backup::RowColumns
-        set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
-        set out ""
-        $db eval "SELECT [join $cols {, }] FROM chat_message
-            WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
-              AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
-              AND notice='' AND call='' AND server_status=''
-              AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
-            LIMIT 1" r {
-            set out [dict create]
-            foreach c $cols { dict set out $c $r($c) }
+        set bys {}
+        if {$serverId ne ""} { lappend bys {server_id=$serverId} }
+        if {$originId ne ""} {
+            lappend bys [expr {$serverId ne "" ? {server_id='' AND origin_id=$originId AND from_jid=$from}
+                                              : {origin_id=$originId AND from_jid=$from}}]
         }
-        return $out
+        foreach by $bys {
+            set out ""
+            $db eval "SELECT [join $cols {, }] FROM chat_message
+                WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
+                  AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
+                  AND notice='' AND call='' AND server_status=''
+                  AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+                LIMIT 1" r {
+                set out [dict create]
+                foreach c $cols { dict set out $c $r($c) }
+            }
+            if {$out ne ""} { return $out }
+        }
+        return ""
     }
 
     # The messages this device holds and cannot read, newest first, at most

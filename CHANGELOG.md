@@ -173,6 +173,10 @@ Host-visible
   of them answers (or the sender's device shares the key over Olm), the
   rows opened from the backup are re-marked with the sending device's key
   (`sender_fp` no longer `backup`).
+- historyrelay: a holder's own message that has no stanza-id yet (sent
+  before its catch-up filled one) is found by its origin-id and sender
+  and handed over, where it was `<missing/>`, and the asker keeps it under
+  the stanza-id it asked by.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

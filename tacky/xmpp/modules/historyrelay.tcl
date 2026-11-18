@@ -583,9 +583,23 @@ snit::type tacky_historyrelay {
             # it does not get to add to the store what it likes.
             set hit ""
             set chat [dict get $row chat_jid]
-            foreach key [list [Key $chat [dict get $row server_id] [dict get $row origin_id]] \
-                    [Key $chat [dict get $row server_id] ""] [Key $chat "" [dict get $row origin_id]]] {
+            set origin [dict get $row origin_id]
+            foreach key [list [Key $chat [dict get $row server_id] $origin] \
+                    [Key $chat [dict get $row server_id] ""] [Key $chat "" $origin]] {
                 if {[dict exists $asked $key]} { set hit $key; break }
+            }
+            # A row the holder has no stanza-id for (its own send before a
+            # catch-up filled it) is matched by its origin-id alone, and
+            # takes the stanza-id we asked by (review13 R13-INTEROP-4).
+            if {$hit eq "" && [dict get $row server_id] eq "" && $origin ne ""} {
+                dict for {key -} $asked {
+                    lassign $key kc ks ko
+                    if {$kc eq $chat && $ko eq $origin} {
+                        set hit $key
+                        dict set row server_id $ks
+                        break
+                    }
+                }
             }
             if {$hit eq ""} continue
             dict set answered $hit 1

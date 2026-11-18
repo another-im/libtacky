@@ -135,7 +135,12 @@ A `<result/>` is the element a history transfer writes for a message
 readable whose `encryption` is `omemo` or `mls`, that is no notice or
 call, was not refused by the server and has not run out, and never one of
 a secret chat (`messagestore transferLookup`); every other message asked
-for is `<missing/>`. The holder hands on a message another device of the account
+for is `<missing/>`. A message is found by its stanza-id, else by its
+origin-id and sender, and a message of the holder's own that has no
+stanza-id yet (its own send, before a catch-up gave it one) is found so
+even when the asker gave a stanza-id; the asker matches such a result,
+which carries no stanza-id, to what it asked by chat and origin-id, and
+keeps it under the stanza-id it asked by. The holder hands on a message another device of the account
 handed it (by a transfer or by this relay): nothing in the record says it
 was second hand, and the asker marks it with this holder alone. A result
 that would take the text past 128 KiB before the pad is left out, with the

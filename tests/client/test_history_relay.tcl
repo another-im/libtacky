@@ -207,6 +207,23 @@ test history-relay-holder-answers-a-verified-device {a device of ours the user v
             [lmap m [xsearch $doc missing] { xsearch $m -get @id }]
     } -result [list result * 1 told 2 1 0 {s3000000 s9000000}] -match glob
 
+test history-relay-holder-finds-its-own-send-by-origin-id {a message of the holder's own that has no stanza-id yet (its catch-up has not filled it) is found by its origin-id and sender when the stanza-id asked by finds nothing, and handed over; another sender's row of that origin-id is not} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        $::_client message messagestore store [list \
+            [hr_msg 5000000 bob@example.com "sent before a catch-up" server_id "" from_jid $acc]]
+        set rid [hr_ask r1 $other [list \
+            [list bob@example.com s5000000 o5000000 $acc] \
+            [list bob@example.com s6000000 o5000000 bob@example.com]]]
+        set doc [hr_open $other $rid [lindex [xsearch [lindex [xsearch [hr_answer r1] relay -ns $NS_HR] 0] sealed -ns $NS_S1] 0]]
+        list [llength [xsearch $doc result -ns urn:xmpp:mam:2]] \
+            [string match "*sent before a catch-up*" [::tacky::core::xml::write $doc]] \
+            [lmap m [xsearch $doc missing] { xsearch $m -get @id }]
+    } -result {1 1 s6000000}
+
 test history-relay-holder-tells-nobody-else {a device nobody verified, another account, an old request, one asked twice and one with too many messages get the same refusal; the setting turns the answering off} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]
@@ -442,6 +459,23 @@ test history-relay-asker-keeps-what-it-asked-for {a device asks a verified devic
             [llength [lsearch -all -inline [lrange [$::_client conn get_written] $before end] *request*]] $::hr_catchups
     } -result [list ask {s1000000 s2000000 s3000000} {{{secret one} {} 777} {{secret two} {} 777}} 1 \
         {-count 2 -chats bob@example.com -device 777} 1 0 {{-jid bob@example.com -count 2}}]
+
+test history-relay-asker-keeps-a-row-the-holder-has-no-stanza-id-for {an answered row without a stanza-id (the holder's own send before its catch-up) is matched to what was asked by its origin-id, kept in place of the run under the stanza-id it was asked by} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        hr_asked $other
+        hr_tell $other [list [hr_msg 1000000 bob@example.com "from the holder itself" server_id ""]]
+        hr_until {[llength $::hr_events]}
+        set rows [lmap m [$::_client message messagestore rows bob@example.com] {
+            if {[dict get $m body] eq ""} continue
+            list [dict get $m body] [dict get $m server_id] [dict getdef $m transferred_from 0]
+        }]
+        list $rows [llength [$::_client message messagestore unreadableList 10]]
+    } -result {{{{from the holder itself} s1000000 777}} 0}
 
 test history-relay-asker-skips-what-no-device-read {a secret chat's unreadable messages and one from a sender the room did not name are never asked for} \
     {*}$hr_env -body {
