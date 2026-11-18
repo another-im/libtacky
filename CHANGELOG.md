@@ -236,7 +236,10 @@ Host-visible
   story expires, at most 512 written and read (the latest to expire), so
   two devices over that agree after one round.
 - `stories <Retracted>` also tells a kept story that expired, at its
-  expiry or at the first `<Ready>` after it.
+  expiry or at the first `<Ready>` after it, and one pushed out of the
+  store: at most 512 are kept, 64 of one person's (one contact's burst
+  no longer takes everyone else's); one never kept is not told
+  `<Published>`.
 - XEP-0482: an invite to a direct Jingle session (`<invite><jingle
   sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
   live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and

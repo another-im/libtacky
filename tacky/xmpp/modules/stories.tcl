@@ -110,8 +110,11 @@ snit::type tacky_stories {
 
     typevariable NS urn:xmpp:pubsub-social-feed:stories:0
     typevariable NS_ATOM http://www.w3.org/2005/Atom
-    # Stories of others kept, at most (the newest kept when over).
+    # Stories of others kept, at most (the newest kept when over), and of
+    # them at most MaxPerPublisher of one person's, so one contact's burst
+    # takes no other's (R13-XEP-10).
     typevariable MaxSeen 512
+    typevariable MaxPerPublisher 64
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_META http://jabber.org/protocol/pubsub#meta-data
     # A story we are told longer than this is read as this (XEP-0501 §4:
@@ -349,19 +352,41 @@ snit::type tacky_stories {
             viewed [dict exists $Viewed [list $jid $id]]
     }
 
-    method Keep {story} {
-        set key [list [dict get $story jid] [dict get $story id]]
-        dict set Seen $key $story
-        $self Prune
-        $self Save seen
+    # {key published} pairs newest first, ties by key.
+    proc Newest {pairs} {
+        lsort -integer -decreasing -index 1 [lsort -index 0 $pairs]
     }
 
-    # The expired go (told, Expired), and past MaxSeen the oldest.
-    method Prune {} {
+    # The expired go (told, Expired); past MaxPerPublisher of one person's
+    # their oldest, then past MaxSeen the oldest of all, each told as
+    # <Retracted> (since 1.3.0: before, the eviction went unsaid, so the
+    # host's view and `list` disagreed) but for the ones in the dict
+    # $fresh, just taken in and never told. Kept in the store when any
+    # went.
+    method Prune {{fresh {}}} {
         $self Expired
+        set gone {}
+        set by {}
+        dict for {key st} $Seen {
+            dict lappend by [lindex $key 0] [list $key [dict get $st published]]
+        }
+        dict for {jid pairs} $by {
+            if {[llength $pairs] <= $MaxPerPublisher} continue
+            foreach pair [lrange [Newest $pairs] $MaxPerPublisher end] { lappend gone [lindex $pair 0] }
+        }
+        foreach key $gone { dict unset Seen $key }
         if {[dict size $Seen] > $MaxSeen} {
-            set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
-            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
+            set order [Newest [lmap {key st} $Seen { list $key [dict get $st published] }]]
+            foreach pair [lrange $order $MaxSeen end] {
+                lappend gone [lindex $pair 0]
+                dict unset Seen [lindex $pair 0]
+            }
+        }
+        if {[llength $gone]} { $self Save seen }
+        foreach key $gone {
+            if {[dict exists $fresh $key]} continue
+            lassign $key jid id
+            $client emit stories <Retracted> -jid $jid -id $id
         }
         # A view lasts as long as its story: another device's may be of one
         # not told here yet.
@@ -601,6 +626,7 @@ snit::type tacky_stories {
     method OnListed {who out command page {lifetime ""}} {
         set now [Now]
         set changed 0
+        set fresh {}
         foreach i [dict get $page items] {
             set item [j item -id [dict get $i id] {
                 if {[dict get $i payload] ne ""} { j #as-is [::tacky::core::xml::parse [dict get $i payload]] }
@@ -609,11 +635,13 @@ snit::type tacky_stories {
             if {$s eq "" || [dict get $s expires] <= $now} continue
             lappend out $s
             if {$who ne [$self Own]} {
-                dict set Seen [list $who [dict get $s id]] $s
+                set key [list $who [dict get $s id]]
+                if {![dict exists $Seen $key]} { dict set fresh $key 1 }
+                dict set Seen $key $s
                 set changed 1
             }
         }
-        if {$changed} { $self Prune; $self Save seen }
+        if {$changed} { $self Prune $fresh; $self Save seen }
         set sorted [lsort -integer -decreasing -index 1 [lmap s $out { list $s [dict get $s published] }]]
         Answer $command [lmap pair $sorted { lindex $pair 0 }]
     }
@@ -681,26 +709,49 @@ snit::type tacky_stories {
         $self OnItems $from [lindex $queue 0] $lifetime
     }
 
+    # The stories of one notification kept, then the bound applied once
+    # (Prune), then <Published> told for each that stayed: one beyond the
+    # bound is neither kept nor told (R13-XEP-10).
     method OnItems {from items lifetime} {
         catch {$client pte_seal want stories-viewed}
         set now [Now]
+        set own [expr {$from eq [$self Own]}]
+        set told {}
+        set fresh {}
+        set dirty 0
         foreach i [dict get $items children] {
             switch -- [dict get $i tag] {
                 item {
                     set s [$self StoryOf $from $i $lifetime]
                     if {$s eq "" || [dict get $s expires] <= $now} continue
-                    if {$from ne [$self Own]} { $self Keep $s }
-                    $client emit stories <Published> -jid $from -story $s
+                    set id [dict get $s id]
+                    set told [lmap t $told { if {[dict get $t id] eq $id} continue; set t }]
+                    if {!$own} {
+                        set key [list $from $id]
+                        if {![dict exists $Seen $key]} { dict set fresh $key 1 }
+                        dict set Seen $key $s
+                        set dirty 1
+                    }
+                    lappend told $s
                 }
                 retract {
                     set id [xsearch $i -get @id]
                     if {$id eq ""} continue
+                    set told [lmap t $told { if {[dict get $t id] eq $id} continue; set t }]
                     dict unset Seen [list $from $id]
                     dict unset Viewed [list $from $id]
-                    $self Save seen viewed
+                    set dirty 1
                     $client emit stories <Retracted> -jid $from -id $id
                 }
             }
+        }
+        if {$dirty} {
+            $self Prune $fresh
+            $self Save seen viewed
+        }
+        foreach s $told {
+            if {!$own && ![dict exists $Seen [list $from [dict get $s id]]]} continue
+            $client emit stories <Published> -jid $from -story $s
         }
     }
 }

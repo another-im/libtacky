@@ -405,3 +405,19 @@ test stories-a-retract-while-the-lifetime-is-asked-is-not-overtaken \
                 lindex $e 1
             }] [dict keys [set [$::_client.stories info vars Seen]]]
     } -result {{{} {{-jid alice@test.example.com -id a1}}} <Retracted> {}}
+
+test stories-one-contacts-burst-leaves-the-others-kept \
+    {a contact's burst of 600 stories in one notification keeps that contact's 64 newest and every other contact's kept story; an older story of theirs the burst pushes out is told <Retracted>, and the 536 never kept are not told at all (R13-XEP-10)} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid bob@test.example.com -subscription both]
+        st_notify bob@test.example.com { j #as-is [st_item b1 7200] }
+        st_notify alice@test.example.com { j #as-is [st_item old 3600] }
+        set ::st_burst {}
+        for {set i 0} {$i < 600} {incr i} { lappend ::st_burst [st_item n$i [expr {1 + $i}]] }
+        st_notify alice@test.example.com { foreach it $::st_burst { j #as-is $it } }
+        set seen [dict keys [set [$::_client.stories info vars Seen]]]
+        set alice [lmap k $seen { if {[lindex $k 0] ne "alice@test.example.com"} continue; lindex $k 1 }]
+        list [expr {[list bob@test.example.com b1] in $seen}] [llength $alice] \
+            [expr {"n0" in $alice && "n63" in $alice && "n64" ni $alice}] \
+            [st_events <Retracted>] [llength [st_events <Published>]]
+    } -result {1 64 1 {{-jid alice@test.example.com -id old}} 66}
