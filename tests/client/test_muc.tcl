@@ -1469,14 +1469,48 @@ test muc-tidy-room-chat-of-challenges-keeps-what-is-in-doubt {a challenge row fr
             [dict create timestamp 1000005 chat_jid room@muc.example.com \
                 from_jid room@muc.example.com body hello server_id s-x own_id "" raw_xml ""]]
         c message messagestore store [list [muc_challenge_row bob@example.com 1000010 other@muc.example.com]]
-        c bookmarks Put [dict create jid room@muc.example.com name "" \
-            autojoin 1 nick me password "" extensions ""]
         set ::removed {}
         tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
         c message TidyRoomChats
         list $::removed [muc_rows room@muc.example.com] [muc_rows bob@example.com] \
             [muc_info_query bob@example.com]
     } -result {{} 2 1 {}}
+
+# The user, 2026-11-18 (app 0.8.11): a room's notice opened a 1:1 chat with
+# discuss@conference.another.im holding the room's words of June and August
+# (an older build had filed the room's traffic there), not its challenges.
+proc muc_room_word_row {chat ts body} {
+    dict create timestamp $ts chat_jid $chat from_jid $chat from_resource alice \
+        body $body server_id s-$ts own_id "" origin_id o-$ts \
+        raw_xml "<message xmlns='jabber:client' type='groupchat' from='$chat/alice' id='o-$ts'><body>$body</body></message>"
+}
+
+test muc-tidy-room-chat-of-a-known-room-takes-back-its-words {a 1:1 chat with the JID of a bookmarked room, or of a room with rows in room?join, holding the room's words is archived and told removed, also with preserve_history off; an unknown JID's is kept} \
+    {*}$muc_common \
+    -body {
+        tacky setting set -key preserve_history -value 0
+        c message messagestore store [list [muc_room_word_row room@muc.example.com 1000000 "tried the desktop app"] \
+            [muc_room_word_row room@muc.example.com 1000001 "no sound from Android"]]
+        c message messagestore store [list [muc_own_row room@muc.example.com 1000005 hi]]
+        c bookmarks Put [dict create jid room@muc.example.com name "" \
+            autojoin 1 nick me password "" extensions ""]
+        # Not bookmarked, its room?join chat holds rows.
+        c message messagestore store [list [muc_room_word_row lobby@muc.example.com 1000010 hello]]
+        c message messagestore store [list [dict create timestamp 1000011 \
+            chat_jid lobby@muc.example.com?join from_jid lobby@muc.example.com/bob \
+            body "in the room" server_id s-r own_id "" raw_xml ""]]
+        # A JID on no record: someone's words, kept and nobody asked.
+        c message messagestore store [list [muc_room_word_row bob@example.com 1000020 hey]]
+        set ::removed {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        c message TidyRoomChats
+        set db [[c store] db]
+        list [lsort $::removed] [muc_rows room@muc.example.com] [muc_rows lobby@muc.example.com] \
+            [muc_rows lobby@muc.example.com?join] [muc_rows bob@example.com] \
+            [$db onecolumn {SELECT count(*) FROM message_archive WHERE chat_jid='room@muc.example.com'}] \
+            [$db onecolumn {SELECT count(*) FROM message_archive WHERE chat_jid='lobby@muc.example.com'}] \
+            [muc_info_query bob@example.com]
+    } -result {{lobby@muc.example.com room@muc.example.com} 0 0 1 1 3 1 {}}
 
 # The invite's stanza-id is our archive's, not the room's: honoured, it is
 # what keeps a repeat from being stored twice.

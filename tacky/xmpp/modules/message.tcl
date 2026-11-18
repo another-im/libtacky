@@ -4754,9 +4754,16 @@ snit::type tacky_message {
                 }
             }
         }
+        # A plain chat with the JID of a room we have rows of (since
+        # 1.2.19; a bookmarked one is above): its room traffic comes back
+        # too (onlyRoomChatRows $known).
+        foreach chat [$messagestore plainChatsOfRooms] {
+            if {![dict exists $cands $chat]} { dict set cands $chat known }
+        }
         dict for {chat why} $cands {
-            if {![$messagestore onlyRoomChatRows $chat]} continue
-            if {[$self KnownRoom $chat] || [$messagestore hasChat ${chat}?join]} {
+            set known [expr {[$self KnownRoom $chat] || [$messagestore hasChat ${chat}?join]}]
+            if {![$messagestore onlyRoomChatRows $chat $known]} continue
+            if {$known} {
                 $self RecoverRoomChat $chat
             } elseif {$why eq "invites"} {
                 $client iq request -type get -to $chat \
@@ -4793,7 +4800,9 @@ snit::type tacky_message {
             $messagestore store [list $row]
             incr moved
         }
-        set n [$messagestore clearChat $chat]
+        # Archived even with preserve_history off: the room's words were
+        # never the user's to lose by our tidy (since 1.2.19).
+        set n [$messagestore clearChat $chat 1]
         $client chats Forget $chat
         $client chatlist EmitEntry $chat
         if {$moved} { $client chatlist EmitEntry $roomChat }
@@ -11730,6 +11739,19 @@ snit::type tacky_message {
         if {!$roomCopy && !$gateway && ![IsMucChatJid $chatJid]
                 && [$self InviteChat $msgNode] ne ""} {
             jlog debug "MAM: $chatJid's page holds the room's relayed invite; not filed as a 1:1 message"
+            return [dict create verdict drop timestamp $ts]
+        }
+        # A room's traffic in a 1:1 page asked of the room's bare JID (a
+        # host that opened the room as a contact's chat: the user,
+        # 2026-11-18, a room's notice tapped): a groupchat, or the MUC/Sub
+        # event our archive keeps round one, is the room's, never a 1:1
+        # message with the room (since 1.2.19). The account catch-up and
+        # the room's own walk file it under room?join.
+        if {!$roomCopy && ![IsMucChatJid $chatJid]
+                && ([xsearch $msgNode -get @type] eq "groupchat"
+                    || [xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event \
+                            items -get @node] in {urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:subject})} {
+            jlog debug "MAM: $chatJid's page holds a room's message; not filed as a 1:1 message"
             return [dict create verdict drop timestamp $ts]
         }
         # A contact's own archive (gwhistory) speaks for this chat alone: a

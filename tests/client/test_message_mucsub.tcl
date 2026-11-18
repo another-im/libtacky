@@ -344,3 +344,21 @@ test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
             set ::tacky_message::OutSlackUs $old
         }
     } -result {s2 after s1 s2}
+
+# The user, 2026-11-18 (app 0.8.11): a room's notice opened a 1:1 chat with
+# the room's bare JID, and its page asked our archive with=room: ejabberd
+# answers the MUC/Sub events it keeps for us (and a groupchat any archive
+# kept), which were filed as the room's 1:1 messages.
+test message-mucsub-a-1to1-page-of-the-rooms-bare-jid-files-none-of-its-traffic \
+    {a 1:1 history page asked of a subscribed room's bare JID files neither the MUC/Sub event wrapper nor a groupchat as a 1:1 row, and the page answers empty} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        set ::got none
+        $::_client message history -chat $::room -command {apply {{m} {set ::got [llength $m]}}}
+        set iq [sub_mam_iq]
+        sub_mam_answer $iq [list u9 [sub_archived_event [sub_msg alice "while away" r9 -origin a-9]] \
+            u10 [sub_msg bob "plain groupchat" r10]]
+        list [lmap f [xsearch $iq query -ns urn:xmpp:mam:2 x field] { xsearch $f -get @var }] $::got \
+            [llength [sub_rows $::room]] [llength [sub_rows $::room/bob]]
+    } -result {{FORM_TYPE with} 0 0 0}
