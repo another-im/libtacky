@@ -838,7 +838,7 @@ test history-transfer-receiver-marks-what-was-handed-over {a kept row carries th
         set wire
     } -result {{{secret one} 777 {} 0} {{read here} - {} 0}}
 
-test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the read mark moves up to the newest message kept, but not past a message that reached this device itself and is unread: that one and what follows stay unread} \
+test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the read mark moves up to the newest message kept, but not past a message that reached this device itself and is unread: that one stays unread, and a handed-over one above the mark is neither counted unread (one chat or every chat) nor alerted for} \
     {*}$ht_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc phone
@@ -852,8 +852,9 @@ test history-transfer-receiver-read-mark-stops-at-a-live-unread-message {the rea
         # What a catch-up's <CatchupDone> would alert for: the live message
         # alone, never a handed-over one above the mark.
         list [ht_bodies bob@example.com] [dict get [{*}$store ownRead bob@example.com] read_ts] \
-            [{*}$store unreadCount bob@example.com] [lmap r [{*}$store unreadTail bob@example.com 0 10] { lindex $r 3 }]
-    } -result {{{secret one} {live, unread} {secret two}} 1000000 2 {{live, unread}}}
+            [{*}$store unreadCount bob@example.com] [dict getdef [{*}$store unreadCounts] bob@example.com 0] \
+            [lmap r [{*}$store unreadTail bob@example.com 0 10] { lindex $r 3 }]
+    } -result {{{secret one} {live, unread} {secret two}} 1000000 1 1 {{live, unread}}}
 
 test history-transfer-receiver-opens-nothing-before-the-user-confirms {a ticket that arrives first waits for the confirmation here} \
     {*}$ht_env -body {

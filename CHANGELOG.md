@@ -163,6 +163,11 @@ Host-visible
   in `<info/>` and then does not answer as that device no longer keeps
   the device's own resource from being asked: its claim is forgotten, and
   a resource let be matches no device.
+- A row another device of ours handed over (`Message.transferred_from`)
+  that stands above the read mark is no longer counted unread (`chats`
+  entries, `chatlist` unread and mentions), as it never alerted: the
+  badge and the alerts agree. A store's `chat_message_unread` index is
+  made again once, with the column.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

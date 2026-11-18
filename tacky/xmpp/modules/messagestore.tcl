@@ -1625,10 +1625,12 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # A handed-over row is not counted, as unreadTail does not alert for
+    # it: the badge and the alerts agree (review13 R13-E2E-2).
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
-              AND own_id='' AND retracted=0 AND unreadable='' AND notice=''
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
             unread mentions
@@ -1658,7 +1660,7 @@ snit::type tacky_messagestore {
             FROM chats c CROSS JOIN chat_message m INDEXED BY chat_message_unread
             WHERE c.jid IS NOT NULL AND m.account_id=$account AND m.chat_jid=c.jid
               AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
-              AND m.unreadable='' AND m.notice=''
+              AND m.unreadable='' AND m.notice='' AND m.transferred_from=0
               AND m.timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                           WHERE account_id=$account AND chat_jid=c.jid), 0)
             GROUP BY m.chat_jid} r {
