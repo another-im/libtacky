@@ -905,6 +905,7 @@ namespace eval ::tacky::core::wire {
         chatmail/create_group {members list}
         chatmail/prefs {mdn bool strangers bool}
         chats/mute {mentions bool}
+        clients/revoke {force bool}
         color/batch {jids list lightness double nicks list saturation double texts list}
         color/of {lightness double saturation double}
         conn/set_active {active bool}

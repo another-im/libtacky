@@ -253,6 +253,37 @@ namespace eval ::test::clients_int {
             list {*}$answer [waitDev $c ready]
         } -result [expr {[server_cam] ? {ok 1 1} : {error 1}}]
 
+    test clients-int-list-marks-this-device \
+        {clients list marks the asking device self (2 by its bound resource where the server lists sessions, 1 by its user agent elsewhere), the linked phone and every other row 0} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -setup { ::test::clients_int::bringUp } \
+        -cleanup { ::test::clients_int::cleanup } \
+        -body {
+            variable TEST
+            set phone [linkPhone]
+            set clients [wait_call tacky clients list -acc $TEST]
+            set me [entry $clients [field $TEST user_agent_id]]
+            set it [entry $clients [dict get $phone ua]]
+            if {$me eq "" || $it eq ""} { error "missing from the list: $clients" }
+            # Other suites' clients may be listed too: one row alone is this device.
+            list [dict get $me self] [dict get $it self] \
+                [llength [lsearch -all -not -exact [lmap c $clients { dict get $c self }] 0]]
+        } -result [list [expr {[server_cam] ? 2 : 1}] 0 1]
+
+    test clients-int-revoke-of-this-device-is-refused \
+        {clients revoke of the asking device's own id, without force, is refused in words and the device stays connected} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -setup { ::test::clients_int::bringUp } \
+        -cleanup { ::test::clients_int::cleanup } \
+        -body {
+            variable TEST
+            set me [entry [wait_call tacky clients list -acc $TEST] [field $TEST user_agent_id]]
+            if {$me eq ""} { error "this device is not listed" }
+            lassign [call tacky clients revoke -acc $TEST -id [dict get $me id]] status msg
+            list $status [string match "This is the device you are using now*" $msg] \
+                [tacky conn state -acc $TEST]
+        } -result {error 1 connected}
+
     test clients-int-revoke-of-an-unknown-client-fails \
         {clients revoke of an id the server never saw answers an error} \
         -constraints {withServer clientAccess notMongoose notOpenfire} \

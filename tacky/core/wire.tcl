@@ -455,7 +455,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list
-        clients/list            {list {dict {connected bool auth list sessions {list {dict {}}} push list}}}
+        clients/list            {list {dict {connected bool auth list sessions {list {dict {}}} push list self int}}}
         clients/supported       bool
         ephemeral/get_timer     int
         webxdc/updates          {list webxdc_update}
