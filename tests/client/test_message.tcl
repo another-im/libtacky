@@ -10986,7 +10986,7 @@ test message-v2-omemo-p2p-announcement-stays-inside {under OMEMO 2 a direct file
              [llength [xsearch $stanza data]] [xsearch $fs file name -get body] \
              [xsearch $pub -get @id] [xsearch $pub -get @from] \
              [string match cid:* [xsearch $fs file thumbnail -get @uri]]
-    } -result {{file-sharing data active request markable} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
+    } -result {{file-sharing data fallback active request markable} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
 
 test message-plain-p2p-announcement-shape {in a plain chat a direct file's announcement is XEP-0447 with the <jinglepub/> source, the thumbnail's bytes, the fallback body: no OOB, no SIMS, no url} \
     {*}$msg_common -body {

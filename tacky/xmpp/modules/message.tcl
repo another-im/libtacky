@@ -5323,6 +5323,14 @@ snit::type tacky_message {
             if {[dict size $share] > 0} {
                 set inside [$self EncryptedShareNodes $share]
             }
+            # A direct file's body is the share's fallback inside the
+            # envelope as it is in the clear (below): a reader that has
+            # the share shows its file row alone, not the words beside it
+            # (since 1.2.21; before, every device of the peer's but the
+            # one the session went to showed both, lane DF of r14).
+            if {[dict size $share] > 0 && [dict getdef $share p2p 0]} {
+                lappend inside [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
+            }
             # XEP-0466's timer is content too (its section 5: in the wrapper
             # when there is one), so the server does not learn it from an
             # OMEMO 2 message; the copy a 0.3 reader needs goes beside the
@@ -13500,7 +13508,8 @@ snit::type tacky_message {
         # over the wire body index text the row no longer has: cleared,
         # rather than handed to a host that would index out of range (the
         # audit of 2026-10-26 #37).
-        if {[llength $attachments] > 0 && [sfs_fallback_is_whole_body $msgNode]} {
+        if {[llength $attachments] > 0 && ([sfs_fallback_is_whole_body $msgNode]
+                || [IsP2pFallbackBody $attachments $body])} {
             set body ""
             set mentions {}
             set spans {}
@@ -15903,6 +15912,21 @@ proc WithoutP2pMarker {msg text} {
 # offered over a direct session rather than at a url.
 proc p2p_fallback_body {name} {
     return "📎 $name (file offered directly)"
+}
+
+# Whether $body is the fallback body of the one direct file among
+# $attachments that has no bytes here (p2p_fallback_body of its name): the
+# announcement's own words, which its file row stands for. Builds 1.1.0
+# to 1.2.20 sent it under OMEMO 2 with no XEP-0428 <fallback/> inside the
+# envelope, so a device the session did not go to showed the row and the
+# words beside it (lane DF of r14); the words are recognised instead.
+proc IsP2pFallbackBody {attachments body} {
+    if {[llength $attachments] != 1} { return 0 }
+    set a [lindex $attachments 0]
+    if {[catch {dict size $a}] || ![dict getdef $a p2p 0] || [dict getdef $a url ""] ne ""} {
+        return 0
+    }
+    expr {[string trim $body] eq [p2p_fallback_body [dict getdef $a name ""]]}
 }
 
 # The sender's XEP-0421 <occupant-id/> off a message node, or "": the one key

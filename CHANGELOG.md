@@ -1,5 +1,26 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- A file sent directly (XEP-0234) waits for the receiver's Accept as
+  long as the offer is open there (ten minutes, and half a minute for
+  its decline to arrive) instead of a minute, after which the sender
+  went to an upload while the receiver still showed Accept (#41). The
+  transport's minute now runs from the accept; an offer nobody answers
+  is ended `timeout` and the file goes by upload as before.
+- A direct file goes to the contact's device someone is likeliest to be
+  at: among capable devices of the highest priority, an available one
+  before away, dnd and xa, one not idle (XEP-0319) before an idle one,
+  and the one that came online last, rather than the first in presence
+  order.
+- A direct file's announcement marks its body as the share's XEP-0428
+  fallback inside the OMEMO 2 envelope too, and a received announcement
+  whose body is that fallback (`📎 NAME (file offered directly)`, as
+  1.1.0 to 1.2.20 sent it under OMEMO 2 without the marker) keeps no
+  body: a device the session did not go to shows the file row alone,
+  not the row and the words beside it (lane DF of r14).
+
 ## 1.2.20 — 2026-11-18
 
 Built on 1.2.19 (52fc173b). A patch of the 1.2 line: rooms get our

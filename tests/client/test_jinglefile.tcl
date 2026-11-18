@@ -626,6 +626,64 @@ test jinglefile-target-priority {the highest-priority capable resource wins} \
     c message p2p_target -chat $::ftt::RBARE -size 1000
 } -result romeo@montague.lit/garden
 
+# $peerFull's presence again, its caps as give_caps gave them, with <show/>
+# $show ("" for none) and, when $idle is given, a XEP-0319 <idle since/>.
+proc ::ftt::show_as {who peerFull features show {idle ""}} {
+    set queryNode [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Other
+        foreach f $features { j feature -var $f }
+    }]
+    set ver [$who caps HashDiscoQuery $queryNode]
+    $who conn feed [j presence -from $peerFull {
+        if {$show ne ""} { j show -body $show }
+        if {$idle ne ""} { j idle -ns urn:xmpp:idle:1 -since $idle }
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://other.example -ver $ver
+    }]
+    $who conn clear
+}
+
+# Lane DF of r14: among capable devices of one priority, the one someone
+# is at.
+test jinglefile-target-prefers-an-available-device {of two capable devices of one priority, the available one is the target, not the away or xa one, whichever came first} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    ::ftt::show_as c $::ftt::RFULL $::ftt::FEATS_DC away
+    set one [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    ::ftt::show_as c $::ftt::RFULL $::ftt::FEATS_DC ""
+    ::ftt::show_as c $::ftt::RBARE/phone $::ftt::FEATS_DC xa
+    list $one [c message p2p_target -chat $::ftt::RBARE -size 1000]
+} -result {romeo@montague.lit/phone romeo@montague.lit/garden}
+
+test jinglefile-target-prefers-the-device-not-idle {of two capable available devices of one priority, the one not idle is the target, else the one idle since later} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC
+    ::ftt::show_as c $::ftt::RBARE/phone $::ftt::FEATS_DC "" 2026-11-18T01:00:00Z
+    set one [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    ::ftt::show_as c $::ftt::RFULL $::ftt::FEATS_DC "" 2026-11-17T01:00:00Z
+    list $one [c message p2p_target -chat $::ftt::RBARE -size 1000]
+} -result {romeo@montague.lit/garden romeo@montague.lit/phone}
+
+test jinglefile-target-tie-goes-to-the-latest {of capable devices alike in all, the one that came online last is the target} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC
+    c message p2p_target -chat $::ftt::RBARE -size 1000
+} -result romeo@montague.lit/phone
+
+test jinglefile-target-priority-before-show {a higher priority wins over an available device of a lower one} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC 10
+    ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC
+    c message p2p_target -chat $::ftt::RBARE -size 1000
+} -result romeo@montague.lit/garden
+
 # ---- sending over the data channel ---------------------------------------
 
 test jinglefile-initiate-shape {the session-initiate carries the description and the wrapped transport} \
@@ -914,6 +972,53 @@ test jinglefile-other-device-row-jinglepub {a XEP-0447 announcement with a Jingl
     list [dict get $row body] [dict get $att url] [dict get $att p2p] [dict get $att p2p_sid] \
         [dict get $att name] [dict get $att size]
 } -result {{} {} 1 ft-elsewhere2 notes.pdf 4321}
+
+# Lane DF of r14: 1.1.0 to 1.2.20 sealed the announcement under OMEMO 2
+# with no <fallback/>, and every device of the peer's but the one the
+# session went to showed the file row and the words beside it.
+test jinglefile-other-device-row-without-fallback-keeps-no-body {an announcement for a file sent to another device that carries no XEP-0428 fallback is the file row alone, its fallback body recognised} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m3 {
+        j body -body [p2p_fallback_body "Screenshot 2026-11-18 at 01.17.53.png"]
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body image/png
+                j name -body "Screenshot 2026-11-18 at 01.17.53.png"
+                j size -body 12000
+            }
+            j sources {
+                j jinglepub -ns urn:xmpp:jinglepub:1 -from $::ftt::RFULL -id ft-elsewhere3 {
+                    j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                }
+            }
+        }
+    }]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    list [dict get $row body] [dict get $att url] [dict get $att p2p] [dict get $att p2p_sid] \
+        [dict get $att name]
+} -result {{} {} 1 ft-elsewhere3 {Screenshot 2026-11-18 at 01.17.53.png}}
+
+test jinglefile-other-device-row-keeps-other-words {words beside a direct file's share that are not its fallback body stay the row's caption} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m4 {
+        j body -body "📎 notes.pdf (file offered directly) -- the minutes"
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j name -body notes.pdf
+                j size -body 4321
+            }
+            j sources {
+                j jinglepub -ns urn:xmpp:jinglepub:1 -from $::ftt::RFULL -id ft-elsewhere4 {
+                    j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                }
+            }
+        }
+    }]
+    dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] body
+} -result "📎 notes.pdf (file offered directly) -- the minutes"
 
 test jinglefile-other-device-row {an older build's announcement (a sourceless share and <p2p/>) for a file sent elsewhere is still a row with no bytes} \
     {*}$::ftt::common -body {

@@ -22,7 +22,7 @@ namespace eval ::fjt {
     variable Wire   ;# who -> stanzas it wrote for the other, in order
     variable Drop {} ;# a command prefix; a stanza it returns 1 for is not carried
     variable Dirs
-    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS DONE_GRACE_MS ROW_MEMORY_MS TERMINATE_WAIT_MS}
+    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS OFFER_WAIT_MS DONE_GRACE_MS ROW_MEMORY_MS TERMINATE_WAIT_MS}
     variable Saved
 }
 
@@ -178,6 +178,17 @@ proc ::fjt::updates {who} {
 proc ::fjt::last_update {who} {
     set u [lindex [::fjt::updates $who] end]
     return [list [dict get $u -state] [dict get $u -error]]
+}
+
+# The method the session's clock (its `timer` slot) will call.
+proc ::fjt::clock_of {who sid} {
+    set t [dict get [::fjt::session $who $sid] timer]
+    if {$t eq "" || [catch {after info $t} info]} { return "" }
+    set script [lindex $info 0]
+    foreach m {OnOfferUnanswered OnConnectTimeout OnStall} {
+        if {[string first $m $script] >= 0} { return $m }
+    }
+    return $script
 }
 
 proc ::fjt::sids {who} { return [dict keys [$who jinglefile sessions]] }
@@ -533,5 +544,72 @@ test jinglefile-destroyed-module-leaves-no-timer-behind \
         interp bgerror {} $saved
     }
 } -result {offered {}}
+
+# ---- the sender's wait for the tap (libtacky #41, lane DF of r14) -----------------
+
+test jinglefile-sender-waits-for-the-tap-past-the-connect-minute \
+    {a sender's offer waits for the receiver's Accept past CONNECT_TIMEOUT_MS, and the file crosses once it comes} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_IBB]
+    set ::tacky_jinglefile::CONNECT_TIMEOUT_MS 20
+    set ::tacky_tap_offers 0
+    set path [::fjt::write_file late.txt 1024]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    # Well past the transport's minute (20 ms here) with nobody tapping.
+    after 200 {set ::fjt::tick 1}
+    vwait ::fjt::tick
+    ::fjt::pump
+    set waiting [list [dict get [::fjt::session c $sid] state] \
+        [dict get [::fjt::session d $sid] state]]
+    # The tap, late.
+    set ::tacky_jinglefile::CONNECT_TIMEOUT_MS 60000
+    set ::tacky_tap_offers 1
+    tacky_tap_offers d
+    set moved [::fjt::until {![dict exists [c jinglefile sessions] $sid]
+        || [dict get [::fjt::session c $sid] state] ni {offering}}]
+    set done [::fjt::until {[lindex [::fjt::last_update c] 0] in {done failed}}]
+    list $waiting $moved $done [lindex [::fjt::last_update c] 0] \
+        [llength [lsearch -all -index 1 $::_emitted <UploadNeeded>]]
+} -result {{offering offered} 1 1 done 0}
+
+test jinglefile-sender-gives-an-unanswered-offer-up \
+    {an offer with no answer at all is ended timeout once OFFER_WAIT_MS has run, and the file goes another way} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_IBB]
+    set ::tacky_jinglefile::OFFER_WAIT_MS 40
+    # A device that never answers: nothing reaches romeo.
+    set ::fjt::Drop {apply {{src s} { expr {$src eq "c"} }}}
+    set path [::fjt::write_file gone.txt 1024]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    set offering [dict get [::fjt::session c $sid] state]
+    set gone [::fjt::until {[llength [::fjt::sids c]] == 0}]
+    set term [lindex [::fjt::jingles c session-terminate] 0]
+    list $offering $gone [expr {[xsearch $term -get @sid] eq $sid}] [xsearch $term reason * -get tag]
+} -result {offering 1 1 timeout}
+
+test jinglefile-sender-transport-minute-starts-at-the-accept \
+    {the sender's clock is the offer's wait until the accept, the transport's minute from it on} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC]
+    set path [::fjt::write_file pic.png 2048]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    set clock {}
+    lappend clock [::fjt::clock_of c $sid]
+    mockrtc::fire [::fjt::pc c $sid] localDescription sdp [::fjt::sdp offer] sdpType offer
+    ::fjt::pump
+    lappend clock [::fjt::clock_of c $sid]
+    mockrtc::fire [::fjt::pc d $sid] localDescription sdp [::fjt::sdp answer] sdpType answer
+    ::fjt::pump
+    lappend clock [dict get [::fjt::session c $sid] state] [::fjt::clock_of c $sid]
+} -result {OnOfferUnanswered OnOfferUnanswered connecting OnConnectTimeout}
 
 mockrtc::uninstall

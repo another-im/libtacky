@@ -563,6 +563,25 @@ test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the 
         [lmap e [xsearch $sec encrypted -gather node] { dict get $e ns }] [lmap d $::fs_done { lindex $d 0 }]
 } -result [list $::fs::NS_LEGACY urn:xmpp:ciphers:aes-128-gcm-nopadding [list $::fs::NS_LEGACY] {ok}]
 
+# Lane DF of r14: the announcement's body is the share's XEP-0428
+# fallback inside the OMEMO 2 envelope too, so a device of the peer's that
+# the session did not go to shows the file row alone.
+test jinglefile-jet2-announcement-marks-its-body-as-the-fallback {an OMEMO 2 announcement seals a <fallback for=urn:xmpp:sfs:0/> beside its share} \
+    {*}$fs_env -body {
+    c message send_file -chat $::fs::RBARE -path [fs_write_file shot.png 3000]
+    fs_pump
+    set sid [lindex [fs_sids c] 0]
+    mockrtc::fire [fs_pc c $sid] localDescription sdp [fs_sdp offer $::fs::OFFER_FP] sdpType offer
+    fs_wait {[llength [fs_jingles c session-initiate]] > 0} 100
+    fs_answer_and_stream $sid
+    fs_settle
+    set crow [lindex [c message messagestore rows $::fs::RBARE] 0]
+    set node [RawNode [c message raw_xml -chat $::fs::RBARE -timestamp [dict get $crow timestamp]]]
+    list [dict get $crow encryption] [dict get $crow omemo_profiles] \
+        [llength [xsearch $node file-sharing -ns urn:xmpp:sfs:0 sources jinglepub]] \
+        [sfs_fallback_is_whole_body $node] [xsearch $node body -get body]
+} -result [list omemo v2 1 1 [p2p_fallback_body shot.png]]
+
 # Graft onto every message $who writes the children $kids (a server
 # adding them beside the OMEMO 0.3 ciphertext, where nothing covers them).
 proc fs_graft {who kids} {
