@@ -1011,6 +1011,29 @@ suites' seam is message OnServerTime (a dict with offset_ms), and the call
 tier's the time IQ it writes at <Ready> (test_calls_tier's
 tier_answer_time).
 
+Revised by the review of #49 (2026-11-18, fix/r14-clock-skew-review),
+which found the catch-up suites red on Prosody and, once 5dd6fc27 let
+ejabberd answer, there too: the offset moved by its measurement's noise
+(milliseconds) between two pages of one archive run and a burst of one
+chat came out of order. The rules now: a measured offset within
+OffsetDeadbandUs (5 s) of none is none, and within it of the one in hand
+keeps that one (message settle_offset); one beyond OffsetMaxUs (12 h) is
+not believed, measured or kept (plausible_offset); an answer that moves
+the offset while any archive run is out is held (PendingOffsetUs) and goes
+in when the last run settles or at the next fresh <Ready>, so a run files
+every page by one offset. A propose's age is judged by this session's
+answer even while the rows wait for it (VerdictOffset, ServerOffsetAnswered),
+and the stale bound is the ring after the shift once any offset is known;
+StaleSkewAllowanceUs stands only while none ever was, in the flush and in
+ObserveArchive alike (a server that keeps no propose offline hands it to
+the archive path alone), its ring left forgiving the same; a kept positive
+offset is not believed for the verdict until this session's answer. A
+lookup that found no offset is not repeated per row (ServerOffsetLooked).
+The bounds asked of an archive from a row's stamp (gwhistory, QueryServer,
+goto) go through ToServerClock, gwhistory's reached-below test through
+FromServerClock, and a mention's stamp and the call tier's archive cursor
+are on our clock.
+
 **No silent direct file, and relay-only (2026-11-12, since 1.2.13).**
 The network audit (NA-REPORT C4-C7, H4): accepting a XEP-0234 offer
 stands a transport up that tells the sender this device's public and LAN

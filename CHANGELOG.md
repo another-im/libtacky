@@ -18,12 +18,22 @@ Host-visible
   (calls.tcl TrustedAge). The call tier, whose client has no message
   module and no store of the account's, reads the copy both tiers now keep
   in accounts.db (module_state `message/server_offset` of the account's
-  row) and measures its own at each fresh `<Ready>`; until this session's
-  answer is in, the stale verdict on a propose forgives 5 minutes of skew
-  on top of the ring (StaleSkewAllowanceUs): a propose within it rings,
-  and a caller who gave up has its retract in the same flush. With no
-  offset ever learnt (a server without urn:xmpp:time) stamps are taken as
-  written, as before. The rows the call tier keeps sealed are stamped on
+  row) and measures its own at each fresh `<Ready>`. Our server is asked
+  by its domain (an iq with no `to` is the account's, which ejabberd's
+  mod_time does not answer; the server needs mod_time). The stale verdict
+  on a propose is the ring after the shift once any offset is known (this
+  session's, even while the rows wait for it, or one kept); with none
+  ever learnt it forgives 5 minutes of skew on top of the ring
+  (StaleSkewAllowanceUs), in the flush and from the archive alike, and a
+  kept offset that would age a propose is not believed before this
+  session's answer. A measured offset within 5 s of none, or of the one in
+  hand, changes nothing (the measurement's noise reordered bursts of one
+  chat between two pages), one beyond 12 h is not believed, and an answer
+  that moves the offset while an archive run is out waits for the run's
+  end, so one run files its pages by one offset. The bounds asked of an
+  archive from a row's stamp (gateway history, history paging without an
+  id, goto), a mention's stamp and the call tier's archive cursor follow
+  the same clock. The rows the call tier keeps sealed are stamped on
   the server's clock at the replay so they read back at their arrival.
   Rows stored by earlier versions keep the time they were filed at; a host
   needs to change nothing, and the wire contract is unchanged.
