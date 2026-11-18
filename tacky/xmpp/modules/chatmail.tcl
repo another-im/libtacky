@@ -40,7 +40,8 @@
 # Internal (client.tcl's message chain, muc.tcl, message.tcl):
 #   OnMessage STANZA       1 when claimed: an encrypted mail opened and handed
 #                          to message, or a cleartext SecureJoin step
-#   decryptRoom ROOM STANZA / decryptForwarded NODE ?TS?
+#   decryptRoom ROOM STANZA / decryptForwarded NODE ?TS? ?AT?  (AT: where the
+#                          archive files it, for a mail fetched by url: Archived)
 #   Routes CHAT            1 when message send goes through Send
 #   Send / SendFile / Edit / Retract / React / Resend / Displayed
 #   senderUntrusted FROM FP  1 unless the row's signer is the verified key
@@ -412,7 +413,10 @@ snit::type tacky_chatmail {
     }
 
     # An archived stanza (message.tcl): opened, the stanza, or "" to drop.
-    method decryptForwarded {node {ts ""}} {
+    # AT is where the archive files it, {CHAT IDS CLOCK} as message.tcl's
+    # Open has them: a ciphertext fetched by url is filed there when it
+    # comes (Archived), never as a live arrival.
+    method decryptForwarded {node {ts ""} {at ""}} {
         set mail [MailNode $node]
         if {$mail eq "" || ![$self Enabled] || ![$self FromGateway $node]} { return $node }
         if {[xsearch $node -get @type] eq "error"} { return $node }
@@ -421,7 +425,7 @@ snit::type tacky_chatmail {
             if {[dict exists $h secure-join] || [dict exists $h secure-join-invitenumber]} { return "" }
             return $node
         }
-        $self Open $node archive
+        $self Open $node [list archive $ts {*}$at]
     }
 
     # Autocrypt from the outer headers of a cleartext mail only (an
@@ -497,12 +501,60 @@ snit::type tacky_chatmail {
             set node [$self Open $stanza $ctx]
             dict unset Fetched $url
             if {$node eq ""} continue
-            if {$ctx eq "room"} {
+            $self HandOn $stanza $ctx $node
+        }
+    }
+
+    # A mail opened after its fetch, handed where its stanza came from: a
+    # room's to muc, an archived one to the archive's place (Archived), a
+    # live one to message.
+    method HandOn {stanza ctx node} {
+        switch -- [lindex $ctx 0] {
+            room {
                 catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
                     [jid resource [xsearch $stanza -get @from]] $node}
-            } else {
-                $client message OnMessage $node
             }
+            archive { $self Archived $node {*}[lrange $ctx 1 end] }
+            default { $client message OnMessage $node }
+        }
+    }
+
+    # An archived mail opened late (its ciphertext fetched by url after the
+    # page that brought it was filed, which dropped it meanwhile): filed as
+    # that page would have, under the archive's stamp and ids, through
+    # message.tcl's Classify -- the node keeps its `archived` mark -- and
+    # stored with no <New>: history, not an arrival, so nothing alerts for
+    # it as new. The chat is told as a history relay tells it (message
+    # <CatchupDone> with the count), on which a host reloads it. Without
+    # the archive's place (a caller that did not give it) the stamp and
+    # ids are the node's own.
+    method Archived {node ts {chat ""} {ids ""} {clock server}} {
+        if {$chat eq ""} {
+            set peer [xsearch $node -get @from]
+            if {[$self OwnStanza $node]} { set peer [xsearch $node -get @to] }
+            set chat [$client message PeerChat $peer $node]
+        }
+        if {$ids eq ""} { set ids [$client message ExtractEnvelopeIds $node $chat] }
+        if {$ts eq ""} {
+            set ts [clock microseconds]
+            set clock local
+        }
+        set own [expr {![string match {*\?join} $chat] && [lindex $ids 1] ne ""}]
+        set r [$client message Classify $chat $node $ts $ids $clock $own]
+        if {[$client message ApplyPatchVerdict $chat $r]} return
+        set n 0
+        switch [dict get $r verdict] {
+            confirmed { $client message HandleConfirmation $chat [list [dict get $r reconciled]] }
+            new {
+                set n [llength [dict getdef [$client message messagestore store [list [dict get $r msg]]] inserted {}]]
+            }
+            unreadable { if {![dict get $r seen]} { $client message AbsorbRun $chat $r } }
+            opened { if {[$client message ApplyOpened $chat $r]} { set n 1 } }
+        }
+        $client message FlushRuns
+        if {$n} {
+            $client message EmitTail $chat
+            $client emit message <CatchupDone> -jid $chat -count $n
         }
     }
 
@@ -514,13 +566,7 @@ snit::type tacky_chatmail {
         jlog inform "chatmail: an encrypted mail could not be fetched: $why"
         foreach w $waiting {
             lassign $w stanza ctx
-            set node [$self Unreadable $stanza "the message could not be fetched"]
-            if {$ctx eq "room"} {
-                catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
-                    [jid resource [xsearch $stanza -get @from]] $node}
-            } else {
-                $client message OnMessage $node
-            }
+            $self HandOn $stanza $ctx [$self Unreadable $stanza "the message could not be fetched"]
         }
     }
 
@@ -549,7 +595,10 @@ snit::type tacky_chatmail {
     # One encrypted mail opened into a plaintext stanza for message.tcl
     # (openpgp_decrypted), or "" for what is no row (a SecureJoin step, a
     # group's bookkeeping, a mail that does not open, one being fetched).
+    # CTX live, room, or archive followed by where the archive files it
+    # (decryptForwarded).
     method Open {stanza ctx} {
+        set kind [lindex $ctx 0]
         set mail [MailNode $stanza]
         set own [$self OwnStanza $stanza]
         set sender [string tolower [xsearch $mail -get @from]]
@@ -648,18 +697,18 @@ snit::type tacky_chatmail {
                 set authorized 0
             }
         }
-        if {!$own && $ctx ne "archive"} { $self LearnInner $sender $r $signer $signerKey $authorized }
+        if {!$own && $kind ne "archive"} { $self LearnInner $sender $r $signer $signerKey $authorized }
         # SecureJoin steps: acted on live, never a row.
         set step [dict get $r securejoin step]
         if {$step ne ""} {
-            if {!$own && $ctx ne "archive"} { $self EncStep $sender $r $signer $signerKey }
+            if {!$own && $kind ne "archive"} { $self EncStep $sender $r $signer $signerKey }
             # vg-member-added is also the group's member-added mail: a row,
             # and the group's bookkeeping below.
             if {$step ne "member-added"} { return "" }
         }
         # Groups: the headers' bookkeeping (H2: signed mail of members only).
         set gid [dict getdef [dict get $r group] id ""]
-        if {$gid ne "" && $ctx ne "archive"} { $self GroupHeaders $gid $sender $r $own $signer $authorized }
+        if {$gid ne "" && $kind ne "archive"} { $self GroupHeaders $gid $sender $r $own $signer $authorized }
         if {[dict get $r request_mdn] && !$own} { $self Put mdn/[dict get $r msgid] 1 }
         # M1 in a room: a plain display nick is the gateway's word; one that
         # is not the sender's known name shows as the address instead.

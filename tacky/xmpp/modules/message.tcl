@@ -12474,7 +12474,7 @@ snit::type tacky_message {
         # A Delta Chat mail (chatmail.tcl) likewise: opened, a placeholder,
         # or "" for what is no row (a SecureJoin step, one being fetched).
         if {[$client has chatmail]} {
-            set msgNode [$client chatmail decryptForwarded $msgNode $ts]
+            set msgNode [$client chatmail decryptForwarded $msgNode $ts [list $chatJid $ids $clock]]
             if {$msgNode eq ""} {
                 return [dict create verdict drop timestamp $ts]
             }
