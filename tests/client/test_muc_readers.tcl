@@ -1,7 +1,8 @@
 # Unit tests for a room's readers: the occupants' XEP-0333 displayed markers
 # kept per reader (chat_reader), `message readers`, `message <Readers>`
 # (message.tcl RoomMarker), and the markers we send a room (RoomDisplayed,
-# since 1.2.20).
+# since 1.2.20; since 1.2.22 private rooms alone unless room_markers_public
+# is "1", RoomMarkersAllowed).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -211,6 +212,11 @@ test muc-readers-our-room-message-is-markable \
             [llength [xsearch $st request -ns urn:xmpp:receipts]]
     } -result {1 0}
 
+# A private room's disco#info (members-only, non-anonymous): since 1.2.22
+# the rooms that get our markers by default.
+set PRIVATE {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0
+    muc_membersonly muc_nonanonymous}
+
 proc rd_sent_displayed {} {
     set out {}
     foreach st [c.conn get_written] {
@@ -232,10 +238,18 @@ proc rd_markers_off {} {
     }
 }
 
+# The client's owner, as a backend answers it: room_markers_public "1".
+proc rd_public_on {} {
+    proc [c cget -owner] {args} {
+        if {$args eq {setting get -key room_markers_public}} { return 1 }
+        error "no $args"
+    }
+}
+
 test muc-readers-reading-a-room-marks-newest-markable \
     {reading a room sends one groupchat displayed with <store/> for the newest markable message of others, once} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "hi" s1
         rd_send "mine" s2
         c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s2]]
@@ -246,7 +260,7 @@ test muc-readers-reading-a-room-marks-newest-markable \
 test muc-readers-later-read-marks-again-never-back \
     {a later message read is marked again; an earlier one after it is not} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "one" s1
         rd_incoming bob occ-b "two" s2
         c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
@@ -258,7 +272,7 @@ test muc-readers-later-read-marks-again-never-back \
 test muc-readers-unmarkable-message-not-marked \
     {a room message that did not ask for markers gets none} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         c.conn feed [j message -type groupchat -id plain -from $::ROOM/alice {
             j body -body "no markable"
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
@@ -271,7 +285,7 @@ test muc-readers-unmarkable-message-not-marked \
 test muc-readers-marks-the-markable-one-behind-an-unmarkable \
     {a newer message of a client that asks for no markers does not hide the markable one before it} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "markable" s1
         c.conn feed [j message -type groupchat -id plain -from $::ROOM/bob {
             j body -body "no markable"
@@ -285,7 +299,7 @@ test muc-readers-marks-the-markable-one-behind-an-unmarkable \
 test muc-readers-markers-off-sends-none \
     {send_chat_markers=0 stops the room's displayed marker} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_markers_off
         rd_incoming alice occ-a "hi" s1
         c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
@@ -294,10 +308,143 @@ test muc-readers-markers-off-sends-none \
         set sent
     } -result {}
 
+# Since 1.2.22 (the user's ruling of 2026-11-18): by default only a
+# private room (members-only and non-anonymous) gets our markers.
+test muc-readers-open-room-sends-none \
+    {an open non-anonymous room gets no displayed marker by default} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_open muc_nonanonymous muc_public}
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-semi-anonymous-room-sends-none \
+    {a members-only room that hides real JIDs gets no displayed marker by default} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_membersonly muc_semianonymous}
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-public-setting-on-sends \
+    {room_markers_public "1" sends the marker to a room that is not private} \
+    {*}$readers_env -body {
+        rd_join
+        rd_public_on
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        set sent [rd_sent_displayed]
+        rename [c cget -owner] {}
+        set sent
+    } -result {{room@muc.example.com groupchat s1 1}}
+
+test muc-readers-markers-off-beats-public-setting \
+    {send_chat_markers "0" sends no room marker even with room_markers_public "1"} \
+    {*}$readers_env -body {
+        rd_join $::PRIVATE
+        proc [c cget -owner] {args} {
+            switch -- $args {
+                {setting get -key send_chat_markers} { return 0 }
+                {setting get -key room_markers_public} { return 1 }
+            }
+            error "no $args"
+        }
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        set sent [rd_sent_displayed]
+        rename [c cget -owner] {}
+        set sent
+    } -result {}
+
+# Join $::ROOM as `me` without answering the room's disco#info yet: the
+# disco#info request is returned, for rd_join_answer.
+proc rd_join_begin {} {
+    c muc join -jid $::ROOM -nick me
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    return $q
+}
+
+proc rd_join_answer {q features} {
+    c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    c.conn feed [rd_presence me occ-me "" 1]
+}
+
+test muc-readers-unknown-room-held-then-sent \
+    {a read before the room says what it is is held, and marked once it says it is private, at the newest read} \
+    {*}$readers_env -body {
+        set q [rd_join_begin]
+        rd_incoming alice occ-a "one" s1
+        rd_incoming bob occ-b "two" s2
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        set before [rd_sent_displayed]
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s2]]
+        rd_join_answer $q $::PRIVATE
+        set after [rd_sent_displayed]
+        list $before [lmap d $after { lindex $d 2 }]
+    } -result {{} s2}
+
+test muc-readers-unknown-room-held-then-dropped-when-public \
+    {a held read is not marked when the room then says it is not private} \
+    {*}$readers_env -body {
+        set q [rd_join_begin]
+        rd_incoming alice occ-a "one" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        rd_join_answer $q {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_open}
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-gateway-public-room-sends-none \
+    {a gateway's room whose disco#info says muc_public (a Matrix room anyone may join) gets no marker by default} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid matrix.example.com -name Matrix -subscription both]
+        set ::ROOM r-1@matrix.example.com
+        set ::CHAT $::ROOM?join
+        try {
+            rd_join {http://jabber.org/protocol/muc muc_open muc_public muc_nonanonymous urn:xmpp:sid:0}
+            rd_incoming alice "" "from Matrix" m1
+            c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts m1]]
+            list [c file AtGateway $::ROOM] [rd_sent_displayed]
+        } finally {
+            set ::ROOM room@muc.example.com
+            set ::CHAT $::ROOM?join
+        }
+    } -result {1 {}}
+
+test muc-readers-gateway-room-held-until-its-disco \
+    {a gateway's room read before its disco#info answers this session is held, then marked} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid telegram.example.com -name Telegram -subscription both]
+        set ::ROOM tg-200@telegram.example.com
+        set ::CHAT $::ROOM?join
+        try {
+            set q [rd_join_begin]
+            rd_incoming alice occ-a "from Telegram" 4712
+            c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts 4712]]
+            set before [rd_sent_displayed]
+            rd_join_answer $q {http://jabber.org/protocol/muc muc_hidden muc_nonanonymous muc_open urn:xmpp:sid:0}
+            list $before [rd_sent_displayed]
+        } finally {
+            set ::ROOM room@muc.example.com
+            set ::CHAT $::ROOM?join
+        }
+    } -result {{} {{tg-200@telegram.example.com groupchat 4712 1}}}
+
 test muc-readers-own-reflected-marker-ignored \
     {our marker reflected by the room makes no reader and reads nothing of ours} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_send "mine" s1
         rd_incoming alice occ-a "hi" s2
         c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s2]]
@@ -307,13 +454,14 @@ test muc-readers-own-reflected-marker-ignored \
     } -result {{} none 0}
 
 test muc-readers-gateway-room-gets-the-marker \
-    {a room at a gateway we are registered with (Telegram's, say) gets the groupchat displayed too: the gateway reads it as the user's read} \
+    {a room at a gateway we are registered with (Telegram's, say, muc_open as tackygram says) counts as private and gets the groupchat displayed: the gateway reads it as the user's read} \
     {*}$readers_env -body {
         c roster StoreItem [j item -jid telegram.example.com -name Telegram -subscription both]
         set ::ROOM tg-100@telegram.example.com
         set ::CHAT $::ROOM?join
         try {
-            rd_join
+            rd_join {http://jabber.org/protocol/muc muc_hidden muc_persistent muc_nonanonymous
+                muc_open urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
             rd_incoming alice occ-a "from Telegram" 4711
             c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts 4711]]
             list [c file AtGateway $::ROOM] [rd_sent_displayed]
@@ -348,3 +496,203 @@ test muc-readers-cleared-with-the-chat \
         c message messagestore clearChat $::CHAT
         rd_readers
     } -result {}
+
+# --- When each reader read (read_at, since 1.2.22) -------------------
+
+# An occupant's displayed marker for $sid as the archive's copy hands it
+# in (message ApplyMarkerVerdict, archive 1), its stamp $stamp: the time
+# Classify reads off the archive's result or its XEP-0203 delay.
+proc rd_displayed_at {nick occ sid stamp} {
+    c message ApplyMarkerVerdict $::CHAT [dict create verdict marker \
+        timestamp [rd_us $stamp] tier read target_id $sid own 0 room 1 \
+        reader occ:$occ nick $nick real_jid ""] 1
+}
+
+proc rd_us {stamp} { expr {[clock scan $stamp -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000} }
+
+proc rd_read_at {} {
+    lmap r [c message readers -chat $::CHAT] { list [dict get $r nick] [dict get $r read_at] }
+}
+
+test muc-readers-read-at-live-is-arrival \
+    {a live marker's reader read when it came: read_at is its arrival time, in the list and in <Readers>} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        rd_send "one" s1
+        set ::_emitted {}
+        set before [clock microseconds]
+        rd_displayed alice occ-a s1
+        set after [clock microseconds]
+        set at [dict get [lindex [c message readers -chat $::CHAT] 0] read_at]
+        set ev [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Readers>"} continue
+            dict get [lrange $e 2 end] -read_at
+        }]
+        list [expr {$at >= $before && $at <= $after}] [expr {$ev eq [list $at]}]
+    } -result {1 1}
+
+test muc-readers-read-at-archived-is-the-delay-stamp \
+    {a marker from the archive reads at its stamp} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_displayed_at alice occ-a s1 2026-11-01T10:00:00Z
+        expr {[rd_read_at] eq [list [list alice [rd_us 2026-11-01T10:00:00Z]]]}
+    } -result 1
+
+test muc-readers-read-at-moves-forward-only \
+    {a newer read moves read_at to its marker's time; an older marker after it changes nothing} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_send "two" s2
+        rd_displayed_at alice occ-a s1 2026-11-01T10:00:00Z
+        set first [rd_read_at]
+        rd_displayed_at alice occ-a s2 2026-11-01T11:00:00Z
+        set second [rd_read_at]
+        rd_displayed_at alice occ-a s1 2026-11-01T12:00:00Z
+        list [expr {$first eq [list [list alice [rd_us 2026-11-01T10:00:00Z]]]}] \
+            [expr {$second eq [list [list alice [rd_us 2026-11-01T11:00:00Z]]]}] \
+            [expr {[rd_read_at] eq $second}]
+    } -result {1 1 1}
+
+test muc-readers-read-at-never-in-the-future \
+    {a marker stamped later than now reads as now} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_displayed_at alice occ-a s1 2099-01-01T00:00:00Z
+        set at [lindex [lindex [rd_read_at] 0] 1]
+        expr {$at > 0 && $at <= [clock microseconds]}
+    } -result 1
+
+test muc-readers-read-at-old-row-answers-zero \
+    {a reader kept before read_at (the column's default) answers 0} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        rd_send "one" s1
+        rd_displayed alice occ-a s1
+        [[c store] db] eval {UPDATE chat_reader SET read_at = 0}
+        lindex [lindex [rd_read_at] 0] 1
+    } -result 0
+
+# --- A 1:1 chat's reader, its peer (since 1.2.22) --------------------
+
+set PEER alice@example.com
+
+# Send $body to the peer; answers {own_id timestamp} of its row.
+proc pr_send {body} {
+    c message send -chat $::PEER -body $body
+    set m [lindex [dict get [c message messagestore get latest $::PEER] messages] end]
+    list [dict get $m own_id] [dict get $m timestamp]
+}
+
+proc pr_displayed {oid {stamp ""}} {
+    c.conn feed [j message -type chat -from $::PEER/phone {
+        j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        if {$stamp ne ""} { j delay -ns urn:xmpp:delay -stamp $stamp -from example.com }
+    }]
+}
+
+proc pr_readers {{ts 0}} {
+    lmap r [c message readers -chat $::PEER -id [row_id_of c $::PEER $ts]] {
+        list [dict get $r reader] [dict get $r nick] [dict get $r real_jid] [dict get $r timestamp]
+    }
+}
+
+test readers-1to1-peer-reads-live \
+    {a 1:1 peer's displayed marker makes them the chat's one reader, read_at its arrival, told as <Readers>} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid ts
+        set ::_emitted {}
+        set before [clock microseconds]
+        pr_displayed $oid
+        set after [clock microseconds]
+        set r [lindex [c message readers -chat $::PEER -id [row_id_of c $::PEER $ts]] 0]
+        set ev [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Readers>"} continue
+            set a [lrange $e 2 end]
+            list [dict get $a -jid] [dict get $a -reader] [dict get $a -nick] \
+                [expr {[dict get $a -read_at] == [dict get $r read_at]}]
+        }]
+        list [lrange [lindex [pr_readers $ts] 0] 0 2] [expr {$ts == [lindex [lindex [pr_readers] 0] 3]}] \
+            [expr {[dict get $r read_at] >= $before && [dict get $r read_at] <= $after}] $ev
+    } -result {{jid:alice@example.com alice alice@example.com} 1 1 {{alice@example.com jid:alice@example.com alice 1}}}
+
+test readers-1to1-nick-is-the-roster-name \
+    {the 1:1 reader's nick is the name the roster gives the peer} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid $::PEER -name "Alice A." -subscription both]
+        lassign [pr_send "one"] oid ts
+        pr_displayed $oid
+        lindex [lindex [pr_readers] 0] 1
+    } -result {Alice A.}
+
+test readers-1to1-covers-earlier-not-later \
+    {the peer's read point covers our earlier messages and not a later one} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        lassign [pr_send "three"] oid3 ts3
+        pr_displayed $oid2
+        list [llength [pr_readers $ts1]] [llength [pr_readers $ts2]] [llength [pr_readers $ts3]]
+    } -result {1 1 0}
+
+test readers-1to1-archived-marker-read-at-its-stamp \
+    {a marker from the archive reads at the archive's stamp; a later read moves it, an older marker after it does not} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        set t1 [rd_us 2026-11-01T10:00:00Z]
+        set t2 [rd_us 2026-11-01T11:00:00Z]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp $t1 \
+            tier read target_id $oid1 own 0] 1
+        set first [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp $t2 \
+            tier read target_id $oid2 own 0] 1
+        set second [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp [expr {$t2 + 1000000}] \
+            tier read target_id $oid1 own 0] 1
+        set third [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        list [expr {$first == $t1}] [expr {$second == $t2}] [expr {$third == $t2}] \
+            [expr {[lindex [lindex [pr_readers] 0] 3] == $ts2}]
+    } -result {1 1 1 1}
+
+test readers-1to1-a-receipt-makes-no-reader \
+    {a delivery receipt moves remote_status, not a reader} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid ts
+        c.conn feed [j message -type chat -from $::PEER/phone {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        pr_readers
+    } -result {}
+
+test readers-1to1-read-before-1.2.22-answers-read-at-zero \
+    {a chat whose rows were read before readers were kept answers the peer at the newest read row, read_at 0} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        pr_displayed $oid1
+        [[c store] db] eval {DELETE FROM chat_reader}
+        set r [lindex [c message readers -chat $::PEER] 0]
+        list [dict get $r reader] [expr {[dict get $r timestamp] == $ts1}] [dict get $r read_at] \
+            [llength [pr_readers $ts2]]
+    } -result {jid:alice@example.com 1 0 0}
+
+test readers-room-pm-answers-none \
+    {a room's private chat keeps no reader: a marker there moves only remote_status} \
+    {*}$readers_env -body {
+        rd_join
+        set pm $::ROOM/alice
+        c message send -chat $pm -body "psst"
+        set m [lindex [dict get [c message messagestore get latest $pm] messages] end]
+        c.conn feed [j message -type chat -from $pm {
+            j displayed -ns urn:xmpp:chat-markers:0 -id [dict get $m own_id]
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        list [c message readers -chat $pm] \
+            [dict get [lindex [dict get [c message messagestore get latest $pm] messages] end] remote_status]
+    } -result {{} read}

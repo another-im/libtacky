@@ -379,4 +379,27 @@ test messagestore-upgrade-a-1.2-unread-index-gains-transferred-from {a store who
             [up_ms unreadCount alice@example.com] [dict get [up_ms unreadCounts] alice@example.com]
     } -result {1 1 1}
 
+
+test messagestore-upgrade-a-1.2.21-store-gains-reader-read-at {a v5 store from before 1.2.22 gains chat_reader's read_at in place, stays at v5; a kept reader answers read_at 0 and a new read stores its time} \
+    -setup {
+        set path [file join $up_dir reader-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set a [up_mk account_id juliet@example.com]
+        [up_mk db] eval {INSERT INTO chat_reader (account_id, chat_jid, reader, nick, real_jid, read_ts)
+                         VALUES ($a, 'room@muc.example.com?join', 'occ:old', 'old', '', 5)}
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {ALTER TABLE chat_reader DROP COLUMN read_at}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set room room@muc.example.com?join
+        up_ms noteReader $room occ:new new "" 7 1000
+        list [[up_store db] onecolumn {PRAGMA user_version}] \
+            [lmap r [up_ms readers $room] { list [dict get $r reader] [dict get $r read_at] }]
+    } -result {5 {{occ:new 1000} {occ:old 0}}}
+
 file delete -force $up_dir

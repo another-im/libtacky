@@ -803,6 +803,46 @@ A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
 (RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
 
+**Room read markers, private rooms only (r14, 2026-11-18, since 1.2.22).**
+The user's ruling: our room markers go, by default, only to a private
+room -- its disco#info lists muc_membersonly and muc_nonanonymous, as
+Conversations decides -- so a public room is not told who read what; the
+installation setting `room_markers_public` "1" (unset "0") sends them to
+every room (message RoomMarkersAllowed). A room at a gateway the account
+is registered with (file AtGateway: tackygram, deltagram, the Matrix
+gateway) is the user's own group on the other network and counts as
+private unless its disco#info this session says muc_public (the Matrix
+gateway's rooms anyone may join) or muc_semianonymous; tackygram's rooms
+say muc_open, but only the gateway's members are in them, and get them.
+A read made while the room's disco#info is not known (other rooms: never
+said, live or kept; a gateway's room: not this session) is held
+(RoomHeld) and marked when it answers (OnMucRoomInfo -> ReleaseRoomMarker)
+at the newest markable message read by then, under RM's rules (once per
+message, never back). `send_chat_markers` "0" still sends none anywhere.
+Our room messages stay `<markable/>` in every room: it only asks, the
+answer is each occupant's client's choice, and the readers we count come
+from whoever sends markers, in any room. Rig: integration/test_muc_readers.tcl
+(a private room; a public room gets none, then the setting sends it).
+
+**When a reader read, and a 1:1 chat's reader (r14, 2026-11-18, since
+1.2.22).** The user's rulings: the readers list shows WHEN each person
+read, and a 1:1 chat answers its peer as its one reader. chat_reader keeps
+`read_at` beside `read_ts` (added in place by storage Migrate, no version
+step): the time of the marker that last moved the reader forward --
+Classify's stamp for a room's or an archived one (the room's history or
+the archive's XEP-0203/MAM stamp, else the arrival), TrustedStamp or now
+for a live 1:1 one -- clamped to now (messagestore noteReader); a marker
+that does not move the read point leaves it, a row kept before answers 0.
+A 1:1 peer's `displayed` (HandleMarker live, ApplyMarkerVerdict from the
+archive) moves reader `jid:<chat>` to the stamp of our message it names
+(messagestore ownTargetTs; PeerRead), told as `<Readers>` (held for a
+sync's end like a room's); its nick and real_jid are filled when told or
+listed (PeerReaderRow: the roster's name, else the localpart), not kept.
+A chat read before 1.2.22 with no reader kept answers the peer at its
+newest `read` row with read_at 0 (newestReadOwnTs). A receipt makes no
+reader, and a room's private chat keeps none (its reader is the row's
+remote_status), so a PM is not keyed by an occupant's full JID.
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or

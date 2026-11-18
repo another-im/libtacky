@@ -998,6 +998,9 @@ set ::tacky::core::storage::MTPROTO_SQL {
 # (`occ:<id>`), else by the real JID the room shows (`jid:<bare>`), else by
 # the nick it held live (`nick:<nick>`); nick and real_jid are what the host
 # shows. A 1:1 chat has none: its one reader is the row's remote_status.
+# read_at (since 1.2.22) is when the reader's read point last moved, in
+# microseconds: the marker's own time (its XEP-0203 stamp from the archive,
+# else when it came), 0 for a row kept before it.
 set ::tacky::core::storage::READER_SQL {
     CREATE TABLE IF NOT EXISTS chat_reader (
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -1006,6 +1009,7 @@ set ::tacky::core::storage::READER_SQL {
         nick       TEXT    NOT NULL DEFAULT '',
         real_jid   TEXT    NOT NULL DEFAULT '',
         read_ts    INTEGER NOT NULL DEFAULT 0,
+        read_at    INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, reader)
     ) STRICT;
 }
@@ -1789,6 +1793,10 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval {ALTER TABLE message_deleted ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''}
             }
             $db eval $READER_SQL
+            # A table made by a build before read_at (1.2.22) gains it in place.
+            if {![HasColumn $db chat_reader read_at]} {
+                $db eval {ALTER TABLE chat_reader ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0}
+            }
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
                 if {$col ni $packHas} {

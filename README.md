@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.21. Licence GPL-3.0.
+Version 1.2.22. Licence GPL-3.0.
 
 ## What you get
 
@@ -139,25 +139,26 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.21 (2026-11-18, Prosody and
-ejabberd three rigs each on the release tree, test_calls run again
-alone after its test fix; MongooseIM and Openfire two rigs each on
-1.2.14, their room suites and test_oauth run again on 1.2.21), the
-rigs' media library present, ejabberd's rig serving STUN and TURN:
+Integration results, measured on 1.2.22 (2026-11-18, Prosody and
+ejabberd three rigs each on the release tree, test_shared_pins run
+again alone after its test fix, and the gate's other red suites once
+alone; MongooseIM and Openfire two rigs each on 1.2.14, their room
+suites and test_oauth run again on 1.2.22), the rigs' media library
+present, ejabberd's rig serving STUN and TURN:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 490 | 2 | 49 |
-| ejabberd 26.09 | 511 | 1 | 29 |
+| Prosody 13 | 495 | 0 | 49 |
+| ejabberd 26.09 | 514 | 1 | 29 |
 | MongooseIM 6.10.0 | 408 | 1 | 110 |
 | Openfire 5.1.2 | 405 | 0 | 114 |
 
-The 1.2.21 runs shared the machine with other sessions' builds:
-Prosody's test_catchup_history catchup-hist-drop-after-first-page and
-ejabberd's test_flaky_send flaky-ack-lost-resumed were timeouts and
-pass alone on the same tree. The one other failure, on Prosody, is
-test_otr's secret-chat-beside-omemo-history ("1 1" unreadable rows
-where it counts "0 0"), which 1.2.13 shows on the same rigs too.
+The 1.2.22 runs shared the machine with other sessions' builds:
+ejabberd's test_flaky_send flaky-ack-lost-resumed and test_mucsub
+offline-subscriber-catches-up-once were timeouts and pass alone on the
+same tree. The one other failure, on ejabberd, is test_otr's
+secret-chat-beside-omemo-history ("1 1" unreadable rows where it
+counts "0 0"), which 1.2.13 shows on the same rigs too.
 MongooseIM's test_muc_invite members-only-while-away counts two
 pending requests where it expects one, as 1.2.14's library does on
 the same rig.

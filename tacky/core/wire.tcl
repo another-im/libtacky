@@ -577,7 +577,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         debugtap/on             int
         message/raw_xml          string
         message/revisions        {list {dict {timestamp int kind string body string encryption string attachments {list {dict {}}}}}}
-        message/readers          {list {dict {timestamp int}}}
+        message/readers          {list {dict {timestamp int read_at int}}}
         message/send            int
         message/send_file       int
         message/send_album      int
@@ -665,7 +665,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<Expired>       {dict {timestamp int}}
         message/<OwnRead>       {dict {timestamp int}}
         message/<Mentioned>     {dict {timestamp int}}
-        message/<Readers>       {dict {timestamp int}}
+        message/<Readers>       {dict {timestamp int read_at int}}
         message/<CatchupDone>   {dict {count int}}
         message/<Tail>          {dict {timestamp int}}
         message/<Blocked>       {dict {from string reason string}}

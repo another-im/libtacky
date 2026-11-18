@@ -1244,16 +1244,7 @@ snit::type tacky_messagestore {
         if {$targetId eq ""} { return {} }
         set rows {}
         $db transaction {
-            # Ours by its own id, else by its origin-id (DirectTargetTs).
-            set targetTs [One $db {SELECT timestamp FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                  AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
-            if {$targetTs eq ""} {
-                set targetTs [One $db {SELECT timestamp FROM chat_message
-                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                      AND origin_id != '' AND origin_id=$targetId AND own_id != ''
-                    ORDER BY +timestamp LIMIT 1}]
-            }
+            set targetTs [$self ownTargetTs $chatJid $targetId]
             if {$targetTs eq ""} { return {} }
             set rank [RemoteRank $status]
             if {$status eq "read"} {
@@ -1287,38 +1278,79 @@ snit::type tacky_messagestore {
         return $rows
     }
 
+    # The stamp of our own message $targetId names in $chatJid, or "": by
+    # its own id, else by its origin-id (DirectTargetTs), as a peer's
+    # receipt or marker names it.
+    method ownTargetTs {chatJid targetId} {
+        if {$targetId eq ""} { return "" }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+        if {$ts eq ""} {
+            set ts [One $db {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND origin_id != '' AND origin_id=$targetId AND own_id != ''
+                ORDER BY +timestamp LIMIT 1}]
+        }
+        return $ts
+    }
+
+    # The newest message of ours in $chatJid at or after $sinceTs whose
+    # remote_status is `read`, or "": a 1:1 peer's read point as the rows
+    # alone tell it, for a chat read before its reader was kept (1.2.22).
+    method newestReadOwnTs {chatJid {sinceTs 0}} {
+        if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' AND remote_status='read' AND timestamp >= $sinceTs
+            ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # Whether $chatJid has a reader kept.
+    method hasReader {chatJid} {
+        $db exists {SELECT 1 FROM chat_reader WHERE account_id=$account AND chat_jid=$chatJid}
+    }
+
     proc RemoteRank {status} {
         switch -- $status { read { return 2 } delivered { return 1 } default { return 0 } }
     }
 
-    # --- Room readers (XEP-0333 displayed markers in a room) ---------
+    # --- Readers (XEP-0333 displayed markers: a room's occupants, and
+    # since 1.2.22 a 1:1 chat's peer) ---------------------------------
 
-    # A room's reader $reader read up to the message at $ts: kept when it
+    # A chat's reader $reader read up to the message at $ts: kept when it
     # moves the reader forward (a marker only moves forward, XEP-0333 §3),
-    # the nick and real JID refreshed with it. Answers the reader's row
-    # {reader nick real_jid timestamp} when it moved, else "".
-    method noteReader {chatJid reader nick realJid ts} {
+    # the nick and real JID refreshed with it, and $readAt (since 1.2.22:
+    # the marker's own time, microseconds; never later than now) as when it
+    # moved. Answers the reader's row {reader nick real_jid timestamp
+    # read_at} when it moved, else "".
+    method noteReader {chatJid reader nick realJid ts {readAt 0}} {
         if {$reader eq "" || ![string is entier -strict $ts] || $ts <= 0} { return "" }
         set ts [Int $ts]
+        set now [clock microseconds]
+        set readAt [expr {[string is entier -strict $readAt] && $readAt > 0
+            ? min([Int $readAt], $now) : $now}]
         set prev [One $db {SELECT read_ts FROM chat_reader
             WHERE account_id=$account AND chat_jid=$chatJid AND reader=$reader}]
         if {$prev ne "" && $ts <= $prev} { return "" }
         $db eval {INSERT OR REPLACE INTO chat_reader
-            (account_id, chat_jid, reader, nick, real_jid, read_ts)
-            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts)}
-        dict create reader $reader nick $nick real_jid $realJid timestamp $ts
+            (account_id, chat_jid, reader, nick, real_jid, read_ts, read_at)
+            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts, $readAt)}
+        dict create reader $reader nick $nick real_jid $realJid timestamp $ts read_at $readAt
     }
 
     # The readers of a room, newest read first, as {reader nick real_jid
-    # timestamp}: every one with $sinceTs 0, else those whose read point is
-    # at or past it (who read the message at $sinceTs).
+    # timestamp read_at}: every one with $sinceTs 0, else those whose read
+    # point is at or past it (who read the message at $sinceTs). read_at is
+    # 0 for a reader kept before 1.2.22.
     method readers {chatJid {sinceTs 0}} {
         if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
         set out {}
-        $db eval {SELECT reader, nick, real_jid, read_ts FROM chat_reader
+        $db eval {SELECT reader, nick, real_jid, read_ts, read_at FROM chat_reader
             WHERE account_id=$account AND chat_jid=$chatJid AND read_ts >= $sinceTs
             ORDER BY read_ts DESC, nick} {
-            lappend out [dict create reader $reader nick $nick real_jid $real_jid timestamp $read_ts]
+            lappend out [dict create reader $reader nick $nick real_jid $real_jid \
+                timestamp $read_ts read_at $read_at]
         }
         return $out
     }
@@ -4198,14 +4230,27 @@ snit::type tacky_messagestore {
     # The newest message of one chat as a message dict, or "" when it has
     # none. A hole is not a message and is never the answer, nor is an OMEMO
     # message this device cannot read (a placeholder, a run): the newest
-    # message it can read is what a chat previews.
+    # message it can read is what a chat previews. Notices are not, but for
+    # the subscription notices (roster.tcl Notice, since 1.2.22: a contact
+    # request and its answer), which date and preview a chat that has
+    # nothing else, so a request's chat stays in the list once answered;
+    # their dict is stored with `type` first, which the test reads.
     method lastMessage {chatJid} {
         set row [lindex [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND unreadable=''
-              AND notice=''
+              AND (notice='' OR substr(notice, 1, 17)='type subscription')
             ORDER BY timestamp DESC LIMIT 1}] 0]
         if {$row eq ""} { return "" }
         return [$self RowToDict $row]
+    }
+
+    # The newest subscription notice of a chat (roster.tcl Notice) as its
+    # notice dict, "" when it has none.
+    method lastSubscriptionNotice {chatJid} {
+        lindex [$db eval {SELECT notice FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND substr(notice, 1, 17)='type subscription'
+            ORDER BY timestamp DESC LIMIT 1}] 0
     }
 
     # chat_jid -> newest message dict, for every chat with history, in one
@@ -4227,7 +4272,8 @@ snit::type tacky_messagestore {
                 SELECT COLS FROM chat_message WHERE rowid IN (
                     SELECT (SELECT rowid FROM chat_message
                             WHERE account_id=$account AND chat_jid=chats.jid AND kind='message'
-                              AND attached_ts=0 AND unreadable='' AND notice=''
+                              AND attached_ts=0 AND unreadable=''
+                              AND (notice='' OR substr(notice, 1, 17)='type subscription')
                             ORDER BY timestamp DESC LIMIT 1)
                         FROM chats WHERE jid IS NOT NULL)
                 ORDER BY timestamp DESC}] {
@@ -4270,7 +4316,8 @@ snit::type tacky_messagestore {
                     FROM chats WHERE chats.jid IS NOT NULL)
             SELECT jid, (SELECT timestamp FROM chat_message
                     WHERE account_id=$account AND chat_jid=chats.jid
-                      AND kind='message' AND unreadable='' AND notice='' AND attached_ts >= 0
+                      AND kind='message' AND unreadable='' AND attached_ts >= 0
+                      AND (notice='' OR substr(notice, 1, 17)='type subscription')
                     ORDER BY timestamp DESC LIMIT 1) AS ts
                 FROM chats WHERE jid IS NOT NULL} {
             if {$ts ne ""} { lappend out [list $jid $ts] }
@@ -5069,6 +5116,19 @@ proc NoticeBody {n} {
         }
         mtproto_screenshot {
             return "The peer took a screenshot"
+        }
+        subscription_request {
+            # roster.tcl Notice (since 1.2.22): their contact request, with
+            # the line it carried.
+            set text [dict getdef $n status ""]
+            if {$text eq ""} { return "Subscription request" }
+            return "Subscription request: $text"
+        }
+        subscription_approved {
+            return "Contact request accepted"
+        }
+        subscription_accepted {
+            return "Added to contacts"
         }
         ephemeral_timer {
             # XEP-0466 (ephemeral.tcl): a chat's timer set or turned off.

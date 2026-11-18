@@ -455,6 +455,9 @@ snit::type tacky_message {
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
     variable RoomMarked {}
+    # Since 1.2.22, room -> {chat JID, read stamp}, while a read waits for the room's
+    # disco#info to say whether it gets markers (RoomMarkersAllowed).
+    variable RoomHeld {}
     # 1 once this stream's fetch of the node (OnReady) was answered: from
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
@@ -3740,7 +3743,44 @@ snit::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
         }
+        if {$tier eq "read"} {
+            set at [$self TrustedStamp $chatJid $stanza]
+            $self PeerRead $chatJid $targetId [expr {$at eq "" ? [clock microseconds] : $at}] 0
+        }
         return 1
+    }
+
+    # Since 1.2.22 (the user's ruling of 2026-11-18) a 1:1 chat's peer is
+    # its one reader, as a room's occupants are theirs: a `displayed`
+    # marker of theirs naming our message $targetId moves their read point
+    # (chat_reader, reader jid:<the chat's bare JID>) to it, with $readAt
+    # the marker's own time (its trusted XEP-0203 stamp or the archive's,
+    # else its arrival), and tells it as <Readers> (held for a sync's end
+    # with $hold). Forward only (messagestore noteReader). A room's private
+    # chat keeps none: its one reader is the row's remote_status.
+    method PeerRead {chatJid targetId readAt hold} {
+        if {[IsRoomChatJid $chatJid] || [catch {jid resource $chatJid} res] || $res ne ""} return
+        set ts [$messagestore ownTargetTs $chatJid $targetId]
+        if {$ts eq ""} return
+        set moved [$messagestore noteReader $chatJid jid:$chatJid "" $chatJid $ts $readAt]
+        if {$moved eq ""} return
+        set moved [$self PeerReaderRow $chatJid $moved]
+        if {$hold} {
+            dict set SyncReaders $chatJid [dict get $moved reader] $moved
+        } else {
+            $self EmitReader $chatJid $moved
+        }
+    }
+
+    # A 1:1 reader's row as told: its nick the name the roster gives the
+    # peer, else the JID's localpart, else the JID; real_jid the peer's
+    # bare JID.
+    method PeerReaderRow {chatJid row} {
+        set name ""
+        catch {set name [$client roster nameOf $chatJid]}
+        if {$name eq ""} { catch {set name [jid username $chatJid]} }
+        if {$name eq ""} { set name $chatJid }
+        dict merge $row [dict create nick $name real_jid $chatJid]
     }
 
     # The XEP-0184 receipt or XEP-0333 marker a bodyless stanza carries, as a
@@ -3826,8 +3866,10 @@ snit::type tacky_message {
             if {$row ne ""} { set ts [dict get $row timestamp] }
         }
         if {$ts eq ""} return
+        # When they read: the marker's own time (Classify's stamp: the
+        # archive's or XEP-0203's, else its arrival), since 1.2.22.
         set moved [$messagestore noteReader $chatJid [dict get $r reader] \
-            [dict get $r nick] [dict get $r real_jid] $ts]
+            [dict get $r nick] [dict get $r real_jid] $ts [dict getdef $r timestamp 0]]
         if {$moved eq ""} return
         if {$hold} {
             dict set SyncReaders $chatJid [dict get $moved reader] $moved
@@ -3860,7 +3902,7 @@ snit::type tacky_message {
     method EmitReader {chatJid row} {
         $client emit message <Readers> -jid $chatJid -reader [dict get $row reader] \
             -nick [dict get $row nick] -real_jid [dict get $row real_jid] \
-            -timestamp [dict get $row timestamp]
+            -timestamp [dict get $row timestamp] -read_at [dict getdef $row read_at 0]
     }
 
     # A marker verdict applied as its live copy would have been: the peer's
@@ -3895,6 +3937,9 @@ snit::type tacky_message {
             }
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
+        }
+        if {[dict get $r tier] eq "read"} {
+            $self PeerRead $chatJid $targetId [dict getdef $r timestamp 0] $hold
         }
     }
 
@@ -5052,7 +5097,9 @@ snit::type tacky_message {
     # itself, not anyone's message: the column `notice` holds its dict, the
     # wire its content (messagestore RowToDict, with an English `body`).
     # Never unread, notified, a chat's preview or its recency, nor backed
-    # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
+    # up; no ids and no sender (from_jid ''); the subscription notices
+    # (roster.tcl Notice, since 1.2.22) do date and preview their chat.
+    # One kind since 1.0.0-beta4:
     #   omemo_session {jid J device D profile legacy direction in}
     #     device D of J, a recipient of the chat, wrote its first message to
     #     us in an OMEMO 0.3 session started since the client did (by its key
@@ -5478,7 +5525,11 @@ snit::type tacky_message {
         # conversation, its section 5.1) and, to a 1:1 peer, the requests
         # for delivery and read markers (XEP-0184/0333); to a room's
         # occupants (since 1.2.20) the request for read markers alone, a
-        # groupchat having no receipts (XEP-0184 §5.3). Not the server's
+        # groupchat having no receipts (XEP-0184 §5.3), in every room,
+        # public ones too: it only asks, and whether an occupant answers is
+        # their client's choice (ours answers private rooms alone unless
+        # room_markers_public says so, RoomMarkersAllowed), so our readers
+        # are counted wherever someone sends them. Not the server's
         # (XEP-0420 section 9: only its Table 2 stands outside an
         # envelope), so under OMEMO 2 they ride inside, where our reader
         # takes them too (omemo.tcl SynthesisePlain), and beside the
@@ -6262,8 +6313,13 @@ snit::type tacky_message {
             # an aesgcm:// copy, uploaded first (PrepareStickerFallback), with
             # RetrySend sending the row once it is there.
             if {$encMode eq ""} {
-                lassign [StickerFallbackWire $stickerAtt $wireBody 1] wireBody fbNodes
+                lassign [StickerFallbackWire $stickerAtt $wireBody 1] fbBody fbNodes
                 lappend extra {*}$fbNodes
+                # The url stands for the whole body, a reply's quote with it:
+                # a sticker answers by its <reply/> alone, as a retry's does
+                # (RowParts), never by a quote span over the url.
+                if {$fbBody ne $wireBody} { set fbEnd 0 }
+                set wireBody $fbBody
             } elseif {$at eq ""} {
                 set stickerLater 1
             }
@@ -9159,9 +9215,30 @@ snit::type tacky_message {
     # read on their network (Telegram's read history, m.read, an MDN) and
     # mark their rooms' messages markable for it. A room's private chat is
     # a 1:1 chat here (its own markers, mark_displayed below).
+    #
+    # Since 1.2.22 (the user's ruling of 2026-11-18) only to a private
+    # room by default, as Conversations does: one whose disco#info lists
+    # muc_membersonly and muc_nonanonymous, so who reads is told only to
+    # members who can see each other; the installation setting
+    # `room_markers_public` "1" sends them to every room (RoomMarkersAllowed).
+    # A room whose disco#info is not known yet holds the read (RoomHeld)
+    # until it answers (OnMucRoomInfo), and the newest markable message
+    # then read is marked, if any is newer than the last marked.
     typevariable RoomMarkLookback 50
     method RoomDisplayed {chatJid ts} {
         if {![$self MarkersEnabled]} return
+        regsub {\?join$} $chatJid {} roomJid
+        if {[catch {jid norm $roomJid} roomJid]} return
+        set allowed [$self RoomMarkersAllowed $roomJid]
+        if {$allowed eq ""} {
+            if {[dict exists $RoomHeld $roomJid]} {
+                set ts [expr {max($ts, [lindex [dict get $RoomHeld $roomJid] 1])}]
+            }
+            dict set RoomHeld $roomJid [list $chatJid $ts]
+            return
+        }
+        dict unset RoomHeld $roomJid
+        if {!$allowed} return
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
         if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set found ""
@@ -9179,11 +9256,47 @@ snit::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        regsub {\?join$} $chatJid {} roomJid
         $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # Whether a room gets our read markers (RoomDisplayed): 1, 0, or ""
+    # while its disco#info is not known (the read is then held). Since
+    # 1.2.22, the user's ruling of 2026-11-18:
+    # - `room_markers_public` "1" (an installation setting, unset is "0"):
+    #   every room, whatever it is;
+    # - a room at a gateway the account is registered with (file
+    #   AtGateway: tackygram, deltagram, the Matrix gateway) is the user's
+    #   own group on the other network and counts as private, unless the
+    #   room's disco#info this session says it is public (muc_public, as
+    #   the Matrix gateway says of a room anyone may join) or
+    #   semi-anonymous; tackygram's rooms say muc_open (joined by the
+    #   gateway's members alone) and get them. Held until that answer;
+    # - any other room: private, its disco#info (this connection's, else
+    #   what it said before, muc PrivacyOf) listing muc_membersonly and
+    #   muc_nonanonymous; held while it has never said.
+    method RoomMarkersAllowed {roomJid} {
+        if {[tacky_setting_get $client room_markers_public 0] eq "1"} { return 1 }
+        if {![catch {$client file AtGateway $roomJid} gw] && $gw} {
+            if {![dict exists $RoomFeatures $roomJid]} { return "" }
+            set f [dict get $RoomFeatures $roomJid]
+            return [expr {"muc_public" ni $f && "muc_semianonymous" ni $f}]
+        }
+        if {[catch {$client muc PrivacyOf $roomJid} p] || ![dict get $p known]} {
+            return ""
+        }
+        expr {[dict get $p members_only] && [dict get $p non_anonymous]}
+    }
+
+    # The room's disco#info answered: a read held for it (RoomDisplayed)
+    # is marked now if the room gets markers, at the read point it has
+    # reached by then.
+    method ReleaseRoomMarker {roomJid} {
+        if {![dict exists $RoomHeld $roomJid]} return
+        lassign [dict get $RoomHeld $roomJid] chatJid ts
+        $self RoomDisplayed $chatJid $ts
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
@@ -9349,6 +9462,7 @@ snit::type tacky_message {
         if {[catch {jid norm [jid bare [dict get $args -jid]]} room]} return
         dict set RoomFeatures $room [dict get $info features]
         $self SettleProvisionalSids $room
+        $self ReleaseRoomMarker $room
     }
 
     # XEP-0359 §3.1: a <stanza-id by=X/> is X's word only when X says it
@@ -9611,13 +9725,27 @@ snit::type tacky_message {
     # readers -chat $chatJid ?-id $id?
     # Since 1.1.14, who read a room (chat_reader, from the occupants'
     # XEP-0333 displayed markers): every reader, or with -id those
-    # who read the message there. Newest read first. A 1:1 chat has none.
+    # who read the message there. Newest read first. Since 1.2.22 a 1:1
+    # chat answers its peer once a marker of theirs covers the message
+    # (PeerRead), with read_at when it came (0 for a read kept before);
+    # a room's private chat answers none.
     tackymethod readers {args} {
         set args [$self RowArgs $args 0]
         array set opts {-timestamp 0}
         array set opts $args
-        if {![IsRoomChatJid $opts(-chat)]} { return {} }
-        $messagestore readers $opts(-chat) $opts(-timestamp)
+        set chat $opts(-chat)
+        if {[IsRoomChatJid $chat]} { return [$messagestore readers $chat $opts(-timestamp)] }
+        # A 1:1 chat's one reader, its peer (since 1.2.22, PeerRead); a
+        # room's private chat has none.
+        if {[catch {jid resource $chat} res] || $res ne ""} { return {} }
+        if {![$messagestore hasReader $chat]} {
+            # Read before its reader was kept: the rows say how far, not when.
+            set ts [$messagestore newestReadOwnTs $chat $opts(-timestamp)]
+            if {$ts eq ""} { return {} }
+            return [list [$self PeerReaderRow $chat [dict create reader jid:$chat \
+                nick "" real_jid $chat timestamp $ts read_at 0]]]
+        }
+        lmap r [$messagestore readers $chat $opts(-timestamp)] { $self PeerReaderRow $chat $r }
     }
 
     # react -chat $chatJid -id $id -emoji $emoji

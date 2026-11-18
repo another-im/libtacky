@@ -592,6 +592,63 @@ Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
+## 1.2.22 — 2026-11-18
+
+Built on 1.2.21 (a84bb9aa). A patch of the 1.2 line: contacts in one
+action each side and contact requests as rows of the chat, room read
+markers to private rooms only by default, readers carry when they
+read, a 1:1 chat's peer is a reader, and a sticker can answer a
+message.
+
+Host-visible
+- Contacts in one action each side (the user's report of 2026-11-18,
+  docs.modernxmpp.org): `roster add` also pre-approves the contact
+  (RFC 6121 3.4) where the server advertises
+  urn:xmpp:features:pre-approval (not a gateway or service, a
+  transport's user, one at from or both or approved already, or one
+  expected); `roster approve` also asks for their presence back unless
+  we see them or asked already (`reciprocate` 0 only grants); a
+  subscribe from someone we see, asked first or pre-approved is
+  answered here without a question (`roster <Subscribe>` preauth 1,
+  reason `asked`; never one the account blocks, never a stranger).
+  A adds, B accepts once: both read both.
+- A contact request is a row of the chat (the user's ruling of
+  2026-11-18): notices `subscription_request` (with the request's
+  line, `status`, which `roster add -status` sends),
+  `subscription_approved` ("Contact request accepted", our `approve`)
+  and `subscription_accepted` ("Added to contacts", their answer to
+  ours). Unlike other notices they date and preview the chat, so it
+  stays in the chat list once answered; a request the server repeats
+  at each login is one row; none for a gateway's user or a request
+  answered unasked.
+- Room read markers go to private rooms alone by default: a room gets
+  our XEP-0333 `displayed` when its disco#info says members-only and
+  non-anonymous, as Conversations does; a room at a gateway the
+  account is registered with counts as private unless it says
+  `muc_public` or `muc_semianonymous`. The new installation setting
+  `room_markers_public` (`1`; unset `0`) sends them to every room. A
+  read made before the room's disco#info is known waits for it.
+  `send_chat_markers` `0` still sends none anywhere; markers coming in
+  are counted in every room as before, and our room messages stay
+  `<markable/>` everywhere.
+- When each reader read: `MessageReader.read_at` and
+  `message <Readers>` `read_at`, in microseconds, is when the reader's
+  read point last moved, the time of the marker that moved it (its
+  XEP-0203 or archive stamp from history and catch-up, else its
+  arrival), never in the future; 0 for a reader kept before (no time
+  known). The store's `chat_reader` gains the column in place.
+- A 1:1 chat's peer is its reader: `message readers` in a 1:1 chat
+  answers the peer once their `displayed` marker covers the message
+  (reader `jid:<bare>`, nick the roster's name, real_jid their bare
+  JID, read_at when the marker came), and `<Readers>` tells it moving.
+  A room's private chat still answers none.
+- A sticker can answer a message: `stickers send` takes `reply_to_id`
+  (or the deprecated `reply_to_ts`) as `message send` does; the
+  sticker goes with a XEP-0461 `<reply/>` and its row answers the
+  target. A sticker sent as a reply in the clear no longer carries a
+  reply fallback span over its url (a reader that strips the quote cut
+  the url).
+
 ## 1.2.21 — 2026-11-18
 
 Built on 1.2.20 (846c3950). A patch of the 1.2 line: a call answered
