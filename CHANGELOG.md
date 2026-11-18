@@ -254,6 +254,10 @@ Host-visible
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
   a log line.
+- XEP-0298: a conference-info document is read to its first 1024 users,
+  kept or dropped (256 kept at most, as before), its dropped users told
+  in one log line, and a user entity with a control character in it is
+  dropped.
 - XEP-0507: a video content's categories are written as RFC 4796's
   `a=content:` into the SDP handed to the media backend, and an SDP's
   `a=content:` (a Matrix peer's) is read as the video's categories, so
