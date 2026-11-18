@@ -2976,6 +2976,9 @@ snit::type tacky_calls {
             jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
             $self HandleJmiPropose $msg $sid $from
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
+                # The ring left; the skew forgiven above is forgiven here
+                # too, or a propose let in by it would ring out at once.
+                if {![$self OffsetFresh]} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
                 $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
             }
         }

@@ -1211,6 +1211,9 @@ test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the ar
     {*}$calls_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 4000
         try {
+            # This session's server time is in: the age is exact, and the
+            # ring left is the caller's ring less it.
+            c message OnServerTime [dict create offset_ms 0]
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
             set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
@@ -1258,6 +1261,9 @@ test calls-archive-propose-forgives-the-skew-until-the-offset-is-in {with no ser
     {*}$calls_env -body {
         c.conn clear
         c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk6 $::PEER] 125]]
+        # Still ringing once the event loop has run: not rung out at once
+        # for an age the skew may account for.
+        after 50 {set ::calls_sk6 1}; vwait ::calls_sk6
         dict get [calls_state] tk-sk6 state
     } -result ringing
 
