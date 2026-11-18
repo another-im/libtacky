@@ -577,3 +577,122 @@ test muc-readers-read-at-old-row-answers-zero \
         [[c store] db] eval {UPDATE chat_reader SET read_at = 0}
         lindex [lindex [rd_read_at] 0] 1
     } -result 0
+
+# --- A 1:1 chat's reader, its peer (since 1.2.22) --------------------
+
+set PEER alice@example.com
+
+# Send $body to the peer; answers {own_id timestamp} of its row.
+proc pr_send {body} {
+    c message send -chat $::PEER -body $body
+    set m [lindex [dict get [c message messagestore get latest $::PEER] messages] end]
+    list [dict get $m own_id] [dict get $m timestamp]
+}
+
+proc pr_displayed {oid {stamp ""}} {
+    c.conn feed [j message -type chat -from $::PEER/phone {
+        j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        if {$stamp ne ""} { j delay -ns urn:xmpp:delay -stamp $stamp -from example.com }
+    }]
+}
+
+proc pr_readers {{ts 0}} {
+    lmap r [c message readers -chat $::PEER -timestamp $ts] {
+        list [dict get $r reader] [dict get $r nick] [dict get $r real_jid] [dict get $r timestamp]
+    }
+}
+
+test readers-1to1-peer-reads-live \
+    {a 1:1 peer's displayed marker makes them the chat's one reader, read_at its arrival, told as <Readers>} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid ts
+        set ::_emitted {}
+        set before [clock microseconds]
+        pr_displayed $oid
+        set after [clock microseconds]
+        set r [lindex [c message readers -chat $::PEER -timestamp $ts] 0]
+        set ev [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Readers>"} continue
+            set a [lrange $e 2 end]
+            list [dict get $a -jid] [dict get $a -reader] [dict get $a -nick] \
+                [expr {[dict get $a -read_at] == [dict get $r read_at]}]
+        }]
+        list [lrange [lindex [pr_readers $ts] 0] 0 2] [expr {$ts == [lindex [lindex [pr_readers] 0] 3]}] \
+            [expr {[dict get $r read_at] >= $before && [dict get $r read_at] <= $after}] $ev
+    } -result {{jid:alice@example.com alice alice@example.com} 1 1 {{alice@example.com jid:alice@example.com alice 1}}}
+
+test readers-1to1-nick-is-the-roster-name \
+    {the 1:1 reader's nick is the name the roster gives the peer} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid $::PEER -name "Alice A." -subscription both]
+        lassign [pr_send "one"] oid ts
+        pr_displayed $oid
+        lindex [lindex [pr_readers] 0] 1
+    } -result {Alice A.}
+
+test readers-1to1-covers-earlier-not-later \
+    {the peer's read point covers our earlier messages and not a later one} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        lassign [pr_send "three"] oid3 ts3
+        pr_displayed $oid2
+        list [llength [pr_readers $ts1]] [llength [pr_readers $ts2]] [llength [pr_readers $ts3]]
+    } -result {1 1 0}
+
+test readers-1to1-archived-marker-read-at-its-stamp \
+    {a marker from the archive reads at the archive's stamp; a later read moves it, an older marker after it does not} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        set t1 [rd_us 2026-11-01T10:00:00Z]
+        set t2 [rd_us 2026-11-01T11:00:00Z]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp $t1 \
+            tier read target_id $oid1 own 0] 1
+        set first [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp $t2 \
+            tier read target_id $oid2 own 0] 1
+        set second [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker timestamp [expr {$t2 + 1000000}] \
+            tier read target_id $oid1 own 0] 1
+        set third [dict get [lindex [c message readers -chat $::PEER] 0] read_at]
+        list [expr {$first == $t1}] [expr {$second == $t2}] [expr {$third == $t2}] \
+            [expr {[lindex [lindex [pr_readers] 0] 3] == $ts2}]
+    } -result {1 1 1 1}
+
+test readers-1to1-a-receipt-makes-no-reader \
+    {a delivery receipt moves remote_status, not a reader} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid ts
+        c.conn feed [j message -type chat -from $::PEER/phone {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        pr_readers
+    } -result {}
+
+test readers-1to1-read-before-1.2.22-answers-read-at-zero \
+    {a chat whose rows were read before readers were kept answers the peer at the newest read row, read_at 0} \
+    {*}$readers_env -body {
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        pr_displayed $oid1
+        [[c store] db] eval {DELETE FROM chat_reader}
+        set r [lindex [c message readers -chat $::PEER] 0]
+        list [dict get $r reader] [expr {[dict get $r timestamp] == $ts1}] [dict get $r read_at] \
+            [llength [pr_readers $ts2]]
+    } -result {jid:alice@example.com 1 0 0}
+
+test readers-room-pm-answers-none \
+    {a room's private chat keeps no reader: a marker there moves only remote_status} \
+    {*}$readers_env -body {
+        rd_join
+        set pm $::ROOM/alice
+        c message send -chat $pm -body "psst"
+        set m [lindex [dict get [c message messagestore get latest $pm] messages] end]
+        c.conn feed [j message -type chat -from $pm {
+            j displayed -ns urn:xmpp:chat-markers:0 -id [dict get $m own_id]
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        list [c message readers -chat $pm] \
+            [dict get [lindex [dict get [c message messagestore get latest $pm] messages] end] remote_status]
+    } -result {{} read}

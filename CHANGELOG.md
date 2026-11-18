@@ -19,6 +19,11 @@ Host-visible
   XEP-0203 or archive stamp from history and catch-up, else its arrival),
   never in the future; 0 for a reader kept before (no time known). The
   store's `chat_reader` gains the column in place.
+- A 1:1 chat's peer is its reader (since 1.2.22): `message readers` in a
+  1:1 chat answers the peer once their `displayed` marker covers the
+  message (reader `jid:<bare>`, nick the roster's name, real_jid their
+  bare JID, read_at when the marker came), and `<Readers>` tells it
+  moving. A room's private chat still answers none.
 
 ## 1.2.21 — 2026-11-18
 

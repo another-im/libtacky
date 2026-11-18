@@ -3630,7 +3630,44 @@ snit::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
         }
+        if {$tier eq "read"} {
+            set at [$self TrustedStamp $chatJid $stanza]
+            $self PeerRead $chatJid $targetId [expr {$at eq "" ? [clock microseconds] : $at}] 0
+        }
         return 1
+    }
+
+    # Since 1.2.22 (the user's ruling of 2026-11-18) a 1:1 chat's peer is
+    # its one reader, as a room's occupants are theirs: a `displayed`
+    # marker of theirs naming our message $targetId moves their read point
+    # (chat_reader, reader jid:<the chat's bare JID>) to it, with $readAt
+    # the marker's own time (its trusted XEP-0203 stamp or the archive's,
+    # else its arrival), and tells it as <Readers> (held for a sync's end
+    # with $hold). Forward only (messagestore noteReader). A room's private
+    # chat keeps none: its one reader is the row's remote_status.
+    method PeerRead {chatJid targetId readAt hold} {
+        if {[IsRoomChatJid $chatJid] || [catch {jid resource $chatJid} res] || $res ne ""} return
+        set ts [$messagestore ownTargetTs $chatJid $targetId]
+        if {$ts eq ""} return
+        set moved [$messagestore noteReader $chatJid jid:$chatJid "" $chatJid $ts $readAt]
+        if {$moved eq ""} return
+        set moved [$self PeerReaderRow $chatJid $moved]
+        if {$hold} {
+            dict set SyncReaders $chatJid [dict get $moved reader] $moved
+        } else {
+            $self EmitReader $chatJid $moved
+        }
+    }
+
+    # A 1:1 reader's row as told: its nick the name the roster gives the
+    # peer, else the JID's localpart, else the JID; real_jid the peer's
+    # bare JID.
+    method PeerReaderRow {chatJid row} {
+        set name ""
+        catch {set name [$client roster nameOf $chatJid]}
+        if {$name eq ""} { catch {set name [jid username $chatJid]} }
+        if {$name eq ""} { set name $chatJid }
+        dict merge $row [dict create nick $name real_jid $chatJid]
     }
 
     # The XEP-0184 receipt or XEP-0333 marker a bodyless stanza carries, as a
@@ -3787,6 +3824,9 @@ snit::type tacky_message {
             }
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
+        }
+        if {[dict get $r tier] eq "read"} {
+            $self PeerRead $chatJid $targetId [dict getdef $r timestamp 0] $hold
         }
     }
 
@@ -9424,13 +9464,27 @@ snit::type tacky_message {
     # readers -chat $chatJid ?-timestamp $ts?
     # Since 1.1.14, who read a room (chat_reader, from the occupants'
     # XEP-0333 displayed markers): every reader, or with -timestamp those
-    # who read the message there. Newest read first. A 1:1 chat has none.
+    # who read the message there. Newest read first. Since 1.2.22 a 1:1
+    # chat answers its peer once a marker of theirs covers the message
+    # (PeerRead), with read_at when it came (0 for a read kept before);
+    # a room's private chat answers none.
     tackymethod readers {args} {
         set args [$self RowArgs $args 0]
         array set opts {-timestamp 0}
         array set opts $args
-        if {![IsRoomChatJid $opts(-chat)]} { return {} }
-        $messagestore readers $opts(-chat) $opts(-timestamp)
+        set chat $opts(-chat)
+        if {[IsRoomChatJid $chat]} { return [$messagestore readers $chat $opts(-timestamp)] }
+        # A 1:1 chat's one reader, its peer (since 1.2.22, PeerRead); a
+        # room's private chat has none.
+        if {[catch {jid resource $chat} res] || $res ne ""} { return {} }
+        if {![$messagestore hasReader $chat]} {
+            # Read before its reader was kept: the rows say how far, not when.
+            set ts [$messagestore newestReadOwnTs $chat $opts(-timestamp)]
+            if {$ts eq ""} { return {} }
+            return [list [$self PeerReaderRow $chat [dict create reader jid:$chat \
+                nick "" real_jid $chat timestamp $ts read_at 0]]]
+        }
+        lmap r [$messagestore readers $chat $opts(-timestamp)] { $self PeerReaderRow $chat $r }
     }
 
     # react -chat $chatJid -timestamp $targetTs -emoji $emoji

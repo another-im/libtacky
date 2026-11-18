@@ -662,6 +662,25 @@ answer is each occupant's client's choice, and the readers we count come
 from whoever sends markers, in any room. Rig: integration/test_muc_readers.tcl
 (a private room; a public room gets none, then the setting sends it).
 
+**When a reader read, and a 1:1 chat's reader (r14, 2026-11-18, since
+1.2.22).** The user's rulings: the readers list shows WHEN each person
+read, and a 1:1 chat answers its peer as its one reader. chat_reader keeps
+`read_at` beside `read_ts` (added in place by storage Migrate, no version
+step): the time of the marker that last moved the reader forward --
+Classify's stamp for a room's or an archived one (the room's history or
+the archive's XEP-0203/MAM stamp, else the arrival), TrustedStamp or now
+for a live 1:1 one -- clamped to now (messagestore noteReader); a marker
+that does not move the read point leaves it, a row kept before answers 0.
+A 1:1 peer's `displayed` (HandleMarker live, ApplyMarkerVerdict from the
+archive) moves reader `jid:<chat>` to the stamp of our message it names
+(messagestore ownTargetTs; PeerRead), told as `<Readers>` (held for a
+sync's end like a room's); its nick and real_jid are filled when told or
+listed (PeerReaderRow: the roster's name, else the localpart), not kept.
+A chat read before 1.2.22 with no reader kept answers the peer at its
+newest `read` row with read_at 0 (newestReadOwnTs). A receipt makes no
+reader, and a room's private chat keeps none (its reader is the row's
+remote_status), so a PM is not keyed by an occupant's full JID.
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or

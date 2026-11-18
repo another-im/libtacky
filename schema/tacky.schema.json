@@ -1139,7 +1139,7 @@
       }
     },
     "MessageReader": {
-      "doc": "Since 1.1.14. One reader of a room (`message readers`, `message <Readers>`)",
+      "doc": "Since 1.1.14. One reader of a room (`message readers`, `message <Readers>`); since 1.2.22 also a 1:1 chat's peer.",
       "kind": "object",
       "fields": {
         "nick": {"type": "string", "required": true, "doc": "The nick they marked under, for display."},
@@ -6977,7 +6977,7 @@
         },
         "readers": {
           "kind": "request",
-          "doc": "Who read a room: each occupant whose XEP-0333 displayed marker we hold, with how far it reads (a marker covers every message up to the one it names, so a reader of a later message read this one too). With `timestamp`, only those who read the message there: its count of readers. Newest read first. A reader is one person however many devices or nicks: the room's XEP-0421 occupant id where the room vouches for ids, else the real JID it shows, else the nick held live. Our own markers are not readers. A 1:1 chat or a room PM answers an empty list: its one reader is the row's `remote_status` `read`. Rooms get markers only from clients that send them (Conversations in members-only rooms, for one, and since 1.2.20 libtacky: what it sends a room asks for markers with <markable/>, and mark_displayed sends the room one groupchat displayed for the newest such message of someone else it read, since 1.2.22 in private rooms alone unless room_markers_public is \"1\"); `send_chat_markers` \"0\" stops ours, not the counting of others'.",
+          "doc": "Who read a room: each occupant whose XEP-0333 displayed marker we hold, with how far it reads (a marker covers every message up to the one it names, so a reader of a later message read this one too). With `timestamp`, only those who read the message there: its count of readers. Newest read first. A reader is one person however many devices or nicks: the room's XEP-0421 occupant id where the room vouches for ids, else the real JID it shows, else the nick held live. Our own markers are not readers. A room PM answers an empty list: its one reader is the row's `remote_status` `read`. A 1:1 chat (since 1.2.22) answers its peer as its one reader once a displayed marker of theirs covers the message (reader `jid:<their bare JID>`, nick the roster's name for them, else the JID's localpart, real_jid their bare JID, read_at when that marker came; a chat whose rows were read before 1.2.22 and has no reader kept answers the peer at the newest read row with read_at 0), and `<Readers>` tells their read point moving. Rooms get markers only from clients that send them (Conversations in members-only rooms, for one, and since 1.2.20 libtacky: what it sends a room asks for markers with <markable/>, and mark_displayed sends the room one groupchat displayed for the newest such message of someone else it read, since 1.2.22 in private rooms alone unless room_markers_public is \"1\"); `send_chat_markers` \"0\" stops ours, not the counting of others'.",
           "since": "1.1.14",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7399,12 +7399,12 @@
           }
         },
         "Readers": {
-          "doc": "Since 1.1.14. One reader of a room read further (a newer XEP-0333 displayed marker from them): their read point is now the message at `timestamp`. During a catch-up told once when it settles. The rows of ours it covered get `<Status>` with `remote_status` `read`.",
+          "doc": "Since 1.1.14. One reader of a room read further (a newer XEP-0333 displayed marker from them): their read point is now the message at `timestamp`. Since 1.2.22 also a 1:1 chat's peer (`jid` the chat's bare JID). During a catch-up told once when it settles. The rows of ours it covered get `<Status>` with `remote_status` `read`.",
           "since": "1.1.14",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "doc": "Since 1.2.0. The id (Message.id) of the message they read up to, when it is stored here."},
-            "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
+            "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join), or since 1.2.22 a 1:1 chat's bare JID."},
             "nick": {"type": "string", "doc": "Their nick when they marked it."},
             "read_at": {"type": "timestamp_us", "doc": "Since 1.2.22. When they read it, as `MessageReader.read_at`."},
             "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},

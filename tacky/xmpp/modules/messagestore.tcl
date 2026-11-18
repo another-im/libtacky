@@ -1244,16 +1244,7 @@ snit::type tacky_messagestore {
         if {$targetId eq ""} { return {} }
         set rows {}
         $db transaction {
-            # Ours by its own id, else by its origin-id (DirectTargetTs).
-            set targetTs [One $db {SELECT timestamp FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                  AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
-            if {$targetTs eq ""} {
-                set targetTs [One $db {SELECT timestamp FROM chat_message
-                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                      AND origin_id != '' AND origin_id=$targetId AND own_id != ''
-                    ORDER BY +timestamp LIMIT 1}]
-            }
+            set targetTs [$self ownTargetTs $chatJid $targetId]
             if {$targetTs eq ""} { return {} }
             set rank [RemoteRank $status]
             if {$status eq "read"} {
@@ -1287,13 +1278,47 @@ snit::type tacky_messagestore {
         return $rows
     }
 
+    # The stamp of our own message $targetId names in $chatJid, or "": by
+    # its own id, else by its origin-id (DirectTargetTs), as a peer's
+    # receipt or marker names it.
+    method ownTargetTs {chatJid targetId} {
+        if {$targetId eq ""} { return "" }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+        if {$ts eq ""} {
+            set ts [One $db {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND origin_id != '' AND origin_id=$targetId AND own_id != ''
+                ORDER BY +timestamp LIMIT 1}]
+        }
+        return $ts
+    }
+
+    # The newest message of ours in $chatJid at or after $sinceTs whose
+    # remote_status is `read`, or "": a 1:1 peer's read point as the rows
+    # alone tell it, for a chat read before its reader was kept (1.2.22).
+    method newestReadOwnTs {chatJid {sinceTs 0}} {
+        if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' AND remote_status='read' AND timestamp >= $sinceTs
+            ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # Whether $chatJid has a reader kept.
+    method hasReader {chatJid} {
+        $db exists {SELECT 1 FROM chat_reader WHERE account_id=$account AND chat_jid=$chatJid}
+    }
+
     proc RemoteRank {status} {
         switch -- $status { read { return 2 } delivered { return 1 } default { return 0 } }
     }
 
-    # --- Room readers (XEP-0333 displayed markers in a room) ---------
+    # --- Readers (XEP-0333 displayed markers: a room's occupants, and
+    # since 1.2.22 a 1:1 chat's peer) ---------------------------------
 
-    # A room's reader $reader read up to the message at $ts: kept when it
+    # A chat's reader $reader read up to the message at $ts: kept when it
     # moves the reader forward (a marker only moves forward, XEP-0333 §3),
     # the nick and real JID refreshed with it, and $readAt (since 1.2.22:
     # the marker's own time, microseconds; never later than now) as when it
