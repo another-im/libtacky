@@ -907,6 +907,25 @@ stickers too"); the sticker catalogue on our own server's pubsub service
 still counts as a contact. The stranger rule (`messages_from_strangers`),
 muc.tcl's and pubsub.tcl's IsContact are other procs and unchanged.
 
+**One offer timeout (2026-11-18, since 1.2.21; the user's ruling on
+libtacky #41).** How long an offer waits for the other side's accept is
+one installation setting for calls and direct files: `offer_timeout`,
+seconds, 10 to 600, unset 60 (setting.tcl tacky_offer_timeout_ms). A
+call's ring (calls.tcl RingMs: ArmRingTimer, and the age past which an
+offline propose never rings) and a direct file's offer (jinglefile.tcl
+OfferWaitMs: ArmOfferWait from the session-initiate to the
+session-accept) read it at each offer; the transport's minute
+(CONNECT_TIMEOUT_MS) starts at the accept and is apart from it. Before,
+the sender's connect minute ran from the offer and went on into transport
+retries while the receiver still showed Accept. An offer not taken in
+time is ended `timeout` and the file goes through the server on the same
+row (OnP2pOutcome's upload fallback); the receiver's row ends `expired`
+(HandleSessionTerminate), and its own expiry is the timeout and
+OFFER_SLACK_MS more, so the sender's word ends it first. The suites' seams
+are the typevariables RING_TIMEOUT_MS, OFFER_WAIT_MS and OFFER_TTL_MS
+("" reads the setting). matrixcall.tcl's invite LIFETIME_MS stays 60 s
+(the Matrix spec's field, set at the invite).
+
 **No silent direct file, and relay-only (2026-11-12, since 1.2.13).**
 The network audit (NA-REPORT C4-C7, H4): accepting a XEP-0234 offer
 stands a transport up that tells the sender this device's public and LAN

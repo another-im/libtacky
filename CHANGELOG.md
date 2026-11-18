@@ -3,12 +3,14 @@
 ## Unreleased
 
 Host-visible
-- A file sent directly (XEP-0234) waits for the receiver's Accept as
-  long as the offer is open there (ten minutes, and half a minute for
-  its decline to arrive) instead of a minute, after which the sender
-  went to an upload while the receiver still showed Accept (#41). The
-  transport's minute now runs from the accept; an offer nobody answers
-  is ended `timeout` and the file goes by upload as before.
+- One offer timeout for calls and direct files (#41): the installation
+  setting `offer_timeout` (seconds, 10 to 600, unset 60) is how long a
+  call rings and how long a direct file's offer waits for the
+  receiver's Accept. The sender's transport minute now starts at the
+  accept (it ran from the offer and went on into transport retries
+  while the receiver still showed Accept); an offer not accepted in
+  time is ended `timeout`, the file goes through the server on the
+  same row, and the receiver's offer row ends `expired`.
 - A direct file goes to the contact's device someone is likeliest to be
   at: among capable devices of the highest priority, an available one
   before away, dnd and xa, one not idle (XEP-0319) before an idle one,

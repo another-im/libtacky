@@ -593,6 +593,41 @@ test jinglefile-sender-gives-an-unanswered-offer-up \
     list $offering $gone [expr {[xsearch $term -get @sid] eq $sid}] [xsearch $term reason * -get tag]
 } -result {offering 1 1 timeout}
 
+test jinglefile-unanswered-offer-expires-on-both-sides-and-uploads \
+    {an offer not accepted within the offer timeout: the sender ends it timeout and sends the file through the server, the receiver's row says the offer expired} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_IBB]
+    set ::tacky_jinglefile::OFFER_WAIT_MS 60
+    set ::tacky_tap_offers 0
+    set path [::fjt::write_file late2.txt 1024]
+    set ts [c message send_file -chat $::fjt::RBARE -path $path]
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    set offered [dict get [::fjt::session d $sid] state]
+    set gone [::fjt::until {[llength [::fjt::sids c]] == 0 && [llength [::fjt::sids d]] == 0}]
+    set term [lindex [::fjt::jingles c session-terminate] 0]
+    set drow [lindex [d message messagestore rows $::fjt::JBARE] 0]
+    set crow [lindex [c message messagestore rows $::fjt::RBARE] 0]
+    list $offered $gone [xsearch $term reason * -get tag] \
+        [dict get $drow fail_reason] [dict get [lindex [dict get $drow attachments] 0] p2p_state] \
+        [::fjt::last_update d] [dict get $crow server_status]
+} -result {offered 1 timeout expired expired {failed expired} uploading}
+
+# The user's ruling of 2026-11-18 (libtacky #41): one offer timeout for a
+# call's ring and a direct file's offer, the installation setting
+# offer_timeout in seconds.
+test jinglefile-offer-timeout-is-the-calls-ring {offer_timeout sets how long a direct file's offer and a call's ring wait, 60 s unset or out of bounds, the receiver's offer half a minute longer} \
+    {*}$::fjt::common -body {
+    set out {}
+    foreach v {"" 15 600 5 601 abc} {
+        tacky setting set -key offer_timeout -value $v
+        lappend out [list $v [c jinglefile OfferWaitMs] [c jinglefile OfferTtlMs] [c calls RingMs]]
+    }
+    tacky setting set -key offer_timeout -value ""
+    set out
+} -result {{{} 60000 90000 60000} {15 15000 45000 15000} {600 600000 630000 600000} {5 60000 90000 60000} {601 60000 90000 60000} {abc 60000 90000 60000}}
+
 test jinglefile-sender-transport-minute-starts-at-the-accept \
     {the sender's clock is the offer's wait until the accept, the transport's minute from it on} \
     {*}$::fjt::common -body {

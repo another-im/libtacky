@@ -199,10 +199,17 @@ snit::type tacky_jinglefile {
     # peer gone quiet, a channel that stopped draining. It fails as a
     # transport that died, as a connect that never came does.
     typevariable STALL_TIMEOUT_MS   60000
-    typevariable OFFER_TTL_MS       600000
-    # How long a sender waits for its offer's answer (ArmOfferWait): the
-    # receiver's OFFER_TTL_MS and half a minute for its decline to come.
-    typevariable OFFER_WAIT_MS      630000
+    # How long an offer waits for the user's Accept: the installation
+    # setting `offer_timeout`, as a call rings (setting.tcl
+    # tacky_offer_timeout_ms; 60 s unset). The sender gives up then
+    # (OfferWaitMs, ArmOfferWait) and ends the session `timeout`; the
+    # receiver holds its offer OFFER_SLACK_MS longer (OfferTtlMs), so the
+    # sender's terminate ends it first and an older sender's silence ends
+    # it all the same. Each, set here (ms), stands in for the setting: the
+    # suites' seam.
+    typevariable OFFER_TTL_MS       ""
+    typevariable OFFER_WAIT_MS      ""
+    typevariable OFFER_SLACK_MS     30000
     # Incoming sessions (offers pending an answer and transfers under way)
     # held at once, per peer bare JID and in all: each is a row, a timer
     # and, once accepted, a peer connection and a .part. One past either is
@@ -644,9 +651,9 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $Sessions $sid transport]] \
             -peer $full -total $size -path $path -sid $sid -message $opts(-id) \
             -chat $opts(-chat)
-        # The offer waits for the user's tap at the other end as long as
-        # it is open there (OFFER_TTL_MS); the transport's own minute
-        # starts at the accept (HandleSessionAccept).
+        # The offer waits for the user's tap at the other end for the
+        # offer timeout (OfferWaitMs); the transport's own minute starts at
+        # the accept (HandleSessionAccept).
         $self ArmOfferWait $sid
         switch -- [dict get $Sessions $sid transport] {
             datachannel {
@@ -1182,7 +1189,7 @@ snit::type tacky_jinglefile {
         # (`file accept`). An HTTP file's auto-download is another path.
         dict set Sessions $sid state offered
         dict set Sessions $sid offer_timer \
-            [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+            [after [$self OfferTtlMs] [mymethod OnOfferExpired $sid]]
     }
 
     # Whether one more incoming session from $from fits under
@@ -2013,10 +2020,15 @@ snit::type tacky_jinglefile {
             return
         }
         # The peer ended it: no terminate of ours goes back. The reason
-        # reaches the host in its own words: `declined`, `cancelled`.
+        # reaches the host in its own words: `declined`, `cancelled`, and
+        # `expired` for an offer still waiting for the tap that its sender
+        # gave up on (`timeout`, the offer timeout: the sender sends the
+        # file through the server instead).
         dict set Sessions $sid peer_ended 1
         set fallback [expr {$reason ni {decline cancel}}]
-        $self Fail $sid [reason_word $reason] "" $fallback
+        set why [reason_word $reason]
+        if {[dict get $s state] eq "offered" && $reason in {timeout expired}} { set why expired }
+        $self Fail $sid $why "" $fallback
     }
 
     # The initiator wants another transport: IBB is the one we take. As
@@ -3700,7 +3712,7 @@ snit::type tacky_jinglefile {
         set reason $why
         if {[dict get $s peer_ended]} { set reason $why }
         if {[dict get $s direction] eq "recv"} {
-            $self EndRow $sid [expr {$why in {cancelled declined} ? $why : "failed"}]
+            $self EndRow $sid [expr {$why in {cancelled declined expired} ? $why : "failed"}]
             $self MaybeKeepPartial $sid $why
         }
         $client file p2pFail [dict get $s transfer_id] $reason
@@ -3949,15 +3961,25 @@ snit::type tacky_jinglefile {
         return $h
     }
 
-    # An offer of ours waiting for the receiver's answer: as long as the
-    # receiver keeps it open (OFFER_TTL_MS, after which it declines it),
-    # and a little more for that decline to arrive (since 1.2.21, libtacky
-    # #41: the connect timer's minute ran from the offer, so an Accept
-    # tapped a minute later found the sender gone to an upload). A device
-    # that never answers at all has the file go by upload then.
+    # An offer of ours waiting for the receiver's answer: the offer
+    # timeout (since 1.2.21, libtacky #41: the connect timer's minute ran
+    # from the offer, and went on into the transport's retries while the
+    # receiver still showed Accept). Unanswered by then, the session is
+    # ended `timeout`, which ends the receiver's offer (`expired`), and
+    # the file goes by upload (OnUnanswered).
     method ArmOfferWait {sid} {
         $self CancelConnectTimer $sid
-        dict set Sessions $sid timer [after $OFFER_WAIT_MS [mymethod OnOfferUnanswered $sid]]
+        dict set Sessions $sid timer [after [$self OfferWaitMs] [mymethod OnOfferUnanswered $sid]]
+    }
+
+    method OfferWaitMs {} {
+        if {$OFFER_WAIT_MS ne ""} { return $OFFER_WAIT_MS }
+        return [tacky_offer_timeout_ms $client]
+    }
+
+    method OfferTtlMs {} {
+        if {$OFFER_TTL_MS ne ""} { return $OFFER_TTL_MS }
+        return [expr {[tacky_offer_timeout_ms $client] + $OFFER_SLACK_MS}]
     }
 
     method OnOfferUnanswered {sid} {
@@ -3967,7 +3989,7 @@ snit::type tacky_jinglefile {
             $self OnConnectTimeout $sid
             return
         }
-        $self Fail $sid "the offer was not answered within [expr {$OFFER_WAIT_MS / 1000}] s" \
+        $self Fail $sid "the offer was not answered within [expr {[$self OfferWaitMs] / 1000}] s" \
             timeout [expr {[dict get $Sessions $sid direction] eq "send"}]
     }
 

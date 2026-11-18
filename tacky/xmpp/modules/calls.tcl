@@ -644,7 +644,11 @@ snit::type tacky_calls {
     # "Missed call" the way Dino's does. A call that never rang here
     # (a sid we only saw a sibling device act on) is still logged as
     # other_device, since it was a call to this account.
-    typevariable RING_TIMEOUT_MS 60000
+    # The ring's length: the installation setting `offer_timeout`, the one
+    # a direct file's offer waits by too (setting.tcl
+    # tacky_offer_timeout_ms; 60 s unset). Set here (ms) it stands in for
+    # the setting: the suites' seam.
+    typevariable RING_TIMEOUT_MS ""
     # Answered, a call has this long to reach a media path: a session
     # that never comes after proceed, or an accept that never comes after
     # the initiate, would otherwise leave it proceeded (or new) for good.
@@ -740,7 +744,12 @@ snit::type tacky_calls {
     # ringing, and the call was unanswered.
     method ArmRingTimer {sid} {
         dict set Calls $sid ring_timer \
-            [after $RING_TIMEOUT_MS [mymethod OnRingTimeout $sid]]
+            [after [$self RingMs] [mymethod OnRingTimeout $sid]]
+    }
+
+    method RingMs {} {
+        if {$RING_TIMEOUT_MS ne ""} { return $RING_TIMEOUT_MS }
+        return [tacky_offer_timeout_ms $client]
     }
 
     # The same slot as the ring timer (Cleanup cancels it): once a call is
@@ -2524,7 +2533,7 @@ snit::type tacky_calls {
         # tell the caller we are here. Only our server's stamp (or our
         # account's) is taken; a sender's own <delay/> says nothing.
         set age [$self TrustedAge $stanza]
-        if {$age ne "" && $age > $RING_TIMEOUT_MS * 1000} {
+        if {$age ne "" && $age > [$self RingMs] * 1000} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
