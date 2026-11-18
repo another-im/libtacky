@@ -360,7 +360,7 @@
       }
     },
     "ChatmailContact": {
-      "doc": "A Delta Chat contact's key (`chatmail contact`).",
+      "doc": "Since 1.3.0. A Delta Chat contact's key (`chatmail contact`).",
       "kind": "object",
       "fields": {
         "addr": {"type": "string", "required": true, "doc": "The mail address."},
@@ -372,7 +372,7 @@
       }
     },
     "ChatmailInvite": {
-      "doc": "A SecureJoin invite (`chatmail invite`).",
+      "doc": "Since 1.3.0. A SecureJoin invite (`chatmail invite`).",
       "kind": "object",
       "fields": {
         "code": {"type": "string", "required": true, "doc": "OPENPGP4FPR:<fingerprint>#a=…&i=…&s=…"},
@@ -382,7 +382,7 @@
       }
     },
     "ChatmailPrefs": {
-      "doc": "The gateway's settings for the account (`chatmail prefs`).",
+      "doc": "Since 1.3.0. The gateway's settings for the account (`chatmail prefs`).",
       "kind": "object",
       "fields": {
         "classic": {"type": "string", "required": true, "doc": "none, contacts or all."},
@@ -391,7 +391,7 @@
       }
     },
     "ChatmailStatus": {
-      "doc": "Delta Chat on this account (`chatmail status`).",
+      "doc": "Since 1.3.0. Delta Chat on this account (`chatmail status`).",
       "kind": "object",
       "fields": {
         "built": {"type": "bool", "required": true, "doc": "OpenPGP is in this build."},
@@ -1143,7 +1143,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). Since 1.3.0 also `mls` (a build with WITH_MLS=1): a row of a room's MLS group (urn:tacky:mls:0), sender_fp the sending device's OMEMO fingerprint and untrusted_sender as OMEMO's; a host that does not know the value shows the generic encrypted mark."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). Since 1.3.0 also `openpgp`: a Delta Chat mail (module `chatmail`), sender_fp `pgp:<fingerprint>` of a verified signer, untrusted_sender while that key is not one SecureJoin verified (a mail that does not open is `unreadable:urn:xmpp:openpgp:0`); and `mls` (a build with WITH_MLS=1): a row of a room's MLS group (urn:tacky:mls:0), sender_fp the sending device's OMEMO fingerprint and untrusted_sender as OMEMO's; a host that does not know the value shows the generic encrypted mark."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518: a payment <InvoiceRequired> came with it and `payment pay` sends it again), since 1.2.0 a stream error's condition (`invalid-from`, `policy-violation`, ...: the server ended the stream over it, so it is not sent again; sm <Refused>), and a direct transfer's own reasons (`cancelled`, `expired`, ...: `declined` when the contact declined our direct file, which `retry_upload` offers to them again since 1.2.14, never uploads); '' otherwise."},
@@ -1865,7 +1865,7 @@
       }
     },
     "OxBackup": {
-      "doc": "A key backup (`ox backup`).",
+      "doc": "Since 1.3.0. A key backup (`ox backup`).",
       "kind": "object",
       "fields": {
         "code": {"type": "string", "required": true, "doc": "The backup code, shown once."},
@@ -1873,12 +1873,12 @@
       }
     },
     "OxKeyState": {
-      "doc": "The account's OpenPGP key as a device sees it.",
+      "doc": "Since 1.3.0. The account's OpenPGP key as a device sees it.",
       "kind": "enum",
       "values": ["none", "ready", "unpublished", "elsewhere"]
     },
     "OxStatus": {
-      "doc": "The account's OpenPGP key (`ox status`).",
+      "doc": "Since 1.3.0. The account's OpenPGP key (`ox status`).",
       "kind": "object",
       "fields": {
         "backup": {"type": "bool", "required": true, "doc": "A backup was made from this device."},
@@ -4586,7 +4586,7 @@
       }
     },
     "chatmail": {
-      "doc": "Delta Chat (chatmail) through the mail gateway of the account's domain (urn:tacky:mail:0, docs/protocol/mail-0.md). The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@<gateway> (XEP-0106), a group the room <group id>@<gateway>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `edit`, `retract`, `react`, `retry` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's Autocrypt key and our own and signed with the account's key (`ox`), or in the clear to a contact whose key is not known yet (never in a group). The account's profile picture goes inside the next encrypted mail to each contact after it changes (Chat-User-Avatar, at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; a row's lock is verified only for a contact verified by SecureJoin. The gateway is a courier and reads no encrypted mail. With the installation setting `mail_enabled` 0 urn:tacky:mail:0 is not advertised and mail is stored as the gateway's notice.",
+      "doc": "Since 1.3.0. Delta Chat (chatmail) through the mail gateway of the account's domain (urn:tacky:mail:0, docs/protocol/mail-0.md). The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@<gateway> (XEP-0106), a group the room <group id>@<gateway>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `edit`, `retract`, `react`, `retry` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's Autocrypt key and our own and signed with the account's key (`ox`), or in the clear to a contact whose key is not known yet (never in a group). The account's profile picture goes inside the next encrypted mail to each contact after it changes (Chat-User-Avatar, at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; a row's lock is verified only for a contact verified by SecureJoin. The gateway is a courier and reads no encrypted mail. With the installation setting `mail_enabled` 0 urn:tacky:mail:0 is not advertised and mail is stored as the gateway's notice.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chatmail.tcl"],
       "methods": {
@@ -10948,7 +10948,7 @@
       }
     },
     "ox": {
-      "doc": "The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert.",
+      "doc": "Since 1.3.0. The account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections 4 and 5): made on this device at first need (tacky::crypto::openpgp: Ed25519 with a Cv25519 subkey, as Delta Chat makes them), its public half in PEP for anyone to read (urn:xmpp:openpgp:0:public-keys and the per-fingerprint node, access model open), the secret half in the account's store, carried to the user's verified devices on the sealed synced list urn:tacky:openpgp-secret:0 and backed up under a 24-character code on the XEP-0373 secret-key node. One key per account: a device never makes a second while PEP lists one it has no secret for. The Delta Chat gateway (chatmail, docs/protocol/mail-0.md) reads the public key from PEP for every mail's Autocrypt header. Without OpenPGP in the build (WITH_OPENPGP) the module is inert.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/ox.tcl"],
       "methods": {
