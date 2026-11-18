@@ -578,9 +578,13 @@ snit::type tacky_caps {
         set iqArgs [list -type get -payload [j time -ns urn:xmpp:time] \
             -command [mymethod OnTime [dict get $opts -command] \
                 [dict get $opts -onerror] [clock milliseconds]]]
-        if {[dict get $opts -to] ne ""} {
-            lappend iqArgs -to [dict get $opts -to]
-        }
+        # Our server is asked by its domain (XEP-0202 §4 example 1): an iq
+        # with no `to` is the account's own, which the server hands to the
+        # account's sessions, not to its time module (ejabberd mod_time
+        # answers the domain alone).
+        set to [dict get $opts -to]
+        if {$to eq ""} { catch {set to [jid domain [$client cget -jid]]} }
+        if {$to ne ""} { lappend iqArgs -to $to }
         $client iq request {*}$iqArgs
     }
 

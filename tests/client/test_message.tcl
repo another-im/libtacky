@@ -2596,9 +2596,9 @@ test message-server-time-is-asked-at-every-fresh-stream \
         msg_ready
         lmap st [$::_client conn get_written] {
             if {[xsearch $st time -ns urn:xmpp:time] eq ""} continue
-            list [xsearch $st -get @type] [xsearch $st -get @to]
+            list [xsearch $st -get @type] [expr {[xsearch $st -get @to] eq [jid domain $::acc]}]
         }
-    } -result {{get {}}}
+    } -result {{get 1}}
 
 test message-catchup-walks-from-the-anchor-id-with-only-a-newer-pending-send \
     {a send pending since well after the anchor leaves the walk on the anchor's id} \
