@@ -274,6 +274,43 @@ test chatmail-a-url-mail-past-its-size-is-not-taken {
     lmap r [::mf::rowsOf c [::mf::bobJid]] { if {[dict get $r origin_id] ne "Mr.bigbigbigbig1@example.org"} continue; dict get $r body }
 } -result {{Encrypted message (Delta Chat)}}
 
+test chatmail-an-archived-url-mail-is-history {
+    an archived mail whose ciphertext comes by url (L10): fetched after its page was filed, it is filed where the archive puts it -- the archive's stamp and id -- with no <New> and no alert, the chat told <CatchupDone> once
+} {*}$::mf::common -body {
+    ::mf::hello
+    [c cget -owner] setting set -key notify_delay_ms -value 0
+    [c cget -owner] setting set -key notify_grace_ms -value 0
+    set msgid Mr.archived0url01@example.org
+    set m [::tacky::xmpp::chatmail compose [dict create msgid $msgid from {addr bob@example.org name Bob} \
+        to {ann@another.im} text "from the archive"]]
+    set ct [::tacky::crypto::openpgp encrypt [dict get $m message] -to [list [c ox public]] -sign [e ox secret]]
+    set url https://upload.example.org/get/7/archived.pgp
+    set ::mf::Blobs($url) $ct
+    set res [j result -ns urn:xmpp:mam:2 -id arch-url-1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp 2026-01-02T03:04:05Z
+            j message -ns jabber:client -type chat -from [::mf::bobJid]/gw -to ann@another.im -id $msgid {
+                j mail -ns urn:tacky:mail:0 -id $msgid -from bob@example.org {
+                    j to -body ann@another.im
+                    j encrypted -url $url -size [string length $ct]
+                }
+                j body -body "Encrypted message from Delta Chat"
+            }
+        }
+    }]
+    set ::_emitted {}
+    lassign [c message IngestMamBatch [::mf::bobJid] [dict create messages [list $res]]] parsed toStore
+    set first [list [dict get [lindex $parsed 0] verdict] [llength $toStore]]
+    ::mf::pump
+    set r [lindex [lmap r [::mf::rowsOf c [::mf::bobJid]] {
+        if {[dict get $r origin_id] ne $msgid} continue; set r }] 0]
+    list $first [dict get $r body] [dict get $r encryption] [dict get $r server_id] \
+        [expr {[dict get $r timestamp] == [clock scan 2026-01-02T03:04:05Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000}] \
+        [llength [lmap e [::mf::events message <New>] { if {[dict get $e -jid] ne [::mf::bobJid]} continue; set e }]] \
+        [llength [::mf::events notify <Notify>]] \
+        [lmap e [::mf::events message <CatchupDone>] { list [dict get $e -jid] [dict get $e -count] }]
+} -result [list {drop 0} {from the archive} openpgp arch-url-1 1 0 0 [list [list [::mf::bobJid] 1]]]
+
 test chatmail-our-avatar-once-per-change {
     ann's profile picture goes inside her next encrypted mail to bob (Chat-User-Avatar), not again while unchanged; bob's device hints it to his gateway; a removed picture is sent as 0 once
 } {*}$::mf::common -body {
