@@ -1867,6 +1867,9 @@ snit::type tacky_matrix {
             jlog inform "matrix: a backed-up session of $room held already from its sender or at a lower index; kept"
             return
         }
+        # A vouched key over a backup's copy of the same binding: the rows
+        # opened under the copy are re-marked once it is filed (Remark).
+        set vouched 0
         if {$old eq ""} {
             $self Put $k [dict merge $new [dict create seen {} alts {}]]
         } elseif {[dict get $old sender_key] eq $senderKey} {
@@ -1880,6 +1883,7 @@ snit::type tacky_matrix {
             }
             $self Put $k [dict merge $new [dict create seen [dict getdef $old seen {}] \
                 alts [dict getdef $old alts {}]]]
+            set vouched [expr {!$backup && [dict getdef $old backup 0]}]
         } else {
             # The same session id from another device: every member that got
             # the sender's room key holds a valid copy of it, so the first
@@ -1901,13 +1905,54 @@ snit::type tacky_matrix {
                 return
             }
             jlog inform "matrix: a room key from $sender names a session another device brought; kept beside it"
+            set vouched [expr {!$backup && $a ne "" && [dict getdef $a backup 0]}]
             dict set alts $senderKey $new
             dict set old alts $alts
             $self Put $k $old
         }
         $Backup Noted $room $sid
-        $self Cancel $room $sid
+        # A backup's copy leaves our key request to our own verified devices
+        # open: their answer, a key they can vouch for, replaces the copy
+        # (review13 R13-E2E-3).
+        if {!$backup} { $self Cancel $room $sid }
         $self Opened $room $sid
+        if {$vouched} { $self Remark $room $k $senderKey }
+    }
+
+    # The rows opened under a backup's copy of the binding SENDERKEY of the
+    # session at K, now that a vouched key replaced the copy: their sender_fp
+    # `backup` becomes the sending device's (FpOf), for each event the
+    # record saw whose row's author is the key's (Refusal's rule, which a
+    # backup's copy, naming nobody, could not apply). Left as they are while
+    # another binding of the session is still a backup's copy: the seen
+    # events are the session's, not a binding's.
+    method Remark {room k senderKey} {
+        set rec [$self Get $k]
+        if {$rec eq "" || [dict getdef $rec backup 0]} return
+        dict for {- a} [dict getdef $rec alts {}] {
+            if {[dict getdef $a backup 0]} return
+        }
+        set bind [$self Binding $rec $senderKey]
+        set fp [$self FpOf $bind]
+        set sm [dict get $bind mxid]
+        set chats {}
+        dict for {j r} $JidRoom {
+            if {$r eq $room} { lappend chats $j $j?join }
+        }
+        set n 0
+        dict for {- evid} [dict getdef $rec seen {}] {
+            foreach chat $chats {
+                set row [$client message messagestore rowByTarget $chat $evid]
+                if {$row eq "" || [dict get $row sender_fp] ne "backup"} continue
+                if {$sm ne "" && [$self RowMxid $chat $row] ne $sm} continue
+                set ts [$client message messagestore matrixRemarked $chat [dict get $row timestamp] $fp]
+                if {$ts ne ""} {
+                    incr n
+                    $client message EmitMessagePatch $chat $ts
+                }
+            }
+        }
+        if {$n} { jlog inform "matrix: $n rows of $room opened from the key backup re-marked by their sender's key" }
     }
 
     # Whether a backup's copy of a session (sender key SENDERKEY, first index

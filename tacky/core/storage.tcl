@@ -712,7 +712,9 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 #                           entry): the count read off the index alone,
 #                           which holds its condition's columns too (the
 #                           planner reads a partial index's condition off
-#                           the rows otherwise); each nearly always ''/0
+#                           the rows otherwise); each nearly always ''/0.
+#                           A file whose index predates transferred_from
+#                           (1.3.0) has it made again (Migrate)
 set ::tacky::core::storage::SWEEP_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_attach
         ON chat_message (account_id, timestamp) WHERE attach != '';
@@ -726,9 +728,9 @@ set ::tacky::core::storage::SWEEP_INDEX {
         ON chat_message (account_id, timestamp) WHERE server_status IN ('uploading', 'failed');
     CREATE INDEX IF NOT EXISTS chat_message_unread
         ON chat_message (account_id, chat_jid, timestamp, mentions_me, kind, attached_ts,
-                         call, own_id, retracted, unreadable, notice)
+                         call, own_id, retracted, unreadable, notice, transferred_from)
         WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
-          AND retracted = 0 AND unreadable = '' AND notice = '';
+          AND retracted = 0 AND unreadable = '' AND notice = '' AND transferred_from = 0;
 }
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires
@@ -1732,6 +1734,12 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $EPHEMERAL_INDEX
+            # chat_message_unread before transferred_from (1.3.0): made again.
+            set unreadSql [$db onecolumn {SELECT sql FROM sqlite_master
+                                          WHERE type = 'index' AND name = 'chat_message_unread'}]
+            if {$unreadSql ne "" && [string first transferred_from $unreadSql] < 0} {
+                $db eval {DROP INDEX chat_message_unread}
+            }
             $db eval $SWEEP_INDEX
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX

@@ -1625,10 +1625,12 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # A handed-over row is not counted, as unreadTail does not alert for
+    # it: the badge and the alerts agree (review13 R13-E2E-2).
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
-              AND own_id='' AND retracted=0 AND unreadable='' AND notice=''
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
             unread mentions
@@ -1658,7 +1660,7 @@ snit::type tacky_messagestore {
             FROM chats c CROSS JOIN chat_message m INDEXED BY chat_message_unread
             WHERE c.jid IS NOT NULL AND m.account_id=$account AND m.chat_jid=c.jid
               AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
-              AND m.unreadable='' AND m.notice=''
+              AND m.unreadable='' AND m.notice='' AND m.transferred_from=0
               AND m.timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                           WHERE account_id=$account AND chat_jid=c.jid), 0)
             GROUP BY m.chat_jid} r {
@@ -3085,26 +3087,37 @@ snit::type tacky_messagestore {
 
     # One message of transferRows' kind, for a device of ours that asks
     # for it by its ids (historyrelay.tcl): the row in $chatJid the archive
-    # names $serverId, or without one the row of $originId from $from; ""
-    # when this device has no such row it may hand over. TransferSql's
-    # WHERE, so a row handed over to this device is handed on.
+    # names $serverId; else (none asked, or none here by it) the row of
+    # $originId from $from -- after a stanza-id that found nothing, only a
+    # row that has no stanza-id itself, as our own send keeps until a
+    # catch-up fills it (review13 R13-INTEROP-4); "" when this device has
+    # no such row it may hand over. TransferSql's WHERE, so a row handed
+    # over to this device is handed on.
     method transferLookup {chatJid serverId originId from} {
         if {$serverId eq "" && $originId eq ""} { return "" }
         if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
         set now [clock microseconds]
         set cols $::tacky_backup::RowColumns
-        set by [expr {$serverId ne "" ? "server_id=\$serverId" : "origin_id=\$originId AND from_jid=\$from"}]
-        set out ""
-        $db eval "SELECT [join $cols {, }] FROM chat_message
-            WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
-              AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
-              AND notice='' AND call='' AND server_status=''
-              AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
-            LIMIT 1" r {
-            set out [dict create]
-            foreach c $cols { dict set out $c $r($c) }
+        set bys {}
+        if {$serverId ne ""} { lappend bys {server_id=$serverId} }
+        if {$originId ne ""} {
+            lappend bys [expr {$serverId ne "" ? {server_id='' AND origin_id=$originId AND from_jid=$from}
+                                              : {origin_id=$originId AND from_jid=$from}}]
         }
-        return $out
+        foreach by $bys {
+            set out ""
+            $db eval "SELECT [join $cols {, }] FROM chat_message
+                WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
+                  AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
+                  AND notice='' AND call='' AND server_status=''
+                  AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
+                LIMIT 1" r {
+                set out [dict create]
+                foreach c $cols { dict set out $c $r($c) }
+            }
+            if {$out ne ""} { return $out }
+        }
+        return ""
     }
 
     # The messages this device holds and cannot read, newest first, at most
@@ -3343,6 +3356,18 @@ snit::type tacky_messagestore {
                 location=$location, sticker=$sticker
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable='matrix_key'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # A Matrix row opened under a key backup's copy of its session
+    # (sender_fp `backup`) whose session a vouched key replaced: its
+    # sender_fp the sending device's now (matrix.tcl Remark). Answers its
+    # timestamp, "" for none.
+    method matrixRemarked {chatJid ts senderFp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$senderFp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND encryption='matrix' AND sender_fp='backup'}
         expr {[$db changes] ? $ts : ""}
     }
 

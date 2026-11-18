@@ -164,6 +164,27 @@ Host-visible
   times, while there is nobody to ask, asks again for what an answer
   left out for its size, and tells each chat message `<CatchupDone>`
   as a transfer does.
+- historyrelay: a resource of the account that claims a verified device
+  in `<info/>` and then does not answer as that device no longer keeps
+  the device's own resource from being asked: its claim is forgotten, and
+  a resource let be matches no device.
+- A row another device of ours handed over (`Message.transferred_from`)
+  that stands above the read mark is no longer counted unread (`chats`
+  entries, `chatlist` unread and mentions), as it never alerted: the
+  badge and the alerts agree. A store's `chat_message_unread` index is
+  made again once, with the column.
+- Matrix key backup: a session restored from the backup no longer
+  cancels this device's key request to its own verified devices; when one
+  of them answers (or the sender's device shares the key over Olm), the
+  rows opened from the backup are re-marked with the sending device's key
+  (`sender_fp` no longer `backup`).
+- historyrelay: a holder's own message that has no stanza-id yet (sent
+  before its catch-up filled one) is found by its origin-id and sender
+  and handed over, where it was `<missing/>`, and the asker keeps it under
+  the stanza-id it asked by.
+- historyrelay: `<info/>` waits 30 s (was 5 s), long enough behind a large
+  answer on a shaped stream; an `<info/>` or a request not answered in
+  time lets that device be a minute (was 10) and asks it the same again.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

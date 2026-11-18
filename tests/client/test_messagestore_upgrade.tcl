@@ -349,4 +349,34 @@ test messagestore-upgrade-a-1.2.5-store-gains-the-moderation-columns {a v5 store
             [dict get $m moderated_by] [dict get $m retract_reason]
     } -result {5 room@muc.example.com/mod spam}
 
+test messagestore-upgrade-a-1.2-unread-index-gains-transferred-from {a store whose chat_message_unread predates transferred_from (1.2.x) has it made again with the column, and a handed-over row above the read mark is not counted unread} \
+    -setup {
+        set path [file join $up_dir unread-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP INDEX chat_message_unread;
+                     CREATE INDEX chat_message_unread
+                         ON chat_message (account_id, chat_jid, timestamp, mentions_me, kind, attached_ts,
+                                          call, own_id, retracted, unreadable, notice)
+                         WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
+                           AND retracted = 0 AND unreadable = '' AND notice = ''}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        up_ms store [list [dict create timestamp 10 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body live server_id s10 own_id "" raw_xml ""]]
+        up_ms store [list [dict create timestamp 20 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body handed server_id s20 own_id "" raw_xml ""]]
+        $db eval {UPDATE chat_message SET transferred_from = 777 WHERE timestamp = 20}
+        list [expr {[string first transferred_from [$db onecolumn {SELECT sql FROM sqlite_master
+                        WHERE type = 'index' AND name = 'chat_message_unread'}]] >= 0}] \
+            [up_ms unreadCount alice@example.com] [dict get [up_ms unreadCounts] alice@example.com]
+    } -result {1 1 1}
+
 file delete -force $up_dir

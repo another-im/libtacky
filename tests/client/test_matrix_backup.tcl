@@ -153,7 +153,7 @@ test matrix-backup-a-restored-session-vouches-for-no-device \
     } -result {{restored, unvouched} {} {} 1 backup 1 1 0 m.room_key.withheld}
 
 test matrix-backup-a-restored-session-gives-way-to-its-senders-room-key \
-    {e holds bob's session from the backup only (unbound, marked backup); bob's phone then sends e the room key of that session over Olm: the record is his phone's now (bound, no backup mark)} \
+    {e holds bob's session from the backup only (unbound, marked backup); bob's phone then sends e the room key of that session over Olm: the record is his phone's now (bound, no backup mark), and the row opened under the backup's copy is re-marked with his phone's key} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
         set room [::mxg::dm]
@@ -163,12 +163,53 @@ test matrix-backup-a-restored-session-gives-way-to-its-senders-room-key \
         ::mxg::bk::seal c e
         set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]
         set before [e matrix Get megolm_in/$room/$sid]
+        set fpBefore [::mxg::field e $::mxg::BOBJID sender_fp]
         ::mxg::peer::outbound BOBPHONEAA $room 1
         ::mxg::pump
         set after [e matrix Get megolm_in/$room/$sid]
         list [dict get $before mxid] [dict get $before backup] [dict get $after mxid] [dict get $after device] \
-            [dict get $after backup]
-    } -result {{} 1 @bob:matrix.org BOBPHONEAA 0}
+            [dict get $after backup] $fpBefore \
+            [expr {[::mxg::field e $::mxg::BOBJID sender_fp] eq [list [dict get [::mxg::peer::id BOBPHONEAA] ed25519]]}]
+    } -result {{} 1 @bob:matrix.org BOBPHONEAA 0 backup 1}
+
+test matrix-backup-a-restore-leaves-the-key-request-open \
+    {e asked its verified device c for bob's session and nobody answered yet; the backup's copy filed on e cancels nothing (no request_cancellation goes to c), and c's answer, when it comes, replaces the copy with c's vouched forward and re-marks the row} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "asked of c"
+        set cdev [::mxg::devOf c]
+        set edev [::mxg::devOf e]
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        e matrix Query [list $::mxg::ME $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        lappend ::mxg::Deaf c
+        set ::mxg::Events {}
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxg::bk::seal c e
+        set actions [lmap x $::mxg::Events {
+            lassign $x what - dev type content from
+            if {$what ne "todevice" || $type ne "m.room_key_request" || $from ne $edev} continue
+            ::mxg::M jval $content action
+        }]
+        set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]
+        set mid [dict get [e matrix Get megolm_in/$room/$sid] backup]
+        set fpMid [::mxg::field e $::mxg::BOBJID sender_fp]
+        # c hears the request now and answers it.
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf c]
+        c matrix OnKeyRequest $::mxg::ME $edev [::mxg::M jobj action [::mxg::M jstr request] \
+            requesting_device_id [::mxg::M jstr $edev] request_id [::mxg::M jstr r1] \
+            body [::mxg::M jobj algorithm [::mxg::M jstr m.megolm.v1.aes-sha2] room_id [::mxg::M jstr $room] \
+                session_id [::mxg::M jstr $sid]]]
+        ::mxg::pump
+        set after [e matrix Get megolm_in/$room/$sid]
+        list $actions $mid $fpMid [dict get $after backup] [dict get $after forwarded] \
+            [expr {[::mxg::field e $::mxg::BOBJID sender_fp] eq [list [dict get [::mxg::peer::id BOBPHONEAA] ed25519]]}]
+    } -result {request 1 backup 0 1 1}
 
 test matrix-backup-a-restored-row-takes-its-senders-live-edit \
     {a row e opened from the backup (sender_fp backup) names no identity a correction must match: bob's m.replace of it, under a session he shares with e over Olm, corrects it} \
