@@ -123,6 +123,9 @@ namespace eval ::test::mls_int {
         variable TIMEOUT
         variable TwinDir
         server_tacky
+        # The stranger rule as installed (rig helper opens it): htdev and
+        # mlsb are no contacts, and the welcome must pass by the room's word.
+        tacky setting set -key messages_from_strangers -value 0
         foreach acc [list $A $B] {
             set user [jid username $acc]
             tacky account add -acc $acc -password ${user}pass -domain example.local -username $user

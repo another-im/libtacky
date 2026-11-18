@@ -392,6 +392,49 @@ Host-visible
   on the list that stays outside, not only a known content child: a
   bodiless live location, or an extension added later, no longer goes in
   the clear (mls-0.md §3.3).
+  What an MLS message in a room is goes by the message itself, not the
+  `type` its sender wrote: a commit sent as `application` is taken as a
+  commit, an application message sent as `commit` is opened, and a commit
+  of ours that no longer applies when the room hands it back no longer
+  leaves what is sent to the room waiting until a restart (mls-0.md §3.3).
+  `enable` on a device that is out of a room's existing group (it held
+  one, turned MLS off, said `hello`, or saw the room's MLS messages) no
+  longer makes a second group: it says `hello` and waits, and makes the
+  group only when no welcome comes within 2 minutes (mls-0.md §3.8).
+  A device whose leaf is in a room's group but whose welcome never
+  opened (a key package another welcome used, a welcome lost) is added
+  again: its `hello` makes the next speaker remove that leaf and add it
+  anew in one commit, and a member's welcome that does not join makes it
+  say `hello` at once (mls-0.md §3.5).
+  A commit of ours that the room has not handed back, and the welcome it
+  owes, are kept with the room's state: after a restart the room's echo
+  still counts and the welcome goes; a commit the room never hands back
+  is written again after 30 s, 1, 2, 4 and 8 minutes, then dropped and
+  its change made again, so what is sent to the room no longer waits for
+  good (mls-0.md §3.7).
+  A device reads its key-package node back once a session: a live item
+  the node lacks (a publish that failed, an item the server evicted, a
+  node purged) is published again, and an item of the device it holds no
+  more (a retract that failed) is retracted (mls-0.md §3.2).
+  A member's message that comes before this device fetched the sender
+  device's OMEMO identity is no longer opened and lost: the identity is
+  fetched and the message read then (one from the archive is counted as
+  unread, for the history relay); the identities of a group's leaves are
+  fetched at a welcome and after each commit, and a leaf is not removed
+  for a credential not checked yet (mls-0.md §3.3).
+  A device a member adds whose credential does not check is counted in
+  `strangers` and told as an `mls_stranger` notice with `jid` '' and
+  `device` 0; the notice's `by` is the committer's JID only when its own
+  credential checks, '' otherwise (mls-0.md §4).
+  An MLS welcome from a room member who is no contact is no longer
+  dropped by the stranger rule (`messages_from_strangers` off): a bare
+  welcome (no body, hints, ids and a delay only) for a room the account
+  knows passes, live and from the archive, and the mls module checks the
+  sender as before (mls-0.md §3.4).
+  mls-0.md §3 states the wire format OpenMLS already used: every message
+  of a group, commits and proposals included, is a `PrivateMessage`
+  (RFC 9420 §6.3) and a `PublicMessage` is refused; base64 is strict, no
+  whitespace or line breaks.
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 - `message send_file -animation 1` and an album file's `animation` 1 send

@@ -37,9 +37,16 @@ joins later without MLS sees the line; a host warns before it turns it on.
 ## 3. Wire format
 
 The MLS messages are RFC 9420's, serialized as its `MLSMessage`, base64 in
-XML. One ciphersuite: `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, the
-RFC's mandatory one. A room's group id is the room's bare JID. The ratchet
-tree rides in every welcome (RFC 9420 §12.4.3.3).
+XML (RFC 4648 §4, padded, with no whitespace or line breaks: a reader
+refuses what does not decode strictly). One ciphersuite:
+`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, the RFC's mandatory one. A
+room's group id is the room's bare JID. The ratchet tree rides in every
+welcome (RFC 9420 §12.4.3.3). Every message of a group, the handshake
+messages (commits, proposals) as well as application messages, is a
+`PrivateMessage` (RFC 9420 §6.3; OpenMLS's pure-ciphertext wire-format
+policy): the server sees its group id, epoch and content type, not the
+key packages a commit adds or the leaves it removes. A `PublicMessage` is
+not accepted.
 
 ### 3.1 Who a member is
 
@@ -94,7 +101,10 @@ references) and publishes another. The last-resort item is replaced
 weekly; the replaced package's private key is kept a day more, so a
 welcome made with it in flight still opens. A device tops its items up
 when its session is ready and its OMEMO identity is, not on every
-welcome.
+welcome, and checks its node on each session: an item it holds that the
+node lacks (a publish that failed, an item the server evicted) is
+published again, the same id, and an item of the device that it no
+longer holds (a retract that failed) is retracted.
 
 ### 3.3 In the room
 
@@ -108,8 +118,12 @@ welcome.
 </message>
 ```
 
-`type` is `application`, `commit` or a marker's (§3.5). An application
-message's plaintext is a XEP-0420 envelope:
+`type` is `application`, `commit` or a marker's (§3.5). It says what the
+element holds for a client that does not open it; a reader goes by the
+MLS message itself: a commit or a proposal (a handshake message) is the
+group's business (§3.4) whatever `type` says, anything else an
+application message. An application message's plaintext is a XEP-0420
+envelope:
 
 ```xml
 <envelope xmlns='urn:xmpp:sce:1'>
@@ -152,7 +166,12 @@ logged. The reader puts the content back into the stanza in place of
 `<mls/>`, the fallback body and the hint; of the outer children it keeps
 only those listed above. A message opened once is not shown a second
 time (the last 64 opened are kept by group, epoch and ciphertext hash,
-across restarts).
+across restarts). A reader that has not fetched the sender device's OMEMO
+identity yet (it joined by a welcome and has not looked the members up)
+fetches it and reads the message then; one from the archive, or one
+whose identity is not found, is counted as below. A reader fetches the
+identities of its group's leaves at a welcome and after each commit, and
+does not remove a leaf for a credential it could not check yet (§3.6).
 
 A message this device cannot read is stored as the sender's line marked
 `unreadable:urn:tacky:mls:0` when the device is in no group for the room;
@@ -186,7 +205,10 @@ A welcome, once the room relayed the commit that added the devices:
 ```
 
 to the bare JID of each account a commit added a device of, sent by the
-device that made the commit. Every device of the account tries it; the
+device that made the commit. The room's members need not be contacts: a
+client that drops messages from strangers lets a bare welcome (nothing
+beside it but hints, ids and a delay) for a room it knows through, and
+the rules below say whether it is taken. Every device of the account tries it; the
 one whose key package it was made for joins and seals what it sends to
 the room from then on.
 
@@ -225,8 +247,14 @@ them, `device` its OMEMO device id:
 
 - `hello`: a device that published key packages, is in a room whose
   messages carry `<mls/>` and holds no group for it, says it once, again
-  after 2 minutes if no welcome came, then at most hourly. The next
-  speaker adds it, if its JID has an affiliation and it passes §3.1.
+  after 2 minutes if no welcome came, then at most hourly, and at once
+  when a member's welcome for it did not join (its key package used up).
+  The next speaker adds it, if its JID has an affiliation and it passes
+  §3.1, removing in the same commit a leaf of that device if one is left
+  (a device that says hello holds no group, so that leaf is one whose
+  welcome never opened). A hello from a device a commit added less than
+  2 minutes ago is its seeing that commit before its welcome, and is not
+  acted on; it says hello again if the welcome does not open.
 - `rejoin`: a device of the group that met a message of an epoch it never
   had (a lost commit) says it. The epoch a message states is read before
   anything is checked, so it alone is not enough: the message must not
@@ -272,8 +300,13 @@ valid commit: one of this group's, for this epoch, from a member, which
 the device applies), that one counts: the device's own is dropped and its
 change made again on the new epoch. A commit that does not apply drops
 nothing: it may be anyone's garbage, and the device's own still comes
-back and counts. What the user sends while a commit is pending, or before
-the group exists, waits and goes out sealed afterwards. Messages of up to
+back and counts. The pending commit and the welcomes it owes are kept
+across a restart, so the room's echo still counts and the welcomes go.
+A commit the room does not hand back (lost on the way) is written again,
+the same bytes, after 30 s, 1, 2, 4 and 8 minutes; then it is dropped
+and its change made again. What the user sends while a commit is
+pending, or before the group exists, waits and goes out sealed
+afterwards. Messages of up to
 8 past epochs still open.
 
 Two devices that make the room's group at once each send a first commit.
@@ -300,14 +333,21 @@ is refused, so the room is not split:
 | `members_untrusted` | a member none of whose devices passes §3.1 (the JIDs named) |
 | `too_many_devices` | more than 128 devices to add |
 
-Then the device makes the group and adds the devices (§3.6). `disable`
-says `leave` and sends in the clear from then on (§3.5).
+Then the device makes the group and adds the devices (§3.6), unless the
+room may have one already: `enable` on a device that is out of a room's
+existing group (it held one, turned MLS off, said `hello`, or saw the
+room's `<mls/>` messages) says hello and waits, holding what is sent; it
+makes the group only when no welcome came within 2 minutes. A group made
+beside the room's would be one nobody else takes: its commit is for an
+epoch the others are past, and its welcome is one they did not ask for.
+`disable` says `leave` and sends in the clear from then on (§3.5).
 
 ## 4. Security considerations
 
 - **The server** sees who sends, when, how much, the epoch, the size of
-  each welcome (and so roughly the group's size), and the key packages,
-  which are public. It cannot read content, forge a member's message
+  each welcome (and so roughly the group's size), and the key packages
+  in the members' PEP nodes, which are public (not which of them a commit
+  adds: commits are `PrivateMessage`s, §3). It cannot read content, forge a member's message
   (every message is signed by its leaf, and the leaf's credential by a
   pinned OMEMO identity), re-attribute one to another occupant (§3.3's
   check), or replay one (its keys are used up, and the replay list). It
@@ -328,6 +368,14 @@ says `leave` and sends in the clear from then on (§3.5).
     in `<Status> strangers`, writes a notice naming who added whom, and the
     next speaker removes it: the stranger reads the room between those two
     messages.
+  - add a device whose credential does not check (a key package of their
+    own making naming any JID, or a device whose OMEMO identity nobody
+    pinned): a reader applies it the same way, counts it in `strangers`
+    and writes a notice that names no JID for it, once the fetch of the
+    device's OMEMO identity (§3.3) has ended without one that checks. A
+    commit from such a leaf is told as made by "a member whose key does
+    not check": the committer's credential is believed only when it
+    checks.
   - remove anyone: the removed device says `hello` and is added back by
     the next speaker; persistent abuse is a moderation matter (an outcast
     is removed for good).
@@ -365,15 +413,16 @@ says `leave` and sends in the clear from then on (§3.5).
   uploaded as the chat's other settings say.
 - Our own sent messages are stored without `encryption` `mls` (what
   others send is marked).
-- A message from a member whose OMEMO identity this device has not
-  fetched yet when the message arrives is not opened, and not tried again
-  once the identity is there.
 - A device that joined by a welcome and has not spoken yet has not looked
-  the room's members up: a stranger a member adds is applied there with no
-  notice and not counted in `strangers` until it speaks. No notice names
+  the room's members up: a stranger (whose credential checks) a member
+  adds is applied there with no notice and not counted in `strangers`
+  until it speaks. No notice names
   the member who removed this device.
 - A message to a room MLS is on for waits while the device holds no group
   (until a welcome, or `disable`), with no event saying so and no time
   limit.
+- An `enable` that waited 2 minutes for a welcome in vain makes a group
+  (§3.8) even when the room's group exists and its members were only
+  silent; the two meet again when one of them speaks (`rejoin`, §3.5).
 - An owner's room-wide off: `disable` is per device.
 - One-to-one chats.
