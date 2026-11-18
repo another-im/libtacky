@@ -92,6 +92,39 @@ test ox374-signcrypt-round-trip {
         [regexp {<rpad>[A-Za-z0-9]*</rpad>} $plain] [string match "*<body xmlns='jabber:client'>secret hello</body>*" $plain]
 } -result {openpgp urn:xmpp:openpgp:0 bob@example.org 1 {{body {} {secret hello}}} 1 1 1 1}
 
+testConstraint realOpenpgp [expr {!$::tacky::crypto::openpgp_standin::installed}]
+# The tag and version byte of each packet up to the SEIPD (new-format headers).
+proc ::mf::packets {m} {
+    set out {}
+    set i 0
+    while {$i < [string length $m]} {
+        binary scan [string index $m $i] cu h
+        set tag [expr {$h & 0x3f}]
+        binary scan [string index $m [incr i]] cu l
+        if {$l < 192} { set n $l; incr i
+        } elseif {$l < 224} { binary scan [string index $m [expr {$i + 1}]] cu l2; set n [expr {(($l - 192) << 8) + $l2 + 192}]; incr i 2
+        } elseif {$l == 255} { binary scan [string range $m [expr {$i + 1}] [expr {$i + 4}]] Iu n; incr i 5
+        } else { set n 0; incr i }
+        binary scan [string index $m $i] cu v
+        lappend out [list $tag $v]
+        if {$tag == 18} break
+        incr i $n
+    }
+    return $out
+}
+
+test ox374-gnupg-readable {
+    a <signcrypt/> and a companion's XEP-0027 text are v3 PKESKs + SEIPDv1 (-format v1: GnuPG's clients read no SEIPDv2), though our keys advertise SEIPDv2; chatmail mail stays auto (SEIPDv2)
+} -constraints realOpenpgp {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set el [c ox signcrypt [list bob@example.org] [list [j body -body x]] [list [e ox public]]]
+    set legacy [c chatmail LegacyEncrypt hi]
+    set lct [::tacky::crypto::openpgp dearmor "-----BEGIN PGP MESSAGE-----\n\n[dict get $legacy body]\n-----END PGP MESSAGE-----\n"]
+    list [::mf::packets [binary decode base64 [dict get $el body]]] [::mf::packets $lct] \
+        [::mf::packets [::tacky::crypto::openpgp encrypt x -to [list [e ox public] [c ox public]]]]
+} -result {{{1 3} {1 3} {18 1}} {{1 3} {18 1}} {{1 6} {1 6} {18 2}}}
+
 test ox374-signer-unknown-is-empty {
     a signcrypt whose signature is by a key not offered to verify opens, its signer "" (the row unsigned)
 } {*}$::mf::common -body {

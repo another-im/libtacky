@@ -6710,7 +6710,10 @@ No state and no JSON: the Tcl byte array is the whole marshalling layer.
         fingerprint KEY                 -> HEX (uppercase)
         armor BYTES / dearmor TEXT      -> ASCII armor / its binary
         encrypt PLAIN -to {PUB ...} ?-sign SECRET? ?-passphrase P?
-                ?-compress BOOL?        -> message (binary; compress 1)
+                ?-compress BOOL? ?-format auto|v1|v2?
+                                        -> message (binary; compress 1;
+                                           v1: SEIPDv1 with named v3
+                                           PKESKs, what GnuPG reads)
         decrypt MESSAGE -key SECRET ?-passphrase P? ?-verify {PUB ...}?
                 ?-max BYTES?            -> {plain BIN signed_by HEX valid 0|1
                                             skipped {INDEX ...}}

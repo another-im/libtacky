@@ -145,6 +145,14 @@ fn every_code_once() {
         let mut m = null_mut();
         let to = [public.as_ptr()];
         let lens = [public.len()];
+        assert_eq!(tacky_crypto_openpgp_encrypt(b"x".as_ptr(), 1, to.as_ptr(), lens.as_ptr(), 1, null(), 0, null(), 0, 6, &mut m), TACKY_CRYPTO_E_ARG, "two formats");
+        assert_eq!(tacky_crypto_openpgp_encrypt(b"x".as_ptr(), 1, to.as_ptr(), lens.as_ptr(), 1, null(), 0, null(), 0, 8, &mut m), TACKY_CRYPTO_E_ARG, "an unknown bit");
+        assert_eq!(tacky_crypto_openpgp_encrypt(b"x".as_ptr(), 1, to.as_ptr(), lens.as_ptr(), 1, null(), 0, null(), 0, TACKY_CRYPTO_OPENPGP_V1 | TACKY_CRYPTO_OPENPGP_COMPRESS, &mut m), 0);
+        let mut vlen = 0;
+        let v = tacky_crypto_openpgp_data(m, &mut vlen);
+        assert_eq!(*v.add(2), 3, "v1: a v3 PKESK");
+        tacky_crypto_openpgp_free(m);
+        m = null_mut();
         assert_eq!(tacky_crypto_openpgp_encrypt(b"x".as_ptr(), 1, to.as_ptr(), lens.as_ptr(), 1, null(), 0, null(), 0, 0, &mut m), 0);
         let msg = take(m);
         let mut o = null_mut();

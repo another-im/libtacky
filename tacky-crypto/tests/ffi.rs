@@ -399,7 +399,7 @@ fn header_and_source_define_the_same_constants() {
             Some((name, value.trim_end_matches(';').parse().ok()?))
         })
         .collect();
-    assert_eq!(consts.len(), 16 + 5, "{consts:?}");
+    assert_eq!(consts.len(), 16 + 5 + 4, "{consts:?}");
     assert_eq!(defined, consts);
     // And the values the tests see are those the parse read.
     assert_eq!((consts["E_INTERNAL"], consts["AES_CTR"]), (TACKY_CRYPTO_E_INTERNAL as i64, TACKY_CRYPTO_AES_CTR as i64));

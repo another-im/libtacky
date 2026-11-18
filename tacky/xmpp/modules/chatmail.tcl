@@ -1947,7 +1947,7 @@ snit::type tacky_chatmail {
             set enc 0
             append name .pgp
             if {[catch {::tacky::crypto::openpgp encrypt $data -to [list [$client ox public]] \
-                    -sign [$client ox secret]} data]} {
+                    -sign [$client ox secret] -format v1} data]} {
                 $self OnRelayFileFailed $form $to $sender $msgid $text $rest $urls "" $data
                 return
             }
@@ -2009,11 +2009,12 @@ snit::type tacky_chatmail {
         }
     }
 
-    # XEP-0027: TEXT encrypted to our own key and signed, ASCII armor
+    # XEP-0027: TEXT encrypted to our own key and signed (SEIPDv1, -format
+    # v1: GnuPG's clients read no SEIPDv2), ASCII armor
     # without its header and footer lines, in <x xmlns='jabber:x:encrypted'/>.
     method LegacyEncrypt {text} {
         if {[catch {::tacky::crypto::openpgp armor [::tacky::crypto::openpgp encrypt \
-                [encoding convertto utf-8 $text] -to [list [$client ox public]] -sign [$client ox secret]]} a]} {
+                [encoding convertto utf-8 $text] -to [list [$client ox public]] -sign [$client ox secret] -format v1]} a]} {
             return ""
         }
         j x -ns $::tacky::xmpp::client::chatmail::NS_LEGACY -body [LegacyBody $a]

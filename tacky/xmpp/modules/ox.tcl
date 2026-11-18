@@ -52,7 +52,8 @@
 # XEP-0374 (OpenPGP for XMPP Instant Messaging), the same key:
 #   signcrypt TOS PAYLOAD ?KEYS?    the <openpgp/> element of a <signcrypt/>
 #       naming the JIDs TOS, PAYLOAD its children (nodes), encrypted to KEYS
-#       and our own key, signed with ours
+#       and our own key, signed with ours; SEIPDv1 (-format v1), since the
+#       other XEP-0374 clients are GnuPG's and read no SEIPDv2
 #   opencrypt OPENPGP ?VERIFY? ?AT? -> {to {JID ...} time T payload {NODE ...}
 #       signer FPR}: the element opened with our key, the signature checked
 #       against our own key and VERIFY (signer "" when none verified), the
@@ -683,7 +684,7 @@ snit::type tacky_ox {
     method signcrypt {tos payload {keys {}}} {
         if {![$self Usable]} { Fail NO_KEY "there is no OpenPGP key on this device" }
         set ct [::tacky::crypto::openpgp encrypt [encoding convertto utf-8 [SigncryptXml $tos $payload]] \
-            -to [list {*}$keys [$self public]] -sign [$self secret]]
+            -to [list {*}$keys [$self public]] -sign [$self secret] -format v1]
         j openpgp -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $ct]
     }
 

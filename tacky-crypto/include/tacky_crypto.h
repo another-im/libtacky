@@ -278,10 +278,17 @@ int tacky_crypto_openpgp_fingerprint(const uint8_t *key, size_t len,
 int tacky_crypto_openpgp_armor(const uint8_t *data, size_t len, tacky_crypto_openpgp_t **out);
 int tacky_crypto_openpgp_dearmor(const uint8_t *text, size_t len, tacky_crypto_openpgp_t **out);
 /* data: `plain` signed by `sign` (unlocked with `pass`; none when
- * `sign_len` is 0), ZLIB-compressed when `compress`, encrypted to the `n_to`
- * public keys at `to` (at least one; the sender's own among them for the
- * sender to read it). SEIPDv2 when every recipient's key advertises it,
- * SEIPDv1 otherwise. */
+ * `sign_len` is 0), encrypted to the `n_to` public keys at `to` (at least
+ * one; the sender's own among them for the sender to read it). `compress`
+ * is flags: TACKY_CRYPTO_OPENPGP_COMPRESS (bit 0, ZLIB) or-ed with one
+ * format: _AUTO (0: SEIPDv2 when every recipient's key is v6 or advertises
+ * it, SEIPDv1 otherwise, anonymous PKESKs), _V1 (v3 PKESKs naming the key
+ * ids, SEIPDv1 AES-256: what GnuPG reads), _V2 (SEIPDv2 always); any
+ * other bit set is TACKY_CRYPTO_E_ARG. */
+#define TACKY_CRYPTO_OPENPGP_COMPRESS 1
+#define TACKY_CRYPTO_OPENPGP_AUTO     0
+#define TACKY_CRYPTO_OPENPGP_V1       2
+#define TACKY_CRYPTO_OPENPGP_V2       4
 int tacky_crypto_openpgp_encrypt(const uint8_t *plain, size_t plain_len,
                                  const uint8_t *const *to, const size_t *to_lens, size_t n_to,
                                  const uint8_t *sign, size_t sign_len,

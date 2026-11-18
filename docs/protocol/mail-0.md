@@ -295,6 +295,11 @@ Message-ID), it sends the hint, to the contact's JID:
   `jabber:x:encrypted` without `<mail/>` from or to a gateway's JID: the
   mail is its row.
 
+Both forms are written as GnuPG reads them, whatever the user's key
+advertises: v3 PKESKs naming the key id and SEIPDv1 (AES-256 with its MDC),
+never SEIPDv2, which the GnuPG-based clients do not open. Mail to Delta
+Chat keeps chatmail's choice (SEIPDv2 when every key advertises it).
+
 **A message out.** The user's client writes to the contact's JID as to
 anyone. The gateway cannot read it and holds it, without `<mail/>`, for a
 while. The server's carbon of it reaches the companion, which opens it with

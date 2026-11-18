@@ -25,7 +25,10 @@
 //!   chatmail signs), optionally ZLIB-compressed, then SEIPDv2 (AES-128,
 //!   OCB, 8 KiB chunks) when every recipient's key advertises it and SEIPDv1
 //!   (AES-128) otherwise, the recipients' key ids left out (anonymous
-//!   PKESKs), as chatmail encrypts.
+//!   PKESKs), as chatmail encrypts. [`encrypt_format`] with [`Format::V1`]
+//!   writes what GnuPG reads instead (v3 PKESKs naming the key ids,
+//!   SEIPDv1 AES-256 with its MDC), for the XEP-0373/0374 and XEP-0027
+//!   clients; `tests/openpgp_gnupg.rs` holds it to gpg.
 //! - [`symmetric_encrypt`]: SecureJoin's shape, chatmail's
 //!   `symm_encrypt_message`: SEIPDv2 (AES-128, OCB) under a salted S2K of
 //!   the passphrase, signed when asked, never compressed (chatmail does not
@@ -457,11 +460,36 @@ fn signature_subpackets(now: Timestamp, signer: &SignedSecretKey, to: &[SignedPu
     Ok(SubpacketConfig::UserDefined { hashed, unhashed })
 }
 
+/// The encrypted container [`encrypt_format`] writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// SEIPDv2 when every recipient's key is v6 or advertises SEIPDv2,
+    /// SEIPDv1 otherwise: chatmail's choice (Delta Chat reads both).
+    Auto,
+    /// v3 PKESKs naming each recipient's key id, SEIPDv1 (AES-256, MDC):
+    /// what GnuPG reads (XEP-0373/0374 and XEP-0027 clients: Gajim, Dino,
+    /// Profanity), whatever the keys advertise.
+    V1,
+    /// SEIPDv2 (AES-128, OCB) to every key, anonymous v6 PKESKs.
+    V2,
+}
+
 /// `plain` signed with `sign` (a secret key and its passphrase), when
 /// given, then encrypted to every key of `to`, ZLIB-compressed when
 /// `compress` (the module's header has the shape). The sender is a
-/// recipient only when its own public key is in `to`.
+/// recipient only when its own public key is in `to`. [`Format::Auto`].
 pub fn encrypt(plain: &[u8], to: &[&[u8]], sign: Option<(&[u8], &[u8])>, compress: bool) -> Result<Vec<u8>> {
+    encrypt_format(plain, to, sign, compress, Format::Auto)
+}
+
+/// [`encrypt`] in the container `format` names.
+pub fn encrypt_format(
+    plain: &[u8],
+    to: &[&[u8]],
+    sign: Option<(&[u8], &[u8])>,
+    compress: bool,
+    format: Format,
+) -> Result<Vec<u8>> {
     if to.is_empty() {
         return Err(Error::Arg);
     }
@@ -488,9 +516,13 @@ pub fn encrypt(plain: &[u8], to: &[&[u8]], sign: Option<(&[u8], &[u8])>, compres
     let mut rng = OsRng;
     // The two SEIPD versions are two builder types with the same methods.
     macro_rules! finish {
-        ($msg:ident) => {{
+        ($msg:ident, $named:expr) => {{
             for sub in &subkeys {
-                $msg.encrypt_to_key_anonymous(&mut rng, sub).map_err(|_| Error::Key)?;
+                if $named {
+                    $msg.encrypt_to_key(&mut rng, sub).map_err(|_| Error::Key)?;
+                } else {
+                    $msg.encrypt_to_key_anonymous(&mut rng, sub).map_err(|_| Error::Key)?;
+                }
             }
             if let (Some((key, pw)), Some(subpackets)) = (&signer, subpackets) {
                 let pw = Password::from(pw.read().as_slice());
@@ -502,12 +534,22 @@ pub fn encrypt(plain: &[u8], to: &[&[u8]], sign: Option<(&[u8], &[u8])>, compres
             $msg.to_vec(&mut rng).map_err(|_| Error::Key)
         }};
     }
-    if keys.iter().all(supports_seipd_v2) {
+    let v2 = match format {
+        Format::Auto => keys.iter().all(|k| k.version() >= KeyVersion::V6 || supports_seipd_v2(k)),
+        Format::V1 => false,
+        Format::V2 => true,
+    };
+    if v2 {
         let mut msg = builder.seipd_v2(&mut rng, MESSAGE_CIPHER, AeadAlgorithm::Ocb, ChunkSize::C8KiB);
-        finish!(msg)
+        finish!(msg, false)
+    } else if format == Format::V1 {
+        // GnuPG's form: its key ids named (an anonymous PKESK makes gpg
+        // try every secret key and ask for each), AES-256.
+        let mut msg = builder.seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
+        finish!(msg, true)
     } else {
         let mut msg = builder.seipd_v1(&mut rng, MESSAGE_CIPHER);
-        finish!(msg)
+        finish!(msg, false)
     }
 }
 

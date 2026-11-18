@@ -120,7 +120,10 @@
  *         fingerprint KEY                 -> HEX (uppercase)
  *         armor BYTES / dearmor TEXT      -> ASCII armor / its binary
  *         encrypt PLAIN -to {PUB ...} ?-sign SECRET? ?-passphrase P?
- *                 ?-compress BOOL?        -> message (binary; compress 1)
+ *                 ?-compress BOOL? ?-format auto|v1|v2?
+ *                                         -> message (binary; compress 1;
+ *                                            v1: SEIPDv1 with named v3
+ *                                            PKESKs, what GnuPG reads)
  *         decrypt MESSAGE -key SECRET ?-passphrase P? ?-verify {PUB ...}?
  *                 ?-max BYTES?            -> {plain BIN signed_by HEX valid 0|1
  *                                             skipped {INDEX ...}}
@@ -1130,25 +1133,29 @@ PgpArmorCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 static int
 PgpEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    static const char *const opts[] = { "-to", "-sign", "-passphrase", "-compress", NULL };
-    enum { O_TO, O_SIGN, O_PASS, O_COMPRESS };
-    Tcl_Obj *v[4];
+    static const char *const opts[] = { "-to", "-sign", "-passphrase", "-compress", "-format", NULL };
+    enum { O_TO, O_SIGN, O_PASS, O_COMPRESS, O_FORMAT };
+    static const char *const formats[] = { "auto", "v1", "v2", NULL };
+    static const int formatFlags[] = { TACKY_CRYPTO_OPENPGP_AUTO, TACKY_CRYPTO_OPENPGP_V1, TACKY_CRYPTO_OPENPGP_V2 };
+    Tcl_Obj *v[5];
     const unsigned char *plain, *sign = NULL;
     Tcl_Size plainLen, signLen = 0;
     const uint8_t **to = NULL;
     size_t *toLens = NULL, nTo = 0;
     Tcl_DString pass;
-    int compress = 1, rc;
+    int compress = 1, format = 0, rc;
     tacky_crypto_openpgp_t *r = NULL;
     (void) cd;
     if (objc < 2 || objc % 2 != 0) {
-        return pgp_usage(interp, 1, objv, "plain -to {public ...} ?-sign secret? ?-passphrase p? ?-compress bool?");
+        return pgp_usage(interp, 1, objv, "plain -to {public ...} ?-sign secret? ?-passphrase p? ?-compress bool? ?-format auto|v1|v2?");
     }
     if ((plain = atcl_bytes(interp, objv[1], &plainLen)) == NULL) return TCL_ERROR;
     if (pgp_options(interp, objc, objv, 2, opts, v) != TCL_OK) return TCL_ERROR;
     if (v[O_TO] == NULL) return pgp_fail(interp, TACKY_CRYPTO_E_ARG);
     if (v[O_SIGN] != NULL && (sign = atcl_bytes(interp, v[O_SIGN], &signLen)) == NULL) return TCL_ERROR;
     if (v[O_COMPRESS] != NULL && Tcl_GetBooleanFromObj(interp, v[O_COMPRESS], &compress) != TCL_OK) return TCL_ERROR;
+    if (v[O_FORMAT] != NULL
+        && Tcl_GetIndexFromObj(interp, v[O_FORMAT], formats, "format", 0, &format) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, v[O_PASS], &pass) != TCL_OK) return TCL_ERROR;
     if (pgp_key_list(interp, v[O_TO], &to, &toLens, &nTo) != TCL_OK) {
         Tcl_DStringFree(&pass);
@@ -1156,7 +1163,7 @@ PgpEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     }
     rc = tacky_crypto_openpgp_encrypt(plain, (size_t) plainLen, to, toLens, nTo, sign, (size_t) signLen,
                                       (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass),
-                                      compress, &r);
+                                      (compress ? TACKY_CRYPTO_OPENPGP_COMPRESS : 0) | formatFlags[format], &r);
     Tcl_DStringFree(&pass);
     if (to) Tcl_Free((char *) to);
     if (toLens) Tcl_Free((char *) toLens);

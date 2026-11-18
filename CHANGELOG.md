@@ -28,6 +28,11 @@ Host-visible
   `tackyd companion run` runs such a device headless (docs/using.md).
   A device with mail on drops an OpenPGP message without `<mail/>` from
   or to a gateway: the mail is the row.
+- `tacky::crypto::openpgp encrypt -format auto|v1|v2` (C ABI: flags in
+  `compress`, `TACKY_CRYPTO_OPENPGP_V1`/`_V2`): `v1` writes v3 PKESKs
+  naming the key ids and SEIPDv1 AES-256, what GnuPG reads; XEP-0374 and
+  the companion's XEP-0027 use it, chatmail keeps `auto`. Held to GnuPG
+  2.4 by tacky-crypto/tests/openpgp_gnupg.rs where gpg is installed.
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
