@@ -30,7 +30,8 @@ if 0 {
     when the node lacks one (since 1.3.0); `feed` reads that item.
     The services hold the posts; since 1.3.0 the account's store keeps a
     copy of the feeds it reads as its own (our microblog, a contact's, one
-    followed: StoreOk), at most MaxStored per feed, the oldest dropped, in
+    followed: StoreOk), at most MaxStored per feed, the oldest dropped,
+    and MaxStoredBytes a post (a bigger one told, not kept), in
     the PEP item table (pep_items: the feed's service as publisher, its
     node, the item id; our own microblog's payload the <entry/>, as the
     backup reads it, any other feed's the whole <item/> with its publisher
@@ -538,8 +539,11 @@ snit::type tacky_microblog {
     typevariable MaxReactionBytes 64
     # A payload-less notification's items fetched, at most, per notification.
     typevariable MaxFetched 32
-    # Posts kept in the store per feed (since 1.3.0), the newest.
+    # Posts kept in the store per feed (since 1.3.0), the newest, and the
+    # bytes of one kept post at most: a bigger one is told but not kept
+    # (R13-XEP-6: a stanza may be 1 MiB, and 512 of those a feed).
     typevariable MaxStored 512
+    typevariable MaxStoredBytes 65536
 
     variable client
 
@@ -746,7 +750,8 @@ snit::type tacky_microblog {
 
     # The <item/>s of $service's $node posts that are new to the store or
     # changed are kept, and their MicroblogPosts answered, in the order
-    # given; an item that is no post is left out. The oldest past
+    # given; an item that is no post is left out, one over MaxStoredBytes
+    # told and not kept (a copy kept before goes). The oldest past
     # MaxStored go.
     method Keep {service node items} {
         set store [$client store]
@@ -761,8 +766,15 @@ snit::type tacky_microblog {
             set payload [StoredPayload $own $item]
             if {[catch {$store pep_item_text $acc $service $node $id} old]} { set old "" }
             if {$old eq $payload} continue
+            set bytes [encoding convertto utf-8 $payload]
+            if {[string length $bytes] > $MaxStoredBytes} {
+                jlog debug "microblog: post $id of $node on $service over $MaxStoredBytes bytes, told but not kept"
+                if {$old ne ""} { lappend ops [::tacky::core::storage::op_pep_remove $acc $service $node $id] }
+                lappend out $v
+                continue
+            }
             lappend ops [::tacky::core::storage::op_pep_put $acc $service $node $id \
-                [encoding convertto utf-8 $payload] [expr {[dict get $v published] * 1000}]]
+                $bytes [expr {[dict get $v published] * 1000}]]
             lappend out $v
         }
         if {[llength $ops]} {
@@ -789,12 +801,14 @@ snit::type tacky_microblog {
         }]
     }
 
+    # The feed's kept posts past MaxStored go, the oldest: their ids asked
+    # alone, no payload read (R13-XEP-6: it read every payload back).
     method Bound {service node} {
         set store [$client store]
         set acc [$client account_id]
-        if {[catch {$store pep_items_newest $acc $service $node} rows]} return
+        if {[catch {$store pep_item_ids $acc $service $node $MaxStored} rows]} return
         set ops {}
-        foreach {id payload at} [lrange $rows [expr {3 * $MaxStored}] end] {
+        foreach {id at} $rows {
             lappend ops [::tacky::core::storage::op_pep_remove $acc $service $node $id]
         }
         if {[llength $ops]} { catch {$store commit $ops} }

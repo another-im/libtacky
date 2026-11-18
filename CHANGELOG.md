@@ -222,7 +222,8 @@ Host-visible
 - `microblog react` and `microblog attachments` take `-item`: any
   pubsub item of the node named, not only a post (XEP-0470).
 - The account's store keeps the posts of its own, its contacts' and
-  followed feeds (at most 512 a feed); `microblog posts` and
+  followed feeds (at most 512 a feed, 64 KiB a post: a bigger one is
+  told but not kept); `microblog posts` and
   `posts_page` answer from it while not connected, and `<Post>` is told
   once per post and version (a read also tells what is new to it); a
   purge or delete of the feed, or a read of its newest posts that shows

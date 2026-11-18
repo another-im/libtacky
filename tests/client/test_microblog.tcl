@@ -1099,3 +1099,23 @@ test microblog-a-post-missing-from-a-later-read-is-dropped-and-told-retracted \
             [mb_item a2 Ta2 published [clock format 1790000120 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]]
         list $whole $paged [mb_kept] [lmap e [mb_events <Retracted>] { dict get $e -id }]
     } -result {{a5 a3 a2 a1} {a5 a3 a2 a1} {a5 a2 a1} {a4 a3}}
+
+test microblog-a-post-over-the-stored-entry-cap-is-told-but-not-kept \
+    {a contact's post whose entry is over 64 KiB is told <Post> but not kept in the store, and the feed's bound reads no payload back (R13-XEP-6)} \
+    {*}$common -body {
+        set store [$::_client store]
+        set ::mb_reads {}
+        trace add execution $store enter [list apply {{cmd op} {
+            set m [lindex $cmd 1]
+            if {$m in {pep_items_newest pep_items}} { lappend ::mb_reads $m }
+        }}]
+        set big [mb_wire [j item -id big1 { j #as-is [microblog::entry_node [dict create \
+            title Big content [string repeat x 70000] published 2026-11-01T10:00:00Z \
+            updated 2026-11-01T10:00:00Z atom_id tag:test,2026:big1]] }]]
+        $::_client conn feed [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::MB { j #as-is $big; j #as-is [mb_item s1 Small] } }
+        }]
+        update
+        trace remove execution $store enter [lindex [trace info execution $store] 0 1]
+        list [lmap e [mb_events <Post>] { dict get [dict get $e -post] id }] [mb_kept] $::mb_reads
+    } -result {{big1 s1} s1 {}}
