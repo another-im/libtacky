@@ -752,7 +752,7 @@ room's invites, answers disco#info as a conference: its invites filed in
 room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
-Since 1.2.19 (r14, the user's report of 2026-11-18: a room's notice on
+Since 1.2.20 (r14, the user's report of 2026-11-18: a room's notice on
 Android opened a 1:1 chat with discuss@conference.another.im holding the
 room's words of June and August): for a JID that is a room on record
 (a bookmark, known, subscribed, or rows in room?join; TidyRoomChats also
