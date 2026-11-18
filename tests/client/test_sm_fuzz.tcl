@@ -40,4 +40,14 @@ test sm-fuzz-a-fresh-count-starts-past-the-hosts {the seeds whose fresh session 
     ::smFuzz::findings {36 115 365 369 521}
 } -result {}
 
+# XEP-0198 §4: h wraps from 2^32-1 back to zero. Each fresh session's
+# outbound count starts a few stanzas short of 2^32 (sm_fuzz.tcl -wrap
+# out), so acks, resumes and <failed h/> all run through the wrap. (-wrap
+# both, the inbound count too, is not here: a session that has received
+# 2^31 stanzas reads as a host behind and acks nothing more, see
+# SessionDurable; no real session gets there.)
+test sm-fuzz-the-outbound-count-wraps {seeds run with the outbound count through 2^32 have no findings} -body {
+    ::smFuzz::findings [lseq 1 40] {-wrap out}
+} -result {}
+
 cleanupTests

@@ -1352,3 +1352,178 @@ test sm-skip-oversize-is-not-resumed {the core refused a stanza too large to ski
     set w [rig::wire]
     list [llength [lsearch -all -glob $logs "*does not resume*"]] [string match *<resume* $w] [string match *<enable* $w]
 } -result {1 0 1}
+
+# -- XEP-0198 1.6.3 conformance (r13 lane SM) ----------------------------------------
+
+# The log lines since the last call.
+proc logs {} { lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} } }
+# Where the live handle was told to dial: {host port direct_tls}.
+proc dialled {} {
+    set c [mockstream::config [rig::h]]
+    list [dict getdef $c host ""] [dict getdef $c port ""] [dict getdef $c direct_tls ""]
+}
+# The dial the session made itself (a reconnect), opened and logged in.
+proc reopen {} {
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h
+    mockstream::header $h
+    rig::drain
+    rig::login
+}
+
+test sm-location-a-resume-dials-the-servers-location-first {§5: the <enabled location/> of the id held is where the resume dial goes (STARTTLS kept, its port named), and after the resume the next drop goes there again} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(location) {[2001:db8::7]:5223}
+    rig::connect
+    rig::events; rig::wire
+    set first [dialled]
+    drop
+    rig::advance 100
+    set second [dialled]
+    reopen
+    set w [rig::wire]
+    set r [rig::st ready]
+    drop
+    rig::advance 100
+    list $first $second [string match *<resume* $w] $r [dialled]
+} -result {{127.0.0.1 1 0} {2001:db8::7 5223 0} 1 1 {2001:db8::7 5223 0}}
+
+test sm-location-a-failed-dial-there-falls-back-at-once {§5: "if reconnection to that location fails, the standard XMPP connection algorithm applies": the next dial, at once and still offering the id, goes to the configured endpoint} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100 20000}]
+    set ::rig::Server(location) other.example.test
+    rig::connect
+    rig::events; rig::wire
+    drop
+    rig::advance 100
+    set at [dialled]
+    mockstream::closed [rig::h] eof "connection refused"
+    rig::drain
+    rig::advance 1
+    set back [dialled]
+    reopen
+    list $at $back [string match *<resume* [rig::wire]] [rig::st ready]
+} -result {{other.example.test 5222 0} {127.0.0.1 1 0} 1 1}
+
+test sm-location-a-fresh-session-forgets-it {a refused resume binds afresh: the location of the old id goes with it, and the new <enabled/> naming none leaves the configured endpoint} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(location) other.example.test
+    rig::connect
+    rig::events; rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(location) ""
+    set ::rig::Server(resume) failed
+    reopen
+    set fresh [string match *<enable* [rig::wire]]
+    set ::rig::Server(resume) resumed
+    drop
+    rig::advance 100
+    list $fresh [dialled]
+} -result {1 {127.0.0.1 1 0}}
+
+test sm-location-a-malformed-one-is-ignored {a location that is no host, host:port or [IPv6]:port is not followed} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(location) {2001:db8::7:5223}
+    rig::connect
+    rig::events; rig::wire
+    drop
+    rig::advance 100
+    dialled
+} -result {127.0.0.1 1 0}
+
+test sm-location-not-for-a-websocket-endpoint {a location names a host, not a URL: a session configured with a WebSocket URL resumes there} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100} -url wss://example.test/xmpp-websocket]
+    set ::rig::Server(location) other.example.test
+    rig::connect
+    rig::events; rig::wire
+    drop
+    rig::advance 100
+    dict getdef [mockstream::config [rig::h]] url ""
+} -result wss://example.test/xmpp-websocket
+
+test sm-id-over-4000-bytes-is-not-kept {§5: an SM-ID over 4000 bytes is not held: the stream runs, the next connection binds afresh, the log says why} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(sid) [string repeat x 4001]
+    rig::connect
+    set l [logs]
+    rig::wire
+    set ok [list [rig::st ready] [rig::st sm_enabled] [rig::st resumable]]
+    drop
+    rig::advance 100
+    reopen
+    set w [rig::wire]
+    list $ok [llength [lsearch -all -glob $l "*longer than XEP-0198's 4000 bytes*"]] \
+        [string match *<resume* $w] [string match *<enable* $w]
+} -result {{1 1 0} 1 0 1}
+
+test sm-id-of-4000-bytes-is-kept {an SM-ID of exactly 4000 bytes is resumed} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(sid) [string repeat x 4000]
+    rig::connect
+    rig::events; rig::wire
+    drop
+    rig::advance 100
+    reopen
+    list [string match *<resume* [rig::wire]] [rig::st ready]
+} -result {1 1}
+
+test sm-close-acks-what-is-durable-first {§4: a graceful close sends an <a/> with what the host made durable right before the footer} -body {
+    set S [ready]
+    in a; in b
+    rig::events
+    tacky::xmpp::session::handled $S 2
+    tacky::xmpp::session::durable $S
+    rig::wire
+    tacky::xmpp::session::close $S
+    rig::wire
+} -match glob -result {<a xmlns='urn:xmpp:sm:3' h='2'/>*}
+
+test sm-close-acks-nothing-not-durable {the <a/> before the close carries the durable count, not what was received} -body {
+    set S [ready]
+    in a; in b
+    rig::events
+    tacky::xmpp::session::handled $S 2
+    rig::wire
+    tacky::xmpp::session::close $S
+    rig::wire
+} -match glob -result {<a xmlns='urn:xmpp:sm:3' h='0'/>*}
+
+test sm-close-without-sm-sends-no-ack {a stream without stream management closes with no <a/>} -body {
+    set S [rig::new]
+    set ::rig::Server(enabled) 0
+    rig::connect
+    rig::events; rig::wire
+    tacky::xmpp::session::close $S
+    string match *<a\ * [rig::wire]
+} -result 0
+
+test sm-failed-enable-logs-its-condition {§6: the condition of a refused <enable/> is in the log} -body {
+    set S [rig::new]
+    set ::rig::Server(enabled) 0
+    set ::rig::Server(failed_cond) unexpected-request
+    rig::connect
+    lsearch -inline -glob [logs] "*refused stream management*"
+} -result {the server refused stream management (unexpected-request): going on without it}
+
+test sm-failed-resume-logs-its-condition {§5: a resume refused with <item-not-found/> says so in the log, and binds afresh} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_cond) item-not-found
+    reopen
+    list [lsearch -inline -glob [logs] "*refused the resume*"] [rig::st ready]
+} -result {{the server refused the resume (item-not-found): a fresh session} 1}
+
+test sm-enabled-resume-one-is-true {§3: resume='1' is true as 'true' is (xs:boolean), resume='0' false} -body {
+    set out {}
+    foreach v {1 0} {
+        set S [rig::new -autoreconnect 1 -backoff {100}]
+        set ::rig::Server(resume_attr) $v
+        rig::connect
+        rig::events; rig::wire
+        lappend out [rig::st resumable]
+    }
+    set out
+} -result {1 0}

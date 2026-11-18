@@ -2117,6 +2117,21 @@ scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
 publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
 `row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).
 
+**XEP-0198's location and close ack (2026-11-18, 1.3.0, lane SM of r13).**
+The `location` of an `<enabled/>` (§3, §5) is honoured: the next resume
+dial goes there, once, read like a `<see-other-host/>` against the
+configured endpoint (STARTTLS stays STARTTLS, the certificate is still
+checked against the account's domain, a proxy still carries it), and a dial
+there that does not reach Ready is followed at once by one to the configured
+endpoint ("the standard XMPP connection algorithm applies"); a resume puts
+it back in play, a fresh session takes its own `<enabled/>`'s. A host's own
+`connect` while a location is untried spends it. Not for a WebSocket URL.
+The `<a/>` §4 recommends before a graceful close carries the durable count,
+as every `<a/>` does (the ack is the host's to release): the server sends
+again what was not stored rather than this device losing it. An SM-ID over
+4000 bytes (§5's SHOULD NOT) is not kept rather than truncated. The send
+window (5,000 stanzas, 32 KiB) stays: the XEP sets none.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

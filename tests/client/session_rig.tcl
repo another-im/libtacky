@@ -25,7 +25,8 @@
 #   rig::h                         the live stream handle
 #
 # The server's answers come from rig::Serve, a mockstream onsend hook; its
-# behaviour is in ::rig::Server (sid, resume answer, jid, the <enabled/> max).
+# behaviour is in ::rig::Server (sid, resume answer, jid, the <enabled/> max
+# and location, the condition inside a <failed/>).
 package provide tacky::sessionrig 0.1
 package require tacky::xmpp::client
 package require tacky::mockstream
@@ -48,7 +49,7 @@ proc rig::new {args} {
     mockstream::orphans
     array unset Server
     array set Server {sid sid-1 resume resumed resume_h "" failed_h "" jid me@example.test/desk
-                      enabled 1 auto 1 max ""}
+                      enabled 1 auto 1 max "" location "" failed_cond "" resume_attr true}
     set Events {}
     set S [tacky::xmpp::session::open -command ::rig::OnEvent]
     tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
@@ -156,9 +157,12 @@ proc rig::Serve {h node} {
             if {$Server(enabled)} {
                 # A suite that sets the array itself may leave max out.
                 set m [expr {[info exists Server(max)] && $Server(max) ne "" ? " max='$Server(max)'" : ""}]
-                after 0 [list ::rig::Reply $h "<enabled xmlns='urn:xmpp:sm:3' id='$Server(sid)' resume='true'$m/>"]
+                if {[info exists Server(location)] && $Server(location) ne ""} {
+                    append m " location='$Server(location)'"
+                }
+                after 0 [list ::rig::Reply $h "<enabled xmlns='urn:xmpp:sm:3' id='$Server(sid)' resume='[ResumeAttr]'$m/>"]
             } else {
-                after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'/>"]
+                after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'>[FailedCond]</failed>"]
             }
         }
         resume {
@@ -170,12 +174,23 @@ proc rig::Serve {h node} {
                 }
                 failed {
                     set a [expr {$Server(failed_h) eq "" ? "" : " h='$Server(failed_h)'"}]
-                    after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'$a/>"]
+                    after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'$a>[FailedCond]</failed>"]
                 }
                 silent {}
             }
         }
     }
+}
+
+proc rig::ResumeAttr {} {
+    variable Server
+    expr {[info exists Server(resume_attr)] ? $Server(resume_attr) : "true"}
+}
+
+proc rig::FailedCond {} {
+    variable Server
+    if {![info exists Server(failed_cond)] || $Server(failed_cond) eq ""} { return "" }
+    return "<$Server(failed_cond) xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
 }
 
 proc rig::Reply {h xml} {

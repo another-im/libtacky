@@ -560,6 +560,14 @@ Internal
   anything changes, and `welcome_sender H WELCOME GROUP` says who signed a
   welcome and its epoch without taking it (nothing used up).
 
+- XEP-0198 audited against 1.6.3: a resume dials the `location` the
+  server's `<enabled/>` named first, once, and the configured endpoint at
+  once when that dial does not get through (§5; not for a WebSocket URL);
+  a graceful close (`account disable`, `conn close`) sends an `<a/>` of
+  what the host made durable before the footer (§4); an SM-ID over 4000
+  bytes is not kept, the stream running without resumption (§5); the
+  condition of a refused `<enable/>` or `<resume/>` is in the log (§6).
+
 Build
 - FreeBSD 15 (preliminary, PR #36): `gmake HOST=1 MEDIA_BACKEND=none
   floor` builds the crates and the Tcl extensions and the reference Tk
