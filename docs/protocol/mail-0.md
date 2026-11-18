@@ -253,16 +253,30 @@ over the bound), `resource-constraint` (too many live invites),
 
 ## Companion
 
-The user's OpenPGP clients share the account's key but not Delta Chat's
-MIME: Gajim and Profanity speak XEP-0374 (`<openpgp xmlns='urn:xmpp:openpgp:0'>`
-around a `<signcrypt/>`), Dino the older XEP-0027 (`<x
-xmlns='jabber:x:encrypted'>`, ASCII armor without its header and footer
-lines, of the body alone). The gateway holds no key, so a *companion*
-translates: a libtacky device of the user with the installation setting
-`chatmail_companion` (`ox`, any true value; `legacy` for XEP-0027;
-`both`), usually `tackyd companion` on a server. Plaintext exists only
-on the user's devices. Text and files only: no groups, reactions,
-receipts or SecureJoin from such a client.
+The user's OpenPGP clients cannot read Delta Chat's MIME: Gajim and
+Profanity speak XEP-0374 (`<openpgp xmlns='urn:xmpp:openpgp:0'>` around a
+`<signcrypt/>`), Dino the older XEP-0027 (`<x xmlns='jabber:x:encrypted'>`,
+ASCII armor without its header and footer lines, of the body alone). A
+*companion* translates between the two. There are two:
+
+- **The device companion**: a libtacky device of the user with the
+  installation setting `chatmail_companion` (`ox`, any true value; `legacy`
+  for XEP-0027; `both`). The OpenPGP client shares the account's key with
+  it; the gateway holds no key and sees no plaintext. Plaintext exists only
+  on the user's devices. Text and files only: no groups, reactions,
+  receipts or SecureJoin from such a client. The rest of this section is
+  this companion's wire.
+- **The gateway companion**: for a user with no libtacky device who opts in
+  at the gateway (its ad-hoc command). The gateway makes a key pair for the
+  user, adds its public key to the user's XEP-0373 list (beside the
+  client's own key, which it never removes) and puts it in the user's
+  Autocrypt header, so contacts encrypt to it. It decrypts the user's Delta
+  Chat mail, reads it with the same packages a device uses
+  (`tacky::xmpp::chatmail`, `tacky::xmpp::chatmail::ox`) and delivers it
+  encrypted to the client's own keys; what the client writes to a contact
+  it opens and mails encrypted to the contact. The gateway reads that
+  user's messages: the trade-off the opt-in names. None of the hints below
+  are used; the gateway's own documentation has the details.
 
 **A mail in.** For every encrypted 1:1 mail from a contact the companion
 opens (live, or from the archive since it was turned on; once per
@@ -443,7 +457,8 @@ member list unless hinted, or a key but public ones. Cleartext chat mail
 and classic mail it reads, as any mail server would. A gateway (or the
 server) can strip or replace the `Autocrypt` header of a first contact:
 the defence is SecureJoin (the fingerprint in the code) and the verified
-state the device shows.
+state the device shows. For a user who opted in to the gateway companion
+("Companion") it reads everything that user's devices would.
 
 ## Errors on a sent mail
 

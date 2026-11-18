@@ -44,5 +44,6 @@ Chat mail. A libtacky device with the installation setting
   from `chatmail contact -jid … -export 1` (field `key`).
 - Text and files only: no groups, reactions or receipts.
 
-The usual companion is `tackyd companion` on a server (docs/using.md).
+The gateway can be the companion instead, for users who opt in there
+(mail-0.md "Companion").
 
