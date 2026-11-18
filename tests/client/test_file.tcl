@@ -3979,6 +3979,79 @@ test file-sims-animation-hint {a SIMS share's <file/> with the hint is an animat
     dict get [lindex [ExtractSimsAttachments $m https://dl.example/GET/g.mp4] 0] kind
 } -result animation
 
+# --- sending one (message send_file -animation 1, since 1.3.0) -----------------
+#
+# The hint is written in every <file/> of the share: XEP-0447's (in the clear,
+# inside the OMEMO 2 envelope, a direct file's) and XEP-0385's (beside the
+# OOB, beside a legacy ciphertext). Only a GIF, a WebM or an MP4 goes so.
+
+proc anim_newest {client chat} {
+    set row [lindex [$client message messagestore get ids $chat \
+        [list [$client message messagestore maxTimestamp $chat]]] 0]
+    lindex [dict get $row content attachments] 0
+}
+
+test file-send-animation-is-read-back-as-one {a WebM sent with -animation 1 carries urn:tacky:animation:0 in its XEP-0447 and XEP-0385 <file/>s; our row and a second client's row of the same stanza are kind animation, the media type and name unchanged} \
+    {*}$file_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        $::_client conn clear
+        $::_client message send_file -chat bob@test.example.com -animation 1 \
+            -url https://dl.example/GET/cat.webm -name cat.webm -size 4096 -width 320 -height 240
+        set st [lindex [$::_client conn get_written] end]
+        set res [list \
+            [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0 file animation -ns urn:tacky:animation:0]] \
+            [llength [xsearch $st reference media-sharing file animation -ns urn:tacky:animation:0]]]
+        set mine [anim_newest $::_client bob@test.example.com]
+        lappend res [dict get $mine kind] [dict get $mine mime]
+        tacky account add -acc bob@test.example.com
+        set b [tacky client bob@test.example.com]
+        dict set st attrs from user@test.example.com/res
+        dict set st attrs to bob@test.example.com
+        $b conn feed $st
+        set theirs [anim_newest $b user@test.example.com]
+        lappend res [dict get $theirs kind] [dict get $theirs mime] [dict get $theirs name] \
+            [dict get $theirs width]
+    } -result {1 1 animation video/webm animation video/webm cat.webm 320}
+
+test file-send-animation-of-a-gif-path {a GIF on disk sent with -animation 1 is an animation row of type image/gif, uploading} \
+    {*}$file_env -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set path [file join [temporaryDirectory] anim-a.gif]
+        set fh [open $path wb]; puts -nonewline $fh GIF89a-bytes; close $fh
+        $::_client message send_file -chat bob@example.com -path $path -animation 1
+        set att [anim_newest $::_client bob@example.com]
+        file delete $path
+        list [dict get $att kind] [dict get $att mime] [dict get $att type]
+    } -result {animation image/gif image}
+
+test file-send-animation-refuses-other-types {-animation 1 on a PDF, a PNG or a voice note is refused in words and nothing is stored or sent; send_album refuses such a file too} \
+    {*}$file_env -body {
+        $::_client omemo set_enabled -jid dave@example.com -value 0
+        $::_client conn clear
+        set res {}
+        lappend res [catch {$::_client message send_file -chat dave@example.com -animation 1 \
+            -url https://dl.example/GET/report.pdf} m] $m
+        lappend res [catch {$::_client message send_file -chat dave@example.com -animation 1 \
+            -url https://dl.example/GET/p.png -mime image/png} m] $m
+        lappend res [catch {$::_client message send_file -chat dave@example.com -animation 1 \
+            -url https://dl.example/GET/v.webm -kind voice} m] $m
+        lappend res [catch {$::_client message send_album -chat dave@example.com -files [list \
+            [dict create url https://dl.example/GET/a.gif animation 1] \
+            [dict create url https://dl.example/GET/b.pdf animation 1]]} m] $m
+        lappend res [expr {[$::_client message messagestore maxTimestamp dave@example.com] in {{} 0}}] \
+            [llength [$::_client conn get_written]]
+    } -result {1 {send_file: an animation is a GIF, WebM or MP4 file, not application/pdf} 1 {send_file: an animation is a GIF, WebM or MP4 file, not image/png} 1 {send_file: an animation cannot also be a voice} 1 {send_album: an animation is a GIF, WebM or MP4 file, not application/pdf} 1 0}
+
+test file-share-nodes-carry-the-animation-hint {SfsNode (in the clear, the OMEMO 2 envelope's, a direct file's) and the legacy SIMS beside a ciphertext write the hint for an animation and only for one} \
+    {*}$file_env -body {
+        set a [dict create url https://dl.example/GET/g.mp4 name g.mp4 mime video/mp4 size 9 kind animation]
+        set v [dict replace $a kind ""]
+        lmap share [list $a $v] {
+            list [llength [xsearch [$::_client message SfsNode $share] file animation -ns urn:tacky:animation:0]] \
+                [llength [xsearch [$::_client message LegacySimsNode $share] media-sharing file animation -ns urn:tacky:animation:0]]
+        }
+    } -result {{1 1} {0 0}}
+
 
 # --- The host that answered ----------------------------------------------------
 #

@@ -5705,6 +5705,7 @@ snit::type tacky_message {
                         j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" \
                             -media-type $tMime {*}$dims
                     }
+                    if {[dict getdef $share kind ""] eq "animation"} { j #as-is [AnimationNode] }
                 }
                 j sources {
                     j reference -ns urn:xmpp:reference:0 -type data -uri $url
@@ -5787,6 +5788,7 @@ snit::type tacky_message {
                     if {[string is entier -strict $duration] && $duration > 0} {
                         j length -body $duration
                     }
+                    if {[dict get $share kind] eq "animation"} { j #as-is [AnimationNode] }
                 }
             }
         }]
@@ -5882,6 +5884,7 @@ snit::type tacky_message {
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri $dataUri \
                         -media-type $dMime {*}$dims
                 }
+                if {[dict get $share kind] eq "animation"} { j #as-is [AnimationNode] }
             }
             # A directly sent file's one source is its Jingle session
             # (XEP-0447 §2.1's <jinglepub/>): its bytes went to one device.
@@ -6487,10 +6490,23 @@ snit::type tacky_message {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
-            -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {}}
+            -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {} \
+            -animation 0}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
+        # -animation 1 (since 1.3.0, docs/protocol/animation-0.md): a GIF,
+        # a WebM or an MP4 to be drawn playing, muted and looping; its
+        # share's <file/> carries the hint. Anything else is refused now.
+        set animation [expr {[string is true -strict $opts(-animation)] && $opts(-animation)}]
+        if {$animation} {
+            if {[catch {AnimationMime $opts(-path) $opts(-url) $opts(-name) $opts(-mime) \
+                    $opts(-kind)} animMime]} {
+                error "send_file: $animMime"
+            }
+            set opts(-kind) animation
+            set opts(-mime) $animMime
+        }
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set caption [string trim [XmlText $opts(-caption)]]
         set at $opts(-at)
@@ -6505,12 +6521,17 @@ snit::type tacky_message {
         }
         # An encrypted Matrix chat carries files its own way (the Matrix
         # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
+        # The animation hint is XMPP's: a Matrix or a mail chat takes the
+        # clip as the video or picture file it is (an MTProto secret chat,
+        # above, sends it as Telegram's animated document).
+        if {$animation} { set opts(-kind) "" }
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix SendFile {*}[array get opts]]
         }
         if {[$self MailRoutes $chatJid]} {
             return [$client chatmail SendFile {*}[array get opts]]
         }
+        if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
@@ -6530,6 +6551,7 @@ snit::type tacky_message {
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) \
             -thumb-height $opts(-thumb-height) -kind $opts(-kind) -duration $opts(-duration) \
             -width $opts(-width) -height $opts(-height) -desc $opts(-desc)]
+        if {$animation} { dict set att mime $animMime }
         if {[ValidSha256 $opts(-hash)]} { dict set att sha256 $opts(-hash) }
         # The reply: on the caption when there is one, else on the file's own
         # message (XEP-0461, no quote: the body is the file's url).
@@ -6676,6 +6698,11 @@ snit::type tacky_message {
             if {[dict getdef $f url ""] eq "" && [file isfile $path] && [file size $path] == 0} {
                 error "send_album: the file is empty: [file tail $path]"
             }
+            # A file's `animation` 1 (since 1.3.0), as send_file's -animation.
+            if {[AlbumAnimation $f] && [catch {AnimationMime $path [dict getdef $f url ""] \
+                    [dict getdef $f name ""] [dict getdef $f mime ""] [dict getdef $f kind ""]} why]} {
+                error "send_album: $why"
+            }
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
@@ -6757,6 +6784,11 @@ snit::type tacky_message {
                 if {[dict exists $f $k]} { lappend sargs -$k [dict get $f $k] }
             }
             set att [ShareAttachment {*}$sargs]
+            if {[AlbumAnimation $f]} {
+                dict set att kind animation
+                dict set att mime [AnimationMime [dict getdef $f path ""] [dict getdef $f url ""] \
+                    [dict getdef $f name ""] [dict getdef $f mime ""] [dict getdef $f kind ""]]
+            }
             dict set att url [dict getdef $f url ""]
             if {$h ne ""} { dict set att sha256 $h }
             lappend atts $att
@@ -15924,6 +15956,38 @@ proc ShareAttachment {args} {
     return [dict merge $thumb [dict create path "" \
         type [attachment_kind $name] \
         name $name size $opts(-size) mime $mime]]
+}
+
+# urn:tacky:animation:0 (docs/protocol/animation-0.md, written since
+# 1.3.0): the hint in a share's <file/> that the clip is drawn playing,
+# muted and looping. The media type an animation send goes as: the path's
+# own when its extension names one, else the host's -mime, else the name's
+# (or the url's); an error in words when that is no GIF, WebM or MP4, or
+# when the file is also a note (KIND). Nothing is converted.
+proc AnimationMime {path url name mime kind} {
+    if {$kind ni {"" animation}} {
+        error "an animation cannot also be a $kind"
+    }
+    set m ""
+    if {$path ne ""} { set m [attachment_mime $path] }
+    if {$m in {"" application/octet-stream}} { set m [string tolower [string trim $mime]] }
+    if {$m eq ""} {
+        set m [attachment_mime [expr {$name ne "" ? $name : [attachment_url_name $url]}]]
+    }
+    if {$m ni {image/gif video/webm video/mp4}} {
+        error "an animation is a GIF, WebM or MP4 file, not $m"
+    }
+    return $m
+}
+
+# Whether an album file (send_album's dict) asks to go as an animation.
+proc AlbumAnimation {f} {
+    set v [dict getdef $f animation 0]
+    expr {[string is true -strict $v] && $v}
+}
+
+proc AnimationNode {} {
+    j animation -ns urn:tacky:animation:0
 }
 
 # Whether $h is a SHA-256 in base64 (XEP-0300): 32 bytes.

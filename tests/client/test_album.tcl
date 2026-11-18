@@ -89,6 +89,22 @@ test album-plain-goes-in-the-desktops-form \
         {https://up.example/a.jpg https://up.example/b.png} {1 1} 1 {sources sources} \
         pending 2 {} 1]
 
+test album-animation-file-carries-the-hint \
+    {a file with animation 1 (since 1.3.0): its share in the announcement carries urn:tacky:animation:0, the other's not; the row's attachment is kind animation} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        lassign [album_files] f1 f2
+        set f2 [dict create url https://up.example/c.mp4 name c.mp4 size 30 mime video/mp4 \
+            hash $::H2 animation 1]
+        tacky message send_album -acc $acc -chat bob@example.com -files [list $f1 $f2]
+        set a [lindex [album_messages] 0]
+        set row [album_row bob@example.com]
+        list [lmap fs [xsearch $a file-sharing -ns urn:xmpp:sfs:0] {
+                llength [xsearch $fs file animation -ns urn:tacky:animation:0] }] \
+             [lmap att [dict get $row content attachments] { dict get $att kind }]
+    } -result {{0 1} {{} animation}}
+
 test album-source-messages-mark-their-url-body-as-the-sfs-fallback \
     {each source message's url body is marked as XEP-0447's fallback (XEP-0447 3.3, interop C14)} \
     {*}$common -body {

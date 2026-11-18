@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:animation:0` (an element in a XEP-0446 `<file/>`) |
-| **Status** | Implemented (read only; written by tackygram) |
+| **Status** | Implemented (read and written; written by libtacky since v1.3.0 and by tackygram) |
 | **Since** | v1.1.15 |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`MergeFileMetadata`, which `ExtractSfsAttachments` and `ExtractSimsAttachments` call) |
+| **Code** | `tacky/xmpp/modules/message.tcl`: read by `MergeFileMetadata` (which `ExtractSfsAttachments` and `ExtractSimsAttachments` call), written by `SfsNode`, `ShareNodes` and `LegacySimsNode` for `send_file -animation` and `send_album` (`AnimationMime`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0446 (the `<file/>` it sits in), XEP-0447 or XEP-0385 (the share) |
 
@@ -30,6 +30,9 @@ Requirements:
 ## 2. Version history
 
 - v1.1.15: first version.
+- v1.3.0: libtacky writes it too (`message send_file -animation 1`, an
+  album file's `animation` 1), on image/gif, video/webm and video/mp4
+  only. The wire format is unchanged.
 
 No XEP has the meaning. XEP-0446 describes a file (type, name, date, size,
 hashes, description, pixels, length, thumbnail) and says nothing of how it
@@ -72,9 +75,30 @@ An empty element, a child of the XEP-0446 `<file/>` of a share:
 
 ## 4. Processing
 
-Sender: libtacky writes no hint today. tackygram adds it to the share of a
-Telegram animation (its engine's medium `animation`: a document with
-`documentAttributeAnimated` that is a video, or an `image/gif`).
+Sender:
+
+- libtacky (since 1.3.0) adds it when the host sends a file with
+  `message send_file -animation 1`, or an album file with `animation` 1.
+  The file goes as it is, never converted, and only a file whose media
+  type is `image/gif`, `video/webm` or `video/mp4` goes so (the path's
+  extension, else the host's `mime`, else the name's or the url's); any
+  other type, or a voice or video note, is refused before anything is
+  stored or sent. WebM is the form to prefer when a host has the choice.
+- It is written in every `<file/>` of the share: the XEP-0447 one (in
+  the clear, inside the OMEMO 2 envelope, a direct file's announcement)
+  and the XEP-0385 one beside the OOB. Beside a legacy OMEMO (0.3)
+  ciphertext it goes only with the rest of the cleartext metadata
+  (`legacy_file_metadata` 1); with that off a 0.3 reader gets the
+  aesgcm:// body alone and sees a plain file.
+- Our own row's attachment is `kind` `animation`, as the receiver's is,
+  so a retry or a forward of it carries the hint again.
+- The hint is XMPP's: an MTProto secret chat sends the clip as
+  Telegram's animated document (`documentAttributeAnimated`), an
+  encrypted Matrix chat and a mail chat as the plain video or picture
+  file. An OTR secret chat carries no file.
+- tackygram adds it to the share of a Telegram animation (its engine's
+  medium `animation`: a document with `documentAttributeAnimated` that is
+  a video, or an `image/gif`).
 
 Receiver (`message.tcl MergeFileMetadata`):
 

@@ -1093,6 +1093,22 @@ test mtproto-stickers-and-gifs-arrive-as-such \
         }
     } -result {{1 image/webp {}} {1 video/webm {}} {1 application/x-tgsticker {}} {0 image/gif animation}}
 
+test mtproto-send-file-animation-goes-as-an-animated-document \
+    {send_file -animation 1 of a WebM (since 1.3.0) goes as Telegram's animated video: our row and the peer's are kind animation; a PDF with -animation is refused before any row} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send_file -chat $cjid -path [::mtg::mkfile g.webm [string repeat w 64]] -animation 1
+        ::mtg::pump
+        set mine [lindex [dict get [lindex [::mtg::rows c $cjid] end] attachments] 0]
+        set theirs [lindex [dict get [lindex [::mtg::rows d $rjid] end] attachments] 0]
+        set n [llength [::mtg::rows c $cjid]]
+        set e [catch {c message send_file -chat $cjid -path [::mtg::mkfile d.pdf [string repeat p 64]] \
+            -animation 1} m]
+        list [dict get $mine kind] [dict get $theirs kind] [dict get $theirs mime] $e $m \
+            [expr {[llength [::mtg::rows c $cjid]] == $n}]
+    } -result {animation animation video/webm 1 {send_file: an animation is a GIF, WebM or MP4 file, not application/pdf} 1}
+
 # ---- durability (AUDIT 2026-10-25 #1, #8) -------------------------------------
 
 # Every secret-chat iq a device writes to the gateway (a result, an error, a

@@ -1062,6 +1062,20 @@ test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
             [lmap r [lrange [::mxg::rows c $::mxg::BOBJID] end-1 end] { dict get $r body }]
     } -result {2 m.image 800 80 1 {m.file m.file} {a.txt {two files}} {a.txt b.txt} {{} {two files}}}
 
+test matrix-an-animation-goes-as-the-video-it-is \
+    {send_file -animation 1 of a WebM into the encrypted DM (since 1.3.0): the hint is XMPP's, so an m.video of video/webm as before and our row a plain video file} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile cat.webm [string repeat W 300]] \
+            -animation 1
+        ::mxg::pump
+        set c [lindex [lindex [::mxg::peer::read BOBPHONEAA] end] 1]
+        set att [lindex [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] attachments] 0]
+        list [expr {[llength [::mxg::peer::read BOBPHONEAA]] - $n}] [::mxg::M jval $c msgtype] \
+            [::mxg::M jval $c info mimetype] [dict get $att kind] [dict get $att mime]
+    } -result {1 m.video video/webm {} video/webm}
+
 test matrix-a-caption-is-the-file-events-body \
     {send_file -caption in the encrypted DM (MSC2530, since 1.3.0): one m.file whose body is the caption and filename the name, the reply on it as m.in_reply_to, no text after it; the row's body is the caption, and our other device's carbon row too} \
     {*}$::mxg::common -body {
