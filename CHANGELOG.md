@@ -13,7 +13,10 @@ Host-visible
   while the signing key is not one SecureJoin verified; a mail this
   device cannot open (no key yet, not fetched, not decrypted) is the
   notice `unreadable:urn:xmpp:openpgp:0`, no lock. Installation
-  setting `mail_enabled` (unset is on).
+  setting `mail_enabled` (unset is on). A build with `WITH_OPENPGP=0`
+  advertises neither `urn:tacky:mail:0` nor the XEP-0373 key list's
+  `+notify`, and `ox ensure`/`backup`/`restore`, `chatmail invite`,
+  `join` and the group verbs answer `{TACKY NOT_BUILT openpgp}`.
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`

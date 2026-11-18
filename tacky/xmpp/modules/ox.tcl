@@ -34,7 +34,7 @@
 #       this device has no secret for: `restore` or a verified device brings it)
 #   ensure ?-command?            the key made and published when the account
 #       has none -> its fingerprint; {OX ELSEWHERE} when PEP lists another
-#       device's key, {OX NOT_BUILT} without OpenPGP
+#       device's key, {TACKY NOT_BUILT openpgp} without OpenPGP
 #   backup ?-command?            a new backup code, the secret key under it on
 #       the 5 node -> {code CODE fpr FPR}; the code is shown once, never kept
 #   restore -code CODE ?-command?  the 5 node read and opened with CODE, the
@@ -97,12 +97,17 @@ snit::type tacky_ox {
         set store [$client store]
         set accountId [$client account_id]
         catch {package require tacky::crypto}
-        set Crypto [expr {[info commands ::tacky::crypto::openpgp] ne ""}]
+        # tacky::crypto has the ensemble in every build; `available` says
+        # whether the build carries OpenPGP (WITH_OPENPGP). The suites'
+        # stand-in has no `available` and is the binding.
+        set Crypto [expr {[info commands ::tacky::crypto::openpgp] ne ""
+            && ([catch {::tacky::crypto::openpgp available} a] || $a == 1)}]
         $self Load
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client pubsub handler $::tacky::xmpp::client::ox::NODE_LIST -own-only [mymethod OnListEvent]
-        $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify
+        # A build without OpenPGP reads no key list (WITH_OPENPGP=0).
+        if {$Crypto} { $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify }
         catch {
             set SecretList [$client pte_seal sync openpgp-secret \
                 -node $::tacky::xmpp::client::ox::NS_SYNC \
@@ -251,6 +256,7 @@ snit::type tacky_ox {
     # ?-command C? ?-onerror E?` is the same with its options.
     method ensure {args} {
         if {[string index [lindex $args 0] 0] eq "-"} {
+            $self NotBuilt ensure
             set cmd [dict getdef $args -command ""]
             set onerror [tacky_onerror $client ox ensure $cmd [dict getdef $args -onerror ""]]
             if {$cmd eq ""} { set cmd [list apply {{f} {}}] }
@@ -282,6 +288,12 @@ snit::type tacky_ox {
         } else {
             $self MakeOrRefuse $PepFpr
         }
+    }
+
+    # A host's verb in a build without OpenPGP: errorcode {TACKY NOT_BUILT
+    # openpgp}, as every protocol left out answers.
+    method NotBuilt {verb} {
+        if {!$Crypto} { ::tacky::core::build::refuse "ox $verb" openpgp }
     }
 
     method Refused {onerror text} {
@@ -450,6 +462,7 @@ snit::type tacky_ox {
     }
 
     method backup {args} {
+        $self NotBuilt backup
         set cmd [dict getdef $args -command ""]
         set onerror [tacky_onerror $client ox backup $cmd [dict getdef $args -onerror ""]]
         if {![$self Usable]} {
@@ -482,6 +495,7 @@ snit::type tacky_ox {
     }
 
     method restore {args} {
+        $self NotBuilt restore
         set cmd [dict getdef $args -command ""]
         set onerror [tacky_onerror $client ox restore $cmd [dict getdef $args -onerror ""]]
         set code [string toupper [string map {" " "" - ""} [dict getdef $args -code ""]]]

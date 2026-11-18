@@ -112,7 +112,11 @@ snit::type tacky_chatmail {
         set accountId [$client account_id]
         package require tacky::xmpp::chatmail
         catch {package require tacky::crypto}
-        set Crypto [expr {[info commands ::tacky::crypto::openpgp] ne ""}]
+        # tacky::crypto has the ensemble in every build; `available` says
+        # whether the build carries OpenPGP (WITH_OPENPGP). The suites'
+        # stand-in has no `available` and is the binding.
+        set Crypto [expr {[info commands ::tacky::crypto::openpgp] ne ""
+            && ([catch {::tacky::crypto::openpgp available} a] || $a == 1)}]
         $self Load
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
@@ -185,8 +189,10 @@ snit::type tacky_chatmail {
         catch {set v [tacky_setting_get $client mail_enabled 1]}
         expr {$v ne "0"}
     }
+    # Not while the build has no OpenPGP (WITH_OPENPGP=0): a device that
+    # cannot read mail does not say it does.
     method Advertise {} {
-        if {[$self Enabled]} {
+        if {$Crypto && [$self Enabled]} {
             $client caps addFeature $::tacky::xmpp::client::chatmail::NS
         } else {
             $client caps removeFeature $::tacky::xmpp::client::chatmail::NS
@@ -1114,8 +1120,14 @@ snit::type tacky_chatmail {
         $self WriteMail [$self ContactJid $addr] chat $msgid [list $addr] {} $ct "" "" ""
     }
 
+    # A verb that needs OpenPGP, in a build without it: errorcode {TACKY
+    # NOT_BUILT openpgp}, as every protocol left out answers.
+    method NotBuilt {verb} {
+        if {!$Crypto} { ::tacky::core::build::refuse "chatmail $verb" openpgp }
+    }
+
     tackymethod invite {args} {
-        if {!$Crypto} { error "chatmail invite: OpenPGP is not in this build" }
+        $self NotBuilt invite
         set fpr [$client ox fingerprint]
         if {$fpr eq ""} {
             return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
@@ -1155,7 +1167,7 @@ snit::type tacky_chatmail {
     }
 
     tackymethod join {args} {
-        if {!$Crypto} { error "chatmail join: OpenPGP is not in this build" }
+        $self NotBuilt join
         set c [::tacky::xmpp::chatmail::securejoin parse [dict get $args -code]]
         if {[dict get $c inv] eq ""} {
             return -code error -errorcode {CHATMAIL REFUSED v3} \
@@ -1714,7 +1726,7 @@ snit::type tacky_chatmail {
     # ================================================================ groups (ours)
 
     tackymethod create_group {args} {
-        if {!$Crypto} { error "chatmail create_group: OpenPGP is not in this build" }
+        $self NotBuilt create_group
         set name [string trim [dict get $args -name]]
         if {$name eq ""} { error "chatmail create_group: a group needs a name" }
         set domain ""
@@ -1762,6 +1774,7 @@ snit::type tacky_chatmail {
     }
 
     tackymethod add_member {args} {
+        $self NotBuilt add_member
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail add_member: no Delta Chat group" }
         set gid [$self GroupId $gid]
@@ -1772,6 +1785,7 @@ snit::type tacky_chatmail {
     }
 
     tackymethod remove_member {args} {
+        $self NotBuilt remove_member
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail remove_member: no Delta Chat group" }
         set gid [$self GroupId $gid]
@@ -1791,6 +1805,7 @@ snit::type tacky_chatmail {
     # The group's new name: Chat-Group-Name-Changed (the old name) to every
     # member, the room's name hinted.
     tackymethod rename_group {args} {
+        $self NotBuilt rename_group
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail rename_group: no Delta Chat group" }
         set gid [$self GroupId $gid]
@@ -1813,6 +1828,7 @@ snit::type tacky_chatmail {
     # Chat-Group-Avatar with the image attached, or Chat-Group-Avatar: 0;
     # the room's avatar hinted.
     tackymethod set_group_avatar {args} {
+        $self NotBuilt set_group_avatar
         set gid [$self GidOf [dict get $args -room]]
         if {$gid eq ""} { error "chatmail set_group_avatar: no Delta Chat group" }
         set gid [$self GroupId $gid]

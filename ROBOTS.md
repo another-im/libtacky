@@ -440,8 +440,15 @@ notice), the mtproto and matrixrtc modules are not installed (as mtproto in
 the browser worker: no `urn:tacky:matrix-rtc:0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
-`test_matrixrtc_off.tcl`). The rig's `device-nortc` profile (design §7) is
-the server lane's.
+`test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
+feature of tacky-crypto, not a binding, so its ensemble is there in every
+build and `openpgp available` says 0: the ox and chatmail modules stay,
+advertise neither `urn:tacky:mail:0` nor the key list's `+notify`, keep a
+mail as the `unreadable:urn:xmpp:openpgp:0` notice, and answer `{TACKY
+NOT_BUILT openpgp}` to each verb that needs a key (ox `ensure`, `backup`,
+`restore`; chatmail `invite`, `join` and the group verbs), while `status`
+and the other reads answer with `built` 0. The rig's `device-nortc` profile
+(design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
 by the OMEMO identity, so without OMEMO they are not synced. A suite that
