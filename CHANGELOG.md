@@ -17,6 +17,17 @@ Host-visible
   advertises neither `urn:tacky:mail:0` nor the XEP-0373 key list's
   `+notify`, and `ox ensure`/`backup`/`restore`, `chatmail invite`,
   `join` and the group verbs answer `{TACKY NOT_BUILT openpgp}`.
+- XEP-0374 (module `ox`): `<signcrypt/>` messages composed and opened
+  with the account's key; a received 1:1 one is an `openpgp` row; disco
+  `urn:xmpp:openpgp:0` where OpenPGP is built.
+- Delta Chat companion mode: installation setting `chatmail_companion`
+  (`ox`, `legacy` or `both`; unset is off) makes the device translate
+  between the gateway and the user's XEP-0374 or XEP-0027 client
+  (mail-0.md "Companion"; hints `<relay/>` and `<contactkey/>`).
+  `chatmail contact -export 1` answers the contact's key armored (`key`).
+  `tackyd companion run` runs such a device headless (docs/using.md).
+  A device with mail on drops an OpenPGP message without `<mail/>` from
+  or to a gateway: the mail is the row.
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes
   it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
