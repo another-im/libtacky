@@ -1085,6 +1085,25 @@ reads made before the mark keeps it. A secret chat's mark stays here.
 Whether the built-in `unread` tag should take marked chats is the hosts'
 call (they apply TagFilter themselves); not done.
 
+**Chat styles (2026-11-18, since 1.3.0).** The user: "synced per-chat
+selectable wallpapers/styles, signed and sealed; where do we store the
+wallpaper?" (design: chatstyle-design-1.3.md, round r13 lane CS). One
+synced list of pte_seal's, urn:tacky:chatstyle:0, kept by chatsync.tcl
+beside the mute list and the pins: always sealed, signed, read under
+`-signer verified`, last stamp wins. The picture is not in PEP: an item is
+bounded by the stanza and read by every device at every connect, so the
+bytes go encrypted (a fresh AES-256-GCM key, as an OMEMO media share) to
+the personal storage, which exists for the user's own files that must not
+expire, and only the aesgcm:// URL rides in the sealed item; a fetch takes
+only a host of the account's own services (storage-0.md §6), checks the
+hash and keeps the file as any OMEMO file. "Transient service plus keep"
+is the fallback when the storage refuses the upload: keep is the storage
+service's own command, so with no storage service there is neither and
+the call says "no personal storage". Own-account only: a "set for both"
+would be a message payload and another trust question, not asked. The row
+carries the chat's own style; the default stays a separate entry the host
+folds in (no copy of the default on every row).
+
 **Social feeds (2026-11-17, since 1.3.0).** Round r13's lane SOC. The
 posts of the feeds the account reads as its own (its microblog, a
 contact's, one followed) are kept in the existing pep_items table (the

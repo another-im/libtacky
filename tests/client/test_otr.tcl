@@ -562,21 +562,24 @@ test otr-a-whitespace-tag-is-a-request \
 # ---- this device's alone ---------------------------------------------------------
 
 test otr-secret-chats-are-kept-out-of-every-sync \
-    {a secret chat's draft is not published, its mute not in the mute list, its pin not in the synced pins} \
+    {a secret chat's draft is not published, its mute not in the mute list, its pin not in the synced pins, its style not in the synced styles (and the list not stamped for it)} \
     {*}$::otrt::common -body {
         ::otrt::ake
         c conn clear
         c chatsync draft -jid $::otrt::RFULL -text "secret draft"
         c chatsync mute -jid $::otrt::RFULL -muted 1
         c chatlist pin -jid $::otrt::RFULL
+        c chatsync set_style -jid $::otrt::RFULL -wallpaper plain
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }
         }]]
         lassign [c chatlist PinsItem] ts xml
+        lassign [c chatsync StylesItem] sts sxml
         list [string match "*$::otrt::RFULL*" $written] [string match "*$::otrt::RFULL*" $xml] \
             [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RFULL] draft] \
-            [dict get [::otrt::entry c $::otrt::RFULL] muted]
-    } -result {0 0 1 {secret draft} 1}
+            [dict get [::otrt::entry c $::otrt::RFULL] muted] [string match "*$::otrt::RFULL*" $sxml] \
+            [dict get [::otrt::entry c $::otrt::RFULL] style] $sts
+    } -result {0 0 1 {secret draft} 1 0 {wallpaper plain} 0}
 
 test otr-a-secret-chat-pin-moves-and-stays-here \
     {a secret chat's pin moves among the synced ones (chatlist move) and still stays out of the synced pins, which keep their own order} \
