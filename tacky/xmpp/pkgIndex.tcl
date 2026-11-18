@@ -40,3 +40,7 @@ package ifneeded tacky::xmpp::matrix 0.1 [list source [file join $dir matrix.tcl
 # Autocrypt, SecureJoin's codes and steps, groups; no XMPP in it, the OpenPGP
 # layer the module's (modules/chatmail.tcl, docs/protocol/mail-0.md).
 package ifneeded tacky::xmpp::chatmail 0.1 [list source [file join $dir chatmail chatmail.tcl]]
+# XEP-0374 and XEP-0027, the OpenPGP forms of XMPP clients (chatmail/ox.tcl):
+# keys and bytes in, nodes out; no session, no client, no store. The ox and
+# chatmail modules use it with the account's key, a gateway with its own.
+package ifneeded tacky::xmpp::chatmail::ox 0.1 [list source [file join $dir chatmail ox.tcl]]

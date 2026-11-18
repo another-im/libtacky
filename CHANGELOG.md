@@ -25,9 +25,13 @@ Host-visible
   between the gateway and the user's XEP-0374 or XEP-0027 client
   (mail-0.md "Companion"; hints `<relay/>` and `<contactkey/>`).
   `chatmail contact -export 1` answers the contact's key armored (`key`).
-  `tackyd companion run` runs such a device headless (docs/using.md).
   A device with mail on drops an OpenPGP message without `<mail/>` from
   or to a gateway: the mail is the row.
+- Packages with no XMPP session for a gateway's companion: `tacky::xmpp::chatmail`
+  gains `decrypt` (a mail opened and read with the rules of who signed it);
+  the new `tacky::xmpp::chatmail::ox` holds XEP-0374 `signcrypt`/`opencrypt`
+  and XEP-0027's `legacy_encrypt`/`legacy_decrypt` on keys and bytes. The
+  modules call them; both are in the handbook's Tcl reference.
 - `tacky::crypto::openpgp encrypt -format auto|v1|v2` (C ABI: flags in
   `compress`, `TACKY_CRYPTO_OPENPGP_V1`/`_V2`): `v1` writes v3 PKESKs
   naming the key ids and SEIPDv1 AES-256, what GnuPG reads; XEP-0374 and

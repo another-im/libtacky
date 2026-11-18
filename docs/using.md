@@ -80,28 +80,7 @@ used, and extra headers and pings are not available.
 
 `make tackyd` builds `dist/tackyd`, the same library running a Tcl program
 with no UI: `tackyd SCRIPT ?ARG ...?`, or one of the programs it carries,
-`tackyd directory`, `tackyd stickers` and `tackyd companion`.
-
-**A Delta Chat companion.** `tackyd companion run` signs in as the user
-beside their OpenPGP client and translates between the domain's Delta
-Chat gateway and it (docs/modules/chatmail.md, "Companion"):
-
-    tackyd companion run -acc ann@example.net -password-file ~/.ann-pass \
-        -data-dir /var/lib/companion/ann -mode ox -backup-code-file ~/.ann-code
-
-- `-mode`: `ox` for XEP-0374 clients (Gajim, Profanity, the default),
-  `legacy` for XEP-0027 (Dino), `both`. It sets `chatmail_companion`.
-- The account's OpenPGP key must be on the companion: `-backup-code-file`
-  (the code from `ox backup`) restores it when the device has none, or
-  verify the companion from another device.
-- `-data-dir` keeps the device across restarts. Without it each start is a
-  new device, and mail that came while it was stopped is not relayed.
-- `-password`, `-backup-code` and the environment variables
-  `TACKY_COMPANION_PASSWORD`, `TACKY_COMPANION_BACKUP_CODE` work too; files
-  keep secrets off the command line. `-tls-ca`, `-connect-host` and
-  `-connect-port` are for a test server.
-- It runs until stopped and logs to stderr. Exit 2 is a usage error, 1 a
-  sign-in the server refused.
+`tackyd directory` and `tackyd stickers`.
 
 ## Storage layout
 

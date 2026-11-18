@@ -10,8 +10,8 @@
 # with a zip appended runs the zip's main.tcl from //zipfs:/main, every
 # argument the program's (one that looks like an option too), sourcing its
 # siblings; a zip without main.tcl leaves the copy a plain tackyd; a bare
-# name runs the image's program of that name (stickers, companion) unless a file of
-# that name is there.
+# name runs the image's program of that name (stickers) unless a file of that
+# name is there.
 
 set bin [file normalize [lindex $argv 0]]
 set dir [file join [file tempdir] tackyd-program-[pid]]
@@ -136,16 +136,11 @@ check "and a -dir that is not there (exit 1, before any sign-in)" \
 file mkdir $dir/noimages
 lassign [run $bin stickers publish -acc a@example.test -password p -dir $dir/noimages -name N] status out
 check "and a -dir with no images (exit 1)" {$status == 1 && [string match "*no images*" $out]}
-puts "-- a program of the image: companion"
-lassign [run $bin companion] status out
-check "tackyd companion: its usage, exit 2" {$status == 2 && [string match "usage: tackyd companion run*" $out]}
-lassign [run $bin companion run -acc nobody -password p] status out
-check "tackyd companion run refuses an -acc that is no bare JID (exit 2)" \
-    {$status == 2 && [string match "*-acc must be a bare JID*" $out]}
-lassign [run $bin companion run -acc a@example.test -password p -mode dino] status out
-check "and a -mode that is not ox, legacy or both (exit 2)" {$status == 2 && [string match "*-mode is ox, legacy or both*" $out]}
-lassign [run $bin companion run -acc a@example.test] status out
-check "and no password (exit 2)" {$status == 2 && [string match "*give -password*" $out]}
+puts "-- the no-XMPP chatmail packages in a bare tackyd"
+lassign [run $bin [file join [file dirname [file normalize [info script]]] tcl test_chatmail_package.tcl]] status out
+check "tacky::xmpp::chatmail and ::ox with tacky::crypto only: round trips (tests/tcl/test_chatmail_package.tcl)" \
+    {$status == 0 && [string match "*, 0 failed" $out]}
+if {$status != 0} { puts $out }
 lassign [run $bin nosuchprogram] status out
 check "a bare name the image does not carry is a script name" {$status != 0 && [string match "*nosuchprogram*" $out]}
 set old [pwd]
