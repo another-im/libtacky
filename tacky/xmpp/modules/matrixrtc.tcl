@@ -1323,7 +1323,7 @@ snit::type tacky_matrixrtc {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
-            camera $video muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {}]
         $self Touch $jid
@@ -2115,6 +2115,7 @@ snit::type tacky_matrixrtc {
         switch -- [dict get $ev type] {
             localDescription {
                 if {$which eq "pub"} {
+                    $self CameraOffered $jid [dict get $ev sdp]
                     $self Lk session offer $lk [dict get $ev sdp]
                 } else {
                     $self Lk session answer $lk [dict get $ev sdp]
@@ -2131,6 +2132,13 @@ snit::type tacky_matrixrtc {
             videoChannel { $self OnVideoChannel $jid $which $ev }
             connectionState {
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
+            }
+            error {
+                # The page could not add the camera it was asked for
+                # (<MediaAddVideo>: getUserMedia refused): AddCamera's.
+                if {$which eq "pub" && [dict get $Sess $jid adding] ne ""} {
+                    $self CameraFailed $jid [dict getdef $ev reason ""]
+                }
             }
             frameCryptorState {
                 catch {::tacky::media::e2ee::frame_state $jid $ev}
@@ -2689,6 +2697,11 @@ snit::type tacky_matrixrtc {
         if {![dict exists $Sess $jid]} return
         set on [expr {$opts(-on) ? 1 : 0}]
         set pc [$self Pc $jid pub]
+        if {[dict get $Sess $jid adding] ne ""} {
+            # The camera being added (AddCamera): what it comes up as.
+            dict set Sess $jid adding $on
+            return
+        }
         if {$on && ![dict get $Sess $jid video] && $pc ne ""} {
             $self AddCamera $jid $pc
             return
@@ -2708,11 +2721,17 @@ snit::type tacky_matrixrtc {
 
     # The camera on in a call joined without video: a sendonly video
     # track on the publisher, our camera on it, its frames through the
-    # call's E2EE, the track announced to the SFU, and the publisher's new
-    # offer (the session sends it once the SFU published the track). Only
-    # on a backend that renegotiates a pc that is up (webrtc, the page:
-    # it adds the camera on <MediaAddVideo>); another warns and stays
-    # without.
+    # call's E2EE, and the publisher's new offer. Only on a backend that
+    # renegotiates a pc that is up (webrtc, the page: it adds the camera
+    # on <MediaAddVideo>); another warns and stays without. Since 1.3.0
+    # the track is announced to the SFU, and the state's video and camera
+    # turned on, only once the publisher's offer carries the video
+    # (CameraOffered; the session sends that offer once the SFU published
+    # the track): until then `adding` holds the camera wanted (set_video
+    # meanwhile changes it). A backend that reports a failure instead
+    # (the page's getUserMedia refused, `calls media_failed`), or an offer
+    # with no video in it, leaves the camera off with a <Warning>
+    # (CameraFailed).
     method AddCamera {jid pc} {
         if {[dict getdef [dict get $Sess $jid screen] native 0]} {
             # The native backends' pc has one video sender, the screen's.
@@ -2728,15 +2747,60 @@ snit::type tacky_matrixrtc {
             $self Touch $jid
             return
         }
-        dict set Sess $jid video 1
-        dict set Sess $jid camera 1
         if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
+        dict set Sess $jid adding 1
         $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
         $self E2ee bind $jid $pc video -direction send
-        $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera -muted 0
         $self MediaCatch $jid setLocalDescription $pc -type offer
-        $self Flush $jid
+    }
+
+    # The publisher's offer SDP while a camera is being added: with a
+    # video line that sends (one more than a shared screen's), the camera
+    # is in (the track announced to the SFU ahead of this offer, muted
+    # when set_video turned it off meanwhile); without, the backend did
+    # not add it.
+    method CameraOffered {jid sdp} {
+        set want [dict get $Sess $jid adding]
+        if {$want eq ""} return
+        # A screen shared already sends one video line of its own.
+        if {[SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} {
+            $self CameraFailed $jid ""
+            return
+        }
+        dict set Sess $jid adding ""
+        dict set Sess $jid video 1
+        dict set Sess $jid camera $want
+        if {!$want} { $self MediaCatch $jid setVideoEnabled [$self Pc $jid pub] -on 0 }
+        $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
+            -muted [expr {!$want}]
         $self Touch $jid
+    }
+
+    method CameraFailed {jid reason} {
+        dict set Sess $jid adding ""
+        dict set Sess $jid camera 0
+        set w "the camera could not be added to the call"
+        if {$reason ne ""} { append w ": $reason" }
+        dict set Sess $jid warning $w
+        $client emit groupcall <Warning> -jid $jid -reason $w -kind matrixrtc
+        $self Touch $jid
+    }
+
+    # How many of an SDP's m=video lines send: a port, not inactive or
+    # recvonly.
+    proc SdpVideoSends {sdp} {
+        set n 0
+        set in 0
+        foreach line [split [string map {"\r" ""} $sdp] \n] {
+            if {[string match m=* $line]} {
+                if {$in} { incr n }
+                set in [expr {[string match m=video* $line] && [lindex [split $line] 1] ne "0"}]
+            } elseif {$in && $line in {a=inactive a=recvonly}} {
+                set in 0
+            }
+        }
+        if {$in} { incr n }
+        return $n
     }
 
     # groupcall set_mute (since 1.3.0): our microphone off or on. The

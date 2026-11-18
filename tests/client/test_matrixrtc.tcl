@@ -1527,23 +1527,78 @@ test matrixrtc-on-the-page-a-reported-track-is-the-participants-stream \
     } -match glob -result [list pg-5 "*$::mxg::BOB:BOBPHONEAA*"]
 
 test matrixrtc-the-camera-on-in-an-audio-call-is-added \
-    {set_video -on 1 in a call joined without video, on a backend that renegotiates: a sendonly video track on the publisher with our camera, announced to the SFU unmuted, and the publisher's new offer; the state's video and camera on} \
+    {set_video -on 1 in a call joined without video, on a backend that renegotiates: a sendonly video track on the publisher with our camera and the publisher's new offer; the track is announced to the SFU, unmuted, and the state's video and camera are on only once that offer carries the video} \
     {*}$::mxr::env -body {
         mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
         ::tacky::media open mock
         ::mxr::joined
         lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
         set before [llength [mockmedia::calls SetLocalDescription]]
+        set tracks [llength [::mxr::lk::calls session add_track]]
         c groupcall set_video -jid $::mxg::BOBJID -on 1
         ::mxg::pump
         set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
-        string map [list $pub PUB] [list [lmap c [mockmedia::calls AddTrack] { lrange $c 0 1 }] \
+        set out [string map [list $pub PUB] [list [lmap c [mockmedia::calls AddTrack] { lrange $c 0 1 }] \
             [lindex [mockmedia::calls AddTrack] end end] \
             [lmap c [mockmedia::calls AttachVideoSender] { lindex $c 0 }] \
-            [lrange [lindex [::mxr::lk::calls session add_track] end] 1 end] \
             [lrange [mockmedia::calls SetLocalDescription] $before end] \
-            [dict get $st video] [dict get $st camera]]
-    } -result {{{PUB audio} {PUB video}} sendonly PUB {-cid video -kind video -source camera -muted 0} {{PUB -sdp {} -type offer}} 1 1}
+            [llength [lrange [::mxr::lk::calls session add_track] $tracks end]] \
+            [dict get $st video] [dict get $st camera]]]
+        # The backend's offer with the camera in it.
+        mockmedia::drive localDescription $pub "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n" offer
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        lappend out [lmap c [lrange [::mxr::lk::calls session add_track] $tracks end] { lrange $c 1 end }] \
+            [dict get $st video] [dict get $st camera] [llength [::mxr::lk::calls session offer]]
+    } -result {{{PUB audio} {PUB video}} sendonly PUB {{PUB -sdp {} -type offer}} 0 0 0 {{-cid video -kind video -source camera -muted 0}} 1 1 1}
+
+test matrixrtc-a-camera-turned-off-while-being-added-comes-up-muted \
+    {set_video -on 0 after -on 1 while the backend adds the camera: once the offer carries it, the track is announced muted and the camera disabled; the state's video on, camera off} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        mockmedia::drive localDescription $pub "v=0\r\nm=audio 9 X 111\r\nm=video 9 X 96\r\na=sendonly\r\n" offer
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        string map [list $pub PUB] [list [lrange [lindex [::mxr::lk::calls session add_track] end] 1 end] \
+            [mockmedia::calls SetVideoEnabled] [dict get $st video] [dict get $st camera] \
+            [llength [mockmedia::calls AddTrack]]]
+    } -result {{-cid video -kind video -source camera -muted 1} {{PUB -on 0}} 1 0 2}
+
+test matrixrtc-a-camera-the-backend-could-not-add-stays-off \
+    {the backend reporting a failure while it adds the camera (the page's media_failed: getUserMedia refused), or an offer with no video line that sends: nothing announced to the SFU, the camera off, a <Warning>; the camera may be asked for again} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set tracks [llength [::mxr::lk::calls session add_track]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::tacky::media::emit $pub error reason "Permission denied"
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        set out [list [llength [lrange [::mxr::lk::calls session add_track] $tracks end]] \
+            [dict get $st video] [dict get $st camera] [lmap e [::mxr::ev <Warning>] { dict get $e -reason }]]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        mockmedia::drive localDescription $pub "v=0\r\nm=audio 9 X 111\r\nm=video 0 X 96\r\n" offer
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        lappend out [llength [lrange [::mxr::lk::calls session add_track] $tracks end]] \
+            [dict get $st camera] [llength [::mxr::ev <Warning>]] \
+            [llength [lmap c [mockmedia::calls AddTrack] { if {[lindex $c 1] ne "video"} continue; set c }]]
+    } -result {0 0 0 {{the camera could not be added to the call: Permission denied}} 0 0 2 2}
+
+test matrixrtc-the-sdp-video-lines-that-send {SdpVideoSends counts the m=video lines with a port that are not inactive or recvonly} -body {
+    list [::mxr::P SdpVideoSends "v=0\r\nm=audio 9 X 111\r\nm=video 9 X 96\r\na=sendonly\r\n"] \
+        [::mxr::P SdpVideoSends "m=video 0 X 96\r\nm=video 9 X 96\r\na=inactive\r\nm=video 9 X 96\r\na=recvonly\r\n"] \
+        [::mxr::P SdpVideoSends "m=video 9 X 96\nm=audio 9 X 111\nm=video 9 X 97\n"] \
+        [::mxr::P SdpVideoSends ""]
+} -result {1 0 2 0}
 
 test matrixrtc-set-mute-silences-the-mic-and-tells-the-sfu \
     {set_mute takes the publisher's capture gain to zero (and back) and, once the SFU published our audio track, mutes and unmutes that track at the SFU; the state's muted follows; the same value again does nothing; nothing outside a call} \

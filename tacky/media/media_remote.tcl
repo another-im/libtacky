@@ -27,7 +27,8 @@
 #   calls <MediaAddVideo>  -sid $sid   (since 1.3.0)
 #     -> an SFU publisher opened without video: add the camera send-only
 #        and report the new offer with `calls local_description` (the
-#        camera turned on mid-call)
+#        camera turned on mid-call); a page that cannot (getUserMedia
+#        refused) reports `calls media_failed` for the sid instead
 #   calls <MediaAddScreen> -sid $sid   (since 1.3.0)
 #     -> an SFU publisher: share a screen the user picks (getDisplayMedia)
 #        as one more send-only video track, its msid track id `screen`,
