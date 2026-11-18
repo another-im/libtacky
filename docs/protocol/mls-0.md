@@ -280,8 +280,13 @@ valid commit: one of this group's, for this epoch, from a member, which
 the device applies), that one counts: the device's own is dropped and its
 change made again on the new epoch. A commit that does not apply drops
 nothing: it may be anyone's garbage, and the device's own still comes
-back and counts. What the user sends while a commit is pending, or before
-the group exists, waits and goes out sealed afterwards. Messages of up to
+back and counts. The pending commit and the welcomes it owes are kept
+across a restart, so the room's echo still counts and the welcomes go.
+A commit the room does not hand back (lost on the way) is written again,
+the same bytes, after 30 s, 1, 2, 4 and 8 minutes; then it is dropped
+and its change made again. What the user sends while a commit is
+pending, or before the group exists, waits and goes out sealed
+afterwards. Messages of up to
 8 past epochs still open.
 
 Two devices that make the room's group at once each send a first commit.

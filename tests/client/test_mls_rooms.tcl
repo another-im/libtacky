@@ -39,12 +39,14 @@ set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     array unset ::mls_dev
     set ::tacky_mls::ADD_MAX 32
     set ::tacky_mls::DEVICES_MAX 128
+    set ::tacky_mls::RESEND_MS {30000 60000 120000 240000 480000}
     tacky listen mls <Status> [list apply {{ev} { lappend ::mls_events [dict remove $ev -acc] }}]
 } -extra-cleanup {
     foreach d $::mls_peers { catch {tacky::mls::call free $d} }
     ::drafts_h::cleanup
     set ::tacky_mls::ADD_MAX 32
     set ::tacky_mls::DEVICES_MAX 128
+    set ::tacky_mls::RESEND_MS {30000 60000 120000 240000 480000}
     unset -nocomplain ::mls_events ::mls_roster ::mls_kps ::mls_peers ::mls_private
 }]
 
@@ -991,6 +993,43 @@ test mls-two-devices-enabling-at-once-end-in-one-group {two devices make the roo
         list $dropped [dict get [$::_client mls status -jid $room] members] \
             [xsearch [mls_opened $pa $sent] content body -get body] [xsearch $got body -get body]
     } -result {{0 1} 2 {one group} {both read}}
+
+test mls-a-commit-pending-over-a-restart-still-counts-and-its-welcome-goes {a commit written just before a restart is still ours when the room hands it back: it is applied and the welcome it owes goes to the member it added, who joins by it} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        set stored [dict getdef [dict getdef [$::_client mls Stored rooms] $room {}] pending ""]
+        $::_client mls Reload
+        set kept [expr {$stored ne "" && [dict get [$::_client mls Room $room] pending] eq $stored}]
+        mls_relay [lindex [mls_written commit] end]
+        mls_settle
+        set welcome [lindex [mls_written welcome] end]
+        mls join $pa [mls_bytes $welcome] $::room
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $pa "after the restart"]]]
+        list $kept [dict get [$::_client mls status -jid $room] epoch] [llength [mls_written welcome]] \
+            [xsearch $welcome -get @to] [xsearch $got body -get body] [dict get [$::_client mls Room $room] pending]
+    } -result [list 1 1 1 $acc {after the restart} {}]
+
+test mls-a-commit-the-room-never-hands-back-is-sent-again-then-made-again {a commit of ours the room does not hand back (lost with the stream) is written again, the same bytes, after each wait; past the last it is dropped and its change made again as a new commit} \
+    -constraints mls {*}$mls_env -body {
+        set ::tacky_mls::RESEND_MS {20 20}
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]] == 3}
+        set bytes [lmap c [mls_written commit] { mls_bytes $c }]
+        mls_until {[llength [mls_written commit]] == 4}
+        set again [mls_bytes [lindex [mls_written commit] 3]]
+        mls_relay [lindex [mls_written commit] 3]
+        mls_settle
+        list [llength [lsort -unique $bytes]] [expr {$again ne [lindex $bytes 0]}] \
+            [dict get [$::_client mls status -jid $room] epoch] [llength [mls_written welcome]] \
+            [dict get [$::_client mls Room $room] pending]
+    } -result {1 1 1 1 {}}
 
 test mls-a-commit-that-does-not-apply-keeps-ours-pending {a commit for the epoch this device's pending one was made in that does not apply (no commit of this group's: an occupant's garbage) drops nothing: ours comes back from the room and counts, and nobody is asked to be added again} \
     -constraints mls {*}$mls_env -body {

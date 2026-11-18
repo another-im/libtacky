@@ -111,6 +111,9 @@ snit::type tacky_mls {
     typevariable HELLO_RETRY_MS 120000
     typevariable HELLO_HOURLY_MS 3600000
     typevariable REJOIN_GAP_MS 120000
+    # A commit of ours the room has not handed back is written again after
+    # each of these, the same bytes, then dropped and its change made again.
+    typevariable RESEND_MS {30000 60000 120000 240000 480000}
     typevariable DAY_MS 86400000
     # A group of more devices than this updates weekly, not daily.
     typevariable UPDATE_SLOW_OVER 50
@@ -179,16 +182,22 @@ snit::type tacky_mls {
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMembersChanged]
         # A welcome that came before the room was joined is looked at then.
         $client bus subscribe $self muc:<Joined> [mymethod OnJoined]
+        $self Restore
+    }
+
+    # The rooms' state as stored (SaveRooms): what a restart keeps, the
+    # commit of ours the room has not handed back and its welcome included.
+    method Restore {} {
+        set Rooms {}
         set kept [$self Stored rooms]
-        if {![catch {dict size $kept}]} {
-            dict for {room v} $kept {
-                if {[catch {dict size $v}]} continue
-                set r [$self Fresh]
-                foreach k {on disabled left joined last_commit seen} {
-                    if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
-                }
-                dict set Rooms $room $r
+        if {[catch {dict size $kept}]} return
+        dict for {room v} $kept {
+            if {[catch {dict size $v}]} continue
+            set r [$self Fresh]
+            foreach k {on disabled left joined last_commit seen pending kind removing welcome} {
+                if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
             }
+            dict set Rooms $room $r
         }
     }
 
@@ -200,6 +209,7 @@ snit::type tacky_mls {
             catch {after cancel [dict get $Rooms $room hello_timer]}
             catch {after cancel [dict get $Rooms $room contest_timer]}
             catch {after cancel [dict get $Rooms $room await_timer]}
+            catch {after cancel [dict get $Rooms $room commit_timer]}
         }
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
     }
@@ -209,7 +219,8 @@ snit::type tacky_mls {
             held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
-            contested 0 contest_timer "" seen 0 awaiting 0 await_timer ""
+            contested 0 contest_timer "" seen 0 awaiting 0 await_timer "" \
+            commit_timer ""
     }
 
     method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
@@ -217,12 +228,18 @@ snit::type tacky_mls {
     # For the suites: the clock stands at $ms ("" for the wall clock).
     method SetClock {ms} { set Clock $ms }
 
-    # For the suites: the device read back from the store, as after a
-    # restart (what this run sealed is forgotten with it).
+    # For the suites: the device and the rooms read back from the store, as
+    # after a restart (what this run sealed is forgotten with it).
     method Reload {} {
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
         set Dev ""
         set Sent {}
+        dict for {room r} $Rooms {
+            foreach t {hello_timer contest_timer await_timer commit_timer} {
+                catch {after cancel [dict get $r $t]}
+            }
+        }
+        $self Restore
     }
 
     # -- the store -------------------------------------------------------------
@@ -247,8 +264,9 @@ snit::type tacky_mls {
         set out {}
         dict for {room r} $Rooms {
             if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0
-                    && ![dict get $r seen]} continue
-            dict set out $room [dict filter $r key on disabled left joined last_commit seen]
+                    && ![dict get $r seen] && [dict get $r pending] eq ""} continue
+            dict set out $room [dict filter $r key on disabled left joined last_commit seen \
+                pending kind removing welcome]
         }
         catch {$self Store rooms $out}
     }
@@ -342,6 +360,11 @@ snit::type tacky_mls {
 
     method OnReady {args} {
         if {![$self Usable]} return
+        # A commit of ours kept over a restart: written again until the room
+        # hands it back.
+        dict for {room r} $Rooms {
+            if {[dict get $r pending] ne "" && [dict get $r commit_timer] eq ""} { $self Resend $room 0 }
+        }
         if {[catch {$self TopUp} err]} { jlog inform "mls: the key packages were not published: $err" }
         if {$TickId eq ""} { set TickId [after $TICK_MS [mymethod Tick]] }
     }
@@ -961,14 +984,53 @@ snit::type tacky_mls {
         return 0
     }
 
+    # The commit is kept (OpenMLS's staged commit with the device's state,
+    # pending and its welcome with the room's) before it is written, so a
+    # restart before the room hands it back still finds it ours.
     method SendCommit {room what commit} {
         $self Save
         dict set Rooms $room pending [binary encode base64 $commit]
         dict set Rooms $room kind $what
+        $self SaveRooms
+        # Armed first: a write that raises is healed by the resend.
+        $self ArmResend $room 0
+        $self WriteCommit $room
+    }
+
+    method WriteCommit {room} {
+        set b64 [dict get $Rooms $room pending]
         $client write [j message -to $room -type groupchat -id mls-[binary encode hex [tacky::crypto::random 8]] {
-            j mls -ns $NS -type commit -body [binary encode base64 $commit]
+            j mls -ns $NS -type commit -body $b64
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    method ArmResend {room n} {
+        catch {after cancel [dict get $Rooms $room commit_timer]}
+        set ms [lindex $RESEND_MS [expr {min($n, [llength $RESEND_MS] - 1)}]]
+        dict set Rooms $room commit_timer [after $ms [list catch [mymethod Resend $room $n]]]
+    }
+
+    # The room has not handed our commit back (lost on the way, or written
+    # before a restart): the same bytes again, and past RESEND_MS it is
+    # dropped and its change made again.
+    method Resend {room n} {
+        if {![dict exists $Rooms $room]} return
+        dict set Rooms $room commit_timer ""
+        if {[dict get $Rooms $room pending] eq ""} return
+        if {$n >= [llength $RESEND_MS]} {
+            jlog warn "mls: $room: the room never handed our commit back; it is dropped and made again"
+            if {![catch {$self Device} d]} {
+                catch {tacky::mls::call discard $d $room}
+                $self Save
+            }
+            $self ClearPending $room
+            after idle [list catch [mymethod Sync $room 1]]
+            return
+        }
+        jlog inform "mls: $room: our commit is not back from the room; sent again"
+        $self WriteCommit $room
+        $self ArmResend $room [incr n]
     }
 
     # Our own commit came back from the room: it counts.
@@ -986,6 +1048,8 @@ snit::type tacky_mls {
         }
         $self Save
         set r [dict get $Rooms $room]
+        catch {after cancel [dict get $r commit_timer]}
+        dict set r commit_timer ""
         set kind [dict get $r kind]
         dict set r pending ""
         dict set r kind ""
@@ -1021,7 +1085,9 @@ snit::type tacky_mls {
 
     # Our commit is no longer pending: dropped, or not ours to apply.
     method ClearPending {room} {
-        foreach {k v} {pending "" kind "" removing {} welcome ""} { dict set Rooms $room $k $v }
+        catch {after cancel [dict get $Rooms $room commit_timer]}
+        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer ""} { dict set Rooms $room $k $v }
+        $self SaveRooms
     }
 
     # What waited for the group, sealed and written now.
@@ -1461,7 +1527,8 @@ snit::type tacky_mls {
         dict set r hello_timer ""
         dict set r hello_n 0
         dict set r rejoin_at 0
-        dict set r pending ""
+        catch {after cancel [dict get $r commit_timer]}
+        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer ""} { dict set r $k $v }
         dict set r creating 0
         dict set r created 0
         catch {after cancel [dict get $r contest_timer]}
@@ -1568,12 +1635,14 @@ snit::type tacky_mls {
             catch {tacky::mls::call discard $Dev $room}
             $self Save
         }
-        foreach {k v} {pending "" kind "" removing {} welcome "" contested 1} { dict set r $k $v }
+        catch {after cancel [dict get $r commit_timer]}
+        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer "" contested 1} { dict set r $k $v }
         catch {after cancel [dict get $r contest_timer]}
         dict set r contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
         dict set r hello_n 1
         dict set r hello_at [$self Now]
         dict set Rooms $room $r
+        $self SaveRooms
         $self SendMarker $room hello
         $self Tell $room
     }

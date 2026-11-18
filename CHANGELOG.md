@@ -362,6 +362,12 @@ Host-visible
   again: its `hello` makes the next speaker remove that leaf and add it
   anew in one commit, and a member's welcome that does not join makes it
   say `hello` at once (mls-0.md §3.5).
+  A commit of ours that the room has not handed back, and the welcome it
+  owes, are kept with the room's state: after a restart the room's echo
+  still counts and the welcome goes; a commit the room never hands back
+  is written again after 30 s, 1, 2, 4 and 8 minutes, then dropped and
+  its change made again, so what is sent to the room no longer waits for
+  good (mls-0.md §3.7).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 
