@@ -639,6 +639,54 @@ test chatmail-group-send-refused-without-every-key {
     expr {[llength [::mf::mails c]] - $n}
 } -result 0
 
+# The ciphertext of mail stanza M opened with SECRET: the plaintext, or
+# "" when SECRET is no recipient.
+proc ::mf::opens {m secret} {
+    set ct [binary decode base64 [xsearch $m mail encrypted -get body]]
+    if {[catch {::tacky::crypto::openpgp decrypt $ct -key $secret} r]} { return "" }
+    dict get $r plain
+}
+proc ::mf::groupSend {cl text} {
+    $cl chatmail Deliver [dict create kind message chat abcdefghijk@delta.another.im \
+        msgid [::tacky::xmpp::chatmail::groups msgid another.im abcdefghijk] text $text files {} location ""]
+    ::mf::pump
+}
+
+test chatmail-group-send-with-a-keyless-local-member {
+    carol@another.im (ann's own domain, a plain XMPP client, no key) does not block the group: the mail is encrypted to bob's key and ann's own, <to> lists bob and carol (the gateway hands carol the ciphertext), gossip only for bob; bob reads it; once carol's key is known the next send is encrypted to her too
+} {*}$::mf::common -body {
+    ::mf::hello
+    c chatmail Put group/abcdefghijk [dict create name Team members {ann@another.im bob@example.org carol@another.im}]
+    set n [llength [::mf::mails c]]
+    ::mf::groupSend c "hello team"
+    set m [lindex [::mf::mails c] end]
+    set plain [::mf::opens $m [c ox secret]]
+    set r1 [list [expr {[llength [::mf::mails c]] - $n}] [lsort [xsearch $m mail to -gather body]] \
+        [expr {$plain ne ""}] [expr {[::mf::opens $m [e ox secret]] ne ""}] \
+        [string match "*Autocrypt-Gossip: addr=bob@example.org*" $plain] [string match "*addr=carol@another.im*" $plain] \
+        [dict get [::mf::last e [::mf::annJid]] body]]
+    set carol [::tacky::crypto::openpgp keygen Carol carol@another.im]
+    set cs [c chatmail Peer carol@another.im]
+    dict set cs public_key [dict get $carol public]
+    c chatmail SavePeer carol@another.im $cs
+    ::mf::groupSend c "now with carol"
+    set m [lindex [::mf::mails c] end]
+    list {*}$r1 [expr {[::mf::opens $m [dict get $carol secret]] ne ""}] \
+        [string match "*addr=carol@another.im*" [::mf::opens $m [c ox secret]]]
+} -result {1 {bob@example.org carol@another.im} 1 1 1 0 {hello team} 1 1}
+
+test chatmail-group-send-refused-for-a-keyless-remote-member {
+    a keyless remote member still blocks the group beside a keyless local one: nothing is sent, the row fails naming the remote member alone
+} {*}$::mf::common -body {
+    ::mf::hello
+    c chatmail Put group/abcdefghijk [dict create name Team members {ann@another.im bob@example.org carol@another.im dave@example.com}]
+    set n [llength [::mf::mails c]]
+    c chatmail Send -chat abcdefghijk@delta.another.im -body "x"
+    ::mf::pump
+    set r [::mf::last c abcdefghijk@delta.another.im]
+    list [expr {[llength [::mf::mails c]] - $n}] [dict get $r server_status] [dict get $r fail_text]
+} -result {0 failed {no key yet for dave@example.com}}
+
 test chatmail-group-rename-and-avatar {
     ann renames the group and sets its picture: Chat-Group-Name-Changed and Chat-Group-Avatar mails reach bob, whose device hints the new name and the picture to his gateway's room; ann's own hints went to her room; removing the picture sends Chat-Group-Avatar 0
 } {*}$::mf::common -body {

@@ -60,7 +60,9 @@
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
 #      or ours to it. Another sender's <mail/> is an ordinary message.
 #   2. Nothing is sent in the clear to a contact whose key we know; a group
-#      message goes encrypted to every member or not at all.
+#      message goes encrypted to every member or not at all -- but for a
+#      member of our own domain without a key, whom the gateway hands the
+#      ciphertext over XMPP (listed in <to>, not encrypted to).
 #   3. The signer must be the sender's known key for the lock (verified
 #      only after SecureJoin); an unsigned or unknown signer leaves the row
 #      encrypted and unverified, as Delta Chat shows it.
@@ -1429,6 +1431,22 @@ snit::type tacky_chatmail {
         }
         lassign [$self KeysOf $to] keys missing
         set me [$self Me]
+        # A group: a member of our own domain without a key (a plain XMPP
+        # client) does not block the send. The gateway never mails an
+        # own-domain address of a group send; it hands the member the
+        # ciphertext over XMPP, and their client shows the XEP-0380 notice
+        # (mail-0.md "Local members"). The mail is encrypted to the members
+        # with keys and still lists every member in <to>. A remote member
+        # without a key still blocks: a group never goes in the clear.
+        set keyless {}
+        if {$gid ne "" && [llength $missing]} {
+            set dom [string tolower [jid domain $me]]
+            set remote {}
+            foreach a $missing {
+                if {[string tolower [lindex [split $a @] end]] eq $dom} { lappend keyless $a } else { lappend remote $a }
+            }
+            set missing $remote
+        }
         set own [$client ox public]
         if {$own eq ""} {
             $client ox ensure [mymethod Deliver $job] [mymethod FailJob $job]
@@ -1449,7 +1467,7 @@ snit::type tacky_chatmail {
         # person reads, never on a step, a receipt or a reaction.
         set avatar {}
         if {[dict get $job kind] in {message edit member}} {
-            set avatar [$self AvatarToSend $to]
+            set avatar [$self AvatarToSend [lmap a $to { if {$a in $keyless} continue; set a }]]
             if {[llength $avatar]} { dict set opts user_avatar [lindex $avatar 1] }
         }
         if {$gid ne ""} {
@@ -1496,6 +1514,7 @@ snit::type tacky_chatmail {
             set gossip {}
             foreach a $to {
                 set k [::tacky::xmpp::chatmail::autocrypt key [$self Peer $a]]
+                if {$k eq ""} continue
                 lappend gossip [::tacky::xmpp::chatmail::autocrypt header $a [dict get $k key] nopreference]
             }
             dict set opts gossip $gossip
@@ -1508,7 +1527,7 @@ snit::type tacky_chatmail {
         }
         set hdrs {}
         if {$reply ne ""} { lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"] }
-        $self AvatarSent $to $avatar
+        $self AvatarSent [lmap a $to { if {$a in $keyless} continue; set a }] $avatar
         if {[string length $ct] > $::tacky::xmpp::client::chatmail::INLINE_MAX} {
             $self UploadMail $chat $job $to $hdrs $ct
             return
