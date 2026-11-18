@@ -1300,6 +1300,26 @@ test messagestore-resolvereply-room-stanza-id-only {in a room an origin-id resol
              [store resolveReply $jid sid1]
     } -result {{} 100}
 
+# A room that keeps no archive gives no stanza-id: there the reply names
+# the message by its sender's id, and it resolves among that occupant's
+# rows that have no stanza-id (since 1.2.23).
+test messagestore-resolvereply-room-without-stanza-ids {in a room a row with no stanza-id resolves by its sender's id, from that occupant only} \
+    {*}$ms_common \
+    -body {
+        set jid room@conf.example.com?join
+        store store [list \
+            [dict create timestamp 100 chat_jid $jid \
+                from_jid room@conf.example.com/alice body hi \
+                server_id "" own_id "" origin_id oxxx raw_xml ""] \
+            [dict create timestamp 200 chat_jid $jid \
+                from_jid room@conf.example.com/me body mine \
+                server_id "" own_id oown origin_id oown raw_xml ""]]
+        list [store resolveReply $jid oxxx room@conf.example.com/alice] \
+             [store resolveReply $jid oxxx room@conf.example.com/bob] \
+             [store resolveReply $jid oxxx] \
+             [store resolveReply $jid oown room@conf.example.com/me]
+    } -result {100 {} {} 200}
+
 test messagestore-reaction-room-ignores-origin-id \
     {in a room a reaction attaches by stanza-id only, not to a row whose origin-id collides} \
     {*}$ms_common \

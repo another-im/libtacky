@@ -6408,12 +6408,24 @@ snit::type tacky_message {
         set row [$self MessageRowAt $chatJid $ts]
         if {$row eq ""} { return [list "" "" "" ""] }
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
-            [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
+            [$self RoomStampsIds $chatJid]]
         set quote [dict get $row body]
         lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
         return [list $replyId [dict get $row from_jid] $quote \
             [dict getdef $row encryption ""]]
+    }
+
+    # Whether a room's stanza-ids name its messages, for reply::pick_id:
+    # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
+    # that vouches for none (a room keeping no archive) is answered by the
+    # message's own id instead (since 1.2.23).
+    method RoomStampsIds {chatJid} {
+        if {![IsRoomChatJid $chatJid]} { return 1 }
+        regsub {\?join$} $chatJid {} room
+        if {[catch {jid norm [jid bare $room]} room]} { return "" }
+        $self SidTrust $room
     }
 
     # A thread's parent is another thread: RFC 6121 5.2.5 says the two
@@ -10836,8 +10848,8 @@ snit::type tacky_message {
     # Wire id that references a stored message: MUC stanza-id, else 1:1
     # origin/own (reply::pick_id). "" if unresolved, and in a room for our
     # own send before its echo, so a reaction to it is not sent (react,
-    # SetReactions), a reply goes out with no pointer (BuildReplyTarget) and
-    # moderation fails. Shared by reactions, replies, and moderation;
+    # SetReactions) and moderation fails. A reply (BuildReplyTarget) falls
+    # back to the origin-id in a room that vouches for no stanza-id. Shared by reactions, replies, and moderation;
     # corrections/retractions use CorrectionAnchorId.
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]

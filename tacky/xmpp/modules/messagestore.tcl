@@ -1027,14 +1027,22 @@ snit::type tacky_messagestore {
     # stanza-id match wins; else the origin-id/own-id/wire_id candidates: a lone 1:1
     # candidate is trusted even if the peer names the wrong author, while in
     # a PM client ids are not unique across senders, so the author must
-    # match. In a room only the room's stanza-id names a message
-    # (RefTargetTs): an origin-id is the sender's to choose. An id no
+    # match. In a room the room's stanza-id names a message (RefTargetTs):
+    # an origin-id is the sender's to choose, so it names only a message
+    # the room gave no stanza-id (a room that keeps no archive; XEP-0461
+    # §3 then has the reply name the message's own id) and only one from
+    # the occupant the reply says it answers (RoomSenderTargetTs, since
+    # 1.2.23). An id no
     # message carries may be a correction's (message_alias): it resolves as
     # the id of the message corrected, which an author-checked correction
     # named, by any of its ids.
     method resolveReply {jid replyId {replyTo ""}} {
         if {$replyId eq ""} { return "" }
-        set ts [ReplyTargetTs $db $account $jid $replyId $replyTo [IsRoomChatJid $jid]]
+        set room [IsRoomChatJid $jid]
+        set ts [ReplyTargetTs $db $account $jid $replyId $replyTo $room]
+        if {$ts eq "" && $room} {
+            set ts [RoomSenderTargetTs $db $account $jid $replyId $replyTo]
+        }
         if {$ts eq ""} {
             set orig [CanonicalId $db $account $jid $replyId]
             if {$orig eq $replyId} { return "" }
@@ -1087,6 +1095,32 @@ snit::type tacky_messagestore {
             }
         }
         return ""
+    }
+
+    # A room's message that has no stanza-id, named by the id its sender
+    # gave it (origin-id, the id attribute, or ours for our own send),
+    # from the occupant $replyTo alone: the oldest such row, or "". A
+    # reply that names no author resolves nothing this way, since another
+    # occupant may have chosen the same id.
+    proc RoomSenderTargetTs {db account jid replyId replyTo} {
+        if {$replyId eq "" || $replyTo eq ""} { return "" }
+        set best ""
+        foreach ts [concat \
+                [$db eval {SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND origin_id != '' AND origin_id=$replyId
+                      AND server_id='' AND from_jid=$replyTo}] \
+                [$db eval {SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND own_id != '' AND own_id=$replyId
+                      AND server_id='' AND from_jid=$replyTo}] \
+                [$db eval {SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND wire_id != '' AND wire_id=$replyId
+                      AND server_id='' AND from_jid=$replyTo}]] {
+            if {$best eq "" || $ts < $best} { set best $ts }
+        }
+        return $best
     }
 
     proc Bare {j} { lindex [split $j /] 0 }

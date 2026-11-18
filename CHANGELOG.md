@@ -27,6 +27,17 @@ Host-visible
   the server's clock at the replay so they read back at their arrival.
   Rows stored by earlier versions keep the time they were filed at; a host
   needs to change nothing, and the wire contract is unchanged.
+- A reply in a room that keeps no archive carries its <reply/> and its
+  quote (since 1.2.23; lane RR's probe of 2026-11-18). Such a room vouches
+  for no stanza-id (no urn:xmpp:sid:0 or urn:xmpp:mam:2 in its
+  disco#info), so `reply::pick_id` had no id to give and a text or sticker
+  answer went out silently with neither. There the reply now names the
+  message by the origin-id its sender gave it (XEP-0461 §3, as
+  Conversations does), and a received reply in a room resolves by the
+  room's stanza-id first, then by the sender's id among the rows of the
+  occupant it names that have no stanza-id (messagestore
+  RoomSenderTargetTs). A room that stamps its stanza-ids is answered by
+  them alone, as before. Nothing for a host to change.
 
 ## 1.2.22 — 2026-11-18
 

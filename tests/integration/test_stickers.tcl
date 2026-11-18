@@ -315,8 +315,10 @@ namespace eval ::test::stickers_int {
     # A fresh room romeo makes and juliet joins: open, or (private 1)
     # members-only and non-anonymous with juliet a member, which is OMEMO's
     # (omemo 1 turns it on for both, else both send in the clear). Answers
-    # the room's chat JID (ROOM?join).
-    proc room {private omemo} {
+    # the room's chat JID (ROOM?join). archive 0 turns the room's archive
+    # off (ejabberd's `mam` field) before juliet joins, and waits until both
+    # sides know the room vouches for no stanza-id.
+    proc room {private omemo {archive 1}} {
         variable ROMEO
         variable JULIET
         variable TIMEOUT
@@ -338,6 +340,13 @@ namespace eval ::test::stickers_int {
             wait_call $c muc set_config -jid $room -form $form
             wait_call $c muc affiliation -jid $room -target $JULIET -affiliation member
         }
+        if {!$archive} {
+            set form [wait_call $c muc get_config -jid $room]
+            if {"mam" ni [lmap f [dict get $form fields] { dict get $f var }]} {
+                error "the room's form has no mam field"
+            }
+            wait_call $c muc set_config -jid $room -form [::tacky::forms::apply $form {mam 0}]
+        }
         set $j ""
         set tag [tacky listen muc <Joined> -acc $JULIET -jid $room [list apply {{v args} { set $v 1 }} $j]]
         [tacky client $JULIET] muc join -jid $room -nick juliet
@@ -349,6 +358,11 @@ namespace eval ::test::stickers_int {
         if {$omemo} {
             foreach acc [list $ROMEO $JULIET] {
                 until {[dict get [[tacky client $acc] omemo room_status -jid $room] eligible]}
+            }
+        }
+        if {!$archive} {
+            foreach acc [list $ROMEO $JULIET] {
+                until {[[tacky client $acc] message SidTrust [jid norm $room]] eq "0"}
             }
         }
         return $room?join
@@ -450,6 +464,57 @@ namespace eval ::test::stickers_int {
                 [dict get $hers encryption] [dict get $theirs encryption] [dict get $mine encryption]
         } -result {{1 1 {sealed words} lily} {1 1 {sealed words} lily} {1 1 {sealed words} lily} {1 1 {sealed words} lily} omemo omemo omemo}
 
+
+    # A room that keeps no archive vouches for no stanza-id (ejabberd stamps
+    # one all the same, which is nobody's word): a reply there names the
+    # message by the origin-id its sender gave it (XEP-0461 §3, as
+    # Conversations does), and the other side resolves it among that
+    # occupant's rows. Before 1.2.23 both the text and the sticker answer
+    # went out with no <reply/> and no quote.
+    proc unstampedRow {acc chat pred {skip {}}} {
+        roomRow $acc $chat "($pred) && \[dict get \$r server_id\] eq {}" $skip
+    }
+
+    test stickers-int-room-without-archive-reply {in a room with no archive a text and a sticker romeo sends as answers to juliet's message carry a <reply/> naming her origin-id, and both sides draw the quote} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            lassign [onePack NoArchive] pack sticker
+            set chat [room 0 0 0]
+            set room [lindex [split $chat ?] 0]
+            tacky message send -acc $JULIET -chat $chat -body "words with no archive"
+            set q {[::test::helpers::msgText $r] eq "words with no archive"}
+            until {[unstampedRow $ROMEO $chat $q] ne "" && [unstampedRow $JULIET $chat $q] ne ""}
+            set hers [unstampedRow $JULIET $chat $q]
+            set his [unstampedRow $ROMEO $chat $q]
+            # A text answer by stamp, a sticker answer by row id.
+            tacky message send -acc $ROMEO -chat $chat -body "text answer" \
+                -reply_to_ts [dict get $his timestamp]
+            tacky stickers send -acc $ROMEO -jid $chat -pack_id $pack -sticker_id $sticker \
+                -reply_to_id [dict get $his id]
+            set qt {[::test::helpers::msgText $r] eq "text answer" && ![dict get $r is_outgoing]}
+            set qs {[dict getdef $r sticker 0] && ![dict get $r is_outgoing]}
+            until {[roomRow $JULIET $chat $qt] ne "" && [roomRow $JULIET $chat $qs] ne ""} 40000
+            # Romeo's own once the room reflected them.
+            set mt {[::test::helpers::msgText $r] eq "text answer" && [dict get $r server_status] ne "pending"}
+            set ms {[dict getdef $r sticker 0] && [dict get $r server_status] ne "pending"}
+            until {[roomRow $ROMEO $chat $mt] ne "" && [roomRow $ROMEO $chat $ms] ne ""} 40000
+            set out {}
+            foreach {acc pt ps target} [list $JULIET $qt $qs $hers $ROMEO $mt $ms $his] {
+                foreach pred [list $pt $ps] {
+                    set m [roomRow $acc $chat $pred]
+                    set rid ""; set rto ""
+                    regexp {<reply [^>]*\sid=['"]([^'"]*)['"]} [dict get $m raw_xml] -> rid
+                    regexp {<reply [^>]*\sto=['"]([^'"]*)['"]} [dict get $m raw_xml] -> rto
+                    lappend out [list [dict get $m server_id] \
+                        [expr {[dict getdef $m reply_to_id ""] eq [dict get $target id]}] \
+                        [dict getdef $m reply_body ""] \
+                        [expr {$acc eq $ROMEO || $rid eq [dict get $hers origin_id]}] \
+                        [expr {$acc eq $ROMEO || $rto eq "$room/juliet"}]]
+                }
+            }
+            list [dict get $hers server_id] [dict get $his server_id] $out
+        } -result {{} {} {{{} 1 {words with no archive} 1 1} {{} 1 {words with no archive} 1 1} {{} 1 {words with no archive} 1 1} {{} 1 {words with no archive} 1 1}}}
 
     # Romeo's other device (a second backend on his account, in the room
     # under the same nick) gets his sticker as his own from elsewhere: it
