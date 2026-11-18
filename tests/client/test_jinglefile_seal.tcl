@@ -577,7 +577,7 @@ test jinglefile-jet2-announcement-marks-its-body-as-the-fallback {an OMEMO 2 ann
     fs_answer_and_stream $sid
     fs_settle
     set crow [lindex [c message messagestore rows $::fs::RBARE] 0]
-    set node [RawNode [c message raw_xml -chat $::fs::RBARE -timestamp [dict get $crow timestamp]]]
+    set node [RawNode [c message raw_xml -chat $::fs::RBARE -id [dict get $crow id]]]
     list [dict get $crow encryption] [dict get $crow omemo_profiles] \
         [llength [xsearch $node file-sharing -ns urn:xmpp:sfs:0 sources jinglepub]] \
         [sfs_fallback_is_whole_body $node] [xsearch $node body -get body]
