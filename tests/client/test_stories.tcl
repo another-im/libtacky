@@ -386,3 +386,22 @@ test stories-two-devices-over-the-cap-agree-after-one-round \
         set again [$::_client.stories ApplyViewedItem 14 [lindex [$::_client.stories ViewedItem] 1] user@test.example.com/a]
         list $first $back $again [expr {[lsort [dict keys $aNow]] eq [lsort [dict keys $kept]]}]
     } -result {1 0 0 1}
+
+test stories-a-retract-while-the-lifetime-is-asked-is-not-overtaken \
+    {a story told while its node's lifetime is still being asked, then retracted before the answer, is neither kept nor told <Published> once the answer comes; the retract is told at once (R13-XEP-9)} \
+    {*}$common -body {
+        $::_client conn feed [st_wire [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::SN { j #as-is [st_item a1 60] } }
+        }]]
+        update
+        $::_client conn feed [st_wire [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::SN { j retract -id a1 } }
+        }]]
+        update
+        set early [list [st_events <Published>] [st_events <Retracted>]]
+        st_disco
+        list $early [lmap e $::_emitted {
+                if {[lindex $e 0] ne "stories"} continue
+                lindex $e 1
+            }] [dict keys [set [$::_client.stories info vars Seen]]]
+    } -result {{{} {{-jid alice@test.example.com -id a1}}} <Retracted> {}}

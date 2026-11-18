@@ -136,6 +136,8 @@ snit::type tacky_stories {
     # commands waiting for one asked.
     variable Lifetimes {}
     variable LifetimeWait {}
+    # bare JID -> the item events of its waiting for that lifetime, in order.
+    variable Pending {}
     # The `after` that tells the next kept story's expiry.
     variable SeenTimer ""
 
@@ -646,10 +648,37 @@ snit::type tacky_stories {
         set items [lindex [xsearch $stanza event items] 0]
         if {$items eq ""} return
         if {[llength [xsearch $items item]]} {
-            $self LifetimeOf $from [mymethod OnItems $from $items]
+            dict lappend Pending $from $items
+            $self LifetimeOf $from [mymethod OnPending $from]
         } else {
+            # A retract while $from's items wait for their lifetime takes
+            # the retracted ones out of them (R13-XEP-9: else the retract
+            # was applied first, to nothing, and the story was then kept
+            # and told though gone from the node).
+            if {[dict exists $Pending $from]} {
+                set ids [xsearch $items retract -gather @id]
+                dict set Pending $from [lmap waiting [dict get $Pending $from] {
+                    dict set waiting children [lmap c [dict get $waiting children] {
+                        if {[dict get $c tag] eq "item" && [xsearch $c -get @id] in $ids} continue
+                        set c
+                    }]
+                    set waiting
+                }]
+            }
             $self OnItems $from $items $::stories::DefaultExpire
         }
+    }
+
+    # The first of $from's waiting item events, now its lifetime is known.
+    method OnPending {from lifetime} {
+        set queue [dict getdef $Pending $from {}]
+        if {![llength $queue]} return
+        if {[llength $queue] > 1} {
+            dict set Pending $from [lrange $queue 1 end]
+        } else {
+            dict unset Pending $from
+        }
+        $self OnItems $from [lindex $queue 0] $lifetime
     }
 
     method OnItems {from items lifetime} {

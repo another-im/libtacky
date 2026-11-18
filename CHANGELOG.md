@@ -228,7 +228,8 @@ Host-visible
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day
-  when it names none (`Story.expires`).
+  when it names none (`Story.expires`); a retraction that comes while
+  that is asked takes the story out of what waits for it.
 - `stories mark_viewed` is the account's: views go to its other devices
   through a sealed list of ours, `urn:tacky:stories-viewed:0`
   (docs/protocol/stories-viewed-0.md), joined by union, each until its
