@@ -2611,7 +2611,8 @@ test message-server-offset-measured-during-a-run-waits-for-its-end \
     -body {
         msg_ready
         $::_client message OnServerTime [dict create offset_ms -120000]
-        set during [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]]
+        set during [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh] \
+            [$::_client message VerdictOffset] [$::_client message ServerOffsetAnswered]]
         set at [clock microseconds]
         msg_catchup [dict create complete 1 messages [list \
             [mam_result id s-run from alice@example.com body "in the run" \
@@ -2619,7 +2620,19 @@ test message-server-offset-measured-during-a-run-waits-for-its-end \
         set ts [dict get [msg_row {body "in the run"}] timestamp]
         list $during [expr {abs($ts - $at) < 2000000}] \
             [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]
-    } -result {{{} 0} 1 -120000000 1}
+    } -result {{{} 0 -120000000 1} 1 -120000000 1}
+
+test message-server-offset-past-the-bound-is-not-believed \
+    {an answer thirteen hours from our clock (a server writing its local time as UTC) is not believed, measured or kept} \
+    {*}$msg_common \
+    -body {
+        $::_client message OnServerTime [dict create offset_ms [expr {13 * 3600 * 1000}]]
+        set measured [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message server_offset [expr {13 * 3600 * 1000000}]]]
+        msg_ready
+        list $measured [$::_client message ServerOffset]
+    } -result {{{} 0} {}}
 
 test message-server-time-is-asked-at-every-fresh-stream \
     {a fresh <Ready> asks our server its XEP-0202 time at once, with no archive walk from a stamp to ask for it, and once} \

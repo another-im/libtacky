@@ -2978,7 +2978,7 @@ snit::type tacky_calls {
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
                 # The ring left; the skew forgiven above is forgiven here
                 # too, or a propose let in by it would ring out at once.
-                if {![$self OffsetFresh]} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
+                if {$reach > $horizon} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
                 $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
             }
         }
@@ -3003,6 +3003,16 @@ snit::type tacky_calls {
         set chat [jid norm [jid bare $from]]
         if {[$client has message]} {
             set ts [$client message TrustedStamp $chat $stanza]
+            if {$ts eq ""} { return "" }
+            # Filed by the offset in force for the rows; judged by this
+            # session's answer when it is in but waits for a run's end
+            # (message.tcl VerdictOffset).
+            set applied ""
+            catch {set applied [$client message ServerOffset]}
+            set verdict [$self KnownOffset]
+            if {![string is wide -strict $applied]} { set applied 0 }
+            if {![string is wide -strict $verdict]} { set verdict 0 }
+            set ts [expr {min($ts + $applied - $verdict, [clock microseconds])}]
         } else {
             set ts [$self CallTierStamp $chat $stanza]
         }
@@ -3025,7 +3035,9 @@ snit::type tacky_calls {
     # as it could past the ring before.
     method StaleLimitUs {} {
         set limit [expr {[$self RingMs] * 1000}]
-        if {![$self OffsetFresh]} { incr limit $StaleSkewAllowanceUs }
+        # Once any offset is known the bound is the ring after the shift;
+        # the allowance stands in for an offset never learnt.
+        if {![$self OffsetFresh] && [$self KnownOffset] eq ""} { incr limit $StaleSkewAllowanceUs }
         return $limit
     }
 
@@ -3033,7 +3045,7 @@ snit::type tacky_calls {
     # module's in the full tier, this module's in the call tier.
     method OffsetFresh {} {
         if {[$client has message]} {
-            if {[catch {$client message ServerOffsetFresh} fresh]} { return 0 }
+            if {[catch {$client message ServerOffsetAnswered} fresh]} { return 0 }
             return $fresh
         }
         return $ServerOffsetFresh
@@ -3043,7 +3055,7 @@ snit::type tacky_calls {
     # tier, CallTierOffset here; "" when none.
     method KnownOffset {} {
         if {[$client has message]} {
-            if {[catch {$client message ServerOffset} off]} { return "" }
+            if {[catch {$client message VerdictOffset} off]} { return "" }
             return $off
         }
         return [$self CallTierOffset]
@@ -3054,13 +3066,18 @@ snit::type tacky_calls {
     # CallTierOffset here); as written when none is known.
     method FromServerClock {us} {
         if {$us eq ""} { return "" }
-        if {[$client has message]} {
-            if {![catch {$client message FromServerClock $us} moved]} { return $moved }
-            return $us
-        }
-        set off [$self CallTierOffset]
-        if {$off eq ""} { return $us }
+        set off [$self KnownOffset]
+        if {![string is wide -strict $off]} { return $us }
         return [expr {$us - $off}]
+    }
+
+    # The inverse: $us on our clock, on the server's (the call tier's
+    # archive cursor read back as a `start` bound, client.tcl).
+    method ToServerClock {us} {
+        if {$us eq ""} { return "" }
+        set off [$self KnownOffset]
+        if {![string is wide -strict $off]} { return $us }
+        return [expr {$us + $off}]
     }
 
     # =========================================================================
@@ -3133,8 +3150,10 @@ snit::type tacky_calls {
     }
 
     method OnCallTierTime {answer} {
-        set ServerOffsetUs [::tacky_message::settle_offset \
+        set off [::tacky_message::settle_offset \
             [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset]]
+        if {$off eq ""} return
+        set ServerOffsetUs $off
         set ServerOffsetFresh 1
         set cs ""
         catch {set cs [$client cget -call-store]}

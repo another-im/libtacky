@@ -245,6 +245,8 @@ snit::type tacky_message {
     # How far a measured offset (XEP-0202, OnServerTime) may be from 0, or
     # from the one in hand, and count as the same (settle_offset).
     typevariable OffsetDeadbandUs [expr {5 * 1000000}]
+    # The largest offset believed, measured or kept (plausible_offset).
+    typevariable OffsetMaxUs [expr {12 * 3600 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -1502,7 +1504,7 @@ snit::type tacky_message {
         if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
         if {$ServerOffsetLooked} { return "" }
         if {![catch {[$client store] module_get_text [$client account_id] message server_offset} v]
-                && [string is wide -strict $v]} {
+                && [plausible_offset $v]} {
             set ServerOffsetUs $v
             return $v
         }
@@ -1555,6 +1557,10 @@ snit::type tacky_message {
     method OnServerTime {answer} {
         set held [$self ServerOffset]
         set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held]
+        if {$off eq ""} {
+            jlog warn "XEP-0202: the server's time is [dict get $answer offset_ms] ms from ours; not believed"
+            return
+        }
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] message server_offset $off]]}
         set cs ""
@@ -1572,6 +1578,19 @@ snit::type tacky_message {
         set PendingOffsetUs ""
         set ServerOffsetUs $off
         set ServerOffsetFresh 1
+    }
+
+    # The offset a verdict on a moment (calls.tcl: a propose's age) is to
+    # use: this session's answer even while it waits for a run's end to
+    # move the rows (PendingOffsetUs), else the one in force; "" none.
+    method VerdictOffset {} {
+        if {$PendingOffsetUs ne ""} { return $PendingOffsetUs }
+        return [$self ServerOffset]
+    }
+
+    # Whether this session's answer is in, applied to the rows or not.
+    method ServerOffsetAnswered {} {
+        expr {$ServerOffsetFresh || $PendingOffsetUs ne ""}
     }
 
     # The offset OnServerTime held for a run's end, in force now.
@@ -1594,10 +1613,19 @@ snit::type tacky_message {
     # the deadband is no skew to correct: the rows are placed as they were
     # before 1.2.23.
     proc settle_offset {us old} {
+        # Past OffsetMaxUs it is no clock skew a device that can still
+        # check our server's certificate has, but a server's broken
+        # answer (a local time written as UTC): none.
+        if {![plausible_offset $us]} { return "" }
         set band $::tacky_message::OffsetDeadbandUs
         if {abs($us) < $band} { set us 0 }
         if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
         return $us
+    }
+
+    # Whether $us is an offset to believe at all (OffsetMaxUs).
+    proc plausible_offset {us} {
+        expr {[string is wide -strict $us] && abs($us) <= $::tacky_message::OffsetMaxUs}
     }
 
     # The copy of the offset both tiers keep in accounts.db (module_state
@@ -1609,7 +1637,7 @@ snit::type tacky_message {
         if {$callStore eq "" || $jid eq ""} { return "" }
         if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} { return "" }
         if {[catch {$callStore module_get_text $acc message server_offset} v]
-                || ![string is wide -strict $v]} { return "" }
+                || ![plausible_offset $v]} { return "" }
         return $v
     }
 

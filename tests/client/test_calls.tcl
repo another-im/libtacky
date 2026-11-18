@@ -380,6 +380,15 @@ test calls-stale-stored-offset-does-not-age-a-fresh-propose {with an offset of +
         dict get [calls_state] tk-sk5 state
     } -result ringing
 
+test calls-stale-bound-is-the-ring-once-an-offset-is-known {with an offset of -120 s kept from an earlier session and this session's answer not in, a propose our server stamped 70 s ago (190 s by our fast reading) is missed as stale: no allowance once an offset is known} \
+    {*}$calls_env -body {
+        c message OnServerTime [dict create offset_ms -120000]
+        c.conn fire_ready 0
+        c.conn feed [calls_delayed_propose tk-sk7 $::PEER test.example.com 190]
+        list [dict exists [calls_state] tk-sk7] \
+            [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk7]
+    } -result {0 {missed in 0 0 tk-sk7}}
+
 test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
