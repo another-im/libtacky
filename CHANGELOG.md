@@ -1,5 +1,24 @@
 # Changes
 
+## 1.2.19 — 2026-11-18
+
+Built on 1.2.18 (ebe85f55). A patch of the 1.2 line: a device left out
+of a room without a word finds out and goes back in, and reads what it
+missed.
+
+Host-visible
+- An autojoin room whose join failed (a CAPTCHA limit, a CAPTCHA that
+  failed or expired, a timeout) is joined again after 30 s, doubling to
+  30 min, also on a resumed stream; a refusal the room decided is final.
+- A room we think we are in is self-pinged at once when a MUC/Sub event
+  arrives from it or our own groupchat is not reflected within 20 s;
+  out, it is rejoined and its gap read.
+- A MUC/Sub event from a room another device subscribed to is held, the
+  service asked for our subscriptions, and the event read, not dropped
+  until the next connect.
+- A room left unheard is caught up from the last message heard as an
+  occupant, not from the newest MUC/Sub row.
+
 ## 1.2.18 — 2026-11-17
 
 Built on 1.2.17 (b051de68). A patch of the 1.2 line.
