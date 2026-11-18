@@ -168,6 +168,11 @@ Host-visible
   entries, `chatlist` unread and mentions), as it never alerted: the
   badge and the alerts agree. A store's `chat_message_unread` index is
   made again once, with the column.
+- Matrix key backup: a session restored from the backup no longer
+  cancels this device's key request to its own verified devices; when one
+  of them answers (or the sender's device shares the key over Olm), the
+  rows opened from the backup are re-marked with the sending device's key
+  (`sender_fp` no longer `backup`).
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the

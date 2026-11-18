@@ -3330,6 +3330,18 @@ snit::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # A Matrix row opened under a key backup's copy of its session
+    # (sender_fp `backup`) whose session a vouched key replaced: its
+    # sender_fp the sending device's now (matrix.tcl Remark). Answers its
+    # timestamp, "" for none.
+    method matrixRemarked {chatJid ts senderFp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$senderFp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND encryption='matrix' AND sender_fp='backup'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # A Matrix placeholder (unreadable `matrix_key`) whose key came and
     # that is no message of its own -- an edit or a reaction its patch path
     # applied, a call's or a verification's event (matrix.tcl Handled): no
