@@ -428,9 +428,11 @@ snit::type tacky_historyrelay {
     # The devices to ask, in order: our devices online that speak this,
     # not deaf, and the user verified here -- one whose device is not
     # known yet (it says so in <info/>) only while a verified device of
-    # ours is not matched to any; none at all while none is verified.
-    # Present ones first (away, xa, dnd after), then the one that was
-    # active last.
+    # ours is not matched to any askable one; none at all while none is
+    # verified. A deaf resource matches nothing: one that claimed a
+    # device and was dropped does not keep that device's own resource
+    # from being asked. Present ones first (away, xa, dnd after), then
+    # the one that was active last.
     method Candidates {} {
         set h [$self Handle]
         if {$h eq ""} { return {} }
@@ -442,12 +444,14 @@ snit::type tacky_historyrelay {
         }
         if {![dict size $verified]} { return {} }
         set online [$self OnlineDevices]
+        set now [$self Now]
         set unmatched [dict keys $verified]
         foreach o $online {
-            set dev [dict getdef $Devs [lindex $o 0] ""]
+            set jid [lindex $o 0]
+            if {[dict getdef $Deaf $jid 0] > $now} continue
+            set dev [dict getdef $Devs $jid ""]
             set unmatched [lsearch -all -inline -not -exact $unmatched $dev]
         }
-        set now [$self Now]
         set out {}
         foreach o $online {
             lassign $o jid show
@@ -559,6 +563,9 @@ snit::type tacky_historyrelay {
                 || [dict get $doc tag] ne "told" || [dict get $doc ns] ne $NS
                 || [xsearch $doc -get @id] ne $rid} {
             jlog inform "historyrelay: our device at $jid gave no answer to keep"
+            # Its <info/> claim did not hold (or cannot be told from one
+            # that did not): forgotten, it is asked which device it is again.
+            dict unset Devs $jid
             # One that answered us enough this hour is let be for the hour.
             $self Drop $jid [expr {[xsearch $stanza error resource-constraint] ne "" ? $BOUND_MS : $DEAF_MS}]
             return

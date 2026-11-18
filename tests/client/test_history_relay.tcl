@@ -545,6 +545,28 @@ test history-relay-asker-skips-unverified-devices {a device that said it is one 
         list [xsearch $first -get @to] [xsearch $second -get @to] [expr {$req ne ""}] [llength $before] [hr_infos]
     } -result [list user@example.com/laptop user@example.com/tablet 1 2 user@example.com/tablet]
 
+test history-relay-a-false-claim-keeps-nobody-out {a resource of ours that says it is the verified device and then cannot answer as it does not keep that device's own resource from being asked, and its claim is forgotten} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        set ::hr_online [list $acc/liar $acc/real]
+        hr_unreadable bob@example.com 1000000
+        $::_client historyrelay ask
+        hr_until {[hr_written info] ne ""}
+        set first [xsearch [hr_written info] -get @to]
+        # The liar says it is 777, then answers the request with an error.
+        hr_info_answer 777
+        hr_until {[hr_written request] ne ""}
+        set req [hr_written request]
+        hr_iq error [xsearch $req -get @id] {j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }} \
+            [xsearch $req -get @to]
+        set asked [expr {![catch { hr_until {"$::acc/real" in [hr_infos]} }]}]
+        list $first [xsearch $req -get @to] $asked \
+            [dict exists [set [$::_client historyrelay info vars Devs]] $acc/liar]
+    } -result [list user@example.com/liar user@example.com/liar 1 0]
+
 test history-relay-asker-orders-the-holders {present devices before away ones, then the one active last} \
     {*}$hr_env -body {
         foreach d {771 772 773} {

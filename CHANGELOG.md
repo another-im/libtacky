@@ -159,6 +159,10 @@ Host-visible
   times, while there is nobody to ask, asks again for what an answer
   left out for its size, and tells each chat message `<CatchupDone>`
   as a transfer does.
+- historyrelay: a resource of the account that claims a verified device
+  in `<info/>` and then does not answer as that device no longer keeps
+  the device's own resource from being asked: its claim is forgotten, and
+  a resource let be matches no device.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
