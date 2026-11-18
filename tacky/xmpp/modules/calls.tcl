@@ -407,6 +407,16 @@ snit::type tacky_calls {
     # whether its disco#info named it a gateway.
     typevariable NS_GW_SAS urn:tacky:jingle:gateway-sas:0
     variable GatewayDomain [dict create]
+    # sid -> microseconds: a call this device finished (Finish), kept for
+    # two rings, so that its propose coming again -- a stream-management
+    # queue the server resends at a timeout, the archive's copy
+    # (ObserveArchive) -- never rings a second time.
+    variable Settled [dict create]
+    # sid -> {outcome O reason R at US from F}: how the archive says a call
+    # we never saw ended (another device of ours took or declined it, or the
+    # caller gave up), for its propose found in a page read after this one
+    # (ObserveArchive).
+    variable ArchivedEnds [dict create]
 
     constructor args {
         $self configurelist $args
@@ -650,7 +660,11 @@ snit::type tacky_calls {
     # "Missed call" the way Dino's does. A call that never rang here
     # (a sid we only saw a sibling device act on) is still logged as
     # other_device, since it was a call to this account.
-    typevariable RING_TIMEOUT_MS 60000
+    # The ring's length: the installation setting `offer_timeout`, the one
+    # a direct file's offer waits by too (setting.tcl
+    # tacky_offer_timeout_ms; 60 s unset). Set here (ms) it stands in for
+    # the setting: the suites' seam.
+    typevariable RING_TIMEOUT_MS ""
     # Answered, a call has this long to reach a media path: a session
     # that never comes after proceed, or an accept that never comes after
     # the initiate, would otherwise leave it proceeded (or new) for good.
@@ -685,6 +699,7 @@ snit::type tacky_calls {
             $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
         }
         $self Cleanup $sid
+        $self NoteSettled $sid
         # A group call's leg is one of many, and the call is groupcall's to
         # report: no row in the participant's chat.
         if {[dict get $call group] ne ""} return
@@ -702,6 +717,16 @@ snit::type tacky_calls {
         if {[catch {$client message log_call -chat $chat -call $record} err]} {
             jlog warn "call $sid not logged: $err"
         }
+    }
+
+    # A finished call's sid, and the old ones forgotten (Settled).
+    method NoteSettled {sid} {
+        set now [clock microseconds]
+        set keep [expr {2 * [$self RingMs] * 1000}]
+        dict for {s at} $Settled {
+            if {$now - $at > $keep} { dict unset Settled $s }
+        }
+        dict set Settled $sid $now
     }
 
     # The calls not over yet, ringing ones included: what tacky_type's
@@ -744,9 +769,18 @@ snit::type tacky_calls {
     # never does, the ring stops here and the call is missed. Outgoing, we
     # retract ourselves, which is what the peer's devices need to stop
     # ringing, and the call was unanswered.
-    method ArmRingTimer {sid} {
+    # $ms: what is left of a ring that started elsewhere (ObserveArchive).
+    method ArmRingTimer {sid {ms ""}} {
+        if {$ms eq ""} { set ms [$self RingMs] }
+        set t [dict getdef $Calls $sid ring_timer ""]
+        if {$t ne ""} { after cancel $t }
         dict set Calls $sid ring_timer \
-            [after $RING_TIMEOUT_MS [mymethod OnRingTimeout $sid]]
+            [after $ms [mymethod OnRingTimeout $sid]]
+    }
+
+    method RingMs {} {
+        if {$RING_TIMEOUT_MS ne ""} { return $RING_TIMEOUT_MS }
+        return [tacky_offer_timeout_ms $client]
     }
 
     # The same slot as the ring timer (Cleanup cancels it): once a call is
@@ -2554,6 +2588,12 @@ snit::type tacky_calls {
         # Carbon of our own outbound propose: drop.
         set myBare [jid bare [$client cget -jid]]
         if {[jid bare $from] eq $myBare} return
+        # A call this device already finished (Settled): its propose again,
+        # resent from a stream's queue or read from the archive, is over.
+        if {[dict exists $Settled $sid] && ![dict exists $Calls $sid]} {
+            jlog debug "call propose $sid from [jid bare $from] dropped: the call is over here"
+            return
+        }
         # Duplicate or sid collision: ignore -- unless it is our own
         # propose's sid coming from the account we are calling, which is
         # the tie-break below with the sids equal.
@@ -2603,7 +2643,7 @@ snit::type tacky_calls {
         # tell the caller we are here. Only our server's stamp (or our
         # account's) is taken; a sender's own <delay/> says nothing.
         set age [$self TrustedAge $stanza]
-        if {$age ne "" && $age > $RING_TIMEOUT_MS * 1000} {
+        if {$age ne "" && $age > [$self RingMs] * 1000} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
@@ -2870,6 +2910,120 @@ snit::type tacky_calls {
         }
         set ifUnanswered [expr {[dict get $call initiator] ? "unanswered" : "missed"}]
         $self Finish $sid [$self Outcome $sid $ifUnanswered] finished
+    }
+
+    # The archive's JMI messages (XEP-0353 §5, the <store/> hint every one
+    # carries): the account walk's pages (message.tcl OnPeek, OnCatchup) and
+    # the call tier's (client.tcl OnCallInboxWalk), their <result/> nodes as
+    # they came. A device that was not on the stream when a call came -- its
+    # app killed, a push the only word of it, a session the server could not
+    # resume -- never had the propose live: the server routed it to the
+    # account's devices online then. The push rang the phone all the same,
+    # and only this tells it what became of the call (the user, 2026-11-18:
+    # "when I accepted the call on the PC, the phone kept ringing for quite
+    # a long time").
+    #
+    # Only a propose younger than a ring counts; anything older is history
+    # this device never rang for. Such a propose
+    #   - that the archive also shows over -- another device of ours took
+    #     it (<proceed/>, <accept/>) or declined it (<reject/>), the
+    #     caller's <finish/> after a session, the caller's <retract/> to us
+    #     -- ends here at once: <Ended> -sid with other_device, or missed
+    #     with calls:<Missed> for a retract, and its row, never a ring;
+    #   - that nothing shows over rings as a live one would, for what is
+    #     left of the caller's ring.
+    # Its end may come in a page read before or after the propose's
+    # (ArchivedEnds), and a call ringing here is ended by the archive's word
+    # as by the live one (OnMessage). A call this device finished (Settled)
+    # or holds is never rung again. The stranger and room rules are the
+    # live propose's (HandleJmiPropose).
+    method ObserveArchive {results} {
+        set myJid [$client cget -jid]
+        if {$myJid eq ""} return
+        set myBare [jid bare $myJid]
+        set now [clock microseconds]
+        set ringMs [$self RingMs]
+        set horizon [expr {$ringMs * 1000}]
+        dict for {s end} $ArchivedEnds {
+            if {$now - [dict get $end at] > $horizon} { dict unset ArchivedEnds $s }
+        }
+        set ns urn:xmpp:jingle-message:0
+        set proposes {}
+        foreach node $results {
+            set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
+            if {$fwd eq ""} continue
+            set msg [lindex [xsearch $fwd message] 0]
+            if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            if {$stamp eq ""} continue
+            set age [expr {max(0, $now - $stamp)}]
+            if {$age > $horizon} continue
+            set msg [$client ingressAddresses $msg]
+            if {$msg eq ""} continue
+            set from [xsearch $msg -get @from]
+            set to [xsearch $msg -get @to]
+            if {![jid valid $from]} continue
+            set own [jid matches-bare $from $myJid]
+            foreach action {propose proceed accept reject retract finish} {
+                set child [xsearch $msg $action -ns $ns -get node]
+                if {$child eq ""} continue
+                set sid [xsearch $child -get @id]
+                if {$sid eq ""} break
+                if {$action eq "propose"} {
+                    if {!$own} { lappend proposes [list $sid $msg $from $age $child] }
+                    break
+                }
+                # A call held here: the archive's word is the live one's.
+                if {[dict exists $Calls $sid]} {
+                    $self OnMessage $msg
+                    break
+                }
+                set end ""
+                if {$own && $action in {proceed accept reject}} {
+                    set end [list other_device ""]
+                } elseif {!$own && $action eq "finish"} {
+                    set end [list other_device ""]
+                } elseif {!$own && $action eq "retract"
+                        && ([jid resource $to] eq "" || [jid norm $to] eq [jid norm $myJid])} {
+                    # To our bare JID, or to us: the caller gave up. One
+                    # to a sibling's full JID is that device's (OnMessage).
+                    set end [list missed retracted]
+                }
+                if {$end ne "" && ![dict exists $ArchivedEnds $sid]} {
+                    lassign $end outcome reason
+                    dict set ArchivedEnds $sid [dict create outcome $outcome \
+                        reason $reason at $now from $from]
+                }
+                break
+            }
+        }
+        foreach p $proposes {
+            lassign $p sid msg from age child
+            if {[dict exists $Calls $sid] || [dict exists $Settled $sid]} continue
+            if {[dict exists $ArchivedEnds $sid]} {
+                if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
+                set bare [jid bare $from]
+                if {[$client has message]
+                        && ![catch {$client message CallStrangerBlocked $bare $msg} blocked] && $blocked} continue
+                set end [dict get $ArchivedEnds $sid]
+                dict unset ArchivedEnds $sid
+                set video [$self ProposeHasVideo $child]
+                dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+                dict set Calls $sid video_remote $video
+                dict set Calls $sid started_ts [expr {$now - $age}]
+                jlog inform "call $sid from $bare: over in the archive ([dict get $end outcome]), not ringing"
+                if {[dict get $end outcome] eq "missed"} {
+                    $self NoteMissed $sid $from $video [dict get $end reason]
+                }
+                $self Finish $sid [dict get $end outcome] [dict get $end reason]
+                continue
+            }
+            jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
+            $self HandleJmiPropose $msg $sid $from
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
+                $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
+            }
+        }
     }
 
     # How long ago our server (or our own account) says the stanza was

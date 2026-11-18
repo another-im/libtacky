@@ -199,7 +199,17 @@ snit::type tacky_jinglefile {
     # peer gone quiet, a channel that stopped draining. It fails as a
     # transport that died, as a connect that never came does.
     typevariable STALL_TIMEOUT_MS   60000
-    typevariable OFFER_TTL_MS       600000
+    # How long an offer waits for the user's Accept: the installation
+    # setting `offer_timeout`, as a call rings (setting.tcl
+    # tacky_offer_timeout_ms; 60 s unset). The sender gives up then
+    # (OfferWaitMs, ArmOfferWait) and ends the session `timeout`; the
+    # receiver holds its offer OFFER_SLACK_MS longer (OfferTtlMs), so the
+    # sender's terminate ends it first and an older sender's silence ends
+    # it all the same. Each, set here (ms), stands in for the setting: the
+    # suites' seam.
+    typevariable OFFER_TTL_MS       ""
+    typevariable OFFER_WAIT_MS      ""
+    typevariable OFFER_SLACK_MS     30000
     # Incoming sessions (offers pending an answer and transfers under way)
     # held at once, per peer bare JID and in all: each is a row, a timer
     # and, once accepted, a peer connection and a .part. One past either is
@@ -473,23 +483,55 @@ snit::type tacky_jinglefile {
     # "": the highest-priority resource whose caps hold XEP-0234 and a
     # transport we can use -- and, with $encrypt (an OMEMO chat), JET with
     # a profile we both speak (CanJet) for a file no larger than JET_MAX,
-    # since an encrypted chat never sends a file in the clear; a tie goes to
-    # the first in presence order.
+    # since an encrypted chat never sends a file in the clear. Among those of
+    # one priority (since 1.2.21, lane DF of r14), the device someone is
+    # likeliest to be at, whose Accept is seen (TargetRank): available or
+    # free for chat before away, dnd and xa; not idle before idle (XEP-0319),
+    # and the more lately idle first; then the one that came online last
+    # (presence order: a session left running somewhere came first).
+    # Before, a tie went to the first in presence order.
     method target {bare size {encrypt 0}} {
         set best ""
-        set bestPri ""
+        set bestRank ""
         dict for {res entry} [$client presence resources -jid $bare] {
             set full $bare/$res
             if {[llength [$self Transports $full $size]] == 0} continue
             if {$encrypt && ($size > $JET_MAX || ![$self CanJet $full])} continue
-            set pri [dict get $entry priority]
-            if {![string is integer -strict $pri]} { set pri 0 }
-            if {$best eq "" || $pri > $bestPri} {
+            set rank [TargetRank $entry]
+            if {$best eq "" || [TargetBetter $rank $bestRank]} {
                 set best $full
-                set bestPri $pri
+                set bestRank $rank
             }
         }
         return $best
+    }
+
+    # {priority show idle} of a resource's presence entry, each larger for a
+    # device likelier to see an offer: the priority as given (0 if none),
+    # the show (available and chat 3, away 2, dnd 1, xa 0), and not idle
+    # as the latest idle_since there can be.
+    proc TargetRank {entry} {
+        set pri [dict getdef $entry priority 0]
+        if {![string is integer -strict $pri]} { set pri 0 }
+        switch -- [dict getdef $entry show available] {
+            away    { set show 2 }
+            dnd     { set show 1 }
+            xa      { set show 0 }
+            default { set show 3 }
+        }
+        set idle [dict getdef $entry idle_since 0]
+        if {![string is wide -strict $idle] || $idle <= 0} { set idle 0x7fffffffffffffff }
+        return [list $pri $show $idle]
+    }
+
+    # Whether rank $a is at least as good as $b, a tie going to $a: the
+    # later resource in presence order, which came online last.
+    proc TargetBetter {a b} {
+        foreach x $a y $b {
+            if {$x > $y} { return 1 }
+            if {$x < $y} { return 0 }
+        }
+        return 1
     }
 
     # =========================================================================
@@ -609,7 +651,10 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $Sessions $sid transport]] \
             -peer $full -total $size -path $path -sid $sid -message $opts(-id) \
             -chat $opts(-chat)
-        $self ArmConnectTimer $sid
+        # The offer waits for the user's tap at the other end for the
+        # offer timeout (OfferWaitMs); the transport's own minute starts at
+        # the accept (HandleSessionAccept).
+        $self ArmOfferWait $sid
         switch -- [dict get $Sessions $sid transport] {
             datachannel {
                 dict set Sessions $sid state offering
@@ -813,6 +858,9 @@ snit::type tacky_jinglefile {
             return
         }
         $self AckIq $stanza
+        # The answer came: the transport has its minute from now (an offer
+        # waited for the tap under ArmOfferWait).
+        if {[dict get $s state] eq "offering"} { $self ArmConnectTimer $sid }
         # XEP-0234 §6: the receiver's <range/>, where it already has the
         # file's start (a resumed transfer).
         if {[dict get $s direction] eq "send"} {
@@ -1141,7 +1189,7 @@ snit::type tacky_jinglefile {
         # (`file accept`). An HTTP file's auto-download is another path.
         dict set Sessions $sid state offered
         dict set Sessions $sid offer_timer \
-            [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+            [after [$self OfferTtlMs] [mymethod OnOfferExpired $sid]]
     }
 
     # Whether one more incoming session from $from fits under
@@ -1972,10 +2020,15 @@ snit::type tacky_jinglefile {
             return
         }
         # The peer ended it: no terminate of ours goes back. The reason
-        # reaches the host in its own words: `declined`, `cancelled`.
+        # reaches the host in its own words: `declined`, `cancelled`, and
+        # `expired` for an offer still waiting for the tap that its sender
+        # gave up on (`timeout`, the offer timeout: the sender sends the
+        # file through the server instead).
         dict set Sessions $sid peer_ended 1
         set fallback [expr {$reason ni {decline cancel}}]
-        $self Fail $sid [reason_word $reason] "" $fallback
+        set why [reason_word $reason]
+        if {[dict get $s state] eq "offered" && $reason in {timeout expired}} { set why expired }
+        $self Fail $sid $why "" $fallback
     }
 
     # The initiator wants another transport: IBB is the one we take. As
@@ -3664,7 +3717,7 @@ snit::type tacky_jinglefile {
         set reason $why
         if {[dict get $s peer_ended]} { set reason $why }
         if {[dict get $s direction] eq "recv"} {
-            $self EndRow $sid [expr {$why in {cancelled declined} ? $why : "failed"}]
+            $self EndRow $sid [expr {$why in {cancelled declined expired} ? $why : "failed"}]
             $self MaybeKeepPartial $sid $why
         }
         $client file p2pFail [dict get $s transfer_id] $reason
@@ -3911,6 +3964,38 @@ snit::type tacky_jinglefile {
     method WireHash {sid path} {
         if {[catch {sha256_file_b64 $path} h]} { return "" }
         return $h
+    }
+
+    # An offer of ours waiting for the receiver's answer: the offer
+    # timeout (since 1.2.21, libtacky #41: the connect timer's minute ran
+    # from the offer, and went on into the transport's retries while the
+    # receiver still showed Accept). Unanswered by then, the session is
+    # ended `timeout`, which ends the receiver's offer (`expired`), and
+    # the file goes by upload (OnUnanswered).
+    method ArmOfferWait {sid} {
+        $self CancelConnectTimer $sid
+        dict set Sessions $sid timer [after [$self OfferWaitMs] [mymethod OnOfferUnanswered $sid]]
+    }
+
+    method OfferWaitMs {} {
+        if {$OFFER_WAIT_MS ne ""} { return $OFFER_WAIT_MS }
+        return [tacky_offer_timeout_ms $client]
+    }
+
+    method OfferTtlMs {} {
+        if {$OFFER_TTL_MS ne ""} { return $OFFER_TTL_MS }
+        return [expr {[tacky_offer_timeout_ms $client] + $OFFER_SLACK_MS}]
+    }
+
+    method OnOfferUnanswered {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid timer ""
+        if {[dict get $Sessions $sid state] ne "offering"} {
+            $self OnConnectTimeout $sid
+            return
+        }
+        $self Fail $sid "the offer was not answered within [expr {[$self OfferWaitMs] / 1000}] s" \
+            timeout [expr {[dict get $Sessions $sid direction] eq "send"}]
     }
 
     method ArmConnectTimer {sid} {

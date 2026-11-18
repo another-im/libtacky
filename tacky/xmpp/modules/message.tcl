@@ -1213,6 +1213,16 @@ snit::type tacky_message {
     # at once, with its own retry; the pages before it stand. Nothing of
     # the peek judges a pending send (RetryPending runs at the run's
     # settle, over the walk's floor, or the peek's when it closed the gap).
+    # An account walk's page to the call module (calls ObserveArchive): a
+    # call that came while this device was off the stream, ended or still
+    # ringing.
+    method ArchivedCalls {mamResult} {
+        if {![$client has calls]} return
+        if {[catch {$client calls ObserveArchive [dict get $mamResult messages]} err]} {
+            jlog warn "catch-up: the page's calls not read: $err"
+        }
+    }
+
     method OnPeek {acc page mamResult} {
         if {![$self CatchupCurrent "" [dict get $acc run]]} {
             jlog debug "catch-up: the peek of a settled run [dict get $acc run] dropped"
@@ -1228,6 +1238,7 @@ snit::type tacky_message {
             return
         }
         set AccountArchive 1
+        $self ArchivedCalls $mamResult
         set ids [dict create]
         foreach resultNode [dict get $mamResult messages] {
             dict set ids [xsearch $resultNode -get @id] 1
@@ -1880,6 +1891,7 @@ snit::type tacky_message {
         }
 
         set AccountArchive 1
+        $self ArchivedCalls $mamResult
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0
@@ -5502,6 +5514,14 @@ snit::type tacky_message {
             set inside {}
             if {[dict size $share] > 0} {
                 set inside [$self EncryptedShareNodes $share]
+            }
+            # A direct file's body is the share's fallback inside the
+            # envelope as it is in the clear (below): a reader that has
+            # the share shows its file row alone, not the words beside it
+            # (since 1.2.21; before, every device of the peer's but the
+            # one the session went to showed both, lane DF of r14).
+            if {[dict size $share] > 0 && [dict getdef $share p2p 0]} {
+                lappend inside [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
             }
             # XEP-0466's timer is content too (its section 5: in the wrapper
             # when there is one), so the server does not learn it from an
@@ -13973,7 +13993,8 @@ snit::type tacky_message {
         # over the wire body index text the row no longer has: cleared,
         # rather than handed to a host that would index out of range (the
         # audit of 2026-10-26 #37).
-        if {[llength $attachments] > 0 && [sfs_fallback_is_whole_body $msgNode]} {
+        if {[llength $attachments] > 0 && ([sfs_fallback_is_whole_body $msgNode]
+                || [IsP2pFallbackBody $attachments $body])} {
             set body ""
             set mentions {}
             set spans {}
@@ -16560,6 +16581,21 @@ proc WithoutP2pMarker {msg text} {
 # offered over a direct session rather than at a url.
 proc p2p_fallback_body {name} {
     return "📎 $name (file offered directly)"
+}
+
+# Whether $body is the fallback body of the one direct file among
+# $attachments that has no bytes here (p2p_fallback_body of its name): the
+# announcement's own words, which its file row stands for. Builds 1.1.0
+# to 1.2.20 sent it under OMEMO 2 with no XEP-0428 <fallback/> inside the
+# envelope, so a device the session did not go to showed the row and the
+# words beside it (lane DF of r14); the words are recognised instead.
+proc IsP2pFallbackBody {attachments body} {
+    if {[llength $attachments] != 1} { return 0 }
+    set a [lindex $attachments 0]
+    if {[catch {dict size $a}] || ![dict getdef $a p2p 0] || [dict getdef $a url ""] ne ""} {
+        return 0
+    }
+    expr {[string trim $body] eq [p2p_fallback_body [dict getdef $a name ""]]}
 }
 
 # The sender's XEP-0421 <occupant-id/> off a message node, or "": the one key

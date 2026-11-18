@@ -521,6 +521,28 @@ Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
+## Unreleased
+
+Host-visible
+- One offer timeout for calls and direct files (#41): the installation
+  setting `offer_timeout` (seconds, 10 to 600, unset 60) is how long a
+  call rings and how long a direct file's offer waits for the
+  receiver's Accept. The sender's transport minute now starts at the
+  accept (it ran from the offer and went on into transport retries
+  while the receiver still showed Accept); an offer not accepted in
+  time is ended `timeout`, the file goes through the server on the
+  same row, and the receiver's offer row ends `expired`.
+- A direct file goes to the contact's device someone is likeliest to be
+  at: among capable devices of the highest priority, an available one
+  before away, dnd and xa, one not idle (XEP-0319) before an idle one,
+  and the one that came online last, rather than the first in presence
+  order.
+- A direct file's announcement marks its body as the share's XEP-0428
+  fallback inside the OMEMO 2 envelope too, and a received announcement
+  whose body is that fallback (`📎 NAME (file offered directly)`, as
+  1.1.0 to 1.2.20 sent it under OMEMO 2 without the marker) keeps no
+  body: a device the session did not go to shows the file row alone,
+  not the row and the words beside it (lane DF of r14).
 
 ## 1.2.20 — 2026-11-18
 

@@ -283,6 +283,27 @@ proc tacky_setting_get {client key {default ""}} {
     return $value
 }
 
+# How long an offer waits for the other side to accept, in ms: a call's
+# ring (calls.tcl RingMs: XEP-0353 propose -> missed or unanswered) and a
+# direct file's offer (jinglefile.tcl OfferWaitMs: the sender then goes
+# by upload). The installation setting `offer_timeout` (since 1.2.21, the
+# user's ruling of 2026-11-18 on libtacky #41: one timeout for both), in
+# seconds, ::tacky_offer's MIN to MAX (10 to 600); unset or anything
+# else is its DEFAULT (60). Read at each offer.
+namespace eval ::tacky_offer {
+    variable DEFAULT 60
+    variable MIN 10
+    variable MAX 600
+}
+proc tacky_offer_timeout_ms {client} {
+    set v [tacky_setting_get $client offer_timeout ""]
+    if {![string is entier -strict $v] || $v < $::tacky_offer::MIN
+            || $v > $::tacky_offer::MAX} {
+        set v $::tacky_offer::DEFAULT
+    }
+    return [expr {$v * 1000}]
+}
+
 # Runs $script in the caller's frame with tacky_setting_get reading each
 # installation setting once: `chatlist get` builds a row per chat, and the
 # matrix, mtproto and otr modules each ask whether they are on for every
