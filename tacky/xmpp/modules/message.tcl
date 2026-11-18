@@ -4674,6 +4674,11 @@ snit::type tacky_message {
                 accept  { if {$own} { set to elsewhere } }
                 reject  { if {$own} { set to declined } }
             }
+            # Another device of ours answered a direct Jingle session's
+            # invite: its ring here stops (since 1.3.0, R13-XEP-2).
+            if {$own && $tag in {accept reject} && $room eq ""} {
+                catch {$client calls OnInviteAnsweredElsewhere $chatJid [dict get $r id]}
+            }
             set moved [expr {$tag in {accept left retract}}]
             if {$moved && $room ne ""} { catch {$client groupcall ForgetLiveness $room} }
             if {$to ne "" && $state eq ""} {

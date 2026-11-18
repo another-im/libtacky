@@ -3030,7 +3030,9 @@ snit::type tacky_calls {
     # happen (XEP-0482 has no busy). `accept` sends the chat XEP-0482's
     # <accept id><jingle sid jid?/></accept> and waits for the initiate as
     # after a proceed; `reject` sends <reject id/>; the inviter's
-    # <retract/> (message.tcl ApplyCallVerdict) stops the ring, missed. The
+    # <retract/> (message.tcl ApplyCallVerdict) stops the ring, missed,
+    # and another device of ours answering it stops it, other_device
+    # (OnInviteAnsweredElsewhere). The
     # answers go the way the invite came, sealed or in the clear
     # (groupcall SendToChat), and move its row to joined or declined.
     method OnInviteRing {chat ts} {
@@ -3073,6 +3075,22 @@ snit::type tacky_calls {
             if {[dict get $call state] ni {ringing proceeded} || [dict get $call jingle]} continue
             $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] retracted
             $self Finish $sid missed retracted
+            return
+        }
+    }
+
+    # Another device of ours answered invite $id in $chat (its <accept/>
+    # or <reject/>, a carbon or the archive's copy: message.tcl
+    # ApplyCallVerdict): the ring here stops as a XEP-0353 sibling's
+    # proceed stops it, other_device, nothing sent and no missed call, so
+    # `accept` here can no longer send a second <accept/> (R13-XEP-2).
+    method OnInviteAnsweredElsewhere {chat id} {
+        dict for {sid call} $Calls {
+            if {![dict exists $call invite]} continue
+            set inv [dict get $call invite]
+            if {[dict get $inv chat] ne $chat || [dict get $inv id] ne $id} continue
+            if {[dict get $call state] ne "ringing"} continue
+            $self Finish $sid other_device
             return
         }
     }

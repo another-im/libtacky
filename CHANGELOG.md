@@ -246,6 +246,10 @@ Host-visible
   no ring): the session's peer is always the account the stranger rule
   (`calls_from_strangers`, which governs these invites too) judged and
   `calls <Incoming>` names.
+- XEP-0482: another device of ours accepting or rejecting an invite to a
+  direct Jingle session stops its ring here at once (`calls <Ended>`
+  outcome `other_device`, no missed call), and `calls accept` here can
+  no longer send a second `<accept/>`.
 - XEP-0298: a conference-info user whose entity is not an `xmpp:`,
   `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
   is dropped from `calls conference_info` and `<ConferenceInfo>`, with
