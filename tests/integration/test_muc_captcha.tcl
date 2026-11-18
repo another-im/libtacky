@@ -403,7 +403,7 @@ namespace eval ::test::muc_captcha_int {
     # challenge is not answered and the subscribe fails: romeo is in, the
     # host was asked nothing, and the room still carries juliet's message.
     test muc-captcha-int-ejabberd-join-and-follow-together \
-        {a join and a MUC/Sub subscribe to the patched captcha-protected room at once: romeo is in, the subscribe fails on the room's CAPTCHA with no <Challenge>, and the room lives on} \
+        {a join and a MUC/Sub subscribe to the patched captcha-protected room at once: romeo is in, the subscribe is answered with no <Challenge> -- refused on the room's CAPTCHA, or taken where the room waives it for an occupant (ejabberd #4659) -- and the room lives on} \
         -constraints {withServer notProsody notMongoose notOpenfire roomPow} \
         -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
         -cleanup { ::test::muc_captcha_int::cleanup } \
@@ -435,9 +435,17 @@ namespace eval ::test::muc_captcha_int {
                     if {[string first "still here" $m] >= 0} { set said "still here" }
                 }
             }
-            list [set $jvar] [set $var] [$c muc is_joined -jid $room] \
-                [$c mucsub subscribed -jid $room] [llength $::test::muc_captcha_int::Challenges] $said
-        } -result {joined {The room asks a CAPTCHA to subscribe} 1 0 0 {still here}}
+            # A room with ejabberd #4659 (production's patch deb since
+            # 2026-11-18) waives the CAPTCHA for an occupant's subscribe and
+            # takes it; one without it challenges it, and the subscribe fails.
+            # Either way the subscribe is answered, nothing reaches the host,
+            # and the room lives on.
+            set got [set $var]
+            set answered [expr {$got in {subscribed {The room asks a CAPTCHA to subscribe}}}]
+            list [set $jvar] $answered [$c muc is_joined -jid $room] \
+                [expr {[$c mucsub subscribed -jid $room] == ($got eq "subscribed")}] \
+                [llength $::test::muc_captcha_int::Challenges] $said
+        } -result {joined 1 1 1 0 {still here}}
 
     componentDown
 }
