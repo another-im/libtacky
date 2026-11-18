@@ -1,4 +1,4 @@
-# The no-XMPP packages a Delta Chat gateway's companion runs on, loaded the
+# The no-XMPP packages the Delta Chat gateway runs on, loaded the
 # way such a program loads them: tacky::crypto and tacky::xmpp::chatmail
 # (and tacky::xmpp::chatmail::ox), no client, no session, no component, no
 # store. Round trips with real keys (tacky::crypto::openpgp keygen):

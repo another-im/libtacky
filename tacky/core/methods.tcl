@@ -898,7 +898,6 @@ namespace eval ::tacky::core::wire {
         captcha/answer {values dict}
         chatlist/mark_unread {on bool}
         chatlist/move {place int}
-        chatmail/contact {export bool}
         chatmail/create_group {members list}
         chatmail/prefs {mdn bool strangers bool}
         chats/mute {mentions bool}

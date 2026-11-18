@@ -1711,8 +1711,7 @@ snit::type tacky_client {
         #            before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
-        #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl), and an
-        #            <openpgp/> from or to one (its companion mode)
+        #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl)
         #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into

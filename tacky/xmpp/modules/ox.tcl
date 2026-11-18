@@ -67,9 +67,9 @@
 #       1:1 <openpgp/> opened and handed to message as an openpgp row, the
 #       signer checked against the sender's key from its PEP
 #   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
-# A chat with a Delta Chat gateway is chatmail.tcl's: it claims an
-# <openpgp/> from or to a gateway before this module sees it (mail-0.md,
-# "Companion"). Disco: urn:xmpp:openpgp:0 while OpenPGP is built. The
+# A message carrying a Delta Chat gateway's <mail/> is chatmail.tcl's (it
+# comes first in the chain); an <openpgp/> without one is this module's,
+# whoever sends it. Disco: urn:xmpp:openpgp:0 while OpenPGP is built. The
 # payload's children are taken but for what would speak for the server or
 # another encryption (ox::opencrypt's UNSAFE_NS: delay, stanza ids, carbons,
 # OMEMO, mail).
