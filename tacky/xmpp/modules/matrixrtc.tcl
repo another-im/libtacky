@@ -2,7 +2,7 @@
 # the chats with Matrix users and rooms through a gateway that speaks
 # urn:tacky:matrix-rtc:0 (docs/protocol/matrix-rtc-0.md) beside
 # urn:tacky:matrix-e2e:0 (matrix.tcl). A MatrixRTC call is a group call to
-# the host: `groupcall start|join|leave|decline|set_video|set_screen_share|status|
+# the host: `groupcall start|join|leave|decline|set_video|set_mute|set_screen_share|status|
 # participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
 # routes them by RtcRoute), and the groupcall events carry `-kind
 # matrixrtc` and the call's `-focus`. The call's id (`-jid`) is the chat's
@@ -86,10 +86,10 @@
 #   Liveness JID           whether anyone is in the chat's call
 #   OnSetting KEY VALUE    matrix_e2e_enabled
 #   Advertise              our caps feature again (matrix.tcl, on finding a gateway)
-#   Start JoinVerb LeaveVerb Decline SetVideo SetScreenShare Status
+#   Start JoinVerb LeaveVerb Decline SetVideo SetMute SetScreenShare Status
 #   Participants List InCall Get
 #                          groupcall's start, join, leave, decline,
-#                          set_video, set_screen_share, status,
+#                          set_video, set_mute, set_screen_share, status,
 #                          participants, list, in_call and get for a
 #                          Matrix chat
 #   Busy CHAT Crossed JID WHY   matrixcall.tcl's side of a legacy call
@@ -1323,7 +1323,7 @@ snit::type tacky_matrixrtc {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
-            camera $video got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            camera $video muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {}]
         $self Touch $jid
@@ -1835,7 +1835,7 @@ snit::type tacky_matrixrtc {
             Trickle          { $self OnTrickle $jid $e }
             ParticipantUpdate { $self OnParticipants $jid [dict getdef $e participants [list $e]] }
             TrackPublished {
-                # Our track's sid at the SFU, for its mute (SetVideo).
+                # Our track's sid at the SFU, for its mute (SetVideo, SetMute).
                 set sid [dict getdef [dict getdef $e track {}] sid ""]
                 if {$sid ne ""} { dict set Sess $jid published [dict get $e cid] $sid }
             }
@@ -2024,7 +2024,11 @@ snit::type tacky_matrixrtc {
         Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
             [$self MicOpts] [$self CameraId]
         $self E2ee bind $jid $pub audio -direction send
-        $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone
+        # A microphone muted while joining starts muted (SetMute).
+        set muted [dict get $Sess $jid muted]
+        if {$muted} { $self MicGain $jid $pub 0 }
+        $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone \
+            {*}[expr {$muted ? {-muted 1} : {}}]
         if {[dict get $s video]} {
             $self E2ee bind $jid $pub video -direction send
             $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
@@ -2735,6 +2739,40 @@ snit::type tacky_matrixrtc {
         $self Touch $jid
     }
 
+    # groupcall set_mute (since 1.3.0): our microphone off or on. The
+    # backend's capture gain goes to zero where it owns the microphone
+    # (audioVolume; the host's and the page's mute their own track by the
+    # state's `muted`), and the others are told through the SFU, as
+    # LiveKit's clients mute a microphone (MuteTrackRequest on our audio
+    # track, which stays published). Muted while joining, the microphone
+    # starts muted (OnJoined).
+    method SetMute {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} return
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        if {[dict get $Sess $jid muted] == $on} return
+        dict set Sess $jid muted $on
+        set pc [$self Pc $jid pub]
+        if {$pc ne ""} { $self MicGain $jid $pc [expr {!$on}] }
+        set sid [dict getdef [dict get $Sess $jid published] audio ""]
+        if {$sid ne "" && [dict get $Sess $jid lk] ne ""} {
+            catch {$self Lk session mute [dict get $Sess $jid lk] $sid $on}
+            $self Flush $jid
+        }
+        $self Touch $jid
+        return
+    }
+
+    # The publisher's capture gain: the host's volume, or zero.
+    method MicGain {jid pc on} {
+        if {[catch {::tacky::media capability audioVolume} can] || !$can} return
+        set v 0.0
+        if {$on && [catch {[$client cget -owner] audio get_volume -kind capture} v]} { set v 1.0 }
+        $self MediaCatch $jid setAudioVolume $pc -kind capture -volume $v
+    }
+
     # groupcall set_screen_share: our screen shared as one more video track
     # on the publisher, announced to the SFU with LiveKit's TrackSource
     # SCREEN_SHARE (the others' clients lay it out as a screen), its frames
@@ -2979,6 +3017,7 @@ snit::type tacky_matrixrtc {
         set phase idle
         set video 0
         set camera 0
+        set muted 0
         set since 0
         set warning ""
         set preview {}
@@ -2993,12 +3032,13 @@ snit::type tacky_matrixrtc {
             set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
             set video [dict get $s video]
             set camera [dict get $s camera]
+            set muted [dict get $s muted]
             set since [dict get $s since]
             set warning [dict get $s warning]
             set preview [dict get $s preview]
         }
         dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
-            warning $warning since $since video $video camera $camera preview $preview \
+            warning $warning since $since video $video camera $camera muted $muted preview $preview \
             count $count participants $people kind matrixrtc focus [$self FocusView $jid] \
             declined $declined screen $sharing
     }

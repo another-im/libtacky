@@ -103,7 +103,7 @@ namespace eval ::tacky::core::wire {
             allowed fetch get list publish set_allowed stop
         }
         groupcall {
-            decline get in_call invite join leave list participants
+            decline get in_call invite join leave list participants set_mute
             set_screen_share set_video start status
         }
         historyrelay {
@@ -464,6 +464,7 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid}
         groupcall/list {acc}
         groupcall/participants {acc jid}
+        groupcall/set_mute {acc enabled jid}
         groupcall/set_screen_share {acc enabled jid}
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
@@ -921,6 +922,7 @@ namespace eval ::tacky::core::wire {
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
         groupcall/join {video bool}
+        groupcall/set_mute {enabled bool}
         groupcall/set_screen_share {enabled bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
@@ -1197,6 +1199,7 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid jid jid}
         groupcall/list {acc jid}
         groupcall/participants {acc jid jid jid}
+        groupcall/set_mute {acc jid jid jid}
         groupcall/set_screen_share {acc jid jid jid}
         groupcall/set_video {acc jid jid jid}
         groupcall/start {acc jid chat jid}

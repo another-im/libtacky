@@ -1545,6 +1545,44 @@ test matrixrtc-the-camera-on-in-an-audio-call-is-added \
             [dict get $st video] [dict get $st camera]]
     } -result {{{PUB audio} {PUB video}} sendonly PUB {-cid video -kind video -source camera -muted 0} {{PUB -sdp {} -type offer}} 1 1}
 
+test matrixrtc-set-mute-silences-the-mic-and-tells-the-sfu \
+    {set_mute takes the publisher's capture gain to zero (and back) and, once the SFU published our audio track, mutes and unmutes that track at the SFU; the state's muted follows; the same value again does nothing; nothing outside a call} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        ::mxr::sfu [dict create type TrackPublished cid audio track [dict create sid TR_a kind audio]]
+        set vols [llength [mockmedia::calls SetAudioVolume]]
+        c groupcall set_mute -jid $::mxg::BOBJID -enabled 1
+        ::mxg::pump
+        set m1 [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] muted]
+        c groupcall set_mute -jid $::mxg::BOBJID -enabled 1
+        c groupcall set_mute -jid $::mxg::BOBJID -enabled 0
+        ::mxg::pump
+        set m0 [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] muted]
+        c groupcall set_mute -jid other%example.org@matrix.example.org -enabled 1
+        string map [list $pub PUB] [list \
+            [lmap c [lrange [mockmedia::calls SetAudioVolume] $vols end] { lrange $c 0 4 }] \
+            [lmap c [::mxr::lk::calls session mute] { lrange $c 1 end }] $m1 $m0 \
+            [dict get [lindex [::mxr::ev <State>] end] -muted]]
+    } -result {{{PUB -kind capture -volume 0.0} {PUB -kind capture -volume 1.0}} {{TR_a 1} {TR_a 0}} 1 0 0}
+
+test matrixrtc-muted-while-joining-the-mic-starts-muted \
+    {set_mute -enabled 1 before the JoinResponse: the microphone's track is announced muted and the capture gain is zero from the start} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        c groupcall set_mute -jid $::mxg::BOBJID -enabled 1
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers {} participants {}]
+        ::mxg::pump
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        string map [list $pub PUB] [list [lrange [lindex [::mxr::lk::calls session add_track] 0] 1 end] \
+            [lmap c [mockmedia::calls SetAudioVolume] { lrange $c 0 4 }] \
+            [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] muted]]
+    } -result {{-cid audio -kind audio -source microphone -muted 1} {{PUB -kind capture -volume 0.0}} 1}
+
 test matrixrtc-the-camera-on-where-the-backend-cannot-renegotiate-warns \
     {set_video -on 1 in an audio call on a backend that does not renegotiate a pc that is up: a <Warning>, no video track, the camera off} \
     {*}$::mxr::env -body {

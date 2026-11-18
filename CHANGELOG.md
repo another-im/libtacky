@@ -120,6 +120,12 @@ Host-visible
 - MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
   only when the DM's peer rings it; a third member of the room rings as
   anyone does.
+- `groupcall set_mute -jid -enabled` mutes our microphone in a group
+  call, and GroupcallState gains `muted`: a Muji call's legs each send
+  XEP-0167's `<mute/>` (a leg that comes up later starts muted), a
+  MatrixRTC call tells the SFU (LiveKit's mute of our audio track), so
+  Element Call shows us muted; a backend that owns the microphone stops
+  sending it, a host or page that owns its track follows `muted`.
 - urn:tacky:history-transfer:0 (new module `historytransfer`, spec
   docs/protocol/history-transfer-0.md): a device of the account that
   read the OMEMO history hands it to another device of the account

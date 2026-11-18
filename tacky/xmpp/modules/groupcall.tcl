@@ -32,6 +32,7 @@
 # tacky groupcall decline      -acc A -chat $chat -id $id
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
+# tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
 # tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1   ;# since 1.3.0, MatrixRTC
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
@@ -280,6 +281,9 @@ snit::type tacky_groupcall {
     # sid -> 1: a leg OnLegEnded found failed on its seal, for its <PeerLeft>.
     variable SealFail -array {}
     variable SidRoom -array {}
+    # sid -> 1: a leg muted (or unmuted) before its session was on the
+    # wire, its participant to be told at <Active> (MuteLeg).
+    variable Untold -array {}
     variable Dirty -array {}
     variable Sent -array {}
     # <AudioLevels>: room -> the poll's after id, and the last levels said.
@@ -528,6 +532,44 @@ snit::type tacky_groupcall {
         dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
         $self Touch $room
         return
+    }
+
+    # Our microphone off or on in the call (since 1.3.0). A Muji call's
+    # legs each tell their participant with XEP-0167's <mute/> or
+    # <unmute/> (calls set_mute -media audio), the backend's capture going
+    # silent with it; a leg that comes up later is muted as it goes active
+    # (OnLegActive). A MatrixRTC call's is matrixrtc.tcl SetMute (the SFU
+    # told). <State>'s `muted` says it, for a host that owns its
+    # microphone's track to follow.
+    tackymethod set_mute {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_mute: -jid required" }
+        if {[$self RtcRoute $opts(-jid)]} {
+            return [$client matrixrtc SetMute -jid $opts(-jid) -enabled $opts(-enabled)]
+        }
+        set room [jid norm [jid bare $opts(-jid)]]
+        if {![info exists Rooms($room)]} return
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        dict set StateX($room) muted $on
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            $self MuteLeg $room [dict get $peer sid]
+        }
+        $self Touch $room
+        return
+    }
+
+    # A leg's audio as the call's mute has it (calls MuteLeg). A leg whose
+    # session is not on the wire yet starts silent, and its participant
+    # is told once the leg is active (Untold, OnLegActive).
+    method MuteLeg {room sid} {
+        if {$sid eq ""} return
+        set on [expr {[info exists StateX($room)] ? [dict getdef $StateX($room) muted 0] : 0}]
+        if {[catch {$client calls MuteLeg $sid audio $on} told]} {
+            jlog debug "groupcall: mute of leg $sid in $room not set: $told"
+            return
+        }
+        if {$told} { unset -nocomplain Untold($sid) } else { set Untold($sid) 1 }
     }
 
     # Share our screen in the call, or stop (since 1.3.0): a MatrixRTC
@@ -1306,6 +1348,12 @@ snit::type tacky_groupcall {
             dict for {nick peer} [dict get $Rooms($room) peers] {
                 if {[dict get $peer sid] eq $sid} {
                     dict set Rooms($room) peers $nick tries 0
+                    # A mute (or unmute) set before this leg's session was
+                    # on the wire, told now (MuteLeg).
+                    if {[info exists Untold($sid)]} {
+                        unset Untold($sid)
+                        catch {$client calls TellMute $sid audio}
+                    }
                     return
                 }
             }
@@ -1320,9 +1368,10 @@ snit::type tacky_groupcall {
     # Calls, muc's occupants) and from what only the events carry, kept
     # here from them:
     #
-    #   StateX($room)  : {since video camera warning}: when we announced
-    #                    and with what video (<Joined>), the camera's toggle
-    #                    (set_video; the join's video until then), the
+    #   StateX($room)  : {since video camera muted warning}: when we
+    #                    announced and with what video (<Joined>), the
+    #                    camera's toggle (set_video; the join's video until
+    #                    then), our microphone's mute (set_mute), the
     #                    call's last <Warning>. Gone with <Left>.
     #   LegX($sid)     : {active warning stream security} of a leg of ours:
     #                    active 1 once its calls <Active> came (connecting
@@ -1362,6 +1411,9 @@ snit::type tacky_groupcall {
                 if {[info exists LegEnd($room)]} {
                     dict unset LegEnd($room) [dict get $args -nick]
                 }
+                # Muted already: the new leg's microphone starts silent
+                # where its session is on the wire (else at <Active>).
+                if {[info exists StateX($room)] && [dict getdef $StateX($room) muted 0]} { $self MuteLeg $room $sid }
             }
             <PeerLeft> {
                 set sid [dict get $args -sid]
@@ -1434,7 +1486,7 @@ snit::type tacky_groupcall {
                 }
                 dict set LegX($sid) security $sec
             }
-            <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) }
+            <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) Untold($sid) }
         }
         $self Touch $room
     }
@@ -1461,6 +1513,7 @@ snit::type tacky_groupcall {
         dict set st warning [dict getdef $x warning ""]
         dict set st video $video
         dict set st camera [dict getdef $x camera $video]
+        dict set st muted [dict getdef $x muted 0]
         unset -nocomplain StateX($room) LegEnd($room)
         $self LevelStop $room
         foreach sid [array names SidRoom] {
@@ -1548,7 +1601,7 @@ snit::type tacky_groupcall {
     method EmptyState {room} {
         return [dict create jid $room chat [$self ChatOf $room] \
             hosted [info exists Calls($room)] phase idle reason "" warning "" \
-            since 0 video 0 camera 0 preview {} count 0 participants {}]
+            since 0 video 0 camera 0 muted 0 preview {} count 0 participants {}]
     }
 
     # The room's call as it stands, "" when there is nothing to show: we
@@ -1595,6 +1648,7 @@ snit::type tacky_groupcall {
         }
         dict set st video $video
         dict set st camera [dict getdef $x camera $video]
+        dict set st muted [dict getdef $x muted 0]
         return $st
     }
 
