@@ -1711,6 +1711,9 @@ snit::type tacky_client {
         #            before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
+        #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl), and an
+        #            <openpgp/> from or to one (its companion mode)
+        #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -1777,6 +1780,8 @@ snit::type tacky_client {
         # and handed to message, a cleartext SecureJoin step taken; before
         # OMEMO, whose EME notice the encrypted one would be.
         if {$chatmail ne "" && [$chatmail OnMessage $stanza]} return
+        # A XEP-0374 message (ox.tcl) of anyone else, opened likewise.
+        if {$ox ne "" && [$ox OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
