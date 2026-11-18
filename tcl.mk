@@ -41,7 +41,9 @@ ifeq ($(shell uname -s),Darwin)
 else
   SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
 endif
-SED_INPLACE_FLAG := $(shell sed --version >/dev/null 2>&1 && echo -i || echo "-i ''")
+# OpenBSD's sed has no --version and takes -i as GNU's does (the suffix
+# attached), so the question is asked of uname there.
+SED_INPLACE_FLAG := $(shell { sed --version >/dev/null 2>&1 || [ "$$(uname -s)" = OpenBSD ]; } && echo -i || echo "-i ''")
 TCL_JOBS ?= $(or $(JOBS),$(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4))
 
 # ==== Target ====
@@ -142,6 +144,11 @@ endif
 # the image.
 TCLSH        := $(PREFIX)/bin/tclsh$(TCL_BVER)
 TCL_CORE_A   := $(PREFIX)/lib/libtcl$(TCL_BVER).a
+# Tcl's configure names its libraries without the dot on OpenBSD (libtcl90.a),
+# as it does for Windows below.
+ifeq ($(shell uname -s),OpenBSD)
+TCL_CORE_A   := $(PREFIX)/lib/libtcl$(subst .,,$(TCL_BVER)).a
+endif
 TCL_STUB_A   := $(PREFIX)/lib/libtclstub.a
 TCL_CFLAGS   := -I$(PREFIX)/include
 TCL_SYSLIBS  := -lpthread -ldl -lz -lm
@@ -437,6 +444,13 @@ ifdef MACOS
 # prefixes C symbols with an underscore, hence the doubled one.
 $(SCRIPTS_OBJ): $(SCRIPTS_ZIP)
 	printf '.section __TEXT,__const\n.p2align 4\n.globl __binary_scripts_zip_start\n__binary_scripts_zip_start:\n.incbin "%s"\n.globl __binary_scripts_zip_end\n__binary_scripts_zip_end:\n' "$(<F)" > $(@D)/scripts_blob.s
+	cd $(@D) && $(KIT_CC) -c scripts_blob.s -o $(@F)
+else ifeq ($(shell uname -s)$(CROSS_OVERLAY),OpenBSD)
+# OpenBSD's ld is lld, which takes no `-b binary` without being told the
+# machine (-m): the zip is assembled into .rodata instead, as on macOS, under
+# the names `ld -b binary` would have given it.
+$(SCRIPTS_OBJ): $(SCRIPTS_ZIP)
+	printf '.section .rodata\n.p2align 4\n.globl _binary_scripts_zip_start\n_binary_scripts_zip_start:\n.incbin "%s"\n.globl _binary_scripts_zip_end\n_binary_scripts_zip_end:\n.section .note.GNU-stack,"",@progbits\n' "$(<F)" > $(@D)/scripts_blob.s
 	cd $(@D) && $(KIT_CC) -c scripts_blob.s -o $(@F)
 else
 # `ld -b binary` names its symbols after the input file name, so run it from

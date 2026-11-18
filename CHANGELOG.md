@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+OpenBSD 8 port
+- **[tcl.mk](libtacky/tcl.mk)**:
+  - sed's in-place flag was detected wrongly on OpenBSD.
+  - The script zip is embedded with `.incbin`, because lld refuses `ld -r -b binary` without `-m`.
+  - Tcl names its archive `libtcl90.a` there.
+- **[keyring.c](libtacky/ext/core/keyring.c)**: `_BSD_SOURCE` added so `flock` is visible under `_POSIX_C_SOURCE`.
+
 ## 1.2.18 — 2026-11-17
 
 Built on 1.2.17 (b051de68). A patch of the 1.2 line.
