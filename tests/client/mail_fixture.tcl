@@ -1,10 +1,10 @@
 # The fixture of the chatmail suites (test_chatmail.tcl, test_ox.tcl): two
-# accounts on mock connections -- ann@another.im (client c) and
+# accounts on mock connections -- ann@example.net (client c) and
 # bob@example.org (client e), each its domain's user -- and this file
 # playing both servers (PEP, disco, the upload service) and both domains'
-# Delta Chat gateways (delta.another.im, delta.example.org) as couriers of
+# Delta Chat gateways (delta.example.net, delta.example.org) as couriers of
 # urn:tacky:mail:0 (docs/protocol/mail-0.md): a <mail/> c writes to a
-# contact of delta.another.im is the mail the other gateway hands e, with
+# contact of delta.example.net is the mail the other gateway hands e, with
 # the envelope, the sender's Autocrypt header from its PEP and the
 # ciphertext or the cleartext MIME, and the other way round. The OpenPGP is
 # tacky::crypto::openpgp's (the binding when built, else
@@ -19,10 +19,10 @@ package require tacky::xmpp::chatmail
 namespace eval ::mf {
     variable NS urn:tacky:mail:0
     variable Dev {
-        c ann@another.im/phone
+        c ann@example.net/phone
         e bob@example.org/laptop
     }
-    variable Gw {another.im delta.another.im example.org delta.example.org}
+    variable Gw {example.net delta.example.net example.org delta.example.org}
 }
 
 proc ::mf::full {cl} { dict get $::mf::Dev $cl }
@@ -357,7 +357,7 @@ proc ::mf::makeEnv {{setup {}}} {
     set cdir [file join [::tcltest::temporaryDirectory] chatmail-c]
     file mkdir [file join $cdir data] [file join $cdir cache]
     tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
-        -backend-client [list -host another.im -port 5222 -username ann -password pass -resource phone \
+        -backend-client [list -host example.net -port 5222 -username ann -password pass -resource phone \
             -owner ::mf::owner -data-dir [file join $cdir data] -cache-dir [file join $cdir cache]] \
         -extra-setup [string cat {
         set ::mf::dir [makeDirectory chatmail]

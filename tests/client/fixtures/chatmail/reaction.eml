@@ -2,11 +2,11 @@ Content-Type: text/plain; charset="utf-8"; protected-headers="v1"; hp="cipher"
 Content-Disposition: reaction
 Date: Mon, 17 Nov 2026 10:05:00 +0000
 From: bob@example.org
-To: ann@another.im
+To: ann@example.net
 Message-ID: <Mr.rEaCt1on00a@example.org>
 Subject: Message from bob@example.org
 Chat-Version: 1.0
-In-Reply-To: <Mr.Qz9rT2wX5yZ@another.im>
+In-Reply-To: <Mr.Qz9rT2wX5yZ@example.net>
 MIME-Version: 1.0
 
 👍

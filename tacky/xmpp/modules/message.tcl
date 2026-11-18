@@ -9035,8 +9035,8 @@ snit::type tacky_message {
     # the last one sent (RoomMarked); with the <store/> hint, as a 1:1
     # `displayed` has, for the occupants' devices that were away to learn
     # it from the room's archive. A gateway's room gets it as any room
-    # does, as a gateway's contact gets a 1:1 marker: tackygram, the Matrix
-    # gateway and deltagram each take a room's `displayed` as the user's
+    # does, as a gateway's contact gets a 1:1 marker: a Telegram gateway,
+    # a Matrix gateway and the mail gateway each take a room's `displayed` as the user's
     # read on their network (Telegram's read history, m.read, an MDN) and
     # mark their rooms' messages markable for it. A room's private chat is
     # a 1:1 chat here (its own markers, mark_displayed below).

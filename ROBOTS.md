@@ -781,10 +781,10 @@ ones (messagestore inboundServerIds), once per message and never behind
 the last (RoomMarked, memory only), and only while `send_chat_markers` is
 not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
 never held for a sync). Gateways' rooms get it too, as their contacts get
-1:1 markers: tackygram (muc.tcl Marker: Telegram's read history),
-anotherim-server's mod_matrix_gw (m.read) and deltagram (an MDN where the
-sender asked) each take a room's `displayed` as the user's read on their
-network and mark their rooms' messages markable, so it is no junk there.
+1:1 markers: a Telegram gateway (Telegram's read history), a Matrix
+gateway (m.read) and the domain's mail gateway (an MDN where the sender
+asked) each take a room's `displayed` as the user's read on their network
+and mark their rooms' messages markable, so it is no junk there.
 A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
 (RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
@@ -921,7 +921,7 @@ room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
 Since 1.2.20 (r14, the user's report of 2026-11-18: a room's notice on
-Android opened a 1:1 chat with discuss@conference.another.im holding the
+Android opened a 1:1 chat with room@conference.example.org holding the
 room's words of June and August): for a JID that is a room on record
 (a bookmark, known, subscribed, or rows in room?join; TidyRoomChats also
 takes the plain chats of rooms with room?join rows as candidates,

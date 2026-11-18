@@ -1,14 +1,14 @@
 Content-Type: multipart/mixed; boundary="Pm3HfXwqEqTgRdV7cKnaWv"; protected-headers="v1"; hp="cipher"
 Date: Mon, 17 Nov 2026 10:00:00 +0000
 From: "Bob Example" <bob@example.org>
-To: <ann@another.im>
+To: <ann@example.net>
 Message-ID: <Mr.aB3dE6gH9jK@example.org>
 Subject: Message from Bob Example
 Chat-Version: 1.0
-In-Reply-To: <Mr.Qz9rT2wX5yZ@another.im>
-References: <Mr.Qz9rT2wX5yZ@another.im>
+In-Reply-To: <Mr.Qz9rT2wX5yZ@example.net>
+References: <Mr.Qz9rT2wX5yZ@example.net>
 Chat-Disposition-Notification-To: bob@example.org
-Autocrypt-Gossip: addr=ann@another.im; keydata=VFBHUFBhYmNkZWZnaGlqa2xtbm9wcXJzdA==
+Autocrypt-Gossip: addr=ann@example.net; keydata=VFBHUFBhYmNkZWZnaGlqa2xtbm9wcXJzdA==
 HP-Outer: Message-ID: <Mr.aB3dE6gH9jK@example.org>
 HP-Outer: Subject: [...]
 MIME-Version: 1.0
