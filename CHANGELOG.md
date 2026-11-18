@@ -357,6 +357,11 @@ Host-visible
   one, turned MLS off, said `hello`, or saw the room's MLS messages) no
   longer makes a second group: it says `hello` and waits, and makes the
   group only when no welcome comes within 2 minutes (mls-0.md §3.8).
+  A device whose leaf is in a room's group but whose welcome never
+  opened (a key package another welcome used, a welcome lost) is added
+  again: its `hello` makes the next speaker remove that leaf and add it
+  anew in one commit, and a member's welcome that does not join makes it
+  say `hello` at once (mls-0.md §3.5).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

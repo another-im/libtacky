@@ -910,6 +910,42 @@ test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin 
             [xsearch [mls_opened $pa $sent] content body -get body]
     } -result {2 2 2 {back with us}}
 
+test mls-hello-from-a-device-already-in-the-group-takes-its-leaf-out-and-adds-it-anew {a member device whose leaf is in the group but which says hello (its welcome never opened) is removed and added with a fresh key package in one commit at the next speak; it joins by that welcome and reads the room} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        # The peer's device is added, but takes no welcome.
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        mls_relay [lindex [mls_written commit] end]
+        mls_offer [list $pa]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id hl1 { j body -body "in again" }]
+        mls_until {[llength [mls_written commit]] == 2}
+        set second [lindex [mls_written commit] end]
+        mls_relay $second
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [lindex [mls_written application] end]
+        list [llength [mls_written welcome]] [dict get [$::_client mls status -jid $room] members] \
+            [dict get [$::_client mls status -jid $room] epoch] [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {2 2 2 {in again}}
+
+test mls-a-member's-welcome-that-does-not-join-says-hello-at-once {a welcome from a member, made for this device, that does not join (its key package gone: another welcome used it) makes the device say hello at once, so the next speaker adds it anew} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        set kp [lindex [mls_own_kps] 0]
+        mls create $peer $room
+        lassign [mls add $peer $room $kp] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        # Used up before the welcome is taken.
+        mls forget_key_package [$::_client mls Device] [lindex [mls key_package_ref $kp] 0]
+        mls_settle
+        list [dict get [$::_client mls status -jid $room] ready] [llength [mls_written hello]]
+    } -result {0 1}
+
 test mls-a-device-that-missed-a-commit-says-rejoin {a commit of an epoch past the next one (the one between was lost) cannot be applied: the device says rejoin, once} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

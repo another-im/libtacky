@@ -229,8 +229,12 @@ them, `device` its OMEMO device id:
 
 - `hello`: a device that published key packages, is in a room whose
   messages carry `<mls/>` and holds no group for it, says it once, again
-  after 2 minutes if no welcome came, then at most hourly. The next
-  speaker adds it, if its JID has an affiliation and it passes §3.1.
+  after 2 minutes if no welcome came, then at most hourly, and at once
+  when a member's welcome for it did not join (its key package used up).
+  The next speaker adds it, if its JID has an affiliation and it passes
+  §3.1, removing in the same commit a leaf of that device if one is left
+  (a device that says hello holds no group, so that leaf is one whose
+  welcome never opened).
 - `rejoin`: a device of the group that met a message of an epoch it never
   had (a lost commit) says it. The epoch a message states is read before
   anything is checked, so it alone is not enough: the message must not

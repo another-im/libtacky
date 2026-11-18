@@ -863,7 +863,10 @@ snit::type tacky_mls {
                 incr strangers
                 lappend remove $i
             } elseif {![$self Allowed $jid $dev] || [dict exists $r left $key]
-                    || [dict exists $r rejoins $key]} {
+                    || [dict exists $r rejoins $key] || [dict exists $r hellos $key]} {
+                # A device that says hello holds no group: a leaf of it is
+                # one whose welcome never opened, and goes; it is added
+                # anew below, in the same commit (as for rejoin).
                 lappend remove $i
             } else {
                 dict set have $key 1
@@ -1442,6 +1445,14 @@ snit::type tacky_mls {
         if {![$self Asked $room $who $epoch]} return
         if {[catch {tacky::mls::call join $Dev $bytes $room} err]} {
             jlog debug "mls: a welcome to $room from $from was not taken: $err"
+            # A member's welcome for us that does not open (its key package
+            # used by another's welcome): the next speaker is asked at once.
+            if {![$self Has $room]} {
+                set r [$self Room $room]
+                dict set r hello_n 0
+                dict set Rooms $room $r
+                $self HelloMaybe $room
+            }
             return
         }
         $self Save
