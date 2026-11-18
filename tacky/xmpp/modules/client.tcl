@@ -1894,6 +1894,12 @@ snit::type tacky_client {
         }
         set results [dict get $result messages]
         set last [dict getdef $result last ""]
+        # A call that came while no client of ours was on the stream, read
+        # before the page is sealed (calls ObserveArchive): ended there, it
+        # ends here; still ringing, it rings.
+        if {[catch {$calls ObserveArchive $results} err]} {
+            jlog warn "call tier: the archive page's calls not read: $err" -obj $self
+        }
         if {[llength $results]} {
             # The newest result's id and stamp: where the next walk starts.
             set node [lindex $results end]

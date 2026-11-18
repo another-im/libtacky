@@ -1188,6 +1188,16 @@ snit::type tacky_message {
     # at once, with its own retry; the pages before it stand. Nothing of
     # the peek judges a pending send (RetryPending runs at the run's
     # settle, over the walk's floor, or the peek's when it closed the gap).
+    # An account walk's page to the call module (calls ObserveArchive): a
+    # call that came while this device was off the stream, ended or still
+    # ringing.
+    method ArchivedCalls {mamResult} {
+        if {![$client has calls]} return
+        if {[catch {$client calls ObserveArchive [dict get $mamResult messages]} err]} {
+            jlog warn "catch-up: the page's calls not read: $err"
+        }
+    }
+
     method OnPeek {acc page mamResult} {
         if {![$self CatchupCurrent "" [dict get $acc run]]} {
             jlog debug "catch-up: the peek of a settled run [dict get $acc run] dropped"
@@ -1203,6 +1213,7 @@ snit::type tacky_message {
             return
         }
         set AccountArchive 1
+        $self ArchivedCalls $mamResult
         set ids [dict create]
         foreach resultNode [dict get $mamResult messages] {
             dict set ids [xsearch $resultNode -get @id] 1
@@ -1798,6 +1809,7 @@ snit::type tacky_message {
         }
 
         set AccountArchive 1
+        $self ArchivedCalls $mamResult
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0

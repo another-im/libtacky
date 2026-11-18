@@ -1086,3 +1086,129 @@ test calls-shutdown-once {shutdown is idempotent, and the destructor's own run f
         c shutdown "account disabled"
         llength [c.conn get_written]
     } -result 1
+
+# -- A call answered on another device while this one was off the stream --
+#
+# The user, 2026-11-18 (and a tester the day before): "when I'm called, it
+# rings on all my devices, and when I accepted the call on the PC, the
+# phone kept ringing for quite a long time". A phone that was not on the
+# stream when the propose came (its app killed, a session not resumed) was
+# rung by the push alone; the archive is what says what became of the call
+# (calls ObserveArchive).
+
+# A <result/> of our archive holding $inner, stamped $ageS seconds ago.
+proc calls_archived {inner ageS {id ""}} {
+    if {$id eq ""} { set id ar[incr ::calls_arc] }
+    set stamp [clock format [expr {[clock seconds] - $ageS}] \
+        -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $inner
+        }
+    }
+}
+
+proc calls_propose_to_bare {sid from} {
+    set m [calls_jmi_in propose $sid $from]
+    dict set m attrs to user@test.example.com
+    return $m
+}
+
+test calls-a-finished-call-s-propose-again-does-not-ring {a propose for a call this device already finished (resent from a stream's queue) rings nothing and sends nothing} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-st9 $::PEER]
+        c.calls reject -sid tk-st9
+        set before [llength [calls_events]]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose tk-st9 $::PEER]
+        list [dict exists [calls_state] tk-st9] [lrange [calls_events] $before end] \
+            [llength [c.conn get_written]]
+    } -result {0 {} 0}
+
+test calls-archive-a-call-taken-by-another-device-ends-without-ringing {the archive's propose and our other device's proceed end the call here as other_device at once: no <Incoming>, no <ringing/>, a row} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar1 $::PEER] 8] \
+            [calls_archived [calls_jmi_out proceed tk-ar1 user@test.example.com/desktop $::PEER] 5]]
+        list [calls_events] [llength [c.conn get_written]] [dict exists [calls_state] tk-ar1] \
+            [calls_logged peer@example.com]
+    } -result {{{<Ended> -sid tk-ar1 -outcome other_device -direction in -duration_ms 0 -video 0}} 0 0 {{other_device in 0 0 tk-ar1}}}
+
+test calls-archive-the-end-in-an-earlier-page-than-the-propose {a newest-first walk reads our other device's reject before the propose: the call still ends as other_device, never rings} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out reject tk-ar2 user@test.example.com/desktop $::PEER] 3]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar2 $::PEER] 9]]
+        list [calls_events] [llength [c.conn get_written]]
+    } -result {{{<Ended> -sid tk-ar2 -outcome other_device -direction in -duration_ms 0 -video 0}} 0}
+
+test calls-archive-a-call-the-caller-took-back-is-missed {the archive's propose and the caller's retract to our bare JID: missed at once, on the bus as calls:<Missed>, never rung} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} {
+            lappend ::missed [dict get $args -sid] [dict get $args -reason]
+        }}}
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar3 $::PEER] 20] \
+            [calls_archived [calls_propose_to_bare tk-ar3 $::PEER] 20 dup] \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar3 $::PEER] attrs \
+                [dict create from $::PEER to user@test.example.com type chat]] 2]]
+        list [calls_events] $::missed
+    } -result {{{<Ended> -sid tk-ar3 -outcome missed -direction in -duration_ms 0 -video 0}} {tk-ar3 retracted}}
+
+test calls-archive-a-retract-to-another-device-is-not-ours {the caller's retract to our other device's full JID (it proceeded late) says nothing of the call here: it rings} \
+    {*}$calls_env -body {
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar4 $::PEER] 4] \
+            [calls_archived [calls_jmi_out retract tk-ar4 $::PEER user@test.example.com/desktop] 2]]
+        list [lindex [calls_events] end 0] [dict get [calls_state] tk-ar4 state]
+    } -result {<Incoming> ringing}
+
+test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the archive shows nothing ended rings as a live one (<ringing/>, <Incoming>), only for what is left of the caller's ring, and our other device's proceed then stops it} \
+    {*}$calls_env -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 4000
+        try {
+            c.conn clear
+            c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
+            set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
+            set left [expr {[lindex [after info [dict get [calls_state] tk-ar5 ring_timer]] 0] ne ""}]
+            # The timer's remaining time is not readable; the ring ends
+            # within the second left, not after a fresh four.
+            after 1500 {set ::waited 1}; vwait ::waited
+            set ended [list [dict exists [calls_state] tk-ar5] [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]]
+            list $rang $left $ended
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
+    } -result {{{ringing tk-ar5} <Incoming>} 1 {0 missed}}
+
+test calls-archive-proceed-of-another-device-stops-a-ring-held-here {a call ringing here whose end comes from the archive (the live carbon lost) ends as other_device} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ar6 $::PEER]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-ar6 user@test.example.com/desktop $::PEER] 1]]
+        list [dict exists [calls_state] tk-ar6] [lindex [calls_events] end]
+    } -result {0 {<Ended> -sid tk-ar6 -outcome other_device -direction in -duration_ms 0 -video 0}}
+
+test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a ring, our own propose, and one for a call finished here are history: nothing rings, nothing is sent} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ar7 $::PEER]
+        c.calls reject -sid tk-ar7
+        set before [llength [calls_events]]
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar8 $::PEER] 90] \
+            [calls_archived [calls_jmi_out propose tk-ar9 user@test.example.com/desktop peer@example.com] 2] \
+            [calls_archived [calls_propose_to_bare tk-ar7 $::PEER] 5]]
+        list [lrange [calls_events] $before end] [llength [c.conn get_written]] [dict keys [calls_state]]
+    } -result {{} 0 {}}
+
+test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
+    {*}$calls_env -body {
+        c message ArchivedCalls [dict create messages [list \
+            [calls_archived [calls_propose_to_bare tk-ar10 $::PEER] 6] \
+            [calls_archived [calls_jmi_out accept tk-ar10 user@test.example.com/desktop user@test.example.com] 4]]]
+        lindex [calls_events] end
+    } -result {<Ended> -sid tk-ar10 -outcome other_device -direction in -duration_ms 0 -video 0}

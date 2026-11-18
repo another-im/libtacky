@@ -1256,6 +1256,17 @@ mod_matrix_gw and its support in libtacky". A call with a Matrix user is
 `tacky_calls`'s call -- the same record, states, methods and events, so a
 host's call screen needs nothing new -- with the Matrix VoIP module's room
 events (spec v1.19, `m.call.*` version 1) as its signalling.
+A device off the stream when a call came (its app killed, a session not
+resumed) never gets the propose live; the push alone rang it. The account
+walk's pages (message.tcl ArchivedCalls, from OnPeek and OnCatchup) and the
+call tier's (client.tcl OnCallInboxWalk) go through `calls
+ObserveArchive`: a propose younger than a ring (RingMs, the `offer_timeout`
+setting) that the archive
+shows taken or declined by a sibling, finished or retracted to us ends at
+once with `<Ended>` (other_device or missed) and its row, never rung; one
+still open rings for what is left of the ring (ArmRingTimer's remainder).
+`Settled` keeps the sids Finish ended for two rings, so no propose for them
+rings again (a resent queue, the archive).
 `calls.tcl` has one seam ("The signalling seam"): every JMI message and
 Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a Matrix call's
 to the driver `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,

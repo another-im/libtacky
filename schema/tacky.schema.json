@@ -3841,7 +3841,7 @@
           }
         },
         "Ended": {
-          "doc": "A call ended.",
+          "doc": "A call ended. Since 1.2.21 also for a call this device never rang (no <Incoming> before it): one the archive shows came within the last ring and was taken or declined by another device of ours (outcome other_device) or taken back by the caller (missed), read when the device was off the stream when it came; a host whose push rang for that sid stops ringing.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

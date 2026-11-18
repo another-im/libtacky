@@ -1301,6 +1301,44 @@ test walk-the-call-tier-walks-the-archive-and-the-unlock-files-it \
             [closetest_inbox alice@example.com] [lindex [walktest_cursor alice@example.com] 0]
     } -result {{a0 {}} 1 0 {{{-acc alice@example.com -jid {}}} {{-acc alice@example.com -jid {} -count 2}}} a2 {{before now} {{while locked} s1} {{mine elsewhere} s2}} {{-acc alice@example.com -jid peer@example.com -count 2}} 3 0 a2}
 
+# The user, 2026-11-18: "when I accepted the call on the PC, the phone kept
+# ringing for quite a long time". A phone whose app was killed rang by the
+# push alone; its call-tier session never had the propose live (the server
+# routed it to the PC), and the walk's page is what says the PC took it.
+proc walktest_jmi {action sid from to} {
+    j message -from $from -to $to -type chat {
+        j $action -ns urn:xmpp:jingle-message:0 -id $sid {
+            if {$action eq "propose"} {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+            }
+        }
+        j store -ns urn:xmpp:hints
+    }
+}
+
+test walk-the-call-tier-walk-ends-a-call-taken-elsewhere-and-rings-one-still-ringing \
+    {the call tier's archive walk hands its page to calls: a propose a moment old that our laptop proceeded on ends as other_device and never rings; one nobody took yet rings (<Incoming>, <ringing/> to the caller)} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        set now [clock seconds]
+        set at {apply {{s} {clock format $s -format %Y-%m-%dT%H:%M:%SZ -gmt 1}}}
+        walktest_answer $c $q [list \
+            c1 [{*}$at [expr {$now - 9}]] [walktest_jmi propose tk-w1 peer@example.com/phone alice@example.com] \
+            c2 [{*}$at [expr {$now - 6}]] [walktest_jmi proceed tk-w1 alice@example.com/laptop peer@example.com/phone] \
+            c3 [{*}$at [expr {$now - 2}]] [walktest_jmi propose tk-w2 peer@example.com/phone alice@example.com]]
+        set ringing [lmap st [$c conn get_written] {
+            if {[xsearch $st ringing -ns urn:xmpp:jingle-message:0 -get node] eq ""} continue
+            list [xsearch $st -get @to] [xsearch $st ringing -ns urn:xmpp:jingle-message:0 -get @id]
+        }]
+        list [lmap e [closetest_events calls <Ended>] { list [dict get $e -sid] [dict get $e -outcome] }] \
+            [lmap e [closetest_events calls <Incoming>] { dict get $e -sid }] $ringing
+    } -result {{{tk-w1 other_device}} tk-w2 {{peer@example.com/phone tk-w2}}}
+
 test walk-pages-on-until-complete-and-goes-on-from-the-cursor \
     {an incomplete page asks the next after its last id, each page its own row; the next fresh session starts after the cursor the last page left} \
     {*}$tiers_env -body {
