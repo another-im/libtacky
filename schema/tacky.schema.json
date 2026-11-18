@@ -7473,7 +7473,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "answer": {"type": "string", "required": true, "doc": "accept, reject or left."},
-            "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's id, what invite answered (since 1.3.0 also told for an answer naming the room's stanza-id of an invitation to a room, as XEP-0482 0.1.0 section 3.1 has it)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat the invitation went to: a bare JID, or room?join."}
           }
         },
@@ -7482,7 +7482,7 @@
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "required": true, "doc": "The invitation's message id, what accept, reject and leave take."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's id, what accept, reject and leave take: since 1.3.0 the one XEP-0482 0.1.0 section 3.1 has answers name, in a room the room's stanza-id, elsewhere its origin-id, else its message id (before 1.3.0 always the message id; an answer naming that still finds it)."},
             "jid": {"type": "jid", "required": true, "doc": "Who invited: their bare JID, or room?join for an invitation in a room."},
             "meeting": {"type": "Meeting", "required": true, "doc": "The meeting."}
           }
@@ -7492,7 +7492,7 @@
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's id, as <Invited> told it."},
             "jid": {"type": "jid", "required": true, "doc": "Who withdrew it."}
           }
         }

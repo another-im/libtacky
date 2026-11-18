@@ -245,9 +245,16 @@ snit::type tacky_meetings {
     option -client -readonly yes
     variable client
 
-    # id -> {chat C direction in|out meeting M from F seq N}, the newest
-    # MAX_INVITES, each kept in the account's store as module_state
-    # meetings/inv:<id> (since 1.3.0) and read back at start, oldest first.
+    # id -> {chat C direction in|out meeting M from F seq N ?refs R? ?wire W?},
+    # the newest MAX_INVITES, each kept in the account's store as
+    # module_state meetings/inv:<id> (since 1.3.0) and read back at start,
+    # oldest first. A received invitation's id is XEP-0482 0.1.0 section
+    # 3.1's reference (Reference: in a room the room's stanza-id, else its
+    # origin-id, else its id), what a conformant answer names; refs are the
+    # other ids an answer may name it by (its origin-id and id), wire the
+    # id our own answers put on the wire when it is not the key: ours sent
+    # to a room is kept under the id invite answered, and its reflection
+    # adds the room's stanza-id as both (R13-XEP-11).
     variable Invites {}
     variable store ""
     variable accountId ""
@@ -400,12 +407,39 @@ snit::type tacky_meetings {
         return $who
     }
 
-    method Remember {id chat direction meeting {from ""} {clear 0}} {
+    method Remember {id chat direction meeting {from ""} {clear 0} {refs {}}} {
         if {[string length $id] > $MAX_ID} return
+        set refs [lmap r $refs {
+            if {$r eq "" || $r eq $id || [string length $r] > $MAX_ID} continue
+            set r
+        }]
         dict set Invites $id [dict create chat $chat direction $direction meeting $meeting \
-            from $from clear $clear seq [incr Seq]]
+            from $from clear $clear seq [incr Seq] refs [lsort -unique $refs]]
         $self Put $id
         $self Trim
+    }
+
+    # The key of the invitation of $chat an answer naming $ref points at:
+    # $ref itself, or the one whose refs hold it; "" when none.
+    method Lookup {chat ref} {
+        if {$ref eq ""} { return "" }
+        if {[dict exists $Invites $ref]} {
+            return [expr {[dict get $Invites $ref chat] eq $chat ? $ref : ""}]
+        }
+        dict for {id v} $Invites {
+            if {[dict get $v chat] eq $chat && $ref in [dict getdef $v refs {}]} { return $id }
+        }
+        return ""
+    }
+
+    # XEP-0482 0.1.0 section 3.1's reference of an invitation of $chat: in
+    # a room the room's stanza-id ($serverId, as message.tcl trusted it),
+    # elsewhere (or a room that stamped none) its origin-id, else its id.
+    proc Reference {chat msgNode serverId} {
+        if {[string match {*\?join} $chat] && $serverId ne ""} { return $serverId }
+        set origin [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+        if {$origin ne ""} { return $origin }
+        xsearch $msgNode -get @id
     }
 
     # The providers: the server (XEP-0483 says it SHOULD list itself) and,
@@ -618,8 +652,10 @@ snit::type tacky_meetings {
                 set clear 1
             }
         }
+        set ref [expr {[info exists known] && [dict getdef $known wire ""] ne ""
+            ? [dict get $known wire] : $id}]
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
-        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]] $clear
+        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $ref $meeting]] $clear
         return ""
     }
 
@@ -631,20 +667,39 @@ snit::type tacky_meetings {
     # A message of $chat carrying an <invite/> with an <external/> or a
     # call-invites answer (message.tcl Classify); $isOwn for ours (another
     # device's, a reflection), $live for one arriving now, undelayed.
-    method Observe {chat msgNode isOwn live} {
+    # $serverId, the archive's stanza-id message.tcl trusted, names an
+    # invitation in a room (Reference).
+    method Observe {chat msgNode isOwn live {serverId ""}} {
         set inv [meetings::parse_invite $msgNode]
         if {$inv ne ""} {
             # A Muji room's invite is a group call's (groupcall.tcl).
             if {[xsearch $msgNode invite -ns $::meetings::NS_CALL_INVITES \
                     muji -ns urn:xmpp:jingle:muji:0] ne ""} return
-            set id [dict get $inv id]
+            set id [Reference $chat $msgNode $serverId]
             if {$id eq "" || ![ValidUrl [dict get $inv meeting url]]} return
-            if {[dict exists $Invites $id]} return
+            set aliases [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [dict get $inv id]]
+            if {$isOwn} {
+                # Ours coming back (the room's reflection, a carbon, the
+                # archive): kept under the id invite answered, the room's
+                # stanza-id now what answers name and ours repeat.
+                foreach a $aliases {
+                    set key [$self Lookup $chat $a]
+                    if {$key eq "" || [dict get $Invites $key direction] ne "out"} continue
+                    if {$key ne $id && $id ni [dict getdef $Invites $key refs {}]} {
+                        dict set Invites $key refs [linsert [dict getdef $Invites $key refs {}] end $id]
+                        dict set Invites $key wire $id
+                        $self Put $key
+                    }
+                    return
+                }
+            }
+            if {[$self Lookup $chat $id] ne ""} return
             # One that came with no OMEMO around it is answered in the clear.
             set clear [expr {![dict exists $msgNode decrypted]
                 && ![dict exists $msgNode matrix_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
-                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}] $clear
+                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}] $clear $aliases
             if {!$isOwn && $live} {
                 $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
             }
@@ -652,12 +707,11 @@ snit::type tacky_meetings {
         }
         set a [meetings::parse_answer $msgNode]
         if {$a eq "" || $isOwn} return
-        set id [dict get $a id]
-        if {![dict exists $Invites $id]} return
-        set known [dict get $Invites $id]
         # Believed only from the other side of the invitation: the chat it
         # went to (or came from).
-        if {[dict get $known chat] ne $chat} return
+        set id [$self Lookup $chat [dict get $a id]]
+        if {$id eq ""} return
+        set known [dict get $Invites $id]
         set kind [dict get $a kind]
         if {$kind eq "retract"} {
             if {[dict get $known direction] ne "in"} return

@@ -274,6 +274,12 @@ Host-visible
   known invitation with `-jid` another chat than its own are refused
   (`MEETINGS NOT_FOUND`), nothing sent: the meeting's URL, its bearer
   secret, and an answer in the clear never go to another chat.
+- XEP-0483: invitations are named as XEP-0482 0.1.0 section 3.1 has
+  answers name them: in a room the room's stanza-id, elsewhere the
+  origin-id, else the message id. `meetings <Invited>` in a room tells
+  the stanza-id (it told the message id), our answers name it, and an
+  answer to our invitation to a room naming its stanza-id is
+  `<Answered>`; an answer naming the message id still finds it.
 - XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
   go inside an OMEMO 2 envelope as group call invites do (the invite
   with XEP-0384's fallback body beside it) instead of being refused;
