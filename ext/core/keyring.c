@@ -64,10 +64,13 @@
  * everything the profile lock needs: ftruncate and O_CLOEXEC are POSIX.1-2008,
  * and flock is BSD. These must precede every header, so they lead the file.
  * Not on Apple or Windows, whose headers expose them by default and where
- * asking for strict POSIX takes flock away again. */
+ * asking for strict POSIX takes flock away again. OpenBSD's headers hide
+ * flock under _POSIX_C_SOURCE as glibc's do and give it back for
+ * _BSD_SOURCE, which glibc reads as _DEFAULT_SOURCE. */
 #if !defined(_WIN32) && !defined(__APPLE__)
 #  define _POSIX_C_SOURCE 200809L
 #  define _DEFAULT_SOURCE 1
+#  define _BSD_SOURCE 1
 #endif
 
 #include "../common.h"

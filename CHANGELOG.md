@@ -11,6 +11,14 @@ Host-visible
   `send_chat_markers` like a 1:1 marker; gateways' rooms included, whose
   gateways take it as a read. Other clients' `message readers` list us.
 
+Build
+- OpenBSD 8 builds (PR #45, desa):
+- **[tcl.mk](libtacky/tcl.mk)**:
+  - sed's in-place flag was detected wrongly on OpenBSD.
+  - The script zip is embedded with `.incbin`, because lld refuses `ld -r -b binary` without `-m`.
+  - Tcl names its archive `libtcl90.a` there.
+- **[keyring.c](libtacky/ext/core/keyring.c)**: `_BSD_SOURCE` added so `flock` is visible under `_POSIX_C_SOURCE`.
+
 ## 1.2.19 — 2026-11-18
 
 Built on 1.2.18 (ebe85f55). A patch of the 1.2 line: a device left out
