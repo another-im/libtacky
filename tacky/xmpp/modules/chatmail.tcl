@@ -684,7 +684,9 @@ snit::type tacky_chatmail {
     }
 
     # A placeholder row for a mail that does not open: the stanza with its
-    # notice body, marked unreadable as OMEMO's are.
+    # notice body, marked unreadable as OMEMO's are (unreadable:<namespace>,
+    # here the EME namespace the gateway puts beside the mail): a notice
+    # with no lock, never an OpenPGP row of an unverified sender.
     method Unreadable {stanza why} {
         set kids [Kept $stanza]
         set mail [MailNode $stanza]
@@ -692,7 +694,7 @@ snit::type tacky_chatmail {
         lappend kids [Node body {} {} $::tacky::xmpp::client::chatmail::FALLBACK_BODY]
         if {$id ne ""} { lappend kids [Node origin-id [dict create id $id] {} "" urn:xmpp:sid:0] }
         set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
-        dict set n unreadable openpgp
+        dict set n unreadable unreadable:urn:xmpp:openpgp:0
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }

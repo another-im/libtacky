@@ -10,7 +10,9 @@ Host-visible
   the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
   `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
   their rows carry `encryption` `openpgp`, and `untrusted_sender` true
-  while the signing key is not one SecureJoin verified. Installation
+  while the signing key is not one SecureJoin verified; a mail this
+  device cannot open (no key yet, not fetched, not decrypted) is the
+  notice `unreadable:urn:xmpp:openpgp:0`, no lock. Installation
   setting `mail_enabled` (unset is on).
 - `-timestamp` removed from every method; use `-id` (`-message_id` for
   `groupcall join` and `message select_action`). A call that still passes

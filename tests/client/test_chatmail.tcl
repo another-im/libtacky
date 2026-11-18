@@ -271,8 +271,29 @@ test chatmail-a-url-mail-past-its-size-is-not-taken {
         j body -body "Encrypted message from Delta Chat"
     }]
     ::mf::pump
-    lmap r [::mf::rowsOf c [::mf::bobJid]] { if {[dict get $r origin_id] ne "Mr.bigbigbigbig1@example.org"} continue; dict get $r body }
-} -result {{Encrypted message (Delta Chat)}}
+    lmap r [::mf::rowsOf c [::mf::bobJid]] {
+        if {[dict get $r origin_id] ne "Mr.bigbigbigbig1@example.org"} continue
+        set d [c message messagestore RowToDict $r]
+        list [dict get $r body] [dict get $d encryption] [dict getdef $d untrusted_sender 0]
+    }
+} -result {{{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0 0}}
+
+test chatmail-a-mail-before-the-key-is-an-unreadable-notice {
+    a device with no OpenPGP key of its own (a sibling's not yet synced) keeps an encrypted mail as the notice unreadable:urn:xmpp:openpgp:0, not as an OpenPGP row of an unverified sender (review13 INTEROP-6)
+} {*}$::mf::common -body {
+    ::mf::up
+    c conn feed [j message -type chat -from [::mf::bobJid] -to ann@another.im -id Mr.nokeynokey1@example.org {
+        j mail -ns urn:tacky:mail:0 -id Mr.nokeynokey1@example.org -from bob@example.org {
+            j encrypted -body [binary encode base64 "-----BEGIN PGP MESSAGE-----"]
+        }
+        j body -body "Encrypted message from Delta Chat"
+    }]
+    ::mf::pump
+    lmap r [::mf::rowsOf c [::mf::bobJid]] {
+        set d [c message messagestore RowToDict $r]
+        list [dict get $r body] [dict get $d encryption] [dict getdef $d untrusted_sender 0] [c ox fingerprint]
+    }
+} -result {{{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0 0 {}}}
 
 test chatmail-our-avatar-once-per-change {
     ann's profile picture goes inside her next encrypted mail to bob (Chat-User-Avatar), not again while unchanged; bob's device hints it to his gateway; a removed picture is sent as 0 once
