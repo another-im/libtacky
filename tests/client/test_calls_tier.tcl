@@ -454,6 +454,81 @@ test calltier-offline-window-closes-by-itself {the call tier's offline window en
         }
     } -result ringing
 
+# Answer the XEP-0202 request the call tier makes at a fresh <Ready> (the
+# last one written) with a server clock OFFSET seconds from ours (negative:
+# the server is behind, our clock fast).
+proc tier_answer_time {offset} {
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq"} continue
+        if {[xsearch $w time -ns urn:xmpp:time -get node] ne ""} { set id [xsearch $w -get @id] }
+    }
+    if {$id eq ""} { error "no time request was written" }
+    set utc [clock format [expr {[clock seconds] + $offset}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    c.conn feed [j iq -type result -to user@test.example.com/res -id $id {
+        j time -ns urn:xmpp:time {
+            j tzo -body +00:00
+            j utc -body $utc
+        }
+    }]
+}
+
+# The stamp is the server's clock, the age ours (calls.tcl TrustedAge,
+# message.tcl "One clock"): the call tier measures the offset itself at each
+# fresh <Ready> and reads the copy the full tier kept in accounts.db. The
+# user's iPhone of 2026-11-18, two minutes fast, read a propose the server
+# had held ten seconds as 130 s old at a lock-screen wake and never rang.
+test calltier-asks-the-server-its-time-at-a-fresh-stream {a call-tier client asks our server its XEP-0202 time at each fresh <Ready>} \
+    {*}$tier_env -body {
+        c.conn clear
+        c.conn fire_ready 0
+        llength [lmap w [c.conn get_written] {
+            if {[xsearch $w time -ns urn:xmpp:time -get node] eq ""} continue
+            xsearch $w -get @to
+        }]
+    } -result 1
+
+test calltier-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast and this session's server time in, a propose our server stamped 130 s ago by our reading waited ten seconds by its own, and rings} \
+    {*}$tier_env -body {
+        tier_answer_time -120
+        c.conn feed [tier_delayed_propose tk-t30 $::PEER test.example.com 130]
+        dict get [calls_state] tk-t30 state
+    } -result ringing
+
+test calltier-stale-verdict-forgives-the-skew-until-the-server-time-is-in {a propose our server stamped 127 s ago rings while the server's time was not answered this session; once an answer of no offset makes the age exact, the same propose is missed as stale} \
+    {*}$tier_env -body {
+        c.conn feed [tier_delayed_propose tk-t31 $::PEER test.example.com 127]
+        set first [dict get [calls_state] tk-t31 state]
+        c.calls reject -sid tk-t31
+        tier_answer_time 0
+        c.conn feed [tier_delayed_propose tk-t32 $::PEER test.example.com 127]
+        list $first [dict exists [calls_state] tk-t32] [lindex [tier_records] end]
+    } -result {ringing 0 {user@test.example.com peer@example.com missed stale}}
+
+test calltier-offset-kept-in-accounts-db-is-read-and-written {a call-tier client over accounts.db takes the offset the full tier kept there (the server 120 s behind us: a propose stamped 130 s ago by our reading is ten seconds old and rings), and writes the one it measures itself back for the next wake} \
+    {*}$tier_env -body {
+        tacky_store ::ct_calls
+        set acc [::ct_calls account_id user@test.example.com]
+        try {
+            ::ct_calls commit [list [::tacky::core::storage::op_module_put_text \
+                $acc message server_offset -120000000]]
+            catch {c destroy}
+            tacky_client c -host test.example.com -port 5222 \
+                -username user -password pass -resource res \
+                -tier call -call-store ::ct_calls -owner ::calltier_owner
+            c.conn configure -bound-jid user@test.example.com/res
+            c.conn fire_ready 0
+            c.conn feed [tier_delayed_propose tk-t33 $::PEER test.example.com 130]
+            set state [dict get [calls_state] tk-t33 state]
+            c.calls reject -sid tk-t33
+            tier_answer_time -60
+            set kept [::ct_calls module_get_text $acc message server_offset]
+            list $state [expr {abs($kept + 60000000) < 2000000}]
+        } finally {
+            catch {::ct_calls destroy}
+        }
+    } -result {ringing 1}
+
 test calltier-resumed-queue-stamp-before-the-session-is-not-trusted {in the resume window a stamp from before the session began is a peer's} \
     {*}$tier_env -body {
         c.conn fire_interrupted "link lost"
@@ -463,10 +538,12 @@ test calltier-resumed-queue-stamp-before-the-session-is-not-trusted {in the resu
         dict get [calls_state] tk-t14 state
     } -result ringing
 
-test calltier-resumed-queue-stamp-is-trusted {in the resume window our server's stamp on a propose it queued since the session began is believed} \
+test calltier-resumed-queue-stamp-is-trusted {in the resume window our server's stamp on a propose it queued since the session began is believed, and with this session's server time in the age is exact} \
     {*}$tier_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 1000
         try {
+            # No skew to forgive: the verdict is the ring alone.
+            tier_answer_time 0
             c.conn fire_interrupted "link lost"
             c.conn fire_ready 1
             c.conn feed [tier_delayed_propose tk-t15 $::PEER test.example.com 5]

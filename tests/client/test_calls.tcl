@@ -341,6 +341,30 @@ test calls-server-stamp-outside-the-offline-window-is-not-trusted {a propose sta
         dict get [calls_state] tk-old4 state
     } -result ringing
 
+# The stamp is the server's clock, the age ours (message.tcl's LiveStamp,
+# "One clock"): the offset XEP-0202 measured moves one onto the other. The
+# user's iPhone of 2026-11-18, two minutes fast, read a propose the server
+# had held ten seconds as 130 s old and missed the call without a ring.
+test calls-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast, a propose our server stamped 130 s ago by our reading waited ten seconds by its own, and rings} \
+    {*}$calls_env -body {
+        # The server's clock less ours: 120 s behind.
+        c message OnServerTime [dict create offset_ms -120000]
+        c.conn feed [calls_delayed_propose tk-sk1 $::PEER test.example.com 130]
+        dict get [calls_state] tk-sk1 state
+    } -result ringing
+
+test calls-stale-verdict-forgives-the-skew-until-this-session-measured-it {a propose our server stamped 127 s ago rings while this session's server time is not in; once an answer of no offset makes the age exact, the same propose is missed as stale} \
+    {*}$calls_env -body {
+        c.conn feed [calls_delayed_propose tk-sk2 $::PEER test.example.com 127]
+        set first [dict get [calls_state] tk-sk2 state]
+        # One call at a time: the first is over before the second may ring.
+        c.calls reject -sid tk-sk2
+        c message OnServerTime [dict create offset_ms 0]
+        c.conn feed [calls_delayed_propose tk-sk3 $::PEER test.example.com 127]
+        list $first [dict exists [calls_state] tk-sk3] \
+            [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk3]
+    } -result {ringing 0 {missed in 0 0 tk-sk3}}
+
 test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
@@ -1204,6 +1228,14 @@ test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a
             [calls_archived [calls_propose_to_bare tk-ar7 $::PEER] 5]]
         list [lrange [calls_events] $before end] [llength [c.conn get_written]] [dict keys [calls_state]]
     } -result {{} 0 {}}
+
+test calls-archive-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast, the archive's propose stamped 125 s ago by our reading is five seconds old by the server's, and rings} \
+    {*}$calls_env -body {
+        c message OnServerTime [dict create offset_ms -120000]
+        c.conn clear
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk4 $::PEER] 125]]
+        list [calls_jmi_sent [calls_last_written]] [dict get [calls_state] tk-sk4 state]
+    } -result {{ringing tk-sk4} ringing}
 
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {

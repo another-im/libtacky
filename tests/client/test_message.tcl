@@ -2607,6 +2607,72 @@ test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
         list sent $sent status [dict get [msg_row {own_id oid-lost}] server_status]
     } -result {sent {{oid-lost oid-lost}} status pending}
 
+# A stamp with microseconds, XEP-0082's fraction, for $us on the clock the
+# stamp is written on.
+proc msg_stamp_us {us} {
+    set secs [expr {$us / 1000000}]
+    set frac [format %06d [expr {$us % 1000000}]]
+    return "[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1].${frac}Z"
+}
+
+# One clock (LiveStamp's header): a stamp our server or the archive wrote is
+# the server's clock, a row's time ours, and the offset XEP-0202 measured
+# (OnServerTime) moves one onto the other. The user's iPhone of 2026-11-18,
+# two minutes fast: a sticker that came out of the catch-up sorted two
+# minutes under the four messages that had come live before it
+# (anotherim-swift #68).
+test message-trusted-stamps-are-moved-onto-our-clock \
+    {with the device's clock two minutes fast, a message our server stamped in the offline flush and one the archive stamped, both 130 s ago by our reading, are filed ten seconds ago on our clock} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client message OnServerTime [dict create offset_ms -120000]
+        set now [clock microseconds]
+        set stamp [msg_stamp_us [expr {$now - 130000000}]]
+        $::_client conn feed [j message -from alice@example.com/phone -to $acc/res -type chat {
+            j body -body "held for us"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        set live [dict get [msg_row {body "held for us"}] timestamp]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id s-skew from alice@example.com body "archived" stamp $stamp]]]
+        set archived [dict get [msg_row {body archived}] timestamp]
+        list [expr {abs($live - ($now - 10000000)) < 2000000}] \
+            [expr {abs($archived - ($now - 10000000)) < 2000000}]
+    } -result {1 1}
+
+test message-catch-up-rows-sort-after-the-live-rows-they-followed \
+    {with the device's clock two minutes fast, a sticker the archive stamped just after four messages that came live sorts after them, not two minutes under them} \
+    {*}$msg_common \
+    -body {
+        $::_client message OnServerTime [dict create offset_ms -120000]
+        foreach n {1 2 3 4} {
+            $::_client conn feed [j message -from alice@example.com/phone -to $acc/res -type chat -id live$n {
+                j body -body "live $n"
+            }]
+        }
+        # Archived now by the server's clock, 120 s behind ours; the rows
+        # above came in just before.
+        set at [clock microseconds]
+        after 20 {set ::msg_skew_waited 1}
+        vwait ::msg_skew_waited
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id s-sticker from alice@example.com body "sticker" \
+                stamp [msg_stamp_us [expr {$at - 120000000}]]]]]
+        lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+    } -result {{live 1} {live 2} {live 3} {live 4} sticker}
+
+test message-server-time-is-asked-at-every-fresh-stream \
+    {a fresh <Ready> asks our server its XEP-0202 time at once, with no archive walk from a stamp to ask for it, and once} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        lmap st [$::_client conn get_written] {
+            if {[xsearch $st time -ns urn:xmpp:time] eq ""} continue
+            list [xsearch $st -get @type] [xsearch $st -get @to]
+        }
+    } -result {{get {}}}
+
 test message-catchup-walks-from-the-anchor-id-with-only-a-newer-pending-send \
     {a send pending since well after the anchor leaves the walk on the anchor's id} \
     {*}$msg_common \
