@@ -487,6 +487,10 @@ snit::type tacky_message {
     # server that never answers urn:xmpp:time must not cost each of them
     # the stores' queries. OnServerTime's answer sets ServerOffsetUs.
     variable ServerOffsetLooked 0
+    # A measured offset that differs from the one rows are being filed by
+    # while an archive run is out (OnServerTime): applied when no run is
+    # (ApplyPendingOffset), so one run files every page by one offset.
+    variable PendingOffsetUs ""
     variable ArchiveHolesDropped 0
     # The account run's results the stranger rule dropped, kept for a
     # later page of the run that shows we wrote to their sender
@@ -700,6 +704,9 @@ snit::type tacky_message {
         set ServerOffsetAsked 0
         set ServerOffsetFresh 0
         set ServerOffsetLooked 0
+        # One measured while the last stream's run was out goes in now,
+        # before this stream's run files anything.
+        $self ApplyPendingOffset
         $self LearnServerOffset
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
@@ -917,6 +924,7 @@ snit::type tacky_message {
         set settledRun [dict get $CatchupInFlight $jid]
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
+        if {![dict size $CatchupInFlight]} { $self ApplyPendingOffset }
         if {$jid eq ""} {
             set FirstWalkLive 0
             # A first page still held belongs to this run (a second
@@ -1545,14 +1553,33 @@ snit::type tacky_message {
     }
 
     method OnServerTime {answer} {
-        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] [$self ServerOffset]]
-        set ServerOffsetUs $off
-        set ServerOffsetFresh 1
+        set held [$self ServerOffset]
+        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] message server_offset $off]]}
         set cs ""
         catch {set cs [$client cget -call-store]}
         keep_call_store_offset $cs [$client cget -jid] $off
+        # One run files every page by one offset: an answer that moves it
+        # while a run is out (the answer and the run's pages race at a
+        # fresh stream) waits for the run's end, and until then this
+        # session's answer counts as not in (ServerOffsetFresh: the call
+        # module's stale verdict keeps forgiving the skew).
+        if {[dict size $CatchupInFlight] && $off != ($held eq "" ? 0 : $held)} {
+            set PendingOffsetUs $off
+            return
+        }
+        set PendingOffsetUs ""
+        set ServerOffsetUs $off
+        set ServerOffsetFresh 1
+    }
+
+    # The offset OnServerTime held for a run's end, in force now.
+    method ApplyPendingOffset {} {
+        if {$PendingOffsetUs eq "" || [dict size $CatchupInFlight]} return
+        set ServerOffsetUs $PendingOffsetUs
+        set PendingOffsetUs ""
+        set ServerOffsetFresh 1
     }
 
     # The offset a measurement of $us makes, the one in hand being $old

@@ -2552,8 +2552,9 @@ test message-trusted-stamps-are-moved-onto-our-clock \
     {with the device's clock two minutes fast, a message our server stamped in the offline flush and one the archive stamped, both 130 s ago by our reading, are filed ten seconds ago on our clock} \
     {*}$msg_common \
     -body {
-        msg_ready
+        # Learnt by an earlier session: this one's run files by it.
         $::_client message OnServerTime [dict create offset_ms -120000]
+        msg_ready
         set now [clock microseconds]
         set stamp [msg_stamp_us [expr {$now - 130000000}]]
         $::_client conn feed [j message -from alice@example.com/phone -to $acc/res -type chat {
@@ -2603,6 +2604,22 @@ test message-server-offset-ignores-the-noise-of-its-measurement \
         $::_client message OnServerTime [dict create offset_ms -60000]
         lappend out [$::_client message ServerOffset]
     } -result {0 -120000000 -120000000 -60000000}
+
+test message-server-offset-measured-during-a-run-waits-for-its-end \
+    {an answer that moves the offset while the account's archive run is out is held, the run's pages filed by the offset they began with, and goes in when the run ends} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client message OnServerTime [dict create offset_ms -120000]
+        set during [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]]
+        set at [clock microseconds]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id s-run from alice@example.com body "in the run" \
+                stamp [msg_stamp_us $at]]]]
+        set ts [dict get [msg_row {body "in the run"}] timestamp]
+        list $during [expr {abs($ts - $at) < 2000000}] \
+            [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]
+    } -result {{{} 0} 1 -120000000 1}
 
 test message-server-time-is-asked-at-every-fresh-stream \
     {a fresh <Ready> asks our server its XEP-0202 time at once, with no archive walk from a stamp to ask for it, and once} \
