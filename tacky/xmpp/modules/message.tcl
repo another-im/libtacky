@@ -479,6 +479,11 @@ snit::type tacky_message {
     variable ServerOffsetUs ""
     variable ServerOffsetAsked 0
     variable ServerOffsetFresh 0
+    # 1 once ServerOffset looked in both stores and found none: every row
+    # and every live stanza asks it (FromServerClock, StampWindow), and a
+    # server that never answers urn:xmpp:time must not cost each of them
+    # the stores' queries. OnServerTime's answer sets ServerOffsetUs.
+    variable ServerOffsetLooked 0
     variable ArchiveHolesDropped 0
     # The account run's results the stranger rule dropped, kept for a
     # later page of the run that shows we wrote to their sender
@@ -691,6 +696,7 @@ snit::type tacky_message {
         # answer the round trip allows.
         set ServerOffsetAsked 0
         set ServerOffsetFresh 0
+        set ServerOffsetLooked 0
         $self LearnServerOffset
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
@@ -1483,6 +1489,7 @@ snit::type tacky_message {
     # keep in accounts.db, call_store_offset); "" when never.
     method ServerOffset {} {
         if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
+        if {$ServerOffsetLooked} { return "" }
         if {![catch {[$client store] module_get_text [$client account_id] message server_offset} v]
                 && [string is wide -strict $v]} {
             set ServerOffsetUs $v
@@ -1491,7 +1498,7 @@ snit::type tacky_message {
         set cs ""
         catch {set cs [$client cget -call-store]}
         set v [call_store_offset $cs [$client cget -jid]]
-        if {$v ne ""} { set ServerOffsetUs $v }
+        if {$v ne ""} { set ServerOffsetUs $v } else { set ServerOffsetLooked 1 }
         return $v
     }
 
