@@ -1233,6 +1233,8 @@ test calls-archive-proceed-of-another-device-stops-a-ring-held-here {a call ring
 
 test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a ring, our own propose, and one for a call finished here are history: nothing rings, nothing is sent} \
     {*}$calls_env -body {
+        # This session's server time is in (no offset): the ring alone.
+        c message OnServerTime [dict create offset_ms 0]
         c.conn feed [calls_jmi_in propose tk-ar7 $::PEER]
         c.calls reject -sid tk-ar7
         set before [llength [calls_events]]
@@ -1251,6 +1253,13 @@ test calls-archive-propose-age-is-read-on-the-servers-clock {with the device's c
         c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk4 $::PEER] 125]]
         list [calls_jmi_sent [calls_last_written]] [dict get [calls_state] tk-sk4 state]
     } -result {{ringing tk-sk4} ringing}
+
+test calls-archive-propose-forgives-the-skew-until-the-offset-is-in {with no server time answered this session, the archive's propose stamped 125 s ago by our (fast) reading rings, as one in the flush would} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk6 $::PEER] 125]]
+        dict get [calls_state] tk-sk6 state
+    } -result ringing
 
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {

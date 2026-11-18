@@ -2888,6 +2888,7 @@ snit::type tacky_calls {
         set now [clock microseconds]
         set ringMs [$self RingMs]
         set horizon [expr {$ringMs * 1000}]
+        set reach [$self StaleLimitUs]
         dict for {s end} $ArchivedEnds {
             if {$now - [dict get $end at] > $horizon} { dict unset ArchivedEnds $s }
         }
@@ -2906,7 +2907,12 @@ snit::type tacky_calls {
                 [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
             if {$stamp eq ""} continue
             set age [expr {max(0, $now - $stamp)}]
-            if {$age > $horizon} continue
+            # As a propose in the flush is judged (StaleLimitUs): the ring,
+            # plus the skew until this session's offset is in. A server that
+            # keeps no propose offline (the ejabberd rig, no mod_offline)
+            # hands it to this path alone, and with the device's clock fast
+            # and no offset yet the call was skipped without a word.
+            if {$age > $reach} continue
             set msg [$client ingressAddresses $msg]
             if {$msg eq ""} continue
             set from [xsearch $msg -get @from]
