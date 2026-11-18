@@ -1014,6 +1014,13 @@ ObserveMeeting: a sealed one in Open, never what lies beside its
 ciphertext), and remembers whether it came in the clear, so its accept,
 reject and left go the same way. A meeting message withheld after its keys
 never came is only logged: meetings has no `<Warning>` of its own.
+`meetings services` stays the list of types (now the union over the server
+and the providers its items walk to); `meetings providers` names each
+provider with its types, and `create -to` asks one, by default the
+provider the last walk found for the type, else the server (CAL-2: a
+listed provider is no use if `create` can only ask the server). XEP-0298's
+bounds stay coin.tcl's of 1.2.0, 256 users, 16 endpoints and 16 media each,
+not tightened to 8 endpoints (CAL-1).
 
 **A room's moderation kept on the row (2026-11-10, since 1.2.6, interop
 vm/batch-2 item 9).** XEP-0425's moderator and reason rode only on the live
@@ -1592,7 +1599,15 @@ audit refuses). The envelope is XEP-0420's, through tacky::xmpp::sce,
 and a reader checks its `<from/>`, the credential's JID and the room's
 real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
 `mls` (message.tcl's OpenedBy), `sender_fp` the OMEMO fingerprint,
-`untrusted_sender` by messagestore's rule for omemo and matrix. Tests:
+`untrusted_sender` by messagestore's rule for omemo and matrix. Our own
+sent rows in an MLS room carry no `mls` (encryption ""): a room MLS is on
+for is never OMEMO-sealed too, so message.tcl's OutgoingEncMode answers ""
+and builds it in the clear for mls.tcl to seal at the write; marking own
+rows needs an encMode `mls` through the send paths (ML-4, still Missing).
+The replay list keys a message by (group, epoch, SHA-256 of the MLS
+ciphertext), not by its generation, which OpenMLS does not expose for a
+processed application message; a server cannot make a second ciphertext
+of one message, so the hash is the stricter key (ML-2, mls-0.md). Tests:
 `tests/client/test_mls_rooms.tcl` (constraint `mls`, the peers raw
 `tacky::mls::call` devices bound to drafts_harness identities; Roster,
 Packages and Private are the seams), `ext/mls/tests/test_mls.tcl`,
@@ -1967,6 +1982,18 @@ allowed/banned or XEP-0407), `<mix/>` in urn:xmpp:mix:core:0 on relayed
 messages, the `<client-join/>` answer named core:1, a crash on every
 `<create/>` (the rig compiles a fixed mod_mix.erl), no answer to a join
 of a destroyed channel. Prosody 13 has no MIX.
+
+**XEP-0463 for followed rooms has no iq (2026-11-17, 1.3.0, lane RMT of
+r13).** XEP-0463 0.2.0's only request is the `<mav/>` of a join presence
+(§5.1); there is no iq form (the brief's "§4.3" does not exist), and none
+is invented. A room followed over MUC/Sub but not joined is remembered from
+its disco#info (the feature keeps the row, the next join bootstraps), and a
+version kept from an earlier join moves on with the stamped change messages
+MUC/Sub relays (§5.2.2's broadcast to non-occupants); a change since
+another version forgets the list. A never-joined room gets its first list
+at its first join, and `muc members` of a followed room still asks, since
+nothing confirms the list without a self-presence (RMT-1).
+
 **Happy eyeballs on by default (2026-11-17, 1.3.0).** XEP-0495's race is
 on unless the installation setting `happy_eyeballs` is `0`: unset, or any
 other value, is on, the way `preserve_history` reads (it was on only at
