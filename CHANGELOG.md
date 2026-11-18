@@ -564,6 +564,23 @@ Internal
   anything changes, and `welcome_sender H WELCOME GROUP` says who signed a
   welcome and its epoch without taking it (nothing used up).
 
+- XEP-0198 audited against 1.6.3: a resume dials the `location` the
+  server's `<enabled/>` named first, once, and the configured endpoint at
+  once when that dial does not get through (§5; not for a WebSocket URL);
+  a graceful close (`account disable`, `conn close`) sends an `<a/>` of
+  what the host made durable before the footer (§4); an SM-ID over 4000
+  bytes is not kept, the stream running without resumption (§5); the
+  condition of a refused `<enable/>` or `<resume/>` is in the log (§6).
+- XEP-0494 audited against 0.1.0: `Client.self` (0, 1 or 2) says which
+  row is this device and how sure (the bound resource among the
+  urn:tacky:client-access:0 sessions, else the one connected row naming
+  this session's software and device); `clients revoke` refuses this
+  device in words unless the new `force`, asking the list first. Errors
+  are words naming the condition. A list is bounded (500 rows, ids of
+  1,024 characters at most and listed once, texts cut at 1,024, 16 auth
+  names, 64 sessions and push services a row); a type or permission word
+  the XEP does not name is "".
+
 Build
 - FreeBSD 15 (preliminary, PR #36): `gmake HOST=1 MEDIA_BACKEND=none
   floor` builds the crates and the Tcl extensions and the reference Tk

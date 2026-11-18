@@ -69,8 +69,10 @@ The reader (`clients.tcl OnList`) adds to each `clients list` row:
 
 Elements in other namespaces, and these in the XEP's or Prosody's, are not
 read. A row is never refused for a missing or odd value: the values are
-shown, not acted on. A host marks this device by matching the bound JID's
-resource (`conn bound_jid`) against `sessions[].resource`.
+shown, not acted on. Since 1.3.0 the row whose `sessions[].resource` is
+the bound JID's resource is marked `self` 2 (this device, surely), and
+`clients revoke` refuses it without `force`; without these elements the
+mark is a guess by the user agent (`self` 1, see the Client type).
 
 `clients supported` answers 1 when the account's (or its server's)
 disco#info lists `urn:xmpp:cam:0`, else when a `<list/>` (in the XEP's

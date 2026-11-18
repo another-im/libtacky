@@ -39,6 +39,13 @@ proc clients_reply {id args} {
 
 proc last_written {} { lindex [c.conn get_written] end }
 
+# Answers the <list/> just written with clients_reply's two (neither this
+# device): what a revoke asks before it revokes.
+proc clients_answer_list {} {
+    c.conn feed [clients_reply [xsearch [last_written] -get @id] -from user@test.example.com]
+    update idletasks
+}
+
 test clients-list-parses-every-field-of-every-client \
     {list asks <list xmlns='urn:xmpp:cam:0'/> and answers each client with all its fields} \
     {*}$clients_common \
@@ -49,7 +56,7 @@ test clients-list-parses-every-field-of-every-client \
         c.conn feed [clients_reply [xsearch $iq -get @id] -from user@test.example.com]
         update idletasks
         list [xsearch $iq -get @type] [xsearch $iq list -ns urn:xmpp:cam:0 -get tag] $::got
-    } -result {get list {{id zeiP41 type session connected 1 first_seen 2023-04-06T14:26:08Z last_seen 2023-04-06T14:37:25Z software Gajim uri https://gajim.org/ device {Juliet's laptop} auth {password fast} permission unrestricted sessions {} push {} last_ip {}} {id grant/7 type access connected 0 first_seen 2024-01-01T00:00:00Z last_seen 2024-02-01T00:00:00Z software Cheogram uri https://cheogram.com/ device Phone auth grant permission restricted sessions {} push {} last_ip {}}}}
+    } -result {get list {{id zeiP41 type session connected 1 first_seen 2023-04-06T14:26:08Z last_seen 2023-04-06T14:37:25Z software Gajim uri https://gajim.org/ device {Juliet's laptop} auth {password fast} permission unrestricted sessions {} push {} last_ip {} self 0} {id grant/7 type access connected 0 first_seen 2024-01-01T00:00:00Z last_seen 2024-02-01T00:00:00Z software Cheogram uri https://cheogram.com/ device Phone auth grant permission restricted sessions {} push {} last_ip {} self 0}}}
 
 test clients-list-reply-from-a-stranger-is-ignored \
     {a list reply carrying our id but sent by someone other than our server is not taken} \
@@ -79,7 +86,7 @@ test clients-a-refusal-without-onerror-is-a-method-error \
     } -result {NONE 1 clients list user@test.example.com}
 
 test clients-list-error-reply-is-an-error \
-    {an error answer to list reaches -onerror with the server's text} \
+    {an error answer to list reaches -onerror in words, the server's text after them} \
     {*}$clients_common \
     -body {
         set ::err none
@@ -93,7 +100,7 @@ test clients-list-error-reply-is-an-error \
         }]
         update idletasks
         set ::err
-    } -result {Not allowed}
+    } -result {The server does not let this session manage the account's clients: the server says "Not allowed"}
 
 test clients-list-asks-again-in-prosodys-namespace \
     {a server with no urn:xmpp:cam:0 is asked again in mod_client_management's namespace, whose reply is parsed and whose bearer-token is a grant} \
@@ -133,14 +140,15 @@ test clients-list-missing-children-are-empty-strings \
         }]
         update idletasks
         set ::got
-    } -result {{id bare1 type session connected 0 first_seen {} last_seen {} software {} uri {} device {} auth {} permission {} sessions {} push {} last_ip {}}}
+    } -result {{id bare1 type session connected 0 first_seen {} last_seen {} software {} uri {} device {} auth {} permission {} sessions {} push {} last_ip {} self 0}}
 
 test clients-revoke-success-answers-empty \
-    {revoke sends <revoke id/> and an empty result answers ""} \
+    {revoke asks the list, then sends <revoke id/>, and an empty result answers ""} \
     {*}$clients_common \
     -body {
         set ::got none
         c clients revoke -id HjEEr45 -command {apply {{r} { set ::got [list ok $r] }}}
+        clients_answer_list
         set iq [last_written]
         c.conn feed [j iq -type result -id [xsearch $iq -get @id]]
         update idletasks
@@ -153,6 +161,7 @@ test clients-revoke-password-client-says-change-the-password \
     -body {
         set ::err none
         c clients revoke -id pw1 -onerror {apply {{m} { set ::err $m }}}
+        clients_answer_list
         c.conn feed [j iq -type error -id [xsearch [last_written] -get @id] {
             j error -type cancel {
                 j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
@@ -349,3 +358,212 @@ test clients-list-extras-cross-the-wire-typed \
             {{id a connected 1 sessions {{resource r ip 203.0.113.9 state hibernated since 2026-10-27T07:58:41Z conn c2s_tls}} push push.another.im last_ip {}}
              {id b connected 0 sessions {} push {} last_ip 198.51.100.4}}
     } -result {[{"id":"a","connected":true,"sessions":[{"resource":"r","ip":"203.0.113.9","state":"hibernated","since":"2026-10-27T07:58:41Z","conn":"c2s_tls"}],"push":["push.another.im"],"last_ip":""},{"id":"b","connected":false,"sessions":[],"push":[],"last_ip":"198.51.100.4"}]}
+
+# -- XEP-0494 0.1.0 conformance, this device, bounds (1.3.0, lane SM of r13) ----------
+
+# A list answered with the clients $body writes (j commands), as rows.
+proc clients_list_of {body} {
+    set ::got none
+    c clients list -command {apply {{l} { set ::got $l }}} -onerror {apply {{m} { set ::got [list ERR $m] }}}
+    c.conn feed [j iq -type result -id [xsearch [last_written] -get @id] -from user@test.example.com [list \
+        j clients -ns urn:xmpp:cam:0 $body]]
+    update idletasks
+    return $::got
+}
+proc selves {rows} { lmap r $rows { list [dict get $r id] [dict get $r self] } }
+
+test clients-self-2-by-the-bound-resource \
+    {the row with a session of the bound resource is self 2, every other 0} \
+    {*}$clients_common \
+    -body { selves [clients_cam_list] } \
+    -result {{cP1q 0} {cQ7z 0} {cR2 2}}
+
+test clients-self-1-by-software-and-device \
+    {no sessions listed: the one connected row naming our software and device is self 1; a row with another device, one not connected and another software are 0} \
+    {*}$clients_common \
+    -body {
+        c.conn configure -device-name Desk
+        selves [clients_list_of {
+            j client -connected true -id a -type session { j user-agent { j software -body libtacky; j device -body Desk } }
+            j client -connected true -id b -type session { j user-agent { j software -body libtacky; j device -body Phone } }
+            j client -connected false -id c -type session { j user-agent { j software -body libtacky; j device -body Desk } }
+            j client -connected true -id d -type session { j user-agent { j software -body Gajim; j device -body Desk } }
+        }]
+    } -result {{a 1} {b 0} {c 0} {d 0}}
+
+test clients-self-1-needs-exactly-one-candidate \
+    {two connected rows that could each be this device: neither is marked} \
+    {*}$clients_common \
+    -body {
+        c.conn configure -device-name Desk
+        selves [clients_list_of {
+            j client -connected true -id a -type session { j user-agent { j software -body libtacky } }
+            j client -connected true -id b -type session { j user-agent { j software -body LIBTACKY; j device -body Desk } }
+        }]
+    } -result {{a 0} {b 0}}
+
+test clients-self-2-outranks-the-guess \
+    {a session of the bound resource on one row: a row that only looks like ours is 0} \
+    {*}$clients_common \
+    -body {
+        selves [clients_list_of {
+            j client -connected true -id guess -type session { j user-agent { j software -body libtacky } }
+            j client -connected true -id sure -type session {
+                j session -ns urn:tacky:client-access:0 -resource res -state online
+            }
+        }]
+    } -result {{guess 0} {sure 2}}
+
+proc clients_revokes_written {} {
+    set n 0
+    foreach iq [c.conn get_written] { if {[llength [xsearch $iq revoke]]} { incr n } }
+    return $n
+}
+
+test clients-revoke-of-this-device-is-refused \
+    {revoke of the row that is this device (self 2) is refused in words after the list, and no <revoke/> goes} \
+    {*}$clients_common \
+    -body {
+        set ::err none
+        c clients revoke -id cR2 -command {apply {{r} { set ::err ok }}} -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [clients_cam_reply [xsearch [last_written] -get @id]]
+        update idletasks
+        list [clients_revokes_written] $::err
+    } -match glob -result {0 {This is the device you are using now*-force 1*}}
+
+test clients-revoke-of-a-likely-this-device-is-refused \
+    {self 1 is refused as well} \
+    {*}$clients_common \
+    -body {
+        set ::err none
+        c clients revoke -id a -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [j iq -type result -id [xsearch [last_written] -get @id] {
+            j clients -ns urn:xmpp:cam:0 {
+                j client -connected true -id a -type session { j user-agent { j software -body libtacky } }
+            }
+        }]
+        update idletasks
+        list [clients_revokes_written] [string match "This is the device*" $::err]
+    } -result {0 1}
+
+test clients-revoke-force-revokes-this-device \
+    {-force 1 sends <revoke/> at once, no list asked} \
+    {*}$clients_common \
+    -body {
+        set n [llength [c.conn get_written]]
+        c clients revoke -id cR2 -force 1
+        set w [lrange [c.conn get_written] $n end]
+        list [llength $w] [xsearch [lindex $w 0] revoke -ns urn:xmpp:cam:0 -get @id]
+    } -result {1 cR2}
+
+test clients-revoke-goes-when-the-list-is-refused \
+    {a list the server refuses says nothing of this device: the revoke goes all the same} \
+    {*}$clients_common \
+    -body {
+        c clients revoke -id x1 -onerror {apply {{m} {}}}
+        c.conn feed [j iq -type error -id [xsearch [last_written] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        xsearch [last_written] revoke -ns urn:xmpp:cam:0 -get @id
+    } -result x1
+
+test clients-revoke-force-must-be-boolean \
+    {-force takes 0 or 1} \
+    {*}$clients_common \
+    -body { c clients revoke -id x -force maybe } \
+    -returnCodes error -match glob -result {*-force must be 0 or 1*}
+
+test clients-revoke-unknown-id-in-words \
+    {§3.2: an <item-not-found/> to a revoke says no client has that id} \
+    {*}$clients_common \
+    -body {
+        set ::err none
+        c clients revoke -id gone -force 1 -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [j iq -type error -id [xsearch [last_written] -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        set ::err
+    } -result {The server knows no client with that id (revoked already?): list the clients again}
+
+test clients-errors-name-their-condition \
+    {a condition with no words of its own is named; a service-unavailable after both namespaces says the server does not manage clients} \
+    {*}$clients_common \
+    -body {
+        set ::err none
+        c clients list -command {apply {{l} {}}} -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [j iq -type error -id [xsearch [last_written] -get @id] {
+            j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        set a $::err
+        c clients list -command {apply {{l} {}}} -onerror {apply {{m} { set ::err $m }}}
+        clients_service_unavailable
+        clients_service_unavailable
+        list $a $::err
+    } -result {{Listing the clients failed (resource-constraint)} {The server does not manage clients (XEP-0494)}}
+
+test clients-list-a-row-without-a-usable-id-is-skipped \
+    {a stale or forged list: no id, an id over 1024 characters, an id twice (the first kept) are not shown} \
+    {*}$clients_common \
+    -body {
+        set ::long [string repeat i 1025]
+        lmap r [clients_list_of {
+            j client -connected true -type session
+            j client -id $::long -type session
+            j client -id one -type session { j user-agent { j software -body first } }
+            j client -id one -type access { j user-agent { j software -body second } }
+            j client -id two -type access
+        }] { list [dict get $r id] [dict get $r software] }
+    } -result {{one first} {two {}}}
+
+test clients-list-is-bounded \
+    {500 rows at most; texts cut at 1024 characters; 16 auth names; 64 sessions and push services a row} \
+    {*}$clients_common \
+    -body {
+        set rows [clients_list_of {
+            for {set i 0} {$i < 501} {incr i} {
+                j client -id c$i -type access {
+                    j user-agent { j software -body [string repeat s 2000] }
+                    j auth { for {set k 0} {$k < 20} {incr k} { j a$k; j a$k } }
+                    for {set k 0} {$k < 70} {incr k} {
+                        j session -ns urn:tacky:client-access:0 -resource r$k
+                        j push -ns urn:tacky:client-access:0 -service p$k
+                    }
+                }
+            }
+        }]
+        set r [lindex $rows 0]
+        list [llength $rows] [string length [dict get $r software]] [llength [dict get $r auth]] \
+            [llength [dict get $r sessions]] [llength [dict get $r push]]
+    } -result {500 1024 16 64 64}
+
+test clients-list-words-the-xep-does-not-name-are-empty \
+    {a type other than session/access and a permission status other than the XEP's three are ""; an auth child in another namespace is kept by name (the XEP keeps <auth/> extensible)} \
+    {*}$clients_common \
+    -body {
+        set r [lindex [clients_list_of {
+            j client -id w -type admin {
+                j permission -status godmode
+                j auth { j password; j webauthn -ns urn:example:auth }
+            }
+        }] 0]
+        list [dict get $r type] [dict get $r permission] [dict get $r auth]
+    } -result {{} {} {password webauthn}}
+
+test clients-list-connected-is-an-xs-boolean \
+    {connected '1' and 'true' are true, '0', 'false' and anything else false} \
+    {*}$clients_common \
+    -body {
+        lmap r [clients_list_of {
+            foreach v {1 true 0 false yes} { j client -id $v -connected $v -type access }
+        }] { dict get $r connected }
+    } -result {1 1 0 0 0}
+
+test clients-list-self-crosses-the-wire-as-an-int \
+    {Client.self goes as a JSON number} \
+    -body {
+        package require tacky::core::wire
+        ::tacky::core::wire::jsonify convert clients/list {{id a connected 1 self 2}}
+    } -result {[{"id":"a","connected":true,"self":2}]}

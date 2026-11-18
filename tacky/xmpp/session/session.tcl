@@ -602,10 +602,16 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     set mode [dict get $cfg -mode]
     set resuming [expr {$mode eq "client" && [sm::Resumable $S]}]
     set ep [Get $S redirect]
+    set located ""
     if {$ep eq ""} {
         Set $S redirects 0
         set ep [dict get $cfg endpoint]
+        # XEP-0198 §5: a resume dials the server's preferred location
+        # first, once; the configured endpoint after it (sm::Location).
+        if {$resuming} { set located [sm::Location $S $ep] }
+        if {$located ne ""} { set ep $located }
     }
+    Set $S located [expr {$located ne ""}]
     Set $S redirect ""
     Set $S dialled $ep
     Set $S conn 1
@@ -630,6 +636,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     if {$attempt > 0} { append line ", reconnect attempt $attempt" }
     append line "; connect timeout [dict get $cfg -connect-timeout]ms"
     if {$resuming} { append line ", a resume id is held" }
+    if {$located ne ""} { append line ", at the location the server named for resuming" }
     # The state first: a host reads the queue in order, and the line
     # describes the state it follows.
     SetState $S connecting
@@ -670,6 +677,9 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
 proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
     if {$relink eq ""} { set relink [Get $S relink] }
+    # A dial at the server's resume location that did not get there: the
+    # configured endpoint next, at once (XEP-0198 §5, sm::Location).
+    if {[Get $S located 0] && ![Get $S ready]} { liveness::P $S redial_now 1 }
     sm::Ended $S [Get $S ready]
     # Polite after a stream error of ours (a count too high), which must
     # reach the server, the footer behind it, before the socket goes; and
@@ -724,6 +734,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
 # nothing after it but the records the host must still hear.
 proc ::tacky::xmpp::session::session::Close {S} {
     if {[Get $S conn]} {
+        sm::Goodbye $S
         stream::Drop $S [Get $S opened]
         Set $S conn 0
         Set $S ready 0

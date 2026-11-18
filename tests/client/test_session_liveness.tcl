@@ -752,13 +752,13 @@ test live-r18-auth-errors-are-never-retried {an authentication failure is auth_e
 
 # -- R20: close and suspend --------------------------------------------------------------
 
-test live-r20-close-says-disconnected-once {close writes the footer, drops what the host has not drained, says `disconnected` once, and nothing is left to wait for} -body {
+test live-r20-close-says-disconnected-once {close writes an <a/> of what is durable (XEP-0198 §4) and the footer, drops what the host has not drained, says `disconnected` once, and nothing is left to wait for} -body {
     set S [ready]
     mockstream::element [rig::h] "<message from='you@example.test/p' id='late'/>"
     tacky::xmpp::session::close $S
     set evs [rig::events]
     list [rig::wire] $evs [rig::st connected] [rig::st resumable] [rig::st state] [sleep $S]
-} -result {</stream:stream> {{type state state disconnected}} 0 0 disconnected {}}
+} -result {{<a xmlns='urn:xmpp:sm:3' h='0'/></stream:stream>} {{type state state disconnected}} 0 0 disconnected {}}
 
 test live-r20-close-keeps-the-records {close keeps the token and ack events queued ahead of it and drops the rest} -body {
     set S [ready]
