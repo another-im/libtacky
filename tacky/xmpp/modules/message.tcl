@@ -4759,7 +4759,7 @@ snit::type tacky_message {
             }
         }
         # A plain chat with the JID of a room we have rows of (since
-        # 1.2.19; a bookmarked one is above): its room traffic comes back
+        # 1.2.20; a bookmarked one is above): its room traffic comes back
         # too (onlyRoomChatRows $known).
         foreach chat [$messagestore plainChatsOfRooms] {
             if {![dict exists $cands $chat]} { dict set cands $chat known }
@@ -4805,7 +4805,7 @@ snit::type tacky_message {
             incr moved
         }
         # Archived even with preserve_history off: the room's words were
-        # never the user's to lose by our tidy (since 1.2.19).
+        # never the user's to lose by our tidy (since 1.2.20).
         set n [$messagestore clearChat $chat 1]
         $client chats Forget $chat
         $client chatlist EmitEntry $chat
@@ -11800,7 +11800,7 @@ snit::type tacky_message {
         # host that opened the room as a contact's chat: the user,
         # 2026-11-18, a room's notice tapped): a groupchat, or the MUC/Sub
         # event our archive keeps round one, is the room's, never a 1:1
-        # message with the room (since 1.2.19). The account catch-up and
+        # message with the room (since 1.2.20). The account catch-up and
         # the room's own walk file it under room?join.
         if {!$roomCopy && ![IsMucChatJid $chatJid]
                 && ([xsearch $msgNode -get @type] eq "groupchat"

@@ -3309,7 +3309,7 @@ snit::type tacky_messagestore {
     # row count that left the chat. The full-text index follows through
     # the delete trigger, so an archived row is not found by search.
     # $keep 1 archives whatever `preserve_history` says: a chat tacky
-    # itself takes back (message.tcl RecoverRoomChat, since 1.2.19), not
+    # itself takes back (message.tcl RecoverRoomChat, since 1.2.20), not
     # one the user cleared.
     method clearChat {{chatJid ""} {keep 0}} {
         if {!$keep && ![$self preserving]} { return [$self ClearDelete $chatJid] }
@@ -3724,7 +3724,7 @@ snit::type tacky_messagestore {
     # stanza), holes; and at least one message. An incoming row of any
     # other kind is someone's word, and keeps it.
     #
-    # $known 1 (since 1.2.19): the JID is a room on record (a bookmark, a
+    # $known 1 (since 1.2.20): the JID is a room on record (a bookmark, a
     # room known or subscribed to, rows in its room?join chat), and every
     # message from the chat's own JID is the room's traffic too -- what an
     # older build filed there from the room's archive or the MUC/Sub copies
@@ -3755,7 +3755,7 @@ snit::type tacky_messagestore {
 
     # The plain chats whose JID is also a room's with rows here (a
     # room?join chat of the same bare JID): TidyRoomChats' candidates
-    # beside the bookmarked rooms (since 1.2.19).
+    # beside the bookmarked rooms (since 1.2.20).
     method plainChatsOfRooms {} {
         $db eval {SELECT c FROM (SELECT DISTINCT chat_jid AS c FROM chat_message
                 WHERE account_id=$account AND kind='message')
