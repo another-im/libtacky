@@ -936,6 +936,7 @@ namespace eval ::tacky::core::wire {
         mam/query {max int}
         mam/set_prefs {always list never list}
         message/delete {ids list}
+        message/edit {actions list_dict responses list}
         message/goto {date int limit int}
         message/goto_reply {limit int}
         message/history {after int before int limit int}
@@ -943,7 +944,7 @@ namespace eval ::tacky::core::wire {
         message/p2p_target {size int}
         message/resend {plaintext bool}
         message/search {before int limit int}
-        message/send {at int link_preview bool mentions list_dict reply_to_ts int silent bool}
+        message/send {actions list_dict at int link_preview bool mentions list_dict reply_to_ts int responses list silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
         message/send_file {animation bool at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}

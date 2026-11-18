@@ -373,6 +373,15 @@ Host-visible
   other media type is refused in words; nothing is converted. A Telegram
   secret chat sends it as an animated document; Matrix and mail chats send
   the plain file.
+- XEP-0439 Quick Responses are sent: `message send -responses {value …}
+  -actions {{id I label L} …}` writes them beside the body with their
+  lines ("[Yes] [No]") after the words and the XEP-0428 fallback naming
+  them, inside the OMEMO 2 envelope in an encrypted chat; our row keeps
+  `actions`/`responses`. `message edit` takes the same arguments (an empty
+  list takes them away, one not given is kept). Refused in a room and in a
+  secret chat; Matrix and mail chats get the lines as text. A peer's press
+  of an action of ours is the new event `message <ActionSelected>`
+  {chat id message_id from}.
 
 Internal
 - `tacky::crypto::x25519` and `tacky::crypto::hkdf`;

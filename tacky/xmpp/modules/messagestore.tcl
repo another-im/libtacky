@@ -3243,6 +3243,24 @@ snit::type tacky_messagestore {
             AND chat_jid=$chatJid AND timestamp=$ts}
     }
 
+    # The stamp of the newest message of ours in $chatJid, among its
+    # newest 200 that offer XEP-0439 buttons, whose actions hold $actionId
+    # (message.tcl ActionSelected: a pressed action names no message, and
+    # a sender keeps its ids apart across its messages, XEP-0439 §5), or
+    # "". Not a tombstone.
+    method ownActionRow {chatJid actionId} {
+        foreach {ts quick} [$db eval {SELECT timestamp, quick FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND own_id != '' AND retracted=0 AND quick != ''
+                ORDER BY timestamp DESC LIMIT 200}] {
+            if {[catch {dict getdef $quick actions {}} as] || [catch {llength $as}]} continue
+            foreach a $as {
+                if {![catch {dict getdef $a id ""} id] && $id eq $actionId} { return $ts }
+            }
+        }
+        return ""
+    }
+
     # The stamp the row of id $id is at now, or "" when no row of $chatJid
     # has it.
     method stampOf {chatJid id} {

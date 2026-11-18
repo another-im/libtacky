@@ -521,6 +521,11 @@ snit::type tacky_message {
     # Our corrections a bounce may still name (edit, RevertEdit): stanza
     # id -> {chat target_ts edit_ts before at}, the newest EditSendsMax.
     variable EditSends {}
+    # XEP-0439: the action a peer last pressed of a message of ours, by
+    # {chat message_id}, ActionPicksMax at most (ActionSelected); in memory
+    # only, nothing stored.
+    variable ActionPicks {}
+    typevariable ActionPicksMax 1024
     typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
@@ -3887,6 +3892,16 @@ snit::type tacky_message {
         }
         # The session is alive this moment (the next offline floor).
         $self NoteActivity
+        # XEP-0439: a press of a button of ours, no message of the chat.
+        if {!$isOwn && ![IsRoomChatJid $chatJid]
+                && [xsearch $stanza -get @type] in {chat normal ""}
+                && [xsearch $stanza body] eq ""} {
+            set sel [lindex [xsearch $stanza action-selected -ns urn:xmpp:tmp:quick-response] 0]
+            if {$sel ne ""} {
+                $self ActionSelected $chatJid $stanza $sel
+                return
+            }
+        }
         # Asked before LiveStamp, which may close the window it reads.
         set trusted [$self TrustedStamp $chatJid $stanza]
         set ts [$self LiveStamp $chatJid $stanza]
@@ -6062,6 +6077,13 @@ snit::type tacky_message {
         array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
         array set opts $args
         CheckThreadParent opts
+        # XEP-0439 (since 1.3.0): the buttons the message offers, checked
+        # before anything is stored (QuickFromArgs).
+        set quick [QuickFromArgs send [expr {[info exists opts(-responses)] ? $opts(-responses) : {}}] \
+            [expr {[info exists opts(-actions)] ? $opts(-actions) : {}}]]
+        array unset opts -responses
+        array unset opts -actions
+        set quick [$self QuickRoute send $opts(-chat) $quick opts]
         # XEP-0511 (linkmeta.tcl): 0 sends no preview of a link in the body.
         set linkPreview [expr {![string is boolean -strict $opts(-link_preview)]
             || $opts(-link_preview)}]
@@ -6208,6 +6230,12 @@ snit::type tacky_message {
         # CarriesContent): not under 0.3 alone, nor while the chat's keys
         # are still to come. A secret chat or an encrypted Matrix one went
         # its own way above, with no preview.
+        # XEP-0439's buttons (QuickWire): their lines after the words, the
+        # elements and the fallback naming those lines as content.
+        if {$quick ne ""} {
+            lassign [QuickWire $wireBody $quick] wireBody qNodes
+            lappend extra {*}$qNodes
+        }
         set linkMeta ""
         set linkLater ""
         if {$linkPreview && $sticker eq "" && $location eq "" && $contentOpt eq ""
@@ -6300,7 +6328,8 @@ snit::type tacky_message {
             attach_to $attachRef \
             attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
             silent $silent \
-            link_metadata $linkMeta]
+            link_metadata $linkMeta \
+            quick $quick]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
 
         # A scheduled message goes to its scheduler, not the stream, and its
@@ -8606,6 +8635,15 @@ snit::type tacky_message {
             }
         }
 
+        # The XEP-0439 buttons it offers (send -responses/-actions), their
+        # lines after the words again (QuickWire).
+        if {$dbRow ne ""} {
+            set quick [RowQuick $dbRow]
+            if {$quick ne ""} {
+                lassign [QuickWire $body $quick] body qNodes
+                lappend extra {*}$qNodes
+            }
+        }
         return [dict create body $body replyId $replyId replyTo $replyTo \
             share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent \
             more $more]
@@ -9558,6 +9596,69 @@ snit::type tacky_message {
         $self SetReactions $opts(-chat) $targetTs $current
     }
 
+    # Where the buttons $quick (QuickFromArgs) of a send or an edit to
+    # $chatJid go: answers them to write, or "" for none. A room's chat is
+    # refused (no reader of ours keeps a room's buttons, and select_action
+    # presses none there), and so is a secret chat, whose OTR or MTProto
+    # message carries the text alone; an encrypted Matrix chat or a mail
+    # chat gets the buttons' fallback lines in the body $optsVar(-body),
+    # those protocols having no buttons of XMPP's, and answers "".
+    method QuickRoute {who chatJid quick optsVar} {
+        if {$quick eq ""} { return "" }
+        if {[IsRoomChatJid $chatJid]} {
+            error "$who: no quick responses in a room"
+        }
+        switch -- [$self PrivateChat $chatJid] {
+            otr {
+                return -code error -errorcode {OTR REFUSED secret} \
+                    "$who: quick responses are not available in a secret chat: OTR carries text only"
+            }
+            mtproto {
+                return -code error -errorcode {MTPROTO REFUSED quick} \
+                    "$who: quick responses are not available in a Telegram secret chat"
+            }
+            "" {}
+            default { error "$who: quick responses are not available in a secret chat" }
+        }
+        if {[$self MatrixRoutes $chatJid] || [$self MailRoutes $chatJid]} {
+            upvar 1 $optsVar o
+            set o(-body) [lindex [QuickWire $o(-body) $quick] 0]
+            jlog inform "$who $chatJid: quick responses go as their fallback lines alone"
+            return ""
+        }
+        return $quick
+    }
+
+    # A peer pressed an action of a message of ours (XEP-0439 §5: a
+    # message with <action-selected id/> and no body, $node), in the 1:1
+    # chat $chatJid the stanza came from (a contact's, a room occupant's
+    # private one): told as <ActionSelected> naming the newest message of
+    # ours there that offers the id (ownActionRow), since the element
+    # names no message. Only the chat's peer can: the chat is the sender's,
+    # so a stranger naming an id of a message we sent someone else finds
+    # none. One press per message is kept in memory (ActionPicks) and the
+    # same again is not told twice; nothing is stored.
+    method ActionSelected {chatJid stanza node} {
+        set id [xsearch $node -get @id]
+        if {![QuickWord $id]} return
+        set ts [$messagestore ownActionRow $chatJid $id]
+        if {$ts eq ""} {
+            jlog debug "action-selected from $chatJid names no message of ours"
+            return
+        }
+        set msgId [$messagestore idAt $chatJid $ts]
+        set key [list $chatJid $msgId]
+        if {[dict exists $ActionPicks $key] && [dict get $ActionPicks $key] eq $id} return
+        dict unset ActionPicks $key
+        dict set ActionPicks $key $id
+        while {[dict size $ActionPicks] > $ActionPicksMax} {
+            dict unset ActionPicks [lindex [dict keys $ActionPicks] 0]
+        }
+        set from [xsearch $stanza -get @from]
+        $client emit message <ActionSelected> -chat $chatJid -id $id \
+            -message_id $msgId -from $from
+    }
+
     # select_action -chat $chatJid -message_id $id -id $actionId: press one
     # of the XEP-0439 actions the message at $ts offers (Message.actions):
     # a chat message to the chat's JID with <action-selected id/> and no
@@ -9624,10 +9725,30 @@ snit::type tacky_message {
     # was before it (RevertEdit).
     tackymethod edit {args} {
         set args [$self RowArgs $args]
+        # XEP-0439 (since 1.3.0): -responses and -actions given replace the
+        # message's (an empty list takes them away); one not given keeps
+        # what the message offers, sent again with the correction, which
+        # is the whole message again (a reader takes away what a correction
+        # does not carry).
+        set qArgs [dict create]
+        foreach k {-responses -actions} {
+            if {[dict exists $args $k]} {
+                dict set qArgs $k [dict get $args $k]
+                dict unset args $k
+            }
+        }
         array set opts $args
         set chatJid $opts(-chat)
         set private [$self PrivateChat $chatJid]
         if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
+        if {[dict size $qArgs]} {
+            set asked [QuickFromArgs edit [dict getdef $qArgs -responses {}] \
+                [dict getdef $qArgs -actions {}]]
+            if {$private ne "" || [$self MatrixRoutes $chatJid] || [$self MailRoutes $chatJid]} {
+                $self QuickRoute edit $chatJid $asked opts
+                dict set args -body $opts(-body)
+            }
+        }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
         if {[$self MailRoutes $chatJid]} { return [$client chatmail Edit {*}$args] }
@@ -9639,6 +9760,16 @@ snit::type tacky_message {
         if {[dict get $row own_id] eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NOT_OURS} \
                 "Not our message: only its author edits it"
+        }
+        set rawRow [$messagestore rowAt $chatJid $opts(-timestamp)]
+        set heldQuick [RowQuick $rawRow]
+        set quick $heldQuick
+        if {[dict size $qArgs]} {
+            set rs [expr {[dict exists $qArgs -responses] ? [dict get $qArgs -responses]
+                : [lmap r [dict getdef $heldQuick responses {}] { dict get $r value }]}]
+            set as [expr {[dict exists $qArgs -actions] ? [dict get $qArgs -actions]
+                : [dict getdef $heldQuick actions {}]}]
+            set quick [$self QuickRoute edit $chatJid [QuickFromArgs edit $rs $as] opts]
         }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         if {$targetId eq ""} {
@@ -9658,8 +9789,19 @@ snit::type tacky_message {
         set cExtra [dict getdef $contentOpt nodes {}]
         set cMore [expr {[dict exists $contentOpt outside]
             ? [dict create outside [dict get $contentOpt outside]] : {}}]
+        # The buttons, as a send writes them (QuickWire); the row's set
+        # follows the correction. One changing the buttons alone keeps no
+        # revision and leaves the row unedited, as a reader of it does
+        # (QuickOnlyEdit).
+        lassign [QuickWire $newBody $quick] wireBody qNodes
+        lappend cExtra {*}$qNodes
+        set quickOnly [expr {$quick ne $heldQuick && $contentOpt eq ""
+            && $newBody eq [dict getdef $rawRow body ""]}]
+        if {$quick ne "" || $heldQuick ne ""} {
+            dict set contentOpt columns quick $quick
+        }
         try {
-            set stanza [$self BuildMessageStanza wire $chatJid $newBody \
+            set stanza [$self BuildMessageStanza wire $chatJid $wireBody \
                 $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             jlog debug "edit $chatJid: OMEMO not ready ($emsg), aborting edit"
@@ -9672,19 +9814,24 @@ snit::type tacky_message {
         }
         $client write $stanza
         set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
-            $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
+            $wireBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
         # The row as it is before the correction, for a bounce to put back
         # (RevertEdit).
         set before [$messagestore editStateAt $chatJid $opts(-timestamp)]
         set editTs [clock microseconds]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
-        set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
-            $newBody $readable $editTs \
-            [dict create encryption $encMode sender_fp "" \
-                omemo_profiles [StanzaProfiles $stanza] \
-                columns [dict getdef $contentOpt columns {}] \
-                norevision [expr {$contentOpt ne ""}]] local]
+        if {$quickOnly} {
+            set targetTs [$messagestore applyQuickAt $chatJid $opts(-timestamp) \
+                $quick $editTs local]
+        } else {
+            set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
+                $newBody $readable $editTs \
+                [dict create encryption $encMode sender_fp "" \
+                    omemo_profiles [StanzaProfiles $stanza] \
+                    columns [dict getdef $contentOpt columns {}] \
+                    norevision [expr {[info exists opts(-content)] && $opts(-content) ne ""}]] local]
+        }
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} {
@@ -15046,6 +15193,126 @@ proc QuickLabel {s} {
     set s [string trim [regsub -all {\s+} $s " "]]
     if {[string length $s] > 64} { set s "[string trimright [string range $s 0 62]]…" }
     return $s
+}
+
+# The quick responses a host asks `message send` or `message edit` to offer
+# (since 1.3.0): -responses {value ...} and -actions {{id I label L} ...}
+# as the set ParseQuick reads, {actions {...} responses {...}}, or "" for
+# none. Held to the reader's bounds, so what we send is what a reader of
+# ours keeps: at most 64 of each, a value or an id a QuickWord, a label
+# that cleans to 1..64 characters (a response's label is its value, an
+# action's its id when it names none), and no two values, ids or labels
+# alike (XEP-0439 §4: MUST NOT). Anything else is an error in words,
+# before a row is stored or a stanza written.
+proc QuickFromArgs {who responses actions} {
+    if {[catch {llength $responses}] || [catch {llength $actions}]} {
+        error "$who: -responses and -actions are lists"
+    }
+    if {[llength $responses] > 64 || [llength $actions] > 64} {
+        error "$who: at most 64 quick responses and 64 actions"
+    }
+    set rs {}
+    set seen {}
+    foreach v $responses {
+        set label [QuickClean $v]
+        if {![QuickWord $v] || [string length $label] > 64} {
+            error "$who: a quick response is 1 to 64 characters with no control character: \"$v\""
+        }
+        if {[dict exists $seen v$v] || [dict exists $seen l$label]} {
+            error "$who: the quick response \"$v\" is there twice"
+        }
+        dict set seen v$v 1
+        dict set seen l$label 1
+        lappend rs [dict create value $v label $label]
+    }
+    set as {}
+    set seen {}
+    foreach a $actions {
+        if {[catch {dict size $a}] || ![dict exists $a id]} {
+            error "$who: an action is {id ID label LABEL}"
+        }
+        set id [dict get $a id]
+        set label [QuickClean [dict getdef $a label ""]]
+        if {$label eq ""} { set label [QuickClean $id] }
+        if {![QuickWord $id]} {
+            error "$who: an action's id is 1 to 256 characters with no control character: \"$id\""
+        }
+        if {[string length $label] > 64} {
+            error "$who: an action's label is at most 64 characters: \"$label\""
+        }
+        if {[dict exists $seen i$id] || [dict exists $seen l$label]} {
+            error "$who: the action \"$id\" or its label \"$label\" is there twice"
+        }
+        dict set seen i$id 1
+        dict set seen l$label 1
+        lappend as [dict create id $id label $label]
+    }
+    if {![llength $rs] && ![llength $as]} { return "" }
+    dict create actions $as responses $rs
+}
+# A label as QuickLabel cleans it, not cut.
+proc QuickClean {s} {
+    set s [regsub -all {[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]+} $s " "]
+    string trim [regsub -all {\s+} $s " "]
+}
+
+# What a message offering $quick (QuickFromArgs, or a row's `quick`) sends:
+# {wireBody nodes}. The body gets the buttons as lines after a blank line
+# -- the responses' labels on one, "[Yes] [No]", the actions' on the next
+# -- so a reader without XEP-0439 (or of OMEMO 0.3 alone, whose envelope
+# holds the body only) sees what it may answer; the nodes are the
+# <response/>s and <action/>s and the XEP-0428 fallback naming those lines
+# for urn:xmpp:tmp:quick-response, which ParseMessage strips them by. The
+# nodes are content: inside an OMEMO 2 envelope with the body. A body of
+# buttons alone is their lines alone. Offsets count the characters of the
+# body as sent, a reply's quote included ($body is that).
+proc QuickWire {body quick} {
+    if {$quick eq "" || [catch {dict size $quick}]} { return [list $body {}] }
+    set rs [dict getdef $quick responses {}]
+    set as [dict getdef $quick actions {}]
+    if {![llength $rs] && ![llength $as]} { return [list $body {}] }
+    set lines {}
+    if {[llength $rs]} {
+        lappend lines [join [lmap r $rs { string cat "\[" [dict get $r label] "\]" }] " "]
+    }
+    if {[llength $as]} {
+        lappend lines [join [lmap a $as { string cat "\[" [dict get $a label] "\]" }] " "]
+    }
+    set sep [expr {$body eq "" ? "" : "\n\n"}]
+    set start [expr {[string length $body] + [string length $sep]}]
+    set wire $body$sep[join $lines \n]
+    set end [string length $wire]
+    set nodes {}
+    foreach r $rs {
+        if {[dict get $r label] ne [dict get $r value]} {
+            lappend nodes [j response -ns urn:xmpp:tmp:quick-response \
+                -value [dict get $r value] -label [dict get $r label]]
+        } else {
+            lappend nodes [j response -ns urn:xmpp:tmp:quick-response -value [dict get $r value]]
+        }
+    }
+    foreach a $as {
+        lappend nodes [j action -ns urn:xmpp:tmp:quick-response \
+            -id [dict get $a id] -label [dict get $a label]]
+    }
+    lappend nodes [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:tmp:quick-response {
+        j body -start $start -end $end
+    }]
+    list $wire $nodes
+}
+
+# A row's quick-response set ("" for none): its `quick` column as stored,
+# or the `actions` and `responses` of a row as hosts see it.
+proc RowQuick {row} {
+    set q [dict getdef $row quick ""]
+    if {$q eq "" || [catch {dict size $q}]} {
+        set q [dict create actions [dict getdef $row actions {}] \
+            responses [dict getdef $row responses {}]]
+    }
+    if {![llength [dict getdef $q actions {}]] && ![llength [dict getdef $q responses {}]]} {
+        return ""
+    }
+    dict create actions [dict getdef $q actions {}] responses [dict getdef $q responses {}]
 }
 
 # The place a <message> shares, as {lat lon accuracy text}, or "": its
