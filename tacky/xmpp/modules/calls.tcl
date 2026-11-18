@@ -323,7 +323,14 @@
 #     this module keeps for itself (StampWindow): one that waited in
 #     offline storage longer than a ring is missed and never rings at a
 #     lock-screen wake, and outside those windows a caller cannot backdate
-#     its own, as in the full tier.
+#     its own, as in the full tier. The stamp is on the server's clock
+#     and the age on ours, so the rule needs the offset between them
+#     (XEP-0202): the call tier reads the copy the full tier keeps in
+#     accounts.db and measures its own at each fresh <Ready> (caps time,
+#     CallTierOffset), and until this session's measurement is in the
+#     verdict forgives StaleSkewAllowanceUs of skew (the user's iPhone
+#     of 2026-11-18, two minutes fast: a propose held ten seconds read
+#     as 130 and was missed without a ring).
 #   - The call's history row goes to the backend (tacky_type
 #     NoteCallRecord), which keeps it in memory until a full client of the
 #     account is built and writes it there (Finish). `history` is refused:
@@ -2562,9 +2569,14 @@ snit::type tacky_calls {
         # A propose that waited in offline storage longer than a call
         # rings is over: it is logged as missed and does not ring, nor
         # tell the caller we are here. Only our server's stamp (or our
-        # account's) is taken; a sender's own <delay/> says nothing.
+        # account's) is taken; a sender's own <delay/> says nothing. The
+        # age is on our clock (TrustedAge); until this session has
+        # measured the server's clock against ours, the verdict forgives
+        # the skew a stored or absent offset may hide (StaleLimitUs): a
+        # call missed for a clock set wrong is worse than a ring for one
+        # the caller gave up, whose retract follows in the same flush.
         set age [$self TrustedAge $stanza]
-        if {$age ne "" && $age > [$self RingMs] * 1000} {
+        if {$age ne "" && $age > [$self StaleLimitUs]} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
@@ -2875,7 +2887,12 @@ snit::type tacky_calls {
             if {$fwd eq ""} continue
             set msg [lindex [xsearch $fwd message] 0]
             if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
-            set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            # The archive's stamp, on the server's clock, against now on
+            # ours: moved by the offset as known (FromServerClock). Read as
+            # written, with none: a propose then skipped for its age has
+            # rung through the flush already when it was live, as before.
+            set stamp [$self FromServerClock \
+                [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
             if {$stamp eq ""} continue
             set age [expr {max(0, $now - $stamp)}]
             if {$age > $horizon} continue
@@ -2947,16 +2964,19 @@ snit::type tacky_calls {
         }
     }
 
-    # How long ago our server (or our own account) says the stanza was
-    # sent, in microseconds, from its XEP-0203 <delay/>; "" when no party
-    # we trust stamped it, or the stamp is unreadable or in the future.
-    # How long a propose waited before it reached us, read from the one
-    # <delay/> the message module trusts (TrustedStamp: our server's stamp
-    # inside the offline or resume window, or our own account's), so a
-    # caller cannot write our domain on its own propose to log a missed call
-    # without ringing; "" when no trusted stamp names an age.
-    # In the call tier the rule is the same proc's, over this module's own
-    # windows (StampWindow).
+    # How long a propose waited before it reached us, in microseconds on
+    # our clock, read from the one <delay/> the message module trusts
+    # (TrustedStamp: our server's stamp inside the offline or resume
+    # window, or our own account's), so a caller cannot write our domain
+    # on its own propose to log a missed call without ringing; "" when no
+    # trusted stamp names an age, or the stamp is unreadable or in the
+    # future. The stamp is written on the server's clock and the rule
+    # hands it back on ours (trusted_stamp's server_offset_us, the offset
+    # XEP-0202 measured): with the device's clock two minutes fast and no
+    # offset, a propose the server held ten seconds read as 130 seconds
+    # old here (the user's iPhone, 2026-11-18). In the call tier the rule
+    # is the same proc's, over this module's own windows and offset
+    # (StampWindow, CallTierOffset).
     method TrustedAge {stanza} {
         set from [xsearch $stanza -get @from]
         if {![jid valid $from]} { return "" }
@@ -2968,6 +2988,49 @@ snit::type tacky_calls {
         }
         if {$ts eq ""} { return "" }
         return [expr {max(0, [clock microseconds] - $ts)}]
+    }
+
+    # The age past which a propose is missed without a ring: a ring, plus
+    # StaleSkewAllowanceUs until this session has measured the server's
+    # clock against ours (OffsetFresh). An offset kept from an earlier
+    # session is the best guess for the stamp and is used for it, but a
+    # clock set since (the person correcting the phone, or the reverse)
+    # makes it wrong by that much, and no offset at all (the first session,
+    # a server without urn:xmpp:time) leaves the whole skew; a propose
+    # within the allowance rings as a live one. The allowance is the skew
+    # the message module forgives its windows (ResumeSkewUs). What a caller
+    # writing our domain on its own propose can do is unchanged: outside
+    # the windows the stamp is its claim and the propose rings; inside
+    # them it could log a missed call only by backdating past this limit,
+    # as it could past the ring before.
+    method StaleLimitUs {} {
+        set limit [expr {[$self RingMs] * 1000}]
+        if {![$self OffsetFresh]} { incr limit $StaleSkewAllowanceUs }
+        return $limit
+    }
+
+    # Whether this session's own XEP-0202 answer is in: the message
+    # module's in the full tier, this module's in the call tier.
+    method OffsetFresh {} {
+        if {[$client has message]} {
+            if {[catch {$client message ServerOffsetFresh} fresh]} { return 0 }
+            return $fresh
+        }
+        return $ServerOffsetFresh
+    }
+
+    # $us, a stamp on the server's clock, on ours, by the offset as known
+    # in this tier (message.tcl FromServerClock in the full tier,
+    # CallTierOffset here); as written when none is known.
+    method FromServerClock {us} {
+        if {$us eq ""} { return "" }
+        if {[$client has message]} {
+            if {![catch {$client message FromServerClock $us} moved]} { return $moved }
+            return $us
+        }
+        set off [$self CallTierOffset]
+        if {$off eq ""} { return $us }
+        return [expr {$us - $off}]
     }
 
     # =========================================================================
@@ -2995,12 +3058,56 @@ snit::type tacky_calls {
     variable StampLastMs 0
     variable StampSessionUs ""
     variable StampDropUs ""
+    # The call tier's copy of what message.tcl's ServerOffset keeps: our
+    # server's clock less ours in microseconds (XEP-0202), "" until read or
+    # learnt; whether accounts.db was read for it (once, at first need);
+    # whether this session's own answer is in (OffsetFresh).
+    variable ServerOffsetUs ""
+    variable ServerOffsetRead 0
+    variable ServerOffsetFresh 0
+    # What the stale verdict forgives until this session's offset is in
+    # (StaleLimitUs): the skew message.tcl forgives its windows.
+    typevariable StaleSkewAllowanceUs [expr {5 * 60 * 1000000}]
 
     method CallTierStamp {chat stanza} {
         set myJid [$client cget -jid]
         if {$myJid eq ""} { return "" }
         ::tacky_message::trusted_stamp $stanza [jid bare $myJid] \
-            [dict replace $StampWindow chat $chat]
+            [dict replace $StampWindow chat $chat server_offset_us [$self CallTierOffset]]
+    }
+
+    # The offset in the call tier: this session's answer when in, else the
+    # copy the full tier (or an earlier call-tier session) kept in
+    # accounts.db, which this client has open as its -call-store
+    # (message.tcl call_store_offset); "" when none is known. The
+    # account's own store, where the message module keeps its own, is shut.
+    method CallTierOffset {} {
+        if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
+        if {$ServerOffsetRead} { return "" }
+        set ServerOffsetRead 1
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        set ServerOffsetUs [::tacky_message::call_store_offset $cs [$client cget -jid]]
+        return $ServerOffsetUs
+    }
+
+    # A fresh stream in the call tier (OnFreshStream): ask the server its
+    # time, as the message module does at its <Ready>. The answer comes
+    # after the flush that follows our presence as likely as before it, so
+    # the verdict on a propose in the flush is made under StaleLimitUs's
+    # allowance; what is learnt is kept in accounts.db for the next wake.
+    method LearnCallTierOffset {} {
+        set ServerOffsetFresh 0
+        catch {$client caps time -command [mymethod OnCallTierTime] \
+            -onerror [list apply {{e} {}}]}
+    }
+
+    method OnCallTierTime {answer} {
+        set ServerOffsetUs [expr {[dict get $answer offset_ms] * 1000}]
+        set ServerOffsetFresh 1
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        ::tacky_message::keep_call_store_offset $cs [$client cget -jid] $ServerOffsetUs
     }
 
     # <Ready> (offline) or <Resumed> (resume).
@@ -4266,6 +4373,9 @@ snit::type tacky_calls {
             $self TeardownMedia $sid
             $self Finish $sid [$self Outcome $sid failed] "stream lost"
         }
+        # The call tier measures the server's clock itself (the full
+        # tier's message module does it at its own <Ready>).
+        if {![$client has message]} { $self LearnCallTierOffset }
     }
 
     method SendTerminate {sid peer reason {text ""}} {

@@ -3,6 +3,30 @@
 ## Unreleased
 
 Host-visible
+- One clock for every row and every age (since 1.2.23; the user's iPhone
+  of 2026-11-18, two minutes fast). A stamp our server or the archive
+  wrote is the server's clock; a row's time, our own sends and the age of
+  a call's propose are the device's. The offset XEP-0202 measures
+  (`caps time`, now asked at every fresh `<Ready>` rather than only before
+  an archive walk from a stamp) moves each trusted stamp onto the device's
+  clock where it becomes a row time (message.tcl FromServerClock,
+  `::tacky_message::trusted_stamp`'s `server_offset_us`), so what the
+  catch-up, the offline flush or MAM brings sorts in true order with what
+  came live (anotherim-swift #68: a sticker from the catch-up shown above
+  four older live messages), and a propose the server held ten seconds no
+  longer reads as 130 s old and missed without a ring on a locked phone
+  (calls.tcl TrustedAge). The call tier, whose client has no message
+  module and no store of the account's, reads the copy both tiers now keep
+  in accounts.db (module_state `message/server_offset` of the account's
+  row) and measures its own at each fresh `<Ready>`; until this session's
+  answer is in, the stale verdict on a propose forgives 5 minutes of skew
+  on top of the ring (StaleSkewAllowanceUs): a propose within it rings,
+  and a caller who gave up has its retract in the same flush. With no
+  offset ever learnt (a server without urn:xmpp:time) stamps are taken as
+  written, as before. The rows the call tier keeps sealed are stamped on
+  the server's clock at the replay so they read back at their arrival.
+  Rows stored by earlier versions keep the time they were filed at; a host
+  needs to change nothing, and the wire contract is unchanged.
 - Contacts in one action each side (since 1.2.22; the user's report of
   2026-11-18, docs.modernxmpp.org): `roster add` also pre-approves the
   contact (RFC 6121 3.4) where the server advertises
