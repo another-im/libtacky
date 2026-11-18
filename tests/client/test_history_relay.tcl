@@ -647,6 +647,34 @@ test history-relay-deafness-runs-out {a device that answered nothing is not aske
         set out
     } -result {0 1 0 1}
 
+test history-relay-a-late-answer-is-no-refusal {an <info/> or a request that is not answered in time (the iq's remote-server-timeout) lets the device be a minute, not ten, and what the request asked is asked of it again; the <info/> waits long enough for an answer queued behind a large one on a shaped stream} \
+    {*}$hr_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        ::drafts_h::verify $::_client $acc $other
+        hr_unreadable bob@example.com 1000000
+        set out [expr {$::tacky_historyrelay::INFO_TIMEOUT_MS >= 20000}]
+        set late {j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }}
+        $::_client historyrelay ask
+        hr_until {[hr_written info] ne ""}
+        hr_iq error [xsearch [hr_written info] -get @id] $late
+        foreach skew {59000 61000} {
+            set ::tacky_historyrelay::Skew $skew
+            lappend out [llength [$::_client historyrelay Candidates]]
+        }
+        $::_client conn clear
+        set ask1 [hr_asked $other]
+        hr_iq error [xsearch [hr_written request] -get @id] $late
+        foreach skew {120000 122000} {
+            set ::tacky_historyrelay::Skew $skew
+            lappend out [llength [$::_client historyrelay Candidates]]
+        }
+        $::_client conn clear
+        set ask2 [hr_asked $other]
+        lappend out [lmap a [list $ask1 $ask2] { lmap m [xsearch $a msg] { xsearch $m -get @id } }]
+    } -result {1 0 1 0 1 {s1000000 s1000000}}
+
 test history-relay-asks-once-after-the-last-catch-up {a catch-up of five chats sends one request, after the last of them settled} \
     {*}$hr_env -body {
         set other [::drafts_h::other $acc 777]

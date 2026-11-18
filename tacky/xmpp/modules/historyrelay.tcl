@@ -87,7 +87,10 @@ snit::type tacky_historyrelay {
     typevariable WINDOW_MS 3600000
     typevariable REQUESTS_MAX 120
     typevariable MESSAGES_MAX 2000
-    typevariable INFO_TIMEOUT_MS 5000
+    # Long enough for an answer queued behind a large one on a shaped
+    # stream (ejabberd's c2s shaper took 15-22 s over a 70 KiB answer,
+    # review13 R13-INTEROP-5).
+    typevariable INFO_TIMEOUT_MS 30000
     typevariable ANSWER_TIMEOUT_MS 30000
     # How long after the last catch-up the asking starts, and between two
     # requests.
@@ -103,6 +106,9 @@ snit::type tacky_historyrelay {
     # and one that said it answered us enough this hour.
     typevariable DEAF_MS 600000
     typevariable BOUND_MS 3600000
+    # How long one whose answer did not come in time is let be: a late
+    # answer is no refusal, and the question is put to it again.
+    typevariable LATE_MS 60000
     # Added to the clock the deafness is read with (the tests move it).
     typevariable Skew 0
 
@@ -205,6 +211,14 @@ snit::type tacky_historyrelay {
     }
 
     proc Key {chat id origin} { list $chat $id $origin }
+
+    # 1 for the answer the iq module gives a request nobody answered in
+    # time (remote-server-timeout), as a server also says of a resource
+    # that did not answer.
+    proc TimedOut {stanza} {
+        expr {[xsearch $stanza -get @type] eq "error"
+            && [xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""}
+    }
 
     # The text {*}$build $fill writes, with $fill (the <rpad/>'s text)
     # long enough that its UTF-8 bytes are a multiple of $step.
@@ -510,7 +524,7 @@ snit::type tacky_historyrelay {
             dict set Devs $jid $dev
         }
         if {$h eq "" || [xsearch $stanza -get @type] ne "result" || ![$self Verified $h $dev]} {
-            $self Drop $jid
+            $self Drop $jid [expr {[TimedOut $stanza] ? $LATE_MS : $DEAF_MS}]
             return
         }
         set wanted [$self Wanted $jid $ASK_MAX]
@@ -566,6 +580,15 @@ snit::type tacky_historyrelay {
             # Its <info/> claim did not hold (or cannot be told from one
             # that did not): forgotten, it is asked which device it is again.
             dict unset Devs $jid
+            # An answer that did not come in time: what it was asked is
+            # asked of it again a minute later.
+            if {[TimedOut $stanza]} {
+                set mine [dict getdef $Asked $jid {}]
+                dict for {key -} [dict get $Out asked] { dict unset mine $key }
+                dict set Asked $jid $mine
+                $self Drop $jid $LATE_MS
+                return
+            }
             # One that answered us enough this hour is let be for the hour.
             $self Drop $jid [expr {[xsearch $stanza error resource-constraint] ne "" ? $BOUND_MS : $DEAF_MS}]
             return

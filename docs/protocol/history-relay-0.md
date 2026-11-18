@@ -168,7 +168,11 @@ user verified here. A device does not know which OMEMO device a resource is
 before its `<info/>` answer; it asks no `<info/>` at all while it holds no
 own device verified, does not ask a resource again whose device it learned
 is not verified, and asks a resource not known yet only while a verified
-device of its own is matched to no resource online. Present devices first
+device of its own is matched to no resource online that it may ask now (a
+resource it lets be matches nothing). A resource whose answer to the request
+fails the checks above is forgotten: it is asked which device it is again,
+and a resource that only claimed a verified device keeps nobody out.
+Present devices first
 (away, xa and dnd after), then the one whose OMEMO messages were read here
 last. One device at a time, one request at a time, 500 ms between two.
 
@@ -187,11 +191,14 @@ the last of the above or the last request.
 
 A message a device answered, with a `<result/>` or a `<missing/>`, is not
 asked of that device again in the session, nor one asked in a request that
-failed; one the answer left out of both lists (3.3) is asked for again in a
+was refused or answered nothing usable; one asked in a request that was not
+answered in time, and one the answer left out of both lists (3.3) is asked for again in a
 later request. An answer that names nothing it was asked counts as one
-that gave nothing to keep. A device that refused, did not answer within
-5 s (`<info/>`) or 30 s (the request), or gave nothing to keep is not asked
-for 10 minutes; one that answered `<resource-constraint/>` for an hour. A
+that gave nothing to keep. A device that refused or gave nothing to keep
+is not asked for 10 minutes; one that did not answer within 30 s (the
+`<info/>` or the request: an answer can wait that long behind a large one
+on a shaped stream) for a minute; one that answered
+`<resource-constraint/>` for an hour. A
 device asleep answers nothing (servers push for messages with a body, not
 for iqs): it is found so cheaply and asked again later, and nothing wakes
 it.

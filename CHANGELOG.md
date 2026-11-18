@@ -177,6 +177,9 @@ Host-visible
   before its catch-up filled one) is found by its origin-id and sender
   and handed over, where it was `<missing/>`, and the asker keeps it under
   the stanza-id it asked by.
+- historyrelay: `<info/>` waits 30 s (was 5 s), long enough behind a large
+  answer on a shaped stream; an `<info/>` or a request not answered in
+  time lets that device be a minute (was 10) and asks it the same again.
 - XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
   and `leave` through the account's own server (XEP-0405 MIX-PAM),
   `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
