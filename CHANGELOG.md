@@ -143,6 +143,9 @@ Host-visible
   key packages of every device they take off all our OMEMO lists, so a
   member whose copy of our device list is older adds no dead device to
   a new group.
+- MLS: a room's MLS message (application or commit) that comes from no
+  room this client knows, such as a user JID's chat message, makes no
+  room state and sends no `hello` back; it is an unreadable row.
 - urn:tacky:history-transfer:0 (new module `historytransfer`, spec
   docs/protocol/history-transfer-0.md): a device of the account that
   read the OMEMO history hands it to another device of the account

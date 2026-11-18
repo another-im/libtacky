@@ -1473,6 +1473,23 @@ test mls-key-packages-are-held-against-the-node-each-session {once a session the
         list [llength $first] [expr {$again eq $first}] [llength [lsearch -all [mls_retracted] $usedId]]
     } -result {11 1 2}
 
+test mls-a-room-message-from-no-room-of-ours-is-not-acted-on {an MLS message that comes as a chat message from a user JID (no room this client knows), whatever type it claims, makes no room state and no hello: it is an unreadable row} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls create $peer $room
+        set bytes [mls_text $peer "hi"]
+        $::_client conn clear
+        set app [$::_client mls decryptForwarded [j message -from mallory@example.com/x -type chat {
+            j mls -ns $::NS_MLS -type application -body [binary encode base64 $bytes]
+        }]]
+        set commit [$::_client mls decryptForwarded [j message -from mallory@example.com/x -type chat {
+            j mls -ns $::NS_MLS -type commit -body [binary encode base64 $bytes]
+        }]]
+        mls_settle
+        list [llength [mls_written hello]] [dict get $app unreadable] [dict get $commit unreadable]
+    } -result {0 unreadable:urn:tacky:mls:0 unreadable:urn:tacky:mls:0}
+
 test mls-a-wiped-device's-key-packages-are-retracted {omemo wiping a device of ours off every list (omemo:<Wiped>) retracts every key-package item of that device on the account's node, its kp-last by name and its one-time ones by their device id; another device's items stay} \
     -constraints mls {*}$mls_env -body {
         mls_up

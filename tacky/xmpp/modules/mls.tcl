@@ -1525,6 +1525,13 @@ snit::type tacky_mls {
         } else {
             set handshake [expr {[lindex $at 2] eq "1"}]
         }
+        # A room's message comes from a room this client knows (joined,
+        # joining, bookmarked): one from anywhere else, a user JID's chat
+        # message among them, makes no room state and no hello (P2 L7).
+        if {[catch {$client muc IsKnown $from} known] || !$known} {
+            jlog debug "mls: an MLS $type from $from, no room of ours, not acted on"
+            return [expr {$handshake ? "" : [$self Unreadable $msgNode]}]
+        }
         if {$handshake} {
             $self OnCommit $from $bytes $msgNode $isMam
             return ""
