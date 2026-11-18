@@ -591,6 +591,36 @@ until its owner configures it (muc_room_locking, on by default, 5 minutes,
 item-not-found to anyone else, our own other device under our nick too;
 the rig's conference service has it off, lockedconf.example.local on).
 
+**A room that lost us unheard (r14, 2026-11-18).** ejabberd gives a
+MUC/Sub subscriber no message or subject event while any resource of its
+account is an occupant (mod_muc_room get_users_and_subscribers_aux; the
+subscribers node alone goes to every subscriber), and takes a subscriber's
+groupchat although it is no occupant, reflecting it to no one of ours. A
+device out of the room unheard (a room process that came back from its
+database, a lost unavailable) while another device of the account is in
+hears nothing at all and its sends still land. So: a MUC/Sub message or
+subject from a room we think we are in self-pings it at once (muc
+HeardAsSubscriber), and so does a groupchat of ours nothing from the room
+followed within ReflectWaitMs, 20 s (NoteOwnGroupchat, from client.tcl
+write); one hint ping per room per PingRetryMs. A failed join of an
+autojoin room is asked again after JoinRetryMs (30 s doubling to 30 min,
+bookmarks RetryJoinLater; a resumed stream keeps the timers) unless the
+room decided it: forbidden, registration-required, conflict,
+item-not-found, gone, jid-malformed, not-acceptable, not-allowed,
+bad-request, feature-not-implemented, or not-authorized with a password
+(ejabberd's CAPTCHA limiter answers resource-constraint, a CAPTCHA that
+failed or expired not-authorized). A room put out of after MUC/Sub rows
+newer than its last occupant traffic (muc HeardAt) walks from the row it
+was last heard with (message RoomOutFrom), not after the newest. A MUC/Sub
+event from a room of our domain's service missing in our rows is held
+while that service is asked for our subscriptions (mucsub OnUnknown), at
+most once per five minutes a room, and read if it lists the room.
+integration/test_muc_ghost.tcl drives all of it on two devices of one
+account (a privacy list keeps the room's presences from a device while it
+leaves raw); run it on the production beams (XMPP_IMAGE with the patched
+mod_muc_room and ejabberd_captcha, XMPP_NO_CAPTCHA_CMD=1) and, for the
+limiter case, with XMPP_CAPTCHA_LIMIT=1 and captcha_cmd.
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or

@@ -7632,3 +7632,85 @@ test muc-join-of-a-room-with-pep-is-not-refused {a room whose disco#info has a c
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         c muc is_joined -jid room@muc.example.com
     } -result 1
+
+# r14 (the report of 2026-11-18): signs that a room we think we are in no
+# longer has us are answered with a self-ping at once, not after the idle
+# wait (PingIdleMs, ten minutes of nothing from the room, which a room's
+# MUC/Sub traffic to the account never broke).
+proc muc_hint_pings {} { llength [muc_self_ping_iqs] }
+
+test muc-ghost-mucsub-event-while-joined-pings \
+    {a MUC/Sub message from a room we think we are in (ejabberd sends none to an occupant's account) self-pings it at once, once per PingRetryMs; one from a room we are not in pings nothing} \
+    {*}$muc_common \
+    -body {
+        muc_ping_stream_up
+        muc_join room@muc.example.com me
+        c.conn clear
+        c muc HeardAsSubscriber room@muc.example.com
+        set first [muc_hint_pings]
+        muc_self_ping_error not-acceptable
+        set out [c muc is_joined -jid room@muc.example.com]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c muc HeardAsSubscriber room@muc.example.com
+        set spaced [muc_hint_pings]
+        c muc HeardAsSubscriber other@muc.example.com
+        list $first $out $spaced [muc_hint_pings]
+    } -result {1 0 0 0}
+
+test muc-ghost-mucsub-event-reaches-the-hint \
+    {mucsub.tcl hands a subscribed room's message event to muc HeardAsSubscriber, not its subscribers node} \
+    {*}$muc_common \
+    -body {
+        muc_ping_stream_up
+        muc_join room@muc.example.com me
+        c mucsub Put room@muc.example.com me {messages subscribers}
+        c.conn clear
+        c.conn feed [j message -from room@muc.example.com -to user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:subscribers {
+                    j item -id 1 {
+                        j subscribe -ns urn:xmpp:mucsub:0 -jid user@test.example.com -nick me
+                    }
+                }
+            }
+        }]
+        update idletasks
+        set fromSubscribers [muc_hint_pings]
+        c.conn feed [j message -from room@muc.example.com -to user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id 1 {
+                        j message -type groupchat -from room@muc.example.com/other -id m1 {
+                            j body -body hello
+                        }
+                    }
+                }
+            }
+        }]
+        update idletasks
+        list $fromSubscribers [muc_hint_pings] [xsearch [muc_last_self_ping_iq] -get @to]
+    } -result {0 1 room@muc.example.com/me}
+
+test muc-ghost-own-groupchat-unreflected-pings \
+    {a message of ours to a room we are in that nothing from the room followed within ReflectWaitMs self-pings the room; one the room reflected does not} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::ReflectWaitMs
+        set ::tacky_muc::ReflectWaitMs 40
+        try {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            muc_join echo@muc.example.com me
+            c.conn clear
+            c write [j message -type groupchat -to room@muc.example.com -id g1 { j body -body hi }]
+            c write [j message -type groupchat -to echo@muc.example.com -id g2 { j body -body hi }]
+            c.conn feed [j message -type groupchat -from echo@muc.example.com/me -id g2 {
+                j body -body hi
+            }]
+            muc_wait 100
+            lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }
+        } finally {
+            set ::tacky_muc::ReflectWaitMs $old
+        }
+    } -result {room@muc.example.com/me}

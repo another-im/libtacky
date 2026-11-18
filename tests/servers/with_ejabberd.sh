@@ -291,6 +291,16 @@ if [ -n "${XMPP_NO_CAPTCHA_CMD-}" ]; then
 else
   CAPTCHA_CMD_LINE="captcha_cmd: /opt/ejabberd/captcha/captcha.sh"
 fi
+# XMPP_CAPTCHA_LIMIT=N: ejabberd's captcha_limit, at most N CAPTCHA images
+# a minute per account (ejabberd_captcha's Limiter, {user, server}: every
+# device and every subscribe of the account counts), refused past it with
+# resource-constraint "Too many CAPTCHA requests". Only an image is limited,
+# so it acts with captcha_cmd alone (integration/test_muc_ghost.tcl).
+# Unset: ejabberd's default, infinity.
+CAPTCHA_LIMIT_LINE="# no captcha_limit (XMPP_CAPTCHA_LIMIT)"
+if [ -n "${XMPP_CAPTCHA_LIMIT-}" ]; then
+  CAPTCHA_LIMIT_LINE="captcha_limit: ${XMPP_CAPTCHA_LIMIT}"
+fi
 
 cat > "${TEST_DIR}/conf/ejabberd.yml" <<EOF
 loglevel: warning
@@ -369,6 +379,7 @@ s2s_use_starttls: optional
 # digit, and the CAPTCHA stand-in; both in every form.
 captcha_pow: 1
 ${CAPTCHA_CMD_LINE}
+${CAPTCHA_LIMIT_LINE}
 registration_timeout: infinity
 
 # ejabberd_oauth (see the header): anyone may be issued a token, and a
@@ -454,6 +465,10 @@ ${CLIENT_ACCESS_YAML}
           - "xmpp:romeo@${DOMAIN}"
           - "xmpp:stka@${DOMAIN}"
   mod_http_api: {}
+  # The rooms' admin API commands (get_room_occupants, subscribe_room and
+  # the rest, POST /api/...): integration/test_muc_ghost.tcl reads who the
+  # room has and makes a subscription as one let through before 1.2.15.
+  mod_muc_admin: {}
   # MUC/Sub (urn:xmpp:mucsub:0, test_mucsub.tcl) puts a subscribed room's
   # messages in the subscriber's own archive. default: always archives
   # every message a user receives, the mucsub-wrapped room message among

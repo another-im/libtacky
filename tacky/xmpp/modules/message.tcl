@@ -253,6 +253,10 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # A row stored this long after the room was last heard is not the one
+    # it was heard with (OnMucLeft, MucWalkStart: the room's Touch comes
+    # just before its row is stored).
+    typevariable OutSlackUs 2000000
     # How far below the anchor the forward walk after a peek that did not
     # reach it goes on from (StartWalk): what a server delivering out of
     # the archive's order (several processes) may have archived before the
@@ -362,6 +366,11 @@ snit::type tacky_message {
     # the next stream's joins fill it again.
     variable RoomWalkStart {}
     variable RoomWalkQueue {}
+    # Rooms that put us out after rows came in that the room did not send
+    # us as an occupant (OnMucLeft): room chat jid -> the last time it was
+    # heard so (muc HeardAt, microseconds), where its next walk starts
+    # (MucWalkStart) rather than after those rows.
+    variable RoomOutFrom {}
     variable RoomWalking {}
     # Set while a resumed stream settles the account run it is about to
     # start again: no room walk starts in between.
@@ -766,6 +775,20 @@ snit::type tacky_message {
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
         if {$newestTs eq ""} return
         $messagestore hole add $chatJid newer $newestTs
+        # Out since before our newest rows: a room that did not have us
+        # (unheard: a removal whose presence was lost, a room process that
+        # came back from its database) while another device of the account
+        # was in it sent us nothing, and once none was, its MUC/Sub events
+        # stored rows above what we missed. A walk after the newest would
+        # leave that span unread for good (r14, 2026-11-18): the hole and
+        # the next walk start where the room was last heard as an occupant
+        # hears it (muc HeardAt).
+        set heard ""
+        catch {set heard [$client muc HeardAt [jid norm [jid bare $opts(-jid)]]]}
+        if {![string is wide -strict $heard] || $newestTs <= $heard + $OutSlackUs} return
+        dict set RoomOutFrom $chatJid $heard
+        lassign [$self StoredCursorBelow [list $chatJid] [expr {$heard + $OutSlackUs}]] - - below
+        if {$below ne ""} { $messagestore hole add $chatJid newer $below }
     }
 
     # False when a sync is already running for this key, so a rejoin can't
@@ -2102,6 +2125,11 @@ snit::type tacky_message {
             set suspectTs $SuspectFromUs
         }
         dict set SuspectRoomsDone $roomChatJid 1
+        # Out of the room unheard since before our newest rows (OnMucLeft):
+        # from where it was last heard, once.
+        set outTs [dict getdef $RoomOutFrom $roomChatJid ""]
+        dict unset RoomOutFrom $roomChatJid
+        if {$outTs ne "" && ($anchorTs eq "" || $outTs >= $anchorTs)} { set outTs "" }
         set from ""
         if {$pendingTs ne "" && ($anchorTs eq ""
                 || $pendingTs - $PendingMarginUs < $anchorTs)} {
@@ -2111,6 +2139,11 @@ snit::type tacky_message {
         }
         if {$suspectTs ne "" && ($from eq "" || $suspectTs - $AnchorMarginUs < $from)} {
             set from [expr {$suspectTs - $AnchorMarginUs}]
+        }
+        # The rows up to where it was heard came as an occupant's: the walk
+        # goes on after the last of them, by its id, which no clock skews.
+        if {$outTs ne "" && ($from eq "" || $outTs + $OutSlackUs < $from)} {
+            set from [expr {$outTs + $OutSlackUs}]
         }
         if {$frontier ne "" && [dict get $frontier mode] eq "start"
                 && ($from eq "" || [dict get $frontier value] < $from)} {

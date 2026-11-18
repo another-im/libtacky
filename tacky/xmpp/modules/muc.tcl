@@ -210,6 +210,23 @@ snit::type tacky_muc {
     typevariable PingRetryMs 60000
     typevariable PingTickMs 60000
     variable PingTimer ""
+    # When each room was last heard from as an occupant hears it (Touch:
+    # its presences, its groupchat, our reflection), in microseconds; kept
+    # past the room's state, so a <Left> can say since when we may have
+    # missed its traffic (HeardAt, message OnMucLeft).
+    variable Heard -array {}
+    # Signs that a room we think we are in no longer has us, each answered
+    # with a self-ping rather than the idle wait (r14, the report of
+    # 2026-11-18: a PC out of discuss@ for hours, unheard): a MUC/Sub
+    # message from it (HeardAsSubscriber: ejabberd sends none to an account
+    # any of whose resources is an occupant), and a message of ours to it that
+    # nothing from the room followed within ReflectWaitMs (NoteOwnGroupchat:
+    # the room reflects an occupant's groupchat; one from a subscriber that
+    # is no occupant it takes, and sends back to no one of ours). A room
+    # is pinged so at most once per PingRetryMs (HintPinged: room -> ms).
+    typevariable ReflectWaitMs 20000
+    variable ReflectChecks {}
+    variable HintPinged {}
     # The self-pings of a resume, waiting for the replay behind <resumed/>.
     variable ResumePings ""
     # The leave of the rooms a fresh stream found us in (OnFreshStream).
@@ -368,6 +385,7 @@ snit::type tacky_muc {
         after cancel $StaleTimer
         after cancel $RejoinTimer
         dict for {- t} $HeldSendTimers { after cancel $t }
+        dict for {- t} $ReflectChecks { after cancel $t }
     }
 
     method OnDisconnect {args} {
@@ -388,6 +406,8 @@ snit::type tacky_muc {
         array unset ReservedRefused *
         set ServiceFound 0
         set ServiceJid ""
+        dict for {- t} $ReflectChecks { after cancel $t }
+        set ReflectChecks {}
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
         array unset JoinTimers *
         array unset JoinArmedAt *
@@ -678,8 +698,63 @@ snit::type tacky_muc {
     # The room was heard from: the next ping waits a full PingIdleMs.
     method Touch {roomJid} {
         if {![info exists Rooms($roomJid)]} return
+        set Heard($roomJid) [clock microseconds]
         dict set Rooms($roomJid) nextPing \
             [expr {[clock milliseconds] + $PingIdleMs}]
+    }
+
+    # Since when we may have missed the room's traffic: the last time it
+    # was heard as an occupant hears it (Touch), "" when never.
+    method HeardAt {roomJid} {
+        if {[info exists Heard($roomJid)]} { return $Heard($roomJid) }
+        return ""
+    }
+
+    # A room we are in, not leaving it, its ping not out, on a live stream,
+    # and not pinged on a hint within PingRetryMs: pinged now ($why for
+    # the log).
+    method PingOnHint {roomJid why} {
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]
+                || [dict get $Rooms($roomJid) leaving]
+                || [dict get $Rooms($roomJid) pinging]} return
+        if {[info exists Hidden($roomJid)]} return
+        if {[catch {$client iq IsLive} live] || !$live} return
+        set now [clock milliseconds]
+        if {$now - [dict getdef $HintPinged $roomJid -$PingRetryMs] < $PingRetryMs} return
+        dict set HintPinged $roomJid $now
+        jlog inform "$roomJid: $why; asking the room whether we are in"
+        $self SelfPing $roomJid
+    }
+
+    # mucsub.tcl: a message or the subject came from the room over MUC/Sub.
+    # ejabberd sends a subscriber neither while any resource of its account
+    # is an occupant (mod_muc_room get_users_and_subscribers_aux; its
+    # subscribers node alone goes to every subscriber): a room we think we
+    # are in that sends one has none of us.
+    method HeardAsSubscriber {room} {
+        if {[catch {jid norm [jid bare $room]} roomJid]} return
+        $self PingOnHint $roomJid "a MUC/Sub message from a room we think we are in"
+    }
+
+    # client.tcl: a groupchat message of ours was written to $to. A room we
+    # are in that sends nothing at all within ReflectWaitMs -- not the
+    # reflection of it, nor anything else -- is pinged (one check per room
+    # at a time).
+    method NoteOwnGroupchat {to} {
+        if {[catch {jid norm [jid bare $to]} roomJid]} return
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]} return
+        if {[dict exists $ReflectChecks $roomJid]} return
+        dict set ReflectChecks $roomJid [after $ReflectWaitMs [mymethod CheckReflected \
+            $roomJid [dict get $Rooms($roomJid) serial] [clock microseconds]]]
+    }
+
+    method CheckReflected {roomJid serial since} {
+        dict unset ReflectChecks $roomJid
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial} return
+        if {[$self HeardAt $roomJid] ne "" && [$self HeardAt $roomJid] >= $since} return
+        $self PingOnHint $roomJid "nothing from the room in\
+            [expr {$ReflectWaitMs / 1000}] s after our message to it"
     }
 
     method EnsurePingTimer {} {
@@ -4790,7 +4865,11 @@ snit::type tacky_muc {
         if {![$self FromSubscribed $room $stanza]} return
         set isPresence [expr {[dict get $stanza tag] eq "presence"}]
         if {$isPresence && [info exists Rooms($room)] && [dict get $Rooms($room) joined]} {
+            # Come as a subscriber's, not an occupant's (HeardAsSubscriber):
+            # the room is not heard from as one hears it in the room.
+            set heard [$self HeardAt $room]
             $self OnPresence $stanza
+            if {$heard ne ""} { set Heard($room) $heard } else { unset -nocomplain Heard($room) }
             return
         }
         set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
@@ -5187,6 +5266,8 @@ snit::type tacky_muc {
     method CleanupRoom {roomJid} {
         $self FailJoin $roomJid "The join was given up"
         $self Abandon $roomJid
+        after cancel [dict getdef $ReflectChecks $roomJid ""]
+        dict unset ReflectChecks $roomJid
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain HereSince($roomJid)
         unset -nocomplain JoinResults($roomJid)

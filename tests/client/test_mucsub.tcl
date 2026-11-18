@@ -680,3 +680,65 @@ test mucsub-wire-types-the-lists-and-events \
         true \
         {{"jid":"coven@conference.test.example.com","nick":"hag","events":["messages"]}} \
         {{"jid":"coven@conference.test.example.com","user_jid":"bob@server.com","nick":"bob","subscribed":false}}]
+
+# r14 (the report of 2026-11-18): an event from a room our rows do not list
+# (another device subscribed after this one's connect read the list) was
+# dropped until the next connect. Now the room's service, one of our
+# domain's, is asked, the events held meanwhile and read once it lists the
+# room.
+proc ms_groupchat {body} {
+    j message -type groupchat -from $::ROOM/witch -id [clock microseconds] { j body -body $body }
+}
+
+proc ms_subscriptions_iqs {} {
+    lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st subscriptions -ns $::NS] eq ""} continue
+        set st
+    }
+}
+
+test mucsub-unknown-room-event-asks-the-service-and-reads-it \
+    {an event from a room of our MUC/Sub service that our rows do not list is held while the service is asked; listed, the room is subscribed and the held events read in order} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c.conn clear
+        c.conn feed [ms_event $ROOM messages [ms_groupchat one]]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat two]]
+        update idletasks
+        set held [llength $::ms_calls]
+        set asked [llength [ms_subscriptions_iqs]]
+        ms_result [lindex [ms_subscriptions_iqs] 0] { j #as-is [ms_rows [list $::ROOM hag messages]] }
+        list $held $asked [c mucsub subscribed -jid $ROOM] \
+            [lmap call $::ms_calls { xsearch [lindex $call 3] body -get body }]
+    } -result {0 1 1 {one two}}
+
+test mucsub-unknown-room-event-not-listed-is-dropped \
+    {a room the service does not list: its held events are dropped, and the next event within the wait is dropped at once, unasked} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c.conn clear
+        c.conn feed [ms_event $ROOM messages [ms_groupchat one]]
+        update idletasks
+        ms_result [lindex [ms_subscriptions_iqs] 0] { j #as-is [ms_rows {}] }
+        c.conn clear
+        c.conn feed [ms_event $ROOM messages [ms_groupchat two]]
+        update idletasks
+        list [llength $::ms_calls] [c mucsub subscribed -jid $ROOM] [llength [ms_subscriptions_iqs]]
+    } -result {0 0 0}
+
+test mucsub-unknown-room-event-of-another-domain-is-dropped \
+    {an event from a room of a service that is not our domain's MUC/Sub service is dropped as before, no one asked} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c.conn clear
+        c.conn feed [ms_event far@muc.elsewhere.example messages \
+            [j message -type groupchat -from far@muc.elsewhere.example/x -id f1 { j body -body far }]]
+        update idletasks
+        list [llength $::ms_calls] [llength [ms_subscriptions_iqs]]
+    } -result {0 0}
