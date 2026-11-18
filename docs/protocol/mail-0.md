@@ -279,6 +279,10 @@ first step is cleartext, so it gets in only for an announced INVITENUMBER.
 6. The joiner's device marks the inviter verified (group: on
    `vg-member-added` naming itself).
 
+An invite code, its INVITENUMBER and AUTH, stays good for any number of
+joiners until it expires (7 days), as Delta Chat's QR codes do; `chatmail
+invite` again makes a new one (a device keeps its 16 newest).
+
 Every encrypted step carries `Autocrypt-Gossip` for its recipient (Delta
 Chat ignores a step without the recipient's own key gossiped). A device
 answers each step only once per invite; every step is a `chatmail
