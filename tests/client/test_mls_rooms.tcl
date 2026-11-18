@@ -968,6 +968,29 @@ test mls-a-member-out-of-the-room-is-removed-and-a-stranger-flagged {a device ad
             [llength [mls_written application]]
     } -result [list 1 3 mls_stranger eve@example.com $acc 0 [list $acc] 1]
 
+test mls-a-device-whose-key-does-not-check-is-a-stranger-and-names-nobody {a device a member adds whose credential does not check (it names a member's device, signed by no key of it) is counted as a stranger and told as a notice with no JID; a device that device adds is told as added by a member whose key does not check, not by the JID its credential claims} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        set eve [mls_peer [mls_other eve@example.com 901] eve@example.com]
+        mls_started [list $pa]
+        lassign [mls new ""] forged
+        lappend ::mls_peers $forged
+        mls set_identity $forged "$acc/777/AAAA"
+        lassign [mls add $pa $room [lindex [mls key_package $forged] 0]] c w
+        mls merge $pa $room
+        mls join $forged $w $room
+        $::_client mls decryptForwarded [mls_node commit $c]
+        set flagged [$::_client mls status -jid $room]
+        set n1 [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        lassign [mls add $forged $room [lindex [mls key_package $eve] 0]] c2 w2
+        mls merge $forged $room
+        $::_client mls decryptForwarded [mls_node commit $c2]
+        set n2 [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        list [dict get $flagged strangers] [dict get $n1 content type] [dict get $n1 content jid] [dict get $n1 content by] \
+            [dict get [$::_client mls status -jid $room] strangers] [dict get $n2 content jid] [dict get $n2 content by]
+    } -result [list 1 mls_stranger {} $acc 2 eve@example.com {}]
+
 test mls-rejoin-takes-the-device-out-and-adds-it-anew {a member device's rejoin marker (it missed a commit): the next speak removes its old leaf and adds it with a fresh key package in one commit; it joins by the welcome and reads the room again} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

@@ -378,6 +378,10 @@ Host-visible
   unread, for the history relay); the identities of a group's leaves are
   fetched at a welcome and after each commit, and a leaf is not removed
   for a credential not checked yet (mls-0.md §3.3).
+  A device a member adds whose credential does not check is counted in
+  `strangers` and told as an `mls_stranger` notice with `jid` '' and
+  `device` 0; the notice's `by` is the committer's JID only when its own
+  credential checks, '' otherwise (mls-0.md §4).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

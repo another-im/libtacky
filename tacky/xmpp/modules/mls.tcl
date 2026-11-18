@@ -230,7 +230,7 @@ snit::type tacky_mls {
             held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
-            contested 0 contest_timer "" seen 0 awaiting 0 await_timer "" \
+            contested 0 contest_timer "" suspects {} seen 0 awaiting 0 await_timer "" \
             commit_timer ""
     }
 
@@ -426,6 +426,10 @@ snit::type tacky_mls {
                 jlog warn "mls: a message of $room held for its sender's key: $err"
             }
             dict unset Unpinned $hash
+        }
+        # A device a commit added, judged now its key fetch ended.
+        dict for {room r} $Rooms {
+            if {[dict size [dict get $r suspects]]} { catch {$self Recount $room} }
         }
     }
 
@@ -1764,7 +1768,7 @@ snit::type tacky_mls {
         # Applied before anything of ours is dropped: a commit that does not
         # apply (not one of this group's, or garbage) leaves our pending one
         # to come back from the room and count.
-        set before [$self Leaves $room]
+        set before [tacky::mls::call leaves $d $room]
         if {[catch {tacky::mls::call process $d $bytes} got]} {
             if {[catch {$client omemo RoomSender $room $msgNode $isMam} who] || $who eq ""} {
                 set who "an occupant the room did not name"
@@ -1853,25 +1857,60 @@ snit::type tacky_mls {
         $self Sync $room 1
     }
 
-    # A commit added a device whose JID has no affiliation in the room: it
-    # is applied (refusing it would split the group), counted, told as a
-    # notice naming who added it, and removed by whoever speaks next.
+    # A commit added a device whose JID has no affiliation in the room, or
+    # one whose credential does not check: it is applied (refusing it would
+    # split the group), counted, told as a notice naming who added it, and
+    # removed by whoever speaks next. A device whose OMEMO key is still
+    # being fetched is judged once the fetch ends (Recount). $before is the
+    # raw leaves before the commit; `by` is the committer's JID only when
+    # its own credential checks.
     method Strangers {room before committer} {
+        set had {}
+        foreach {i identity key} $before { dict set had $i/$identity 1 }
+        set by ""
+        foreach {identity key} [tacky::mls::call members $Dev $room] {
+            if {$identity ne $committer} continue
+            lassign [$self Classify $identity $key] state jid
+            if {$state eq "ok"} { set by $jid }
+            break
+        }
+        set suspects [dict get $Rooms $room suspects]
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            if {![dict exists $had $i/$identity]} { dict set suspects $i/$identity $by }
+        }
+        dict set Rooms $room suspects $suspects
+        $self Recount $room
+    }
+
+    method Recount {room} {
+        if {![dict exists $Rooms $room] || ![$self Has $room]} return
         set r [dict get $Rooms $room]
         set g [dict get $r cache]
-        if {$g eq ""} return
-        set roster [dict get $g roster]
-        set had {}
-        foreach {i jid dev} $before { dict set had $i/$jid/$dev 1 }
-        set by [lindex [split $committer /] 0]
+        set suspects [dict get $r suspects]
+        set left {}
         set n 0
-        foreach {i jid dev} [$self Leaves $room] {
-            if {$jid eq "" || $jid in $roster} continue
-            incr n
-            if {[dict exists $had $i/$jid/$dev]} continue
-            jlog warn "mls: $by added $jid ($dev), who is no member of $room"
-            $self StrangerNotice $room $jid $dev $by
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            set k $i/$identity
+            lassign [$self Classify $identity $key] state jid dev
+            if {$state eq "unpinned"} {
+                if {[dict exists $suspects $k]} { dict set left $k [dict get $suspects $k] }
+                continue
+            }
+            if {$state eq "ok" && $jid eq [$self Me] && $dev == [$self MyDev]} continue
+            set stranger [expr {$state ne "ok" || ($g ne "" && $jid ni [dict get $g roster])}]
+            if {$stranger} { incr n }
+            if {$stranger && [dict exists $suspects $k]} {
+                set by [dict get $suspects $k]
+                if {$state ne "ok"} {
+                    jlog warn "mls: [expr {$by eq "" ? "a member whose key does not check" : $by}] added to $room a device whose key does not check"
+                    $self StrangerNotice $room "" 0 $by
+                } else {
+                    jlog warn "mls: [expr {$by eq "" ? "a member whose key does not check" : $by}] added $jid ($dev), who is no member of $room"
+                    $self StrangerNotice $room $jid $dev $by
+                }
+            }
         }
+        dict set Rooms $room suspects $left
         dict set Rooms $room strangers $n
         dict set Rooms $room synced 0
     }
@@ -1879,9 +1918,12 @@ snit::type tacky_mls {
     method StrangerNotice {room jid dev by} {
         set chat ${room}?join
         set notice [dict create type mls_stranger jid $jid device $dev by $by]
+        set who [expr {$by eq "" ? "A member whose key does not check" : $by}]
+        set body [expr {$jid eq ""
+            ? "$who added a device whose key does not check to the encrypted group"
+            : "$who added $jid, who is not a member, to the encrypted group"}]
         set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
-            body "$by added $jid, who is not a member, to the encrypted group" \
-            server_status "" notice $notice]
+            body $body server_status "" notice $notice]
         if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
             jlog warn "mls: $room: a notice could not be filed: $inserted"
             return

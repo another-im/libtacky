@@ -355,6 +355,14 @@ epoch the others are past, and its welcome is one they did not ask for.
     in `<Status> strangers`, writes a notice naming who added whom, and the
     next speaker removes it: the stranger reads the room between those two
     messages.
+  - add a device whose credential does not check (a key package of their
+    own making naming any JID, or a device whose OMEMO identity nobody
+    pinned): a reader applies it the same way, counts it in `strangers`
+    and writes a notice that names no JID for it, once the fetch of the
+    device's OMEMO identity (§3.3) has ended without one that checks. A
+    commit from such a leaf is told as made by "a member whose key does
+    not check": the committer's credential is believed only when it
+    checks.
   - remove anyone: the removed device says `hello` and is added back by
     the next speaker; persistent abuse is a moderation matter (an outcast
     is removed for good).
