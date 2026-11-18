@@ -34,6 +34,13 @@ pub const TACKY_CRYPTO_E_DECRYPT: c_int = -10;
 /// A passphrase that does not unlock a protected secret key.
 pub const TACKY_CRYPTO_E_PASSPHRASE: c_int = -11;
 
+/// `tacky_crypto_openpgp_encrypt`'s flags: ZLIB compression (bit 0) and
+/// the format (bits 1-2): auto, v1 (what GnuPG reads), v2.
+pub const TACKY_CRYPTO_OPENPGP_COMPRESS: c_int = 1;
+pub const TACKY_CRYPTO_OPENPGP_AUTO: c_int = 0;
+pub const TACKY_CRYPTO_OPENPGP_V1: c_int = 2;
+pub const TACKY_CRYPTO_OPENPGP_V2: c_int = 4;
+
 /// An OpenPGP result (`tacky_crypto_openpgp_t`): the main bytes, a second
 /// byte string (keygen's public key), a fingerprint and a flag. Every byte
 /// of it is wiped when it is freed.
@@ -215,7 +222,14 @@ pub unsafe extern "C" fn tacky_crypto_openpgp_encrypt(plain: *const u8, plain_le
             let (plain, to) = (bytes(plain, plain_len)?, byte_list(to, to_lens, n_to)?);
             let (key, pw) = (bytes(sign, sign_len)?, bytes(pass, pass_len)?);
             with_pgp!({
-                imp::data(crate::openpgp::encrypt(plain, &to, imp::signer(key, pw, !key.is_empty()), compress != 0))
+                let format = match compress & !TACKY_CRYPTO_OPENPGP_COMPRESS {
+                    TACKY_CRYPTO_OPENPGP_AUTO => crate::openpgp::Format::Auto,
+                    TACKY_CRYPTO_OPENPGP_V1 => crate::openpgp::Format::V1,
+                    TACKY_CRYPTO_OPENPGP_V2 => crate::openpgp::Format::V2,
+                    _ => return Err(TACKY_CRYPTO_E_ARG),
+                };
+                let compress = compress & TACKY_CRYPTO_OPENPGP_COMPRESS != 0;
+                imp::data(crate::openpgp::encrypt_format(plain, &to, imp::signer(key, pw, !key.is_empty()), compress, format))
             })
         })
     }

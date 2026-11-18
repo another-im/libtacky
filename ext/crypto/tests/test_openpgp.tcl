@@ -112,6 +112,33 @@ set big [string repeat a 8192]
 check "compression shrinks" {[string length [tacky::crypto::openpgp encrypt $big -to [list $bPub]]]
     < [string length [tacky::crypto::openpgp encrypt $big -to [list $bPub] -compress 0]] - 4000}
 
+# {tag version} of each packet of a binary message, new-format headers.
+proc packets {m} {
+    set out {}
+    set i 0
+    while {$i < [string length $m]} {
+        binary scan [string index $m $i] cu h
+        set tag [expr {$h & 0x3f}]
+        binary scan [string index $m [incr i]] cu l
+        if {$l < 192} { set n $l; incr i
+        } elseif {$l < 224} { binary scan [string index $m [expr {$i + 1}]] cu l2; set n [expr {(($l - 192) << 8) + $l2 + 192}]; incr i 2
+        } elseif {$l == 255} { binary scan [string range $m [expr {$i + 1}] [expr {$i + 4}]] Iu n; incr i 5
+        } else { set n [expr {[string length $m] - $i - 1}]; incr i }
+        binary scan [string index $m $i] cu v
+        lappend out [list $tag $v]
+        if {$tag == 18} break
+        incr i $n
+    }
+    return $out
+}
+check "encrypt -format auto to keys that advertise SEIPDv2: v6 PKESKs, SEIPDv2" \
+    {[packets [tacky::crypto::openpgp encrypt x -to [list $bPub $aPub] -compress 0]] eq {{1 6} {1 6} {18 2}}}
+set v1 [tacky::crypto::openpgp encrypt x -to [list $bPub $aPub] -sign $aSec -format v1]
+check "encrypt -format v1: v3 PKESKs, SEIPDv1 (what GnuPG reads)" {[packets $v1] eq {{1 3} {1 3} {18 1}}}
+check "encrypt -format v1: the PKESKs name the key ids (not anonymous)" {[string range $v1 3 10] ne [string repeat \0 8]}
+check "encrypt -format v1: reads back, signed" {[dict get [tacky::crypto::openpgp decrypt $v1 -key $bSec -verify [list $aPub]] valid] == 1}
+check "encrypt -format v2" {[packets [tacky::crypto::openpgp encrypt x -to [list $bPub] -compress 0 -format v2]] eq {{1 6} {18 2}}}
+check "encrypt: an unknown -format is a Tcl error" {[string match "other:*" [errname {tacky::crypto::openpgp encrypt x -to [list $bPub] -format v3}]]}
 check "encrypt: no -to is ARG" {[errname {tacky::crypto::openpgp encrypt x}] eq "ARG"}
 check "encrypt: empty -to is ARG" {[errname {tacky::crypto::openpgp encrypt x -to {}}] eq "ARG"}
 check "encrypt: a bad recipient is KEY" {[errname {tacky::crypto::openpgp encrypt x -to {junk}}] eq "KEY"}

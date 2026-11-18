@@ -46,8 +46,31 @@
 #   fingerprint / public / secret   "" while there is no key here
 #   ensure CMD ?ONERROR?            CMD FPR once the key is here and published
 #   peer_key JID CMD                CMD {fpr F key BYTES} of JID's newest key
-#                                   from its PEP, or CMD "" (XEP-0374 later)
+#                                   from its PEP, or CMD ""
 #   Usable                          1 with OpenPGP built and a key here
+#
+# XEP-0374 (OpenPGP for XMPP Instant Messaging), the same key:
+#   signcrypt TOS PAYLOAD ?KEYS?    the <openpgp/> element of a <signcrypt/>
+#       naming the JIDs TOS, PAYLOAD its children (nodes), encrypted to KEYS
+#       and our own key, signed with ours; SEIPDv1 (-format v1), since the
+#       other XEP-0374 clients are GnuPG's and read no SEIPDv2
+#   opencrypt OPENPGP ?VERIFY? ?AT? -> {to {JID ...} time T payload {NODE ...}
+#       signer FPR}: the element opened with our key, the signature checked
+#       against our own key and VERIFY (signer "" when none verified), the
+#       <time/> within TIME_WINDOW of AT (seconds, default now); an error
+#       {OX MALFORMED}, {OX DECRYPT}, {OX STALE} (time out of the window)
+#   send TO BODY ?URL? ?CMD?        an OX chat message to TO, encrypted to
+#       TO's key from its PEP and ours, a file as Dino sends one: the url as
+#       the body and a jabber:x:oob inside the payload (CMD ID, or CMD "")
+#   OnMessage STANZA                1 when claimed (client.tcl's chain): a
+#       1:1 <openpgp/> opened and handed to message as an openpgp row, the
+#       signer checked against the sender's key from its PEP
+#   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
+# A chat with a Delta Chat gateway is chatmail.tcl's: it claims an
+# <openpgp/> from or to a gateway before this module sees it (mail-0.md,
+# "Companion"). Disco: urn:xmpp:openpgp:0 while OpenPGP is built. The
+# payload's children are taken but for what would speak for the server or
+# another encryption (UNSAFE_NS: delay, stanza ids, carbons, OMEMO, mail).
 #
 # Storage: module_state module `ox`, key `key` -> {fpr created public secret
 # published}, the keys base64, in the account's store (encrypted as the
@@ -68,6 +91,18 @@ namespace eval ::tacky::xmpp::client::ox {
     variable MODULE ox
     # XEP-0373 5.4: 24 characters of this alphabet, in six groups of four.
     variable CODE_ALPHABET 123456789ABCDEFGHIJKLMNPQRSTUVWXYZ
+    # XEP-0374: a <time/> further than this from now (or from the
+    # archive's stamp) is refused, a replay's defence (seconds).
+    variable TIME_WINDOW 86400
+    # The largest signcrypt opened.
+    variable SIGNCRYPT_MAX 1048576
+    # A peer's key list read once per this many seconds.
+    variable PEER_TTL 3600
+    variable FALLBACK_BODY "Encrypted message (OpenPGP)"
+    # Payload children never taken from inside an <openpgp/>.
+    variable UNSAFE_NS {urn:xmpp:openpgp:0 urn:tacky:mail:0 urn:xmpp:delay urn:xmpp:sid:0
+        urn:xmpp:carbons:2 urn:xmpp:forward:0 urn:xmpp:mam:2 eu.siacs.conversations.axolotl
+        urn:xmpp:omemo:2 urn:xmpp:eme:0 urn:xmpp:hints http://jabber.org/protocol/muc#user}
 }
 
 snit::type tacky_ox {
@@ -90,6 +125,10 @@ snit::type tacky_ox {
     # 1 while a publish is out.
     variable Publishing 0
     variable SecretList ""
+    # bare JID -> {at SECONDS fpr F key BYTES}: XEP-0374 signers read from
+    # PEP; bare JID -> {STANZA ...} waiting for one.
+    variable PeerKeys {}
+    variable PeerWait {}
 
     constructor args {
         $self configurelist $args
@@ -107,7 +146,10 @@ snit::type tacky_ox {
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client pubsub handler $::tacky::xmpp::client::ox::NODE_LIST -own-only [mymethod OnListEvent]
         # A build without OpenPGP reads no key list (WITH_OPENPGP=0).
-        if {$Crypto} { $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify }
+        if {$Crypto} {
+            $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify
+            $client caps addFeature $::tacky::xmpp::client::ox::NS
+        }
         catch {
             set SecretList [$client pte_seal sync openpgp-secret \
                 -node $::tacky::xmpp::client::ox::NS_SYNC \
@@ -565,7 +607,7 @@ snit::type tacky_ox {
 
     # ------------------------------------------------------------ peers
 
-    # Another user's newest public key from their PEP (XEP-0374 to come):
+    # Another user's newest public key from their PEP:
     # CMD {fpr F key BYTES}, or CMD "".
     method peer_key {jid cmd} {
         set bare [jid norm [jid bare $jid]]
@@ -590,5 +632,281 @@ snit::type tacky_ox {
             return
         }
         {*}$cmd [dict create fpr $fpr key $k]
+    }
+
+    # ------------------------------------------------------------ XEP-0374
+
+    proc Stamp {{t ""}} {
+        if {$t eq ""} { set t [clock seconds] }
+        clock format $t -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC
+    }
+
+    proc ScanTime {s} {
+        if {[catch {clock scan $s -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC} t]
+                && [catch {clock scan [regsub {\.[0-9]+} $s ""] -format "%Y-%m-%dT%H:%M:%S%z"} t]
+                && [catch {clock scan [regsub {\.[0-9]+} [regsub {([+-][0-9]{2}):([0-9]{2})$} $s {\1\2}] ""] \
+                        -format "%Y-%m-%dT%H:%M:%S%z"} t]} {
+            return ""
+        }
+        return $t
+    }
+
+    # XEP-0374 3.1: random padding, letters and digits, 0 to 200 of them.
+    proc Rpad {} {
+        binary scan [::tacky::crypto::random 1] cu n
+        set n [expr {$n % 201}]
+        set out ""
+        set a ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
+        foreach b [split [::tacky::crypto::random $n] ""] {
+            binary scan $b cu v
+            append out [string index $a [expr {$v % 62}]]
+        }
+        return $out
+    }
+
+    # The <signcrypt/> naming TOS around PAYLOAD (nodes), as XML text: what
+    # is signed and encrypted. An element of no namespace is jabber:client's
+    # (XEP-0374 3.1's <body xmlns='jabber:client'/>).
+    proc SigncryptXml {tos payload} {
+        set kids {}
+        foreach n $payload {
+            if {[dict getdef $n ns ""] eq ""} { dict set n ns jabber:client }
+            lappend kids $n
+        }
+        ::tacky::core::xml::write [j signcrypt -ns $::tacky::xmpp::client::ox::NS {
+            foreach t $tos { j to -jid $t }
+            j time -stamp [Stamp]
+            j rpad -body [Rpad]
+            j payload { foreach n $kids { j #as-is $n } }
+        }]
+    }
+
+    method signcrypt {tos payload {keys {}}} {
+        if {![$self Usable]} { Fail NO_KEY "there is no OpenPGP key on this device" }
+        set ct [::tacky::crypto::openpgp encrypt [encoding convertto utf-8 [SigncryptXml $tos $payload]] \
+            -to [list {*}$keys [$self public]] -sign [$self secret] -format v1]
+        j openpgp -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $ct]
+    }
+
+    # An <openpgp/> element opened (see the header). AT the time the
+    # <time/> is held to (the archive's stamp), "" for now.
+    method opencrypt {el {verify {}} {at ""}} {
+        if {![$self Usable]} { Fail NO_KEY "there is no OpenPGP key on this device" }
+        if {[catch {binary decode base64 -strict [regsub -all {\s} [dict get $el body] ""]} ct] || $ct eq ""} {
+            Fail MALFORMED "the <openpgp/> is not base64"
+        }
+        set keys [list [$self public] {*}$verify]
+        if {[catch {::tacky::crypto::openpgp decrypt $ct -key [$self secret] \
+                -max $::tacky::xmpp::client::ox::SIGNCRYPT_MAX -verify $keys} d]} {
+            Fail DECRYPT "the message could not be decrypted"
+        }
+        set signer ""
+        if {[dict get $d valid]} {
+            set by [string toupper [dict get $d signed_by]]
+            foreach k $keys {
+                if {![catch {::tacky::crypto::openpgp fingerprint $k} f] && [string toupper $f] eq $by} {
+                    set signer $by
+                }
+            }
+        }
+        if {[catch {encoding convertfrom -profile strict utf-8 [dict get $d plain]} xml]
+                || [catch {::tacky::core::xml::parse $xml} sc]
+                || [dict get $sc tag] ne "signcrypt" || [dict getdef $sc ns ""] ne $::tacky::xmpp::client::ox::NS} {
+            Fail MALFORMED "no <signcrypt/> inside"
+        }
+        set tos {}
+        foreach t [xsearch $sc to -gather node] {
+            if {[catch {jid norm [jid bare [xsearch $t -get @jid]]} b] || $b eq ""} {
+                Fail MALFORMED "a <to/> that is no JID"
+            }
+            lappend tos $b
+        }
+        if {![llength $tos]} { Fail MALFORMED "no <to/>" }
+        set time [ScanTime [xsearch $sc time -get @stamp]]
+        if {$time eq ""} { Fail MALFORMED "no <time/>" }
+        if {$at eq ""} { set at [clock seconds] }
+        if {abs($time - $at) > $::tacky::xmpp::client::ox::TIME_WINDOW} {
+            Fail STALE "the message's time is not its stanza's"
+        }
+        set payload {}
+        set pl [lindex [xsearch $sc payload] 0]
+        if {$pl eq ""} { Fail MALFORMED "no <payload/>" }
+        foreach n [dict get $pl children] {
+            set ns [dict getdef $n ns ""]
+            if {$ns in $::tacky::xmpp::client::ox::UNSAFE_NS} continue
+            # An element written without a namespace inherits the
+            # signcrypt's; jabber:client's is the stanza's own.
+            if {$ns in [list jabber:client]} { set n [Plain $n] }
+            lappend payload $n
+        }
+        dict create to $tos time $time payload $payload signer $signer
+    }
+
+    # A node of the payload in the stanza's namespace ("" as a stanza's
+    # children are), with its children of that namespace likewise.
+    proc Plain {n} {
+        set ns [dict getdef $n ns ""]
+        dict set n ns ""
+        dict set n children [lmap c [dict get $n children] {
+            if {[dict getdef $c ns ""] eq $ns} { Plain $c } else { set c }
+        }]
+        return $n
+    }
+
+    # ---- receiving
+
+    proc OxNode {stanza} {
+        lindex [xsearch $stanza openpgp -ns $::tacky::xmpp::client::ox::NS] 0
+    }
+
+    method Me {} { jid norm [jid bare [$client cget -jid]] }
+
+    method OwnStanza {stanza} {
+        set from [xsearch $stanza -get @from]
+        expr {$from ne "" && ![catch {jid norm [jid bare $from]} f] && $f eq [$self Me]}
+    }
+
+    # A peer's cached signing key ({} when not known or stale).
+    method CachedKey {bare} {
+        set e [dict getdef $PeerKeys $bare ""]
+        if {$e eq "" || [dict get $e at] + $::tacky::xmpp::client::ox::PEER_TTL < [clock seconds]} { return {} }
+        if {[dict get $e key] eq ""} { return {} }
+        list [dict get $e key]
+    }
+
+    # The live chain: a 1:1 <openpgp/> (no <mail/>: chatmail.tcl's).
+    method OnMessage {stanza} {
+        set type [xsearch $stanza -get @type]
+        if {$type in {error groupchat}} { return 0 }
+        set el [OxNode $stanza]
+        if {$el eq "" || [xsearch $stanza mail -ns urn:tacky:mail:0 -get node] ne ""} { return 0 }
+        # A build or a device that cannot open it stores the notice body.
+        if {![$self Usable]} { return 0 }
+        set own [$self OwnStanza $stanza]
+        set from [xsearch $stanza -get @from]
+        if {$own || $from eq "" || [catch {jid norm [jid bare $from]} bare]} {
+            $self Deliver $stanza {}
+            return 1
+        }
+        set k [$self CachedKey $bare]
+        if {[llength $k]} {
+            $self Deliver $stanza $k
+            return 1
+        }
+        # The sender's key from its PEP first; meanwhile the stanza waits.
+        if {[dict exists $PeerWait $bare]} {
+            dict lappend PeerWait $bare $stanza
+            return 1
+        }
+        dict set PeerWait $bare [list $stanza]
+        $self peer_key $bare [mymethod OnSignerKey $bare]
+        return 1
+    }
+
+    method OnSignerKey {bare k} {
+        dict set PeerKeys $bare [dict create at [clock seconds] fpr [dict getdef $k fpr ""] key [dict getdef $k key ""]]
+        set waiting [dict getdef $PeerWait $bare {}]
+        dict unset PeerWait $bare
+        foreach s $waiting { $self Deliver $s [$self CachedKey $bare] }
+    }
+
+    method Deliver {stanza verify} {
+        set n [$self Open $stanza $verify ""]
+        if {$n ne ""} { $client message OnMessage $n }
+    }
+
+    # An archived <openpgp/> (message.tcl Open): opened with the keys known
+    # now (a signer not known yet leaves the row unsigned), or the node.
+    method decryptForwarded {node {ts ""}} {
+        if {[xsearch $node -get @type] in {error groupchat}} { return $node }
+        set el [OxNode $node]
+        if {$el eq "" || [xsearch $node mail -ns urn:tacky:mail:0 -get node] ne "" || ![$self Usable]} {
+            return $node
+        }
+        set verify {}
+        if {![$self OwnStanza $node] && ![catch {jid norm [jid bare [xsearch $node -get @from]]} bare]} {
+            set verify [$self CachedKey $bare]
+            if {![llength $verify] && ![dict exists $PeerKeys $bare] && $Live} {
+                # Known for the rows after this one.
+                $self peer_key $bare [mymethod OnSignerKey $bare]
+            }
+        }
+        set at [expr {[string is entier -strict $ts] && $ts > 0 ? $ts / 1000000 : ""}]
+        $self Open $node $verify $at
+    }
+
+    # STANZA's <openpgp/> opened into a plaintext stanza (openpgp_decrypted,
+    # sender_fp pgp:<signer>), or its notice row when it does not open.
+    method Open {stanza verify at} {
+        set el [OxNode $stanza]
+        set own [$self OwnStanza $stanza]
+        if {$at eq ""} {
+            set d [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]
+            if {$d ne ""} { set at [ScanTime $d] }
+        }
+        if {[catch {$self opencrypt $el $verify $at} r]} {
+            jlog inform "ox: an OpenPGP message does not open: [lindex $::errorCode 1]"
+            return [$self Unreadable $stanza]
+        }
+        # <to/> must name the addressee: us, or for our own copy the peer.
+        set want [$self Me]
+        if {$own} { catch {set want [jid norm [jid bare [xsearch $stanza -get @to]]]} }
+        if {$want ni [dict get $r to]} {
+            jlog inform "ox: an OpenPGP message for someone else refused"
+            return [$self Unreadable $stanza]
+        }
+        set kids {}
+        foreach c [dict get $stanza children] {
+            set ns [dict getdef $c ns ""]
+            if {$ns in {urn:xmpp:delay urn:xmpp:sid:0 urn:xmpp:hints}} { lappend kids $c }
+        }
+        lappend kids {*}[dict get $r payload]
+        set n [dict create tag message attrs [dict get $stanza attrs] children $kids body "" tail {} \
+            ns [dict getdef $stanza ns ""]]
+        dict set n openpgp_decrypted 1
+        dict set n sender_fp [expr {[dict get $r signer] ne "" ? "pgp:[dict get $r signer]" : ""}]
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    method Unreadable {stanza} {
+        set kids {}
+        foreach c [dict get $stanza children] {
+            set ns [dict getdef $c ns ""]
+            if {$ns in {urn:xmpp:delay urn:xmpp:sid:0 urn:xmpp:hints}} { lappend kids $c }
+        }
+        lappend kids [j body -body $::tacky::xmpp::client::ox::FALLBACK_BODY]
+        set n [dict create tag message attrs [dict get $stanza attrs] children $kids body "" tail {} \
+            ns [dict getdef $stanza ns ""]]
+        dict set n unreadable unreadable:urn:xmpp:openpgp:0
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # ---- sending (an OX-only device: what Dino does)
+
+    method send {to body {url ""} {cmd ""}} {
+        set bare [jid norm [jid bare $to]]
+        $self peer_key $bare [mymethod SendTo $bare $body $url $cmd]
+    }
+
+    method SendTo {bare body url cmd k} {
+        if {$k eq "" || ![$self Usable]} {
+            jlog inform "ox: no OpenPGP message to $bare: no key"
+            if {$cmd ne ""} { {*}$cmd "" }
+            return
+        }
+        set payload [list [j body -body [expr {$url ne "" && $body eq "" ? $url : $body}]]]
+        if {$url ne ""} { lappend payload [j x -ns jabber:x:oob { j url -body $url }] }
+        set el [$self signcrypt [list $bare] $payload [list [dict get $k key]]]
+        set id ox-[string range [binary encode hex [::tacky::crypto::random 8]] 0 15]
+        $client write [j message -type chat -to $bare -id $id {
+            j #as-is $el
+            j encryption -ns urn:xmpp:eme:0 -namespace $::tacky::xmpp::client::ox::NS -name OpenPGP
+            j body -body $::tacky::xmpp::client::ox::FALLBACK_BODY
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j store -ns urn:xmpp:hints
+        }]
+        if {$cmd ne ""} { {*}$cmd $id }
     }
 }

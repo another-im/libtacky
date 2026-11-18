@@ -19,7 +19,7 @@
 #   fingerprint PUBLIC|SECRET -> F
 #   public SECRET -> P   (the real binding derives it with info; here too)
 #   armor BYTES / dearmor TEXT
-#   encrypt PLAIN -to {P ...} -sign S ?-compress 0|1? -> MESSAGE
+#   encrypt PLAIN -to {P ...} -sign S ?-compress 0|1? ?-format auto|v1|v2? -> MESSAGE
 #   decrypt MESSAGE -key S ?-verify {P ...}? ?-max BYTES? -> {plain B signed_by F valid 0|1 skipped {I ...}}
 #       (signed_by "" unless the signature verified)
 #   sign DATA -key S -> SIG ; verify DATA SIG P -> 0|1
@@ -76,7 +76,8 @@ proc ::tacky::crypto::openpgp_standin::cmd {sub args} {
         }
         encrypt {
             set plain [lindex $args 0]
-            set o [dict merge {-to {} -sign "" -compress 1 -claim ""} [lrange $args 1 end]]
+            set o [dict merge {-to {} -sign "" -compress 1 -claim "" -format auto} [lrange $args 1 end]]
+            if {[dict get $o -format] ni {auto v1 v2}} { Fail ARG "bad format" }
             if {![llength [dict get $o -to]]} { Fail ARG "no recipient" }
             set rcpts [lmap p [dict get $o -to] { dict get [Key $p] id }]
             set signer ""

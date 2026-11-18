@@ -12709,6 +12709,10 @@ snit::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
         }
+        # A XEP-0374 message (ox.tcl): opened, or its notice.
+        if {[$client has ox] && ![dict exists $msgNode openpgp_decrypted]} {
+            set msgNode [$client ox decryptForwarded $msgNode $ts]
+        }
         if {[$client has matrix]} {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
             if {$msgNode eq ""} {

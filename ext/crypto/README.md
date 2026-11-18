@@ -121,7 +121,10 @@ set b [tacky::crypto::openpgp secret_encrypt $annSec $backupCode]            ;# 
 Also `available`, `fingerprint KEY`, `armor BYTES`, `dearmor TEXT`, `sign
 DATA -key SECRET`, `verify DATA SIG PUB`, `symmetric_decrypt`,
 `secret_decrypt` and `info KEY`; `-passphrase` unlocks a protected secret
-key, `-compress 0` leaves a message uncompressed, `-max` bounds a
+key, `-compress 0` leaves a message uncompressed, `-format v1` writes what
+GnuPG reads (SEIPDv1, AES-256, v3 PKESKs naming the key ids) and `v2`
+always SEIPDv2 (`auto`, the default: v2 when every key is v6 or
+advertises it), `-max` bounds a
 decryption's plaintext (64 MiB by default, a ZLIB bomb included).
 `signed_by` is only ever a verified signer (empty otherwise), and
 `skipped` lists the `-verify` keys that were no keys. crypto.c's header has every
