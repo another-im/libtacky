@@ -198,16 +198,20 @@ namespace eval ::test::calls_int {
         -cleanup  { ::test::calls_int::cleanup }
     }
 
-    # What the call left in $acc's chat with $peer: {state direction
+    # What the call $sid left in $acc's chat with $peer: {state direction
     # duration_ms} per call row, newest first. The front end is transient,
-    # so a chat holds only this test's calls.
-    proc loggedCalls {acc peer} {
+    # but each case's fresh store still logs the earlier cases' calls it
+    # reads from the archive (since 1.2.21: a call ended by another device
+    # of ours, the earlier case's session, within a ring is logged
+    # other_device, one retracted missed), so only this case's sid counts.
+    proc loggedCalls {acc peer sid} {
         set out {}
         foreach m [dict get [[tacky client $acc] message messagestore get latest $peer] messages] {
             # A retracted row (an earlier suite's, on a rig they share) has
             # no content.
             set c [dict getdef $m content {}]
             if {[dict getdef $c type ""] ne "call"} continue
+            if {[dict getdef $c sid ""] ne $sid} continue
             lappend out [list [dict get $c state] [dict get $c direction] \
                 [expr {[dict get $c duration_ms] > 0}]]
         }
@@ -240,7 +244,7 @@ namespace eval ::test::calls_int {
                 [expr {[set ::test::calls_int::IncomingFrom] eq $::test::calls_int::ROMEO}] \
                 [expr {"ended" in [set ::test::calls_int::RomeoStates]}] \
                 [llength [set ::test::calls_int::JulietWarnings]] \
-                [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
+                [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {1 1 1 0 {{declined out 0}} {{declined in 0}}}
 
     # --- Caller retracts the propose before callee answers ---
@@ -259,7 +263,7 @@ namespace eval ::test::calls_int {
             list \
                 [expr {[set ::test::calls_int::OutgoingSid] eq $sid}] \
                 [expr {"ended" in [set ::test::calls_int::JulietStates]}] \
-                [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
+                [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {1 1 {{unanswered out 0}} {{missed in 0}}}
 
     # --- Full call: accept, both sides reach active, caller hangs up ---
@@ -301,7 +305,7 @@ namespace eval ::test::calls_int {
                 [expr {"ended"  in [set ::test::calls_int::JulietStates]}] \
                 [llength [set ::test::calls_int::RomeoWarnings]] \
                 [llength [set ::test::calls_int::JulietWarnings]] \
-                [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
+                [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {1 1 1 1 0 0 {{ended out 1}} {{ended in 1}}}
 
     # --- Hang-up after an answered XEP-0353 call, at each point ---
@@ -355,7 +359,7 @@ namespace eval ::test::calls_int {
             set ms [timedHangup $JULIET $sid]
             list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
                 [callState $ROMEO $sid] [callState $JULIET $sid] \
-                [loggedCalls $ROMEO $JULIET] [loggedCalls $JULIET $ROMEO]
+                [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {quick 0 0 {} {} {{ended out 1}} {{ended in 1}}}
 
     test calls-int-callee-hangup-before-ice \
@@ -449,7 +453,7 @@ namespace eval ::test::calls_int {
             waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
             list $still [lsort -unique [dict keys $r]] [lsort -unique [dict keys $j]] \
                 [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
-                [loggedCalls $ROMEO $JULIET]
+                [loggedCalls $ROMEO $JULIET $sid]
         } -result {{active active} relay relay 0 {{ended out 1}}}
 
     # --- XEP-0482 invites to a direct Jingle session (since 1.3.0) ---

@@ -521,28 +521,33 @@ Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
-## Unreleased
+## 1.2.21 — 2026-11-18
+
+Built on 1.2.20 (846c3950). A patch of the 1.2 line: a call answered
+on another device stops ringing on one that was off the stream, one
+offer timeout for calls and direct files, and a direct file shows one
+line on the devices it did not go to.
 
 Host-visible
+- A call answered, declined or retracted on another device while this
+  one was off the stream is read from the archive on its next session
+  and never rings (`<Ended>` with the sid, `other_device` or a missed
+  call); one nobody answered yet rings for what is left of the
+  caller's ring. A finished call's propose never rings again.
 - One offer timeout for calls and direct files (#41): the installation
   setting `offer_timeout` (seconds, 10 to 600, unset 60) is how long a
   call rings and how long a direct file's offer waits for the
-  receiver's Accept. The sender's transport minute now starts at the
-  accept (it ran from the offer and went on into transport retries
-  while the receiver still showed Accept); an offer not accepted in
-  time is ended `timeout`, the file goes through the server on the
-  same row, and the receiver's offer row ends `expired`.
-- A direct file goes to the contact's device someone is likeliest to be
-  at: among capable devices of the highest priority, an available one
-  before away, dnd and xa, one not idle (XEP-0319) before an idle one,
-  and the one that came online last, rather than the first in presence
-  order.
+  receiver's Accept. The sender's transport minute starts at the
+  accept; an offer not accepted in time is ended `timeout`, the file
+  goes through the server on the same row, and the receiver's offer
+  row ends `expired`.
 - A direct file's announcement marks its body as the share's XEP-0428
-  fallback inside the OMEMO 2 envelope too, and a received announcement
-  whose body is that fallback (`📎 NAME (file offered directly)`, as
-  1.1.0 to 1.2.20 sent it under OMEMO 2 without the marker) keeps no
-  body: a device the session did not go to shows the file row alone,
-  not the row and the words beside it (lane DF of r14).
+  fallback inside the OMEMO 2 envelope too, and a received one whose
+  body is that fallback keeps no body: the user's other devices show
+  the file row alone, one line.
+- A direct file goes to the contact's device someone is likeliest to
+  be at: highest priority, then available before away, not idle
+  (XEP-0319) before idle, then the one that came online last.
 
 ## 1.2.20 — 2026-11-18
 
