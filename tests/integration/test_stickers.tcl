@@ -10,6 +10,7 @@
 # from its image.
 package require tcltest
 namespace import ::tcltest::*
+package require tacky::testhelpers
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
@@ -274,4 +275,222 @@ namespace eval ::test::stickers_int {
                 [regexp -all -inline {for='urn:xmpp:[a-z]+:0'} $raw] \
                 [string match *jabber:x:oob* $raw] [dict get $ours body]
         } -result {omemo tulip 1 1 {for='urn:xmpp:sfs:0' for='urn:xmpp:stickers:0'} 0 tulip}
+
+    # ---- in a room (lane RR of r14) ----------------------------------------
+    #
+    # The user, 2026-11-18: "in a normal room a sticker sent as the answer to
+    # a message loses the reply". Juliet says something in a room, romeo
+    # answers it with a sticker: her row is a sticker answering her own
+    # message, its <reply/> naming her nick in the room and the room's
+    # stanza-id of her message (XEP-0461 in a groupchat), with no reply
+    # fallback over the picture's url; his own row keeps the reply once the
+    # room has reflected it to him.
+
+    # Poll until $script (an expr, in the caller) holds; error after $ms.
+    proc until {script {ms 20000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} { error "never true within $ms ms: $script" }
+            after 100 {set ::test::stickers_int::tick 1}
+            vwait ::test::stickers_int::tick
+        }
+    }
+
+    proc roomRows {acc chat} {
+        dict get [[tacky client $acc] message messagestore get latest $chat 200] messages
+    }
+
+    # The last of $acc's rows in $chat for which $pred (an expr over $r)
+    # holds, or "".
+    # $skip: ids of rows not to answer.
+    proc roomRow {acc chat pred {skip {}}} {
+        set found ""
+        foreach r [roomRows $acc $chat] {
+            if {[dict get $r id] in $skip} continue
+            if {[apply [list r [list expr $pred]] $r]} { set found $r }
+        }
+        return $found
+    }
+
+    # A fresh room romeo makes and juliet joins: open, or (private 1)
+    # members-only and non-anonymous with juliet a member, which is OMEMO's
+    # (omemo 1 turns it on for both, else both send in the clear). Answers
+    # the room's chat JID (ROOM?join).
+    proc room {private omemo} {
+        variable ROMEO
+        variable JULIET
+        variable TIMEOUT
+        set room "stkroom-[clock microseconds]@conference.example.local"
+        set c [tacky client $ROMEO]
+        set j [namespace current]::joined
+        set $j ""
+        set tag [tacky listen muc <Joined> -acc $ROMEO -jid $room [list apply {{v args} { set $v 1 }} $j]]
+        $c muc join -jid $room -nick romeo
+        wait_var $j $TIMEOUT
+        tacky unlisten $tag
+        set $j ""
+        $c muc create_instant -jid $room -command [list apply {{v args} { set $v 1 }} $j]
+        wait_var $j $TIMEOUT
+        if {$private} {
+            set form [wait_call $c muc get_config -jid $room]
+            set form [::tacky::forms::apply $form \
+                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+            wait_call $c muc set_config -jid $room -form $form
+            wait_call $c muc affiliation -jid $room -target $JULIET -affiliation member
+        }
+        set $j ""
+        set tag [tacky listen muc <Joined> -acc $JULIET -jid $room [list apply {{v args} { set $v 1 }} $j]]
+        [tacky client $JULIET] muc join -jid $room -nick juliet
+        wait_var $j $TIMEOUT
+        tacky unlisten $tag
+        foreach acc [list $ROMEO $JULIET] {
+            [tacky client $acc] omemo set_enabled -jid $room?join -value $omemo
+        }
+        if {$omemo} {
+            foreach acc [list $ROMEO $JULIET] {
+                until {[dict get [[tacky client $acc] omemo room_status -jid $room] eligible]}
+            }
+        }
+        return $room?join
+    }
+
+    # Romeo's pack of one sticker: {pack_id sticker_id}.
+    proc onePack {name} {
+        variable ROMEO
+        set dir [images $name 1]
+        lassign [call stickers create_pack -acc $ROMEO -name $name \
+            -files [list [dict create path [file join $dir s1.png] name lily]]] cok id
+        if {$cok ne "ok"} { error "create_pack: $id" }
+        set p [lindex [lmap q [tacky stickers packs -acc $ROMEO] {
+            if {[dict get $q id] ne $id} continue; set q }] 0]
+        list $id [dict get [lindex [dict get $p stickers] 0] id]
+    }
+
+    # Juliet says $words in $chat; romeo answers with the sticker, naming
+    # her message by $how (-reply_to_ts or -reply_to_id, the app's). Answers
+    # {juliet's row of the sticker, romeo's own row of it once reflected,
+    # juliet's row of her words, romeo's row of her words}; sticker rows
+    # whose ids are in $skip are earlier answers.
+    proc stickerAnswer {chat pack sticker words how {skip {}}} {
+        variable ROMEO
+        variable JULIET
+        tacky message send -acc $JULIET -chat $chat -body $words
+        # Both hold her words under the room's stanza-id.
+        set q "\[::test::helpers::msgText \$r\] eq [list $words] && \[dict get \$r server_id\] ne {}"
+        until {[roomRow $ROMEO $chat $q] ne "" && [roomRow $JULIET $chat $q] ne ""}
+        set hers [roomRow $JULIET $chat $q]
+        set his [roomRow $ROMEO $chat $q]
+        set target [expr {$how eq "-reply_to_ts" ? [dict get $his timestamp] : [dict get $his id]}]
+        # What the host is told (<New>) of the sticker on each side, as
+        # well as what the store holds.
+        variable told {}
+        set tags [lmap acc [list $JULIET $ROMEO] {
+            tacky listen message <New> -acc $acc -jid $chat [list apply {{acc ev} {
+                set m [dict get $ev -message]
+                if {[dict getdef $m sticker 0]} { dict set ::test::stickers_int::told $acc $m }
+            }} $acc]
+        }]
+        tacky stickers send -acc $ROMEO -jid $chat -pack_id $pack -sticker_id $sticker $how $target
+        # Romeo's own once reflected: the room's stanza-id on it.
+        set isSticker {[dict getdef $r sticker 0] && [dict get $r server_id] ne ""}
+        until {[roomRow $JULIET $chat $isSticker $skip] ne "" && [roomRow $ROMEO $chat $isSticker $skip] ne ""} 40000
+        # A moment more for anything the reflection would still change.
+        after 1000 {set ::test::stickers_int::tick 1}
+        vwait ::test::stickers_int::tick
+        until {[dict size $told] == 2}
+        foreach tag $tags { tacky unlisten $tag }
+        list [roomRow $JULIET $chat $isSticker $skip] [roomRow $ROMEO $chat $isSticker $skip] $hers $his \
+            [dict get $told $JULIET] [dict get $told $ROMEO]
+    }
+
+    # What the case asks of a sticker row answering $target: {sticker
+    # reply_to_id-is-the-target's reply_body caption}.
+    proc answers {m target} {
+        list [dict getdef $m sticker 0] \
+            [expr {[dict getdef $m reply_to_id ""] eq [dict get $target id]}] \
+            [dict getdef $m reply_body ""] [dict getdef $m content caption ""]
+    }
+
+    test stickers-int-room-sticker-as-a-reply {in an open room a sticker romeo sends with -reply_to_ts, then with -reply_to_id, answers juliet's message at her side and at his after the room's reflection: the <reply/> names her nick and the room's stanza-id, with no reply fallback} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            lassign [onePack RoomAnswers] pack sticker
+            set chat [room 0 0]
+            set room [lindex [split $chat ?] 0]
+            set out {}
+            set skip {}
+            foreach how {-reply_to_ts -reply_to_id} {
+                lassign [stickerAnswer $chat $pack $sticker "words for $how" $how $skip] theirs mine hers his toldHer toldHim
+                lappend skip [dict get $theirs id] [dict get $mine id]
+                set raw [dict get $theirs raw_xml]
+                set rto ""; set rid ""
+                regexp {<reply [^>]*\sto=['"]([^'"]*)['"]} $raw -> rto
+                regexp {<reply [^>]*\sid=['"]([^'"]*)['"]} $raw -> rid
+                lappend out [list $how [answers $theirs $hers] [answers $mine $his] \
+                    [answers $toldHer $hers] [answers $toldHim $his] \
+                    [expr {$rto eq "$room/juliet"}] [expr {$rid eq [dict get $hers server_id]}] \
+                    [regexp {for=['"]urn:xmpp:reply:0['"]} $raw] [dict get $theirs encryption]]
+            }
+            set out
+        } -result {{-reply_to_ts {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} 1 1 0 {}} {-reply_to_id {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} 1 1 0 {}}}
+
+    # The same under OMEMO, in a private room (members-only, non-anonymous):
+    # the sticker waits for its encrypted fallback's upload and goes by the
+    # retry path (RetrySend, RowParts), which keeps the reply.
+    test stickers-int-omemo-room-sticker-as-a-reply {in a private OMEMO room a sticker romeo sends with -reply_to_id answers juliet's message at her side and at his after the room's reflection, encrypted} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            lassign [onePack SealedAnswers] pack sticker
+            set chat [room 1 1]
+            lassign [stickerAnswer $chat $pack $sticker "sealed words" -reply_to_id] theirs mine hers his toldHer toldHim
+            list [answers $theirs $hers] [answers $mine $his] \
+                [answers $toldHer $hers] [answers $toldHim $his] \
+                [dict get $hers encryption] [dict get $theirs encryption] [dict get $mine encryption]
+        } -result {{1 1 {sealed words} lily} {1 1 {sealed words} lily} {1 1 {sealed words} lily} {1 1 {sealed words} lily} omemo omemo omemo}
+
+
+    # Romeo's other device (a second backend on his account, in the room
+    # under the same nick) gets his sticker as his own from elsewhere: it
+    # too answers juliet's words there.
+    test stickers-int-room-sticker-reply-on-the-senders-other-device {a sticker romeo sends in a room as a reply answers juliet's message on his other device too} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable HOST
+            lassign [onePack OtherDevice] pack sticker
+            set chat [room 0 0]
+            set room [lindex [split $chat ?] 0]
+            tacky_type create ::tacky2 -transient 1 \
+                {*}[tacky_backend_args [tacky_test_backend]] {*}[server_args backend]
+            try {
+                ::tacky2 setting set -key tls_ca_file -value [server_tls_ca]
+                ::tacky2 account add -acc $ROMEO -password stkapass -domain $HOST -username stka
+                ::tacky2 account enable -acc $ROMEO
+                set c2 [::tacky2 client $ROMEO]
+                until {[dict get [$c2 conn status] state] eq "connected"}
+                $c2 muc join -jid $room -nick romeo
+                $c2 omemo set_enabled -jid $chat -value 0
+                until {[catch {$c2 muc people -jid $room} pp] == 0 && [llength [lmap p [dict get $pp people] {
+                    if {![dict get $p present]} continue; set p }]] >= 2}
+                lassign [stickerAnswer $chat $pack $sticker "words for both" -reply_to_id] theirs mine hers his
+                set q {[::test::helpers::msgText $r] eq "words for both"}
+                set other ""
+                set target ""
+                set deadline [expr {[clock milliseconds] + 20000}]
+                while {$other eq "" && [clock milliseconds] < $deadline} {
+                    foreach r [dict get [$c2 message messagestore get latest $chat 200] messages] {
+                        if {[::test::helpers::msgText $r] eq "words for both"} { set target $r }
+                        if {[dict getdef $r sticker 0] && [dict get $r server_id] ne ""} { set other $r }
+                    }
+                    after 100 {set ::test::stickers_int::tick 1}
+                    vwait ::test::stickers_int::tick
+                }
+                if {$other eq "" || $target eq ""} { error "romeo's other device has no sticker or words: [dict get [$c2 message messagestore get latest $chat 200] messages]" }
+                list [dict get $other is_outgoing] [answers $other $target]
+            } finally {
+                catch {::tacky2 destroy}
+            }
+        } -result {1 {1 1 {words for both} lily}}
 }
