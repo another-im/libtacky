@@ -65,9 +65,9 @@ namespace eval ::tacky::core::wire {
             rename_group set_group_avatar status
         }
         chats {
-            draft drafts hide latest looking mute pin_message pin_shared
-            pinned_messages shared_pins show unmute unpin_message unpin_shared
-            view
+            clear_style draft drafts hide latest looking mute pin_message
+            pin_shared pinned_messages set_style shared_pins show style styles
+            unmute unpin_message unpin_shared view
         }
         clients {
             list revoke supported
@@ -398,6 +398,7 @@ namespace eval ::tacky::core::wire {
         chatmail/rename_group {acc name room}
         chatmail/set_group_avatar {acc room}
         chatmail/status {acc}
+        chats/clear_style {acc}
         chats/draft {acc jid text}
         chats/drafts {acc}
         chats/hide {acc jid}
@@ -407,8 +408,11 @@ namespace eval ::tacky::core::wire {
         chats/pin_message {acc jid}
         chats/pin_shared {acc id jid}
         chats/pinned_messages {acc jid}
+        chats/set_style {acc}
         chats/shared_pins {acc jid}
         chats/show {acc jid}
+        chats/style {acc}
+        chats/styles {acc}
         chats/unmute {acc jid}
         chats/unpin_message {acc jid}
         chats/unpin_shared {acc id jid}
@@ -1132,6 +1136,7 @@ namespace eval ::tacky::core::wire {
         chatmail/rename_group {acc jid room jid}
         chatmail/set_group_avatar {acc jid room jid}
         chatmail/status {acc jid}
+        chats/clear_style {acc jid jid jid}
         chats/draft {acc jid jid jid}
         chats/drafts {acc jid}
         chats/hide {acc jid jid jid}
@@ -1141,8 +1146,11 @@ namespace eval ::tacky::core::wire {
         chats/pin_message {acc jid jid jid}
         chats/pin_shared {acc jid jid jid}
         chats/pinned_messages {acc jid jid jid}
+        chats/set_style {acc jid jid jid}
         chats/shared_pins {acc jid jid jid}
         chats/show {acc jid jid jid}
+        chats/style {acc jid jid jid}
+        chats/styles {acc jid}
         chats/unmute {acc jid jid jid}
         chats/unpin_message {acc jid jid jid}
         chats/unpin_shared {acc jid jid jid}

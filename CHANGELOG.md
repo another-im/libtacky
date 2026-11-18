@@ -3,6 +3,15 @@
 ## Unreleased (1.3.0)
 
 Host-visible
+- Per-chat style, synced and sealed (urn:tacky:chatstyle:0,
+  docs/protocol/chatstyle-0.md): `chats set_style`, `clear_style`,
+  `style`, `styles`, ChatEntry.style and the event `chats <ChatStyles>`.
+  A chat's wallpaper (pattern, plain, image, none), accent, dim and blur,
+  and the account's default under no jid, on every device of the
+  account; a picture goes up encrypted to the personal storage, its key
+  only in the sealed item, and each device fetches and checks it once.
+  Without a personal storage the call fails "no personal storage" and
+  the rest of the style still syncs.
 - Delta Chat through the domain's mail gateway (urn:tacky:mail:0,
   docs/protocol/mail-0.md): module `chatmail` (`status`, `contact`,
   `invite`, `join`, `prefs`, `create_group`, `add_member`,

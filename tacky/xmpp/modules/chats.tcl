@@ -118,6 +118,18 @@ snit::type tacky_chats {
     method pin_message     {args} { $client chatsync pin_message {*}$args }
     method unpin_message   {args} { $client chatsync unpin_message {*}$args }
     method pinned_messages {args} { $client chatsync pinned_messages {*}$args }
+    # A chat's style (wallpaper, accent, dim, blur, a picture), the
+    # account's own, synced the same way (urn:tacky:chatstyle:0,
+    # docs/protocol/chatstyle-0.md; no -jid: the account's default):
+    #   chats set_style   -acc A ?-jid J? ?-wallpaper pattern|plain|image|none?
+    #                     ?-accent #rrggbb|auto? ?-dim D? ?-blur B? ?-image PATH?
+    #   chats clear_style -acc A ?-jid J?
+    #   chats style       -acc A ?-jid J?   -> the style, {} for none
+    #   chats styles      -acc A            -> [{jid J ...}...]
+    method set_style   {args} { $client chatsync set_style {*}$args }
+    method clear_style {args} { $client chatsync clear_style {*}$args }
+    method style       {args} { $client chatsync style {*}$args }
+    method styles      {args} { $client chatsync styles {*}$args }
 
     # =====================================================================
     # Shared pins (urn:tacky:pin:0, docs/protocol/pin-0.md), since 1.2.3

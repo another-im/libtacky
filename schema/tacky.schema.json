@@ -355,9 +355,38 @@
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub in a room that advertises urn:xmpp:spaces:0) once it has answered, kept across restarts; the room's claim, checked against the space's items since 1.3.0 (space_verified); absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
         "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked of our own server's pubsub service once a session when the room's disco#info answers; a space on another service is never asked, the claim naming any JID the room owner chose), false while unchecked, when the space does not list it or is another service's and not kept, space then being the room's word alone."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
+        "style": {"type": "ChatStyle", "doc": "Since 1.3.0. The chat's own style (`chats set_style`): wallpaper, accent, dim, blur and picture, synced across the account's devices (urn:tacky:chatstyle:0); absent when the chat has none, the account's default (`chats style` with no jid) then applying. The row is said again when it changes, here or from another device, and when its picture is fetched."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
         "unread_mentions": {"type": "int", "required": true}
+      }
+    },
+    "ChatStyle": {
+      "doc": "Since 1.3.0. A chat's style (`chats style`, `chats styles`, ChatEntry.style), the account's own and synced across its devices (docs/protocol/chatstyle-0.md). Each field only when chosen; the host draws the rest from the account's default, then its own.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "accent": {"type": "string", "doc": "`#rgb` or `#rrggbb` (lower-case), or `auto`: the host takes the accent from the picture."},
+        "blur": {"type": "double", "doc": "How far the host blurs the wallpaper, from 0 to 1."},
+        "dim": {"type": "double", "doc": "How far the host darkens the wallpaper, from 0 to 1."},
+        "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the storage service's domain, the upload service's or the account's: never fetched, logged once)."},
+        "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
+        "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` or `none`."}
+      }
+    },
+    "ChatStyleImage": {
+      "doc": "Since 1.3.0. A chat style's picture: encrypted (AES-256-GCM) on the account's personal storage, its key in the url's fragment. Fetched once into the file store by each device, checked against `hash` and its GCM tag.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "encrypted": {"type": "bool", "doc": "Once fetched: true when the file store keeps it encrypted at rest (`path` empty; `file read` with the url gives the bytes)."},
+        "hash": {"type": "string", "required": true, "doc": "`sha-256:` and the base64 SHA-256 of the picture's bytes."},
+        "height": {"type": "int", "required": true, "doc": "Its height in pixels, 0 when unknown."},
+        "path": {"type": "string", "doc": "Present once fetched to this device: the decrypted file, or empty when the file store keeps it encrypted (`encrypted`)."},
+        "size": {"type": "int", "required": true, "doc": "Its bytes, at most 4 MiB."},
+        "type": {"type": "string", "required": true, "doc": "`image/jpeg`, `image/png` or `image/webp`."},
+        "url": {"type": "string", "required": true, "doc": "The `aesgcm://` url, its fragment the key: what `file read` and `file download` take."},
+        "width": {"type": "int", "required": true, "doc": "Its width in pixels, 0 when unknown."}
       }
     },
     "ChatmailContact": {
@@ -4733,10 +4762,20 @@
       }
     },
     "chats": {
-      "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
+      "doc": "Per-chat mute policy, pinned messages, drafts and (since 1.3.0) styles, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chats.tcl"],
       "methods": {
+        "clear_style": {
+          "kind": "request",
+          "doc": "Take a chat's style away, or the account's default with no `jid`; the chat's row is said again without `style`. Synced as `set_style` is. A picture on the storage stays there. Clearing a chat with no style changes nothing.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
+          },
+          "reply": "string"
+        },
         "draft": {
           "kind": "request",
           "doc": "Save a chat's draft and publish it sealed to our own devices whose OMEMO identity we trust (never in clear) and signed by this device's OMEMO identity; a draft from another device is applied only when its signature verifies under an own device we trust, so the server cannot plant one, and a plaintext item of an older client is ignored. Without an OMEMO identity it stays on this device. An empty text retracts it.",
@@ -4831,6 +4870,22 @@
           },
           "reply": "list<PinnedMessage>"
         },
+        "set_style": {
+          "kind": "request",
+          "doc": "Set a chat's style, or the account's default with no `jid`: its wallpaper, accent colour, dim and blur, and a picture. The options given change and the others stay. The styles are the account's own, never sent to the chat's peer, and synced to its other devices through the private PEP node urn:tacky:chatstyle:0 (docs/protocol/chatstyle-0.md), one item sealed to the account's own devices and signed (pte_seal); a newer list from another device replaces them whole (chats <ChatStyles>), and without an OMEMO identity they stay on this device. A secret chat's style stays on this device. `image` goes up encrypted with a fresh AES-256-GCM key to the account's personal storage (urn:tacky:storage:0; when its slot is refused, through the upload service and `file keep`), the key only inside the sealed item; the call answers once it is up, and the picture's reference goes on the style then (the wallpaper is what it was until then). Without a personal storage the call fails `no personal storage` and the rest of the style is applied and synced all the same. A wallpaper change made while a picture is going up takes over: that call fails `replaced by a later change`. Nothing is ever deleted on the storage; `wallpaper` other than `image` drops the reference only. Refused in words, nothing changed: a value out of its set or range, `image` with another wallpaper, `wallpaper` `image` with no picture given or kept, a picture that is no JPEG, PNG or WebP by its own bytes or is over 4 MiB, a 501st chat with a style of its own, and a list whose item would pass 131072 bytes.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
+            "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
+            "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
+            "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
+            "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
+          },
+          "reply": "ChatStyle",
+          "notes": "Answers the chat's style (ChatStyle), with `image` once the picture is on the storage; fails with the reason when it is not, the rest of the style applied."
+        },
         "shared_pins": {
           "kind": "request",
           "doc": "The chat's messages pinned for everyone, oldest pin first.",
@@ -4851,6 +4906,25 @@
           },
           "reply": "string",
           "notes": "Memory-only, and only the host knows when the user cannot see the screen: hide every shown chat when the app goes to the background or the screen locks, else what arrives meanwhile is read by the next view and never alerts."
+        },
+        "style": {
+          "kind": "request",
+          "doc": "A chat's own style, or the account's default with no `jid`; an empty object when there is none (a host then draws the account's default, then its own).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
+          },
+          "reply": "ChatStyle"
+        },
+        "styles": {
+          "kind": "request",
+          "doc": "Every style: the account's default (`jid` empty) first when there is one, then each chat's by JID.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<ChatStyle>"
         },
         "unmute": {
           "kind": "request",
@@ -4899,6 +4973,14 @@
         }
       },
       "events": {
+        "ChatStyles": {
+          "doc": "The chat styles changed from elsewhere: a newer list from another of our devices was applied, or a picture a style names was fetched (its `image` now has `path`). Every style, as `chats styles` answers; each changed chat's row is said again too.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "styles": {"type": "list<ChatStyle>", "doc": "Every style, the account's default (`jid` empty) first."}
+          }
+        },
         "Draft": {
           "doc": "A chat's draft arrived from another of our devices, sealed to this one and signed by that one.",
           "since": "0.18.0-alpha1",
@@ -4942,6 +5024,17 @@
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chatsync.tcl"],
       "methods": {
+        "clear_style": {
+          "kind": "request",
+          "doc": "The store behind `chats clear_style`.",
+          "since": "1.3.0",
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
+          },
+          "reply": "string"
+        },
         "draft": {
           "kind": "request",
           "doc": "The store behind `chats draft`.",
@@ -4999,6 +5092,43 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
           },
           "reply": "list<PinnedMessage>"
+        },
+        "set_style": {
+          "kind": "request",
+          "doc": "The store behind `chats set_style`.",
+          "since": "1.3.0",
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
+            "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
+            "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
+            "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
+            "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
+          },
+          "reply": "string"
+        },
+        "style": {
+          "kind": "request",
+          "doc": "The store behind `chats style`.",
+          "since": "1.3.0",
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
+          },
+          "reply": "string"
+        },
+        "styles": {
+          "kind": "request",
+          "doc": "The store behind `chats styles`.",
+          "since": "1.3.0",
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
         },
         "unmute": {
           "kind": "request",

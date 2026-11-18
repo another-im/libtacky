@@ -86,6 +86,30 @@
 #     Last writer wins, under the mute list's stamp rule (setting
 #     chatsync_pins_ts); a chat not listed has none.
 #
+#   urn:tacky:chatstyle:0  (since 1.3.0; docs/protocol/chatstyle-0.md) one
+#     item, id `current`, every chat's style the user chose (wallpaper,
+#     accent, dim, blur, a picture), the whole list each time, kept in step
+#     by pte_seal's synced lists (`pte_seal sync chatstyle`, the pinned
+#     chats' way): always sealed, read only when signed by this device or
+#     one of ours the user verified, a newer list replacing the one here
+#     whole. A device without an OMEMO identity neither reads nor writes
+#     it.
+#       <styles xmlns='urn:tacky:chatstyle:0'>
+#         <chat jid='J' wallpaper='pattern|plain|image|none' accent='#rrggbb|auto'
+#               dim='0..1' blur='0..1'>
+#           <image url='aesgcm://...' type='image/jpeg' size='N' width='W'
+#                  height='H' hash='sha-256:BASE64'/>
+#         </chat>...
+#         <chat wallpaper='pattern'/>      (no jid: the account's default)
+#       </styles>
+#     The picture's bytes are never in the item: encrypted as an OMEMO
+#     media share is (a fresh AES-256-GCM key) and put on the account's
+#     personal storage (file upload -personal 1, storage-0.md), the key
+#     only in the item's aesgcm:// url. Each device fetches it once into
+#     the file store, checks it against `hash`, and only from a host of
+#     the storage service's domain, the upload service's or the account's
+#     (storage-0.md §6, file KeepHostOk).
+#
 # All three nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, all three
 # namespaces are in our caps with +notify, and all three are read once on
@@ -113,10 +137,17 @@
 #   tacky chatsync pinned_messages -acc A -jid J
 #       -> [{id ID at SECS timestamp TS}...] in pinning order, TS 0 for a
 #          message not stored here (yet)
+#   tacky chatsync set_style -acc A ?-jid J? ?-wallpaper W? ?-accent C?
+#       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
+#   tacky chatsync clear_style -acc A ?-jid J?
+#   tacky chatsync style -acc A ?-jid J?   -> the chat's style, {} for none
+#   tacky chatsync styles -acc A           -> [{jid J ...}...]
 #
 # Events:
 #   chats <Draft> -jid J -text T -ts TS   (T "" and TS 0 when the draft went)
 #   chats <PinnedMessages> -jid J -pins L  (L as pinned_messages answers)
+#   chats <ChatStyles> -styles L  (L as styles answers; a newer list from
+#       another device applied, or a picture fetched)
 #   (mute changes arrive as notify <Settings>, notify.tcl)
 
 snit::type tacky_chatsync {
@@ -201,6 +232,34 @@ snit::type tacky_chatsync {
     # 5 chats in the reconnect benchmark's resume.
     variable DraftQueue {}
 
+    # -- chat styles (urn:tacky:chatstyle:0) --
+    typevariable NS_STYLE urn:tacky:chatstyle:0
+    typevariable STYLES_KEY chatsync_styles
+    typevariable STYLES_TS_KEY chatsync_styles_ts
+    # The bounds (chatstyle-0.md §6): chats with a style, an attribute's
+    # bytes, a picture's bytes, and the plaintext item's bytes, which
+    # sealed (base64, one key per device) must still fit ejabberd's
+    # default stanza limit of 256 KiB.
+    typevariable MAX_STYLES 500
+    typevariable MAX_ATTR 64
+    typevariable MAX_IMAGE 4194304
+    typevariable MAX_ITEM 131072
+    typevariable IMAGE_TYPES {image/jpeg jpg image/png png image/webp webp}
+    # chat jid ("" the account default) -> {wallpaper W accent A dim D blur
+    # B image {url type size width height hash}}, each key only when set.
+    variable Styles {}
+    # chat jid -> the number of the picture upload under way for it: an
+    # upload whose number is no longer here (a later set_style, a clear)
+    # puts nothing on the style when it ends.
+    variable ImageJobs {}
+    variable ImageSerial 0
+    # url -> 1 while its picture is being fetched; url -> refused when its
+    # host is none of ours (logged once, not fetched, left out of the view).
+    variable Fetching {}
+    variable Refused {}
+    # The pending look for pictures not fetched yet (after idle).
+    variable FetchToken ""
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
@@ -219,11 +278,17 @@ snit::type tacky_chatsync {
         $client pte_seal resealable $NS_MUTE 1
         $client pte_seal resealable $NS_PINS 1
         $client pte_seal resealable $NS_DRAFT max
+        # The chat styles: a synced list of pte_seal's (always sealed, read
+        # under -signer verified, as the pinned chats are).
+        $client pte_seal sync chatstyle -node $NS_STYLE -what "chat styles" \
+            -list "a chat styles list" -signer verified -stamp [mymethod stylesTs] \
+            -snapshot [mymethod StylesItem] -apply [mymethod ApplyStylesItem]
         $self Load
     }
 
     destructor {
         after cancel $RereadToken
+        after cancel $FetchToken
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_PINS}
@@ -241,6 +306,9 @@ snit::type tacky_chatsync {
         set Pins {}
         set raw [$client setting get -key $PINS_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Pins $raw }
+        set Styles {}
+        set raw [$client setting get -key $STYLES_KEY]
+        if {$raw ne "" && ![catch {dict size $raw}]} { set Styles $raw }
         set Stamps {}
         dict for {node key} $STAMP_KEYS {
             set raw [$client setting get -key $key]
@@ -309,6 +377,10 @@ snit::type tacky_chatsync {
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
         $self Read $NS_PINS OnPinsResult
+        # A picture a style names that is not in the file store yet (the
+        # last session ended before it came, or failed).
+        after cancel $FetchToken
+        set FetchToken [after idle [mymethod FetchMissing]]
     }
 
     method Read {node handler} {
@@ -953,6 +1025,521 @@ snit::type tacky_chatsync {
         return known
     }
 
+    # -- chat styles (urn:tacky:chatstyle:0, docs/protocol/chatstyle-0.md) --
+    #
+    # The style a user chose for a chat (or, under the chat "", for every
+    # chat without one), kept in the account's settings (chatsync_styles,
+    # its stamp chatsync_styles_ts) and synced as one of pte_seal's lists.
+    # A secret chat's style is this device's alone, as its pins are. The
+    # picture goes up encrypted to the personal storage; its reference
+    # goes on the style once it is there, the rest of the style at once.
+
+    # set_style ?-jid J? ?-wallpaper W? ?-accent C? ?-dim D? ?-blur B?
+    # ?-image PATH?: the options given change, the others stay. Answers
+    # the chat's style (-command), with -image once the picture is up;
+    # a picture that cannot go up fails the call in words (-onerror),
+    # the rest of the style applied all the same.
+    method set_style {args} {
+        set cmd [dict getdef $args -command ""]
+        set ecb [tacky_onerror $client chats set_style $cmd [dict getdef $args -onerror ""]]
+        set jid [StyleJid $args]
+        set style [dict getdef $Styles $jid {}]
+        set path [dict getdef $args -image ""]
+        set wallpaper ""
+        if {[dict exists $args -wallpaper]} {
+            set wallpaper [dict get $args -wallpaper]
+            if {$wallpaper ni {pattern plain image none}} {
+                error "the wallpaper is pattern, plain, image or none, not \"$wallpaper\""
+            }
+        } elseif {$path ne ""} {
+            set wallpaper image
+        }
+        if {$path ne "" && $wallpaper ne "image"} {
+            error "a picture (-image) goes with the wallpaper image, not $wallpaper"
+        }
+        if {$wallpaper eq "image" && $path eq "" && ![dict exists $style image]} {
+            error "the wallpaper image needs a picture: give -image PATH"
+        }
+        set info ""
+        if {$path ne ""} { set info [CheckImage $path] }
+        if {[dict exists $args -accent]} {
+            set accent [dict get $args -accent]
+            if {$accent eq ""} {
+                dict unset style accent
+            } else {
+                dict set style accent [NormAccent $accent]
+            }
+        }
+        foreach k {dim blur} {
+            if {![dict exists $args -$k]} continue
+            set v [string trim [dict get $args -$k]]
+            if {$v eq ""} {
+                dict unset style $k
+            } elseif {[UnitOk $v]} {
+                dict set style $k $v
+            } else {
+                error "$k is a number from 0 to 1, not \"$v\""
+            }
+        }
+        # The picture's reference comes with its upload; until then the
+        # wallpaper is what it was.
+        if {$wallpaper ni {"" image}} {
+            dict set style wallpaper $wallpaper
+            dict unset style image
+        } elseif {$wallpaper eq "image" && $path eq ""} {
+            dict set style wallpaper image
+        }
+        # A change of wallpaper takes over from a picture still going up.
+        if {$wallpaper ne ""} { dict unset ImageJobs $jid }
+        set new $Styles
+        if {[dict size $style]} { dict set new $jid $style } else { dict unset new $jid }
+        $self CheckBounds $new $jid
+        $self SetStyles $new [list $jid]
+        if {$path ne ""} {
+            $self StartImage $jid $info $path $cmd $ecb
+            return ""
+        }
+        return [Reply $cmd [$self style -jid $jid]]
+    }
+
+    # clear_style ?-jid J?: the chat back to no style of its own (no -jid:
+    # the account's default gone). A picture on the storage stays there.
+    method clear_style {args} {
+        set jid [StyleJid $args]
+        dict unset ImageJobs $jid
+        if {[dict exists $Styles $jid]} {
+            set new $Styles
+            dict unset new $jid
+            $self SetStyles $new [list $jid]
+        }
+        return [Reply [dict getdef $args -command ""] ""]
+    }
+
+    # style ?-jid J?: the chat's style as a host sees it (StyleView), {}
+    # for none.
+    method style {args} {
+        set jid [StyleJid $args]
+        set out [expr {[dict exists $Styles $jid] ? [$self StyleView [dict get $Styles $jid]] : {}}]
+        return [Reply [dict getdef $args -command ""] $out]
+    }
+
+    # styles: every style, the account's default (jid "") first, then by
+    # chat JID.
+    method styles {args} {
+        return [Reply [dict getdef $args -command ""] [$self StylesView]]
+    }
+
+    method StylesView {} {
+        set out {}
+        foreach jid [lsort [dict keys $Styles]] {
+            lappend out [dict merge [dict create jid $jid] [$self StyleView [dict get $Styles $jid]]]
+        }
+        return $out
+    }
+
+    # What Chat.style carries for a chat row: its own style, "" for none.
+    method styleFor {jid} {
+        if {$jid eq "" || ![dict exists $Styles $jid]} { return "" }
+        return [$self StyleView [dict get $Styles $jid]]
+    }
+
+    # A style as the host sees it: the picture left out when its host is
+    # none of ours (Refused); once fetched, `path` (the plaintext file, ""
+    # when the file store keeps it encrypted: `file read -url`) and
+    # `encrypted`.
+    method StyleView {style} {
+        set v {}
+        foreach k {wallpaper accent dim blur} {
+            if {[dict exists $style $k]} { dict set v $k [dict get $style $k] }
+        }
+        if {[dict exists $style image]} {
+            set img [dict get $style image]
+            set url [dict get $img url]
+            if {![dict exists $Refused $url]} {
+                if {![catch {$client file describe -url $url} d] && [dict get $d downloaded]} {
+                    dict set img path [dict get $d localpath]
+                    dict set img encrypted [dict get $d encrypted]
+                }
+                dict set v image $img
+            }
+        }
+        return $v
+    }
+
+    proc Reply {cmd value} {
+        if {$cmd ne ""} {
+            {*}$cmd $value
+            return ""
+        }
+        return $value
+    }
+
+    # The chat a style call names: "" (no -jid) for the account's
+    # default, else a chat JID as the chat list keys it.
+    proc StyleJid {opts} {
+        set jid [dict getdef $opts -jid ""]
+        if {$jid ne "" && ![IsChatJid $jid]} {
+            error "not a chat: $jid"
+        }
+        return $jid
+    }
+
+    # #rgb or #rrggbb, lower-cased, or auto; an error in words otherwise.
+    proc NormAccent {accent} {
+        set a [string trim $accent]
+        if {$a eq "auto"} { return auto }
+        if {[regexp {^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$} $a]} { return [string tolower $a] }
+        error "the accent is a colour as #rrggbb, or auto, not \"$accent\""
+    }
+
+    # A number from 0 to 1, as dim and blur are, within the attribute bound.
+    proc UnitOk {v} {
+        expr {[string length $v] <= 64 && [string is double -strict $v]
+            && ![catch {expr {$v >= 0.0 && $v <= 1.0}} ok] && $ok}
+    }
+
+    # The picture at $path checked: a JPEG, PNG or WebP of at most 4 MiB
+    # read off its own bytes (never its name). {type ext width height size
+    # hash}, hash its plaintext's sha-256 as `sha-256:BASE64`.
+    proc CheckImage {path} {
+        if {![file isfile $path] || ![file readable $path]} {
+            error "the picture is not a readable file: [file tail $path]"
+        }
+        set size [file size $path]
+        if {$size == 0} { error "the picture is empty: [file tail $path]" }
+        if {$size > $MAX_IMAGE} {
+            error "the picture is $size bytes, at most $MAX_IMAGE (4 MiB): scale it down first"
+        }
+        set bytes [read_file $path]
+        set info [::tacky_stickers::ImageInfo $bytes]
+        set type [lindex $info 0]
+        if {![dict exists $IMAGE_TYPES $type]} {
+            error "the picture is not a JPEG, PNG or WebP image: [file tail $path]"
+        }
+        dict create type $type ext [dict get $IMAGE_TYPES $type] \
+            width [lindex $info 1] height [lindex $info 2] size $size \
+            hash sha-256:[binary encode base64 [hash_digest sha-256 $bytes]]
+    }
+
+    # The bounds a list of styles must keep (chatstyle-0.md §6), with $jid
+    # the chat that changed: an error in words, nothing changed, otherwise.
+    method CheckBounds {styles jid} {
+        set chats [dict size $styles]
+        if {[dict exists $styles ""]} { incr chats -1 }
+        if {$chats > $MAX_STYLES && ![dict exists $Styles $jid]} {
+            error "at most $MAX_STYLES chats have a style of their own: clear one first"
+        }
+        set bytes [string length [encoding convertto utf-8 [StylesXml [$self SyncedStyles $styles]]]]
+        if {$bytes > $MAX_ITEM} {
+            error "the chat styles would not fit one item ($bytes bytes, at most $MAX_ITEM)"
+        }
+    }
+
+    # The styles the node carries: every one but a secret chat's.
+    method SyncedStyles {styles} {
+        dict filter $styles script {jid style} {
+            expr {$jid eq "" || ![$self Secret $jid]}
+        }
+    }
+
+    # The list's stamp, 0 for none.
+    method stylesTs {} {
+        set ts [$client setting get -key $STYLES_TS_KEY]
+        expr {[string is entier -strict $ts] && $ts > 0 ? $ts : 0}
+    }
+
+    # A change here: kept, stamped past both the clock and the list's
+    # stamp and published when the synced part moved (only a secret
+    # chat's: kept, unstamped), and each chat's row said again.
+    method SetStyles {new jids} {
+        set moved [expr {[$self SyncedStyles $new] ne [$self SyncedStyles $Styles]}]
+        set Styles $new
+        $client setting set -key $STYLES_KEY -value $Styles
+        if {$moved} {
+            set ts [$self stylesTs]
+            set now [clock microseconds]
+            $client setting set -key $STYLES_TS_KEY -value [expr {$now > $ts ? $now : $ts + 1}]
+            catch {$client pte_seal publish chatstyle}
+        }
+        foreach jid $jids { $self EmitRow $jid }
+    }
+
+    method EmitRow {jid} {
+        if {$jid ne ""} { catch {$client chatlist EmitIfChat $jid} }
+    }
+
+    # {ts xml}: what goes to the node.
+    method StylesItem {} {
+        list [$self stylesTs] [StylesXml [$self SyncedStyles $Styles]]
+    }
+
+    # The <styles/> of $styles: the chats by JID, the account's default
+    # last.
+    proc StylesXml {styles} {
+        set order [lsort [lsearch -all -inline -not -exact [dict keys $styles] ""]]
+        if {[dict exists $styles ""]} { lappend order "" }
+        ::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            foreach jid $order {
+                set style [dict get $styles $jid]
+                set attrs {}
+                if {$jid ne ""} { lappend attrs -jid $jid }
+                foreach k {wallpaper accent dim blur} {
+                    if {[dict exists $style $k]} { lappend attrs -$k [dict get $style $k] }
+                }
+                if {[dict exists $style image]} {
+                    set img [dict get $style image]
+                    j chat {*}$attrs {
+                        j image -url [dict get $img url] -type [dict get $img type] \
+                            -size [dict get $img size] -width [dict get $img width] \
+                            -height [dict get $img height] -hash [dict get $img hash]
+                    }
+                } else {
+                    j chat {*}$attrs
+                }
+            }
+        }]
+    }
+
+    # A newer list from the node (pte_seal checked its seal, signer and
+    # stamp): it replaces the styles here whole, this device's secret
+    # chats keeping theirs; every row whose style moved is said again, and
+    # the whole list as chats <ChatStyles>. An entry whose jid is no chat
+    # JID, a repeated one, and any past the 500th are left out, and so is
+    # an attribute out of its bounds; an error for XML that is no such list.
+    method ApplyStylesItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "styles" || [dict get $node ns] ne $NS_STYLE} {
+            error "not a list of $NS_STYLE"
+        }
+        set remote {}
+        xsearch $node chat -script chatNode {
+            set jid [xsearch $chatNode -get @jid]
+            if {$jid ne "" && [dict size [dict remove $remote ""]] >= $MAX_STYLES} continue
+            if {$jid ne "" && ![IsChatJid $jid]} continue
+            if {[dict exists $remote $jid]} continue
+            set style [ReadStyle $chatNode]
+            if {[dict size $style]} { dict set remote $jid $style }
+        }
+        if {![string is entier -strict $ts] || $ts <= [$self stylesTs]} { return 0 }
+        dict for {jid style} $Styles {
+            if {$jid ne "" && [$self Secret $jid]} { dict set remote $jid $style }
+        }
+        set before $Styles
+        set Styles $remote
+        $client setting set -key $STYLES_KEY -value $Styles
+        $client setting set -key $STYLES_TS_KEY -value $ts
+        foreach jid [lsort -unique [concat [dict keys $before] [dict keys $remote]]] {
+            if {[dict getdef $before $jid {}] ne [dict getdef $remote $jid {}]} { $self EmitRow $jid }
+        }
+        $client emit chats <ChatStyles> -styles [$self StylesView]
+        $self FetchMissing
+        return 0
+    }
+
+    # One <chat/> of a list read: what of it is within bounds.
+    proc ReadStyle {chatNode} {
+        set style {}
+        set w [xsearch $chatNode -get @wallpaper]
+        if {$w in {pattern plain image none}} { dict set style wallpaper $w }
+        set a [xsearch $chatNode -get @accent]
+        if {$a ne "" && ![catch {NormAccent $a} a]} { dict set style accent $a }
+        foreach k {dim blur} {
+            set v [xsearch $chatNode -get @$k]
+            if {$v ne "" && [UnitOk $v]} { dict set style $k $v }
+        }
+        set imgs [xsearch $chatNode image]
+        if {[llength $imgs]} {
+            set img [ReadImage [lindex $imgs 0]]
+            if {$img ne ""} { dict set style image $img }
+        }
+        return $style
+    }
+
+    # An <image/> read: an aesgcm:// url (the key in it), one of the three
+    # types, a size within the picture's bound, a sha-256 hash; "" for one
+    # that is not.
+    proc ReadImage {imgNode} {
+        set url [xsearch $imgNode -get @url]
+        set type [xsearch $imgNode -get @type]
+        set size [xsearch $imgNode -get @size]
+        set hash [xsearch $imgNode -get @hash]
+        if {[string length $url] > 1024 || [catch {aesgcm_parse $url} parsed] || $parsed eq ""} { return "" }
+        if {![dict exists $IMAGE_TYPES $type]} { return "" }
+        if {![string is entier -strict $size] || $size <= 0 || $size > $MAX_IMAGE} { return "" }
+        if {[HashB64 $hash] eq ""} { return "" }
+        set img [dict create url $url type $type size $size width 0 height 0 hash $hash]
+        foreach k {width height} {
+            set v [xsearch $imgNode -get @$k]
+            if {[string is entier -strict $v] && $v >= 0 && $v < 1000000} { dict set img $k $v }
+        }
+        return $img
+    }
+
+    # The base64 sha-256 of a `sha-256:BASE64` hash, "" for any other.
+    proc HashB64 {hash} {
+        if {[string length $hash] > 64 || ![string match sha-256:* $hash]} { return "" }
+        set b64 [string range $hash 8 end]
+        if {[catch {binary decode base64 -strict $b64} raw] || [string length $raw] != 32} { return "" }
+        return $b64
+    }
+
+    # -- the picture: up ---------------------------------------------------
+
+    # The picture of $jid's style to the personal storage, encrypted with a
+    # fresh key (file upload -encrypt 1 -personal 1). Without a storage
+    # service it stays on this device: "no personal storage".
+    method StartImage {jid info path cmd ecb} {
+        set n [incr ImageSerial]
+        dict set ImageJobs $jid $n
+        $client file DiscoverService [mymethod OnImageService $jid $n $info $path $cmd $ecb]
+    }
+
+    method Current {jid n} {
+        expr {[dict getdef $ImageJobs $jid ""] eq $n}
+    }
+
+    method OnImageService {jid n info path cmd ecb args} {
+        if {![$self Current $jid $n]} {
+            $self ImageFailed $jid $n $ecb "replaced by a later change"
+            return
+        }
+        if {[dict get [$client file services] storage] eq ""} {
+            $self ImageFailed $jid $n $ecb "no personal storage"
+            return
+        }
+        $client file upload -id chatstyle-$n -path $path \
+            -name wallpaper.[dict get $info ext] -encrypt 1 -personal 1 \
+            -command [mymethod OnImageUp $jid $n $info $cmd $ecb] \
+            -onerror [mymethod OnPersonalFailed $jid $n $info $path $cmd $ecb]
+    }
+
+    # The storage service gave no slot or took no PUT: the upload service,
+    # and the copy kept into the storage (file keep), when there is one.
+    method OnPersonalFailed {jid n info path cmd ecb why} {
+        if {![$self Current $jid $n]} {
+            $self ImageFailed $jid $n $ecb "replaced by a later change"
+            return
+        }
+        if {[dict get [$client file services] upload] eq ""} {
+            $self ImageFailed $jid $n $ecb $why
+            return
+        }
+        jlog inform "chatsync: a chat style's picture did not go to the personal storage ([log_redact $why]); through the upload service and keep"
+        $client file upload -id chatstyle-$n-t -path $path \
+            -name wallpaper.[dict get $info ext] -encrypt 1 -personal 0 \
+            -command [mymethod OnTransientUp $jid $n $info $cmd $ecb] \
+            -onerror [mymethod ImageFailed $jid $n $ecb]
+    }
+
+    method OnTransientUp {jid n info cmd ecb url} {
+        if {$url eq ""} {
+            $self ImageFailed $jid $n $ecb "upload failed"
+            return
+        }
+        $client file keep -url $url \
+            -command [mymethod OnImageUp $jid $n $info $cmd $ecb] \
+            -onerror [mymethod ImageFailed $jid $n $ecb]
+    }
+
+    # The picture is on the storage: its reference goes on the style, which
+    # is published, and the chat's style answered.
+    method OnImageUp {jid n info cmd ecb url} {
+        if {![$self Current $jid $n]} {
+            $self ImageFailed $jid $n $ecb "replaced by a later change"
+            return
+        }
+        if {[catch {aesgcm_parse $url} parsed] || $parsed eq ""} {
+            $self ImageFailed $jid $n $ecb "the storage answered no encrypted url"
+            return
+        }
+        dict unset ImageJobs $jid
+        set style [dict getdef $Styles $jid {}]
+        dict set style wallpaper image
+        dict set style image [dict create url $url type [dict get $info type] \
+            size [dict get $info size] width [dict get $info width] \
+            height [dict get $info height] hash [dict get $info hash]]
+        set new $Styles
+        dict set new $jid $style
+        if {[catch {$self CheckBounds $new $jid} why]} {
+            $self ImageFailed $jid $n $ecb $why
+            return
+        }
+        $self SetStyles $new [list $jid]
+        $self FetchImage [dict get $style image]
+        Reply $cmd [$self style -jid $jid]
+    }
+
+    # The picture did not go up (said once, in words, to the caller); the
+    # rest of the style stands.
+    method ImageFailed {jid n ecb why} {
+        if {[$self Current $jid $n]} { dict unset ImageJobs $jid }
+        jlog inform "chatsync: a chat style's picture stays on this device: [log_redact $why]"
+        if {$ecb ne ""} { {*}$ecb $why }
+    }
+
+    # -- the picture: down -------------------------------------------------
+
+    # Every picture a style names that is not in the file store yet.
+    method FetchMissing {} {
+        set FetchToken ""
+        dict for {jid style} $Styles {
+            if {[dict exists $style image]} { $self FetchImage [dict get $style image] }
+        }
+    }
+
+    # A picture fetched once into the file store (keyed by its url), its
+    # plaintext checked against the style's hash and its GCM tag; only
+    # from a host of the storage service's domain, the upload service's
+    # or the account's (file KeepHostOk, storage-0.md §6), else ignored
+    # and logged once.
+    method FetchImage {img} {
+        set url [dict get $img url]
+        if {[dict exists $Fetching $url] || [dict exists $Refused $url]} return
+        if {![catch {$client file describe -url $url} d] && [dict get $d downloaded]} return
+        dict set Fetching $url 1
+        if {[catch {$client file DiscoverService [mymethod OnFetchService $img]} why]} {
+            dict unset Fetching $url
+            jlog inform "chatsync: a chat style's picture was not fetched: [log_redact $why]"
+        }
+    }
+
+    method OnFetchService {img args} {
+        set url [dict get $img url]
+        if {![$client file KeepHostOk [attachment_url_host $url]]} {
+            dict unset Fetching $url
+            dict set Refused $url 1
+            jlog warn "chatsync: a chat style's picture on a host not the account's was ignored: [log_url $url]"
+            $self Told $url
+            return
+        }
+        set own [jid bare [$client cget -jid]]
+        $client file ExpectHashes -url $url -from $own \
+            -hashes [list [list sha-256 [HashB64 [dict get $img hash]]]]
+        $client file download -url $url -from $own \
+            -command [mymethod OnFetched $url] -onerror [mymethod OnFetchFailed $url]
+    }
+
+    method OnFetched {url path} {
+        dict unset Fetching $url
+        $self Told $url
+    }
+
+    method OnFetchFailed {url why} {
+        dict unset Fetching $url
+        jlog inform "chatsync: a chat style's picture was not fetched: [log_redact $why]"
+    }
+
+    # What the host sees of the styles naming $url moved: their rows and
+    # the list said again.
+    method Told {url} {
+        dict for {jid style} $Styles {
+            if {[dict exists $style image] && [dict get $style image url] eq $url} {
+                $self EmitRow $jid
+            }
+        }
+        $client emit chats <ChatStyles> -styles [$self StylesView]
+    }
+
     # -- drafts ----------------------------------------------------------
 
     tackymethod draft {args} {
@@ -1205,7 +1792,8 @@ snit::type tacky_chatsync {
         expr {[$client privateChat $jid] ne ""}
     }
 
-    # `otr forget`, `mtproto forget`: the chat's draft, mute and pinned messages go with it.
+    # `otr forget`, `mtproto forget`: the chat's draft, mute, pinned messages
+    # and style go with it.
     method forgetChat {jid} {
         if {[dict exists $Drafts $jid]} {
             dict unset Drafts $jid
@@ -1222,6 +1810,10 @@ snit::type tacky_chatsync {
         if {[dict exists $Pins $jid]} {
             dict unset Pins $jid
             $client setting set -key $PINS_KEY -value $Pins
+        }
+        if {[dict exists $Styles $jid]} {
+            dict unset Styles $jid
+            $client setting set -key $STYLES_KEY -value $Styles
         }
         catch {$client message messagestore setNotifyPolicy $jid 0 1}
         if {[$client has chats]} { catch {$client chats ForgetShared $jid} }

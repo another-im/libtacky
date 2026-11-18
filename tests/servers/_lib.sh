@@ -218,6 +218,9 @@ USERS=(
   # mark a chat unread, and the contact the chat is with.
   "unreada:unreadapass"
   "unreadb:unreadbpass"
+  # test_chatstyle.tcl: an account with two devices of its own that share
+  # their chat styles.
+  "stylea:styleapass"
   # test_mucsub.tcl: the rooms' owner and the subscriber.
   "mucsa:mucsapass"
   "mucsb:mucsbpass"

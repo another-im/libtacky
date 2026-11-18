@@ -33,6 +33,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:drafts:0` | A chat's unsent text, one sealed item per chat | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-0.md](drafts-0.md) |
 | `urn:tacky:drafts:1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
 | `urn:tacky:chatpins:0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
+| `urn:tacky:chatstyle:0` | Each chat's style (wallpaper, accent, dim, blur, an encrypted picture on the personal storage) and the account's default; a newer list replaces them whole | Implemented (MOSTLY) | v1.3.0 | [chatstyle-0.md](chatstyle-0.md) |
 | `urn:tacky:chatunread:0` | The chats marked unread, each with the moment it was marked; a newer list replaces the marks whole | Implemented (MOSTLY) | v1.2.4 | [chatunread-0.md](chatunread-0.md) |
 | `urn:tacky:stories-viewed:0` | The XEP-0501 stories the account viewed, each until its story expires; another device's list joined by union | Implemented (MOSTLY) | v1.3.0 | [stories-viewed-0.md](stories-viewed-0.md) |
 | `urn:tacky:tags:0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |

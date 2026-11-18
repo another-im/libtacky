@@ -107,6 +107,12 @@
 # other devices over private PEP nodes (docs/protocol/mute-0.md,
 # drafts-0.md), and a change to either re-emits the entry.
 #
+# `style` (since 1.3.0) is the chat's own style (chatsync.tcl styleFor,
+# docs/protocol/chatstyle-0.md): wallpaper, accent, dim, blur and picture,
+# synced over a private PEP node; absent when it has none (the account's
+# default, `chats style` with no jid, then applies). A change of it, here
+# or from another device, and its picture landing re-emit the row.
+#
 # `callable` is 1 when the peer can take the audio call the calls module
 # places: one of its online resources resolved (XEP-0115) to caps holding
 # every feature in tacky_caps::CALL_FEATURES. It is 0 for a room and a MUC
@@ -902,6 +908,11 @@ snit::type tacky_chatlist {
         if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
+        # The chat's own style (chatsync styleFor, chatstyle-0.md), absent
+        # for none: the account's default is `chats style` with no -jid.
+        if {![catch {$client chatsync styleFor $chatJid} style] && $style ne ""} {
+            dict set entry style $style
+        }
         if {![dict exists $entry name]} { dict set entry name "" }
         # A room whose bookmark names none (one accept_invite or a host's
         # bookmarks join wrote, another client's) is named as its disco#info
@@ -1042,6 +1053,11 @@ snit::type tacky_chatlist {
         if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
+        # The chat's own style (chatsync styleFor, chatstyle-0.md), absent
+        # for none: the account's default is `chats style` with no -jid.
+        if {![catch {$client chatsync styleFor $chatJid} style] && $style ne ""} {
+            dict set entry style $style
+        }
         if {![dict exists $entry name]} { dict set entry name "" }
         if {[dict get $entry name] eq ""
                 && ![catch {$client nick Name $peer} published] && $published ne ""} {
