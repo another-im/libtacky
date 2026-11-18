@@ -115,6 +115,10 @@ snit::type tacky_mls {
     # each of these, the same bytes, then dropped and its change made again.
     typevariable RESEND_MS {30000 60000 120000 240000 480000}
     typevariable DAY_MS 86400000
+    # A one-time key package is replaced once this old: half of OpenMLS's
+    # default lifetime (84 days, which `validate` enforces), so an adder
+    # never finds only expired ones and falls back to the last-resort one.
+    typevariable KP_REFRESH_MS [expr {42 * 86400000}]
     # A group of more devices than this updates weekly, not daily.
     typevariable UPDATE_SLOW_OVER 50
     typevariable TICK_MS 3600000
@@ -513,7 +517,10 @@ snit::type tacky_mls {
 
     # KP_COUNT one-time packages published and a last-resort one under a
     # week old; a replaced last-resort package is forgotten a day later, so
-    # a welcome made with it in flight still opens.
+    # a welcome made with it in flight still opens. A one-time package
+    # older than KP_REFRESH_MS (R13-MLS-6) is retracted from the node and
+    # replaced, and forgotten a day later alike. TopUp runs once a session
+    # (Reconcile) and after a welcome spent one.
     method TopUp {} {
         set d [$self Device]
         set dev [$self MyDev]
@@ -529,7 +536,14 @@ snit::type tacky_mls {
                 }
                 continue
             }
-            if {[dict get $e last]} { set last $ref } else { incr once }
+            if {[dict get $e last]} {
+                set last $ref
+            } elseif {$now - [dict getdef $e made $now] >= $KP_REFRESH_MS} {
+                dict set kps $ref retire [expr {$now + $DAY_MS}]
+                catch {$client pubsub retract -jid [$self Me] -node $NS -id [dict get $e id] -notify 0}
+            } else {
+                incr once
+            }
         }
         set items {}
         for {} {$once < $KP_COUNT} {incr once} {

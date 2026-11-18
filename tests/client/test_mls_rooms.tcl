@@ -451,6 +451,30 @@ test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another me
             [xsearch $still body -get body] [dict getdef $other omemo_unreadable ""]
     } -result {11 1 1 1 {} {on 1 ready 1 members 2 people 1 epoch 1 strangers 0 full 0} {welcome in} w1 {glad to be here} 1 1 1 1 {still the one group} not_for_us}
 
+test mls-old-one-time-key-packages-are-replaced {a one-time key package older than half of OpenMLS's lifetime (42 days) is retracted from the node and replaced at the next top-up, and forgotten a day later; younger ones are kept} \
+    -constraints mls {*}$mls_env -body {
+        set t0 [expr {1000 * 86400000}]
+        $::_client mls SetClock $t0
+        mls_up
+        mls_until {[llength [mls_published]] >= 33}
+        set first [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
+        $::_client conn clear
+        $::_client mls SetClock [expr {$t0 + 41 * 86400000}]
+        $::_client mls TopUp
+        set young [list [llength [mls_retracted]] [llength [lmap {id last kp} [mls_published] { if {$last} continue; set id }]]]
+        $::_client conn clear
+        $::_client mls SetClock [expr {$t0 + 42 * 86400000}]
+        $::_client mls TopUp
+        set gone [mls_retracted]
+        set fresh [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
+        set held [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
+        $::_client mls SetClock [expr {$t0 + 43 * 86400000}]
+        $::_client mls TopUp
+        set after [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
+        list $young [expr {[lsort $gone] eq [lsort -unique $first]}] [llength $fresh] \
+            [llength [lmap id $fresh { if {$id in $first} continue; set id }]] $held $after
+    } -result {{0 0} 1 10 10 10 0}
+
 # ---- who may send a welcome -------------------------------------------------
 
 test mls-a-welcome-naming-another-room-evicts-nothing {a welcome whose group is this room's but which says it is for another room this client is in is refused before anything changes: the group shared with the others is kept and still opens their messages} \

@@ -99,7 +99,10 @@ before adding it. The joiner, once its welcome opened, retracts the
 one-time item the welcome used (it knows the package by the welcome's
 references) and publishes another. The last-resort item is replaced
 weekly; the replaced package's private key is kept a day more, so a
-welcome made with it in flight still opens. A device tops its items up
+welcome made with it in flight still opens. A key package's lifetime is
+OpenMLS's default, 84 days, and an expired one is no package; a one-time
+item 42 days old (half of that) is retracted and replaced at the next
+top-up, its private key kept a day more alike. A device tops its items up
 when its session is ready and its OMEMO identity is, not on every
 welcome, and checks its node on each session: an item it holds that the
 node lacks (a publish that failed, an item the server evicted) is
