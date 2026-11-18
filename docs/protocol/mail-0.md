@@ -197,6 +197,20 @@ or the room (`type='groupchat'`):
   MX), and a `<message type='error' id='<stanza id>'>` with the condition
   (below) and `<text>` naming the remote answer when it finally did not.
 
+### Local members
+
+A group mail is always encrypted, to every member with a key and to the
+user's own key. A member of the user's own domain (the address's domain is
+the account's, which the gateway serves) may have no key: a plain XMPP
+client. Such a member does not block the send: the device leaves them out
+of the encryption but still lists them in `<to>`, and the gateway, which
+never mails an own-domain address, hands them the same ciphertext over XMPP
+(their client shows the XEP-0380 notice). A **remote** member without a key
+still blocks: the row fails with "no key yet for <address>", naming the
+remote members alone, and nothing goes out. `Autocrypt-Gossip` carries only
+the members with keys. Once a local member's key is known, the next mail is
+encrypted to it too.
+
 ### What the device puts inside an encrypted mail
 
 The OpenPGP message (signed with the user's key, encrypted to every
@@ -337,6 +351,10 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 - Group members, name and picture change only by signed mail of a current
   member, once per Message-ID, and a member change older (by its signed
   Date) than the last one taken is ignored.
+- A group mail is never sent in the clear. A keyless member of the user's
+  own domain is the one recipient not encrypted to (listed in `<to>`, the
+  gateway hands them the ciphertext); nothing goes in the clear for them.
+  A keyless remote member blocks the send.
 
 ## What the gateway sees
 
