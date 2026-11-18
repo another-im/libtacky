@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.22. Licence GPL-3.0.
+Version 1.2.23. Licence GPL-3.0.
 
 ## What you get
 
@@ -111,11 +111,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 979 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 93,896 | 172,837 | 99.0 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 94,096 | 173,582 | 99.1 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,222 | 5,943 | -- |
-| **total** (without *everything else*) | Tcl 98,908 · C/C++ 22,533 · Rust 18,828 | | **140,269** | **211,211** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines |
+| **total** (without *everything else*) | Tcl 99,108 · C/C++ 22,533 · Rust 18,828 | | **140,469** | **211,956** | Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-18 at commit `cfc51ce9`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-18 at commit `97198302`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -131,26 +131,26 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.22 (2026-11-18, Prosody and
-ejabberd three rigs each on the release tree, test_shared_pins run
-again alone after its test fix, and the gate's other red suites once
-alone; MongooseIM and Openfire two rigs each on 1.2.14, their room
-suites and test_oauth run again on 1.2.22), the rigs' media library
-present, ejabberd's rig serving STUN and TURN:
+Integration results, measured on 1.2.23 (2026-11-18, Prosody and
+ejabberd three rigs each on the release tree, the gate's red suites
+once alone; MongooseIM and Openfire two rigs each on 1.2.14, their
+room suites and test_oauth run again on 1.2.23), the rigs' media
+library present, ejabberd's rig serving STUN and TURN and answering
+XEP-0202:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 495 | 0 | 49 |
-| ejabberd 26.09 | 514 | 1 | 29 |
+| Prosody 13 | 501 | 0 | 50 |
+| ejabberd 26.09 | 521 | 1 | 29 |
 | MongooseIM 6.10.0 | 408 | 1 | 110 |
 | Openfire 5.1.2 | 405 | 0 | 114 |
 
-The 1.2.22 runs shared the machine with other sessions' builds:
-ejabberd's test_flaky_send flaky-ack-lost-resumed and test_mucsub
-offline-subscriber-catches-up-once were timeouts and pass alone on the
-same tree. The one other failure, on ejabberd, is test_otr's
-secret-chat-beside-omemo-history ("1 1" unreadable rows where it
-counts "0 0"), which 1.2.13 shows on the same rigs too.
+The 1.2.23 runs shared the machine with other sessions' builds:
+ejabberd's test_microblog contacts-post and test_pep_statuses
+specific-mood were timeouts and pass alone on the same tree. The one
+failure left, ejabberd's test_flaky_send flaky-ack-lost-resumed (the
+message to Juliet not seen within 15 s), fails alone too, as often on
+1.2.22's tree as on this one (two runs of three each).
 MongooseIM's test_muc_invite members-only-while-away counts two
 pending requests where it expects one, as 1.2.14's library does on
 the same rig.
@@ -170,14 +170,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-140,269 lines of code, 211,211 lines of tests (25,368 of them integration suites), 11,500 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines (`make coverage-all` on 2026-11-18 at commit `cfc51ce9`).
+140,469 lines of code, 211,956 lines of tests (25,762 of them integration suites), 11,532 test cases. Coverage: Tcl 99.0 % procs · Rust 99.2 % lines · C 98.6 % lines (`make coverage-all` on 2026-11-18 at commit `97198302`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 271 | 8713 |
-| Tacky integration suites (tests/integration, need a server) | 92 | 529 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 271 | 8738 |
+| Tacky integration suites (tests/integration, need a server) | 93 | 536 |
 | Rust: tacky-core | 53 | 463 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 21 | 137 |
@@ -186,7 +186,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1353 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **530** | **11500** |
+| **total** | **531** | **11532** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
