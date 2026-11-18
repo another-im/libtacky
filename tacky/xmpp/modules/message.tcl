@@ -12538,8 +12538,11 @@ snit::type tacky_message {
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE; audit delta D2, 2026-10-27).
+        # An MLS application message of a room is sealed too (mls.tcl Held:
+        # its placeholder waits for its sender's key).
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
-            || ([$client has matrix] && [$client matrix Sealed $msgNode])}]
+            || ([$client has matrix] && [$client matrix Sealed $msgNode])
+            || ([$client has mls] && [$client mls Sealed $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts

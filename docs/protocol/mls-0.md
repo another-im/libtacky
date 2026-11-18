@@ -173,11 +173,15 @@ logged. The reader puts the content back into the stanza in place of
 only those listed above. A message opened once is not shown a second
 time (the last 64 opened are kept by group, epoch and ciphertext hash,
 across restarts). A reader that has not fetched the sender device's OMEMO
-identity yet (it joined by a welcome and has not looked the members up)
-fetches it and reads the message then; one from the archive, or one
-whose identity is not found, is counted as below. A reader fetches the
-identities of its group's leaves at a welcome and after each commit, and
-does not remove a leaf for a credential it could not check yet (§3.6).
+identity yet (it joined by a welcome and has not looked the members up,
+or a commit of the same archive page added the device a moment ago)
+fetches it and reads the message then: a live message is not shown
+meanwhile, the archive's is kept as a sealed placeholder row (no row the
+host sees, not counted) and read again in its turn once the identity is
+here -- at the walk's end, or when the fetch ends. One whose identity is
+not found is counted as below. A reader fetches the identities of its
+group's leaves at a welcome and after each commit, and does not remove a
+leaf for a credential it could not check yet (§3.6).
 
 A message this device cannot read is stored as the sender's line marked
 `unreadable:urn:tacky:mls:0` when the device is in no group for the room;

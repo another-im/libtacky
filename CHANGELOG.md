@@ -156,6 +156,10 @@ Host-visible
   it (the page's `calls media_failed` after `<MediaAddVideo>`, or an
   offer without it) leaves the camera off with a `groupcall <Warning>`.
   Before, the SFU held a dead video track and the state said on.
+- MLS: a member's message found in the room's archive before that
+  member's OMEMO identity was fetched (a commit of the same page added
+  it) is held as a sealed placeholder and read once the identity is here,
+  instead of being counted unread for good (interop #39 section 5, bug 4).
 - MLS: a one-time key package 42 days old (half of OpenMLS's 84-day
   lifetime) is retracted and replaced at the next top-up, so an adder
   does not find only expired ones and fall back to the last-resort

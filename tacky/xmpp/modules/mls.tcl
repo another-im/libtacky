@@ -183,9 +183,14 @@ snit::type tacky_mls {
     # no key: the credential cannot check).
     variable LeafPins {}
     # Messages opened from a leaf whose key was not pinned yet, held until
-    # the fetch ends: ciphertext hash -> {got room node jid dev}.
+    # the fetch ends: ciphertext hash -> {got room node jid dev mam}. A
+    # live one is not shown meanwhile and read again by the room's path
+    # (LeafPinned); the archive's (mam 1) is a sealed placeholder row
+    # (Held) read again in its turn (message.tcl SettleSealed), which comes
+    # back here and finds the plaintext. Bounded: a catch-up page of a new
+    # member's messages all wait for one key.
     variable Unpinned {}
-    typevariable UNPINNED_MAX 64
+    typevariable UNPINNED_MAX 256
     typevariable WAIT_MAX 64
     typevariable WAIT_PER_SENDER 4
 
@@ -428,15 +433,31 @@ snit::type tacky_mls {
         } else {
             dict set LeafPins $k [dict create state done]
         }
+        set rooms {}
         dict for {hash u} $Unpinned {
             if {[dict get $u jid] ne $jid || [dict get $u dev] != $dev} continue
-            set node [dict get $u node]
             set room [dict get $u room]
+            if {[dict getdef $u mam 0]} {
+                # The archive's: its sealed placeholder row is read again
+                # below, through message.tcl, which finds the plaintext here.
+                lappend rooms $room
+                continue
+            }
+            set node [dict get $u node]
             if {[catch {jid resource [xsearch $node -get @from]} nick]} { set nick "" }
             if {[catch {$client muc OnGroupchatMessage $room $nick $node} err]} {
                 jlog warn "mls: a message of $room held for its sender's key: $err"
             }
             dict unset Unpinned $hash
+        }
+        # The archive's messages held for this key (interop #39, section 5,
+        # bug 4: a device added while offline found a new member's messages
+        # in the archive before that member's key, and left them unread).
+        # A room whose walk is running is left to the walk's own settle.
+        foreach room [lsort -unique $rooms] {
+            if {[catch {$client message SettleSealed 1 $room?join} err]} {
+                jlog warn "mls: the archive's messages of $room held for a key: $err"
+            }
         }
         # A device a commit added, judged now its key fetch ended.
         dict for {room r} $Rooms {
@@ -1557,7 +1578,10 @@ snit::type tacky_mls {
         if {[dict exists $Unpinned $hash]} {
             set u [dict get $Unpinned $hash]
             set k [dict get $u jid]/[dict get $u dev]
-            if {[dict exists $LeafPins $k] && [dict get $LeafPins $k state] eq "pending"} { return "" }
+            if {[dict exists $LeafPins $k] && [dict get $LeafPins $k state] eq "pending"} {
+                # Still waiting: the archive's row stays sealed, a live copy is not shown.
+                return [expr {$isMam ? [$self Held $msgNode] : ""}]
+            }
             dict unset Unpinned $hash
             return [$self Read $room [dict get $u got] $msgNode $isMam 1]
         }
@@ -1598,16 +1622,19 @@ snit::type tacky_mls {
         lassign [$self Classify $sender $key] state jid dev
         if {$state eq "unpinned"} {
             # A member whose key this device has not fetched yet (it joined
-            # by a welcome and has not spoken): the message is kept and
-            # read again once the key is here, else counted as one this
-            # device could not read, for the history relay.
+            # by a welcome and has not spoken, or a commit from the same
+            # archive page added it a moment ago): the message is kept and
+            # read again once the key is here -- a live one not shown till
+            # then, the archive's as a sealed placeholder row (Held) --
+            # else counted as one this device could not read, for the
+            # history relay.
             $self PinLeaf $room $jid $dev
-            if {!$isMam && !$again && $hash ne ""} {
-                dict set Unpinned $hash [dict create got $got room $room node $msgNode jid $jid dev $dev]
+            if {!$again && $hash ne ""} {
+                dict set Unpinned $hash [dict create got $got room $room node $msgNode jid $jid dev $dev mam $isMam]
                 if {[dict size $Unpinned] > $UNPINNED_MAX} {
                     set Unpinned [dict remove $Unpinned [lindex [dict keys $Unpinned] 0]]
                 }
-                return ""
+                return [expr {$isMam ? [$self Held $msgNode] : ""}]
             }
             jlog inform "mls: a message of $room from $jid ($dev), whose key is not here, is counted as unread"
             return [$self NotForUs $msgNode]
@@ -1674,6 +1701,29 @@ snit::type tacky_mls {
             set c
         }]
         dict set msgNode unreadable unreadable:$NS
+        return $msgNode
+    }
+
+    # Whether $msgNode carries an MLS application message (message.tcl
+    # Classify: a sealed stanza, whose placeholder row the walk and the
+    # settle read again in its turn).
+    method Sealed {msgNode} {
+        set mls [lindex [xsearch $msgNode mls -ns $NS] 0]
+        expr {$mls ne "" && [xsearch $mls -get @type] eq "application"}
+    }
+
+    # The archive's message opened but held for its sender's key: the shape
+    # of omemo's peek (`omemo_sealed`), which message.tcl stores as a sealed
+    # placeholder with the stanza as it came -- no row the host sees, not
+    # counted -- and reads again in its turn (SettleSealed: the run's end,
+    # and LeafPinned once the key is here), when Unpinned has its plaintext.
+    method Held {msgNode} {
+        dict set msgNode children [lmap c [dict get $msgNode children] {
+            if {[dict get $c tag] in {mls body}} continue
+            set c
+        }]
+        dict set msgNode mls_decrypted 1
+        dict set msgNode omemo_sealed mls_unpinned
         return $msgNode
     }
 

@@ -851,6 +851,85 @@ test mls-a-member's-message-before-its-key-is-here-is-read-once-it-is {a member 
             [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members]
     } -result {{} 0 {before the key} mls 1 0 3}
 
+test mls-the-archive's-message-before-its-key-is-here-is-read-once-it-is {a member device's message found in the room's archive before this device fetched that device's OMEMO key (a commit of the same page added it; interop #39 section 5, bug 4) is no row the host sees and not counted meanwhile: a sealed placeholder, read again once the key is here, with its text and the archive's stamp} \
+    -constraints mls {*}$mls_env -body {
+        # The room vouches for occupant ids: ours on our own presence, the
+        # tablet's on its, which is how the archive names a sender.
+        mls_up
+        $::_client conn feed [j presence -from $room/me -to $acc/phone {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $acc/phone
+                j status -code 110
+            }
+        }]
+        foreach {nick full occ} [list peer $acc/laptop occ-peer tablet $acc/tablet occ-tablet] {
+            $::_client conn feed [j presence -from $room/$nick -to $acc/phone {
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role participant -affiliation member -jid $full
+                }
+            }]
+        }
+        # The room's disco#info: members-only and non-anonymous, with
+        # occupant ids -- a room OMEMO keeps the occupants' ids for, which
+        # is how the archive's message is given to its sender.
+        set q ""
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                    && [xsearch $st query -get @node] eq ""} { set q $st }
+        }
+        if {$q eq ""} { error "no disco#info asked of $room" }
+        $::_client conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                foreach f {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous
+                        urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} { j feature -var $f }
+            }
+        }]
+        update
+        set pa [mls_peer [mls_other $acc 777]]
+        set pu [mls_unpinned 555]
+        set kps [mls_own_kps]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex $kps 0] [lindex [mls key_package $pu] 0]] c w
+        mls merge $pa $room
+        mls join $pu $w $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        set node [j message -from $room/tablet -type groupchat -id x[clock microseconds] {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-tablet
+            j mls -ns $::NS_MLS -type application -body [binary encode base64 [mls_text $pu "from the archive"]]
+            j body -body "This message is encrypted with MLS, which this app cannot read."
+        }]
+        set page [j result -ns urn:xmpp:mam:2 -id arch-1 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-11-18T10:00:00Z
+                j #as-is $node
+            }
+        }]
+        $::_client message CatchupPage [dict create complete 1 messages [list $page]] $room?join
+        update
+        set sealed0 [llength [$::_client message messagestore sealedRows $room?join]]
+        set shown0 [llength [lmap m [dict get [$::_client message messagestore get latest $room?join] messages] {
+            if {[dict getdef $m unreadable ""] eq "sealed"} continue
+            set m
+        }]]
+        # The room's walk (the harness never answers the join's query) ends:
+        # its settle reads the sealed row, still waiting for the key.
+        $::_client message CatchupSettled $room?join 0
+        update
+        set sealed1 [llength [$::_client message messagestore sealedRows $room?join]]
+        # The bundle is served: the key is here, the placeholder read again.
+        mls_settle
+        mls_until {[llength [$::_client message messagestore sealedRows $room?join]] == 0}
+        set rows [dict get [$::_client message messagestore get latest $room?join] messages]
+        set m [lindex $rows end]
+        list $sealed0 $shown0 $sealed1 [llength $rows] [dict get $m content body] [dict get $m encryption] \
+            [dict getdef $m unreadable ""] [dict get $m server_id] [dict get $m timestamp]
+    } -result [list 1 0 1 1 {from the archive} mls {} arch-1 [clock scan 2026-11-18T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]000000]
+
 test mls-a-message-the-room-gives-to-another-occupant-is-not-shown {the credential's JID, the envelope's from and the real JID the room names for the stanza's occupant must agree: a member's sealed message relayed as another occupant's, or with an envelope from another JID, is not shown} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop mallory mallory@example.com/x]
