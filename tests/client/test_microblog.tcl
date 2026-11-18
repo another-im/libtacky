@@ -559,7 +559,10 @@ test microblog-posts-answers-from-the-store-when-offline \
             [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
         set told [llength [mb_events <Post>]]
         mb_call posts -acc $acc -jid alice@test.example.com
-        mb_answer result [mb_items $::MB [list [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a1 One published 2026-10-01T00:00:00Z] \
+            [mb_item a2 Two published 2026-10-02T00:00:00Z] \
+            [mb_item a3 Three published 2026-10-03T00:00:00Z]]]
         set again [llength [mb_events <Post>]]
         $::_client conn fire_state disconnected
         set n [llength [mb_written]]
@@ -1043,3 +1046,56 @@ test microblog-replies-and-events-are-typed-on-the-wire \
             ::tacky::core::wire::jsonify has_schema $key
         }
     } -result {1 1 1 1 1 1 1 1 1}
+
+# R13-XEP-5: the store kept a post retracted, purged or deleted while the
+# account was away (no event comes later), and offline `posts` served it.
+proc mb_keep_alice {ids} {
+    set n 0
+    set items [lmap id $ids {
+        incr n
+        mb_item $id T$id published [clock format [expr {1790000000 + $n * 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    }]
+    $::_client.microblog Keep alice@test.example.com $::MB $items
+}
+proc mb_kept {{jid alice@test.example.com}} {
+    lmap {id at} [[$::_client store] pep_item_ids [$::_client account_id] $jid $::MB] { set id }
+}
+
+test microblog-a-purge-or-delete-event-empties-the-feeds-store \
+    {a contact's feed purged, and another deleted, takes every kept post of it away, each told <Retracted> (R13-XEP-5)} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid bob@test.example.com -subscription both]
+        mb_keep_alice {a1 a2}
+        $::_client.microblog Keep bob@test.example.com $::MB [list [mb_item b1 One]]
+        $::_client conn feed [j message -from alice@test.example.com {
+            j event -ns $::PSE { j purge -node $::MB }
+        }]
+        $::_client conn feed [j message -from bob@test.example.com {
+            j event -ns $::PSE { j delete -node $::MB }
+        }]
+        update
+        list [mb_kept] [mb_kept bob@test.example.com] \
+            [lsort [lmap e [mb_events <Retracted>] { list [dict get $e -jid] [dict get $e -id] }]]
+    } -result {{} {} {{alice@test.example.com a1} {alice@test.example.com a2} {bob@test.example.com b1}}}
+
+test microblog-a-post-missing-from-a-later-read-is-dropped-and-told-retracted \
+    {a read of the newest posts that holds the whole feed drops a kept post it lacks and tells it <Retracted>; a full page drops only the kept ones published within its range; a page asked with -before drops none (R13-XEP-5)} \
+    {*}$common -body {
+        mb_keep_alice {a1 a2 a3 a4 a5}
+        mb_call posts -acc $acc -jid alice@test.example.com
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a1 Ta1 published [clock format 1790000060 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]] \
+            [mb_item a2 Ta2 published [clock format 1790000120 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]] \
+            [mb_item a3 Ta3 published [clock format 1790000180 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]] \
+            [mb_item a5 Ta5 published [clock format 1790000300 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]]
+        set whole [mb_kept]
+        mb_call posts -acc $acc -jid alice@test.example.com -max 1 -before a5
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a3 Ta3 published [clock format 1790000180 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]]
+        set paged [mb_kept]
+        mb_call posts -acc $acc -jid alice@test.example.com -max 2
+        mb_answer result [mb_items $::MB [list \
+            [mb_item a5 Ta5 published [clock format 1790000300 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]] \
+            [mb_item a2 Ta2 published [clock format 1790000120 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]]
+        list $whole $paged [mb_kept] [lmap e [mb_events <Retracted>] { dict get $e -id }]
+    } -result {{a5 a3 a2 a1} {a5 a3 a2 a1} {a5 a2 a1} {a4 a3}}

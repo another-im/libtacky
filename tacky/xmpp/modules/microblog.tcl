@@ -38,7 +38,9 @@ if 0 {
     and `posts_page` answer from it while the account is not connected,
     and <Post> is told for a post new to it or changed, never twice for the
     same item (a resent last item, a read of what a notification brought).
-    A retract and an unsubscribe take a feed's copy away.
+    A retract and an unsubscribe take a feed's copy away, and a purge or
+    delete of the feed takes all of it, a read of its newest posts what
+    it shows gone (since 1.3.0, each told <Retracted>).
 
     Who may send us a microblog event: our own account, a roster contact,
     or a feed we subscribed to (pubsub's -allowed and its kept
@@ -803,6 +805,61 @@ snit::type tacky_microblog {
             [$client account_id] $service $node $id]]}
     }
 
+    # Every kept post of a feed goes, each told as <Retracted>: the feed
+    # was purged or deleted.
+    method ForgetFeed {service node} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {[catch {$store pep_item_ids $acc $service $node} rows] || ![llength $rows]} return
+        if {[catch {$store commit [list [::tacky::core::storage::op_pep_clear $acc $service $node]]}]} return
+        foreach {id at} $rows {
+            $client emit microblog <Retracted> -jid $service -node $node -id $id
+        }
+    }
+
+    # The kept posts a read of the newest shows gone (R13-XEP-5: a
+    # retraction while we were away sends no event later): an answer
+    # holding the whole feed (its RSM count no more than it holds, or,
+    # without one, fewer posts than asked) shows every kept post it lacks
+    # gone; any other holds every post published from its oldest on, so a
+    # kept one in that range it lacks is. Each goes and is told as
+    # <Retracted>. A page asked by before, after or ids says nothing of
+    # what it does not hold. `published` is the publisher's word: an entry
+    # stamped long ago widens the range, dropping kept copies of that
+    # feed's posts that are still there (a read brings them back); the
+    # store is a copy, the service the truth.
+    method Reconcile {service node page max} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {[catch {$store pep_item_ids $acc $service $node} rows] || ![llength $rows]} return
+        set present {}
+        set oldest ""
+        foreach i [dict get $page items] {
+            dict set present [dict get $i id] 1
+            set item [ItemNode [dict get $i id] [dict get $i publisher] [dict get $i payload]]
+            set v [$self PostView $service $node $item]
+            if {$v eq ""} continue
+            set at [expr {[dict get $v published] * 1000}]
+            if {$oldest eq "" || $at < $oldest} { set oldest $at }
+        }
+        set n [llength [dict get $page items]]
+        set count [dict getdef $page count ""]
+        set whole [expr {[string is entier -strict $count] ? $count <= $n : $n < $max}]
+        if {!$whole && $oldest eq ""} return
+        set gone {}
+        foreach {id at} $rows {
+            if {[dict exists $present $id]} continue
+            if {$whole || ($at ne "" && $at >= $oldest)} { lappend gone $id }
+        }
+        if {![llength $gone]} return
+        if {[catch {$store commit [lmap id $gone {
+                ::tacky::core::storage::op_pep_remove $acc $service $node $id
+            }]}]} return
+        foreach id $gone {
+            $client emit microblog <Retracted> -jid $service -node $node -id $id
+        }
+    }
+
     # The kept posts of a feed, newest first.
     method StoredPosts {service node} {
         if {[catch {[$client store] pep_items_newest [$client account_id] $service $node} rows]} {
@@ -844,9 +901,13 @@ snit::type tacky_microblog {
     }
 
     # A read's items kept where the feed is one the store keeps, and the
-    # new ones told.
-    method KeepRead {service node page} {
+    # new ones told; with $asked (the read's page arguments) a read of the
+    # newest posts also drops the kept ones it shows gone (Reconcile).
+    method KeepRead {service node page {asked ""}} {
         if {![$self StoreOk $service $node]} return
+        if {$asked ne "" && ![dict exists $asked before] && ![dict exists $asked after]} {
+            $self Reconcile $service $node $page [dict get $asked max]
+        }
         set items [lmap i [dict get $page items] {
             ItemNode [dict get $i id] [dict get $i publisher] [dict get $i payload]
         }]
@@ -1211,11 +1272,11 @@ snit::type tacky_microblog {
             return
         }
         $client pubsub Items $service $node $page {} \
-            [list apply {{self service node max command page} {
-                $self KeepRead $service $node $page
+            [list apply {{self service node asked command page} {
+                $self KeepRead $service $node $page $asked
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
-                ::tacky_microblog::Answer $command [lrange $posts 0 [expr {$max - 1}]]
-            }} $self $service $node [dict get $page max] $command] \
+                ::tacky_microblog::Answer $command [lrange $posts 0 [expr {[dict get $asked max] - 1}]]
+            }} $self $service $node $page $command] \
             [list apply {{command onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
                     ::tacky_microblog::Answer $command {}
@@ -1240,8 +1301,9 @@ snit::type tacky_microblog {
             return
         }
         $client pubsub Items $service $node $page {} \
-            [list apply {{self service node max command page} {
-                $self KeepRead $service $node $page
+            [list apply {{self service node asked command page} {
+                set max [dict get $asked max]
+                $self KeepRead $service $node $page $asked
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
                 # A service that does not page (no <set/>: Prosody 13) has
                 # answered all it holds: all of it, as there is no next page.
@@ -1251,7 +1313,7 @@ snit::type tacky_microblog {
                 ::tacky_microblog::Answer $command [dict create \
                     posts $posts first [dict get $page first] \
                     last [dict get $page last] count [dict get $page count]]
-            }} $self $service $node [dict get $page max] $command] \
+            }} $self $service $node $page $command] \
             [list apply {{command onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
                     ::tacky_microblog::Answer $command {posts {} first {} last {} count {}}
@@ -1758,10 +1820,22 @@ snit::type tacky_microblog {
     # retract.
     method OnFeedEvent {stanza} {
         set from [xsearch $stanza -get @from]
+        set bare [expr {[catch {jid norm [jid bare $from]} b] ? $from : $b}]
+        # A feed purged or deleted (XEP-0060 §7.1.2 / §8.4.3): its kept
+        # posts go, each told retracted (since 1.3.0, R13-XEP-5: they were
+        # kept and answered offline for good); a deleted one followed is
+        # followed no more.
+        foreach what {purge delete} {
+            set n [lindex [xsearch $stanza event $what] 0]
+            if {$n eq ""} continue
+            set node [xsearch $n -get @node]
+            if {$node eq ""} continue
+            $self ForgetFeed $bare $node
+            if {$what eq "delete"} { $self Unfollowed $bare $node }
+        }
         set items [lindex [xsearch $stanza event items] 0]
         if {$items eq ""} return
         set node [xsearch $items -get @node]
-        set bare [expr {[catch {jid norm [jid bare $from]} b] ? $from : $b}]
         set fetch {}
         foreach i [dict get $items children] {
             switch -- [dict get $i tag] {

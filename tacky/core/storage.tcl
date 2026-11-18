@@ -2535,6 +2535,19 @@ snit::type tacky_store {
         }
     }
 
+    # {item_id at ...} of a node, newest `at` first (ties by id) as
+    # pep_items_newest orders them, past the first $offset: the ids alone,
+    # no payload read (microblog's bound and reconciliation, since 1.3.0).
+    method pep_item_ids {account publisher node {offset 0}} {
+        $self db
+        if {![string is entier -strict $offset] || $offset < 0} { set offset 0 }
+        $db eval {
+            SELECT item_id, at FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher AND node = $node
+            ORDER BY at DESC, item_id LIMIT -1 OFFSET $offset
+        }
+    }
+
     # The `at` (milliseconds) of one item, or "" when absent.
     method pep_item_at {account publisher node itemId} {
         $self db
