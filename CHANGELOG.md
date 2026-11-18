@@ -6,7 +6,7 @@ Host-visible
 - Delta Chat through the domain's mail gateway (urn:tacky:mail:0,
   docs/protocol/mail-0.md): module `chatmail` (`status`, `contact`,
   `invite`, `join`, `prefs`, `create_group`, `add_member`,
-  `remove_member`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
+  `remove_member`, `rename_group`, `set_group_avatar`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
   the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
   `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
   their rows carry `encryption` `openpgp`, and `untrusted_sender` true
@@ -352,6 +352,20 @@ Host-visible
   the clear (mls-0.md §3.3).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
+- A tag's chosen and excluded chats can be per account: TagFilter's
+  `chat_accounts` and `exclude_accounts` (chat bare JID to account bare
+  JIDs), synced as urn:tacky:tags:0's `<chat acc='...'/>` and
+  `<exclude acc='...'/>` (docs/protocol/tags-0.md); `tags set` refuses a
+  key not in `chats` or `exclude`. A version before 1.3.0 ignores `acc`.
+- Members-only rooms get a notice row when who belongs changes: content
+  type `muc_membership`, kind `joined`, `left`, `removed`, `banned` or
+  `renamed`, with `nick`, `jid` (where the room says it) and `new_nick`,
+  and an English body ("Anna joined", "Anna is now Annie"). Never for a
+  join's or a rejoin's presences, a plain coming or going, or ourselves.
+- The browser build carries Matrix end-to-end encryption and MatrixRTC
+  (tacky-olm and tacky-matrixrtc; 1.2 left them out): the LiveKit JWT
+  POST goes through the host's transfer, and the page reaches the frame
+  transform through `tacky_wasm_frame_transform`.
 
 Internal
 - `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
@@ -373,6 +387,13 @@ Internal
   `join H WELCOME GROUP` refuses a welcome for another group before
   anything changes, and `welcome_sender H WELCOME GROUP` says who signed a
   welcome and its epoch without taking it (nothing used up).
+
+Build
+- FreeBSD 15 (preliminary, PR #36): `gmake HOST=1 MEDIA_BACKEND=none
+  floor` builds the crates and the Tcl extensions and the reference Tk
+  client runs, no container and no media backend
+  (docs/building-freebsd.md); keyring.c leaves strict POSIX off there so
+  the profile lock's `flock` builds.
 
 Rigs
 - The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
