@@ -200,7 +200,9 @@ snit::type tacky_gwhistory {
             lappend q -before $oldest
         } else {
             set endTs [expr {$before ne "" ? $before : [$message messagestore minTimestamp $chat]}]
-            if {$endTs ne ""} { lappend q -end [FormatTimestampISO [expr {$endTs - 1}]] }
+            # A row's stamp is on our clock, the archive's bound on its own
+            # (message.tcl ToServerClock, "One clock").
+            if {$endTs ne ""} { lappend q -end [FormatTimestampISO [expr {[$message ToServerClock $endTs] - 1}]] }
             lappend q -before ""
         }
         $client mam query {*}$q \
@@ -285,7 +287,7 @@ snit::type tacky_gwhistory {
             return
         }
         set q [list -to $chat -max $FillPageMax \
-            -start [FormatTimestampISO [expr {max(0, $newest - 1000000)}]]]
+            -start [FormatTimestampISO [expr {max(0, [$message ToServerClock $newest] - 1000000)}]]]
         set after [dict getdef [$self State $chat] newest_id ""]
         if {$after ne ""} { lappend q -after $after }
         $client mam query {*}$q -command [mymethod OnFill $chat $run 1 0]
@@ -339,8 +341,10 @@ snit::type tacky_gwhistory {
         set complete [dict get $res complete]
         set upd [list has 1]
         if {$page == 1 && [llength $msgs] && $last ne ""} { lappend upd newest_id $last }
-        set below [expr {$oldest ne "" && [PageOldest $msgs] ne ""
-            && [PageOldest $msgs] <= $oldest}]
+        # The page's stamps on our clock, as the stored rows' (message.tcl
+        # FromServerClock, "One clock").
+        set pageOldest [$message FromServerClock [PageOldest $msgs]]
+        set below [expr {$oldest ne "" && $pageOldest ne "" && $pageOldest <= $oldest}]
         if {!$complete && !$below && [llength $msgs] && $first ne ""
                 && $page < $MaxFillPages} {
             $self Put $chat {*}$upd

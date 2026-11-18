@@ -11139,14 +11139,14 @@ snit::type tacky_message {
             if {$cursorId ne ""} {
                 lappend mamArgs -before $cursorId
             } else {
-                lappend mamArgs -end [FormatTimestampISO $before] -before ""
+                lappend mamArgs -end [FormatTimestampISO [$self ToServerClock $before]] -before ""
             }
         } elseif {$after ne ""} {
             set cursorId [$messagestore cursorServerId $chatJid after $after]
             if {$cursorId ne ""} {
                 lappend mamArgs -after $cursorId
             } else {
-                lappend mamArgs -start [FormatTimestampISO $after]
+                lappend mamArgs -start [FormatTimestampISO [$self ToServerClock $after]]
             }
         } else {
             # RSM with no <before/> is the archive's first page, its oldest:
@@ -11471,7 +11471,7 @@ snit::type tacky_message {
 
         # remote: fetch from server first, then get around
         $client mam queryChat $chatJid \
-            -start [FormatTimestampISO $date] -max $limit \
+            -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
             -command [mymethod OnGoto $chatJid $date $limit $callback $onerror \
                 $tag $scopeOpt]
     }
