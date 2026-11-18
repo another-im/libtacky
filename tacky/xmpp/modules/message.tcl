@@ -3716,8 +3716,10 @@ snit::type tacky_message {
             if {$row ne ""} { set ts [dict get $row timestamp] }
         }
         if {$ts eq ""} return
+        # When they read: the marker's own time (Classify's stamp: the
+        # archive's or XEP-0203's, else its arrival), since 1.2.22.
         set moved [$messagestore noteReader $chatJid [dict get $r reader] \
-            [dict get $r nick] [dict get $r real_jid] $ts]
+            [dict get $r nick] [dict get $r real_jid] $ts [dict getdef $r timestamp 0]]
         if {$moved eq ""} return
         if {$hold} {
             dict set SyncReaders $chatJid [dict get $moved reader] $moved
@@ -3750,7 +3752,7 @@ snit::type tacky_message {
     method EmitReader {chatJid row} {
         $client emit message <Readers> -jid $chatJid -reader [dict get $row reader] \
             -nick [dict get $row nick] -real_jid [dict get $row real_jid] \
-            -timestamp [dict get $row timestamp]
+            -timestamp [dict get $row timestamp] -read_at [dict getdef $row read_at 0]
     }
 
     # A marker verdict applied as its live copy would have been: the peer's

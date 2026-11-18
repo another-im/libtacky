@@ -1143,6 +1143,7 @@
       "kind": "object",
       "fields": {
         "nick": {"type": "string", "required": true, "doc": "The nick they marked under, for display."},
+        "read_at": {"type": "timestamp_us", "required": true, "doc": "Since 1.2.22. When they read it: when their read point last moved, the time of the marker that moved it (its XEP-0203 delay stamp, or the archive's, when it came from the archive or a catch-up, else when it arrived here), never later than now. 0 for a reader kept before 1.2.22: no time known."},
         "reader": {"type": "string", "required": true, "doc": "Who it is, stable across nick changes: `occ:<id>` (the room's XEP-0421 occupant id), `jid:<bare>` (the real JID the room showed) or `nick:<nick>` (neither known)."},
         "real_jid": {"type": "string", "required": true, "doc": "Their real bare JID where the room shows it, else empty."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stamp of the newest message they read; every message at or before it is read by them."}
@@ -7405,6 +7406,7 @@
             "id": {"type": "string", "doc": "Since 1.2.0. The id (Message.id) of the message they read up to, when it is stored here."},
             "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
             "nick": {"type": "string", "doc": "Their nick when they marked it."},
+            "read_at": {"type": "timestamp_us", "doc": "Since 1.2.22. When they read it, as `MessageReader.read_at`."},
             "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},
             "real_jid": {"type": "string", "doc": "Their real bare JID where the room shows it, else empty."},
             "timestamp": {"type": "timestamp_us", "doc": "The stamp of the message they read up to."}

@@ -1295,30 +1295,37 @@ snit::type tacky_messagestore {
 
     # A room's reader $reader read up to the message at $ts: kept when it
     # moves the reader forward (a marker only moves forward, XEP-0333 §3),
-    # the nick and real JID refreshed with it. Answers the reader's row
-    # {reader nick real_jid timestamp} when it moved, else "".
-    method noteReader {chatJid reader nick realJid ts} {
+    # the nick and real JID refreshed with it, and $readAt (since 1.2.22:
+    # the marker's own time, microseconds; never later than now) as when it
+    # moved. Answers the reader's row {reader nick real_jid timestamp
+    # read_at} when it moved, else "".
+    method noteReader {chatJid reader nick realJid ts {readAt 0}} {
         if {$reader eq "" || ![string is entier -strict $ts] || $ts <= 0} { return "" }
         set ts [Int $ts]
+        set now [clock microseconds]
+        set readAt [expr {[string is entier -strict $readAt] && $readAt > 0
+            ? min([Int $readAt], $now) : $now}]
         set prev [One $db {SELECT read_ts FROM chat_reader
             WHERE account_id=$account AND chat_jid=$chatJid AND reader=$reader}]
         if {$prev ne "" && $ts <= $prev} { return "" }
         $db eval {INSERT OR REPLACE INTO chat_reader
-            (account_id, chat_jid, reader, nick, real_jid, read_ts)
-            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts)}
-        dict create reader $reader nick $nick real_jid $realJid timestamp $ts
+            (account_id, chat_jid, reader, nick, real_jid, read_ts, read_at)
+            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts, $readAt)}
+        dict create reader $reader nick $nick real_jid $realJid timestamp $ts read_at $readAt
     }
 
     # The readers of a room, newest read first, as {reader nick real_jid
-    # timestamp}: every one with $sinceTs 0, else those whose read point is
-    # at or past it (who read the message at $sinceTs).
+    # timestamp read_at}: every one with $sinceTs 0, else those whose read
+    # point is at or past it (who read the message at $sinceTs). read_at is
+    # 0 for a reader kept before 1.2.22.
     method readers {chatJid {sinceTs 0}} {
         if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
         set out {}
-        $db eval {SELECT reader, nick, real_jid, read_ts FROM chat_reader
+        $db eval {SELECT reader, nick, real_jid, read_ts, read_at FROM chat_reader
             WHERE account_id=$account AND chat_jid=$chatJid AND read_ts >= $sinceTs
             ORDER BY read_ts DESC, nick} {
-            lappend out [dict create reader $reader nick $nick real_jid $real_jid timestamp $read_ts]
+            lappend out [dict create reader $reader nick $nick real_jid $real_jid \
+                timestamp $read_ts read_at $read_at]
         }
         return $out
     }

@@ -13,6 +13,12 @@ Host-visible
   `send_chat_markers` `0` still sends none anywhere; markers coming in
   are counted in every room as before, and our room messages stay
   `<markable/>` everywhere.
+- When each reader read (since 1.2.22): `MessageReader.read_at` and
+  `message <Readers>` `read_at`, in microseconds, is when the reader's
+  read point last moved, the time of the marker that moved it (its
+  XEP-0203 or archive stamp from history and catch-up, else its arrival),
+  never in the future; 0 for a reader kept before (no time known). The
+  store's `chat_reader` gains the column in place.
 
 ## 1.2.21 — 2026-11-18
 

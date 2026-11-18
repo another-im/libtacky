@@ -496,3 +496,84 @@ test muc-readers-cleared-with-the-chat \
         c message messagestore clearChat $::CHAT
         rd_readers
     } -result {}
+
+# --- When each reader read (read_at, since 1.2.22) -------------------
+
+# An occupant's displayed marker for $sid as the archive's copy hands it
+# in (message ApplyMarkerVerdict, archive 1), its stamp $stamp: the time
+# Classify reads off the archive's result or its XEP-0203 delay.
+proc rd_displayed_at {nick occ sid stamp} {
+    c message ApplyMarkerVerdict $::CHAT [dict create verdict marker \
+        timestamp [rd_us $stamp] tier read target_id $sid own 0 room 1 \
+        reader occ:$occ nick $nick real_jid ""] 1
+}
+
+proc rd_us {stamp} { expr {[clock scan $stamp -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000} }
+
+proc rd_read_at {} {
+    lmap r [c message readers -chat $::CHAT] { list [dict get $r nick] [dict get $r read_at] }
+}
+
+test muc-readers-read-at-live-is-arrival \
+    {a live marker's reader read when it came: read_at is its arrival time, in the list and in <Readers>} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        rd_send "one" s1
+        set ::_emitted {}
+        set before [clock microseconds]
+        rd_displayed alice occ-a s1
+        set after [clock microseconds]
+        set at [dict get [lindex [c message readers -chat $::CHAT] 0] read_at]
+        set ev [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Readers>"} continue
+            dict get [lrange $e 2 end] -read_at
+        }]
+        list [expr {$at >= $before && $at <= $after}] [expr {$ev eq [list $at]}]
+    } -result {1 1}
+
+test muc-readers-read-at-archived-is-the-delay-stamp \
+    {a marker from the archive reads at its stamp} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_displayed_at alice occ-a s1 2026-11-01T10:00:00Z
+        expr {[rd_read_at] eq [list [list alice [rd_us 2026-11-01T10:00:00Z]]]}
+    } -result 1
+
+test muc-readers-read-at-moves-forward-only \
+    {a newer read moves read_at to its marker's time; an older marker after it changes nothing} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_send "two" s2
+        rd_displayed_at alice occ-a s1 2026-11-01T10:00:00Z
+        set first [rd_read_at]
+        rd_displayed_at alice occ-a s2 2026-11-01T11:00:00Z
+        set second [rd_read_at]
+        rd_displayed_at alice occ-a s1 2026-11-01T12:00:00Z
+        list [expr {$first eq [list [list alice [rd_us 2026-11-01T10:00:00Z]]]}] \
+            [expr {$second eq [list [list alice [rd_us 2026-11-01T11:00:00Z]]]}] \
+            [expr {[rd_read_at] eq $second}]
+    } -result {1 1 1}
+
+test muc-readers-read-at-never-in-the-future \
+    {a marker stamped later than now reads as now} \
+    {*}$readers_env -body {
+        rd_join
+        rd_send "one" s1
+        rd_displayed_at alice occ-a s1 2099-01-01T00:00:00Z
+        set at [lindex [lindex [rd_read_at] 0] 1]
+        expr {$at > 0 && $at <= [clock microseconds]}
+    } -result 1
+
+test muc-readers-read-at-old-row-answers-zero \
+    {a reader kept before read_at (the column's default) answers 0} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        rd_send "one" s1
+        rd_displayed alice occ-a s1
+        [[c store] db] eval {UPDATE chat_reader SET read_at = 0}
+        lindex [lindex [rd_read_at] 0] 1
+    } -result 0
