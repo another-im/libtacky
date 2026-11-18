@@ -4917,7 +4917,9 @@ snit::type tacky_message {
     # itself, not anyone's message: the column `notice` holds its dict, the
     # wire its content (messagestore RowToDict, with an English `body`).
     # Never unread, notified, a chat's preview or its recency, nor backed
-    # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
+    # up; no ids and no sender (from_jid ''); the subscription notices
+    # (roster.tcl Notice, since 1.2.23) do date and preview their chat.
+    # One kind since 1.0.0-beta4:
     #   omemo_session {jid J device D profile legacy direction in}
     #     device D of J, a recipient of the chat, wrote its first message to
     #     us in an OMEMO 0.3 session started since the client did (by its key

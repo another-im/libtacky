@@ -529,12 +529,80 @@ snit::type tacky_roster {
     # -reciprocate 0 only grants: the one-way "share my status".
     method approve {args} {
         set jid [jid norm [dict get $args -jid]]
-        unset -nocomplain AskedAt($jid)
-        $client write [j presence -type subscribed -to $jid]
+        $self Grant $jid
+        # Their request answered: the chat says so (Notice), where it holds
+        # the request unanswered.
+        if {[dict getdef [$self LastNotice $jid] type ""] eq "subscription_request"} {
+            $self Notice $jid subscription_approved
+        }
         if {[string is false -strict [dict getdef $args -reciprocate 1]]} return
         if {![$self SeesOrAsked $jid]} {
             $client write [$self SubscribeStanza $jid]
         }
+    }
+
+    # subscribed to $jid, and the question forgotten: what every approval
+    # sends, the module's own unasked ones (expected, token, transport,
+    # asked) with no notice and no subscribe back of approve's.
+    method Grant {jid} {
+        unset -nocomplain AskedAt($jid)
+        $client write [j presence -type subscribed -to $jid]
+    }
+
+    # -- Subscription notices (since 1.2.23) ---------------------------------
+    #
+    # The user's ruling of 2026-11-18: a contact request is a row of the
+    # chat, not a pseudo-row that goes once answered, so the chat stays with
+    # the request in its history. Notices (message.tcl "Notices") of type
+    #   subscription_request  {status S nick N}: their request, asked of the
+    #                          host (not one answered unasked), with its line
+    #   subscription_approved {}: we accepted it (`approve` while the chat's
+    #                          newest such notice is the request)
+    #   subscription_accepted {}: they accepted ours (their subscribed while
+    #                          we have an item for them), unless we accepted
+    #                          theirs first (the newest is approved)
+    # stored with `type` first, which messagestore's tail reads: these date
+    # and preview a chat (lastMessage), unlike other notices; never unread
+    # or notified. Not for a JID without a localpart or a transport's user,
+    # whose gateway adds its contacts in hundreds. A request the server
+    # repeats at each login (RFC 6121 3.1.3) is one row: not stored again
+    # while the newest is that request with the same line.
+    method LastNotice {jid} {
+        if {[catch {$client message messagestore lastSubscriptionNotice $jid} n]} { return "" }
+        return $n
+    }
+
+    method Notice {jid kind args} {
+        if {[string first @ $jid] < 0 || [$self transportUser $jid]} return
+        set notice [dict create type $kind {*}$args]
+        set msg [dict create timestamp [clock microseconds] chat_jid $jid \
+            from_jid "" body "" server_status "" notice $notice]
+        if {[catch {
+            set inserted [dict get [$client message messagestore store [list $msg]] inserted]
+            if {[llength $inserted]} {
+                $client emit message <New> -jid $jid \
+                    -message [lindex [$client message messagestore get ids $jid $inserted] 0]
+                $client message EmitTail $jid
+            }
+        } err]} {
+            jlog warn "roster: the $kind notice for $jid was not stored: $err"
+        }
+    }
+
+    # Their request, as a notice, unless it is the one the chat holds.
+    method RequestNotice {jid status nick} {
+        set last [$self LastNotice $jid]
+        if {[dict getdef $last type ""] eq "subscription_request"
+                && [dict getdef $last status ""] eq $status} return
+        $self Notice $jid subscription_request status $status nick $nick
+    }
+
+    # They accepted our request: said once, and not after we accepted theirs.
+    method AcceptedNotice {jid} {
+        if {[[$self S] roster_item [$self A] $jid] eq ""} return
+        set last [dict getdef [$self LastNotice $jid] type ""]
+        if {$last in {subscription_approved subscription_accepted}} return
+        $self Notice $jid subscription_accepted
     }
 
     # Whether we have $jid's presence or asked for it: a roster item at to
@@ -641,12 +709,12 @@ snit::type tacky_roster {
             if {[$self TakeExpected $bare]} {
                 # An inviter whose invitation we accepted asks back.
                 set preauth expected
-                $self approve -jid $bare -reciprocate 0
+                $self Grant $bare
             } elseif {$token ne "" && [$self TakeInvite $token]} {
                 # Ours: they were invited, so approve, add them, and ask for
                 # their presence back, all without a question.
                 set preauth token
-                $self approve -jid $bare -reciprocate 0
+                $self Grant $bare
                 set nameArgs {}
                 if {$nick ne ""} { lappend nameArgs -name $nick }
                 $self item -jid $bare {*}$nameArgs
@@ -656,7 +724,7 @@ snit::type tacky_roster {
                 # pre-approved): the other half of a contact both sides
                 # want, answered without a second question (since 1.2.23).
                 set preauth asked
-                $self approve -jid $bare -reciprocate 0
+                $self Grant $bare
             } elseif {[$self TransportAsks $bare]} {
                 # A subscribed transport's user (XEP-0100): approved without a
                 # question only once the domain says it is a gateway (disco
@@ -679,7 +747,7 @@ snit::type tacky_roster {
     # yes): the gateway asks on its users' behalf, so approve, and ask back
     # unless we already have or asked for their presence, so it ends at both.
     method TransportApprove {bare nick status} {
-        $self approve -jid $bare -reciprocate 0
+        $self Grant $bare
         set item [[$self S] roster_item [$self A] $bare]
         if {$item eq "" || ([dict get $item subscription] ni {to both}
                 && [dict get $item ask] ne "subscribe")} {
@@ -735,8 +803,10 @@ snit::type tacky_roster {
             }
             set AskedAt($bare) [list $sig $now]
             if {[array size AskedAt] > $AskedMax} { $self PruneAsked $now $bare }
+            $self RequestNotice $bare $status $nick
         } else {
             unset -nocomplain AskedAt($bare)
+            if {$type_ eq "subscribed"} { $self AcceptedNotice $bare }
         }
         $client emit roster <Subscribe> -jid $bare -type $type_ \
             -nick $nick -status $status -preauth [expr {$preauth ne ""}] -reason $preauth

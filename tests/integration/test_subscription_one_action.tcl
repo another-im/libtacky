@@ -39,6 +39,17 @@ namespace eval ::test::subone {
         if {[catch {[tacky client $acc] roster subscription -jid $jid} s]} { return "" }
         return $s
     }
+    # The subscription notices of $acc's chat with $jid: {type body} each.
+    proc notices {acc jid} {
+        set out {}
+        foreach m [dict get [[tacky client $acc] message messagestore get latest $jid] messages] {
+            set c [dict get $m content]
+            if {[string match subscription_* [dict get $c type]]} {
+                lappend out [list [dict get $c type] [dict get $c body]]
+            }
+        }
+        return $out
+    }
     proc heard {ev} {
         lappend ::test::subone::said [list [dict get $ev -acc] [dict get $ev -jid] \
             [dict get $ev -type] [dict get $ev -preauth] [dict get $ev -reason]]
@@ -77,7 +88,7 @@ test subone-add-then-accept-once-is-both \
         namespace upvar ::test::subone A A B B TIMEOUT TIMEOUT said said
         set pre [expr {"urn:xmpp:features:pre-approval" in [[tacky client $A] conn features]}]
         # A: one action.
-        tacky roster add -acc $A -jid $B -name Bee
+        tacky roster add -acc $A -jid $B -name Bee -status "hi, it is A"
         ::test::subone::until {[llength [lsearch -all -inline -index 0 $said $B]] > 0} $TIMEOUT
         set askB [lsearch -inline -index 0 $said $B]
         # B: one action, on the request it was shown.
@@ -90,7 +101,12 @@ test subone-add-then-accept-once-is-both \
             if {[lindex $e 2] ne "subscribe" || [lindex $e 3]} continue
             set e
         }]
-        list $pre [lrange $askB 1 3] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA
-    } -result [list 1 [list subonea@example.local subscribe 0] 1 both both {}]
+        # The chats say it in rows (since 1.2.23): B's the request with its
+        # line and that B accepted it; A's that B added A.
+        list $pre [lrange $askB 1 4] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA \
+            [::test::subone::notices $B $A] [::test::subone::notices $A $B]
+    } -result [list 1 [list subonea@example.local subscribe 0 {}] 1 both both {} \
+        {{subscription_request {Subscription request: hi, it is A}} {subscription_approved {Contact request accepted}}} \
+        {{subscription_accepted {Added to contacts}}}]
 
 cleanupTests

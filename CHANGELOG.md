@@ -13,6 +13,14 @@ Host-visible
   we see, asked first or pre-approved is answered here without a question
   (`roster <Subscribe>` preauth 1, reason `asked`; never one the account
   blocks, never a stranger). A adds, B accepts once: both read both.
+- A contact request is a row of the chat (since 1.2.23; the user's ruling
+  of 2026-11-18): notices `subscription_request` (with the request's
+  line, `status`, which `roster add -status` sends), `subscription_approved`
+  ("Contact request accepted", our `approve`) and `subscription_accepted`
+  ("Added to contacts", their answer to ours). Unlike other notices they
+  date and preview the chat, so it stays in the chat list once answered;
+  a request the server repeats at each login is one row; none for a
+  gateway's user or a request answered unasked.
 - Room read markers go to private rooms alone by default (since
   1.2.22): a room gets our XEP-0333 `displayed` when its disco#info
   says members-only and non-anonymous, as Conversations does; a room at

@@ -673,3 +673,60 @@ test roster-asked-back-never-a-stranger-or-blocked {a stranger, an item at none 
         update idletasks
         list [llength [lsearch -all -index 0 [roster_written_types] presence]] $::evs
     } -result {0 {{eve@example.com 0} {none@example.com 0} {from@example.com 0} {blk@example.com 0}}}
+
+# -- Subscription notices (since 1.2.23, the user's ruling of 2026-11-18) -----
+#
+# A contact request and its answer are rows of the chat (notices), which
+# date and preview it, so the chat stays in the list once answered.
+
+proc roster_notices {jid} {
+    set out {}
+    foreach m [dict get [$::_client message messagestore get latest $jid] messages] {
+        set c [dict get $m content]
+        if {[string match subscription_* [dict get $c type]]} {
+            lappend out [list [dict get $c type] [dict get $c body]]
+        }
+    }
+    return $out
+}
+
+test roster-request-is-a-notice-row {a request asked of the host is a row of the chat, with its line; the server's repeat at a login is not a second; accepting adds "Contact request accepted"} \
+    {*}$roster_common \
+    -body {
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res { j status -body "it's Bob" }]
+        # The server repeats the open request at the next login, past the
+        # repeat window: the row stays one.
+        array unset [$::_client roster info vars AskedAt]
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res { j status -body "it's Bob" }]
+        set before [roster_notices bob@example.com]
+        tacky roster approve -acc user@example.com -jid bob@example.com
+        list $before [roster_notices bob@example.com] \
+            [dict get [$::_client chatlist EntryFor bob@example.com] last_message content type]
+    } -result {{{subscription_request {Subscription request: it's Bob}}} {{subscription_request {Subscription request: it's Bob}} {subscription_approved {Contact request accepted}}} subscription_approved}
+
+test roster-accepted-notice-once {their subscribed to our request is "Added to contacts", once; not after we accepted theirs; not for a stranger or a gateway's user} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid alice@example.com -subscription none -ask subscribe]
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $_client.conn feed [j presence -type subscribed -from alice@example.com]
+        $_client.conn feed [j presence -type subscribed -from alice@example.com]
+        $_client.conn feed [j presence -type subscribed -from eve@example.com]
+        $_client.conn feed [j presence -type subscribed -from 5@gw.example.org]
+        # Bob asked, we accepted: his subscribed back says nothing more.
+        $_client.conn feed [j presence -type subscribe -from bob@example.com]
+        tacky roster approve -acc user@example.com -jid bob@example.com
+        $::_client roster StoreItem [j item -jid bob@example.com -subscription from -ask subscribe]
+        $_client.conn feed [j presence -type subscribed -from bob@example.com]
+        list [roster_notices alice@example.com] [roster_notices eve@example.com] \
+            [roster_notices 5@gw.example.org] [lmap n [roster_notices bob@example.com] { lindex $n 0 }]
+    } -result {{{subscription_accepted {Added to contacts}}} {} {} {subscription_request subscription_approved}}
+
+test roster-no-notice-for-unasked-or-one-way {a request answered unasked leaves no row; a grant with no request waiting says nothing} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid to@example.com -subscription to]
+        $_client.conn feed [j presence -type subscribe -from to@example.com]
+        tacky roster approve -acc user@example.com -jid carol@example.com -reciprocate 0
+        list [roster_notices to@example.com] [roster_notices carol@example.com]
+    } -result {{} {}}
