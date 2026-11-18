@@ -193,6 +193,10 @@ USERS=(
   "carbb:carbbpass"
   "delaya:delayapass"
   "delayb:delaybpass"
+  # test_clock_skew.tcl: the device two minutes fast, on no other
+  # suite's roster or archive.
+  "skewa:skewapass"
+  "skewb:skewbpass"
   # Suites that met an earlier suite's romeo or juliet on a rig running
   # the whole tree (a dropped link's session kept for resumption, an OMEMO
   # device left in a list), each on a pair of its own (2026-11-07):
