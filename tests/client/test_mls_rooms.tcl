@@ -568,6 +568,24 @@ test mls-a-welcome-before-the-room-is-joined-waits-for-the-join {a welcome that 
         list $before [dict get [$::_client mls status -jid $room] members]
     } -result {0 2}
 
+test mls-stray-pre-join-welcomes-evict-only-their-senders-own {welcomes for rooms not known yet are held per sender: one account naming many rooms keeps its latest few and evicts nothing of another's, so the member's welcome that came first is still taken once its room is joined} \
+    -constraints mls {*}$mls_env -body {
+        ::drafts_h::up $::_client $::acc phone
+        set peer [mls_peer [mls_other $acc 777]]
+        set kps [mls_own_kps]
+        mls create $peer $room
+        lassign [mls add $peer $room [lindex $kps 0]] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        for {set i 0} {$i < 70} {incr i} {
+            mls_welcome $w eve@example.com/x room$i@conference.example.com
+        }
+        mls_settle
+        mls_in_room $room
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        dict get [$::_client mls status -jid $room] members
+    } -result 2
+
 test mls-a-rejoin-takes-only-a-welcome-that-carries-the-group-on {a device that missed a commit says rejoin; a welcome then is taken only from one of its group's leaves and for a later epoch: a fresh group of another device of the member's is refused, the group kept; the welcome of the member that took its old leaf out and added it anew is taken, and it reads that member again} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

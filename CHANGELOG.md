@@ -136,6 +136,9 @@ Host-visible
   lifetime) is retracted and replaced at the next top-up, so an adder
   does not find only expired ones and fall back to the last-resort
   package (mls-0.md §3.2).
+- MLS: welcomes for a room not joined yet are held per sender (four
+  rooms each, 64 in all) instead of in one 16-room list, so one account
+  naming many rooms no longer pushes a member's welcome out.
 - urn:tacky:history-transfer:0 (new module `historytransfer`, spec
   docs/protocol/history-transfer-0.md): a device of the account that
   read the OMEMO history hands it to another device of the account

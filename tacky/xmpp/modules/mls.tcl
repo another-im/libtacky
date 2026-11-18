@@ -172,7 +172,11 @@ snit::type tacky_mls {
     variable Pins {}
     variable PinSerial 0
     # Welcomes to a room this client is not in yet (offline storage comes
-    # before the joins): room -> {msgNode mls bytes}, the latest, WAIT_MAX rooms.
+    # before the joins): {room sender} -> {msgNode mls bytes}, the latest
+    # of each sender for each room; WAIT_PER_SENDER rooms a sender (its
+    # oldest out first) and WAIT_MAX in all (R13-MLS-13: the room unknown,
+    # nobody's membership can be checked yet, so one sender naming many
+    # rooms evicts only its own).
     variable Waiting {}
     # Bundle fetches for a group's leaves whose OMEMO key is not pinned
     # here: JID/device -> pending (with its timer) or done (fetched, still
@@ -182,7 +186,8 @@ snit::type tacky_mls {
     # the fetch ends: ciphertext hash -> {got room node jid dev}.
     variable Unpinned {}
     typevariable UNPINNED_MAX 64
-    typevariable WAIT_MAX 16
+    typevariable WAIT_MAX 64
+    typevariable WAIT_PER_SENDER 4
 
     constructor args {
         $self configurelist $args
@@ -483,10 +488,11 @@ snit::type tacky_mls {
 
     method OnJoined {args} {
         set room [jid norm [dict getdef $args -jid ""]]
-        if {![dict exists $Waiting $room]} return
-        set w [dict get $Waiting $room]
-        dict unset Waiting $room
-        if {[$self Usable] && ![catch {$self Device}]} { $self OnWelcome {*}$w }
+        set ws [dict filter $Waiting script {k v} { expr {[lindex $k 0] eq $room} }]
+        if {![dict size $ws]} return
+        foreach k [dict keys $ws] { dict unset Waiting $k }
+        if {![$self Usable] || [catch {$self Device}]} return
+        dict for {k w} $ws { $self OnWelcome {*}$w }
     }
 
     method OnMembersChanged {args} {
@@ -1688,9 +1694,12 @@ snit::type tacky_mls {
         if {$room eq "" || [catch {jid norm $room} room]} return
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} return
         if {[catch {$client muc IsKnown $room} known] || !$known} {
-            dict unset Waiting $room
-            dict set Waiting $room [list $msgNode $mls $bytes]
-            if {[dict size $Waiting] > $WAIT_MAX} { set Waiting [dict remove $Waiting [lindex [dict keys $Waiting] 0]] }
+            set k [list $room $from]
+            dict unset Waiting $k
+            dict set Waiting $k [list $msgNode $mls $bytes]
+            set mine [lmap key [dict keys $Waiting] { if {[lindex $key 1] ne $from} continue; set key }]
+            if {[llength $mine] > $WAIT_PER_SENDER} { dict unset Waiting [lindex $mine 0] }
+            if {[dict size $Waiting] > $WAIT_MAX} { dict unset Waiting [lindex [dict keys $Waiting] 0] }
             return
         }
         if {[catch {tacky::mls::call welcome_sender $Dev $bytes $room} sender]} {
