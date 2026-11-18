@@ -213,24 +213,42 @@ snit::type tacky_stories {
         catch {$client pte_seal publish stories-viewed}
     }
 
-    # {ts xml}: every viewed story not expired, with its expiry.
+    # {ts xml}: the viewed stories not expired, with their expiries, at most
+    # MaxSeen of them by Bounded's rule (the reader's: a list longer than
+    # the reader keeps would have it publish what it dropped, R13-XEP-4).
     method ViewedItem {} {
         $self Load
         set now [Now]
+        set live [dict filter $Viewed script {key at} { expr {$at > $now} }]
         list [$self viewedTs] [::tacky::core::xml::write [j stories -ns $NS_VIEWED {
-            dict for {key at} $Viewed {
-                if {$at <= $now} continue
+            dict for {key at} [Bounded $live $MaxSeen] {
                 lassign $key jid id
                 j story -jid $jid -id $id -expires $at
             }
         }]]
     }
 
+    # The views of $views kept when there are more than $max: the latest to
+    # expire, ties by key (stories-viewed-0.md §6), so every device bounds
+    # the same set the same way.
+    proc Bounded {views max} {
+        if {[dict size $views] <= $max} { return $views }
+        set order [lsort -integer -decreasing -index 1 \
+            [lsort -index 0 [lmap {key at} $views { list $key $at }]]]
+        set out {}
+        foreach pair [lrange $order 0 $max-1] { dict set out {*}$pair }
+        return $out
+    }
+
     # Another device's newer list: its entries joined to ours (a view is
-    # never taken back), each until its expiry, at most a week ahead; one
-    # whose jid is no bare JID, whose id is empty or whose expiry passed is
-    # left out. 1 when ours holds one the list lacks, so ours goes up again
-    # (stamped past the list's); an error for XML that is no such list.
+    # never taken back; one both hold keeps the later expiry), each until
+    # its expiry, at most a week ahead, the whole bounded as ViewedItem
+    # bounds it; one whose jid is no bare JID, whose id is empty or whose
+    # expiry passed is left out. 1 when what ours keeps holds a view the
+    # list lacks or has a later expiry for, so ours goes up again (stamped
+    # past the list's); never for a view the bound dropped, so two devices
+    # agree after one round (R13-XEP-4). An error for XML that is no such
+    # list.
     method ApplyViewedItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
                 || [dict get $node tag] ne "stories" || [dict get $node ns] ne $NS_VIEWED} {
@@ -245,22 +263,33 @@ snit::type tacky_stories {
             set at [xsearch $st -get @expires]
             if {$id eq "" || [string length $id] > 256 || ![jid valid $jid] || [jid resource $jid] ne ""} continue
             if {![string is entier -strict $at] || $at <= $now} continue
-            if {[dict size $theirs] >= $MaxSeen} break
-            dict set theirs [list [jid norm $jid] $id] [expr {min($at, $now + $MaxExpire)}]
-        }
-        set extra 0
-        dict for {key at} $Viewed {
-            if {$at > $now && ![dict exists $theirs $key]} { set extra 1 }
-        }
-        set changed 0
-        dict for {key at} $theirs {
-            if {![dict exists $Viewed $key]} {
-                dict set Viewed $key $at
-                set changed 1
-                if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+            set key [list [jid norm $jid] $id]
+            set at [expr {min($at, $now + $MaxExpire)}]
+            if {![dict exists $theirs $key] || [dict get $theirs $key] < $at} {
+                dict set theirs $key $at
             }
         }
-        if {$changed} { $self Save viewed seen }
+        set theirs [Bounded $theirs $MaxSeen]
+        set merged [dict filter $Viewed script {key at} { expr {$at > $now} }]
+        dict for {key at} $theirs {
+            if {![dict exists $merged $key] || [dict get $merged $key] < $at} {
+                dict set merged $key $at
+            }
+        }
+        set merged [Bounded $merged $MaxSeen]
+        set extra 0
+        dict for {key at} $merged {
+            if {![dict exists $theirs $key] || [dict get $theirs $key] < $at} { set extra 1; break }
+        }
+        set changed [expr {[dict size $merged] != [dict size $Viewed]}]
+        dict for {key at} $merged {
+            if {![dict exists $Viewed $key] || [dict get $Viewed $key] != $at} { set changed 1 }
+            if {![dict exists $Viewed $key] && [dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+        }
+        if {$changed} {
+            set Viewed $merged
+            $self Save viewed seen
+        }
         $self SetViewedTs [expr {$extra ? $ts + 1 : $ts}]
         return $extra
     }
@@ -338,10 +367,7 @@ snit::type tacky_stories {
         dict for {key at} $Viewed {
             if {$at <= $now} { dict unset Viewed $key }
         }
-        if {[dict size $Viewed] > $MaxSeen} {
-            set order [lsort -integer -index 1 [lmap {k at} $Viewed { list $k $at }]]
-            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Viewed [lindex $pair 0] }
-        }
+        set Viewed [Bounded $Viewed $MaxSeen]
     }
 
     # Every kept story whose expiry has come goes from the store and is told

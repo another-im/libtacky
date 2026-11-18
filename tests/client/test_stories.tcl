@@ -324,3 +324,65 @@ test stories-a-story-that-expired-while-away-is-told-at-ready \
             [[$::_client store] module_get_text [$::_client account_id] stories seen]
     } -result {{{-jid alice@test.example.com -id a9}} {}}
 
+
+# R13-XEP-4: the writer wrote every view and the reader kept the first 512
+# in document order, then counted what it dropped itself as missing from
+# the list: two devices over the cap published to each other for good.
+proc st_views {n {prefix v} {base 3600}} {
+    set now [clock seconds]
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        dict set out [list alice@test.example.com $prefix$i] [expr {$now + $base + $i}]
+    }
+    return $out
+}
+proc st_viewed_xml {views} {
+    ::tacky::core::xml::write [j stories -ns urn:tacky:stories-viewed:0 {
+        dict for {key at} $views {
+            lassign $key jid id
+            j story -jid $jid -id $id -expires $at
+        }
+    }]
+}
+proc st_snapshot_size {} {
+    set n [::tacky::core::xml::parse [lindex [$::_client.stories ViewedItem] 1]]
+    llength [xsearch $n story]
+}
+
+test stories-a-viewed-list-over-the-cap-does-not-go-up-again \
+    {a list of 600 views applied over the same 600 here is answered with no publish (since 1.3.0, R13-XEP-4): the reader bounds the list as the writer does, the 512 latest to expire, and what the bound dropped is not "ours, missing from theirs"; the list written holds at most 512} \
+    {*}$common -body {
+        $::_client.stories Load
+        set views [st_views 600]
+        set [$::_client.stories info vars Viewed] $views
+        set extra [$::_client.stories ApplyViewedItem 10 [st_viewed_xml $views] user@test.example.com/other]
+        list $extra [st_snapshot_size] [dict size [set [$::_client.stories info vars Viewed]]]
+    } -result {0 512 512}
+
+test stories-two-devices-over-the-cap-agree-after-one-round \
+    {device A holds 600 views, B 512 of them and one of its own: B takes A's list, sends its own up once, A takes that with no answer, and B then takes A's again with none (R13-XEP-4)} \
+    {*}$common -body {
+        $::_client.stories Load
+        set a [st_views 600]
+        # A: what this device would hold as the other side, written as A's
+        # writer bounds it.
+        set aList [dict create]
+        foreach key [lrange [lsort -command {apply {{x y} {
+            expr {[dict get $::st_a $y] - [dict get $::st_a $x]}
+        }}} [dict keys [set ::st_a $a]]] 0 511] { dict set aList $key [dict get $a $key] }
+        set b [dict filter $a script {key at} { expr {[string range [lindex $key 1] 1 end] < 512} }]
+        dict set b [list alice@test.example.com b1] [expr {[clock seconds] + 7200}]
+        set [$::_client.stories info vars Viewed] $b
+        set first [$::_client.stories ApplyViewedItem 10 [st_viewed_xml $aList] user@test.example.com/a]
+        set bList [lindex [$::_client.stories ViewedItem] 1]
+        # A takes B's list: its own 600 joined with b1, bounded: the same
+        # set B now holds, so A publishes nothing. Played here as this
+        # device again, holding A's views.
+        set kept [set [$::_client.stories info vars Viewed]]
+        set [$::_client.stories info vars Viewed] $a
+        set back [$::_client.stories ApplyViewedItem 12 $bList user@test.example.com/b]
+        set aNow [set [$::_client.stories info vars Viewed]]
+        set [$::_client.stories info vars Viewed] $kept
+        set again [$::_client.stories ApplyViewedItem 14 [lindex [$::_client.stories ViewedItem] 1] user@test.example.com/a]
+        list $first $back $again [expr {[lsort [dict keys $aNow]] eq [lsort [dict keys $kept]]}]
+    } -result {1 0 0 1}

@@ -232,7 +232,8 @@ Host-visible
 - `stories mark_viewed` is the account's: views go to its other devices
   through a sealed list of ours, `urn:tacky:stories-viewed:0`
   (docs/protocol/stories-viewed-0.md), joined by union, each until its
-  story expires.
+  story expires, at most 512 written and read (the latest to expire), so
+  two devices over that agree after one round.
 - `stories <Retracted>` also tells a kept story that expired, at its
   expiry or at the first `<Ready>` after it.
 - XEP-0482: an invite to a direct Jingle session (`<invite><jingle
