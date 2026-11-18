@@ -350,6 +350,13 @@ Host-visible
   the clear (mls-0.md §3.3).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
+- `message send_file -animation 1` and an album file's `animation` 1 send
+  a GIF, WebM or MP4 as an animation: its share's XEP-0446 `<file/>`
+  carries `<animation xmlns='urn:tacky:animation:0'/>` (animation-0.md),
+  in the clear or inside OMEMO, and our row is `kind` `animation`. Any
+  other media type is refused in words; nothing is converted. A Telegram
+  secret chat sends it as an animated document; Matrix and mail chats send
+  the plain file.
 
 Internal
 - `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
