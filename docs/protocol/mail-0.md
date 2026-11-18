@@ -1,6 +1,6 @@
 # urn:tacky:mail:0 — Delta Chat (chatmail) mail relayed by a gateway
 
-Status: Implemented on the device (since 1.3.0); the gateway is deltagram. Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
+Status: Implemented on the device (since 1.3.0); the gateway is a server-side component of the domain. Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
 `tacky/xmpp/chatmail/` (the chatmail MIME, Autocrypt, SecureJoin and groups,
 no XMPP), `tacky/xmpp/modules/ox.tcl` (the user's OpenPGP key, XEP-0373),
 `tacky::crypto::openpgp` (the cryptography). A gateway that relays this
@@ -56,14 +56,14 @@ from `<group>@D/<nick>` for a group mail (the room's occupants; the sender's
 address is `<mail from>`, never the nick).
 
 ```xml
-<message type='chat' from='bob\40example.org@delta.another.im' to='ann@another.im'
+<message type='chat' from='bob\40example.org@delta.example.net' to='ann@example.net'
          id='Mr.Xa7…@example.org'>
   <mail xmlns='urn:tacky:mail:0' id='Mr.Xa7…@example.org' from='bob@example.org'
         date='2026-11-17T12:00:00Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
-    <to>ann@another.im</to>
+    <to>ann@example.net</to>
     <header name='Autocrypt'>addr=bob@example.org; prefer-encrypt=mutual; keydata=…</header>
     <header name='Chat-Version'>1.0</header>
-    <header name='In-Reply-To'>Mr.Abc…@another.im</header>
+    <header name='In-Reply-To'>Mr.Abc…@example.net</header>
     <auth spf='pass' dkim='pass' domain='example.org'/>
     <encrypted>base64 of the OpenPGP message</encrypted>
   </mail>
@@ -119,15 +119,15 @@ A `<message>` from the user's device to the contact's JID (`type='chat'`)
 or the room (`type='groupchat'`):
 
 ```xml
-<message type='chat' to='bob\40example.org@delta.another.im' id='Mr.Qz9…@another.im'>
-  <mail xmlns='urn:tacky:mail:0' id='Mr.Qz9…@another.im'>
+<message type='chat' to='bob\40example.org@delta.example.net' id='Mr.Qz9…@example.net'>
+  <mail xmlns='urn:tacky:mail:0' id='Mr.Qz9…@example.net'>
     <to>bob@example.org</to>
     <header name='In-Reply-To'>Mr.Xa7…@example.org</header>
     <header name='References'>Mr.Xa7…@example.org</header>
     <encrypted>base64 of the OpenPGP message</encrypted>
   </mail>
   <encryption xmlns='urn:xmpp:eme:0' namespace='urn:xmpp:openpgp:0' name='OpenPGP'/>
-  <origin-id xmlns='urn:xmpp:sid:0' id='Mr.Qz9…@another.im'/>
+  <origin-id xmlns='urn:xmpp:sid:0' id='Mr.Qz9…@example.net'/>
   <request xmlns='urn:xmpp:receipts'/>
   <store xmlns='urn:xmpp:hints'/>
 </message>

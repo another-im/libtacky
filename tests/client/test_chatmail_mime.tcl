@@ -95,22 +95,22 @@ test chatmail-read-a-protected-reply-with-a-file {
         [lmap f [dict get $r files] { list [dict get $f name] [dict get $f mime] [string length [dict get $f data]] }] \
         [string length [dict get $r user_avatar]] [dict get $r request_mdn] [llength [dict get $r gossip]] \
         [dict get $r protected]
-} -result [list Mr.aB3dE6gH9jK@example.org {name {Bob Example} addr bob@example.org} ann@another.im \
+} -result [list Mr.aB3dE6gH9jK@example.org {name {Bob Example} addr bob@example.org} ann@example.net \
     1794909600 {Message from Bob Example} "Sure, let's meet at noon. =" "what about\ntomorrow?" \
-    Mr.Qz9rT2wX5yZ@another.im {{map.png image/png 16}} 8 1 1 1]
+    Mr.Qz9rT2wX5yZ@example.net {{map.png image/png 16}} 8 1 1 1]
 
 test chatmail-read-a-reaction {
     Content-Disposition: reaction is an RFC 9078 reaction to In-Reply-To
 } -body {
     set r [$::t::C read [::t::fixture reaction.eml]]
     list [dict get $r is_reaction] [dict get $r reaction] [dict get $r in_reply_to] [dict get $r text]
-} -result [list 1 [list 👍] Mr.Qz9rT2wX5yZ@another.im ""]
+} -result [list 1 [list 👍] Mr.Qz9rT2wX5yZ@example.net ""]
 
 test chatmail-read-an-mdn {
     multipart/report disposition-notification names the message displayed
 } -body {
     dict get [$::t::C read [::t::fixture mdn.eml]] mdn_for
-} -result Mr.Qz9rT2wX5yZ@another.im
+} -result Mr.Qz9rT2wX5yZ@example.net
 
 test chatmail-read-a-member-added {
     a group message: the id, the name decoded, the member added
@@ -118,7 +118,7 @@ test chatmail-read-a-member-added {
     set r [$::t::C read [::t::fixture group-member-added.eml]]
     set g [dict get $r group]
     list [dict get $g id] [dict get $g name] [dict get $g member_added] [dict get $r to] [dict get $r text]
-} -result [list 12345uvwxyZ "My Grüppe" dave@example.com {ann@another.im bob@example.org dave@example.com} "I added dave@example.com."]
+} -result [list 12345uvwxyZ "My Grüppe" dave@example.com {ann@example.net bob@example.org dave@example.com} "I added dave@example.com."]
 
 test chatmail-read-a-vc-request {
     the cleartext first step: request with the INVITENUMBER, whatever Secure-Join says
@@ -133,22 +133,22 @@ test chatmail-read-a-vc-request {
 test chatmail-compose-protects-every-header {
     the top entity carries protected-headers v1 and hp cipher, From with its name, the HP-Outer copies, Chat-Version; the cleartext form lists only the whitelisted headers
 } -body {
-    set c [$::t::C compose {from {name "Ann Ä" addr ann@another.im} to {bob@example.org}
-        msgid Mr.x1x2x3x4x5x6@another.im date 1794909600 text "hi" in_reply_to Mr.p@example.org
-        request_mdn 1 autocrypt "addr=ann@another.im; keydata=AAAA"}]
+    set c [$::t::C compose {from {name "Ann Ä" addr ann@example.net} to {bob@example.org}
+        msgid Mr.x1x2x3x4x5x6@example.net date 1794909600 text "hi" in_reply_to Mr.p@example.org
+        request_mdn 1 autocrypt "addr=ann@example.net; keydata=AAAA"}]
     set e [$::t::M parse [dict get $c message]]
     list [dict get $e params protected-headers] [dict get $e params hp] \
         [$::t::M address [$::t::M header $e From]] [$::t::M headers $e HP-Outer] \
         [$::t::M header $e Chat-Version] [lmap h [dict get $c headers] { lindex $h 0 }] \
         [string match "Content-Type: text/plain*" [dict get $c body]]
-} -result [list v1 cipher {{Ann Ä} ann@another.im} \
-    {{Message-ID: <Mr.x1x2x3x4x5x6@another.im>} {Subject: [...]} {To: "hidden-recipients": ;}} \
+} -result [list v1 cipher {{Ann Ä} ann@example.net} \
+    {{Message-ID: <Mr.x1x2x3x4x5x6@example.net>} {Subject: [...]} {To: "hidden-recipients": ;}} \
     1.0 {Chat-Version In-Reply-To References Chat-Disposition-Notification-To} 1]
 
 test chatmail-compose-read-round-trips {
     text with a quote, a sticker file, voice, an edit, a deletion, a reaction, an MDN and a group change all read back as written
 } -body {
-    set base {from {name Ann addr ann@another.im} to {bob@example.org} msgid Mr.r0und7r1p0@another.im date 1794909600}
+    set base {from {name Ann addr ann@example.net} to {bob@example.org} msgid Mr.r0und7r1p0@example.net date 1794909600}
     set out {}
     set r [$::t::C read [dict get [$::t::C compose [dict merge $base {text "yes\n-- not a footer?" quote "q1\nq2" in_reply_to Mr.t@example.org}]] message]]
     lappend out [dict get $r text] [dict get $r quote]
@@ -156,9 +156,9 @@ test chatmail-compose-read-round-trips {
     lappend out [dict get $r sticker] [lmap f [dict get $r files] { dict get $f name }]
     set r [$::t::C read [dict get [$::t::C compose [dict merge $base {voice 1 duration 4200 files {{name v.opus mime audio/ogg data OggS}}}]] message]]
     lappend out [dict get $r voice] [dict get $r duration]
-    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {edit_of Mr.old@another.im in_reply_to Mr.old@another.im text "fixed"}]] message]]
+    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {edit_of Mr.old@example.net in_reply_to Mr.old@example.net text "fixed"}]] message]]
     lappend out [dict get $r edit_of] [dict get $r text]
-    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {delete_of {Mr.gone@another.im}}]] message]]
+    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {delete_of {Mr.gone@example.net}}]] message]]
     lappend out [dict get $r delete_of]
     set r [$::t::C read [dict get [$::t::C compose [dict merge $base {reaction {❤️} in_reply_to Mr.t@example.org}]] message]]
     lappend out [dict get $r reaction] [dict get $r is_reaction]
@@ -166,20 +166,20 @@ test chatmail-compose-read-round-trips {
     lappend out [dict get $r is_reaction] [dict get $r reaction]
     set r [$::t::C read [dict get [$::t::C compose [dict merge $base {mdn_for Mr.t@example.org}]] message]]
     lappend out [dict get $r mdn_for]
-    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {group {id abcdefghijk name "Team"} member_removed carol@example.net text "bye carol" msgid Gr.abcdefghijk.x1@another.im}]] message]]
+    set r [$::t::C read [dict get [$::t::C compose [dict merge $base {group {id abcdefghijk name "Team"} member_removed carol@example.com text "bye carol" msgid Gr.abcdefghijk.x1@example.net}]] message]]
     lappend out [dict get $r group id] [dict get $r group name] [dict get $r group member_removed]
     set r [$::t::C read [dict get [$::t::C compose [dict merge $base {location {lat 52.5 lon 13.4} text "here"}]] message]]
     lappend out [dict get $r location]
     set out
-} -result [list "yes\n-- not a footer?" "q1\nq2" 1 s.webp 1 4200 Mr.old@another.im fixed Mr.gone@another.im \
-    [list ❤️] 1 1 {} Mr.t@example.org abcdefghijk Team carol@example.net {lat 52.500000 lon 13.400000}]
+} -result [list "yes\n-- not a footer?" "q1\nq2" 1 s.webp 1 4200 Mr.old@example.net fixed Mr.gone@example.net \
+    [list ❤️] 1 1 {} Mr.t@example.org abcdefghijk Team carol@example.com {lat 52.500000 lon 13.400000}]
 
 test chatmail-read-a-vcard-teaches-a-key {
     a contact card attachment: EMAIL, FN and KEY read; the card is a file as well
 } -body {
     set key [binary format c* {1 2 3 4}]
     set card "BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:Eve@Example.org\r\nFN:Eve\\, E.\r\nKEY:data:application/pgp-keys;base64,[binary encode base64 $key]\r\nEND:VCARD\r\n"
-    set r [$::t::C read [dict get [$::t::C compose [dict create from {addr ann@another.im} msgid Mr.vc4rdvc4rd@another.im \
+    set r [$::t::C read [dict get [$::t::C compose [dict create from {addr ann@example.net} msgid Mr.vc4rdvc4rd@example.net \
         files [list [list name eve.vcf mime text/vcard data $card]]]] message]]
     set v [lindex [dict get $r vcards] 0]
     list [dict get $v email] [dict get $v fn] [expr {[dict get $v key] eq $key}] [llength [dict get $r files]]
@@ -240,14 +240,14 @@ test chatmail-securejoin-codes-round-trip {
     a contact code and a group code, OPENPGP4FPR and i.delta.chat, parse back; names with spaces and non-ASCII survive
 } -body {
     set fpr [string repeat AB12 10]
-    set c [$::t::S code -fpr $fpr -addr ann@another.im -name "Ann Ä" -inv inv12345678 -auth auth1234567]
-    set g [$::t::S link -fpr $fpr -addr ann@another.im -inv inv12345678 -auth auth1234567 -group "Our Team" -gid abcdefghijk]
+    set c [$::t::S code -fpr $fpr -addr ann@example.net -name "Ann Ä" -inv inv12345678 -auth auth1234567]
+    set g [$::t::S link -fpr $fpr -addr ann@example.net -inv inv12345678 -auth auth1234567 -group "Our Team" -gid abcdefghijk]
     set pc [$::t::S parse $c]
     set pg [$::t::S parse $g]
     list $c [dict get $pc name] [dict get $pc inv] [dict get $pc auth] [dict get $pc v3] \
         [dict get $pg gid] [dict get $pg group] [dict get $pg addr] [dict get $pg fpr]
-} -result [list "OPENPGP4FPR:[string repeat AB12 10]#a=ann%40another.im&n=Ann+%C3%84&i=inv12345678&s=auth1234567" \
-    "Ann Ä" inv12345678 auth1234567 0 abcdefghijk "Our Team" ann@another.im [string repeat AB12 10]]
+} -result [list "OPENPGP4FPR:[string repeat AB12 10]#a=ann%40example.net&n=Ann+%C3%84&i=inv12345678&s=auth1234567" \
+    "Ann Ä" inv12345678 auth1234567 0 abcdefghijk "Our Team" ann@example.net [string repeat AB12 10]]
 
 test chatmail-securejoin-parse-delta-chat-codes {
     Delta Chat's v3 link with i= reads as classic; %23 for #; a code with no INVITENUMBER is v3 only; garbage and broadcasts are refused

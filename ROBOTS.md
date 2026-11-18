@@ -440,8 +440,15 @@ notice), the mtproto and matrixrtc modules are not installed (as mtproto in
 the browser worker: no `urn:tacky:matrix-rtc:0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
-`test_matrixrtc_off.tcl`). The rig's `device-nortc` profile (design §7) is
-the server lane's.
+`test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
+feature of tacky-crypto, not a binding, so its ensemble is there in every
+build and `openpgp available` says 0: the ox and chatmail modules stay,
+advertise neither `urn:tacky:mail:0` nor the key list's `+notify`, keep a
+mail as the `unreadable:urn:xmpp:openpgp:0` notice, and answer `{TACKY
+NOT_BUILT openpgp}` to each verb that needs a key (ox `ensure`, `backup`,
+`restore`; chatmail `invite`, `join` and the group verbs), while `status`
+and the other reads answer with `built` 0. The rig's `device-nortc` profile
+(design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
 by the OMEMO identity, so without OMEMO they are not synced. A suite that
@@ -781,10 +788,10 @@ ones (messagestore inboundServerIds), once per message and never behind
 the last (RoomMarked, memory only), and only while `send_chat_markers` is
 not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
 never held for a sync). Gateways' rooms get it too, as their contacts get
-1:1 markers: tackygram (muc.tcl Marker: Telegram's read history),
-anotherim-server's mod_matrix_gw (m.read) and deltagram (an MDN where the
-sender asked) each take a room's `displayed` as the user's read on their
-network and mark their rooms' messages markable, so it is no junk there.
+1:1 markers: a Telegram gateway (Telegram's read history), a Matrix
+gateway (m.read) and the domain's mail gateway (an MDN where the sender
+asked) each take a room's `displayed` as the user's read on their network
+and mark their rooms' messages markable, so it is no junk there.
 A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
 (RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
@@ -921,7 +928,7 @@ room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
 Since 1.2.20 (r14, the user's report of 2026-11-18: a room's notice on
-Android opened a 1:1 chat with discuss@conference.another.im holding the
+Android opened a 1:1 chat with room@conference.example.org holding the
 room's words of June and August): for a JID that is a room on record
 (a bookmark, known, subscribed, or rows in room?join; TidyRoomChats also
 takes the plain chats of rooms with room?join rows as candidates,
@@ -1014,6 +1021,13 @@ ObserveMeeting: a sealed one in Open, never what lies beside its
 ciphertext), and remembers whether it came in the clear, so its accept,
 reject and left go the same way. A meeting message withheld after its keys
 never came is only logged: meetings has no `<Warning>` of its own.
+`meetings services` stays the list of types (now the union over the server
+and the providers its items walk to); `meetings providers` names each
+provider with its types, and `create -to` asks one, by default the
+provider the last walk found for the type, else the server (CAL-2: a
+listed provider is no use if `create` can only ask the server). XEP-0298's
+bounds stay coin.tcl's of 1.2.0, 256 users, 16 endpoints and 16 media each,
+not tightened to 8 endpoints (CAL-1).
 
 **A room's moderation kept on the row (2026-11-10, since 1.2.6, interop
 vm/batch-2 item 9).** XEP-0425's moderator and reason rode only on the live
@@ -1592,7 +1606,15 @@ audit refuses). The envelope is XEP-0420's, through tacky::xmpp::sce,
 and a reader checks its `<from/>`, the credential's JID and the room's
 real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
 `mls` (message.tcl's OpenedBy), `sender_fp` the OMEMO fingerprint,
-`untrusted_sender` by messagestore's rule for omemo and matrix. Tests:
+`untrusted_sender` by messagestore's rule for omemo and matrix. Our own
+sent rows in an MLS room carry no `mls` (encryption ""): a room MLS is on
+for is never OMEMO-sealed too, so message.tcl's OutgoingEncMode answers ""
+and builds it in the clear for mls.tcl to seal at the write; marking own
+rows needs an encMode `mls` through the send paths (ML-4, still Missing).
+The replay list keys a message by (group, epoch, SHA-256 of the MLS
+ciphertext), not by its generation, which OpenMLS does not expose for a
+processed application message; a server cannot make a second ciphertext
+of one message, so the hash is the stricter key (ML-2, mls-0.md). Tests:
 `tests/client/test_mls_rooms.tcl` (constraint `mls`, the peers raw
 `tacky::mls::call` devices bound to drafts_harness identities; Roster,
 Packages and Private are the seams), `ext/mls/tests/test_mls.tcl`,
@@ -1967,6 +1989,18 @@ allowed/banned or XEP-0407), `<mix/>` in urn:xmpp:mix:core:0 on relayed
 messages, the `<client-join/>` answer named core:1, a crash on every
 `<create/>` (the rig compiles a fixed mod_mix.erl), no answer to a join
 of a destroyed channel. Prosody 13 has no MIX.
+
+**XEP-0463 for followed rooms has no iq (2026-11-17, 1.3.0, lane RMT of
+r13).** XEP-0463 0.2.0's only request is the `<mav/>` of a join presence
+(§5.1); there is no iq form (the brief's "§4.3" does not exist), and none
+is invented. A room followed over MUC/Sub but not joined is remembered from
+its disco#info (the feature keeps the row, the next join bootstraps), and a
+version kept from an earlier join moves on with the stamped change messages
+MUC/Sub relays (§5.2.2's broadcast to non-occupants); a change since
+another version forgets the list. A never-joined room gets its first list
+at its first join, and `muc members` of a followed room still asks, since
+nothing confirms the list without a self-presence (RMT-1).
+
 **Happy eyeballs on by default (2026-11-17, 1.3.0).** XEP-0495's race is
 on unless the installation setting `happy_eyeballs` is `0`: unset, or any
 other value, is on, the way `preserve_history` reads (it was on only at
