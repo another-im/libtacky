@@ -861,3 +861,100 @@ test bookmarks-purge-keeps-a-room-being-written \
         }]
         lmap r [c bookmarks Rows] { dict get $r jid }
     } -result {b@muc.example.com}
+
+# r14 (the report of 2026-11-18): an autojoin room whose join failed for a
+# reason that passes is joined again after a growing wait, a resumed stream
+# keeping the timer; what the room decided is not asked again. Until 1.2.18
+# the failed join stayed failed for the whole session. JoinRetryMs is
+# shortened here.
+proc bm_retry_knobs {ms script} {
+    set old $::tacky_bookmarks::JoinRetryMs
+    set ::tacky_bookmarks::JoinRetryMs $ms
+    try { uplevel 1 $script } finally { set ::tacky_bookmarks::JoinRetryMs $old }
+}
+
+proc bm_join_error {jid condition {type wait}} {
+    c bus publish muc:<Error> -jid $jid -error $condition -stanza [j presence -type error -from $jid/me {
+        j error -type $type { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+proc bm_settle {ms} {
+    set ::bm_tick 0
+    after $ms {set ::bm_tick 1}
+    vwait ::bm_tick
+}
+
+# Whether a join of $jid is in flight: the library's own join asks the
+# room's disco#info first (JoinIfExists), its timer armed meanwhile.
+proc bm_joining {jid} { c muc IsJoining $jid }
+
+test bookmarks-join-retry-after-a-passing-failure \
+    {an autojoin room's join refused with resource-constraint (ejabberd's CAPTCHA limiter) is joined again after JoinRetryMs, the next failure waiting the next step} \
+    {*}$bookmarks_common \
+    -body {
+        bm_retry_knobs {40 400} {
+            bm_insert room@muc.example.com autojoin 1 nick me
+            bm_join_error room@muc.example.com resource-constraint
+            set before [bm_joining room@muc.example.com]
+            bm_settle 80
+            set first [bm_joining room@muc.example.com]
+            c muc leave -jid room@muc.example.com
+            c muc CancelJoinTimer room@muc.example.com
+            catch {c muc CleanupRoom room@muc.example.com}
+            bm_join_error room@muc.example.com resource-constraint
+            bm_settle 80
+            set early [bm_joining room@muc.example.com]
+            bm_settle 400
+            list $before $first $early [bm_joining room@muc.example.com]
+        }
+    } -result {0 1 0 1}
+
+test bookmarks-join-retry-not-for-decisions \
+    {a ban, members only, a refused password, a room that is not autojoin: no join is asked again} \
+    {*}$bookmarks_common \
+    -body {
+        bm_retry_knobs {20} {
+            bm_insert ban@muc.example.com autojoin 1 nick me
+            bm_insert members@muc.example.com autojoin 1 nick me
+            bm_insert pw@muc.example.com autojoin 1 nick me password secret
+            bm_insert manual@muc.example.com autojoin 0 nick me
+            bm_join_error ban@muc.example.com forbidden auth
+            bm_join_error members@muc.example.com registration-required auth
+            bm_join_error pw@muc.example.com not-authorized auth
+            bm_join_error manual@muc.example.com resource-constraint
+            bm_settle 60
+            lmap r {ban members pw manual} { bm_joining $r@muc.example.com }
+        }
+    } -result {0 0 0 0}
+
+test bookmarks-join-retry-a-failed-captcha \
+    {a join refused not-authorized by a room with no password (a CAPTCHA that failed or expired) is asked again} \
+    {*}$bookmarks_common \
+    -body {
+        bm_retry_knobs {20} {
+            bm_insert cap@muc.example.com autojoin 1 nick me
+            bm_join_error cap@muc.example.com not-authorized auth
+            bm_settle 60
+            bm_joining cap@muc.example.com
+        }
+    } -result 1
+
+test bookmarks-join-retry-survives-a-resume-not-a-leave \
+    {the retry's timer outlives a resumed stream; our own leave, <Joined> and a disconnect drop it} \
+    {*}$bookmarks_common \
+    -body {
+        bm_retry_knobs {40} {
+            foreach r {a b c d} { bm_insert $r@muc.example.com autojoin 1 nick me }
+            foreach r {a b c d} { bm_join_error $r@muc.example.com remote-server-timeout }
+            c bus publish <Resumed>
+            c bus publish muc:<Left> -jid b@muc.example.com -nick me -involuntary 0 -codes {}
+            c bus publish muc:<Joined> -jid c@muc.example.com -nick me
+            bm_settle 80
+            set out [lmap r {a b c} { bm_joining $r@muc.example.com }]
+            bm_join_error d@muc.example.com remote-server-timeout
+            c bus publish <Disconnect>
+            bm_settle 80
+            lappend out [bm_joining d@muc.example.com]
+        }
+    } -result {1 0 0 0}

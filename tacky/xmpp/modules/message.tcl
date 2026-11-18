@@ -253,6 +253,10 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # A row stored this long after the room was last heard is not the one
+    # it was heard with (OnMucLeft, MucWalkStart: the room's Touch comes
+    # just before its row is stored).
+    typevariable OutSlackUs 2000000
     # How far below the anchor the forward walk after a peek that did not
     # reach it goes on from (StartWalk): what a server delivering out of
     # the archive's order (several processes) may have archived before the
@@ -376,6 +380,11 @@ snit::type tacky_message {
     # the next stream's joins fill it again.
     variable RoomWalkStart {}
     variable RoomWalkQueue {}
+    # Rooms that put us out after rows came in that the room did not send
+    # us as an occupant (OnMucLeft): room chat jid -> the last time it was
+    # heard so (muc HeardAt, microseconds), where its next walk starts
+    # (MucWalkStart) rather than after those rows.
+    variable RoomOutFrom {}
     variable RoomWalking {}
     # Set while a resumed stream settles the account run it is about to
     # start again: no room walk starts in between.
@@ -442,6 +451,10 @@ snit::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
+    # Since 1.2.20, room chat -> {stanza-id stamp} of the message the room
+    # was last told we displayed (RoomDisplayed), so none is marked twice
+    # and no marker goes back behind it.
+    variable RoomMarked {}
     # 1 once this stream's fetch of the node (OnReady) was answered: from
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
@@ -782,6 +795,20 @@ snit::type tacky_message {
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
         if {$newestTs eq ""} return
         $messagestore hole add $chatJid newer $newestTs
+        # Out since before our newest rows: a room that did not have us
+        # (unheard: a removal whose presence was lost, a room process that
+        # came back from its database) while another device of the account
+        # was in it sent us nothing, and once none was, its MUC/Sub events
+        # stored rows above what we missed. A walk after the newest would
+        # leave that span unread for good (r14, 2026-11-18): the hole and
+        # the next walk start where the room was last heard as an occupant
+        # hears it (muc HeardAt).
+        set heard ""
+        catch {set heard [$client muc HeardAt [jid norm [jid bare $opts(-jid)]]]}
+        if {![string is wide -strict $heard] || $newestTs <= $heard + $OutSlackUs} return
+        dict set RoomOutFrom $chatJid $heard
+        lassign [$self StoredCursorBelow [list $chatJid] [expr {$heard + $OutSlackUs}]] - - below
+        if {$below ne ""} { $messagestore hole add $chatJid newer $below }
     }
 
     # False when a sync is already running for this key, so a rejoin can't
@@ -2179,6 +2206,11 @@ snit::type tacky_message {
             set suspectTs $SuspectFromUs
         }
         dict set SuspectRoomsDone $roomChatJid 1
+        # Out of the room unheard since before our newest rows (OnMucLeft):
+        # from where it was last heard, once.
+        set outTs [dict getdef $RoomOutFrom $roomChatJid ""]
+        dict unset RoomOutFrom $roomChatJid
+        if {$outTs ne "" && ($anchorTs eq "" || $outTs >= $anchorTs)} { set outTs "" }
         set from ""
         if {$pendingTs ne "" && ($anchorTs eq ""
                 || $pendingTs - $PendingMarginUs < $anchorTs)} {
@@ -2188,6 +2220,11 @@ snit::type tacky_message {
         }
         if {$suspectTs ne "" && ($from eq "" || $suspectTs - $AnchorMarginUs < $from)} {
             set from [expr {$suspectTs - $AnchorMarginUs}]
+        }
+        # The rows up to where it was heard came as an occupant's: the walk
+        # goes on after the last of them, by its id, which no clock skews.
+        if {$outTs ne "" && ($from eq "" || $outTs + $OutSlackUs < $from)} {
+            set from [expr {$outTs + $OutSlackUs}]
         }
         if {$frontier ne "" && [dict get $frontier mode] eq "start"
                 && ($from eq "" || [dict get $frontier value] < $from)} {
@@ -4857,9 +4894,16 @@ snit::type tacky_message {
                 }
             }
         }
+        # A plain chat with the JID of a room we have rows of (since
+        # 1.2.19; a bookmarked one is above): its room traffic comes back
+        # too (onlyRoomChatRows $known).
+        foreach chat [$messagestore plainChatsOfRooms] {
+            if {![dict exists $cands $chat]} { dict set cands $chat known }
+        }
         dict for {chat why} $cands {
-            if {![$messagestore onlyRoomChatRows $chat]} continue
-            if {[$self KnownRoom $chat] || [$messagestore hasChat ${chat}?join]} {
+            set known [expr {[$self KnownRoom $chat] || [$messagestore hasChat ${chat}?join]}]
+            if {![$messagestore onlyRoomChatRows $chat $known]} continue
+            if {$known} {
                 $self RecoverRoomChat $chat
             } elseif {$why eq "invites"} {
                 $client iq request -type get -to $chat \
@@ -4896,7 +4940,9 @@ snit::type tacky_message {
             $messagestore store [list $row]
             incr moved
         }
-        set n [$messagestore clearChat $chat]
+        # Archived even with preserve_history off: the room's words were
+        # never the user's to lose by our tidy (since 1.2.19).
+        set n [$messagestore clearChat $chat 1]
         $client chats Forget $chat
         $client chatlist EmitEntry $chat
         if {$moved} { $client chatlist EmitEntry $roomChat }
@@ -5374,7 +5420,9 @@ snit::type tacky_message {
         }
         # The peer signals: XEP-0085's <active/> (we are here, in the
         # conversation, its section 5.1) and, to a 1:1 peer, the requests
-        # for delivery and read markers (XEP-0184/0333). Not the server's
+        # for delivery and read markers (XEP-0184/0333); to a room's
+        # occupants (since 1.2.20) the request for read markers alone, a
+        # groupchat having no receipts (XEP-0184 §5.3). Not the server's
         # (XEP-0420 section 9: only its Table 2 stands outside an
         # envelope), so under OMEMO 2 they ride inside, where our reader
         # takes them too (omemo.tcl SynthesisePlain), and beside the
@@ -5386,6 +5434,8 @@ snit::type tacky_message {
         if {$msgType eq "chat"} {
             lappend signals [j request -ns urn:xmpp:receipts] \
                 [j markable -ns urn:xmpp:chat-markers:0]
+        } elseif {$msgType eq "groupchat"} {
+            lappend signals [j markable -ns urn:xmpp:chat-markers:0]
         }
         set encNodes {}
         set pointersInside 0
@@ -8929,8 +8979,9 @@ snit::type tacky_message {
     # Send a `displayed` marker for a read message, and publish the read
     # point for our other devices (XEP-0490). The setting send_chat_markers
     # is the peer's side alone: it stops the marker to the peer, never the
-    # sync of our own read point, which no one else sees. A room gets no
-    # marker, only the read point.
+    # sync of our own read point, which no one else sees. A room gets one
+    # groupchat marker too (since 1.2.20, RoomDisplayed), under the same
+    # setting.
     tackymethod mark_displayed {args} {
         set args [$self RowArgs $args]
         array set opts $args
@@ -8945,6 +8996,7 @@ snit::type tacky_message {
             catch {$client chatmail Displayed $opts(-chat) $opts(-timestamp)}
         }
         if {[IsRoomChatJid $opts(-chat)]} {
+            $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
         }
@@ -8968,6 +9020,51 @@ snit::type tacky_message {
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
         $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+    }
+
+    # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room
+    # read up to $ts tells the room so: one groupchat `displayed` marker
+    # (XEP-0333 §5) naming, by the stanza-id the room gave it, the newest
+    # message at or before the read point that is not ours and asked for
+    # markers (<markable/>; XEP-0333 §4: one that did not MUST NOT be
+    # marked), looking back over at most RoomMarkLookback messages past
+    # those of clients that ask for none. A marker covers every message
+    # before it, so its sender and everyone else there who counts readers
+    # (message readers) sees us among them. Under the same setting as a
+    # 1:1 marker (send_chat_markers), once per message and never behind
+    # the last one sent (RoomMarked); with the <store/> hint, as a 1:1
+    # `displayed` has, for the occupants' devices that were away to learn
+    # it from the room's archive. A gateway's room gets it as any room
+    # does, as a gateway's contact gets a 1:1 marker: tackygram, the Matrix
+    # gateway and deltagram each take a room's `displayed` as the user's
+    # read on their network (Telegram's read history, m.read, an MDN) and
+    # mark their rooms' messages markable for it. A room's private chat is
+    # a 1:1 chat here (its own markers, mark_displayed below).
+    typevariable RoomMarkLookback 50
+    method RoomDisplayed {chatJid ts} {
+        if {![$self MarkersEnabled]} return
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
+        set found ""
+        foreach c [$messagestore inboundServerIds $chatJid $ts $RoomMarkLookback] {
+            lassign $c serverId at xml
+            if {[RowMarkable [dict create raw_xml $xml]]} {
+                set found $c
+                break
+            }
+        }
+        if {$found eq ""} return
+        lassign $found serverId at
+        if {[dict exists $RoomMarked $chatJid]} {
+            lassign [dict get $RoomMarked $chatJid] lastId lastAt
+            if {$lastId eq $serverId || $at <= $lastAt} return
+        }
+        dict set RoomMarked $chatJid [list $serverId $at]
+        regsub {\?join$} $chatJid {} roomJid
+        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
+            j store -ns urn:xmpp:hints
+        }]
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
@@ -11897,6 +11994,19 @@ snit::type tacky_message {
         if {!$roomCopy && !$gateway && ![IsMucChatJid $chatJid]
                 && [$self InviteChat $msgNode] ne ""} {
             jlog debug "MAM: $chatJid's page holds the room's relayed invite; not filed as a 1:1 message"
+            return [dict create verdict drop timestamp $ts]
+        }
+        # A room's traffic in a 1:1 page asked of the room's bare JID (a
+        # host that opened the room as a contact's chat: the user,
+        # 2026-11-18, a room's notice tapped): a groupchat, or the MUC/Sub
+        # event our archive keeps round one, is the room's, never a 1:1
+        # message with the room (since 1.2.19). The account catch-up and
+        # the room's own walk file it under room?join.
+        if {!$roomCopy && ![IsMucChatJid $chatJid]
+                && ([xsearch $msgNode -get @type] eq "groupchat"
+                    || [xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event \
+                            items -get @node] in {urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:subject})} {
+            jlog debug "MAM: $chatJid's page holds a room's message; not filed as a 1:1 message"
             return [dict create verdict drop timestamp $ts]
         }
         # A contact's own archive (gwhistory) speaks for this chat alone: a

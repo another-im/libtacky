@@ -307,3 +307,58 @@ test message-mucsub-a-decline-is-no-stranger-when-subscribed \
         tacky setting set -key messages_from_strangers -value 0
         $::_client message StrangerBlocked $::room [j message -type groupchat -from $::room/alice]
     } -result {0}
+
+# r14 (the report of 2026-11-18): out of a room we thought we were in, the
+# room's MUC/Sub events stored rows above what it never sent us; the next
+# walk, after the newest row, left that span unread for good. A <Left> of
+# a room last heard as an occupant before our newest rows starts the next
+# walk (and the hole) from where it was last heard.
+test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
+    {put out of a room after its MUC/Sub events stored rows newer than its last occupant traffic, the room's next walk starts after the row it was last heard with, not after the newest} \
+    {*}$sub_common -body {
+        set old $::tacky_message::OutSlackUs
+        set ::tacky_message::OutSlackUs 10000
+        try {
+            sub_ready
+            $::_client muc join -jid $::room -nick me
+            $::_client conn feed [j presence -from $::room/me {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -affiliation none -role participant
+                    j status -code 110
+                }
+            }]
+            update idletasks
+            set q [sub_mam_iq $::room]
+            if {$q ne ""} { sub_mam_answer $q {} }
+            $::_client conn feed [sub_msg alice "heard in the room" s1]
+            update idletasks
+            after 60 {set ::sub_waited 1}; vwait ::sub_waited
+            sub_deliver [sub_msg bob "came over MUC/Sub" s2]
+            update idletasks
+            set before [dict get [$::_client message MucWalkStart $::room?join] value]
+            $::_client muc SelfLeft $::room 1 {}
+            set start [$::_client message MucWalkStart $::room?join]
+            set again [$::_client message MucWalkStart $::room?join]
+            list $before [dict get $start mode] [dict get $start value] [dict get $again value]
+        } finally {
+            set ::tacky_message::OutSlackUs $old
+        }
+    } -result {s2 after s1 s2}
+
+# The user, 2026-11-18 (app 0.8.11): a room's notice opened a 1:1 chat with
+# the room's bare JID, and its page asked our archive with=room: ejabberd
+# answers the MUC/Sub events it keeps for us (and a groupchat any archive
+# kept), which were filed as the room's 1:1 messages.
+test message-mucsub-a-1to1-page-of-the-rooms-bare-jid-files-none-of-its-traffic \
+    {a 1:1 history page asked of a subscribed room's bare JID files neither the MUC/Sub event wrapper nor a groupchat as a 1:1 row, and the page answers empty} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        set ::got none
+        $::_client message history -chat $::room -command {apply {{m} {set ::got [llength $m]}}}
+        set iq [sub_mam_iq]
+        sub_mam_answer $iq [list u9 [sub_archived_event [sub_msg alice "while away" r9 -origin a-9]] \
+            u10 [sub_msg bob "plain groupchat" r10]]
+        list [lmap f [xsearch $iq query -ns urn:xmpp:mam:2 x field] { xsearch $f -get @var }] $::got \
+            [llength [sub_rows $::room]] [llength [sub_rows $::room/bob]]
+    } -result {{FORM_TYPE with} 0 0 0}

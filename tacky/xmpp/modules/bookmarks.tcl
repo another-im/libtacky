@@ -117,6 +117,27 @@ snit::type tacky_bookmarks {
     variable RejoinLater {}
     typevariable RejoinSpacingMs 60000
 
+    # Autojoin rooms whose join failed for a reason that passes are joined
+    # again after a wait that grows with each failure (JoinRetryMs, its last
+    # step repeated) until the room takes us: room -> {n N timer T}. A
+    # resumed stream keeps the timers (no <Disconnect>, no <Ready>), so a
+    # PC whose session lives for days is not left out of a room for them;
+    # a fresh stream's AutojoinAll starts over. Until 1.2.18 a failed join
+    # stayed failed for the session: ejabberd's CAPTCHA limiter (a
+    # resource-constraint "Too many CAPTCHA requests" when an account's
+    # devices and subscribes ask more than captcha_limit a minute), a
+    # CAPTCHA that failed or expired (not-authorized), a room that did not
+    # answer -- and the account, following the room over MUC/Sub, sent to
+    # it and heard it as a subscriber only, while any device of its was not
+    # in it (r14, the report of 2026-11-18). Not retried: what the room
+    # decided (a ban, members only, a nick taken, a password it refused,
+    # the room gone) -- JoinRetryFinal, of an error typed cancel or auth.
+    variable JoinRetry {}
+    typevariable JoinRetryMs {30000 60000 120000 300000 600000 1800000}
+    typevariable JoinRetryFinal {forbidden registration-required conflict
+        item-not-found gone jid-malformed not-acceptable not-allowed
+        bad-request feature-not-implemented}
+
     # Fields `item` accepts from a caller. jid is excluded: it is the key and
     # is canonicalized separately, so a caller's raw ?join form must not
     # overwrite it.
@@ -144,6 +165,7 @@ snit::type tacky_bookmarks {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
         dict for {jid t} $RejoinLater { after cancel $t }
+        $self CancelJoinRetries
     }
 
     # PEP last time: fetched now. Otherwise once the account's disco#info
@@ -153,6 +175,7 @@ snit::type tacky_bookmarks {
         # rejoined once in the last session may be rejoined in this one.
         set mucRejoined {}
         $self CancelRejoins
+        $self CancelJoinRetries
         set AwaitInfo 1
         set FetchedFrom ""
         if {[$self Storage] eq "pep"} {
@@ -706,6 +729,7 @@ snit::type tacky_bookmarks {
     method OnMucJoined {args} {
         array set opts {-jid ""}
         array set opts $args
+        $self ForgetJoinRetry $opts(-jid)
         dict set mucStatus $opts(-jid) joined
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
@@ -714,12 +738,63 @@ snit::type tacky_bookmarks {
     # A refusal in a room we are in (a nick change or a status the room
     # turned down) leaves us in it: only a join that failed is a failure.
     method OnMucError {args} {
-        array set opts {-jid "" -error ""}
+        array set opts {-jid "" -error "" -stanza ""}
         array set opts $args
         if {[catch {$client muc is_joined -jid $opts(-jid)} in] == 0 && $in} return
         dict set mucStatus $opts(-jid) error
         dict set mucReason $opts(-jid) $opts(-error)
         $self EmitRoomState $opts(-jid)
+        $self RetryJoinLater $opts(-jid) $opts(-error) $opts(-stanza)
+    }
+
+    # A failed join of an autojoin room, asked again later (JoinRetry) when
+    # what refused it may pass: an error typed wait, or any condition but
+    # the room's decisions (JoinRetryFinal; not-authorized too when it
+    # refused the bookmark's password, or the room says it wants one: its
+    # disco#info's muc_passwordprotected).
+    method RetryJoinLater {jid condition stanza} {
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        set row [$self Row $jid]
+        if {$row eq "" || ![dict get $row autojoin]} return
+        set type ""
+        if {$stanza ne ""} { set type [xsearch $stanza error -get @type] }
+        if {$type ne "wait"} {
+            if {$condition in $JoinRetryFinal} return
+            if {$condition eq "not-authorized" && ([dict get $row password] ne ""
+                    || [$self WantsPassword $jid])} return
+        }
+        set n [dict getdef $JoinRetry $jid n 0]
+        after cancel [dict getdef $JoinRetry $jid timer ""]
+        set wait [lindex $JoinRetryMs [expr {min($n, [llength $JoinRetryMs] - 1)}]]
+        jlog inform "$jid: the join failed ($condition); joining again in [expr {$wait / 1000}] s"
+        dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
+            timer [after $wait [mymethod RetryJoinNow $jid]]]
+    }
+
+    method WantsPassword {jid} {
+        if {[catch {$client muc room_info -jid $jid} info]} { return 0 }
+        dict getdef $info password_protected 0
+    }
+
+    # The wait is over: the room joined as the bookmark asks (AutojoinOne:
+    # still autojoin, not in it or joining it already). The count stays
+    # for the next failure's wait; <Joined> clears it.
+    method RetryJoinNow {jid} {
+        if {![dict exists $JoinRetry $jid]} return
+        dict set JoinRetry $jid timer ""
+        $self AutojoinOne $jid
+    }
+
+    method ForgetJoinRetry {jid} {
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        if {![dict exists $JoinRetry $jid]} return
+        after cancel [dict get $JoinRetry $jid timer]
+        dict unset JoinRetry $jid
+    }
+
+    method CancelJoinRetries {} {
+        dict for {jid r} $JoinRetry { after cancel [dict get $r timer] }
+        set JoinRetry {}
     }
 
 
@@ -729,6 +804,8 @@ snit::type tacky_bookmarks {
         dict set mucStatus $opts(-jid) left
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
+        # Left by us: no failed join of it is asked again.
+        if {!$opts(-involuntary)} { $self ForgetJoinRetry $opts(-jid) }
         # A join that failed (-failed, since 1.2.8) is no removal.
         if {$opts(-involuntary) && ![dict getdef [array get opts] -failed 0]} {
             $self RejoinAfterRemoval $opts(-jid) $opts(-codes)
@@ -783,6 +860,7 @@ snit::type tacky_bookmarks {
         set mucReason {}
         set mucRejoined {}
         $self CancelRejoins
+        $self CancelJoinRetries
         set AwaitInfo 0
         # The next session fetches private XML again before writing it;
         # changes made meanwhile wait for that fetch (WriteLegacy).

@@ -270,6 +270,19 @@ test gwhistory-contact-not-of-a-gateway-is-untouched \
         list $::_hist [llength [gw_iqs $peer]] [gw_state]
     } -result {{} 0 {}}
 
+test gwhistory-a-room-on-a-gateway-is-untouched \
+    {a bookmarked room's bare JID on a subscribed transport (an IRC gateway's channel) is no contact: its archive is never asked for a 1:1 chat with it (the user, 2026-11-18)} \
+    {*}$gw_common -body {
+        gw_online
+        $::_client bookmarks Put [dict create jid $::peer name "" \
+            autojoin 0 nick me password "" extensions ""]
+        gw_store [list [gw_row [gw_ts 10] server_id s10]]
+        gw_history
+        gw_history -before [gw_ts 10]
+        gw_answer [lindex [gw_iqs ""] end] {}
+        list $::_hist [llength [gw_iqs $peer]] [gw_state]
+    } -result {{} 0 {}}
+
 test gwhistory-only-messages-between-the-contact-and-us-are-filed \
     {the contact's archive speaks for this chat alone: a result from or to a third JID is dropped, ours to the contact and theirs to us are kept} \
     {*}$gw_common -body {

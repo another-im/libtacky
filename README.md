@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.18. Licence GPL-3.0.
+Version 1.2.19. Licence GPL-3.0.
 
 ## What you get
 
@@ -139,29 +139,29 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.17 (2026-11-17, Prosody and
+Integration results, measured on 1.2.19 (2026-11-18, Prosody and
 ejabberd three rigs each on the release tree; MongooseIM and Openfire
 two rigs each on 1.2.14, their room suites and test_oauth run again
-on 1.2.17), the rigs' media library present, ejabberd's rig serving
+on 1.2.19), the rigs' media library present, ejabberd's rig serving
 STUN and TURN:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 471 | 14 | 44 |
-| ejabberd 26.09 | 500 | 5 | 24 |
+| Prosody 13 | 483 | 2 | 49 |
+| ejabberd 26.09 | 502 | 3 | 29 |
 | MongooseIM 6.10.0 | 408 | 1 | 110 |
 | Openfire 5.1.2 | 405 | 0 | 114 |
 
-The 1.2.17 runs shared the machine with other rigs (load near 200):
-Prosody's failures, in eight suites, and ejabberd's four in
-test_catchup_history were timeouts; those suites pass alone on the
-same tree, test_otr included. The one other failure on ejabberd and
-MongooseIM is test_otr's secret-chat-beside-omemo-history ("1 1"
-unreadable rows where it counts "0 0"), which 1.2.13 shows on the same
-rigs too. On 1.2.17 MongooseIM's test_muc_invite members-only-while-away
-counts two pending requests where it expects one, as 1.2.14's library
-does on the same rig. ejabberd with production's room proof of work
-passes test_muc_captcha.
+The 1.2.19 runs shared the machine with the app's gate: Prosody's
+test_catchup_history case and ejabberd's test_groupcall and test_mucsub
+cases were timeouts and pass alone on the same tree. The one other
+failure on Prosody and ejabberd is test_otr's
+secret-chat-beside-omemo-history ("1 1" unreadable rows where it counts
+"0 0"), which 1.2.13 shows on the same rigs too. MongooseIM's
+test_muc_invite members-only-while-away counts two pending requests
+where it expects one, as 1.2.14's library does on the same rig.
+ejabberd with production's room proof of work passes test_muc_captcha
+and test_muc_ghost.
 Openfire is built from the release tarball with the OF-3416 backport.
 What MongooseIM and Openfire lack is marked off them by name in the
 suites and said in their launchers' headers. Skips are features a
