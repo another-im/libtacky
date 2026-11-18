@@ -570,6 +570,31 @@ test mls-of-two-commits-the-room's-first-counts {another device's commit for the
             [llength [mls members $pb $room]] [lindex [mls epoch $pa $room] 0]
     } -result {2 3 4 8 3}
 
+test mls-a-commit-labelled-application-is-taken-as-a-commit {what the MLS message is decides, not the `type` its sender wrote: another device's commit for the epoch this one's was made in, sent as type='application', counts as that commit (ours is dropped and made again, nothing waits on it for ever); a member's application message sent as type='commit' is opened as the message it is} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls_started [list $pa]
+        mls_offer [list $pa $pb]
+        $::_client mls Sync $room 1
+        mls_until {[llength [mls_written commit]] == 2}
+        lassign [mls commit $pa $room 0] theirs
+        mls merge $pa $room
+        set row [$::_client mls decryptForwarded [mls_node application $theirs]]
+        set after [list [dict get [$::_client mls status -jid $room] epoch] [dict get [$::_client mls Room $room] pending]]
+        # Ours, relayed second, is for an epoch that is over; the change goes again.
+        mls_relay [lindex [mls_written commit] 1]
+        mls_until {[llength [mls_written commit]] == 3}
+        mls_relay [lindex [mls_written commit] 2]
+        mls process $pa [mls_bytes [lindex [mls_written commit] 2]]
+        set got [$::_client mls decryptForwarded [mls_node commit [mls_text $pa "labelled a commit"]]]
+        $::_client write [j message -to $room -type groupchat -id lc1 { j body -body "not wedged" }]
+        mls_until {[llength [mls_written application]]}
+        list $row $after [dict get [$::_client mls status -jid $room] epoch] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch $got body -get body] [xsearch [lindex [mls_written application] end] -get @id]
+    } -result {{} {2 {}} 3 3 {labelled a commit} lc1}
+
 # ---- trust ----------------------------------------------------------------
 
 test mls-takes-only-a-device-its-omemo-identity-vouches-for {a key package whose credential another device signed is not added, and a message from a member whose credential does not check is not shown} \

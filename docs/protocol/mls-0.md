@@ -108,8 +108,12 @@ welcome.
 </message>
 ```
 
-`type` is `application`, `commit` or a marker's (§3.5). An application
-message's plaintext is a XEP-0420 envelope:
+`type` is `application`, `commit` or a marker's (§3.5). It says what the
+element holds for a client that does not open it; a reader goes by the
+MLS message itself: a commit or a proposal (a handshake message) is the
+group's business (§3.4) whatever `type` says, anything else an
+application message. An application message's plaintext is a XEP-0420
+envelope:
 
 ```xml
 <envelope xmlns='urn:xmpp:sce:1'>

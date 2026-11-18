@@ -929,7 +929,16 @@ snit::type tacky_mls {
     # Our own commit came back from the room: it counts.
     method Merged {room} {
         set d [$self Device]
-        tacky::mls::call merge $d $room
+        if {[catch {tacky::mls::call merge $d $room} err]} {
+            # Nothing of ours is staged any more (another commit merged over
+            # it): sending must not wait on it; the change is made again.
+            jlog warn "mls: $room: our commit came back but does not apply: $err"
+            catch {tacky::mls::call discard $d $room}
+            $self Save
+            $self ClearPending $room
+            after idle [list catch [mymethod Sync $room 1]]
+            return
+        }
         $self Save
         set r [dict get $Rooms $room]
         set kind [dict get $r kind]
@@ -963,6 +972,11 @@ snit::type tacky_mls {
             $self Flush $room
             $self Tell $room
         }
+    }
+
+    # Our commit is no longer pending: dropped, or not ours to apply.
+    method ClearPending {room} {
+        foreach {k v} {pending "" kind "" removing {} welcome ""} { dict set Rooms $room $k $v }
     }
 
     # What waited for the group, sealed and written now.
@@ -1168,15 +1182,22 @@ snit::type tacky_mls {
             if {$type eq "application"} { return [$self Unreadable $msgNode] }
             return ""
         }
-        switch -- $type {
-            welcome {
-                $self OnWelcome $msgNode $mls $bytes
-                return ""
-            }
-            commit {
-                $self OnCommit $from $bytes $msgNode $isMam
-                return ""
-            }
+        if {$type eq "welcome"} {
+            $self OnWelcome $msgNode $mls $bytes
+            return ""
+        }
+        # What the bytes are decides, never the sender's `type`: a commit or
+        # a proposal (peek's handshake flag) is the group's business, the
+        # rest an application message. `type` is for a client that does not
+        # open it (mls-0.md §3.3).
+        if {[catch {tacky::mls::call peek $bytes} at]} {
+            set handshake [expr {$type eq "commit"}]
+        } else {
+            set handshake [expr {[lindex $at 2] eq "1"}]
+        }
+        if {$handshake} {
+            $self OnCommit $from $bytes $msgNode $isMam
+            return ""
         }
         set room $from
         if {![$self Has $room]} {
@@ -1431,22 +1452,25 @@ snit::type tacky_mls {
             return
         }
         $self Save
+        lassign $got kind epoch active committer
+        if {$kind ne "commit"} {
+            # A proposal is kept by OpenMLS for a commit to take up; nothing
+            # else here is a handshake message.
+            if {$kind ne "proposal"} { jlog warn "mls: a handshake message of $room opened as $kind; dropped" }
+            return
+        }
         set redo 0
         if {$pending ne ""} {
             # Another device's commit for the epoch ours was made in came
             # first and applied (which dropped ours): the change is made
             # again after it.
             catch {tacky::mls::call discard $d $room}
-            dict set Rooms $room pending ""
-            dict set Rooms $room kind ""
-            dict set Rooms $room removing {}
-            dict set Rooms $room welcome ""
+            $self ClearPending $room
             set redo 1
         }
         dict set Rooms $room created 0
         # A commit for our epoch applied: this device is in step after all.
         dict set Rooms $room rejoin_at 0
-        lassign $got kind epoch active committer
         if {!$active} {
             jlog inform "mls: this device was taken out of $room's group"
             catch {tacky::mls::call delete $d $room}
