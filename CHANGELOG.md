@@ -24,6 +24,12 @@ Host-visible
   message (reader `jid:<bare>`, nick the roster's name, real_jid their
   bare JID, read_at when the marker came), and `<Readers>` tells it
   moving. A room's private chat still answers none.
+- A sticker can answer a message (since 1.2.22): `stickers send` takes
+  `reply_to_id` (or the deprecated `reply_to_ts`) as `message send`
+  does; the sticker goes with a XEP-0461 `<reply/>` and its row answers
+  the target. A sticker sent as a reply in the clear no longer carries a
+  reply fallback span over its url (a reader that strips the quote cut
+  the url).
 
 ## 1.2.21 — 2026-11-18
 

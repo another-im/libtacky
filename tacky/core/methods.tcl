@@ -965,7 +965,7 @@ namespace eval ::tacky::core::wire {
         stickers/add_files {paths list}
         stickers/catalogue {pages int refresh bool}
         stickers/create_pack {files list_dict}
-        stickers/send {at int silent bool}
+        stickers/send {at int reply_to_ts int silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
