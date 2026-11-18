@@ -1051,6 +1051,8 @@ test mls-hello-from-a-device-already-in-the-group-takes-its-leaf-out-and-adds-it
         mls_until {[llength [mls_written commit]]}
         mls_relay [lindex [mls_written commit] end]
         mls_offer [list $pa]
+        # Past the time a device just added may say hello before its welcome.
+        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
         mls_relay [mls_marker hello 777]
         $::_client write [j message -to $room -type groupchat -id hl1 { j body -body "in again" }]
         mls_until {[llength [mls_written commit]] == 2}
@@ -1061,6 +1063,41 @@ test mls-hello-from-a-device-already-in-the-group-takes-its-leaf-out-and-adds-it
         list [llength [mls_written welcome]] [dict get [$::_client mls status -jid $room] members] \
             [dict get [$::_client mls status -jid $room] epoch] [xsearch [mls_opened $pa $sent] content body -get body]
     } -result {2 2 2 {in again}}
+
+test mls-a-hello-from-a-device-just-added-is-its-welcome-in-flight {a device a commit just added that says hello (it saw the commit before its welcome) is not taken out and added again: the next speak commits nothing and the device joins by the welcome it had; past two minutes such a hello counts} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        mls_relay [lindex [mls_written commit] end]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id jf1 { j body -body "welcome on its way" }]
+        mls_until {[llength [mls_written application]]}
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [lindex [mls_written application] end]
+        list [llength [mls_written commit]] [xsearch [mls_opened $pa $sent] content body -get body] \
+            [dict size [dict get [$::_client mls Room $room] hellos]]
+    } -result {1 {welcome on its way} 0}
+
+test mls-a-hello-from-a-device-added-with-this-one-is-its-welcome-in-flight {a device that joined by a welcome takes the hello of another device the same commit added (seen before its own welcome) for its welcome on the way: its next speak takes nothing out} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        set kps [mls_own_kps]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex $kps 0] [lindex [mls key_package $pb] 0]] c w
+        mls merge $pa $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        mls_relay [mls_marker hello 888 tablet]
+        set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pb]]]
+        $::_client write [j message -to $room -type groupchat -id aw1 { j body -body "with you" }]
+        mls_until {[llength [mls_written application]]}
+        list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members]
+    } -result {0 3}
 
 test mls-a-member's-welcome-that-does-not-join-says-hello-at-once {a welcome from a member, made for this device, that does not join (its key package gone: another welcome used it) makes the device say hello at once, so the next speaker adds it anew} \
     -constraints mls {*}$mls_env -body {

@@ -252,7 +252,9 @@ them, `device` its OMEMO device id:
   The next speaker adds it, if its JID has an affiliation and it passes
   §3.1, removing in the same commit a leaf of that device if one is left
   (a device that says hello holds no group, so that leaf is one whose
-  welcome never opened).
+  welcome never opened). A hello from a device a commit added less than
+  2 minutes ago is its seeing that commit before its welcome, and is not
+  acted on; it says hello again if the welcome does not open.
 - `rejoin`: a device of the group that met a message of an epoch it never
   had (a lost commit) says it. The epoch a message states is read before
   anything is checked, so it alone is not enough: the message must not

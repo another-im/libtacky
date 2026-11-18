@@ -204,7 +204,7 @@ snit::type tacky_mls {
         dict for {room v} $kept {
             if {[catch {dict size $v}]} continue
             set r [$self Fresh]
-            foreach k {on disabled left joined last_commit seen pending kind removing welcome} {
+            foreach k {on disabled left joined last_commit seen pending kind removing adding welcome} {
                 if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
             }
             dict set Rooms $room $r
@@ -226,7 +226,7 @@ snit::type tacky_mls {
     }
 
     method Fresh {} {
-        dict create on 0 disabled 0 creating 0 created 0 pending "" kind "" removing {} \
+        dict create on 0 disabled 0 creating 0 created 0 pending "" kind "" removing {} adding {} added {} \
             held {} synced 0 gathering 0 cache {} welcome "" joined -1 last_commit 0 \
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
@@ -277,7 +277,7 @@ snit::type tacky_mls {
             if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0
                     && ![dict get $r seen] && [dict get $r pending] eq ""} continue
             dict set out $room [dict filter $r key on disabled left joined last_commit seen \
-                pending kind removing welcome]
+                pending kind removing adding welcome]
         }
         catch {$self Store rooms $out}
     }
@@ -1058,6 +1058,7 @@ snit::type tacky_mls {
         set count [expr {$count - [llength $remove]}]
         set add {}
         set to {}
+        set adding {}
         set full 0
         foreach jid $roster {
             set devs {}
@@ -1072,11 +1073,12 @@ snit::type tacky_mls {
                 if {$count >= $DEVICES_MAX} { set full 1; break }
                 if {[llength $add] >= $ADD_MAX} break
                 lappend add $kp
+                lappend adding $key
                 dict set to $jid 1
                 incr count
             }
         }
-        dict create remove $remove add $add to [dict keys $to] strangers $strangers full $full
+        dict create remove $remove add $add to [dict keys $to] adding $adding strangers $strangers full $full
     }
 
     # Whether this device's daily (weekly over UPDATE_SLOW_OVER devices)
@@ -1126,6 +1128,7 @@ snit::type tacky_mls {
             }
             lassign [tacky::mls::call commit $d $room [llength $adds] {*}$adds {*}$remove] commit welcome
             dict set Rooms $room removing $gone
+            dict set Rooms $room adding [dict get $plan adding]
             if {[llength $adds]} {
                 dict set Rooms $room welcome [list [binary encode base64 $welcome] [dict get $plan to]]
             }
@@ -1220,6 +1223,14 @@ snit::type tacky_mls {
         }
         dict set r removing {}
         if {$kind eq "add"} { dict set r hellos {} }
+        # Who this commit added: a hello from one of them within
+        # HELLO_RETRY_MS is its device seeing the commit before its welcome.
+        set now [$self Now]
+        dict for {key at} [dict get $r added] {
+            if {$now - $at >= $HELLO_RETRY_MS} { dict unset r added $key }
+        }
+        foreach key [dict get $r adding] { dict set r added $key $now }
+        dict set r adding {}
         set welcome [dict get $r welcome]
         dict set r welcome ""
         dict set Rooms $room $r
@@ -1246,7 +1257,7 @@ snit::type tacky_mls {
     # Our commit is no longer pending: dropped, or not ours to apply.
     method ClearPending {room} {
         catch {after cancel [dict get $Rooms $room commit_timer]}
-        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer ""} { dict set Rooms $room $k $v }
+        foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer ""} { dict set Rooms $room $k $v }
         $self SaveRooms
     }
 
@@ -1634,6 +1645,12 @@ snit::type tacky_mls {
         set r [$self Room $room]
         switch -- $kind {
             hello {
+                # A device our last commit added, seeing that commit before
+                # its welcome: not yet one whose welcome did not open (it says
+                # hello again in HELLO_RETRY_MS if so).
+                if {[dict exists $r added $key] && [$self Now] - [dict get $r added $key] < $HELLO_RETRY_MS} {
+                    return
+                }
                 dict unset r left $key
                 dict set r hellos $key 1
             }
@@ -1723,7 +1740,7 @@ snit::type tacky_mls {
         dict set r hello_n 0
         dict set r rejoin_at 0
         catch {after cancel [dict get $r commit_timer]}
-        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer ""} { dict set r $k $v }
+        foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer ""} { dict set r $k $v }
         dict set r creating 0
         dict set r created 0
         catch {after cancel [dict get $r contest_timer]}
@@ -1737,6 +1754,10 @@ snit::type tacky_mls {
         if {![dict get $r disabled]} { dict set r on 1 }
         dict set Rooms $room $r
         $self SaveRooms
+        # The devices in the group we joined may have been added with us,
+        # their welcomes on the way as ours was: a hello of theirs soon
+        # after is that (Added).
+        $self Added $room {}
         # The key package the welcome used up is replaced.
         $self Spent $bytes
         # The members' OMEMO keys, for their credentials (and messages).
@@ -1811,6 +1832,7 @@ snit::type tacky_mls {
             return
         }
         $self Strangers $room $before $committer
+        $self Added $room $before
         $self PinLeaves $room
         if {$redo} { after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
@@ -1834,7 +1856,7 @@ snit::type tacky_mls {
             $self Save
         }
         catch {after cancel [dict get $r commit_timer]}
-        foreach {k v} {pending "" kind "" removing {} welcome "" commit_timer "" contested 1} { dict set r $k $v }
+        foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer "" contested 1} { dict set r $k $v }
         catch {after cancel [dict get $r contest_timer]}
         dict set r contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
         dict set r hello_n 1
@@ -1880,6 +1902,19 @@ snit::type tacky_mls {
         }
         dict set Rooms $room suspects $suspects
         $self Recount $room
+    }
+
+    # The devices another member's commit added (new leaves since $before):
+    # a hello of theirs soon after is their seeing the commit first.
+    method Added {room before} {
+        set had {}
+        foreach {i identity key} $before { dict set had $i/$identity 1 }
+        set now [$self Now]
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            if {[dict exists $had $i/$identity]} continue
+            lassign [$self Classify $identity $key] state jid dev
+            if {$jid ne ""} { dict set Rooms $room added $jid/$dev $now }
+        }
     }
 
     method Recount {room} {
