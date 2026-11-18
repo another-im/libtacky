@@ -3133,7 +3133,8 @@ snit::type tacky_calls {
     }
 
     method OnCallTierTime {answer} {
-        set ServerOffsetUs [expr {[dict get $answer offset_ms] * 1000}]
+        set ServerOffsetUs [::tacky_message::settle_offset \
+            [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset]]
         set ServerOffsetFresh 1
         set cs ""
         catch {set cs [$client cget -call-store]}

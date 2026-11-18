@@ -2589,6 +2589,21 @@ test message-catch-up-rows-sort-after-the-live-rows-they-followed \
         lmap m [msg_store_latest alice@example.com] { dict get $m content body }
     } -result {{live 1} {live 2} {live 3} {live 4} sticker}
 
+test message-server-offset-ignores-the-noise-of-its-measurement \
+    {an offset within the deadband of none is none, and a new measurement within it of the one in hand keeps that one: rows filed across the answer stay in order} \
+    {*}$msg_common \
+    -body {
+        set out {}
+        $::_client message OnServerTime [dict create offset_ms -300]
+        lappend out [$::_client message ServerOffset]
+        $::_client message OnServerTime [dict create offset_ms -120000]
+        lappend out [$::_client message ServerOffset]
+        $::_client message OnServerTime [dict create offset_ms -119200]
+        lappend out [$::_client message ServerOffset]
+        $::_client message OnServerTime [dict create offset_ms -60000]
+        lappend out [$::_client message ServerOffset]
+    } -result {0 -120000000 -120000000 -60000000}
+
 test message-server-time-is-asked-at-every-fresh-stream \
     {a fresh <Ready> asks our server its XEP-0202 time at once, with no archive walk from a stamp to ask for it, and once} \
     {*}$msg_common \

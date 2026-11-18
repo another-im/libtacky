@@ -242,6 +242,9 @@ snit::type tacky_message {
     # continue after starts when our server's clock offset was never
     # learnt (ServerBound): the skew it forgives.
     typevariable ServerSkewWidenUs [expr {2 * 3600 * 1000000}]
+    # How far a measured offset (XEP-0202, OnServerTime) may be from 0, or
+    # from the one in hand, and count as the same (settle_offset).
+    typevariable OffsetDeadbandUs [expr {5 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -1542,7 +1545,7 @@ snit::type tacky_message {
     }
 
     method OnServerTime {answer} {
-        set off [expr {[dict get $answer offset_ms] * 1000}]
+        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] [$self ServerOffset]]
         set ServerOffsetUs $off
         set ServerOffsetFresh 1
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
@@ -1550,6 +1553,24 @@ snit::type tacky_message {
         set cs ""
         catch {set cs [$client cget -call-store]}
         keep_call_store_offset $cs [$client cget -jid] $off
+    }
+
+    # The offset a measurement of $us makes, the one in hand being $old
+    # ("" none): 0 within OffsetDeadbandUs of agreement, and $old kept while
+    # the measurement is within it of $old. A row's time is the server's
+    # stamp less the offset, so the offset must not move by the noise of
+    # its measurement (the round trip's asymmetry, a server writing whole
+    # seconds): an archive run whose first pages were filed before this
+    # session's answer and the rest after it stored a burst of one chat's
+    # messages out of order by the few milliseconds the answer moved it
+    # (test_catchup_history on Prosody, the review of PR #49). Agreement to
+    # the deadband is no skew to correct: the rows are placed as they were
+    # before 1.2.23.
+    proc settle_offset {us old} {
+        set band $::tacky_message::OffsetDeadbandUs
+        if {abs($us) < $band} { set us 0 }
+        if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
+        return $us
     }
 
     # The copy of the offset both tiers keep in accounts.db (module_state
