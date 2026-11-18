@@ -141,14 +141,18 @@ namespace eval ::test::sharedpins_int {
             variable B
             set id [said $B $A $A $B "pin me [clock microseconds]"]
             set atA [dict get [lindex [dict get [[c $A] message messagestore get latest $B] messages] end] id]
+            # Each side against its own count: since 1.2.22 a contact
+            # request and its answer are rows of the chat (roster Notice),
+            # and the two sides need not hold the same ones.
             set n [rows $A $B]
+            set nb [rows $B $A]
             set mine [tacky chats pin_shared -acc $A -jid $B -id $atA]
             waitUntil {[llength [pins $B $A]] == 1}
             set got [list [lmap p $mine { dict get $p own }] [pins $B $A]]
             set bid [dict get [lindex [dict get [[c $B] message messagestore get latest $A] messages] end] id]
             tacky chats unpin_shared -acc $B -jid $A -id $bid
             waitUntil {[llength [pins $A $B]] == 0}
-            lappend got [pins $B $A] [expr {[rows $A $B] == $n}] [expr {[rows $B $A] == $n}]
+            lappend got [pins $B $A] [expr {[rows $A $B] == $n}] [expr {[rows $B $A] == $nb}]
         } -result {1 {{spina@example.local 0}} {} 1 1}
 
     test sharedpins-int-1to1-under-omemo \
