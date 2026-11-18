@@ -137,6 +137,9 @@ snit::type tacky_gwhistory {
         if {[catch {jid bare [$client cget -jid]} me] || [string equal -nocase $chat $me]} {
             return 0
         }
+        # A room's bare JID is no contact (since 1.2.19): its archive is
+        # the room's, read by the room's own walk into room?join.
+        if {![catch {$message KnownRoom [jid norm $chat]} room] && $room} { return 0 }
         set st [$self State $chat]
         if {[dict getdef $st off_until 0] > [clock seconds]} { return 0 }
         if {[$message StrangerBlocked $chat [j message -type chat -from $chat]]} { return 0 }

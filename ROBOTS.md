@@ -752,6 +752,20 @@ room's invites, answers disco#info as a conference: its invites filed in
 room?join (our words, no password, their state), the 1:1 chat cleared
 (archived) and <Remove>d. Anyone else's row, a non-conference answer or
 none keeps it.
+Since 1.2.19 (r14, the user's report of 2026-11-18: a room's notice on
+Android opened a 1:1 chat with discuss@conference.another.im holding the
+room's words of June and August): for a JID that is a room on record
+(a bookmark, known, subscribed, or rows in room?join; TidyRoomChats also
+takes the plain chats of rooms with room?join rows as candidates,
+messagestore plainChatsOfRooms) every row from the chat's own JID is the
+room's traffic, not someone's word (onlyRoomChatRows $known), so such a
+chat comes back too; RecoverRoomChat archives it whatever
+preserve_history says (clearChat $keep). How the rows got there, now
+closed: gwhistory paged a bookmarked room on a subscribed transport's
+domain as a contact's archive (capable now refuses a KnownRoom), and a
+1:1 page asked of a room's bare JID filed a groupchat or the MUC/Sub
+event our archive keeps as a 1:1 row (ParseResultNode drops either on a
+page that is not a room's).
 Also since 1.2.8 (user GO, round r11): `muc direct_invite` sends a body
 beside the XEP-0249 <x/> ("<account> invites you to the room <room>", the
 reason in brackets, never the password) marked the XEP-0428 whole-body

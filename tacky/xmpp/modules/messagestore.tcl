@@ -3308,8 +3308,11 @@ snit::type tacky_messagestore {
     # are, and a copy the archive brings back finds them again. Returns the
     # row count that left the chat. The full-text index follows through
     # the delete trigger, so an archived row is not found by search.
-    method clearChat {{chatJid ""}} {
-        if {![$self preserving]} { return [$self ClearDelete $chatJid] }
+    # $keep 1 archives whatever `preserve_history` says: a chat tacky
+    # itself takes back (message.tcl RecoverRoomChat, since 1.2.19), not
+    # one the user cleared.
+    method clearChat {{chatJid ""} {keep 0}} {
+        if {!$keep && ![$self preserving]} { return [$self ClearDelete $chatJid] }
         set n 0
         # Every chat: one chat at a time, each in a transaction of its own,
         # so neither the rows nor the write lock of a whole account's
@@ -3720,7 +3723,16 @@ snit::type tacky_messagestore {
     # captcha on our join or MUC/Sub subscribe, a <captcha/> in the row's
     # stanza), holes; and at least one message. An incoming row of any
     # other kind is someone's word, and keeps it.
-    method onlyRoomChatRows {chatJid} {
+    #
+    # $known 1 (since 1.2.19): the JID is a room on record (a bookmark, a
+    # room known or subscribed to, rows in its room?join chat), and every
+    # message from the chat's own JID is the room's traffic too -- what an
+    # older build filed there from the room's archive or the MUC/Sub copies
+    # in ours, once a host had opened the room's bare JID as a contact's
+    # (the user, 2026-11-18: a room's notice opened such a chat, the room's
+    # words of June and August in it): no person writes from a room's JID.
+    method onlyRoomChatRows {chatJid {known 0}} {
+        set known [expr {$known ? 1 : 0}]
         expr {[Exists $db {SELECT 1 FROM chat_message
                   WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}]
               && ![Exists $db {SELECT 1 FROM chat_message
@@ -3728,7 +3740,7 @@ snit::type tacky_messagestore {
                     AND (kind != 'message'
                          OR (own_id = '' AND (invite = '' OR invite_room != chat_jid)
                              AND NOT (from_jid = chat_jid
-                                      AND instr(raw_xml, 'urn:xmpp:captcha') > 0)))}]}
+                                      AND ($known OR instr(raw_xml, 'urn:xmpp:captcha') > 0))))}]}
     }
 
     # The plain chats holding a XEP-0158 challenge from their own JID (a
@@ -3739,6 +3751,17 @@ snit::type tacky_messagestore {
             WHERE account_id=$account AND kind='message' AND own_id = ''
               AND from_jid = chat_jid AND instr(raw_xml, 'urn:xmpp:captcha') > 0
               AND chat_jid NOT LIKE '%?join' AND chat_jid NOT LIKE '%/%'}
+    }
+
+    # The plain chats whose JID is also a room's with rows here (a
+    # room?join chat of the same bare JID): TidyRoomChats' candidates
+    # beside the bookmarked rooms (since 1.2.19).
+    method plainChatsOfRooms {} {
+        $db eval {SELECT c FROM (SELECT DISTINCT chat_jid AS c FROM chat_message
+                WHERE account_id=$account AND kind='message')
+            WHERE c NOT LIKE '%?join' AND c NOT LIKE '%/%'
+              AND c || '?join' IN (SELECT DISTINCT chat_jid FROM chat_message
+                WHERE account_id=$account AND chat_jid LIKE '%?join')}
     }
 
     # The invite rows of $chatJid to its own JID, each as the row dict
