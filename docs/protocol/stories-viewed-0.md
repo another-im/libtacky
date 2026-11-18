@@ -38,7 +38,9 @@ The plaintext (the payload sealed into the item), built by
 </stories>
 ```
 
-- One `<story/>` per viewed story not yet expired: `jid` the bare JID of
+- One `<story/>` per viewed story not yet expired, at most 512 (the
+  latest to expire, ties by `{jid id}`; since 1.3.0 before it shipped, the
+  writer was unbounded): `jid` the bare JID of
   the stories node's owner, `id` the story's item id on that node,
   `expires` when the story expires, seconds since the epoch (the
   publisher's node's `pubsub#item_expire` from its publication, or a day;
@@ -85,18 +87,23 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 3. The plaintext must be `<stories xmlns='urn:tacky:stories-viewed:0'/>`,
    else the item is not read. A `<story/>` whose `jid` is no bare JID,
    whose `id` is empty or over 256 characters, or whose `expires` is no
-   integer or has passed is left out; past 512 entries the rest are; an
-   expiry more than a week ahead is read as a week.
+   integer or has passed is left out; an expiry more than a week ahead is
+   read as a week; of the rest the 512 latest to expire are read (ties by
+   `{jid id}`, the writer's rule), not the first 512 in document order.
 4. Its entries are added to the views here (a story kept here then reads
-   `viewed`); none here is taken away. When the views here hold one the
-   list lacks, the stamp here becomes the list's plus one and the list
-   goes up again; else it takes the list's stamp.
+   `viewed`; one held on both sides keeps the later expiry); none here is
+   taken away but by the bound, which then keeps the 512 latest to expire
+   of the union. When what is kept here holds a view the list lacks, or a
+   later expiry for one, the stamp here becomes the list's plus one and
+   the list goes up again; else it takes the list's stamp. A view the
+   bound dropped never sends the list up, so two devices agree after one
+   round instead of publishing to each other for good.
 
 ## 6. Business rules
 
 - A view is never taken back: there is no "unview".
-- A view goes when its story expires, at most 512 are kept (the soonest
-  to expire dropped first), and a story's retraction by its publisher
+- A view goes when its story expires, at most 512 are kept and written
+  (the soonest to expire dropped first, the same rule on every device), and a story's retraction by its publisher
   drops this device's entry (another device's list may bring it back
   until it expires; it names a story no longer there).
 - No event tells a view that came from another device; `stories list`

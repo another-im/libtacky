@@ -324,3 +324,123 @@ test stories-a-story-that-expired-while-away-is-told-at-ready \
             [[$::_client store] module_get_text [$::_client account_id] stories seen]
     } -result {{{-jid alice@test.example.com -id a9}} {}}
 
+
+# R13-XEP-4: the writer wrote every view and the reader kept the first 512
+# in document order, then counted what it dropped itself as missing from
+# the list: two devices over the cap published to each other for good.
+proc st_views {n {prefix v} {base 3600}} {
+    set now [clock seconds]
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        dict set out [list alice@test.example.com $prefix$i] [expr {$now + $base + $i}]
+    }
+    return $out
+}
+proc st_viewed_xml {views} {
+    ::tacky::core::xml::write [j stories -ns urn:tacky:stories-viewed:0 {
+        dict for {key at} $views {
+            lassign $key jid id
+            j story -jid $jid -id $id -expires $at
+        }
+    }]
+}
+proc st_snapshot_size {} {
+    set n [::tacky::core::xml::parse [lindex [$::_client.stories ViewedItem] 1]]
+    llength [xsearch $n story]
+}
+
+test stories-a-viewed-list-over-the-cap-does-not-go-up-again \
+    {a list of 600 views applied over the same 600 here is answered with no publish (since 1.3.0, R13-XEP-4): the reader bounds the list as the writer does, the 512 latest to expire, and what the bound dropped is not "ours, missing from theirs"; the list written holds at most 512} \
+    {*}$common -body {
+        $::_client.stories Load
+        set views [st_views 600]
+        set [$::_client.stories info vars Viewed] $views
+        set extra [$::_client.stories ApplyViewedItem 10 [st_viewed_xml $views] user@test.example.com/other]
+        list $extra [st_snapshot_size] [dict size [set [$::_client.stories info vars Viewed]]]
+    } -result {0 512 512}
+
+test stories-two-devices-over-the-cap-agree-after-one-round \
+    {device A holds 600 views, B 512 of them and one of its own: B takes A's list, sends its own up once, A takes that with no answer, and B then takes A's again with none (R13-XEP-4)} \
+    {*}$common -body {
+        $::_client.stories Load
+        set a [st_views 600]
+        # A: what this device would hold as the other side, written as A's
+        # writer bounds it.
+        set aList [dict create]
+        foreach key [lrange [lsort -command {apply {{x y} {
+            expr {[dict get $::st_a $y] - [dict get $::st_a $x]}
+        }}} [dict keys [set ::st_a $a]]] 0 511] { dict set aList $key [dict get $a $key] }
+        set b [dict filter $a script {key at} { expr {[string range [lindex $key 1] 1 end] < 512} }]
+        dict set b [list alice@test.example.com b1] [expr {[clock seconds] + 7200}]
+        set [$::_client.stories info vars Viewed] $b
+        set first [$::_client.stories ApplyViewedItem 10 [st_viewed_xml $aList] user@test.example.com/a]
+        set bList [lindex [$::_client.stories ViewedItem] 1]
+        # A takes B's list: its own 600 joined with b1, bounded: the same
+        # set B now holds, so A publishes nothing. Played here as this
+        # device again, holding A's views.
+        set kept [set [$::_client.stories info vars Viewed]]
+        set [$::_client.stories info vars Viewed] $a
+        set back [$::_client.stories ApplyViewedItem 12 $bList user@test.example.com/b]
+        set aNow [set [$::_client.stories info vars Viewed]]
+        set [$::_client.stories info vars Viewed] $kept
+        set again [$::_client.stories ApplyViewedItem 14 [lindex [$::_client.stories ViewedItem] 1] user@test.example.com/a]
+        list $first $back $again [expr {[lsort [dict keys $aNow]] eq [lsort [dict keys $kept]]}]
+    } -result {1 0 0 1}
+
+test stories-a-retract-while-the-lifetime-is-asked-is-not-overtaken \
+    {a story told while its node's lifetime is still being asked, then retracted before the answer, is neither kept nor told <Published> once the answer comes; the retract is told at once (R13-XEP-9)} \
+    {*}$common -body {
+        $::_client conn feed [st_wire [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::SN { j #as-is [st_item a1 60] } }
+        }]]
+        update
+        $::_client conn feed [st_wire [j message -from alice@test.example.com {
+            j event -ns $::PSE { j items -node $::SN { j retract -id a1 } }
+        }]]
+        update
+        set early [list [st_events <Published>] [st_events <Retracted>]]
+        st_disco
+        list $early [lmap e $::_emitted {
+                if {[lindex $e 0] ne "stories"} continue
+                lindex $e 1
+            }] [dict keys [set [$::_client.stories info vars Seen]]]
+    } -result {{{} {{-jid alice@test.example.com -id a1}}} <Retracted> {}}
+
+test stories-one-contacts-burst-leaves-the-others-kept \
+    {a contact's burst of 600 stories in one notification keeps that contact's 64 newest and every other contact's kept story; an older story of theirs the burst pushes out is told <Retracted>, and the 536 never kept are not told at all (R13-XEP-10)} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid bob@test.example.com -subscription both]
+        st_notify bob@test.example.com { j #as-is [st_item b1 7200] }
+        st_notify alice@test.example.com { j #as-is [st_item old 3600] }
+        set ::st_burst {}
+        for {set i 0} {$i < 600} {incr i} { lappend ::st_burst [st_item n$i [expr {1 + $i}]] }
+        st_notify alice@test.example.com { foreach it $::st_burst { j #as-is $it } }
+        set seen [dict keys [set [$::_client.stories info vars Seen]]]
+        set alice [lmap k $seen { if {[lindex $k 0] ne "alice@test.example.com"} continue; lindex $k 1 }]
+        list [expr {[list bob@test.example.com b1] in $seen}] [llength $alice] \
+            [expr {"n0" in $alice && "n63" in $alice && "n64" ni $alice}] \
+            [st_events <Retracted>] [llength [st_events <Published>]]
+    } -result {1 64 1 {{-jid alice@test.example.com -id old}} 66}
+
+test stories-an-own-story-from-another-device-is-retracted-here-when-it-expires \
+    {a story of ours told from another device is kept as ours, its expiry its published time and our node's item_expire, and retracted from here when that comes (R13-XEP-14); its retraction by the other device first drops it here with nothing sent} \
+    {*}$common -body {
+        set ::st_expire(user@test.example.com) 60
+        st_notify user@test.example.com { j #as-is [st_item o1 59]; j #as-is [st_item o2 30] }
+        set own [dict keys [set [$::_client.stories info vars Own]]]
+        st_notify user@test.example.com { j retract -id o2 }
+        set until [expr {[clock milliseconds] + 5000}]
+        set ret ""
+        while {$ret eq "" && [clock milliseconds] < $until} {
+            after 50 { set ::st_tick 1 }; vwait ::st_tick
+            foreach iq [$::_client conn get_written] {
+                if {[xsearch $iq pubsub retract -get @node] eq $::SN} { set ret $iq }
+            }
+        }
+        set retracts [lmap iq [$::_client conn get_written] {
+            set id [xsearch $iq pubsub retract item -get @id]
+            if {$id eq ""} continue
+            set id
+        }]
+        list $own $retracts [llength [st_events <Published>]]
+    } -result {{o1 o2} o1 2}

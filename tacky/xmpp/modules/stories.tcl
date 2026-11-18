@@ -20,8 +20,11 @@ if 0 {
     node's namespace) or a subscription; they are kept in the store until
     they expire (their <published/> and the node's pubsub#item_expire as
     its disco#info meta-data says, asked once a session per person, since
-    1.3.0; a day when it says none; at most 512), so `list` without -jid
-    answers every contact's and our own. Viewed state is the account's
+    1.3.0; a day when it says none; at most 512, since 1.3.0 at most 64 of
+    one person's, one pushed out told <Retracted>), so `list` without -jid
+    answers every contact's and our own. Ours published on another device
+    are kept as ours (since 1.3.0): any device online retracts one when it
+    expires. Viewed state is the account's
     (since 1.3.0; before, this device's): a sealed list of ours,
     urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md, pte_seal
     as the chat list's marks), kept in step with the other devices by
@@ -110,8 +113,11 @@ snit::type tacky_stories {
 
     typevariable NS urn:xmpp:pubsub-social-feed:stories:0
     typevariable NS_ATOM http://www.w3.org/2005/Atom
-    # Stories of others kept, at most (the newest kept when over).
+    # Stories of others kept, at most (the newest kept when over), and of
+    # them at most MaxPerPublisher of one person's, so one contact's burst
+    # takes no other's (R13-XEP-10).
     typevariable MaxSeen 512
+    typevariable MaxPerPublisher 64
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_META http://jabber.org/protocol/pubsub#meta-data
     # A story we are told longer than this is read as this (XEP-0501 §4:
@@ -136,6 +142,8 @@ snit::type tacky_stories {
     # commands waiting for one asked.
     variable Lifetimes {}
     variable LifetimeWait {}
+    # bare JID -> the item events of its waiting for that lifetime, in order.
+    variable Pending {}
     # The `after` that tells the next kept story's expiry.
     variable SeenTimer ""
 
@@ -213,24 +221,42 @@ snit::type tacky_stories {
         catch {$client pte_seal publish stories-viewed}
     }
 
-    # {ts xml}: every viewed story not expired, with its expiry.
+    # {ts xml}: the viewed stories not expired, with their expiries, at most
+    # MaxSeen of them by Bounded's rule (the reader's: a list longer than
+    # the reader keeps would have it publish what it dropped, R13-XEP-4).
     method ViewedItem {} {
         $self Load
         set now [Now]
+        set live [dict filter $Viewed script {key at} { expr {$at > $now} }]
         list [$self viewedTs] [::tacky::core::xml::write [j stories -ns $NS_VIEWED {
-            dict for {key at} $Viewed {
-                if {$at <= $now} continue
+            dict for {key at} [Bounded $live $MaxSeen] {
                 lassign $key jid id
                 j story -jid $jid -id $id -expires $at
             }
         }]]
     }
 
+    # The views of $views kept when there are more than $max: the latest to
+    # expire, ties by key (stories-viewed-0.md §6), so every device bounds
+    # the same set the same way.
+    proc Bounded {views max} {
+        if {[dict size $views] <= $max} { return $views }
+        set order [lsort -integer -decreasing -index 1 \
+            [lsort -index 0 [lmap {key at} $views { list $key $at }]]]
+        set out {}
+        foreach pair [lrange $order 0 $max-1] { dict set out {*}$pair }
+        return $out
+    }
+
     # Another device's newer list: its entries joined to ours (a view is
-    # never taken back), each until its expiry, at most a week ahead; one
-    # whose jid is no bare JID, whose id is empty or whose expiry passed is
-    # left out. 1 when ours holds one the list lacks, so ours goes up again
-    # (stamped past the list's); an error for XML that is no such list.
+    # never taken back; one both hold keeps the later expiry), each until
+    # its expiry, at most a week ahead, the whole bounded as ViewedItem
+    # bounds it; one whose jid is no bare JID, whose id is empty or whose
+    # expiry passed is left out. 1 when what ours keeps holds a view the
+    # list lacks or has a later expiry for, so ours goes up again (stamped
+    # past the list's); never for a view the bound dropped, so two devices
+    # agree after one round (R13-XEP-4). An error for XML that is no such
+    # list.
     method ApplyViewedItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
                 || [dict get $node tag] ne "stories" || [dict get $node ns] ne $NS_VIEWED} {
@@ -245,22 +271,33 @@ snit::type tacky_stories {
             set at [xsearch $st -get @expires]
             if {$id eq "" || [string length $id] > 256 || ![jid valid $jid] || [jid resource $jid] ne ""} continue
             if {![string is entier -strict $at] || $at <= $now} continue
-            if {[dict size $theirs] >= $MaxSeen} break
-            dict set theirs [list [jid norm $jid] $id] [expr {min($at, $now + $MaxExpire)}]
-        }
-        set extra 0
-        dict for {key at} $Viewed {
-            if {$at > $now && ![dict exists $theirs $key]} { set extra 1 }
-        }
-        set changed 0
-        dict for {key at} $theirs {
-            if {![dict exists $Viewed $key]} {
-                dict set Viewed $key $at
-                set changed 1
-                if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+            set key [list [jid norm $jid] $id]
+            set at [expr {min($at, $now + $MaxExpire)}]
+            if {![dict exists $theirs $key] || [dict get $theirs $key] < $at} {
+                dict set theirs $key $at
             }
         }
-        if {$changed} { $self Save viewed seen }
+        set theirs [Bounded $theirs $MaxSeen]
+        set merged [dict filter $Viewed script {key at} { expr {$at > $now} }]
+        dict for {key at} $theirs {
+            if {![dict exists $merged $key] || [dict get $merged $key] < $at} {
+                dict set merged $key $at
+            }
+        }
+        set merged [Bounded $merged $MaxSeen]
+        set extra 0
+        dict for {key at} $merged {
+            if {![dict exists $theirs $key] || [dict get $theirs $key] < $at} { set extra 1; break }
+        }
+        set changed [expr {[dict size $merged] != [dict size $Viewed]}]
+        dict for {key at} $merged {
+            if {![dict exists $Viewed $key] || [dict get $Viewed $key] != $at} { set changed 1 }
+            if {![dict exists $Viewed $key] && [dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+        }
+        if {$changed} {
+            set Viewed $merged
+            $self Save viewed seen
+        }
         $self SetViewedTs [expr {$extra ? $ts + 1 : $ts}]
         return $extra
     }
@@ -318,19 +355,41 @@ snit::type tacky_stories {
             viewed [dict exists $Viewed [list $jid $id]]
     }
 
-    method Keep {story} {
-        set key [list [dict get $story jid] [dict get $story id]]
-        dict set Seen $key $story
-        $self Prune
-        $self Save seen
+    # {key published} pairs newest first, ties by key.
+    proc Newest {pairs} {
+        lsort -integer -decreasing -index 1 [lsort -index 0 $pairs]
     }
 
-    # The expired go (told, Expired), and past MaxSeen the oldest.
-    method Prune {} {
+    # The expired go (told, Expired); past MaxPerPublisher of one person's
+    # their oldest, then past MaxSeen the oldest of all, each told as
+    # <Retracted> (since 1.3.0: before, the eviction went unsaid, so the
+    # host's view and `list` disagreed) but for the ones in the dict
+    # $fresh, just taken in and never told. Kept in the store when any
+    # went.
+    method Prune {{fresh {}}} {
         $self Expired
+        set gone {}
+        set by {}
+        dict for {key st} $Seen {
+            dict lappend by [lindex $key 0] [list $key [dict get $st published]]
+        }
+        dict for {jid pairs} $by {
+            if {[llength $pairs] <= $MaxPerPublisher} continue
+            foreach pair [lrange [Newest $pairs] $MaxPerPublisher end] { lappend gone [lindex $pair 0] }
+        }
+        foreach key $gone { dict unset Seen $key }
         if {[dict size $Seen] > $MaxSeen} {
-            set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
-            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
+            set order [Newest [lmap {key st} $Seen { list $key [dict get $st published] }]]
+            foreach pair [lrange $order $MaxSeen end] {
+                lappend gone [lindex $pair 0]
+                dict unset Seen [lindex $pair 0]
+            }
+        }
+        if {[llength $gone]} { $self Save seen }
+        foreach key $gone {
+            if {[dict exists $fresh $key]} continue
+            lassign $key jid id
+            $client emit stories <Retracted> -jid $jid -id $id
         }
         # A view lasts as long as its story: another device's may be of one
         # not told here yet.
@@ -338,10 +397,7 @@ snit::type tacky_stories {
         dict for {key at} $Viewed {
             if {$at <= $now} { dict unset Viewed $key }
         }
-        if {[dict size $Viewed] > $MaxSeen} {
-            set order [lsort -integer -index 1 [lmap {k at} $Viewed { list $k $at }]]
-            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Viewed [lindex $pair 0] }
-        }
+        set Viewed [Bounded $Viewed $MaxSeen]
     }
 
     # Every kept story whose expiry has come goes from the store and is told
@@ -573,6 +629,7 @@ snit::type tacky_stories {
     method OnListed {who out command page {lifetime ""}} {
         set now [Now]
         set changed 0
+        set fresh {}
         foreach i [dict get $page items] {
             set item [j item -id [dict get $i id] {
                 if {[dict get $i payload] ne ""} { j #as-is [::tacky::core::xml::parse [dict get $i payload]] }
@@ -581,11 +638,13 @@ snit::type tacky_stories {
             if {$s eq "" || [dict get $s expires] <= $now} continue
             lappend out $s
             if {$who ne [$self Own]} {
-                dict set Seen [list $who [dict get $s id]] $s
+                set key [list $who [dict get $s id]]
+                if {![dict exists $Seen $key]} { dict set fresh $key 1 }
+                dict set Seen $key $s
                 set changed 1
             }
         }
-        if {$changed} { $self Prune; $self Save seen }
+        if {$changed} { $self Prune $fresh; $self Save seen }
         set sorted [lsort -integer -decreasing -index 1 [lmap s $out { list $s [dict get $s published] }]]
         Answer $command [lmap pair $sorted { lindex $pair 0 }]
     }
@@ -620,32 +679,92 @@ snit::type tacky_stories {
         set items [lindex [xsearch $stanza event items] 0]
         if {$items eq ""} return
         if {[llength [xsearch $items item]]} {
-            $self LifetimeOf $from [mymethod OnItems $from $items]
+            dict lappend Pending $from $items
+            $self LifetimeOf $from [mymethod OnPending $from]
         } else {
+            # A retract while $from's items wait for their lifetime takes
+            # the retracted ones out of them (R13-XEP-9: else the retract
+            # was applied first, to nothing, and the story was then kept
+            # and told though gone from the node).
+            if {[dict exists $Pending $from]} {
+                set ids [xsearch $items retract -gather @id]
+                dict set Pending $from [lmap waiting [dict get $Pending $from] {
+                    dict set waiting children [lmap c [dict get $waiting children] {
+                        if {[dict get $c tag] eq "item" && [xsearch $c -get @id] in $ids} continue
+                        set c
+                    }]
+                    set waiting
+                }]
+            }
             $self OnItems $from $items $::stories::DefaultExpire
         }
     }
 
+    # The first of $from's waiting item events, now its lifetime is known.
+    method OnPending {from lifetime} {
+        set queue [dict getdef $Pending $from {}]
+        if {![llength $queue]} return
+        if {[llength $queue] > 1} {
+            dict set Pending $from [lrange $queue 1 end]
+        } else {
+            dict unset Pending $from
+        }
+        $self OnItems $from [lindex $queue 0] $lifetime
+    }
+
+    # The stories of one notification kept, then the bound applied once
+    # (Prune), then <Published> told for each that stayed: one beyond the
+    # bound is neither kept nor told (R13-XEP-10).
     method OnItems {from items lifetime} {
         catch {$client pte_seal want stories-viewed}
         set now [Now]
+        set own [expr {$from eq [$self Own]}]
+        set told {}
+        set fresh {}
+        set dirty 0
         foreach i [dict get $items children] {
             switch -- [dict get $i tag] {
                 item {
                     set s [$self StoryOf $from $i $lifetime]
                     if {$s eq "" || [dict get $s expires] <= $now} continue
-                    if {$from ne [$self Own]} { $self Keep $s }
-                    $client emit stories <Published> -jid $from -story $s
+                    set id [dict get $s id]
+                    set told [lmap t $told { if {[dict get $t id] eq $id} continue; set t }]
+                    if {!$own} {
+                        set key [list $from $id]
+                        if {![dict exists $Seen $key]} { dict set fresh $key 1 }
+                        dict set Seen $key $s
+                        set dirty 1
+                    } elseif {![dict exists $Own $id]} {
+                        # Ours from another device (R13-XEP-14): kept as
+                        # ours, its expiry its <published/> and our node's
+                        # item_expire, so this device retracts it when it
+                        # expires too (one that is gone is item-not-found,
+                        # done) and a device that went away leaves none.
+                        dict set Own $id [dict get $s expires]
+                        $self Save own
+                        $self Schedule $id
+                    }
+                    lappend told $s
                 }
                 retract {
                     set id [xsearch $i -get @id]
                     if {$id eq ""} continue
+                    set told [lmap t $told { if {[dict get $t id] eq $id} continue; set t }]
                     dict unset Seen [list $from $id]
                     dict unset Viewed [list $from $id]
-                    $self Save seen viewed
+                    set dirty 1
+                    if {$own && [dict exists $Own $id]} { $self OnRetracted $id "" "" }
                     $client emit stories <Retracted> -jid $from -id $id
                 }
             }
+        }
+        if {$dirty} {
+            $self Prune $fresh
+            $self Save seen viewed
+        }
+        foreach s $told {
+            if {!$own && ![dict exists $Seen [list $from [dict get $s id]]]} continue
+            $client emit stories <Published> -jid $from -story $s
         }
     }
 }

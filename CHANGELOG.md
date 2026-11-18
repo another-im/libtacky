@@ -180,7 +180,8 @@ Host-visible
   another participant's forged one stays their row under their nick.
   Only the channel's own `<mix/>` stamp is read (core:0 beside a
   sender's core:1 on ejabberd 26.09, else the namespace the channel is
-  seen to stamp alone).
+  seen to stamp alone, kept with the channel in the store, so a restart
+  does not read a sender's own `<mix/>` first).
 - XEP-0503 spaces: `spaces list` keeps what it read and follows the
   space nodes' notifications (`<Changed>` on each), answering later
   calls with nothing sent; `spaces browse -jid SERVICE` lists another
@@ -218,23 +219,38 @@ Host-visible
   feed (XEP-0472's gallery profile, read from the node's disco#info).
 - `microblog posts` takes `-after` (an RSM page forwards); new
   `microblog posts_page` answers a MicroblogPage: the posts with the
-  service's RSM `first`, `last` and `count`.
+  service's RSM `first`, `last` and `count`. Offline, `after` = the
+  last id answered gives the next (older) kept posts and `before` =
+  the first the newer ones.
 - `microblog react` and `microblog attachments` take `-item`: any
-  pubsub item of the node named, not only a post (XEP-0470).
+  pubsub item of the node named, not only a post (XEP-0470). A peer's
+  reaction is read up to 64 UTF-8 bytes, as `react` takes one (it was
+  64 characters).
 - The account's store keeps the posts of its own, its contacts' and
-  followed feeds (at most 512 a feed); `microblog posts` and
+  followed feeds (at most 512 a feed, 64 KiB a post: a bigger one is
+  told but not kept); `microblog posts` and
   `posts_page` answer from it while not connected, and `<Post>` is told
-  once per post and version (a read also tells what is new to it).
+  once per post and version (a read also tells what is new to it); a
+  purge or delete of the feed, or a read of its newest posts that shows
+  a kept one gone (retracted while away), drops it, told `<Retracted>`.
 - `stories publish` gives the stories node XEP-0501's `pubsub#type` and
   `pubsub#item_expire` (from `-expires`); a contact's story expires by
   their node's `pubsub#item_expire` (its disco#info meta-data), a day
-  when it names none (`Story.expires`).
+  when it names none (`Story.expires`); a retraction that comes while
+  that is asked takes the story out of what waits for it.
+- An own story published on another device is kept as this device's
+  own are and retracted from here when it expires (its published time
+  and the node's `pubsub#item_expire`).
 - `stories mark_viewed` is the account's: views go to its other devices
   through a sealed list of ours, `urn:tacky:stories-viewed:0`
   (docs/protocol/stories-viewed-0.md), joined by union, each until its
-  story expires.
+  story expires, at most 512 written and read (the latest to expire), so
+  two devices over that agree after one round.
 - `stories <Retracted>` also tells a kept story that expired, at its
-  expiry or at the first `<Ready>` after it.
+  expiry or at the first `<Ready>` after it, and one pushed out of the
+  store: at most 512 are kept, 64 of one person's (one contact's burst
+  no longer takes everyone else's); one never kept is not told
+  `<Published>`.
 - XEP-0482: an invite to a direct Jingle session (`<invite><jingle
   sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
   live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and

@@ -459,6 +459,16 @@ test mix-our-nick-from-another-participant-gives-our-send-no-id \
         list $before [lmap r [rows] { lrange $r 1 3 }]
     } -result {{{{} 1 {}}} {{123456 1 5010}}}
 
+test mix-a-channels-stamp-namespace-outlives-a-restart \
+    {the core:1 stamp learnt from a channel's message is kept with the channel in the store (R13-XEP-8): after a restart the session's first message, a sender's core:0 <mix/> beside the stamp, is read in core:1, not as the sender wrote} \
+    {*}$mix_env -body {
+        joined
+        $::_client.conn feed [channel_msg 87123 hecate hecate@shakespeare.example 5011 First]
+        foreach v {Loaded Channels Stamp} val {0 {} {}} { set [$::_client.mix info vars $v] $val }
+        $::_client.conn feed [mix_parse "<message xmlns='jabber:client' from='$::CH/87123' id='5012' type='groupchat'><body>Second</body><mix xmlns='urn:xmpp:mix:core:0'><nick>thirdwitch</nick><jid>$::acc</jid></mix><mix xmlns='urn:xmpp:mix:core:1'><jid>hecate@shakespeare.example</jid><nick>hecate</nick></mix></message>"]
+        list [lmap r [rows] { lrange $r 0 3 }] [lsort [dict keys [$::_client.mix Entry $::CH]]]
+    } -result {{{coven@mix.shakespeare.example/hecate 87123 0 5011} {coven@mix.shakespeare.example/hecate 87123 0 5012}} {contact description jid name nick nodes participant_id}}
+
 test mix-a-channel-stamping-core-1-is-read-in-core-1-alone \
     {once a channel's message carried a core:1 <mix/> alone, a sender's core:0 one beside the stamp is not read: the row has the stamped nick} \
     {*}$mix_env -body {

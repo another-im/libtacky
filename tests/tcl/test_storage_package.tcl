@@ -194,6 +194,10 @@ check "a missing item is empty" {[S pep_item $a bob@example.com urn:node nope] e
 check "pep_item_at is the item's at, empty when absent" \
     {[S pep_item_at $a bob@example.com urn:node item2] == 1700000000001
      && [S pep_item_at $a bob@example.com urn:node nope] eq ""}
+check "pep_item_ids is ids and at, newest first, past an offset" \
+    {[lmap {i at} [S pep_item_ids $a bob@example.com urn:node] { set i }] eq {item1 item2}
+     && [S pep_item_ids $a bob@example.com urn:node 1] eq {item2 1700000000001}
+     && [S pep_item_ids $a bob@example.com urn:node 2] eq {}}
 check "at is stored as an integer" {[$db onecolumn {SELECT typeof(at) FROM pep_items WHERE item_id = 'item2'}] eq "integer"}
 S commit [list [::tacky::core::storage::op_pep_put $a bob@example.com urn:node item1 replaced 5]]
 check "pep put replaces payload and at" \
