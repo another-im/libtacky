@@ -95,7 +95,11 @@ snit::type tacky_mix {
     # (XEP-0403), this session.
     variable Online {}
     # channel -> the <mix/> namespace it stamps its messages in, learnt from
-    # a message of it carrying one namespace alone (mix/core.tcl mix_of).
+    # a message of it carrying one namespace alone (mix/core.tcl mix_of),
+    # for a channel the account is not in; a channel it is in keeps it in
+    # its Channels entry (`stamp`), in the store (since 1.3.0, R13-XEP-8:
+    # relearnt after every restart, a sender's <mix/> in the other
+    # namespace was read first until then).
     variable Stamp {}
 
     typevariable MODULE mix
@@ -664,13 +668,22 @@ snit::type tacky_mix {
     # <mix/>, no one to name). $archived 1 for an archive's copy, whose
     # ownership message.tcl judges by the occupant id (ArchivedOwnIdOf).
     method Normalize {channel node {archived 0}} {
+        $self Load
         set nss [::tacky::mix::mix_namespaces $node]
-        if {[llength $nss] == 1 && [dict size $Stamp] < $MaxChannels} {
+        if {[llength $nss] == 1} {
             # A channel stamps every message it relays: a lone namespace is
             # its own.
-            dict set Stamp $channel [lindex $nss 0]
+            set ns [lindex $nss 0]
+            if {[dict exists $Channels $channel]} {
+                if {[dict getdef [dict get $Channels $channel] stamp ""] ne $ns} {
+                    $self Put $channel [list stamp $ns]
+                }
+            } elseif {[dict size $Stamp] < $MaxChannels} {
+                dict set Stamp $channel $ns
+            }
         }
-        set stamp [dict getdef $Stamp $channel ""]
+        set stamp [dict getdef [dict getdef $Channels $channel {}] stamp \
+            [dict getdef $Stamp $channel ""]]
         set sender [::tacky::mix::parse_mix_sender $node $stamp]
         if {$sender eq ""} { return "" }
         set from [xsearch $node -get @from]

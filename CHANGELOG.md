@@ -180,7 +180,8 @@ Host-visible
   another participant's forged one stays their row under their nick.
   Only the channel's own `<mix/>` stamp is read (core:0 beside a
   sender's core:1 on ejabberd 26.09, else the namespace the channel is
-  seen to stamp alone).
+  seen to stamp alone, kept with the channel in the store, so a restart
+  does not read a sender's own `<mix/>` first).
 - XEP-0503 spaces: `spaces list` keeps what it read and follows the
   space nodes' notifications (`<Changed>` on each), answering later
   calls with nothing sent; `spaces browse -jid SERVICE` lists another
