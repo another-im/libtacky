@@ -156,6 +156,8 @@ snit::type tacky_mls {
     # room -> its state (Fresh)
     variable Rooms {}
     variable Published 0
+    # Whether this session's key packages were held against the node.
+    variable Reconciled 0
     # The clock, in ms: "" for the wall clock (SetClock, for the suites).
     variable Clock ""
     # Messages this device sealed: sha256 hex -> what they held, for the
@@ -175,7 +177,7 @@ snit::type tacky_mls {
         set client $options(-client)
         # Said only by a build that carries it.
         if {![catch {package require tacky::mls}]} { $client caps addFeature $NS }
-        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Ready> [mymethod OnSession]
         # The OMEMO identity the credential is signed with may come later.
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnReady]
         # A change of who belongs is reconciled at the next speak.
@@ -358,6 +360,11 @@ snit::type tacky_mls {
         expr {$gone && $listed}
     }
 
+    method OnSession {args} {
+        set Reconciled 0
+        $self OnReady
+    }
+
     method OnReady {args} {
         if {![$self Usable]} return
         # A commit of ours kept over a restart: written again until the room
@@ -365,7 +372,13 @@ snit::type tacky_mls {
         dict for {room r} $Rooms {
             if {[dict get $r pending] ne "" && [dict get $r commit_timer] eq ""} { $self Resend $room 0 }
         }
-        if {[catch {$self TopUp} err]} { jlog inform "mls: the key packages were not published: $err" }
+        if {!$Reconciled} {
+            set Reconciled 1
+            set step Reconcile
+        } else {
+            set step TopUp
+        }
+        if {[catch {$self $step} err]} { jlog inform "mls: the key packages were not published: $err" }
         if {$TickId eq ""} { set TickId [after $TICK_MS [mymethod Tick]] }
     }
 
@@ -428,26 +441,71 @@ snit::type tacky_mls {
             lassign [tacky::mls::call key_package $d 0] kp ref
             set hex [binary encode hex $ref]
             set id kp-[string range $hex 0 15]
-            dict set kps $hex [dict create id $id last 0 made $now]
+            dict set kps $hex [dict create id $id last 0 made $now kp [binary encode base64 $kp]]
             lappend items $id 0 $kp
         }
         if {$last eq "" || $now - [dict get $kps $last made] >= 7 * $DAY_MS} {
             if {$last ne ""} { dict set kps $last retire [expr {$now + $DAY_MS}] }
             lassign [tacky::mls::call key_package $d 1] kp ref
             set hex [binary encode hex $ref]
-            dict set kps $hex [dict create id kp-last-$dev last 1 made $now]
+            dict set kps $hex [dict create id kp-last-$dev last 1 made $now kp [binary encode base64 $kp]]
             lappend items kp-last-$dev 1 $kp
         }
         $self Save
         $self Store kps $kps
         set Published 1
-        foreach {id isLast kp} $items {
-            set attrs [list -ns $NS -id $dev]
-            if {$isLast} { lappend attrs -last 1 }
-            $client pubsub publishItem $NS [j item -id $id {
-                j device {*}$attrs { j kp -body [binary encode base64 $kp] }
-            }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
-                [list apply {{args} {}}]
+        foreach {id isLast kp} $items { $self PublishItem $id $isLast $kp }
+    }
+
+    method PublishItem {id isLast kp} {
+        set attrs [list -ns $NS -id [$self MyDev]]
+        if {$isLast} { lappend attrs -last 1 }
+        $client pubsub publishItem $NS [j item -id $id {
+            j device {*}$attrs { j kp -body [binary encode base64 $kp] }
+        }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
+            [list apply {{args} {}}]
+    }
+
+    # Once a session: the node is read back and made what this device
+    # holds. A live item it lacks (a publish that failed, an item the
+    # server evicted, a node purged) is published again; an item of this
+    # device it holds no more (a retract that failed) is retracted.
+    method Reconcile {} {
+        $self TopUp
+        $self Packages [$self Me] [mymethod OnOwnNode]
+    }
+
+    method OnOwnNode {items} {
+        if {$Dev eq ""} return
+        set dev [$self MyDev]
+        set onNode {}
+        foreach it $items {
+            if {[dict get $it dev] == $dev} { dict set onNode [dict get $it id] 1 }
+        }
+        set kps [$self Kps]
+        set live {}
+        set dropped 0
+        dict for {hex e} $kps {
+            if {[dict exists $e retire]} continue
+            set id [dict get $e id]
+            dict set live $id 1
+            if {[dict exists $onNode $id]} continue
+            if {![dict exists $e kp]} {
+                # Kept without its bytes: replaced by a new one.
+                catch {tacky::mls::call forget_key_package $Dev [binary decode hex $hex]}
+                dict unset kps $hex
+                set dropped 1
+                continue
+            }
+            $self PublishItem $id [dict get $e last] [binary decode base64 [dict get $e kp]]
+        }
+        foreach id [dict keys $onNode] {
+            if {[dict exists $live $id]} continue
+            catch {$client pubsub retract -jid [$self Me] -node $NS -id $id -notify 0}
+        }
+        if {$dropped} {
+            $self Store kps $kps
+            $self TopUp
         }
     }
 

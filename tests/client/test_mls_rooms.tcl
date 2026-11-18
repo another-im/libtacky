@@ -25,14 +25,38 @@ testConstraint mls [expr {![catch {package require tacky::mls}]}]
 snit::method tacky_mls Roster {room command} {
     after 0 [list {*}$command $::mls_roster]
 }
+# A JID's node: the items the suite set, and for this account those this
+# client published and has not retracted since ::mls_node_from (the index
+# in what it wrote where the node was last cleared).
 snit::method tacky_mls Packages {jid command} {
-    after 0 [list {*}$command [dict getdef $::mls_kps $jid {}]]
+    set items [dict getdef $::mls_kps $jid {}]
+    if {$jid eq $::acc} { lappend items {*}[mls_node_items] }
+    after 0 [list {*}$command $items]
+}
+
+proc mls_node_items {} {
+    set node {}
+    foreach w [lrange [$::_client conn get_written] $::mls_node_from end] {
+        if {[dict get $w tag] ne "iq"} continue
+        set p [lindex [xsearch $w pubsub publish] 0]
+        if {$p ne "" && [xsearch $p -get @node] eq $::NS_MLS} {
+            set it [lindex [xsearch $p item] 0]
+            set id [xsearch $it -get @id]
+            dict set node $id [dict create id $id dev [xsearch $it device -get @id] \
+                last [expr {[xsearch $it device -get @last] eq "1"}] \
+                kp [binary decode base64 [lindex [xsearch $it device kp -get body] 0]]]
+        }
+        set r [lindex [xsearch $w pubsub retract] 0]
+        if {$r ne "" && [xsearch $r -get @node] eq $::NS_MLS} { dict unset node [xsearch $r item -get @id] }
+    }
+    dict values $node
 }
 snit::method tacky_mls Private {room} { return $::mls_private }
 
 set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::mls_roster [list $::acc]
     set ::mls_kps {}
+    set ::mls_node_from 0
     set ::mls_private 1
     set ::mls_events {}
     set ::mls_peers {}
@@ -47,7 +71,7 @@ set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::tacky_mls::ADD_MAX 32
     set ::tacky_mls::DEVICES_MAX 128
     set ::tacky_mls::RESEND_MS {30000 60000 120000 240000 480000}
-    unset -nocomplain ::mls_events ::mls_roster ::mls_kps ::mls_peers ::mls_private
+    unset -nocomplain ::mls_events ::mls_roster ::mls_kps ::mls_peers ::mls_private ::mls_node_from
 }]
 
 proc mls {args} { tacky::mls::call {*}$args }
@@ -1238,6 +1262,32 @@ test mls-a-room-mls-is-on-for-is-not-sealed-by-omemo-as-well {a send to a room M
         }
         list $before $on $other $after
     } -result {omemo {} omemo omemo}
+
+test mls-key-packages-are-held-against-the-node-each-session {once a session the device reads its key-package node back: the live items the node lacks (a publish that failed, the node cleared) are published again, the same ids; an item of this device the node still holds though it was spent (its retract failed) is retracted again} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_settle
+        set first [lsort [lmap {id last kp} [mls_published] { set id }]]
+        # The node cleared; the next session.
+        set ::mls_node_from [llength [$::_client conn get_written]]
+        set n [llength [mls_published]]
+        $::_client mls OnSession
+        mls_settle
+        set again [lsort [lmap {id last kp} [lrange [mls_published] $n end] { set id }]]
+        # A welcome spends a one-time item; its retract is lost, the node keeps it.
+        set kp [lindex [mls_published] 2]
+        set usedId [lindex [mls_published] 0]
+        mls create $peer $room
+        lassign [mls add $peer $room $kp] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        dict set ::mls_kps $acc [list [dict create id $usedId dev [$::_client omemo device_id] last 0 kp $kp]]
+        $::_client mls OnSession
+        mls_settle
+        list [llength $first] [expr {$again eq $first}] [llength [lsearch -all [mls_retracted] $usedId]]
+    } -result {11 1 2}
 
 test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package node answers (payload XML text) are read one package each, with their device and last-resort mark; what is not such an item, or too large, is left out} \
     -constraints mls -body {

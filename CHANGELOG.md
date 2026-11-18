@@ -368,6 +368,10 @@ Host-visible
   is written again after 30 s, 1, 2, 4 and 8 minutes, then dropped and
   its change made again, so what is sent to the room no longer waits for
   good (mls-0.md §3.7).
+  A device reads its key-package node back once a session: a live item
+  the node lacks (a publish that failed, an item the server evicted, a
+  node purged) is published again, and an item of the device it holds no
+  more (a retract that failed) is retracted (mls-0.md §3.2).
 - `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
   deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
 

@@ -94,7 +94,10 @@ references) and publishes another. The last-resort item is replaced
 weekly; the replaced package's private key is kept a day more, so a
 welcome made with it in flight still opens. A device tops its items up
 when its session is ready and its OMEMO identity is, not on every
-welcome.
+welcome, and checks its node on each session: an item it holds that the
+node lacks (a publish that failed, an item the server evicted) is
+published again, the same id, and an item of the device that it no
+longer holds (a retract that failed) is retracted.
 
 ### 3.3 In the room
 
