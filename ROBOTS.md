@@ -966,6 +966,51 @@ are the typevariables RING_TIMEOUT_MS, OFFER_WAIT_MS and OFFER_TTL_MS
 ("" reads the setting). matrixcall.tcl's invite LIFETIME_MS stays 60 s
 (the Matrix spec's field, set at the invite).
 
+**One clock: the device's (2026-11-18, since 1.2.23).** The user's iPhone
+ran two minutes fast against a server whose clock was right. Two faults
+from one cause: a propose the server had held ten seconds read as 130 s
+old at a lock-screen wake (calls.tcl TrustedAge: `[clock microseconds]`
+less the server's stamp) and was missed without a ring; and a sticker the
+catch-up brought, stamped by the server, sorted two minutes under the four
+messages that had come live before it and were stamped by the device
+(anotherim-swift #68). The row domain is now the device's clock, and
+every stamp our server or the archive wrote -- the server's clock -- is
+moved onto it by the XEP-0202 offset where it becomes a row time or an
+age: `::tacky_message::trusted_stamp` takes `server_offset_us` in its
+window (the floors then compare on one clock too), ParseResultNode and
+FaultPlaceholder go through message.tcl FromServerClock, calls.tcl's
+ObserveArchive the same, and the call tier's kept rows are stamped
+ToServerClock at the replay so they read back at their arrival. The
+device's clock is the domain, not the server's, because our own sends are
+stamped by it and their stamp is their id (they could not be moved), and
+because it is the clock the person reads the times against; the archive's
+`start` bounds go the other way as before (ServerBound). The offset was
+learnt only before a walk from a stamp; it is asked at every fresh
+`<Ready>` now, before the archive is, and kept in the account's store and
+in accounts.db (module_state `message/server_offset` of the account's
+row), which the call tier has open: its calls module reads that copy at
+first need (CallTierOffset) and measures its own at each fresh `<Ready>`
+(LearnCallTierOffset, written back for the next wake). The flush that
+carries a propose follows our presence and reaches us before or after the
+time answer as the server pleases, so the stale verdict is exact only once
+this session's answer is in (OffsetFresh): until then it forgives
+StaleSkewAllowanceUs (5 minutes, message.tcl's ResumeSkewUs) on top of
+the ring (StaleLimitUs) -- a stored offset is the best guess for the stamp
+but a clock set since outdates it, and none at all leaves the whole skew.
+A propose within the allowance rings; one whose caller gave up has its
+retract in the same flush. The anti-spoof intent stands: outside the
+windows a <delay/> naming our domain is the caller's claim and the propose
+rings; inside them a caller can log a missed call without a ring only by
+backdating past the limit, as past the ring before. The archive path's
+ring-left arithmetic keeps no allowance (its propose rang through the
+flush when live). With no offset ever learnt (the first session, a server
+without urn:xmpp:time) a stamp is taken as written, as before: nothing is
+worse than it was. Rows stored before by a device whose clock was off stay
+where they were filed; the offset that would move them is unknown. The
+suites' seam is message OnServerTime (a dict with offset_ms), and the call
+tier's the time IQ it writes at <Ready> (test_calls_tier's
+tier_answer_time).
+
 **No silent direct file, and relay-only (2026-11-12, since 1.2.13).**
 The network audit (NA-REPORT C4-C7, H4): accepting a XEP-0234 offer
 stands a transport up that tells the sender this device's public and LAN

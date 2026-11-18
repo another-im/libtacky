@@ -2015,7 +2015,11 @@ snit::type tacky_client {
                         jlog error "call inbox: a kept archive page failed: $err" -obj $self
                     }
                 } else {
-                    set stanza [::tacky::callinbox::stamped $stanza $at $domain [jid bare $options(-jid)]]
+                    # The arrival is on our clock; the stamp written for
+                    # it is on the server's, which the offline window
+                    # reads back onto ours (message.tcl FromServerClock).
+                    set stanza [::tacky::callinbox::stamped $stanza \
+                        [$message ToServerClock $at] $domain [jid bare $options(-jid)]]
                     if {[catch {$self HandleStanza $stanza} err]} {
                         jlog error "call inbox: a kept message failed: $err" -obj $self
                     }

@@ -473,9 +473,12 @@ snit::type tacky_message {
     # past it failed with the archive's error (RVL-TCL M2).
     variable AccountArchive ""
     # Our server's clock less ours (XEP-0202, ServerOffset), "" until
-    # learnt or read from the store; whether this session asked.
+    # learnt or read from the store; whether this session asked, and
+    # whether this session's answer is in (ServerOffsetFresh: calls.tcl's
+    # stale verdict is exact only then).
     variable ServerOffsetUs ""
     variable ServerOffsetAsked 0
+    variable ServerOffsetFresh 0
     variable ArchiveHolesDropped 0
     # The account run's results the stranger rule dropped, kept for a
     # later page of the run that shows we wrote to their sender
@@ -680,7 +683,15 @@ snit::type tacky_message {
         set OwnFeatures {}
         set OwnFeaturesKnown 0
         set OwnFeaturesAsked 0
+        # Our server's clock against ours, asked at once on every fresh
+        # stream (XEP-0202): every stamp the server wrote is moved onto our
+        # clock by it (FromServerClock), and the call module's stale verdict
+        # is exact once this session's answer is in. Asked before the
+        # archive is, so what the walk files is placed by the freshest
+        # answer the round trip allows.
         set ServerOffsetAsked 0
+        set ServerOffsetFresh 0
+        $self LearnServerOffset
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
         set MdsSeen {}
@@ -1468,17 +1479,54 @@ snit::type tacky_message {
 
     # Our server's clock less ours in microseconds (XEP-0202), as last
     # learnt (this session, or kept from an earlier one in module_state
-    # message/server_offset); "" when never.
+    # message/server_offset of the account's store, or the copy both tiers
+    # keep in accounts.db, call_store_offset); "" when never.
     method ServerOffset {} {
         if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
-        if {[catch {[$client store] module_get_text [$client account_id] message server_offset} v]
-                || ![string is wide -strict $v]} { return "" }
-        set ServerOffsetUs $v
+        if {![catch {[$client store] module_get_text [$client account_id] message server_offset} v]
+                && [string is wide -strict $v]} {
+            set ServerOffsetUs $v
+            return $v
+        }
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        set v [call_store_offset $cs [$client cget -jid]]
+        if {$v ne ""} { set ServerOffsetUs $v }
         return $v
     }
 
-    # Ask our server its time once a session (caps time), kept for the
-    # walks that must bound by a stamp (ServerBound).
+    # Whether this session's own answer to `caps time` is in: the offset in
+    # hand is then this stream's measurement and not an earlier session's,
+    # which a clock set since would have outdated (calls.tcl's stale
+    # verdict forgives the skew until then).
+    method ServerOffsetFresh {} {
+        return $ServerOffsetFresh
+    }
+
+    # $us, a stamp on our server's clock, on ours: less the offset as last
+    # learnt, or as it is when none was ever learnt. What every row time
+    # read off a trusted <delay/> or the archive goes through (LiveStamp's
+    # header, "One clock").
+    method FromServerClock {us} {
+        if {$us eq ""} { return "" }
+        set off [$self ServerOffset]
+        if {$off eq ""} { return $us }
+        return [expr {$us - $off}]
+    }
+
+    # The inverse: $us, a moment on our clock, on the server's. What a
+    # stamp written to be read back by FromServerClock takes (the call
+    # tier's kept rows, client.tcl CallInboxReplay).
+    method ToServerClock {us} {
+        if {$us eq ""} { return "" }
+        set off [$self ServerOffset]
+        if {$off eq ""} { return $us }
+        return [expr {$us + $off}]
+    }
+
+    # Ask our server its time once a session (caps time): at every fresh
+    # <Ready> (OnReady), and from the walks that must bound by a stamp
+    # (ServerBound) on a stream that has not.
     method LearnServerOffset {} {
         if {$ServerOffsetAsked || !$Live} return
         set ServerOffsetAsked 1
@@ -1489,8 +1537,33 @@ snit::type tacky_message {
     method OnServerTime {answer} {
         set off [expr {[dict get $answer offset_ms] * 1000}]
         set ServerOffsetUs $off
+        set ServerOffsetFresh 1
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] message server_offset $off]]}
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        keep_call_store_offset $cs [$client cget -jid] $off
+    }
+
+    # The copy of the offset both tiers keep in accounts.db (module_state
+    # message/server_offset of the account's row there), for the call tier,
+    # whose client has no message module and no store of the account's
+    # (calls.tcl CallTierOffset): the offset in microseconds, or "" when
+    # there is no accounts.db, no row, or none kept.
+    proc call_store_offset {callStore jid} {
+        if {$callStore eq "" || $jid eq ""} { return "" }
+        if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} { return "" }
+        if {[catch {$callStore module_get_text $acc message server_offset} v]
+                || ![string is wide -strict $v]} { return "" }
+        return $v
+    }
+
+    # Write $us there; nothing where there is nowhere to write it.
+    proc keep_call_store_offset {callStore jid us} {
+        if {$callStore eq "" || $jid eq ""} return
+        if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} return
+        catch {$callStore commit [list [::tacky::core::storage::op_module_put_text \
+            $acc message server_offset $us]]}
     }
 
     # Of the chats $chats, the stored row with an archive id at or below
@@ -2713,7 +2786,7 @@ snit::type tacky_message {
                                 && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
                                 && $blocked} {
                             jlog debug "MAM: message from $fromBare dropped: the account blocks it"
-                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                                 set archiveFloor $rts
                             }
@@ -2740,7 +2813,7 @@ snit::type tacky_message {
                                 $self HoldStranger $fromBare $resultNode
                                 $self StrangerDropped add $fromBare
                             }
-                            set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                                 set archiveFloor $rts
                             }
@@ -2937,7 +3010,7 @@ snit::type tacky_message {
     method FaultPlaceholder {resultNode chatJid} {
         if {$chatJid eq ""} return
         set fwd [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
-        set ts [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+        set ts [$self FromServerClock [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
         if {$ts eq ""} return
         set rawFrom [xsearch [lindex [xsearch $fwd message] 0] -get @from]
         set code [catch {
@@ -3863,9 +3936,10 @@ snit::type tacky_message {
         # Asked before LiveStamp, which may close the window it reads.
         set trusted [$self TrustedStamp $chatJid $stanza]
         set ts [$self LiveStamp $chatJid $stanza]
-        # A trusted stamp is on the server's clock, even when that runs
-        # ahead of ours; anything else is our arrival time (messagestore's
-        # PatchWins compares a correction's or reaction's time on one clock).
+        # A trusted stamp is the server's word on when (moved onto our
+        # clock, LiveStamp's header "One clock"); anything else is our
+        # arrival time (messagestore's PatchWins compares a correction's or
+        # reaction's time on one clock).
         if {$trusted ne ""} {
             set tsClock server
             $messagestore noteArchiveTs $chatJid $ts
@@ -4041,6 +4115,26 @@ snit::type tacky_message {
     # the store does arithmetic on what it gets, so it gets now rather than
     # ParseTimestamp's "".
     #
+    # One clock. A row's time is on this device's clock, whichever way the
+    # row came: a message that came live is stamped as it arrives, our own
+    # as it is sent (the stamp doubles as the row's id), and a stamp our
+    # server or the archive wrote -- the server's clock -- is moved onto
+    # ours by the offset XEP-0202 measured (ServerOffset, server less
+    # device; FromServerClock, trusted_stamp's server_offset_us) where it
+    # becomes a row time or an age. Until 1.2.23 a trusted stamp was taken
+    # as written: with the phone's clock two minutes fast (the user's
+    # iPhone, 2026-11-18), a sticker that arrived while the app was away
+    # came out of the catch-up two minutes under the four messages that
+    # had arrived live before it (anotherim-swift #68), and a propose the
+    # server had held ten seconds read as 130 seconds old and was missed
+    # without ringing (calls.tcl TrustedAge). The device's clock is the
+    # domain, not the server's, because our own sends are stamped by it
+    # and could not be moved (the stamp is their id), and because it is
+    # the clock the person reads the times against. With no offset ever
+    # learnt (the first session, a server without urn:xmpp:time) a stamp
+    # is taken as written, as before. Rows stored before 1.2.23 by a
+    # device whose clock was off stay where they were filed.
+    #
     # A 1:1 message that carries no trusted stamp -- none at all, the
     # peer's own, or a server-looking one refused by a floor -- is live,
     # and ends the offline and resume windows (LiveStamp). That is already
@@ -4089,7 +4183,8 @@ snit::type tacky_message {
         dict create chat $chatJid \
             offline $OfflineWindow offline_floor_us $OfflineFloorUs \
             resume $ResumeWindow session_start_us $SessionStartUs \
-            resume_floor_us $ResumeFloorUs join [dict keys $JoinHistory]
+            resume_floor_us $ResumeFloorUs join [dict keys $JoinHistory] \
+            server_offset_us [$self ServerOffset]
     }
 
     # The rule of LiveStamp's header as a proc of the stanza, our own bare
@@ -4106,13 +4201,19 @@ snit::type tacky_message {
     #   session_start_us  when the resumed session began, and
     #   resume_floor_us   the drop the resume ends ("" for either: none)
     #   join              the rooms whose join history is still arriving
+    #   server_offset_us  our server's clock less ours (XEP-0202), "" when
+    #                     never learnt: a stamp believed is moved onto our
+    #                     clock by it before the floors weigh it and before
+    #                     it is answered (LiveStamp's header, "One clock")
     # An empty one believes only our own account's stamp on its own stanza.
     proc trusted_stamp {stanza ownBare {window {}}} {
         set now [clock microseconds]
         if {$ownBare eq ""} { return "" }
         set w [dict merge {chat "" offline 0 offline_floor_us "" resume 0
-            session_start_us "" resume_floor_us "" join {}} $window]
+            session_start_us "" resume_floor_us "" join {} server_offset_us ""} $window]
         set skew $::tacky_message::ResumeSkewUs
+        set off [dict get $w server_offset_us]
+        if {![string is wide -strict $off]} { set off 0 }
         set myBare [jid norm [jid bare $ownBare]]
         set domain [string tolower [jid domain $ownBare]]
         set rawFrom [xsearch $stanza -get @from]
@@ -4147,6 +4248,9 @@ snit::type tacky_message {
             # One before 1970 is none the store can keep (it would file the
             # row at the epoch), so it is no stamp, as an unreadable one.
             if {$ts eq "" || $ts < 0} continue
+            # The stamp is on the server's clock; the floors, the row times
+            # and the ages are on ours.
+            set ts [expr {$ts - $off}]
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
                 if {$sessionStart ne "" && $ts < $sessionStart - $skew} continue
@@ -11904,8 +12008,10 @@ snit::type tacky_message {
     method ParseResultNode {resultNode chatJid {roomCopy 0} {gateway 0}} {
         set serverId [expr {$gateway ? "" : [xsearch $resultNode -get @id]}]
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
-        set ts [ParseTimestamp \
-            [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+        # The archive's stamp, on the server's clock, becomes the row's
+        # time on ours (LiveStamp's header, "One clock").
+        set ts [$self FromServerClock [ParseTimestamp \
+            [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
         if {$ts eq ""} {
             set ts [clock microseconds]
             set tsClock local

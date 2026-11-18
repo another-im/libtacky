@@ -37,7 +37,9 @@
 #   so the walk still covers any gap from before the call tier. A row's
 #   stanza gets a <delay/> of its arrival from our server's domain when it
 #   carries none, which message.tcl's offline window believes, so the row
-#   is filed when it came. The batch's .aps writes commit with a high-water
+#   is filed when it came; the stamp is written on the server's clock
+#   (message.tcl ToServerClock), as the window reads one back onto ours
+#   (FromServerClock). The batch's .aps writes commit with a high-water
 #   mark of the rows done (callinbox/done in the .aps) before the rows are
 #   deleted from accounts.db, so a crash between the two re-reads nothing:
 #   rows at or below the mark are only deleted.
