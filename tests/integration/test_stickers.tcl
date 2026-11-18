@@ -316,8 +316,9 @@ namespace eval ::test::stickers_int {
     # members-only and non-anonymous with juliet a member, which is OMEMO's
     # (omemo 1 turns it on for both, else both send in the clear). Answers
     # the room's chat JID (ROOM?join). archive 0 turns the room's archive
-    # off (ejabberd's `mam` field) before juliet joins, and waits until both
-    # sides know the room vouches for no stanza-id.
+    # off (ejabberd's `mam` field, Prosody's muc#roomconfig_enablearchiving)
+    # before juliet joins, and waits until both sides know the room vouches
+    # for no stanza-id.
     proc room {private omemo {archive 1}} {
         variable ROMEO
         variable JULIET
@@ -342,10 +343,15 @@ namespace eval ::test::stickers_int {
         }
         if {!$archive} {
             set form [wait_call $c muc get_config -jid $room]
-            if {"mam" ni [lmap f [dict get $form fields] { dict get $f var }]} {
-                error "the room's form has no mam field"
+            set vars [lmap f [dict get $form fields] { dict get $f var }]
+            set off ""
+            foreach v {mam muc#roomconfig_enablearchiving} {
+                if {$v in $vars} { set off $v; break }
             }
-            wait_call $c muc set_config -jid $room -form [::tacky::forms::apply $form {mam 0}]
+            if {$off eq ""} {
+                error "the room's form has no archive field"
+            }
+            wait_call $c muc set_config -jid $room -form [::tacky::forms::apply $form [list $off 0]]
         }
         set $j ""
         set tag [tacky listen muc <Joined> -acc $JULIET -jid $room [list apply {{v args} { set $v 1 }} $j]]
@@ -470,13 +476,16 @@ namespace eval ::test::stickers_int {
     # message by the origin-id its sender gave it (XEP-0461 §3, as
     # Conversations does), and the other side resolves it among that
     # occupant's rows. Before 1.2.23 both the text and the sticker answer
-    # went out with no <reply/> and no quote.
+    # went out with no <reply/> and no quote. Not on Prosody: its room with
+    # archiving off (muc#roomconfig_enablearchiving 0) stamps no stanza-id
+    # but still lists urn:xmpp:sid:0 in its disco#info (mod_muc_mam), so the
+    # room reads as one that stamps them and the reply keeps 1.2.22's rule.
     proc unstampedRow {acc chat pred {skip {}}} {
         roomRow $acc $chat "($pred) && \[dict get \$r server_id\] eq {}" $skip
     }
 
     test stickers-int-room-without-archive-reply {in a room with no archive a text and a sticker romeo sends as answers to juliet's message carry a <reply/> naming her origin-id, and both sides draw the quote} \
-        {*}$common -body {
+        {*}$common -constraints {withServer httpsUpload notProsody} -body {
             variable ROMEO
             variable JULIET
             lassign [onePack NoArchive] pack sticker
