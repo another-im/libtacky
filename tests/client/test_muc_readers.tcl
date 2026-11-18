@@ -1,7 +1,8 @@
 # Unit tests for a room's readers: the occupants' XEP-0333 displayed markers
 # kept per reader (chat_reader), `message readers`, `message <Readers>`
 # (message.tcl RoomMarker), and the markers we send a room (RoomDisplayed,
-# since 1.2.20).
+# since 1.2.20; since 1.2.22 private rooms alone unless room_markers_public
+# is "1", RoomMarkersAllowed).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -211,6 +212,11 @@ test muc-readers-our-room-message-is-markable \
             [llength [xsearch $st request -ns urn:xmpp:receipts]]
     } -result {1 0}
 
+# A private room's disco#info (members-only, non-anonymous): since 1.2.22
+# the rooms that get our markers by default.
+set PRIVATE {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0
+    muc_membersonly muc_nonanonymous}
+
 proc rd_sent_displayed {} {
     set out {}
     foreach st [c.conn get_written] {
@@ -232,10 +238,18 @@ proc rd_markers_off {} {
     }
 }
 
+# The client's owner, as a backend answers it: room_markers_public "1".
+proc rd_public_on {} {
+    proc [c cget -owner] {args} {
+        if {$args eq {setting get -key room_markers_public}} { return 1 }
+        error "no $args"
+    }
+}
+
 test muc-readers-reading-a-room-marks-newest-markable \
     {reading a room sends one groupchat displayed with <store/> for the newest markable message of others, once} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "hi" s1
         rd_send "mine" s2
         c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
@@ -246,7 +260,7 @@ test muc-readers-reading-a-room-marks-newest-markable \
 test muc-readers-later-read-marks-again-never-back \
     {a later message read is marked again; an earlier one after it is not} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "one" s1
         rd_incoming bob occ-b "two" s2
         c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
@@ -258,7 +272,7 @@ test muc-readers-later-read-marks-again-never-back \
 test muc-readers-unmarkable-message-not-marked \
     {a room message that did not ask for markers gets none} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         c.conn feed [j message -type groupchat -id plain -from $::ROOM/alice {
             j body -body "no markable"
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
@@ -271,7 +285,7 @@ test muc-readers-unmarkable-message-not-marked \
 test muc-readers-marks-the-markable-one-behind-an-unmarkable \
     {a newer message of a client that asks for no markers does not hide the markable one before it} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_incoming alice occ-a "markable" s1
         c.conn feed [j message -type groupchat -id plain -from $::ROOM/bob {
             j body -body "no markable"
@@ -285,7 +299,7 @@ test muc-readers-marks-the-markable-one-behind-an-unmarkable \
 test muc-readers-markers-off-sends-none \
     {send_chat_markers=0 stops the room's displayed marker} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_markers_off
         rd_incoming alice occ-a "hi" s1
         c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
@@ -294,10 +308,143 @@ test muc-readers-markers-off-sends-none \
         set sent
     } -result {}
 
+# Since 1.2.22 (the user's ruling of 2026-11-18): by default only a
+# private room (members-only and non-anonymous) gets our markers.
+test muc-readers-open-room-sends-none \
+    {an open non-anonymous room gets no displayed marker by default} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_open muc_nonanonymous muc_public}
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-semi-anonymous-room-sends-none \
+    {a members-only room that hides real JIDs gets no displayed marker by default} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_membersonly muc_semianonymous}
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-public-setting-on-sends \
+    {room_markers_public "1" sends the marker to a room that is not private} \
+    {*}$readers_env -body {
+        rd_join
+        rd_public_on
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        set sent [rd_sent_displayed]
+        rename [c cget -owner] {}
+        set sent
+    } -result {{room@muc.example.com groupchat s1 1}}
+
+test muc-readers-markers-off-beats-public-setting \
+    {send_chat_markers "0" sends no room marker even with room_markers_public "1"} \
+    {*}$readers_env -body {
+        rd_join $::PRIVATE
+        proc [c cget -owner] {args} {
+            switch -- $args {
+                {setting get -key send_chat_markers} { return 0 }
+                {setting get -key room_markers_public} { return 1 }
+            }
+            error "no $args"
+        }
+        rd_incoming alice occ-a "hi" s1
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        set sent [rd_sent_displayed]
+        rename [c cget -owner] {}
+        set sent
+    } -result {}
+
+# Join $::ROOM as `me` without answering the room's disco#info yet: the
+# disco#info request is returned, for rd_join_answer.
+proc rd_join_begin {} {
+    c muc join -jid $::ROOM -nick me
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    return $q
+}
+
+proc rd_join_answer {q features} {
+    c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    c.conn feed [rd_presence me occ-me "" 1]
+}
+
+test muc-readers-unknown-room-held-then-sent \
+    {a read before the room says what it is is held, and marked once it says it is private, at the newest read} \
+    {*}$readers_env -body {
+        set q [rd_join_begin]
+        rd_incoming alice occ-a "one" s1
+        rd_incoming bob occ-b "two" s2
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        set before [rd_sent_displayed]
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
+        rd_join_answer $q $::PRIVATE
+        set after [rd_sent_displayed]
+        list $before [lmap d $after { lindex $d 2 }]
+    } -result {{} s2}
+
+test muc-readers-unknown-room-held-then-dropped-when-public \
+    {a held read is not marked when the room then says it is not private} \
+    {*}$readers_env -body {
+        set q [rd_join_begin]
+        rd_incoming alice occ-a "one" s1
+        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
+        rd_join_answer $q {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 muc_open}
+        rd_sent_displayed
+    } -result {}
+
+test muc-readers-gateway-public-room-sends-none \
+    {a gateway's room whose disco#info says muc_public (a Matrix room anyone may join) gets no marker by default} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid matrix.example.com -name Matrix -subscription both]
+        set ::ROOM r-1@matrix.example.com
+        set ::CHAT $::ROOM?join
+        try {
+            rd_join {http://jabber.org/protocol/muc muc_open muc_public muc_nonanonymous urn:xmpp:sid:0}
+            rd_incoming alice "" "from Matrix" m1
+            c message mark_displayed -chat $::CHAT -timestamp [rd_ts m1]
+            list [c file AtGateway $::ROOM] [rd_sent_displayed]
+        } finally {
+            set ::ROOM room@muc.example.com
+            set ::CHAT $::ROOM?join
+        }
+    } -result {1 {}}
+
+test muc-readers-gateway-room-held-until-its-disco \
+    {a gateway's room read before its disco#info answers this session is held, then marked} \
+    {*}$readers_env -body {
+        c roster StoreItem [j item -jid telegram.example.com -name Telegram -subscription both]
+        set ::ROOM tg-200@telegram.example.com
+        set ::CHAT $::ROOM?join
+        try {
+            set q [rd_join_begin]
+            rd_incoming alice occ-a "from Telegram" 4712
+            c message mark_displayed -chat $::CHAT -timestamp [rd_ts 4712]
+            set before [rd_sent_displayed]
+            rd_join_answer $q {http://jabber.org/protocol/muc muc_hidden muc_nonanonymous muc_open urn:xmpp:sid:0}
+            list $before [rd_sent_displayed]
+        } finally {
+            set ::ROOM room@muc.example.com
+            set ::CHAT $::ROOM?join
+        }
+    } -result {{} {{tg-200@telegram.example.com groupchat 4712 1}}}
+
 test muc-readers-own-reflected-marker-ignored \
     {our marker reflected by the room makes no reader and reads nothing of ours} \
     {*}$readers_env -body {
-        rd_join
+        rd_join $::PRIVATE
         rd_send "mine" s1
         rd_incoming alice occ-a "hi" s2
         c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
@@ -307,13 +454,14 @@ test muc-readers-own-reflected-marker-ignored \
     } -result {{} none 0}
 
 test muc-readers-gateway-room-gets-the-marker \
-    {a room at a gateway we are registered with (Telegram's, say) gets the groupchat displayed too: the gateway reads it as the user's read} \
+    {a room at a gateway we are registered with (Telegram's, say, muc_open as tackygram says) counts as private and gets the groupchat displayed: the gateway reads it as the user's read} \
     {*}$readers_env -body {
         c roster StoreItem [j item -jid telegram.example.com -name Telegram -subscription both]
         set ::ROOM tg-100@telegram.example.com
         set ::CHAT $::ROOM?join
         try {
-            rd_join
+            rd_join {http://jabber.org/protocol/muc muc_hidden muc_persistent muc_nonanonymous
+                muc_open urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
             rd_incoming alice occ-a "from Telegram" 4711
             c message mark_displayed -chat $::CHAT -timestamp [rd_ts 4711]
             list [c file AtGateway $::ROOM] [rd_sent_displayed]

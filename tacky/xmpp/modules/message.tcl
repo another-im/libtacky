@@ -441,6 +441,9 @@ snit::type tacky_message {
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
     variable RoomMarked {}
+    # Since 1.2.22, room -> {chat JID, read stamp}, while a read waits for the room's
+    # disco#info to say whether it gets markers (RoomMarkersAllowed).
+    variable RoomHeld {}
     # 1 once this stream's fetch of the node (OnReady) was answered: from
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
@@ -5298,7 +5301,11 @@ snit::type tacky_message {
         # conversation, its section 5.1) and, to a 1:1 peer, the requests
         # for delivery and read markers (XEP-0184/0333); to a room's
         # occupants (since 1.2.20) the request for read markers alone, a
-        # groupchat having no receipts (XEP-0184 §5.3). Not the server's
+        # groupchat having no receipts (XEP-0184 §5.3), in every room,
+        # public ones too: it only asks, and whether an occupant answers is
+        # their client's choice (ours answers private rooms alone unless
+        # room_markers_public says so, RoomMarkersAllowed), so our readers
+        # are counted wherever someone sends them. Not the server's
         # (XEP-0420 section 9: only its Table 2 stands outside an
         # envelope), so under OMEMO 2 they ride inside, where our reader
         # takes them too (omemo.tcl SynthesisePlain), and beside the
@@ -8905,9 +8912,30 @@ snit::type tacky_message {
     # read on their network (Telegram's read history, m.read, an MDN) and
     # mark their rooms' messages markable for it. A room's private chat is
     # a 1:1 chat here (its own markers, mark_displayed below).
+    #
+    # Since 1.2.22 (the user's ruling of 2026-11-18) only to a private
+    # room by default, as Conversations does: one whose disco#info lists
+    # muc_membersonly and muc_nonanonymous, so who reads is told only to
+    # members who can see each other; the installation setting
+    # `room_markers_public` "1" sends them to every room (RoomMarkersAllowed).
+    # A room whose disco#info is not known yet holds the read (RoomHeld)
+    # until it answers (OnMucRoomInfo), and the newest markable message
+    # then read is marked, if any is newer than the last marked.
     typevariable RoomMarkLookback 50
     method RoomDisplayed {chatJid ts} {
         if {![$self MarkersEnabled]} return
+        regsub {\?join$} $chatJid {} roomJid
+        if {[catch {jid norm $roomJid} roomJid]} return
+        set allowed [$self RoomMarkersAllowed $roomJid]
+        if {$allowed eq ""} {
+            if {[dict exists $RoomHeld $roomJid]} {
+                set ts [expr {max($ts, [lindex [dict get $RoomHeld $roomJid] 1])}]
+            }
+            dict set RoomHeld $roomJid [list $chatJid $ts]
+            return
+        }
+        dict unset RoomHeld $roomJid
+        if {!$allowed} return
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
         if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set found ""
@@ -8925,11 +8953,47 @@ snit::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        regsub {\?join$} $chatJid {} roomJid
         $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # Whether a room gets our read markers (RoomDisplayed): 1, 0, or ""
+    # while its disco#info is not known (the read is then held). Since
+    # 1.2.22, the user's ruling of 2026-11-18:
+    # - `room_markers_public` "1" (an installation setting, unset is "0"):
+    #   every room, whatever it is;
+    # - a room at a gateway the account is registered with (file
+    #   AtGateway: tackygram, deltagram, the Matrix gateway) is the user's
+    #   own group on the other network and counts as private, unless the
+    #   room's disco#info this session says it is public (muc_public, as
+    #   the Matrix gateway says of a room anyone may join) or
+    #   semi-anonymous; tackygram's rooms say muc_open (joined by the
+    #   gateway's members alone) and get them. Held until that answer;
+    # - any other room: private, its disco#info (this connection's, else
+    #   what it said before, muc PrivacyOf) listing muc_membersonly and
+    #   muc_nonanonymous; held while it has never said.
+    method RoomMarkersAllowed {roomJid} {
+        if {[tacky_setting_get $client room_markers_public 0] eq "1"} { return 1 }
+        if {![catch {$client file AtGateway $roomJid} gw] && $gw} {
+            if {![dict exists $RoomFeatures $roomJid]} { return "" }
+            set f [dict get $RoomFeatures $roomJid]
+            return [expr {"muc_public" ni $f && "muc_semianonymous" ni $f}]
+        }
+        if {[catch {$client muc PrivacyOf $roomJid} p] || ![dict get $p known]} {
+            return ""
+        }
+        expr {[dict get $p members_only] && [dict get $p non_anonymous]}
+    }
+
+    # The room's disco#info answered: a read held for it (RoomDisplayed)
+    # is marked now if the room gets markers, at the read point it has
+    # reached by then.
+    method ReleaseRoomMarker {roomJid} {
+        if {![dict exists $RoomHeld $roomJid]} return
+        lassign [dict get $RoomHeld $roomJid] chatJid ts
+        $self RoomDisplayed $chatJid $ts
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
@@ -9095,6 +9159,7 @@ snit::type tacky_message {
         if {[catch {jid norm [jid bare [dict get $args -jid]]} room]} return
         dict set RoomFeatures $room [dict get $info features]
         $self SettleProvisionalSids $room
+        $self ReleaseRoomMarker $room
     }
 
     # XEP-0359 §3.1: a <stanza-id by=X/> is X's word only when X says it

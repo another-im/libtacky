@@ -5,9 +5,13 @@
 # stanza-id. Romeo's row turns `read` (message <Status>) and his message's
 # readers list juliet (message readers). Needs a room that gives
 # stanza-ids (MAM on: the ejabberd rig's default room options, Prosody's
-# muc_mam).
+# muc_mam). Since 1.2.22 the room is made private (members-only,
+# non-anonymous): only such a room gets our markers by default; the
+# rig's instant room is not, and gets none until juliet's
+# room_markers_public is "1".
 package require tcltest
 namespace import ::tcltest::*
+package require tacky::testhelpers
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
@@ -48,7 +52,7 @@ namespace eval ::test::muc_readers_int {
         return ""
     }
 
-    proc setup {} {
+    proc setup {{private 1}} {
         variable HOST
         variable ROMEO
         variable JULIET
@@ -76,9 +80,49 @@ namespace eval ::test::muc_readers_int {
         [tacky client $ROMEO] muc create_instant -jid $ROOM \
             -command [list apply {{dv args} { set $dv 1 }} $done]
         wait_var $done $TIMEOUT
+        set c [tacky client $ROMEO]
+        if {$private} {
+            set form [wait_call $c muc get_config -jid $ROOM]
+            set form [::tacky::forms::apply $form \
+                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+            wait_call $c muc set_config -jid $ROOM -form $form
+            wait_call $c muc affiliation -jid $ROOM -target $JULIET -affiliation member
+        }
         awaitEvent muc <Joined> -acc $JULIET -jid $ROOM {
             [tacky client $JULIET] muc join -jid $ROOM -nick juliet
         }
+        # Plain text: a private room is OMEMO's by default, and the case is
+        # about the markers, not the envelope they would ride in.
+        foreach acc [list $ROMEO $JULIET] {
+            [tacky client $acc] omemo set_enabled -jid $CHAT -value 0
+        }
+        # Both know what the room is before anyone reads.
+        foreach acc [list $ROMEO $JULIET] {
+            set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+            while {![dict get [[tacky client $acc] muc room_info -jid $ROOM] fetched]} {
+                if {[clock milliseconds] > $deadline} { error "$acc: no disco#info of $ROOM" }
+                after 100 { set ::test::muc_readers_int::tick 1 }
+                vwait ::test::muc_readers_int::tick
+            }
+        }
+    }
+
+    # Romeo's message $body, as juliet's row with the room's stanza-id.
+    proc deliver {body} {
+        variable ROMEO
+        variable JULIET
+        variable CHAT
+        awaitEvent message <New> -acc $JULIET -jid $CHAT {
+            [tacky client $ROMEO] message send -chat $CHAT -body $body
+        }
+        set deadline [expr {[clock milliseconds] + 10000}]
+        while {[set row [rowOfBody $JULIET $body]] eq ""
+                || [dict get $row server_id] eq ""} {
+            if {[clock milliseconds] > $deadline} { error "juliet has no archived row" }
+            after 100 { set ::test::muc_readers_int::tick 1 }
+            vwait ::test::muc_readers_int::tick
+        }
+        return $row
     }
 
     proc cleanup {} { catch {tacky destroy} }
@@ -90,22 +134,12 @@ namespace eval ::test::muc_readers_int {
     }
 
     test muc-readers-int-reading-a-room-marks-the-sender-read \
-        {juliet reads romeo's room message: his row turns read and its readers list juliet} \
+        {in a private room juliet reads romeo's message: his row turns read and its readers list juliet} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
             variable CHAT
-            awaitEvent message <New> -acc $JULIET -jid $CHAT {
-                [tacky client $ROMEO] message send -chat $CHAT -body "read me"
-            }
-            # Her row has the room's stanza-id once the live copy is stored.
-            set deadline [expr {[clock milliseconds] + 10000}]
-            while {[set row [rowOfBody $JULIET "read me"]] eq ""
-                    || [dict get $row server_id] eq ""} {
-                if {[clock milliseconds] > $deadline} { error "juliet has no archived row" }
-                after 100 { set ::test::muc_readers_int::tick 1 }
-                vwait ::test::muc_readers_int::tick
-            }
+            set row [deliver "read me"]
             awaitEvent message <Readers> -acc $ROMEO -jid $CHAT {
                 [tacky client $JULIET] message mark_displayed -chat $CHAT \
                     -timestamp [dict get $row timestamp]
@@ -117,4 +151,36 @@ namespace eval ::test::muc_readers_int {
                     [dict get $mine timestamp]] remote_status] \
                 [lmap r $readers { dict get $r nick }]
         } -result {read juliet}
+
+    test muc-readers-int-public-room-gets-none-until-the-setting \
+        {in a room that is not private juliet's read sends nothing; with room_markers_public 1 it reaches romeo} \
+        -constraints withServer \
+        -setup { ::test::muc_readers_int::setup 0 } \
+        -cleanup {
+            catch {tacky setting set -key room_markers_public -value 0}
+            ::test::muc_readers_int::cleanup
+        } -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            set row [deliver "public room"]
+            set got [namespace current]::_pub[incr [namespace current]::Seq]
+            set $got 0
+            set tag [tacky listen message <Readers> -acc $ROMEO -jid $CHAT \
+                [list apply {{v args} { set $v 1 }} $got]]
+            [tacky client $JULIET] message mark_displayed -chat $CHAT \
+                -timestamp [dict get $row timestamp]
+            after 3000 { set ::test::muc_readers_int::tick 1 }
+            vwait ::test::muc_readers_int::tick
+            tacky unlisten $tag
+            set before [set $got]
+            tacky setting set -key room_markers_public -value 1
+            awaitEvent message <Readers> -acc $ROMEO -jid $CHAT {
+                [tacky client $JULIET] message mark_displayed -chat $CHAT \
+                    -timestamp [dict get $row timestamp]
+            }
+            set mine [rowOfBody $ROMEO "public room"]
+            list $before [lmap r [[tacky client $ROMEO] message readers -chat $CHAT \
+                -timestamp [dict get $mine timestamp]] { dict get $r nick }]
+        } -result {0 juliet}
 }

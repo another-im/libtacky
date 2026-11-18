@@ -641,6 +641,27 @@ A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
 (RoomMarker `own`). Rig: integration/test_muc_readers.tcl.
 
+**Room read markers, private rooms only (r14, 2026-11-18, since 1.2.22).**
+The user's ruling: our room markers go, by default, only to a private
+room -- its disco#info lists muc_membersonly and muc_nonanonymous, as
+Conversations decides -- so a public room is not told who read what; the
+installation setting `room_markers_public` "1" (unset "0") sends them to
+every room (message RoomMarkersAllowed). A room at a gateway the account
+is registered with (file AtGateway: tackygram, deltagram, the Matrix
+gateway) is the user's own group on the other network and counts as
+private unless its disco#info this session says muc_public (the Matrix
+gateway's rooms anyone may join) or muc_semianonymous; tackygram's rooms
+say muc_open, but only the gateway's members are in them, and get them.
+A read made while the room's disco#info is not known (other rooms: never
+said, live or kept; a gateway's room: not this session) is held
+(RoomHeld) and marked when it answers (OnMucRoomInfo -> ReleaseRoomMarker)
+at the newest markable message read by then, under RM's rules (once per
+message, never back). `send_chat_markers` "0" still sends none anywhere.
+Our room messages stay `<markable/>` in every room: it only asks, the
+answer is each occupant's client's choice, and the readers we count come
+from whoever sends markers, in any room. Rig: integration/test_muc_readers.tcl
+(a private room; a public room gets none, then the setting sends it).
+
 **What the MUC fuzzer turned up next (2026-11-11, since 1.2.10).** No
 XEP-0410 self-ping between a nick change and the room's answer (Rooms
 nickTo, nickSince): the ping waits for the answer (NickSettled) or

@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- Room read markers go to private rooms alone by default (since
+  1.2.22): a room gets our XEP-0333 `displayed` when its disco#info
+  says members-only and non-anonymous, as Conversations does; a room at
+  a gateway the account is registered with counts as private unless it
+  says `muc_public` or `muc_semianonymous`. The new installation
+  setting `room_markers_public` (`1`; unset `0`) sends them to every
+  room. A read made before the room's disco#info is known waits for it.
+  `send_chat_markers` `0` still sends none anywhere; markers coming in
+  are counted in every room as before, and our room messages stay
+  `<markable/>` everywhere.
+
 ## 1.2.21 — 2026-11-18
 
 Built on 1.2.20 (846c3950). A patch of the 1.2 line: a call answered
