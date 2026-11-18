@@ -87,9 +87,27 @@ namespace eval ::test::calls_int {
         set OutgoingSid [dict get $argsL -sid]
         set OutgoingTo  [dict get $argsL -to]
     }
-    # Funnel the per-event listeners into one States list per side.
-    proc appendRomeo  state { variable RomeoStates;  lappend RomeoStates  $state }
-    proc appendJuliet state { variable JulietStates; lappend JulietStates $state }
+    # Funnel the per-event listeners into one list per side of {sid
+    # state}. Not every event is the case's call: each case's fresh store
+    # reads the earlier cases' calls from the archive (calls ObserveArchive,
+    # since 1.2.21) and ends each there as other_device or missed, an
+    # <Ended> for its sid, at whatever moment the catch-up reaches it --
+    # often after setup has listened, under load in the middle of the
+    # case. Until 2026-11-18 the lists held the bare states, and such an
+    # <Ended> passed for the case's call ending, so the case read Juliet's
+    # side before her call was over (a {missed in 0} or {ended in 1} row
+    # not yet logged, the call still proceeded, new or active).
+    proc appendRomeo  {state ev} { variable RomeoStates;  lappend RomeoStates  [list [dict getdef $ev -sid ""] $state] }
+    proc appendJuliet {state ev} { variable JulietStates; lappend JulietStates [list [dict getdef $ev -sid ""] $state] }
+    # The states $who (Romeo or Juliet) went through in the call $sid.
+    proc states {who sid} {
+        set out {}
+        foreach e [set [namespace current]::${who}States] {
+            lassign $e s state
+            if {$s eq $sid} { lappend out $state }
+        }
+        return $out
+    }
     proc onRomeoWarning {argsL} {
         variable RomeoWarnings
         lappend RomeoWarnings [dict get $argsL -reason]
@@ -176,9 +194,9 @@ namespace eval ::test::calls_int {
             ::test::calls_int::onIncoming
         foreach {event tag} {<Ringing> ringing <Active> active <Ended> ended <Failed> failed} {
             tacky listen -tag calls_int calls $event -acc $ROMEO \
-                [list apply {{t ev} {::test::calls_int::appendRomeo $t}} $tag]
+                [list apply {{t ev} {::test::calls_int::appendRomeo $t $ev}} $tag]
             tacky listen -tag calls_int calls $event -acc $JULIET \
-                [list apply {{t ev} {::test::calls_int::appendJuliet $t}} $tag]
+                [list apply {{t ev} {::test::calls_int::appendJuliet $t $ev}} $tag]
         }
         tacky listen -tag calls_int calls <Warning> -acc $ROMEO \
             ::test::calls_int::onRomeoWarning
@@ -237,12 +255,12 @@ namespace eval ::test::calls_int {
 
             tacky calls reject -acc $JULIET -sid $sid
 
-            waitUntil {"ended" in [set ::test::calls_int::RomeoStates]}
+            waitUntil {"ended" in [::test::calls_int::states Romeo $sid]}
 
             list \
                 [expr {[set ::test::calls_int::OutgoingSid]  eq $sid}] \
                 [expr {[set ::test::calls_int::IncomingFrom] eq $::test::calls_int::ROMEO}] \
-                [expr {"ended" in [set ::test::calls_int::RomeoStates]}] \
+                [expr {"ended" in [::test::calls_int::states Romeo $sid]}] \
                 [llength [set ::test::calls_int::JulietWarnings]] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {1 1 1 0 {{declined out 0}} {{declined in 0}}}
@@ -258,11 +276,11 @@ namespace eval ::test::calls_int {
 
             tacky calls hangup -acc $ROMEO -sid $sid
 
-            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            waitUntil {"ended" in [::test::calls_int::states Juliet $sid]}
 
             list \
                 [expr {[set ::test::calls_int::OutgoingSid] eq $sid}] \
-                [expr {"ended" in [set ::test::calls_int::JulietStates]}] \
+                [expr {"ended" in [::test::calls_int::states Juliet $sid]}] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {1 1 {{unanswered out 0}} {{missed in 0}}}
 
@@ -282,11 +300,11 @@ namespace eval ::test::calls_int {
             # went through (the flake beside a second rig, audit
             # 2026-11-02: which side stopped where).
             if {[catch {waitUntil {
-                "active" in [set ::test::calls_int::RomeoStates] &&
-                "active" in [set ::test::calls_int::JulietStates]
+                "active" in [::test::calls_int::states Romeo $sid] &&
+                "active" in [::test::calls_int::states Juliet $sid]
             } 30000} err]} {
-                error "$err; Romeo [set ::test::calls_int::RomeoStates],\
-                    Juliet [set ::test::calls_int::JulietStates],\
+                error "$err; Romeo [::test::calls_int::states Romeo $sid],\
+                    Juliet [::test::calls_int::states Juliet $sid],\
                     warnings [set ::test::calls_int::RomeoWarnings]\
                     [set ::test::calls_int::JulietWarnings]"
             }
@@ -294,15 +312,15 @@ namespace eval ::test::calls_int {
             tacky calls hangup -acc $ROMEO -sid $sid
 
             waitUntil {
-                "ended" in [set ::test::calls_int::RomeoStates] &&
-                "ended" in [set ::test::calls_int::JulietStates]
+                "ended" in [::test::calls_int::states Romeo $sid] &&
+                "ended" in [::test::calls_int::states Juliet $sid]
             }
 
             list \
-                [expr {"active" in [set ::test::calls_int::RomeoStates]}] \
-                [expr {"active" in [set ::test::calls_int::JulietStates]}] \
-                [expr {"ended"  in [set ::test::calls_int::RomeoStates]}] \
-                [expr {"ended"  in [set ::test::calls_int::JulietStates]}] \
+                [expr {"active" in [::test::calls_int::states Romeo $sid]}] \
+                [expr {"active" in [::test::calls_int::states Juliet $sid]}] \
+                [expr {"ended"  in [::test::calls_int::states Romeo $sid]}] \
+                [expr {"ended"  in [::test::calls_int::states Juliet $sid]}] \
                 [llength [set ::test::calls_int::RomeoWarnings]] \
                 [llength [set ::test::calls_int::JulietWarnings]] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
@@ -334,16 +352,17 @@ namespace eval ::test::calls_int {
         return [expr {[clock milliseconds] - $t0}]
     }
 
-    # Both sides ended within 10 s of the hang-up, neither failed: the
-    # peer was told (a terminate, or the retract) rather than left to time out.
-    proc bothEnded {} {
+    # Both sides ended the call $sid within 10 s of the hang-up, neither
+    # failed: the peer was told (a terminate, or the retract) rather than
+    # left to time out.
+    proc bothEnded {sid} {
         waitUntil {
-            "ended" in [set ::test::calls_int::RomeoStates] &&
-            "ended" in [set ::test::calls_int::JulietStates]
+            "ended" in [::test::calls_int::states Romeo $sid] &&
+            "ended" in [::test::calls_int::states Juliet $sid]
         } 10000
         list \
-            [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
-            [expr {"failed" in [set ::test::calls_int::JulietStates]}]
+            [expr {"failed" in [::test::calls_int::states Romeo $sid]}] \
+            [expr {"failed" in [::test::calls_int::states Juliet $sid]}]
     }
 
     test calls-int-callee-hangup-active \
@@ -353,11 +372,11 @@ namespace eval ::test::calls_int {
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
             tacky calls accept -acc $JULIET -sid $sid
             waitUntil {
-                "active" in [set ::test::calls_int::RomeoStates] &&
-                "active" in [set ::test::calls_int::JulietStates]
+                "active" in [::test::calls_int::states Romeo $sid] &&
+                "active" in [::test::calls_int::states Juliet $sid]
             } 30000
             set ms [timedHangup $JULIET $sid]
-            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded $sid] \
                 [callState $ROMEO $sid] [callState $JULIET $sid] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {quick 0 0 {} {} {{ended out 1}} {{ended in 1}}}
@@ -373,7 +392,7 @@ namespace eval ::test::calls_int {
             # loopback; when it does not, this is the active case again.
             waitUntil {[::test::calls_int::callState $JULIET $sid] ni {"" ringing proceeded}} 10000
             set ms [timedHangup $JULIET $sid]
-            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded $sid] \
                 [callState $ROMEO $sid] [callState $JULIET $sid]
         } -result {quick 0 0 {} {}}
 
@@ -384,7 +403,7 @@ namespace eval ::test::calls_int {
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
             tacky calls accept -acc $JULIET -sid $sid
             set ms [timedHangup $JULIET $sid]
-            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded $sid] \
                 [callState $ROMEO $sid] [callState $JULIET $sid]
         } -result {quick 0 0 {} {}}
 
@@ -396,7 +415,7 @@ namespace eval ::test::calls_int {
             tacky calls accept -acc $JULIET -sid $sid
             waitUntil {[::test::calls_int::callState $ROMEO $sid] ne "proposed"} 10000
             set ms [timedHangup $ROMEO $sid]
-            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded $sid] \
                 [callState $ROMEO $sid] [callState $JULIET $sid]
         } -result {quick 0 0 {} {}}
 
@@ -409,7 +428,7 @@ namespace eval ::test::calls_int {
             # Juliet has the initiate: Romeo's went out.
             waitUntil {[::test::calls_int::callState $JULIET $sid] ni {"" ringing proceeded}} 10000
             set ms [timedHangup $ROMEO $sid]
-            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded] \
+            list [expr {$ms < 2000 ? "quick" : "hangup took $ms ms"}] {*}[bothEnded $sid] \
                 [callState $ROMEO $sid] [callState $JULIET $sid]
         } -result {quick 0 0 {} {}}
 
@@ -436,11 +455,11 @@ namespace eval ::test::calls_int {
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
             tacky calls accept -acc $JULIET -sid $sid
             if {[catch {waitUntil {
-                "active" in [set ::test::calls_int::RomeoStates] &&
-                "active" in [set ::test::calls_int::JulietStates]
+                "active" in [::test::calls_int::states Romeo $sid] &&
+                "active" in [::test::calls_int::states Juliet $sid]
             } 40000} err]} {
-                error "$err; Romeo [set ::test::calls_int::RomeoStates],\
-                    Juliet [set ::test::calls_int::JulietStates]"
+                error "$err; Romeo [::test::calls_int::states Romeo $sid],\
+                    Juliet [::test::calls_int::states Juliet $sid]"
             }
             # The media runs a moment through the relay before the hang-up.
             set ::test::calls_int::_hold 0
@@ -450,9 +469,9 @@ namespace eval ::test::calls_int {
             set r [server_written_candidates $ROMEO]
             set j [server_written_candidates $JULIET]
             tacky calls hangup -acc $ROMEO -sid $sid
-            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            waitUntil {"ended" in [::test::calls_int::states Juliet $sid]}
             list $still [lsort -unique [dict keys $r]] [lsort -unique [dict keys $j]] \
-                [expr {"failed" in [set ::test::calls_int::RomeoStates]}] \
+                [expr {"failed" in [::test::calls_int::states Romeo $sid]}] \
                 [loggedCalls $ROMEO $JULIET $sid]
         } -result {{active active} relay relay 0 {{ended out 1}}}
 }
