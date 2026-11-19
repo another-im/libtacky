@@ -9706,7 +9706,7 @@
           }
         },
         "DecryptFailed": {
-          "doc": "A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place. Told for live messages; for an archived one (the catch-up) only an `sce` refusal is told (since 1.2.9), its other failures being the row alone.",
+          "doc": "A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place. Told for live messages; for an archived one (the catch-up) only an `sce` refusal is told (since 1.2.9), its other failures being the row alone. A stanza with no `<body/>` beside its ciphertext (a sealed receipt, marker, reaction or retraction: every message carries XEP-0384's fallback body) is no message: when it does not open it is neither told nor a row, live, carbon or archived, but for `untrusted`.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

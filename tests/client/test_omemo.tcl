@@ -215,6 +215,15 @@ proc ::test::omemo::fetchesOf {jid node} {
     return $n
 }
 
+# $msg with its fallback <body/> taken out: what a sealed signal looks like.
+proc ::test::omemo::withoutBody {msg} {
+    dict set msg children [lmap c [dict get $msg children] {
+        if {[dict get $c tag] eq "body"} continue
+        set c
+    }]
+    return $msg
+}
+
 proc ::test::omemo::bodies {} {
     lmap s [c delivered] { xsearch $s body -get body }
 }
@@ -899,14 +908,18 @@ test omemo-inbound-reflected-own-stanza-dropped {a server echo of our own stanza
         list [c omemo OnMessage $echo] [llength [c delivered]] [llength [c events <DecryptFailed>]]
     } -result {1 0 0}
 
-test omemo-inbound-bad-sid-is-a-placeholder {a header without a numeric sid is claimed and leaves the malformed placeholder} \
+test omemo-inbound-bad-sid-is-a-placeholder {a header without a numeric sid is claimed and leaves the malformed placeholder; with no fallback body beside it (no message, 2026-11-19) it is claimed and dropped} \
     {*}$common -body {
         ::test::omemo::up
         set bad [j message -from $::test::omemo::ROMEO -type chat {
             j encrypted -ns $::test::omemo::NS_L { j header -sid abc { j key -rid 1 -body AAAA } }
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
         }]
-        list [c omemo OnMessage $bad] [::test::omemo::bodies]
-    } -result {1 {{[OMEMO] Could not read message payload}}}
+        set out [list [c omemo OnMessage $bad] [::test::omemo::bodies]]
+        c clear
+        lappend out [c omemo OnMessage [::test::omemo::withoutBody $bad]] [llength [c delivered]] \
+            [llength [c events <DecryptFailed>]]
+    } -result {1 {{[OMEMO] Could not read message payload}} 1 0 0}
 
 test omemo-inbound-plaintext-not-claimed {a stanza without <encrypted/> is left to the chain} \
     {*}$common -body {
@@ -3267,6 +3280,60 @@ test omemo-rx-neither-keyed-is-not-for-us-under-v2 {with our key in neither elem
         ::test::omemo::readAs
     } -result [list {{[OMEMO] Message not encrypted for this device}} \
         urn:xmpp:omemo:2 not_for_us]
+
+# A stanza with no <body/> beside its ciphertext is no message: a sealed
+# signal (receipt, marker, reaction, retraction) that does not open for this
+# device is dropped, never a placeholder, a run or a <DecryptFailed>, live,
+# archived or a room's (the user's report of 2026-11-19: a reinstalled
+# device met one per message, our other devices' receipts not yet keyed for
+# it). With the fallback body it is the placeholder still.
+
+test omemo-rx-bodiless-not-for-us-is-dropped {a :2 stanza with no body keyed for another device of ours is nothing delivered and no <DecryptFailed> live, bodiless and unmarked from the archive and a room, while the same with its fallback body is the not_for_us placeholder} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoKeysOtherDevice v2
+        set full [::test::omemo::romeoSends "nobody's" v2]
+        set bare [::test::omemo::withoutBody $full]
+        c clear
+        c feed $bare
+        set out [list [::test::omemo::readAs]]
+        set mam [c omemo decryptForwarded $bare 1000000 0]
+        lappend out [llength [xsearch $mam body]] [dict getdef $mam omemo_unreadable ""]
+        lappend out [c omemo decryptRoomMessage lab@chat.capulet.lit [::test::omemo::asRoomMessage $bare]]
+        c clear
+        c feed $full
+        lappend out [::test::omemo::readAs]
+        set mam [c omemo decryptForwarded $full 1000000 0]
+        lappend out [dict getdef $mam omemo_unreadable ""]
+    } -result [list {{} {} {}} 0 {} {} \
+        [list {{[OMEMO] Message not encrypted for this device}} urn:xmpp:omemo:2 not_for_us] not_for_us]
+
+test omemo-rx-bodiless-broken-payload-is-dropped {a bodiless :2 stanza whose payload does not open is dropped, live and archived} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        ::test::omemo::romeoOffers v2
+        set msg [::test::omemo::corrupt [::test::omemo::romeoSends "secret" v2]]
+        c clear
+        c feed [::test::omemo::withoutBody $msg]
+        set out [list [::test::omemo::readAs]]
+        set mam [c omemo decryptForwarded [::test::omemo::withoutBody $msg] 1000000 0]
+        lappend out [llength [xsearch $mam body]] [dict getdef $mam omemo_unreadable ""]
+    } -result {{{} {} {}} 0 {}}
+
+test omemo-rx-no-identity-bodiless-is-dropped {before this device has an identity, a bodiless stanza is no not_for_us placeholder, live or archived} \
+    {*}$common -body {
+        set msg [::test::omemo::withoutBody [j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET \
+                -type chat -id nk2 {
+            j encrypted -ns $::test::omemo::NS_V2 {
+                j header -sid $::test::omemo::RDEV { j keys -jid $::test::omemo::JBARE { j key -rid 1 -body AAAA } }
+                j payload -body AAAA
+            }
+        }]]
+        c feed $msg
+        set mam [c omemo decryptForwarded $msg]
+        list [::test::omemo::readAs] [llength [xsearch $mam body]] [dict getdef $mam omemo_unreadable ""]
+    } -result {{{} {} {}} 0 {}}
 
 test omemo-rx-two-elements-of-one-namespace-are-refused {two :2 elements, or two legacy ones, are refused unread, and a live message leaves the malformed placeholder and a <DecryptFailed> in its place rather than vanishing} \
     {*}$common -body {

@@ -5096,6 +5096,7 @@ snit::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
         }
+        set r [$self Unshown $stanza $r $peerJid]
         set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped}} {
             jlog debug "OMEMO $kind from $peerJid/[dict get $r dev]"
@@ -5121,8 +5122,32 @@ snit::type tacky_omemo {
     # A live message that does not open: told, and its placeholder to the
     # chat.
     method Failure {stanza r jid {room ""}} {
+        set r [$self Unshown $stanza $r $jid]
+        if {[dict get $r kind] ne "decrypt_error"} return
         $self TellFailed $r $jid $room
         $client message OnMessage [$self PlainOf $stanza $r]
+    }
+
+    # A decrypt_error ($r) for a stanza with no <body/> beside its
+    # ciphertext is no message this device missed: what is sealed with no
+    # body is a peer signal (a receipt, a marker, a reaction, a retraction:
+    # message.tcl SendSignal, WriteRetraction) or another message-less
+    # element, and every message, ours and every OMEMO client's, carries
+    # XEP-0384's fallback body. Such a failure is `dropped`: no placeholder
+    # row, no day's run, no <DecryptFailed>, whether it came live, as a
+    # carbon (ours or a peer's) or from the archive. A reinstalled device
+    # met one per message it received: our other devices' sealed receipts,
+    # not yet keyed for it, came back as carbons and were stored as our own
+    # "[OMEMO] Message not encrypted for this device" (the user's report of
+    # 2026-11-19). `untrusted` stays: it tells a changed identity key once
+    # (Outcome), whatever carried it. The session repair a failure asks for
+    # was queued by DoDecrypt already.
+    method Unshown {stanza r {jid ""}} {
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] eq "untrusted"} { return $r }
+        if {[llength [xsearch $stanza body]]} { return $r }
+        jlog debug "OMEMO $jid/[dict get $r dev]: [dict get $r reason] on a stanza with no body\
+            (a sealed signal); no placeholder"
+        return [dict replace $r kind dropped body ""]
     }
 
     # <DecryptFailed> for a decrypt_error, under $jid, with the room for a
@@ -5136,6 +5161,7 @@ snit::type tacky_omemo {
     # The plaintext message (SynthesisePlain) a decrypt result stands for:
     # bodyless for one with nothing to show.
     method PlainOf {stanza r} {
+        set r [$self Unshown $stanza $r]
         set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
@@ -5565,6 +5591,7 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+            set r [$self Unshown $msgNode $r $room]
             $self TellRefused $r [dict get $r sender] $room
             return [$self PlainOf $msgNode $r]
         }
@@ -5596,6 +5623,7 @@ snit::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        set r [$self Unshown $msgNode $r $peerJid]
         $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
     }
@@ -6193,6 +6221,7 @@ snit::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
             set r [dict replace [Malformed $encNode] sender ""]
         }
+        set r [$self Unshown $stanza $r $room]
         set kind [dict get $r kind]
         set sender [dict get $r sender]
         if {$kind in {keytransport duplicate dropped}} {

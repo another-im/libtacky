@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- An OMEMO stanza with no `<body/>` beside its ciphertext that this
+  device cannot open (a sealed receipt, marker, reaction or retraction
+  keyed for our other devices but not this one, or one whose key or
+  payload does not open) is no longer a chat row. Before, a reinstalled
+  device met one per message it received: our other devices' sealed
+  delivery receipts came back as sent carbons and were stored as our own
+  outgoing "[OMEMO] Message not encrypted for this device", and the
+  catch-up counted their archived markers in the day's "N messages could
+  not be decrypted". Live, carbon (sent or received), archive and room
+  copies are dropped alike: no placeholder, no run, no
+  `omemo <DecryptFailed>`. Every OMEMO message carries XEP-0384's
+  fallback body, so a message that does not open is still its
+  placeholder; `untrusted` is still told. Rows already stored stay.
+
 ## 1.2.24 — 2026-11-19
 
 Built on 1.2.23 (eb5362b2). A patch of the 1.2 line: the r14 review's
