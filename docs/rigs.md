@@ -56,7 +56,7 @@ resolve).
 | test_groupcall.tcl | 29 | 0 / 0 / 29 | 0 / 1 / 28 | 0 / 2 / 27 | 0 / 1 / 28 |
 | test_groupcall_video.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_jinglefile_jet2.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
-| test_jinglefile_p2p.tcl | 6 | 5 / 0 / 1 | 5 / 0 / 1 | 5 / 0 / 1 | 5 / 0 / 1 |
+| test_jinglefile_p2p.tcl | 7 | 6 / 0 / 1 | 6 / 0 / 1 | 6 / 0 / 1 | 6 / 0 / 1 |
 | test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_matrix_gateway.tcl | 8 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_mds.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 1 / 4 / 0 | 1 / 4 / 0 |
@@ -107,7 +107,7 @@ resolve).
 | test_shared_pins.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_sm_window.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
 | test_spaces.tcl | 2 | 1 / 1 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 2 / 0 / 0 |
-| test_stickers.tcl | 8 | 0 / 1 / 7 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
+| test_stickers.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_stories.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_strangers.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_stream_caps.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
@@ -116,7 +116,7 @@ resolve).
 | test_tier_keep.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 5 / 0 | 5 / 2 / 0 |
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
-| **total** | **536** | **366 / 33 / 137** | **378 / 13 / 145** | **315 / 90 / 131** | **315 / 92 / 129** |
+| **total** | **537** | **367 / 32 / 138** | **379 / 13 / 145** | **316 / 90 / 131** | **316 / 92 / 129** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -128,12 +128,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-18 at commit `97198302` (test_microblog, test_pep_statuses and test_flaky_send again alone on ejabberd), MongooseIM 2 rigs and Openfire 2 rigs on 2026-11-16 at commit `5b201e0b`.
+Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-19 at commit `d2b3bed7` (test_otr again alone on both, test_pep_statuses on ejabberd), MongooseIM 2 rigs and Openfire 2 rigs on 2026-11-16 at commit `5b201e0b`.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 501 | 0 | 50 |
-| ejabberd | 521 | 1 | 29 |
+| Prosody | 503 | 0 | 49 |
+| ejabberd | 522 | 1 | 29 |
 | MongooseIM | 408 | 1 | 110 |
 | Openfire | 404 | 1 | 114 |
 
@@ -168,20 +168,20 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 0 / 0 / 6 (notOpenfire 6) |
 | test_file.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_flaky_send.tcl | 18 / 0 / 0 | 17 / 1 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
+| test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_video.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_jinglefile_p2p.tcl | 5 / 0 / 1 (turnRig 1) | 6 / 0 / 0 | 4 / 0 / 1 (turnRig 1) | 4 / 0 / 1 (turnRig 1) |
+| test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 | 4 / 0 / 1 (turnRig 1) | 4 / 0 / 1 (turnRig 1) |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (proxy65 3) | 0 / 0 / 3 (proxy65 3) |
 | test_matrix_gateway.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_mds.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 1 / 0 / 4 (notMongoose 4) | 1 / 0 / 4 (notOpenfire 4) |
 | test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 11 / 0 / 3 (notOpenfire 3) |
 | test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notOpenfire 1) |
 | test_microblog.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (notMongoose 3) | 1 / 0 / 2 (notOpenfire 2) |
-| test_mood_geoloc.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 3 / 0 / 4 (notMongoose 4) | 2 / 0 / 5 (notOpenfire 5) |
+| test_mood_geoloc.tcl | 7 / 0 / 0 | 6 / 1 / 0 | 3 / 0 / 4 (notMongoose 4) | 2 / 0 / 5 (notOpenfire 5) |
 | test_mtproto_direct.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notMongoose 1) | 5 / 0 / 0 |
 | test_mtproto_gateway.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_captcha.tcl | 2 / 0 / 3 (notProsody 3) | 3 / 0 / 2 (roomPow 2) | 2 / 0 / 2 (notMongoose 2) | 2 / 0 / 2 (notOpenfire 2) |
@@ -225,7 +225,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_shared_pins.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
 | test_spaces.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 2 / 0 / 0 |
-| test_stickers.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_stickers.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_stories.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 | 0 / 0 / 2 (ejabberdOnly 2) | 0 / 0 / 2 (ejabberdOnly 2) |
@@ -242,7 +242,7 @@ Skipped on every rig measured (2):
 
 Failed in this run:
 
-- ejabberd `test_flaky_send.tcl` flaky-ack-lost-resumed
+- ejabberd `test_mood_geoloc.tcl` mood-int-contact-receives-the-mood-and-the-status
 - MongooseIM `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
 - Openfire `test_catchup_history.tcl` catchup-hist-drop-mid-walk
 <!-- /stats:rigs-measured -->

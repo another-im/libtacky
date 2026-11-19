@@ -1,65 +1,47 @@
 # Changes
 
-## Unreleased
+## 1.2.24 — 2026-11-19
+
+Built on 1.2.23 (eb5362b2). A patch of the 1.2 line: the r14 review's
+fixes (direct files whose offer runs out, call rows, room joins behind
+a CAPTCHA, room read markers, MUC/Sub overflow) and replies in Prosody's
+rooms without an archive.
 
 Host-visible
 - A reply to a room's message that has no stanza-id carries its
-  `<reply/>` and its quote in any room (since 1.2.24). 1.2.23 named
-  such a message by its sender's origin-id only in a room that lists
-  neither urn:xmpp:sid:0 nor urn:xmpp:mam:2; Prosody 13's rooms with
-  archiving off list urn:xmpp:sid:0 but stamp nothing, so a reply there
-  still went without. The rule is now per message (`reply::pick_id`'s
-  `settled`): a row filed with no stanza-id (one received, or our own
-  send the server took) is named by its origin-id, whatever the room
-  advertises; our own send the server has not taken yet still names
-  nothing (nothing waits for the room's echo). A row with a stanza-id
-  is answered by it alone, as before, and a received reply resolves by
-  the room's stanza-id first, then by the sender's id among that
-  occupant's rows without one. Nothing for a host to change.
-- A direct file whose receiver lets the offer run out still arrives
-  (since 1.2.24). `offer_timeout` is each installation's own; with the
-  sender's longer than the receiver's plus its half minute, the
-  receiver's expiry ended the session `decline` and the sender, taking
-  that for the user's no, never uploaded. The receiver now ends it
-  `timeout`, as the sender's own clock would: its row says `expired`
-  and the sender sends the file through the server.
-- A call is logged once when the archive shows it again (since
-  1.2.24). A calls module built anew (the call tier promoted full on an
-  unlock, an app restarted within a ring) read the archive's propose and
-  its end on the account walk and wrote a second row, "Call on another
-  device" even for a call declined or answered here. The archive's
-  propose is now skipped when the chat already holds a row for its sid,
-  an end from this device's own full JID counts as this device's, and
-  the calls the call tier finished are settled in the full client its
-  ledger is written to.
+  `<reply/>` and its quote in any room. The rule is now per message
+  (`reply::pick_id`'s `settled`): a row filed with no stanza-id is named
+  by its origin-id whatever the room advertises, so Prosody 13's rooms
+  with archiving off (which list urn:xmpp:sid:0 but stamp nothing) are
+  covered too. A row with a stanza-id is answered by it alone, as
+  before. Nothing for a host to change.
+- A direct file whose receiver lets the offer run out still arrives:
+  the receiver ends the session `timeout` (its row says `expired`), not
+  `decline`, and the sender sends the file through the server.
+- A call is logged once when the archive shows it again: the archive's
+  propose is skipped when the chat holds a row for its sid, an end from
+  this device's own full JID counts as this device's, and the calls the
+  call tier finished are settled in the full client.
 - A call answered on another device while this one was away no longer
-  flashes the call screen when the archive splits it across two pages
-  (since 1.2.24). A forward walk's page with more to come holds a
-  propose nothing in it ends until the next page (whose ends are read
-  first) or three seconds, then rings for what is left of the ring.
+  flashes the call screen when the archive splits it across two pages:
+  a propose whose end may be on the next page waits for it (or three
+  seconds), then rings for what is left of the ring.
 - An autojoin room's join that failed on an image CAPTCHA the user was
-  shown (left unanswered, or answered wrong) is not asked again (since
-  1.2.24): 1.2.21's join retry put a fresh challenge before the user at
-  30 s, 1 min, 2 min, ... The user's own join is the next; once the room
-  takes us, a later failure that passes is retried as before. A room's
-  proof of work, solved here, is unchanged.
-- A room's read marker goes only while we are its occupant (since
-  1.2.24). A room followed over MUC/Sub but not joined, or one whose
-  join was lost, got a groupchat `displayed` from a non-occupant
-  (ejabberd broadcast it, Prosody bounced it); the read is now held and
-  marked once the room takes us.
-- The MUC/Sub events of a room our subscriptions do not list, past the
+  shown is not retried; the user's own join is the next. A room's proof
+  of work is unchanged.
+- A room's read marker goes only while we are its occupant; otherwise
+  the read is held and marked once the room takes us.
+- MUC/Sub events of a room our subscriptions do not list, past the
   hundred held while the service is asked, are logged as dropped, with
-  their count (since 1.2.24); they were dropped without a word.
+  their count.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
   test_stickers' reply-without-archive case runs on Prosody again.
-- The r14 review's fixes (since 1.2.24): test_jinglefile_timers (1 new),
-  test_calls (5 new), test_storage_call_state (1), test_bookmarks (1),
+- The review's fixes: test_jinglefile_timers (1 new), test_calls (5
+  new), test_storage_call_state (1), test_bookmarks (1),
   test_muc_readers (1), test_mucsub (1); the rig's test_jinglefile_p2p
-  p2p-int-receiver-expiry-first-goes-by-upload (the receiver's offer
-  runs out first, the file arrives by upload).
+  p2p-int-receiver-expiry-first-goes-by-upload.
 
 ## 1.2.23 — 2026-11-18
 
