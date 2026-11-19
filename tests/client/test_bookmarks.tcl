@@ -940,6 +940,59 @@ test bookmarks-join-retry-a-failed-captcha \
         }
     } -result 1
 
+# A room's image CAPTCHA, the user's to read, on our join to $room.
+proc bm_image_captcha {room id} {
+    set png [binary encode base64 "\x89PNG-not-really"]
+    set cid [::tacky::bob::cid [binary decode base64 $png]]
+    j message -from $room -to user@test.example.com/res -id $id {
+        j body -body "Solve this to join"
+        j captcha -ns urn:xmpp:captcha {
+            j x -ns jabber:x:data -type form {
+                j field -type hidden -var FORM_TYPE { j value -body urn:xmpp:captcha }
+                j field -type hidden -var from { j value -body $room }
+                j field -type hidden -var challenge { j value -body $id }
+                j field -type hidden -var sid { j value -body s1 }
+                j field -var ocr -label "Enter the text you see" {
+                    j required
+                    j media -ns urn:xmpp:media-element -width 290 -height 80 {
+                        j uri -type image/png -body cid:$cid
+                    }
+                }
+            }
+        }
+        j data -ns urn:xmpp:bob -cid $cid -type image/png -body $png
+    }
+}
+
+# The join the CAPTCHA came on, given up as muc gives it up.
+proc bm_drop_join {room} {
+    catch {c muc CancelJoinTimer $room}
+    catch {c muc CleanupRoom $room}
+}
+
+test bookmarks-join-retry-not-for-a-captcha-the-user-was-asked \
+    {a join that failed on an image CAPTCHA the user was shown (unanswered: the room's timeout; answered wrong: not-authorized) is not asked again, which would show a fresh one at every step; once the room takes us, a later failure is retried again (r14 review L3)} \
+    {*}$bookmarks_common \
+    -body {
+        bm_retry_knobs {20} {
+            foreach r {img wrong} {
+                bm_insert $r@muc.example.com autojoin 1 nick me
+                c muc join -jid $r@muc.example.com -nick me
+                c conn feed [bm_image_captcha $r@muc.example.com ch-$r]
+                bm_drop_join $r@muc.example.com
+            }
+            set asked [lmap r {img wrong} { c captcha HostAsked $r@muc.example.com }]
+            bm_join_error img@muc.example.com remote-server-timeout cancel
+            bm_join_error wrong@muc.example.com not-authorized auth
+            bm_settle 60
+            set out [list $asked [lmap r {img wrong} { bm_joining $r@muc.example.com }]]
+            c bus publish muc:<Joined> -jid img@muc.example.com -nick me
+            bm_join_error img@muc.example.com remote-server-timeout cancel
+            bm_settle 60
+            lappend out [c captcha HostAsked img@muc.example.com] [bm_joining img@muc.example.com]
+        }
+    } -result {{1 1} {0 0} 0 1}
+
 test bookmarks-join-retry-survives-a-resume-not-a-leave \
     {the retry's timer outlives a resumed stream; our own leave, <Joined> and a disconnect drop it} \
     {*}$bookmarks_common \

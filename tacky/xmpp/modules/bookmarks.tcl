@@ -751,11 +751,20 @@ snit::type tacky_bookmarks {
     # what refused it may pass: an error typed wait, or any condition but
     # the room's decisions (JoinRetryFinal; not-authorized too when it
     # refused the bookmark's password, or the room says it wants one: its
-    # disco#info's muc_passwordprotected).
+    # disco#info's muc_passwordprotected). Nor a join whose CAPTCHA was the
+    # user's to answer (captcha HostAsked).
     method RetryJoinLater {jid condition stanza} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         set row [$self Row $jid]
         if {$row eq "" || ![dict get $row autojoin]} return
+        # A join whose CAPTCHA went to the user (an image, no proof of work
+        # we solve), unanswered or answered wrong: asked again, it would put
+        # a fresh challenge before the user at every step of the wait. The
+        # user's own join is the next (the r14 review's L3).
+        if {![catch {$client captcha HostAsked $jid} asked] && $asked} {
+            jlog inform "$jid: the join failed ($condition) on a CAPTCHA the user was asked; not joined again"
+            return
+        }
         set type ""
         if {$stanza ne ""} { set type [xsearch $stanza error -get @type] }
         if {$type ne "wait"} {

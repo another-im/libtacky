@@ -37,6 +37,12 @@ Host-visible
   (since 1.2.24). A forward walk's page with more to come holds a
   propose nothing in it ends until the next page (whose ends are read
   first) or three seconds, then rings for what is left of the ring.
+- An autojoin room's join that failed on an image CAPTCHA the user was
+  shown (left unanswered, or answered wrong) is not asked again (since
+  1.2.24): 1.2.21's join retry put a fresh challenge before the user at
+  30 s, 1 min, 2 min, ... The user's own join is the next; once the room
+  takes us, a later failure that passes is retried as before. A room's
+  proof of work, solved here, is unchanged.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
