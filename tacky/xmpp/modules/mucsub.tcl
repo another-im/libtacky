@@ -593,13 +593,20 @@ snit::type tacky_mucsub {
         set service [jid domain $room]
         if {[jid username $room] eq "" || ![$self IsOurService $service]} { return 0 }
         if {![info exists Unknown($room)]} {
-            set Unknown($room) [dict create at 0 asking 0 held {}]
+            set Unknown($room) [dict create at 0 asking 0 held {} over 0]
         }
         set u $Unknown($room)
         if {![dict get $u asking]
                 && [clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
         if {[llength [dict get $u held]] < $UNKNOWN_HELD_MAX} {
             dict lappend u held $stanza
+        } else {
+            # Past the cap the event is lost: said once when it starts, and
+            # counted for the service's answer (the r14 review's L5).
+            if {![dict getdef $u over 0]} {
+                jlog warn "mucsub: $UNKNOWN_HELD_MAX events of $room held while $service is asked; later ones are dropped"
+            }
+            dict set u over [expr {[dict getdef $u over 0] + 1}]
         }
         if {![dict get $u asking]} {
             jlog inform "mucsub: an event from $room, which our subscriptions do not list; asking $service"
@@ -625,8 +632,13 @@ snit::type tacky_mucsub {
     method OnUnknownListed {room service stanza} {
         if {![info exists Unknown($room)]} return
         set held [dict get $Unknown($room) held]
+        set over [dict getdef $Unknown($room) over 0]
         dict set Unknown($room) asking 0
         dict set Unknown($room) held {}
+        dict set Unknown($room) over 0
+        if {$over} {
+            jlog warn "mucsub: $over event(s) of $room past the $UNKNOWN_HELD_MAX held were dropped while $service was asked"
+        }
         if {[xsearch $stanza -get @type] ne "result"} {
             jlog warn "mucsub: $service did not list our subscriptions:\
                 [dict get [stanza_error $stanza] condition]; [llength $held] event(s) of $room dropped"

@@ -48,6 +48,9 @@ Host-visible
   join was lost, got a groupchat `displayed` from a non-occupant
   (ejabberd broadcast it, Prosody bounced it); the read is now held and
   marked once the room takes us.
+- The MUC/Sub events of a room our subscriptions do not list, past the
+  hundred held while the service is asked, are logged as dropped, with
+  their count (since 1.2.24); they were dropped without a word.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
