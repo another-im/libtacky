@@ -1760,7 +1760,7 @@ Events:
 
 - `<BlindTrust>`: Blind trust was switched.
 - `<ChatState>`: What chat_state answers for a chat changed: the user switched it, a peer's device list changed the default (it arrived, or was found empty), or the versions a send would use (`profiles`, `legacy_jids`) moved -- a device list, a trust decision, a room's member, the chat's mode. Pullable.
-- `<DecryptFailed>`: A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place. Told for live messages; for an archived one (the catch-up) only an `sce` refusal is told (since 1.2.9), its other failures being the row alone.
+- `<DecryptFailed>`: A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place. Told for live messages; for an archived one (the catch-up) only an `sce` refusal is told (since 1.2.9), its other failures being the row alone. A stanza with no `<body/>` beside its ciphertext (a sealed receipt, marker, reaction or retraction: every message carries XEP-0384's fallback body) is no message: when it does not open it is neither told nor a row, live, carbon or archived, but for `untrusted`.
 - `<Enabled>`: OMEMO was switched for a chat, or its default changed with the peer's device list (see chat_state); for a room, also when it became eligible or stopped being so (`value` is then what is_enabled answers).
 - `<FingerprintChanged>`: A device's identity key changed.
 - `<IdentityReady>`: A new OMEMO identity was made for the account: device_id and own_fingerprint answer it from now on. Sent once, when a new account (or one restored from a backup, which makes a new device) has read both of our own device lists; an identity kept in the store is there from the start and sends none.
