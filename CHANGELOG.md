@@ -16,6 +16,32 @@ Host-visible
   `omemo <DecryptFailed>`. Every OMEMO message carries XEP-0384's
   fallback body, so a message that does not open is still its
   placeholder; `untrusted` is still told. Rows already stored stay.
+- A device of ours keeps its list of our devices up to date, so what it
+  sends (messages, and the sealed receipts and markers) is keyed for a
+  device we added elsewhere. Before, one device could hold a list without
+  a new install until its next fresh connect -- days for a desktop whose
+  stream resumes across sleeps -- and nothing it sent opened on the new
+  device. Now: a publish of our list whose ack comes after another
+  device's newer list no longer writes the older one back; our lists are
+  read again after a stream resume (XEP-0198); a message that reads from
+  a device its sender's list does not name has that list read again,
+  once a connection (XEP-0384 §6; an archived one older than the list is
+  not); and a prune of our list goes out on the list read from the
+  server, so it no longer takes off a device added meanwhile.
+- A device that never answers stops getting keys, for every contact and
+  for our own devices: once it has been keyed 300 of our messages over at
+  least 30 days with no word from it (no message, no answer to a key
+  exchange, no heartbeat -- a device that reads sends one every 53
+  messages), sends leave it out, and it is keyed again the moment it
+  writes. A contact none of whose usable devices is left keeps them all,
+  so no send fails over it. The rule is Gajim's and Smack's (300 and 400
+  unacknowledged messages), with the days added so a phone switched off
+  for weeks still reads what it comes back to. Trust is untouched; the
+  device stays on every list and in the trust list (its `last_active`
+  says when it was last heard from). The existing own-device rules stay:
+  a key exchange to our own device unanswered for 7 days, and our own
+  devices silent for 30 days leave our published list (Conversations: 42
+  days, Monal: 90).
 
 ## 1.2.24 — 2026-11-19
 

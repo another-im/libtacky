@@ -668,6 +668,33 @@ namespace eval ::test::omemo2_int {
         {*}[with botV2 omemo2] -body {
             ::test::omemo2_int::carbonCase $::test::omemo2_int::V2 v2 "INFO:carbon v2"
         } -result {sent v2 keyed_for_second 1 second_has_copy_outgoing 1 second_reads_answer read}
+
+    # The other way round (r14, 2026-11-19): the device added last writes,
+    # and the one that was there first reads its carbon -- and its own next
+    # send, a sealed receipt or a message, is keyed for the new one. A
+    # first device whose list of ours missed the new one (a lost +notify,
+    # a publish of ours that crossed the new one's) is put right by the new
+    # device's first message (XEP-0384 §6).
+    test omemo2-int-new-device-writes-and-the-first-reads \
+        {a message from our newly added device reads on the device that was there before it, and that device's next send is keyed for the new one} \
+        {*}[with botV2 omemo2] -body {
+            set peer $::test::omemo2_int::V2
+            set c [tacky client $::test::omemo2_int::ME]
+            set c2 [::test::omemo2_int::secondDevice]
+            set dev2 [$c2 omemo device_id]
+            ::test::omemo2_int::prepare $peer
+            set body "INFO:from the new device"
+            ::tacky2 message send -acc $::test::omemo2_int::ME -chat $peer -body $body
+            set read [expr {[::test::omemo2_int::waitFor {
+                [::test::omemo2_int::rowWithBody $c $peer $body] ne ""}] ? "read" : "none"}]
+            set mark [::test::omemo2_int::consoleMark]
+            set back "INFO:from the first device"
+            ::test::omemo2_int::awaitText $peer $back {
+                tacky message send -acc $::test::omemo2_int::ME -chat $peer -body $back
+            }
+            set sent [lindex [::test::omemo2_int::stanzas $mark out $peer] 0]
+            list first_reads $read keyed_for_new [regexp "rid=\['\"\]$dev2\['\"\]" $sent]
+        } -result {first_reads read keyed_for_new 1}
 }
 
 

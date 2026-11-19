@@ -127,6 +127,8 @@ snit::type omemo_test_client {
 
     method ready {} { $iq live 1; $bus publish <Ready> }
     method disconnect {} { $iq live 0; $bus publish <Disconnect> }
+    # A stream resumed (XEP-0198): nothing dropped, <Resumed> told.
+    method resumed {} { $iq live 1; $bus publish <Resumed> }
 
     # ---- inspection ----
     method written {} { return $Written }

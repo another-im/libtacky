@@ -387,6 +387,23 @@ namespace eval ::xmpp::client::omemo {
     # session already answered is never affected: only an exchange that was
     # never completed.
     variable OWN_KEX_SILENT_DAYS 7
+    # Any device, ours or a peer's, that has been keyed UNHEARD_MESSAGES of
+    # our messages over UNHEARD_DAYS or more without a word from it (no
+    # message, no answer to a key exchange, no heartbeat: a device that reads
+    # sends one every 53 messages, XEP-0384 §6) gets no more keys until it is
+    # heard from (UnheardStale): a dead install would otherwise be written to
+    # for good, and every key to it is a message whose forward secrecy hangs
+    # on a device nobody holds. Gajim stops at 300 unacknowledged messages,
+    # Smack at 400; the days keep a phone that is off for weeks reading what
+    # it comes back to. A peer none of whose usable devices is left keeps
+    # them all: the rule never makes a send fail.
+    variable UNHEARD_MESSAGES 300
+    variable UNHEARD_DAYS 30
+    # Seconds a message from a device its sender's list does not name may be
+    # dated before that list was read and still have the list asked for again
+    # (AskIfUnlisted): an archived message from a device that has left its
+    # list since does not.
+    variable UNLISTED_SLACK_S 300
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600
@@ -1293,6 +1310,25 @@ snit::type tacky_omemo {
     # first seen unanswered (Wrap; OwnKexSilent), stored as OWN_MODULE
     # kex_open; "-" until read.
     variable OwnKexOpen -
+    # Profile -> counted up at each list of ours applied that is not one of
+    # our publishes in flight, and profile -> the sorted lists we published
+    # and the server has not acknowledged yet (OwnInFlight): a publish's ack
+    # records what it sent as our list only when no other list came since
+    # it went out (OnDevicelistPublished).
+    variable OwnListSeq {}
+    variable OwnInFlight {}
+    # {jid profile} -> when the list was last applied (clock seconds), and
+    # {jid device profile} -> 1: a message from a device that list does not
+    # name had the list asked for again this connection (AskIfUnlisted).
+    variable ListAt {}
+    variable UnlistedAsked {}
+    # "jid device" -> {n N since S}: the messages keyed for that device since
+    # it was last heard from, and when the first of them was (NoteWritten,
+    # UnheardStale), stored as MODULE unheard; "-" until read. The `after
+    # idle` of its store, and the devices told left out this connection.
+    variable Unheard -
+    variable UnheardToken ""
+    variable UnheardTold {}
     # How long this device was away before this connection (NoteWatching), -1
     # when unknown.
     variable AwayFor -1
@@ -1373,6 +1409,7 @@ snit::type tacky_omemo {
         }
         $client bus subscribe $self <Ready>        [mymethod OnReady]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
+        $client bus subscribe $self <Resumed>      [mymethod OnResumed]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
         $client bus subscribe $self mam:<QueryEnd> [mymethod OnMamQueryEnd]
         $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
@@ -1419,6 +1456,10 @@ snit::type tacky_omemo {
         after cancel $DecisionRetryToken
         after cancel $DecisionCompactToken
         after cancel $PullHoldToken
+        if {$UnheardToken ne ""} {
+            after cancel $UnheardToken
+            $self StoreUnheard
+        }
         foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
@@ -1720,6 +1761,7 @@ snit::type tacky_omemo {
             if {![string match device/* $key] && ![string match pending/* $key]} { lappend gone $key }
         }
         $self DeleteRows $::xmpp::client::omemo::MODULE $gone
+        set Unheard {}
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [clock seconds]
@@ -1926,13 +1968,28 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists ListRefused Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                Rooms Bundles LegacyTold DownDomains DownVotes} {
+                Rooms Bundles LegacyTold DownDomains DownVotes OwnInFlight ListAt UnlistedAsked UnheardTold} {
             set $v [dict create]
         }
         set BundleQueue {}
         set LabelFixed 0
         set mamHadOmemo 0
         set PostponedRepublish 0
+    }
+
+    # A stream resumed (XEP-0198): nothing of this connection is dropped, but
+    # our own lists are read again. A +notify of them lost while the link was
+    # down (a resume the server answered after its queue overflowed, a
+    # notification it never queued) was the only word of a device we added
+    # meanwhile, and a desktop resumed across days of sleeps kept a list
+    # that named none of our new installs, every message it sent unreadable
+    # on them (r14, 2026-11-19). Monal reads its own list after every
+    # catch-up, a resumed one's included.
+    method OnResumed {args} {
+        if {!$Connected || $Keys eq "" || $AwaitingNewDevice} return
+        foreach p $::xmpp::client::omemo::PROFILES {
+            $self FetchDevicelist $accountJid $p
+        }
     }
 
     # Whether a reply stamped $gen is from a connection before this one, which
@@ -2285,7 +2342,15 @@ snit::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        dict set ListAt $key [clock seconds]
         dict unset ListRefused $key
+        if {$jid eq $accountJid} {
+            # The +notify of a publish of ours still in flight is that
+            # publish, not a list that came after it.
+            set sorted [lsort -integer $devices]
+            set flying [dict getdef $OwnInFlight $p {}]
+            if {$sorted ni $flying} { dict incr OwnListSeq $p }
+        }
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
         if {$changed} {
@@ -2469,8 +2534,9 @@ snit::type tacky_omemo {
         }]
         set labels [expr {[prof $p labels] ? [$self ListLabels $devices] : {}}]
         set item [deviceListToNode $p $devices $labels]
+        dict lappend OwnInFlight $p [lsort -integer $devices]
         $self Publish [devicesNode $p] current $item 0 \
-            [mymethod OnDevicelistPublished $p $devices $labels]
+            [mymethod OnDevicelistPublished $p $devices $labels [dict getdef $OwnListSeq $p 0]]
     }
 
     # The labels our :2 list goes out with: every other device's as published,
@@ -2543,10 +2609,28 @@ snit::type tacky_omemo {
         return $label
     }
 
-    # Recorded only on the ack, so a publish that failed is made again at the
-    # next +notify or connect.
-    method OnDevicelistPublished {p devices labels stanza} {
+    # A publish of our $p list answered. Recorded only on the ack, so a
+    # publish that failed is made again at the next +notify or connect; and
+    # only when no other list of ours came since it went out ($seq,
+    # OwnListSeq): one another device of ours published meanwhile (a new
+    # install adding itself) may be newer than ours on the server, or older
+    # and overwritten by ours, and which it is the ack does not say, so the
+    # list is read again. Before r14 (2026-11-19) the ack wrote what we sent
+    # over it, and a device whose publish crossed a new install's kept a
+    # list without that install until its next fresh connect, with no key
+    # for it in anything it sent.
+    method OnDevicelistPublished {p devices labels seq stanza} {
+        set sorted [lsort -integer $devices]
+        set flying [dict getdef $OwnInFlight $p {}]
+        set at [lsearch -exact $flying $sorted]
+        if {$at >= 0} { dict set OwnInFlight $p [lreplace $flying $at $at] }
         if {[xsearch $stanza -get @type] ne "error"} {
+            if {[dict getdef $OwnListSeq $p 0] != $seq} {
+                jlog debug "OMEMO own $p device list changed while our publish was out;\
+                    reading it again"
+                $self FetchDevicelist $accountJid $p
+                return
+            }
             dict set Lists [list $accountJid $p] $devices
             if {[prof $p labels]} { dict set Labels $accountJid $labels }
             return
@@ -2966,6 +3050,11 @@ snit::type tacky_omemo {
         }
     }
 
+    # The list a prune goes out on is read from the server first: one built
+    # from the list as this connection last heard it put back what that
+    # missed, and a device added since (a new install) was taken off with
+    # the pruned one, every peer then leaving it out until it put itself
+    # back (r14, 2026-11-19).
     method FlushOwnPrunes {} {
         set OwnPruneToken ""
         if {$Keys eq ""} return
@@ -2978,16 +3067,30 @@ snit::type tacky_omemo {
                 dict set ListHeld $p 1
                 continue
             }
-            set devices [lmap d [dict get $Lists $key] {
-                if {$d in $pruned} continue
-                set d
-            }]
-            if {$devices eq [dict get $Lists $key]} continue
-            # Our republish with this device may still be in flight.
-            set own $Device
-            if {$own ni $devices && !$Retired} { lappend devices $own }
-            $self PublishDevicelist $p $devices
+            if {![llength [lmap d [dict get $Lists $key] { if {$d ni $pruned} continue; set d }]]} continue
+            $self FetchDevicelist $accountJid $p [mymethod PublishPrunes]
         }
+    }
+
+    # Our $p list as just read ($known), less this connection's prunes; a
+    # list that cannot be read is left as it is.
+    method PublishPrunes {jid p devices known {final 0}} {
+        if {!$known || $Keys eq ""} return
+        set key [list $accountJid $p]
+        if {![dict exists $Lists $key]} return
+        if {[dict exists $ListHeld $p]} {
+            dict set ListHeld $p 1
+            return
+        }
+        set pruned [dict getdef $OwnPruned $p {}]
+        set out [lmap d [dict get $Lists $key] {
+            if {$d in $pruned} continue
+            set d
+        }]
+        if {$out eq [dict get $Lists $key]} return
+        # Our republish with this device may still be in flight.
+        if {$Device ni $out && !$Retired} { lappend out $Device }
+        $self PublishDevicelist $p $out
     }
 
     # Our other device $dev was just written a key under $p, as a key
@@ -3039,6 +3142,116 @@ snit::type tacky_omemo {
         jlog debug "OMEMO our device $dev ($p): its key exchange open since\
             [clock format $since -format %Y-%m-%d -gmt 1], nothing heard; no key for it"
         return 1
+    }
+
+    # ---- devices that never answer (UNHEARD_MESSAGES, UNHEARD_DAYS) ----
+
+    method UnheardRead {} {
+        if {$Unheard ne "-"} { return $Unheard }
+        if {[catch {$self Text $::xmpp::client::omemo::MODULE unheard} v]
+                || [catch {dict size $v}]} {
+            set v {}
+        }
+        set Unheard [dict filter $v script {k e} {
+            expr {[llength $k] == 2 && ![catch {dict size $e}]
+                && [string is wide -strict [dict getdef $e n ""]]
+                && [string is wide -strict [dict getdef $e since ""]]}
+        }]
+        return $Unheard
+    }
+
+    method StoreUnheardSoon {} {
+        if {$UnheardToken ne ""} return
+        set UnheardToken [after idle [mymethod StoreUnheard]]
+    }
+
+    method StoreUnheard {} {
+        set UnheardToken ""
+        if {$Unheard eq "-"} return
+        catch {$self PutText $::xmpp::client::omemo::MODULE unheard $Unheard}
+    }
+
+    # A key for $jid's device $dev went into a message of ours.
+    method NoteWritten {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {[dict exists $u $k]} {
+            dict set u $k n [expr {[dict get $u $k n] + 1}]
+        } else {
+            dict set u $k [dict create n 1 since [clock seconds]]
+        }
+        set Unheard $u
+        $self StoreUnheardSoon
+    }
+
+    # $jid's device $dev was heard from (a message of its own read here, an
+    # answer, a heartbeat), or forgotten: its count starts over.
+    method NoteHeard {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {![dict exists $u $k]} return
+        dict unset u $k
+        set Unheard $u
+        dict unset UnheardTold $k
+        $self StoreUnheardSoon
+    }
+
+    # Whether $jid's device $dev has been keyed UNHEARD_MESSAGES of our
+    # messages over UNHEARD_DAYS with no word from it.
+    method UnheardStale {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {![dict exists $u $k]} { return 0 }
+        set e [dict get $u $k]
+        expr {[dict get $e n] >= $::xmpp::client::omemo::UNHEARD_MESSAGES
+            && [clock seconds] - [dict get $e since] >= $::xmpp::client::omemo::UNHEARD_DAYS * 86400}
+    }
+
+    # The devices of $jid among $devs that a send leaves out as unheard
+    # (UnheardStale). A peer keeps them all when no other usable device of
+    # its is left, so the rule never makes a send fail; our own account has
+    # this device besides. Each is told once a connection.
+    method UnheardOf {jid devs verified} {
+        set out {}
+        foreach dev $devs {
+            if {$jid eq $accountJid && $dev == $Device} continue
+            if {[$self UnheardStale $jid $dev]} { lappend out $dev }
+        }
+        if {![llength $out]} { return {} }
+        if {$jid ne $accountJid} {
+            set kept 0
+            foreach dev $devs {
+                if {$dev ni $out && [$self Usable $jid $dev $verified]} { set kept 1; break }
+            }
+            if {!$kept} { return {} }
+        }
+        foreach dev $out {
+            set k [list $jid $dev]
+            if {[dict exists $UnheardTold $k]} continue
+            dict set UnheardTold $k 1
+            set e [dict get [$self UnheardRead] $k]
+            jlog inform "OMEMO $jid/$dev left out of our sends: [dict get $e n] of our\
+                messages since [clock format [dict get $e since] -format %Y-%m-%d -gmt 1]\
+                and nothing heard from it; back once it is"
+        }
+        return $out
+    }
+
+    # XEP-0384 §6: a message from a device that is not on its sender's list
+    # has the list read again, once a connection per device, unless it was
+    # sent before the list was read (an archived message from a device that
+    # has left the list since). A list of ours that missed a device we added
+    # elsewhere is put right by that device's first message here.
+    method AskIfUnlisted {jid dev p when} {
+        set key [list $jid $p]
+        if {![dict exists $Lists $key] || $dev in [dict get $Lists $key]} return
+        set k [list $jid $dev $p]
+        if {[dict exists $UnlistedAsked $k]} return
+        if {$when > 0 && [dict exists $ListAt $key]
+                && $when < [dict get $ListAt $key] - $::xmpp::client::omemo::UNLISTED_SLACK_S} return
+        dict set UnlistedAsked $k 1
+        jlog debug "OMEMO $jid/$dev ($p) wrote to us and is not on the list we hold; reading it again"
+        $self FetchDevicelist $jid $p
     }
 
     # Our other devices on our $p list that went OWN_IDLE_DAYS without a sign
@@ -3580,6 +3793,7 @@ snit::type tacky_omemo {
                 set order [concat [lmap q $ps { if {$q ni $used} continue; set q }] \
                     [lmap q $ps { if {$q in $used} continue; set q }]]
             }
+            set unheard [$self UnheardOf $jid $devs $verified]
             foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
                 # The best profile it is listed under; past :2 to 0.3 only for
@@ -3621,6 +3835,7 @@ snit::type tacky_omemo {
                 }
                 if {![$self Usable $jid $dev $verified]} continue
                 if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
+                if {$dev in $unheard} continue
                 set sess [$self Session $jid $dev $p]
                 set slot [list $jid $dev $p]
                 if {$sess eq ""} {
@@ -3737,6 +3952,7 @@ snit::type tacky_omemo {
             if {$jid eq $accountJid && $dev != $Device} {
                 $self NoteOwnKex $dev $p [dict get $w prekey]
             }
+            if {$jid ne $accountJid || $dev != $Device} { $self NoteWritten $jid $dev }
             lappend keys [dict create device $dev kex [dict get $w prekey] \
                 jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]
             lappend saves [list session $jid $dev $p]
@@ -4099,6 +4315,10 @@ snit::type tacky_omemo {
         if {$rowBefore eq ""} { $self NewRowMade $jid $dev }
         # The device has been heard: a heal's run of resends starts over.
         dict unset HealResends [list $jid $dev $p]
+        if {[dict get $d status] eq "ok"} {
+            $self NoteHeard $jid $dev
+            if {!$relayed} { $self AskIfUnlisted $jid $dev $p $when }
+        }
         if {$provisional} {
             dict set Provisional $jid $dev $p
             $self FetchDevicelist $jid $p
@@ -4160,7 +4380,10 @@ snit::type tacky_omemo {
             $self Save [list session $jid $dev $q]
         }
         if {$p in {"" legacy}} { dict unset LegacyPending [list $jid $dev] }
-        if {$p eq ""} { $self PutRow $jid $dev "" }
+        if {$p eq ""} {
+            $self PutRow $jid $dev ""
+            $self NoteHeard $jid $dev
+        }
     }
 
     # Sign $bytes as this device (XEP-0384's Sig(IK, data)), for chatsync.
