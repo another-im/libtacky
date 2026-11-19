@@ -116,6 +116,9 @@ snit::type tacky_messagestore {
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
     typevariable RearchiveWindowUs 900000000
+    # How many of a chat's newest call rows callLogged looks through: a ring
+    # (the archive's reach for a propose) holds a few calls at most.
+    typevariable CALL_SID_REACH 20
     # The faults met (Fault), every store's, oldest first, each a dict
     # {what W error E trace T}, FaultsMax at most (the oldest go): what a
     # harness reads and clears (TakeFaults) -- tacky_env fails the test
@@ -3845,6 +3848,23 @@ snit::type tacky_messagestore {
                 invite_state $r(invite_state)]
         }
         return $out
+    }
+
+    # Whether $chatJid holds a call row for the call $sid, among its newest
+    # CALL_SID_REACH call rows (calls.tcl ObserveArchive asks it of an
+    # archived propose: a call the call tier's ledger or a run before a
+    # restart logged is not logged again; the r14 review's M2). The sid is
+    # in the row's `call` dict, not a column of its own: the chat's last
+    # call rows are read and their dicts asked.
+    method callLogged {chatJid sid} {
+        if {$sid eq ""} { return 0 }
+        set limit $CALL_SID_REACH
+        foreach call [$db eval {SELECT call FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND call != '' ORDER BY timestamp DESC LIMIT $limit}] {
+            if {![catch {dict get $call sid} s] && $s eq $sid} { return 1 }
+        }
+        return 0
     }
 
     # Logged calls across every chat, newest first; $before "" for the newest

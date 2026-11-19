@@ -23,6 +23,15 @@ Host-visible
   that for the user's no, never uploaded. The receiver now ends it
   `timeout`, as the sender's own clock would: its row says `expired`
   and the sender sends the file through the server.
+- A call is logged once when the archive shows it again (since
+  1.2.24). A calls module built anew (the call tier promoted full on an
+  unlock, an app restarted within a ring) read the archive's propose and
+  its end on the account walk and wrote a second row, "Call on another
+  device" even for a call declined or answered here. The archive's
+  propose is now skipped when the chat already holds a row for its sid,
+  an end from this device's own full JID counts as this device's, and
+  the calls the call tier finished are settled in the full client its
+  ledger is written to.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);

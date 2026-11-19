@@ -5067,6 +5067,13 @@ snit::type tacky_message {
     # whose content is {type call state direction duration_ms video sid
     # reason}, with the chat's own <New> and <Tail>.
     #   log_call -chat $bareJid -call {state ended direction out duration_ms 12000 video 0 sid S reason ""}
+    # Whether the chat of $peer already holds a call row for $sid (calls.tcl
+    # ObserveArchive: no second row for a call the call tier's ledger, or a
+    # run before a restart, logged).
+    method CallLogged {peer sid} {
+        $messagestore callLogged [jid norm [jid bare $peer]] $sid
+    }
+
     method log_call {args} {
         array set opts {-chat "" -call {}}
         array set opts $args

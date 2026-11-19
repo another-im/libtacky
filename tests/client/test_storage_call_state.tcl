@@ -306,6 +306,23 @@ test callstate-ledger-survives-a-lock \
             [llength [callstate_logged bob@example.com peer@example.com]]
     } -result {full {{missed tk-l1}} 1 1}
 
+test callstate-ledger-carries-the-settled-sids \
+    {a call the call tier finished is settled in the full client it is promoted to, so the archive's propose read again on its walk never rings or logs it twice (r14 review M2)} \
+    {*}$callstate_env -body {
+        set ::callstate_fake call
+        set bob [callstate_account bob@example.com]
+        $bob conn feed [callstate_jmi bob@example.com propose tk-l9 peer@example.com/phone]
+        $bob calls reject -sid tk-l9
+        set ::callstate_fake unlocked
+        t PromoteClients
+        set full [t client bob@example.com]
+        set settled 0
+        foreach v [$full.calls info vars] {
+            if {[string match *::Settled $v]} { set settled [dict exists [set $v] tk-l9] }
+        }
+        list [$full tier] $settled [callstate_logged bob@example.com peer@example.com]
+    } -result {full 1 {{declined tk-l9}}}
+
 test callstate-ledger-is-per-account \
     {a record goes to its own account's history and nobody else's} \
     {*}$callstate_env -body {

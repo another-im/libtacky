@@ -2935,7 +2935,14 @@ snit::type tacky_calls {
                     break
                 }
                 set end ""
-                if {$own && $action in {proceed accept reject}} {
+                if {$own && $action in {proceed accept reject}
+                        && [jid norm $from] eq [jid norm $myJid]} {
+                    # This device's own answer, from before a restart or
+                    # a call tier's rebuild (this module never saw it):
+                    # the call is ours, not another device's, and its row,
+                    # if any, is written (the r14 review's M2).
+                    set end [list self ""]
+                } elseif {$own && $action in {proceed accept reject}} {
                     set end [list other_device ""]
                 } elseif {!$own && $action eq "finish"} {
                     set end [list other_device ""]
@@ -2956,6 +2963,21 @@ snit::type tacky_calls {
         foreach p $proposes {
             lassign $p sid msg from age child
             if {[dict exists $Calls $sid] || [dict exists $Settled $sid]} continue
+            # A call the history holds a row of already: the call tier's
+            # (its ledger, written at the promotion) or this device's
+            # before a restart. Never rung or logged again.
+            if {[$client has message]
+                    && ![catch {$client message CallLogged $from $sid} logged] && $logged} {
+                $self NoteSettled $sid
+                continue
+            }
+            if {[dict exists $ArchivedEnds $sid]
+                    && [dict get $ArchivedEnds $sid outcome] eq "self"} {
+                jlog inform "call $sid from [jid bare $from]: answered here before, not ringing"
+                dict unset ArchivedEnds $sid
+                $self NoteSettled $sid
+                continue
+            }
             if {[dict exists $ArchivedEnds $sid]} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]

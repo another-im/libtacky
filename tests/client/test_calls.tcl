@@ -1276,6 +1276,36 @@ test calls-archive-propose-forgives-the-skew-until-the-offset-is-in {with no ser
         dict get [calls_state] tk-sk6 state
     } -result ringing
 
+# The r14 review's M2: a calls module rebuilt (a call tier promoted full,
+# an app restarted) has no Settled of its own, and the archive's propose
+# with its end, read again, logged the call a second time.
+test calls-archive-a-call-with-a-row-is-not-logged-again {a call the history already holds a row of (the call tier's ledger, a run before a restart): the archive's propose and our other device's proceed log no second row and end nothing} \
+    {*}$calls_env -body {
+        c message log_call -chat peer@example.com -call [dict create state declined \
+            direction in duration_ms 0 video 0 sid tk-m2a reason ""]
+        set before [llength [calls_events]]
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2a $::PEER] 8] \
+            [calls_archived [calls_jmi_out proceed tk-m2a user@test.example.com/desktop $::PEER] 5]]
+        list [lrange [calls_events] $before end] [llength [c.conn get_written]] \
+            [dict exists [calls_state] tk-m2a] [calls_logged peer@example.com]
+    } -result {{} 0 0 {{declined in 0 0 tk-m2a}}}
+
+test calls-archive-our-own-device-s-end-is-not-another-device-s {the archive's reject from this device's own full JID (a decline here before a restart) is this device's: no "other device" row, no ring} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2b $::PEER] 8] \
+            [calls_archived [calls_jmi_out reject tk-m2b user@test.example.com/res $::PEER] 5]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-m2c user@test.example.com/res $::PEER] 3]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2c $::PEER] 6]]
+        list [calls_events] [llength [c.conn get_written]] [dict keys [calls_state]] \
+            [calls_logged peer@example.com]
+    } -result {{} 0 {} {}}
+
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {
         c message ArchivedCalls [dict create messages [list \
