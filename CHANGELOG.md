@@ -16,6 +16,13 @@ Host-visible
   is answered by it alone, as before, and a received reply resolves by
   the room's stanza-id first, then by the sender's id among that
   occupant's rows without one. Nothing for a host to change.
+- A direct file whose receiver lets the offer run out still arrives
+  (since 1.2.24). `offer_timeout` is each installation's own; with the
+  sender's longer than the receiver's plus its half minute, the
+  receiver's expiry ended the session `decline` and the sender, taking
+  that for the user's no, never uploaded. The receiver now ends it
+  `timeout`, as the sender's own clock would: its row says `expired`
+  and the sender sends the file through the server.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
