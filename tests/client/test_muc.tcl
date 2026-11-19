@@ -4489,6 +4489,114 @@ test muc-archived-reply-still-names-the-stanza-id \
             [dict getdef [lindex [muc_msgs] end] reply_to_ts ""]
     } -result {S-ALICE {}}
 
+# A room may list urn:xmpp:sid:0 and stamp nothing: Prosody 13's room with
+# archiving off (mod_muc_mam lists the feature whatever the room's
+# setting). The fallback is per message (since 1.2.24): a row filed with no
+# stanza-id, received or our own the room reflected, is named by its
+# sender's id; our own send the server has not taken yet waits for nothing
+# and still names nothing, as its echo may bring the stanza-id.
+set muc_stampless {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+
+proc muc_stampless_room {} {
+    muc_join room@muc.example.com me -occupant occ-me -features $::muc_stampless
+    c.conn feed [muc_presence from room@muc.example.com/alice self 0]
+    c.conn feed [j message -type groupchat -id A-WIRE -from room@muc.example.com/alice {
+        j origin-id -ns urn:xmpp:sid:0 -id A-ORIG
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+        j body -body "hello room"
+    }]
+    dict get [lindex [muc_msgs] 0] timestamp
+}
+
+test muc-stampless-reply-names-the-origin-id \
+    {in a room that lists urn:xmpp:sid:0 but stamped no stanza-id on the message a reply names its origin-id and quotes it} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_stampless_room]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hi alice" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        set r [lindex [xsearch $out reply -ns urn:xmpp:reply:0] 0]
+        list [dict get [lindex [muc_msgs] 0] server_id] \
+            [xsearch $r -get @id] [xsearch $r -get @to] [xsearch $out body -get body] \
+            [expr {[dict get [lindex [muc_msgs] end] reply_to_ts] == $ts}]
+    } -result [list {} A-ORIG room@muc.example.com/alice "> hello room\nhi alice" 1]
+
+test muc-stampless-reply-to-our-reflected-names-its-origin-id \
+    {in such a room a reply to our own message the room reflected with no stanza-id names our origin-id} \
+    {*}$muc_common \
+    -body {
+        muc_stampless_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [muc_msgs] end] own_id]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        }]
+        set row [lindex [muc_msgs] end]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get $row timestamp]
+        set out [lindex [c.conn get_written] end]
+        list [dict get $row server_status] [dict get $row server_id] \
+            [expr {[xsearch $out reply -ns urn:xmpp:reply:0 -get @id] eq $oid}] \
+            [xsearch $out reply -ns urn:xmpp:reply:0 -get @to] [xsearch $out body -get body]
+    } -result [list {} {} 1 room@muc.example.com/me "> mine\nand more"]
+
+test muc-stampless-reply-before-the-echo-names-nothing \
+    {in such a room a reply to our own send the server has not taken yet still goes out with no pointer} \
+    {*}$muc_common \
+    -body {
+        muc_stampless_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set row [lindex [muc_msgs] end]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get $row timestamp]
+        set out [lindex [c.conn get_written] end]
+        list [dict get $row server_status] \
+            [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
+    } -result {pending 0 {and more}}
+
+test muc-stampless-received-reply-resolves-by-the-senders-id \
+    {in such a room a reply naming a message's origin-id draws its quote, from that occupant only} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_stampless_room]
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0]
+        foreach {id to} {B1 room@muc.example.com/alice B2 room@muc.example.com/bob} {
+            c.conn feed [j message -type groupchat -id $id -from room@muc.example.com/bob {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j reply -ns urn:xmpp:reply:0 -to $to -id A-ORIG
+                j body -body "answer $id"
+            }]
+        }
+        lmap m [lrange [muc_msgs] 1 end] {
+            list [dict get $m content body] \
+                [expr {[dict getdef $m reply_to_ts ""] eq $ts}] [dict getdef $m reply_body ""]
+        }
+    } -result {{{answer B1} 1 {hello room}} {{answer B2} 0 {}}}
+
+test muc-archived-reply-to-a-stamped-row-ignores-the-settled-rule \
+    {in a room that keeps an archive a reply to our own reflected message names the room's stanza-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [muc_msgs] end] own_id]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -id S-MINE -by room@muc.example.com
+        }]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get [lindex [muc_msgs] end] timestamp]
+        xsearch [lindex [c.conn get_written] end] reply -ns urn:xmpp:reply:0 -get @id
+    } -result S-MINE
+
 test muc-moderate-before-the-echo-fails \
     {moderating our own room message before its echo fails, saying so, and sends nothing} \
     {*}$muc_common \

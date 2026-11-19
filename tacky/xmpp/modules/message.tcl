@@ -6492,7 +6492,7 @@ snit::type tacky_message {
         if {$row eq ""} { return [list "" "" "" ""] }
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
-            [$self RoomStampsIds $chatJid]]
+            [$self RoomStampsIds $chatJid] [expr {[dict get $row server_status] eq ""}]]
         set quote [dict get $row body]
         lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
@@ -6503,7 +6503,10 @@ snit::type tacky_message {
     # Whether a room's stanza-ids name its messages, for reply::pick_id:
     # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
     # that vouches for none (a room keeping no archive) is answered by the
-    # message's own id instead (since 1.2.23).
+    # message's own id instead (since 1.2.23), and so is any room's message
+    # that was filed with none (the row settled, server_status "": since
+    # 1.2.24, for Prosody's rooms with archiving off, which list
+    # urn:xmpp:sid:0 all the same).
     method RoomStampsIds {chatJid} {
         if {![IsRoomChatJid $chatJid]} { return 1 }
         regsub {\?join$} $chatJid {} room
@@ -10932,8 +10935,9 @@ snit::type tacky_message {
     # origin/own (reply::pick_id). "" if unresolved, and in a room for our
     # own send before its echo, so a reaction to it is not sent (react,
     # SetReactions) and moderation fails. A reply (BuildReplyTarget) falls
-    # back to the origin-id in a room that vouches for no stanza-id. Shared by reactions, replies, and moderation;
-    # corrections/retractions use CorrectionAnchorId.
+    # back to the origin-id for a room's message that has no stanza-id once
+    # it is filed, or in a room that vouches for none. Shared by reactions,
+    # replies, and moderation; corrections/retractions use CorrectionAnchorId.
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
         if {$row eq ""} { return "" }

@@ -1029,10 +1029,10 @@ snit::type tacky_messagestore {
     # a PM client ids are not unique across senders, so the author must
     # match. In a room the room's stanza-id names a message (RefTargetTs):
     # an origin-id is the sender's to choose, so it names only a message
-    # the room gave no stanza-id (a room that keeps no archive; XEP-0461
-    # §3 then has the reply name the message's own id) and only one from
-    # the occupant the reply says it answers (RoomSenderTargetTs, since
-    # 1.2.23). An id no
+    # the room gave no stanza-id (a room that keeps no archive, whatever
+    # its disco#info lists; XEP-0461 §3 then has the reply name the
+    # message's own id) and only one from the occupant the reply says it
+    # answers (RoomSenderTargetTs, since 1.2.23). An id no
     # message carries may be a correction's (message_alias): it resolves as
     # the id of the message corrected, which an author-checked correction
     # named, by any of its ids.

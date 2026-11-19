@@ -366,9 +366,12 @@ namespace eval ::test::stickers_int {
                 until {[dict get [[tacky client $acc] omemo room_status -jid $room] eligible]}
             }
         }
+        # The room's disco#info in on both sides: 0 on ejabberd with mam
+        # off, 1 on Prosody, whose room lists urn:xmpp:sid:0 with archiving
+        # off too (its rows still come with no stanza-id).
         if {!$archive} {
             foreach acc [list $ROMEO $JULIET] {
-                until {[[tacky client $acc] message SidTrust [jid norm $room]] eq "0"}
+                until {[[tacky client $acc] message SidTrust [jid norm $room]] ne ""}
             }
         }
         return $room?join
@@ -476,16 +479,17 @@ namespace eval ::test::stickers_int {
     # message by the origin-id its sender gave it (XEP-0461 §3, as
     # Conversations does), and the other side resolves it among that
     # occupant's rows. Before 1.2.23 both the text and the sticker answer
-    # went out with no <reply/> and no quote. Not on Prosody: its room with
-    # archiving off (muc#roomconfig_enablearchiving 0) stamps no stanza-id
-    # but still lists urn:xmpp:sid:0 in its disco#info (mod_muc_mam), so the
-    # room reads as one that stamps them and the reply keeps 1.2.22's rule.
+    # went out with no <reply/> and no quote. On Prosody too since 1.2.24:
+    # its room with archiving off (muc#roomconfig_enablearchiving 0) stamps
+    # no stanza-id but still lists urn:xmpp:sid:0 in its disco#info
+    # (mod_muc_mam), and the fallback is decided per message, by the row
+    # having no stanza-id once filed.
     proc unstampedRow {acc chat pred {skip {}}} {
         roomRow $acc $chat "($pred) && \[dict get \$r server_id\] eq {}" $skip
     }
 
     test stickers-int-room-without-archive-reply {in a room with no archive a text and a sticker romeo sends as answers to juliet's message carry a <reply/> naming her origin-id, and both sides draw the quote} \
-        {*}$common -constraints {withServer httpsUpload notProsody} -body {
+        {*}$common -body {
             variable ROMEO
             variable JULIET
             lassign [onePack NoArchive] pack sticker

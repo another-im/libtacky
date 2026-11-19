@@ -1,5 +1,26 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- A reply to a room's message that has no stanza-id carries its
+  `<reply/>` and its quote in any room (since 1.2.24). 1.2.23 named
+  such a message by its sender's origin-id only in a room that lists
+  neither urn:xmpp:sid:0 nor urn:xmpp:mam:2; Prosody 13's rooms with
+  archiving off list urn:xmpp:sid:0 but stamp nothing, so a reply there
+  still went without. The rule is now per message (`reply::pick_id`'s
+  `settled`): a row filed with no stanza-id (one received, or our own
+  send the server took) is named by its origin-id, whatever the room
+  advertises; our own send the server has not taken yet still names
+  nothing (nothing waits for the room's echo). A row with a stanza-id
+  is answered by it alone, as before, and a received reply resolves by
+  the room's stanza-id first, then by the sender's id among that
+  occupant's rows without one. Nothing for a host to change.
+
+Tests
+- test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
+  test_stickers' reply-without-archive case runs on Prosody again.
+
 ## 1.2.23 — 2026-11-18
 
 Built on 1.2.22 (b3647f6d). A patch of the 1.2 line: one clock for
