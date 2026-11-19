@@ -55,6 +55,11 @@ Host-visible
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
   test_stickers' reply-without-archive case runs on Prosody again.
+- The r14 review's fixes (since 1.2.24): test_jinglefile_timers (1 new),
+  test_calls (5 new), test_storage_call_state (1), test_bookmarks (1),
+  test_muc_readers (1), test_mucsub (1); the rig's test_jinglefile_p2p
+  p2p-int-receiver-expiry-first-goes-by-upload (the receiver's offer
+  runs out first, the file arrives by upload).
 
 ## 1.2.23 — 2026-11-18
 
