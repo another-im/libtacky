@@ -419,6 +419,12 @@ snit::type tacky_calls {
     # caller gave up), for its propose found in a page read after this one
     # (ObserveArchive).
     variable ArchivedEnds [dict create]
+    # sid -> {msg from age child at}: an archived propose a forward walk's
+    # page left open, waiting for the next page (ObserveArchive's $more),
+    # and the timer that rings them if it does not come.
+    variable HeldProposes [dict create]
+    variable HeldTimer ""
+    typevariable HELD_PROPOSE_MS 3000
 
     constructor args {
         $self configurelist $args
@@ -2882,7 +2888,14 @@ snit::type tacky_calls {
     # as by the live one (OnMessage). A call this device finished (Settled)
     # or holds is never rung again. The stranger and room rules are the
     # live propose's (HandleJmiPropose).
-    method ObserveArchive {results} {
+    #
+    # $more is 1 for a forward walk's page that is not its last: a propose
+    # nothing in it ends is held (HeldProposes) until the next page, whose
+    # ends are read first, or HELD_PROPOSE_MS, then rings for what is left
+    # of the ring (the r14 review's L1: a propose at a page's foot with our
+    # other device's proceed at the next page's head flashed the call
+    # screen and a <ringing/> to the caller).
+    method ObserveArchive {results {more 0}} {
         set myJid [$client cget -jid]
         if {$myJid eq ""} return
         set myBare [jid bare $myJid]
@@ -2960,7 +2973,21 @@ snit::type tacky_calls {
                 break
             }
         }
-        foreach p $proposes {
+        # The proposes an earlier page held (L1) are judged now, with
+        # this page's ends in ArchivedEnds, aged by the wait.
+        if {$HeldTimer ne ""} {
+            after cancel $HeldTimer
+            set HeldTimer ""
+        }
+        set held {}
+        dict for {sid h} $HeldProposes {
+            lassign $h msg from age child at
+            set age [expr {$age + max(0, $now - $at)}]
+            if {$age > $reach} continue
+            lappend held [list $sid $msg $from $age $child]
+        }
+        set HeldProposes [dict create]
+        foreach p [concat $held $proposes] {
             lassign $p sid msg from age child
             if {[dict exists $Calls $sid] || [dict exists $Settled $sid]} continue
             # A call the history holds a row of already: the call tier's
@@ -2996,6 +3023,13 @@ snit::type tacky_calls {
                 $self Finish $sid [dict get $end outcome] [dict get $end reason]
                 continue
             }
+            # A forward walk's page with more to come: the end may sit at
+            # the top of the next page (the r14 review's L1). The ring
+            # waits for that page, or HELD_PROPOSE_MS, whichever first.
+            if {$more} {
+                dict set HeldProposes $sid [list $msg $from $age $child $now]
+                continue
+            }
             jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
             $self HandleJmiPropose $msg $sid $from
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
@@ -3004,6 +3038,9 @@ snit::type tacky_calls {
                 if {$reach > $horizon} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
                 $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
             }
+        }
+        if {[dict size $HeldProposes]} {
+            set HeldTimer [after $HELD_PROPOSE_MS [mymethod ObserveArchive {} 0]]
         }
     }
 

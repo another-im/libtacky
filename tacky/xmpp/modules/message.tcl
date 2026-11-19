@@ -1224,9 +1224,11 @@ snit::type tacky_message {
     # An account walk's page to the call module (calls ObserveArchive): a
     # call that came while this device was off the stream, ended or still
     # ringing.
-    method ArchivedCalls {mamResult} {
+    # $more: a forward walk's page with more pages to come (calls holds a
+    # propose it leaves open for the next page's ends).
+    method ArchivedCalls {mamResult {more 0}} {
         if {![$client has calls]} return
-        if {[catch {$client calls ObserveArchive [dict get $mamResult messages]} err]} {
+        if {[catch {$client calls ObserveArchive [dict get $mamResult messages] $more} err]} {
             jlog warn "catch-up: the page's calls not read: $err"
         }
     }
@@ -1968,7 +1970,8 @@ snit::type tacky_message {
         }
 
         set AccountArchive 1
-        $self ArchivedCalls $mamResult
+        $self ArchivedCalls $mamResult [expr {$mode eq "forward"
+            && ![dict get $mamResult complete] && [dict getdef $mamResult last ""] ne ""}]
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0

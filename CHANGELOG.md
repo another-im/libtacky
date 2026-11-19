@@ -32,6 +32,11 @@ Host-visible
   an end from this device's own full JID counts as this device's, and
   the calls the call tier finished are settled in the full client its
   ledger is written to.
+- A call answered on another device while this one was away no longer
+  flashes the call screen when the archive splits it across two pages
+  (since 1.2.24). A forward walk's page with more to come holds a
+  propose nothing in it ends until the next page (whose ends are read
+  first) or three seconds, then rings for what is left of the ring.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);

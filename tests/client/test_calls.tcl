@@ -1306,6 +1306,42 @@ test calls-archive-our-own-device-s-end-is-not-another-device-s {the archive's r
             [calls_logged peer@example.com]
     } -result {{} 0 {} {}}
 
+# The r14 review's L1: a forward walk's propose at the foot of one page,
+# our other device's proceed at the head of the next.
+test calls-archive-a-propose-at-a-page-s-foot-waits-for-the-next-page {a forward walk's page with more to come leaves its open propose unrung: the next page's proceed ends it as other_device, no <Incoming>, no <ringing/>} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-l1a $::PEER] 6]] 1
+        set between [list [calls_events] [llength [c.conn get_written]] [dict exists [calls_state] tk-l1a]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-l1a user@test.example.com/desktop $::PEER] 5]]
+        list $between [calls_events] [llength [c.conn get_written]] [calls_logged peer@example.com]
+    } -result {{{} 0 0} {{<Ended> -sid tk-l1a -outcome other_device -direction in -duration_ms 0 -video 0}} 0 {{other_device in 0 0 tk-l1a}}}
+
+test calls-archive-a-held-propose-rings-when-no-page-follows {a propose held for a next page that never comes rings after HELD_PROPOSE_MS, for what is left of the ring} \
+    {*}$calls_env -body {
+        set saved $::tacky_calls::HELD_PROPOSE_MS
+        set ::tacky_calls::HELD_PROPOSE_MS 30
+        try {
+            c message OnServerTime [dict create offset_ms 0]
+            c.conn clear
+            c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-l1b $::PEER] 3]] 1
+            set before [dict exists [calls_state] tk-l1b]
+            after 100 {set ::calls_l1b 1}; vwait ::calls_l1b
+            list $before [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0] \
+                [dict get [calls_state] tk-l1b state]
+        } finally { set ::tacky_calls::HELD_PROPOSE_MS $saved }
+    } -result {0 {ringing tk-l1b} <Incoming> ringing}
+
+test calls-forward-walk-page-with-more-holds-its-proposes {the message module's forward walk tells calls a page has more to come; the last page does not} \
+    {*}$calls_env -body {
+        c message ArchivedCalls [dict create messages [list \
+            [calls_archived [calls_propose_to_bare tk-l1c $::PEER] 6]]] 1
+        set held [dict exists [calls_state] tk-l1c]
+        c message ArchivedCalls [dict create messages {}] 0
+        list $held [dict get [calls_state] tk-l1c state]
+    } -result {0 ringing}
+
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {
         c message ArchivedCalls [dict create messages [list \
