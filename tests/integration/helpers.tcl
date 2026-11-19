@@ -290,6 +290,50 @@ proc server_befriend {a b {timeout 10000}} {
     }
 }
 
+# After server_befriend: once both rosters say `both`, $a and $b each send
+# the other their presence again, directed (the client does not repeat
+# the broadcast one the stream carries already), each followed by a ping
+# of the server, whose answer says the server has taken the presence (a
+# c2s session handles its stanzas in order) and routed it to the other's
+# session. A PEP +notify delivery needs it on ejabberd: mod_caps keeps a
+# contact's caps in the owner's session only from an available presence
+# that arrives while the owner's roster item is `from` or `both`
+# (c2s_presence_in), and when the two approvals cross, the contact's first
+# presence comes on `to` alone and is skipped for good -- the owner's PEP
+# events never reach that contact until it sends another presence (or the
+# owner signs in again). Prosody keeps caps whatever the subscription.
+# Both accounts connected.
+proc server_resend_presence {a b {timeout 10000}} {
+    set ns ::test::helpers::resend
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    foreach {acc peer} [list $a $b $b $a] {
+        while {[tacky roster subscription -acc $acc -jid $peer] ne "both"} {
+            if {[clock milliseconds] > $deadline} {
+                error "$acc never had $peer as both ways subscribed"
+            }
+            after 50 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
+        }
+    }
+    foreach {acc peer} [list $a $b $b $a] {
+        set c [tacky client $acc]
+        set st [$c presence ownStanza]
+        dict set st attrs to $peer
+        $c write $st
+        set ${ns}($acc) ""
+        $c iq request -type get -to [jid domain $acc] \
+            -payload [j ping -ns urn:xmpp:ping] \
+            -command [list apply {{var st} { set $var [xsearch $st -get @type] }} ${ns}($acc)]
+        while {[set ${ns}($acc)] eq ""} {
+            if {[clock milliseconds] > $deadline} {
+                error "no answer to $acc's ping after its presence"
+            }
+            after 50 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
+        }
+    }
+}
+
 # Displayed text of a derived message dict: the text body or a media caption.
 # "" for a retracted tombstone, which carries no content.
 proc ::test::helpers::msgText {msg} {
