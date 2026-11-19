@@ -242,6 +242,11 @@ snit::type tacky_message {
     # continue after starts when our server's clock offset was never
     # learnt (ServerBound): the skew it forgives.
     typevariable ServerSkewWidenUs [expr {2 * 3600 * 1000000}]
+    # How far a measured offset (XEP-0202, OnServerTime) may be from 0, or
+    # from the one in hand, and count as the same (settle_offset).
+    typevariable OffsetDeadbandUs [expr {5 * 1000000}]
+    # The largest offset believed, measured or kept (plausible_offset).
+    typevariable OffsetMaxUs [expr {12 * 3600 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -493,6 +498,15 @@ snit::type tacky_message {
     variable ServerOffsetUs ""
     variable ServerOffsetAsked 0
     variable ServerOffsetFresh 0
+    # 1 once ServerOffset looked in both stores and found none: every row
+    # and every live stanza asks it (FromServerClock, StampWindow), and a
+    # server that never answers urn:xmpp:time must not cost each of them
+    # the stores' queries. OnServerTime's answer sets ServerOffsetUs.
+    variable ServerOffsetLooked 0
+    # A measured offset that differs from the one rows are being filed by
+    # while an archive run is out (OnServerTime): applied when no run is
+    # (ApplyPendingOffset), so one run files every page by one offset.
+    variable PendingOffsetUs ""
     variable ArchiveHolesDropped 0
     # The account run's results the stranger rule dropped, kept for a
     # later page of the run that shows we wrote to their sender
@@ -711,6 +725,10 @@ snit::type tacky_message {
         # answer the round trip allows.
         set ServerOffsetAsked 0
         set ServerOffsetFresh 0
+        set ServerOffsetLooked 0
+        # One measured while the last stream's run was out goes in now,
+        # before this stream's run files anything.
+        $self ApplyPendingOffset
         $self LearnServerOffset
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
@@ -929,6 +947,7 @@ snit::type tacky_message {
         set settledRun [dict get $CatchupInFlight $jid]
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
+        if {![dict size $CatchupInFlight]} { $self ApplyPendingOffset }
         if {$jid eq ""} {
             set FirstWalkLive 0
             # A first page still held belongs to this run (a second
@@ -1567,15 +1586,16 @@ snit::type tacky_message {
     # keep in accounts.db, call_store_offset); "" when never.
     method ServerOffset {} {
         if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
+        if {$ServerOffsetLooked} { return "" }
         if {![catch {[$client store] module_get_text [$client account_id] message server_offset} v]
-                && [string is wide -strict $v]} {
+                && [plausible_offset $v]} {
             set ServerOffsetUs $v
             return $v
         }
         set cs ""
         catch {set cs [$client cget -call-store]}
         set v [call_store_offset $cs [$client cget -jid]]
-        if {$v ne ""} { set ServerOffsetUs $v }
+        if {$v ne ""} { set ServerOffsetUs $v } else { set ServerOffsetLooked 1 }
         return $v
     }
 
@@ -1619,14 +1639,77 @@ snit::type tacky_message {
     }
 
     method OnServerTime {answer} {
-        set off [expr {[dict get $answer offset_ms] * 1000}]
-        set ServerOffsetUs $off
-        set ServerOffsetFresh 1
+        set held [$self ServerOffset]
+        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held]
+        if {$off eq ""} {
+            jlog warn "XEP-0202: the server's time is [dict get $answer offset_ms] ms from ours; not believed"
+            return
+        }
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] message server_offset $off]]}
         set cs ""
         catch {set cs [$client cget -call-store]}
         keep_call_store_offset $cs [$client cget -jid] $off
+        # One run files every page by one offset: an answer that moves it
+        # while a run is out (the answer and the run's pages race at a
+        # fresh stream) waits for the run's end, and until then this
+        # session's answer counts as not in (ServerOffsetFresh: the call
+        # module's stale verdict keeps forgiving the skew).
+        if {[dict size $CatchupInFlight] && $off != ($held eq "" ? 0 : $held)} {
+            set PendingOffsetUs $off
+            return
+        }
+        set PendingOffsetUs ""
+        set ServerOffsetUs $off
+        set ServerOffsetFresh 1
+    }
+
+    # The offset a verdict on a moment (calls.tcl: a propose's age) is to
+    # use: this session's answer even while it waits for a run's end to
+    # move the rows (PendingOffsetUs), else the one in force; "" none.
+    method VerdictOffset {} {
+        if {$PendingOffsetUs ne ""} { return $PendingOffsetUs }
+        return [$self ServerOffset]
+    }
+
+    # Whether this session's answer is in, applied to the rows or not.
+    method ServerOffsetAnswered {} {
+        expr {$ServerOffsetFresh || $PendingOffsetUs ne ""}
+    }
+
+    # The offset OnServerTime held for a run's end, in force now.
+    method ApplyPendingOffset {} {
+        if {$PendingOffsetUs eq "" || [dict size $CatchupInFlight]} return
+        set ServerOffsetUs $PendingOffsetUs
+        set PendingOffsetUs ""
+        set ServerOffsetFresh 1
+    }
+
+    # The offset a measurement of $us makes, the one in hand being $old
+    # ("" none): 0 within OffsetDeadbandUs of agreement, and $old kept while
+    # the measurement is within it of $old. A row's time is the server's
+    # stamp less the offset, so the offset must not move by the noise of
+    # its measurement (the round trip's asymmetry, a server writing whole
+    # seconds): an archive run whose first pages were filed before this
+    # session's answer and the rest after it stored a burst of one chat's
+    # messages out of order by the few milliseconds the answer moved it
+    # (test_catchup_history on Prosody, the review of PR #49). Agreement to
+    # the deadband is no skew to correct: the rows are placed as they were
+    # before 1.2.23.
+    proc settle_offset {us old} {
+        # Past OffsetMaxUs it is no clock skew a device that can still
+        # check our server's certificate has, but a server's broken
+        # answer (a local time written as UTC): none.
+        if {![plausible_offset $us]} { return "" }
+        set band $::tacky_message::OffsetDeadbandUs
+        if {abs($us) < $band} { set us 0 }
+        if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
+        return $us
+    }
+
+    # Whether $us is an offset to believe at all (OffsetMaxUs).
+    proc plausible_offset {us} {
+        expr {[string is wide -strict $us] && abs($us) <= $::tacky_message::OffsetMaxUs}
     }
 
     # The copy of the offset both tiers keep in accounts.db (module_state
@@ -1638,7 +1721,7 @@ snit::type tacky_message {
         if {$callStore eq "" || $jid eq ""} { return "" }
         if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} { return "" }
         if {[catch {$callStore module_get_text $acc message server_offset} v]
-                || ![string is wide -strict $v]} { return "" }
+                || ![plausible_offset $v]} { return "" }
         return $v
     }
 
@@ -6617,12 +6700,24 @@ snit::type tacky_message {
         set row [$self MessageRowAt $chatJid $ts]
         if {$row eq ""} { return [list "" "" "" ""] }
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
-            [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
+            [$self RoomStampsIds $chatJid]]
         set quote [dict get $row body]
         lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
         return [list $replyId [dict get $row from_jid] $quote \
             [dict getdef $row encryption ""]]
+    }
+
+    # Whether a room's stanza-ids name its messages, for reply::pick_id:
+    # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
+    # that vouches for none (a room keeping no archive) is answered by the
+    # message's own id instead (since 1.2.23).
+    method RoomStampsIds {chatJid} {
+        if {![IsRoomChatJid $chatJid]} { return 1 }
+        regsub {\?join$} $chatJid {} room
+        if {[catch {jid norm [jid bare $room]} room]} { return "" }
+        $self SidTrust $room
     }
 
     # A thread's parent is another thread: RFC 6121 5.2.5 says the two
@@ -11223,8 +11318,8 @@ snit::type tacky_message {
     # Wire id that references a stored message: MUC stanza-id, else 1:1
     # origin/own (reply::pick_id). "" if unresolved, and in a room for our
     # own send before its echo, so a reaction to it is not sent (react,
-    # SetReactions), a reply goes out with no pointer (BuildReplyTarget) and
-    # moderation fails. Shared by reactions, replies, and moderation;
+    # SetReactions) and moderation fails. A reply (BuildReplyTarget) falls
+    # back to the origin-id in a room that vouches for no stanza-id. Shared by reactions, replies, and moderation;
     # corrections/retractions use CorrectionAnchorId.
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
@@ -11520,14 +11615,14 @@ snit::type tacky_message {
             if {$cursorId ne ""} {
                 lappend mamArgs -before $cursorId
             } else {
-                lappend mamArgs -end [FormatTimestampISO $before] -before ""
+                lappend mamArgs -end [FormatTimestampISO [$self ToServerClock $before]] -before ""
             }
         } elseif {$after ne ""} {
             set cursorId [$messagestore cursorServerId $chatJid after $after]
             if {$cursorId ne ""} {
                 lappend mamArgs -after $cursorId
             } else {
-                lappend mamArgs -start [FormatTimestampISO $after]
+                lappend mamArgs -start [FormatTimestampISO [$self ToServerClock $after]]
             }
         } else {
             # RSM with no <before/> is the archive's first page, its oldest:
@@ -11852,7 +11947,7 @@ snit::type tacky_message {
 
         # remote: fetch from server first, then get around
         $client mam queryChat $chatJid \
-            -start [FormatTimestampISO $date] -max $limit \
+            -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
             -command [mymethod OnGoto $chatJid $date $limit $callback $onerror \
                 $tag $scopeOpt]
     }

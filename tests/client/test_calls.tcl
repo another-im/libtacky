@@ -365,6 +365,30 @@ test calls-stale-verdict-forgives-the-skew-until-this-session-measured-it {a pro
             [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk3]
     } -result {ringing 0 {missed in 0 0 tk-sk3}}
 
+# An offset kept from an earlier session that would age the propose (the
+# server ahead by two hours then: a device clock set right since) is not
+# believed until this session measured it again.
+test calls-stale-stored-offset-does-not-age-a-fresh-propose {with an offset of +2 h kept from an earlier session and this session's answer not in, a propose our server stamped ten seconds ago rings} \
+    {*}$calls_env -body {
+        c message OnServerTime [dict create offset_ms 7200000]
+        # Away three hours (the offline floor below the two), then the next
+        # fresh stream: the kept offset is no longer this session's.
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] message activity [expr {[clock microseconds] - 3 * 3600 * 1000000}]]]
+        c.conn fire_ready 0
+        c.conn feed [calls_delayed_propose tk-sk5 $::PEER test.example.com 10]
+        dict get [calls_state] tk-sk5 state
+    } -result ringing
+
+test calls-stale-bound-is-the-ring-once-an-offset-is-known {with an offset of -120 s kept from an earlier session and this session's answer not in, a propose our server stamped 70 s ago (190 s by our fast reading) is missed as stale: no allowance once an offset is known} \
+    {*}$calls_env -body {
+        c message OnServerTime [dict create offset_ms -120000]
+        c.conn fire_ready 0
+        c.conn feed [calls_delayed_propose tk-sk7 $::PEER test.example.com 190]
+        list [dict exists [calls_state] tk-sk7] \
+            [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk7]
+    } -result {0 {missed in 0 0 tk-sk7}}
+
 test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
@@ -1196,6 +1220,9 @@ test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the ar
     {*}$calls_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 4000
         try {
+            # This session's server time is in: the age is exact, and the
+            # ring left is the caller's ring less it.
+            c message OnServerTime [dict create offset_ms 0]
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
             set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
@@ -1218,6 +1245,8 @@ test calls-archive-proceed-of-another-device-stops-a-ring-held-here {a call ring
 
 test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a ring, our own propose, and one for a call finished here are history: nothing rings, nothing is sent} \
     {*}$calls_env -body {
+        # This session's server time is in (no offset): the ring alone.
+        c message OnServerTime [dict create offset_ms 0]
         c.conn feed [calls_jmi_in propose tk-ar7 $::PEER]
         c.calls reject -sid tk-ar7
         set before [llength [calls_events]]
@@ -1236,6 +1265,16 @@ test calls-archive-propose-age-is-read-on-the-servers-clock {with the device's c
         c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk4 $::PEER] 125]]
         list [calls_jmi_sent [calls_last_written]] [dict get [calls_state] tk-sk4 state]
     } -result {{ringing tk-sk4} ringing}
+
+test calls-archive-propose-forgives-the-skew-until-the-offset-is-in {with no server time answered this session, the archive's propose stamped 125 s ago by our (fast) reading rings, as one in the flush would} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk6 $::PEER] 125]]
+        # Still ringing once the event loop has run: not rung out at once
+        # for an age the skew may account for.
+        after 50 {set ::calls_sk6 1}; vwait ::calls_sk6
+        dict get [calls_state] tk-sk6 state
+    } -result ringing
 
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {

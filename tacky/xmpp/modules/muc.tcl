@@ -5658,6 +5658,8 @@ snit::type tacky_muc {
         if {[llength $MentionsTold] > 256} { set MentionsTold [lrange $MentionsTold end-127 end] }
         set now [clock microseconds]
         set ts [ParseTimestamp [dict get $n stamp]]
+        # The room's stamp on our clock (message.tcl "One clock").
+        catch {set ts [$client message FromServerClock $ts]}
         if {$ts eq "" || $ts > $now} { set ts $now }
         set nick [jid resource [xsearch $inner -get @from]]
         set body [string range [xsearch $inner body -get body] 0 1023]

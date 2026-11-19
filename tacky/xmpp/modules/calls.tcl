@@ -333,8 +333,9 @@
 #     and the age on ours, so the rule needs the offset between them
 #     (XEP-0202): the call tier reads the copy the full tier keeps in
 #     accounts.db and measures its own at each fresh <Ready> (caps time,
-#     CallTierOffset), and until this session's measurement is in the
-#     verdict forgives StaleSkewAllowanceUs of skew (the user's iPhone
+#     CallTierOffset); the bound is the ring after the shift, and only
+#     with no offset known at all does the verdict forgive
+#     StaleSkewAllowanceUs of skew (the user's iPhone
 #     of 2026-11-18, two minutes fast: a propose held ten seconds read
 #     as 130 and was missed without a ring).
 #   - The call's history row goes to the backend (tacky_type
@@ -2666,12 +2667,23 @@ snit::type tacky_calls {
         # rings is over: it is logged as missed and does not ring, nor
         # tell the caller we are here. Only our server's stamp (or our
         # account's) is taken; a sender's own <delay/> says nothing. The
-        # age is on our clock (TrustedAge); until this session has
-        # measured the server's clock against ours, the verdict forgives
-        # the skew a stored or absent offset may hide (StaleLimitUs): a
-        # call missed for a clock set wrong is worse than a ring for one
-        # the caller gave up, whose retract follows in the same flush.
+        # age is on our clock (TrustedAge), the bound the ring after the
+        # shift; with no offset known at all the verdict forgives the skew
+        # an absent one may hide (StaleLimitUs): a call missed for a clock
+        # set wrong is worse than a ring for one the caller gave up, whose
+        # retract follows in the same flush.
         set age [$self TrustedAge $stanza]
+        # Before this session's answer the offset in hand is an earlier
+        # session's, and a clock set since (hours, a manual time zone put
+        # right) outdates it by more than the allowance: one that would
+        # make the propose older than its stamp as written is not believed
+        # until it is measured again, as with no offset at all.
+        if {$age ne "" && ![$self OffsetFresh]} {
+            set off [$self KnownOffset]
+            if {[string is wide -strict $off] && $off > 0} {
+                set age [expr {max(0, $age - $off)}]
+            }
+        }
         if {$age ne "" && $age > [$self StaleLimitUs]} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
@@ -2973,6 +2985,7 @@ snit::type tacky_calls {
         set now [clock microseconds]
         set ringMs [$self RingMs]
         set horizon [expr {$ringMs * 1000}]
+        set reach [$self StaleLimitUs]
         dict for {s end} $ArchivedEnds {
             if {$now - [dict get $end at] > $horizon} { dict unset ArchivedEnds $s }
         }
@@ -2991,7 +3004,12 @@ snit::type tacky_calls {
                 [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
             if {$stamp eq ""} continue
             set age [expr {max(0, $now - $stamp)}]
-            if {$age > $horizon} continue
+            # As a propose in the flush is judged (StaleLimitUs): the ring,
+            # plus the skew until this session's offset is in. A server that
+            # keeps no propose offline (the ejabberd rig, no mod_offline)
+            # hands it to this path alone, and with the device's clock fast
+            # and no offset yet the call was skipped without a word.
+            if {$age > $reach} continue
             set msg [$client ingressAddresses $msg]
             if {$msg eq ""} continue
             set from [xsearch $msg -get @from]
@@ -3055,6 +3073,9 @@ snit::type tacky_calls {
             jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
             $self HandleJmiPropose $msg $sid $from
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
+                # The ring left; the skew forgiven above is forgiven here
+                # too, or a propose let in by it would ring out at once.
+                if {$reach > $horizon} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
                 $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
             }
         }
@@ -3079,6 +3100,16 @@ snit::type tacky_calls {
         set chat [jid norm [jid bare $from]]
         if {[$client has message]} {
             set ts [$client message TrustedStamp $chat $stanza]
+            if {$ts eq ""} { return "" }
+            # Filed by the offset in force for the rows; judged by this
+            # session's answer when it is in but waits for a run's end
+            # (message.tcl VerdictOffset).
+            set applied ""
+            catch {set applied [$client message ServerOffset]}
+            set verdict [$self KnownOffset]
+            if {![string is wide -strict $applied]} { set applied 0 }
+            if {![string is wide -strict $verdict]} { set verdict 0 }
+            set ts [expr {min($ts + $applied - $verdict, [clock microseconds])}]
         } else {
             set ts [$self CallTierStamp $chat $stanza]
         }
@@ -3087,13 +3118,13 @@ snit::type tacky_calls {
     }
 
     # The age past which a propose is missed without a ring: a ring, plus
-    # StaleSkewAllowanceUs until this session has measured the server's
-    # clock against ours (OffsetFresh). An offset kept from an earlier
-    # session is the best guess for the stamp and is used for it, but a
-    # clock set since (the person correcting the phone, or the reverse)
-    # makes it wrong by that much, and no offset at all (the first session,
-    # a server without urn:xmpp:time) leaves the whole skew; a propose
-    # within the allowance rings as a live one. The allowance is the skew
+    # StaleSkewAllowanceUs while no offset is known at all and this
+    # session's answer is not in (the first session, a server without
+    # urn:xmpp:time): that leaves the whole skew, and a propose within the
+    # allowance rings as a live one. With an offset (this session's, or one
+    # kept from an earlier session, the best guess for the stamp; one kept
+    # that would age the propose is not believed before this session's
+    # answer, HandleJmiPropose) the bound is the ring after the shift. The allowance is the skew
     # the message module forgives its windows (ResumeSkewUs). What a caller
     # writing our domain on its own propose can do is unchanged: outside
     # the windows the stamp is its claim and the propose rings; inside
@@ -3101,7 +3132,9 @@ snit::type tacky_calls {
     # as it could past the ring before.
     method StaleLimitUs {} {
         set limit [expr {[$self RingMs] * 1000}]
-        if {![$self OffsetFresh]} { incr limit $StaleSkewAllowanceUs }
+        # Once any offset is known the bound is the ring after the shift;
+        # the allowance stands in for an offset never learnt.
+        if {![$self OffsetFresh] && [$self KnownOffset] eq ""} { incr limit $StaleSkewAllowanceUs }
         return $limit
     }
 
@@ -3109,10 +3142,20 @@ snit::type tacky_calls {
     # module's in the full tier, this module's in the call tier.
     method OffsetFresh {} {
         if {[$client has message]} {
-            if {[catch {$client message ServerOffsetFresh} fresh]} { return 0 }
+            if {[catch {$client message ServerOffsetAnswered} fresh]} { return 0 }
             return $fresh
         }
         return $ServerOffsetFresh
+    }
+
+    # The offset as known in this tier: the message module's in the full
+    # tier, CallTierOffset here; "" when none.
+    method KnownOffset {} {
+        if {[$client has message]} {
+            if {[catch {$client message VerdictOffset} off]} { return "" }
+            return $off
+        }
+        return [$self CallTierOffset]
     }
 
     # $us, a stamp on the server's clock, on ours, by the offset as known
@@ -3120,13 +3163,18 @@ snit::type tacky_calls {
     # CallTierOffset here); as written when none is known.
     method FromServerClock {us} {
         if {$us eq ""} { return "" }
-        if {[$client has message]} {
-            if {![catch {$client message FromServerClock $us} moved]} { return $moved }
-            return $us
-        }
-        set off [$self CallTierOffset]
-        if {$off eq ""} { return $us }
+        set off [$self KnownOffset]
+        if {![string is wide -strict $off]} { return $us }
         return [expr {$us - $off}]
+    }
+
+    # The inverse: $us on our clock, on the server's (the call tier's
+    # archive cursor read back as a `start` bound, client.tcl).
+    method ToServerClock {us} {
+        if {$us eq ""} { return "" }
+        set off [$self KnownOffset]
+        if {![string is wide -strict $off]} { return $us }
+        return [expr {$us + $off}]
     }
 
     # =========================================================================
@@ -3161,7 +3209,7 @@ snit::type tacky_calls {
     variable ServerOffsetUs ""
     variable ServerOffsetRead 0
     variable ServerOffsetFresh 0
-    # What the stale verdict forgives until this session's offset is in
+    # What the stale verdict forgives while no offset is known
     # (StaleLimitUs): the skew message.tcl forgives its windows.
     typevariable StaleSkewAllowanceUs [expr {5 * 60 * 1000000}]
 
@@ -3199,7 +3247,10 @@ snit::type tacky_calls {
     }
 
     method OnCallTierTime {answer} {
-        set ServerOffsetUs [expr {[dict get $answer offset_ms] * 1000}]
+        set off [::tacky_message::settle_offset \
+            [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset]]
+        if {$off eq ""} return
+        set ServerOffsetUs $off
         set ServerOffsetFresh 1
         set cs ""
         catch {set cs [$client cget -call-store]}

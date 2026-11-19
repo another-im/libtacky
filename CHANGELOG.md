@@ -594,32 +594,51 @@ Rigs
   fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
   integration/test_mix.tcl.
 ## Unreleased
+## 1.2.23 — 2026-11-18
+
+Built on 1.2.22 (b3647f6d). A patch of the 1.2 line: one clock for
+every row and every age, so calls ring on a device whose clock is off
+and the catch-up keeps its order under clock skew (libtacky PR #49
+with its review's fixes), and replies in rooms that keep no archive.
 
 Host-visible
-- One clock for every row and every age (since 1.2.23; the user's iPhone
-  of 2026-11-18, two minutes fast). A stamp our server or the archive
-  wrote is the server's clock; a row's time, our own sends and the age of
-  a call's propose are the device's. The offset XEP-0202 measures
-  (`caps time`, now asked at every fresh `<Ready>` rather than only before
-  an archive walk from a stamp) moves each trusted stamp onto the device's
-  clock where it becomes a row time (message.tcl FromServerClock,
-  `::tacky_message::trusted_stamp`'s `server_offset_us`), so what the
-  catch-up, the offline flush or MAM brings sorts in true order with what
-  came live (anotherim-swift #68: a sticker from the catch-up shown above
-  four older live messages), and a propose the server held ten seconds no
-  longer reads as 130 s old and missed without a ring on a locked phone
-  (calls.tcl TrustedAge). The call tier, whose client has no message
-  module and no store of the account's, reads the copy both tiers now keep
-  in accounts.db (module_state `message/server_offset` of the account's
-  row) and measures its own at each fresh `<Ready>`; until this session's
-  answer is in, the stale verdict on a propose forgives 5 minutes of skew
-  on top of the ring (StaleSkewAllowanceUs): a propose within it rings,
-  and a caller who gave up has its retract in the same flush. With no
-  offset ever learnt (a server without urn:xmpp:time) stamps are taken as
-  written, as before. The rows the call tier keeps sealed are stamped on
-  the server's clock at the replay so they read back at their arrival.
-  Rows stored by earlier versions keep the time they were filed at; a host
-  needs to change nothing, and the wire contract is unchanged.
+- One clock for every row and every age (PR #49; the user's iPhone of
+  2026-11-18, two minutes fast; anotherim-swift #68). A stamp our
+  server or the archive wrote is on the server's clock; a row's time,
+  our own sends and the age of a call's propose are on the device's.
+  The server's time (XEP-0202, `caps time`, asked of our domain at
+  every fresh `<Ready>`) gives the offset that moves each trusted stamp
+  onto the device's clock, so what the catch-up, the offline flush or
+  MAM brings sorts in true order with what came live, and a propose the
+  server held ten seconds no longer reads as minutes old: the call
+  rings on a phone whose clock is fast. The call tier reads the offset
+  both tiers keep in accounts.db and measures its own. The server needs
+  mod_time (XEP-0202); without it calls still ring (the stale verdict
+  forgives 5 minutes of skew while no offset was ever learnt) and rows
+  keep the server's stamps as before. A measured offset within 5 s of
+  none, or of the one in hand, changes nothing; one beyond 12 h is not
+  believed; a kept offset that would age a propose waits for this
+  session's answer; one archive run files all its pages by one offset.
+  Archive bounds asked from a row's stamp (gateway history, history
+  paging without an id, goto), a mention's stamp and the call tier's
+  archive cursor follow the same clock. Rows stored by earlier versions
+  keep the time they were filed at. Nothing for a host to change; the
+  wire contract is unchanged.
+- A reply in a room that keeps no archive carries its `<reply/>` and its
+  quote. Such a room vouches for no stanza-id, so a text or sticker
+  answer went out with neither; it now names the message by its
+  sender's origin-id (XEP-0461 §3, as Conversations does), and a
+  received reply in a room resolves by the room's stanza-id first, then
+  by the sender's id among that occupant's rows without one. Rooms that
+  stamp stanza-ids are answered by them alone, as before. Prosody's
+  rooms with archiving off still list urn:xmpp:sid:0 though they stamp
+  nothing, and there a reply still goes without.
+
+Tests
+- Rig suite test_clock_skew (a device two minutes fast on a real
+  server; the ejabberd rig loads mod_time); test_stickers' room cases
+  (a sticker answering in a room; a reply in a room without an archive,
+  on ejabberd).
 
 ## 1.2.22 — 2026-11-18
 

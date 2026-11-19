@@ -1358,6 +1358,23 @@ test walk-pages-on-until-complete-and-goes-on-from-the-cursor \
         list $second $inbox $third
     } -result {{b1 {}} 2 {b2 {}}}
 
+# One clock (message.tcl LiveStamp's header): the cursor the full tier
+# writes is a row's stamp, on our clock; the call tier's page stamp is the
+# server's, moved by the offset it knows before it is kept beside it.
+test walk-the-call-tier-cursor-stamp-is-on-our-clock \
+    {with the offset kept in accounts.db (our clock two minutes fast), the cursor a call-tier page leaves carries the page's stamp moved onto our clock} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        ::tacky_message::keep_call_store_offset [t storage store] alice@example.com -120000000
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            b1 2026-10-27T08:00:00Z [walktest_msg peer@example.com/phone alice@example.com/x n1 one]]
+        lassign [walktest_cursor alice@example.com] id ts
+        list $id [expr {$ts - [ParseTimestamp 2026-10-27T08:00:00Z]}]
+    } -result {b1 120000000}
+
 test walk-nothing-without-a-cursor \
     {with no cursor written yet the call tier asks the archive nothing and tells no walk} \
     {*}$tiers_env -body {

@@ -4403,6 +4403,119 @@ test muc-cheogram-reply-in-a-thread-of-its-own-is-on-the-timeline \
             [dict get [c message messagestore lastMessage room@muc.example.com?join] server_id]
     } -result {{S-OURS S-REPLY} {Ответ 🎉} 1 8c1f0e7a-uuid 0 S-REPLY}
 
+# A room that keeps no archive vouches for no stanza-id (no urn:xmpp:sid:0,
+# no urn:xmpp:mam:2 in its disco#info; ejabberd with mam off stamps one all
+# the same, which is anyone's word). A reply there names the message by the
+# id its sender gave it, its origin-id, as Conversations does (XEP-0461 §3),
+# and one received resolves by it among the rows of the occupant it names.
+# Before 1.2.23 such a reply went out with no <reply/> and no quote.
+set muc_noarchive {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+
+proc muc_noarchive_room {} {
+    muc_join room@muc.example.com me -occupant occ-me -features $::muc_noarchive
+    c.conn feed [muc_presence from room@muc.example.com/alice self 0]
+    c.conn feed [j message -type groupchat -id A-WIRE -from room@muc.example.com/alice {
+        j origin-id -ns urn:xmpp:sid:0 -id A-ORIG
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+        j stanza-id -ns urn:xmpp:sid:0 -id S-UNVOUCHED -by room@muc.example.com
+        j body -body "hello room"
+    }]
+    dict get [lindex [muc_msgs] 0] timestamp
+}
+
+test muc-noarchive-reply-names-the-origin-id \
+    {in a room with no archive a reply names the message's origin-id and quotes it} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_noarchive_room]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hi alice" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        set r [lindex [xsearch $out reply -ns urn:xmpp:reply:0] 0]
+        list [dict get [lindex [muc_msgs] 0] server_id] \
+            [xsearch $r -get @id] [xsearch $r -get @to] [xsearch $out body -get body] \
+            [expr {[dict get [lindex [muc_msgs] end] reply_to_ts] == $ts}]
+    } -result [list {} A-ORIG room@muc.example.com/alice "> hello room\nhi alice" 1]
+
+test muc-noarchive-reply-to-our-own-names-its-origin-id \
+    {in a room with no archive a reply to our own message names our origin-id, echo or not} \
+    {*}$muc_common \
+    -body {
+        muc_noarchive_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set ts [dict get [lindex [muc_msgs] end] timestamp]
+        set oid [dict get [lindex [muc_msgs] end] own_id]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        list [expr {[xsearch $out reply -ns urn:xmpp:reply:0 -get @id] eq $oid}] \
+            [xsearch $out reply -ns urn:xmpp:reply:0 -get @to] [xsearch $out body -get body]
+    } -result [list 1 room@muc.example.com/me "> mine\nand more"]
+
+test muc-noarchive-sticker-reply-names-the-origin-id \
+    {in a room with no archive a sticker answer carries the reply pointer} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_noarchive_room]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body lily -reply_to_ts $ts \
+            -sticker [dict create pack P1 attachment [dict create \
+                url https://up.example.com/s1.png type image mime image/png size 55 \
+                width 8 height 8 desc lily]]
+        set out [lindex [c.conn get_written] end]
+        list [xsearch $out reply -ns urn:xmpp:reply:0 -get @id] \
+            [llength [xsearch $out sticker -ns urn:xmpp:stickers:0]] \
+            [expr {[dict get [lindex [muc_msgs] end] reply_to_ts] == $ts}]
+    } -result {A-ORIG 1 1}
+
+test muc-noarchive-received-reply-resolves-by-the-senders-id \
+    {in a room with no archive a reply naming a message's origin-id draws its quote, from that occupant only} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_noarchive_room]
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0]
+        foreach {id to} {B1 room@muc.example.com/alice B2 room@muc.example.com/bob B3 ""} {
+            c.conn feed [j message -type groupchat -id $id -from room@muc.example.com/bob {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                if {$to ne ""} {
+                    j reply -ns urn:xmpp:reply:0 -to $to -id A-ORIG
+                } else {
+                    j reply -ns urn:xmpp:reply:0 -id A-ORIG
+                }
+                j body -body "answer $id"
+            }]
+        }
+        lmap m [lrange [muc_msgs] 1 end] {
+            list [dict get $m content body] \
+                [expr {[dict getdef $m reply_to_ts ""] eq $ts}] [dict getdef $m reply_body ""]
+        }
+    } -result {{{answer B1} 1 {hello room}} {{answer B2} 0 {}} {{answer B3} 0 {}}}
+
+test muc-archived-reply-still-names-the-stanza-id \
+    {in a room that keeps an archive a reply names the room's stanza-id, never the origin-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id A-WIRE -from room@muc.example.com/alice {
+            j origin-id -ns urn:xmpp:sid:0 -id A-ORIG
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j stanza-id -ns urn:xmpp:sid:0 -id S-ALICE -by room@muc.example.com
+            j body -body "hello room"
+        }]
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hi" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        c.conn feed [j message -type groupchat -id B1 -from room@muc.example.com/alice {
+            j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/alice -id A-ORIG
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j stanza-id -ns urn:xmpp:sid:0 -id S-B1 -by room@muc.example.com
+            j body -body "by origin"
+        }]
+        list [xsearch $out reply -ns urn:xmpp:reply:0 -get @id] \
+            [dict getdef [lindex [muc_msgs] end] reply_to_ts ""]
+    } -result {S-ALICE {}}
+
 test muc-moderate-before-the-echo-fails \
     {moderating our own room message before its echo fails, saying so, and sends nothing} \
     {*}$muc_common \

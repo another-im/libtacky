@@ -1922,7 +1922,11 @@ snit::type tacky_client {
         if {$after ne ""} {
             lappend q -after $after
         } else {
-            lappend q -start [FormatTimestampISO [expr {max(0, $ts - $CALL_WALK_MARGIN_US)}]]
+            # The cursor's stamp is on our clock (message.tcl "One clock"),
+            # the bound on the server's.
+            set sts $ts
+            catch {set sts [$calls ToServerClock $ts]}
+            lappend q -start [FormatTimestampISO [expr {max(0, $sts - $CALL_WALK_MARGIN_US)}]]
         }
         $mam query {*}$q -command [mymethod OnCallInboxWalk $run $after $ts $page]
     }
@@ -1956,6 +1960,9 @@ snit::type tacky_client {
             if {$id eq ""} { set id $last }
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            # On our clock, as the full tier writes the cursor (CallInboxCursor:
+            # a row's stamp) and put_cursor compares the two.
+            catch {set stamp [$calls FromServerClock $stamp]}
             if {$stamp eq ""} { set stamp $ts }
             set op [::tacky::callinbox::cursor_op $cs $jid $id $stamp]
             if {[catch {::tacky::callinbox::seal $cs $jid \

@@ -10,7 +10,8 @@
 #                                     in the unit that closes a line
 #   reply::quote quoteBody        -> {prefix len}  outgoing "> " quote + its
 #                                     codepoint length (the XEP-0428 fallback end)
-#   reply::pick_id isMuc serverId originId ownId -> the id a peer resolves against
+#   reply::pick_id isMuc serverId originId ownId ?roomStamps?
+#                                 -> the id a peer resolves against
 #
 # quote and strip_fallback are inverses: quote prepends the fallback span,
 # strip_fallback removes it.
@@ -197,14 +198,21 @@ proc reply::quote {quoteBody} {
 }
 
 # Reply id another client resolves against, by chat kind: a room's
-# groupchat uses the stanza-id (server_id) the room stamped, and only it:
-# the other members resolve nothing else there, so our own send before the
-# room's echo has none to give (""). 1:1 and a MUC PM use the origin-id,
-# since the peer never sees our archive's id, falling through to the next
-# id when one is absent.
-proc reply::pick_id {isMuc serverId originId ownId} {
-    if {$isMuc} { return $serverId }
-    foreach c [list $originId $ownId $serverId] {
+# groupchat uses the stanza-id (server_id) the room stamped, and only it
+# while the room stamps them ($roomStamps 1, or "" while its disco#info is
+# not in): the other members resolve nothing else there, so our own send
+# before the room's echo has none to give (""). A room that stamps no
+# stanza-ids it vouches for (no urn:xmpp:sid:0 or urn:xmpp:mam:2 in its
+# disco#info, $roomStamps 0; a room that keeps no archive) has none to give
+# for any message, and XEP-0461 §3 then names the message by the id its
+# sender gave it, the origin-id (as Conversations does; since 1.2.23).
+# 1:1 and a MUC PM use the origin-id, since the peer never sees our
+# archive's id, falling through to the next id when one is absent.
+proc reply::pick_id {isMuc serverId originId ownId {roomStamps 1}} {
+    if {$isMuc && ($serverId ne "" || $roomStamps ne "0")} { return $serverId }
+    set ids [list $originId $ownId]
+    if {!$isMuc} { lappend ids $serverId }
+    foreach c $ids {
         if {$c ne ""} { return $c }
     }
     return ""

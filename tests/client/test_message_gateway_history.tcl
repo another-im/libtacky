@@ -230,6 +230,21 @@ test gwhistory-fill-on-open-brackets-and-runs-once \
     } -result [list {2024-01-01T10:09:59Z none} 3 [lrepeat 2 [list -acc $acc -jid $peer]] \
         [list [list -acc $acc -jid $peer -count 2]] 0 2024-01-01T10:11:59Z 12]
 
+# One clock (message.tcl LiveStamp's header): a stored row's stamp is on our
+# clock, the contact archive's bound on the server's; with ours two minutes
+# fast the fill starts two minutes earlier by the archive's reading, and does
+# not skip what came in those two minutes.
+test gwhistory-fill-start-is-on-the-servers-clock \
+    {with the device's clock two minutes fast, the forward fill's start bound is the newest stored row's stamp moved onto the server's clock} \
+    {*}$gw_common -body {
+        gw_online
+        $::_client message OnServerTime [dict create offset_ms -120000]
+        gw_filled
+        gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
+        gw_history
+        gw_field [lindex [gw_iqs $peer] end] start
+    } -result 2024-01-01T10:07:59Z
+
 test gwhistory-fill-pages-are-bounded \
     {a fill reads at most four pages, then settles; the next one resumes after the last id} \
     {*}$gw_common -body {
