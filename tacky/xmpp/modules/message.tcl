@@ -8461,6 +8461,8 @@ snit::type tacky_message {
                 && [dict getdef $info fetched 0]} {
             $self OnMucRoomInfo -jid $room -info $info
         }
+        # A read held while we were not in the room (RoomDisplayed).
+        if {![catch {jid norm [jid bare $roomJid]} room]} { $self ReleaseRoomMarker $room }
         $self DoMucCatchup ${roomJid}?join
     }
 
@@ -9188,7 +9190,13 @@ snit::type tacky_message {
         regsub {\?join$} $chatJid {} roomJid
         if {[catch {jid norm $roomJid} roomJid]} return
         set allowed [$self RoomMarkersAllowed $roomJid]
-        if {$allowed eq ""} {
+        # Only as an occupant (the r14 review's L4): a room followed over
+        # MUC/Sub alone, or one whose join is lost (a ghost), would take a
+        # non-occupant's groupchat (ejabberd broadcasts a subscriber's) or
+        # bounce it (Prosody). The read is held, as for a room not known
+        # yet, until we are in (OnMucJoined).
+        if {$allowed eq "" || ($allowed
+                && ([catch {$client muc is_joined -jid $roomJid} in] || !$in))} {
             if {[dict exists $RoomHeld $roomJid]} {
                 set ts [expr {max($ts, [lindex [dict get $RoomHeld $roomJid] 1])}]
             }
@@ -9248,9 +9256,9 @@ snit::type tacky_message {
         expr {[dict get $p members_only] && [dict get $p non_anonymous]}
     }
 
-    # The room's disco#info answered: a read held for it (RoomDisplayed)
-    # is marked now if the room gets markers, at the read point it has
-    # reached by then.
+    # The room's disco#info answered, or the room took us: a read held for
+    # it (RoomDisplayed) is marked now if the room gets markers and we are
+    # in it, at the read point it has reached by then.
     method ReleaseRoomMarker {roomJid} {
         if {![dict exists $RoomHeld $roomJid]} return
         lassign [dict get $RoomHeld $roomJid] chatJid ts

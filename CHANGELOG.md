@@ -43,6 +43,11 @@ Host-visible
   30 s, 1 min, 2 min, ... The user's own join is the next; once the room
   takes us, a later failure that passes is retried as before. A room's
   proof of work, solved here, is unchanged.
+- A room's read marker goes only while we are its occupant (since
+  1.2.24). A room followed over MUC/Sub but not joined, or one whose
+  join was lost, got a groupchat `displayed` from a non-occupant
+  (ejabberd broadcast it, Prosody bounced it); the read is now held and
+  marked once the room takes us.
 
 Tests
 - test_muc's rooms that list urn:xmpp:sid:0 and stamp nothing (5 new);
