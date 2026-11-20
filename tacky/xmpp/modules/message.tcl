@@ -12520,9 +12520,19 @@ snit::type tacky_message {
         if {![IsRoomChatJid $chatJid]} {
             set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
             if {[SidHolderDiffers "" [dict get $known from_jid] $fromJid ""]} {
-                jlog warn "MAM: $chatJid's tombstone '$serverId' from $fromJid names\
-                    another's row; not applied"
-                return $dup
+                if {[IsMucChatJid $chatJid]} {
+                    jlog warn "MAM: $chatJid's tombstone '$serverId' from $fromJid names\
+                        another's row; not applied"
+                    return $dup
+                }
+                # A 1:1 row of another author took the archive's id from a
+                # live copy that named it (a forged element): the id leaves
+                # it, as the walk takes it off for any other copy, and the
+                # tombstone is the message's whose id it is (RV26 L20).
+                jlog warn "MAM: $chatJid's row from [dict get $known from_jid] had\
+                    the archive's id '$serverId' of a tombstone from $fromJid; taken off it"
+                $messagestore demote $chatJid $serverId
+                return ""
             }
         }
         set row [$messagestore rowAt $chatJid [dict get $known timestamp]]

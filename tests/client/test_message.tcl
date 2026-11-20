@@ -8102,7 +8102,7 @@ proc msg_mam_ingest {chat results} {
 }
 
 test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
-    {a XEP-0424 tombstone in our archive retracts the 1:1 row holding its archive id, and one from another author naming that id does not} \
+    {a XEP-0424 tombstone in our archive retracts the 1:1 row holding its archive id; one from another author naming that id does not retract the row, which loses the id to the tombstone's own (RV26 L20)} \
     {*}$msg_common -body {
         msg_mam_ingest alice@example.com [list \
             [mam_result id a1 from alice@example.com/phone body "first" stamp 2024-01-01T00:00:00Z] \
@@ -8117,7 +8117,7 @@ test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
         lmap m [msg_store_latest alice@example.com] {
             list [dict get $m server_id] [dict get $m retracted] [dict getdef $m moderated_by ""]
         }
-    } -result {{a1 1 {}} {a2 0 {}}}
+    } -result {{a1 1 {}} {{} 0 {}} {a2 1 {}}}
 
 # Until the fix of RV26 L19 the tombstone of our own 1:1 message whose
 # row never got the archive's id was filed as a row of its own, which the
@@ -8141,6 +8141,26 @@ test message-archive-tombstone-of-our-row-without-its-archive-id-retracts-it \
             list [dict get $m own_id] [dict get $m retracted]
         }
     } -result {{o-1 1} {o-2 0}}
+
+# Until the fix of RV26 L20 a tombstone whose archive id a 1:1 row of
+# another author held (taken from a live copy that named it) was dropped as
+# that row's duplicate, before the id was taken off it as any other archive
+# copy takes it: the row kept the id and the tombstone was lost.
+test message-archive-tombstone-takes-its-id-off-anothers-row-first \
+    {a tombstone of ours in our archive whose id a row of alice's holds: the id leaves her row, which stands, and our message is retracted} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 1704067100000000 from_jid alice@example.com server_id f1 origin_id x-1 body "hers"] \
+            [msg_msg timestamp 1704067150000000 from_jid $acc own_id o-3 origin_id o-3 body "mine"]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with f1 2024-01-01T00:00:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-3 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-3
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m origin_id] [dict get $m server_id] [dict get $m retracted]
+        }
+    } -result {{x-1 {} 0} {o-3 {} 1}}
 
 # The moderator and the reason are the room's word (RV26 M10): its
 # archived moderation broadcast, from the bare room JID, names them; the
