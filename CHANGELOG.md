@@ -3,6 +3,13 @@
 ## Unreleased
 
 Host-visible
+- A contact's row follows every change of their presence: a change
+  coalesced under a presence flood whose row was built meanwhile for
+  anyone else (a `chatlist get` read for a tray or an unread count, a
+  pin's or a tag's check) no longer goes unsaid. Before, the build took
+  the place of the `chatlist <Item>` the change owed, so after a fresh
+  session's clear the host's row stayed offline while `presence get` and
+  `presence resources` said online.
 - `muc people` lists who belongs to a room and is not in it, in any room
   (before, only a members-only, non-anonymous room's members): the
   affiliation lists where the room lets us read them (an owner or admin,
@@ -256,6 +263,9 @@ Fixes (the session after the re-review of 2026-11-20, RV26)
 - tacky-core: a WebSocket's polite close waits for the framing
   `<close/>` only; an IBB `<close/>` read just before no longer ends it.
 Tests
+- test_presence_flood: presence-coalesce-row-read-meanwhile-still-emits
+  and presence-coalesce-fresh-session-row-read-meanwhile (a `chatlist
+  get` while changes are pending, and after a fresh session's clear).
 - test_bookmarks: a gateway's room refused item-not-found joined again at
   each step of the backoff and then no more, a MUC service's room not; a
   gateway's refused rooms joined at once on its presence coming back and

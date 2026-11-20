@@ -252,3 +252,54 @@ test presence-coalesce-calm-after-the-flush {once the flush found the flood over
         c.conn feed [j presence -from late@example.com/x]
         list $::evs [c presence pendingChanged]
     } -result {late@example.com 0}
+
+# What the host was told is what its rows say: a row built for anyone
+# else meanwhile (a `chatlist get` the host reads for its tray or its
+# unread count, a pin's check), while a contact's change is still to be
+# said, must not take the place of the <Item> the flush owes. Before,
+# the build wrote the dedup state, the flush found nothing new and the
+# host's row kept the contact offline while `presence get` said online.
+test presence-coalesce-row-read-meanwhile-still-emits {a chat list read while changes are pending does not swallow their rows} \
+    {*}$flood_common -body {
+        for {set i 0} {$i < 40} {incr i} {
+            c roster StoreItem [j item -jid b$i@example.com -name "B $i" -subscription both]
+        }
+        c chatlist get
+        set ::rows {}
+        tacky listen chatlist <Item> {apply {{ev} {
+            dict set ::rows [dict get $ev -jid] [dict get [dict get $ev -item] presence]
+        }}}
+        flood_burst 40
+        set pending [c presence pendingChanged]
+        c chatlist get
+        flood_settle
+        set wrong {}
+        for {set i 0} {$i < 40} {incr i} {
+            if {[dict getdef $::rows b$i@example.com ""] ne "away"} { lappend wrong b$i }
+        }
+        list $pending $wrong
+    } -result {8 {}}
+
+test presence-coalesce-fresh-session-row-read-meanwhile {after a fresh session's clear, a row read before the flush still gets its <Item>} \
+    {*}$flood_common -body {
+        for {set i 0} {$i < 40} {incr i} {
+            c roster StoreItem [j item -jid b$i@example.com -name "B $i" -subscription both]
+        }
+        c chatlist get
+        flood_burst 40
+        flood_settle
+        set ::rows {}
+        tacky listen chatlist <Item> {apply {{ev} {
+            dict set ::rows [dict get $ev -jid] [dict get [dict get $ev -item] presence]
+        }}}
+        c.conn fire_disconnect gone
+        set cleared [llength [lsearch -all [dict values $::rows] ""]]
+        flood_burst 40 dnd
+        c chatlist get
+        flood_settle
+        set wrong {}
+        for {set i 0} {$i < 40} {incr i} {
+            if {[dict getdef $::rows b$i@example.com ""] ne "dnd"} { lappend wrong b$i }
+        }
+        list $cleared $wrong
+    } -result {40 {}}
