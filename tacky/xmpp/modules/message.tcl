@@ -11634,7 +11634,7 @@ snit::type tacky_message {
     }
 
     # Messages one archive query fetched by id (polls.tcl FetchPoll, the
-    # {urn:xmpp:mam:2}ids field), stored as a page's are, an island with
+    # XEP-0313 `ids` field), stored as a page's are, an island with
     # holes on both sides; a result carrying none of $ids (an archive that
     # ignored the field and answered with its newest) is not stored.
     method StoreFetched {chatJid results ids} {

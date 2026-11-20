@@ -182,6 +182,35 @@ test mam-result-other-room-dropped-not-misfiled {a room's results never land in 
         mam_result_ids $::got
     } -result {real1}
 
+# XEP-0313 §8.2: the room's archive answers from the room's bare JID. An
+# occupant (room/nick) who learned an open query id must not slip a page in.
+test mam-result-from-an-occupant-of-the-queried-room-is-dropped \
+    {a room archive's results come from the room's bare JID alone: one from room/nick, an occupant, is dropped} \
+    {*}$mam_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        set ::got NEVER
+        c mam query -to room@muc.example.com \
+            -command {apply {{r} { set ::got $r }}}
+        set req [lindex [c.conn get_written] end]
+        set queryId [xsearch $req query -ns urn:xmpp:mam:2 -get @queryid]
+        c.conn feed [j message -from room@muc.example.com/mallory -type chat {
+            j result -ns urn:xmpp:mam:2 -queryid $queryId -id forged1 {
+                j forwarded -ns urn:xmpp:forward:0
+            }
+        }]
+        c.conn feed [j message -from room@muc.example.com {
+            j result -ns urn:xmpp:mam:2 -queryid $queryId -id real1 {
+                j forwarded -ns urn:xmpp:forward:0
+            }
+        }]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] \
+            -from room@muc.example.com {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        mam_result_ids $::got
+    } -result {real1}
+
 test mam-result-for-an-unknown-query-is-dropped \
     {a <result/> naming no query we have open is dropped, not handed to the message chain} \
     {*}$mam_common \
@@ -275,3 +304,55 @@ test mam-results-are-capped-past-max {a page holds at most -max plus the margin,
         set ids [mam_result_ids $::got]
         list [llength $ids] [lindex $ids 0] [lindex $ids end]
     } -result {12 r1 r12}
+
+# XEP-0313 §4.1: a query by id is the extended query; the archive that takes
+# it lists urn:xmpp:mam:2#extended, and the field is `ids` (Example 11).
+proc mam_ids_query {to features} {
+    c configure -jid user@test.example.com/res
+    set ::got NEVER
+    c.conn clear
+    c mam query {*}[expr {$to eq "" ? {} : [list -to $to]}] -ids {m1 m2} -max 2 \
+        -command {apply {{r} { set ::got $r }}}
+    set ask [lindex [c.conn get_written] end]
+    set disco [xsearch $ask query -ns http://jabber.org/protocol/disco#info]
+    set asked [expr {$disco ne "" ? [xsearch $ask -get @to] : ""}]
+    c.conn feed [j iq -type result -id [xsearch $ask -get @id] \
+        -from [xsearch $ask -get @to] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    set req [lindex [c.conn get_written] end]
+    set vars [lmap f [xsearch $req query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+        xsearch $f -get @var
+    }]
+    list $asked $vars
+}
+
+test mam-query-by-ids-sends-the-ids-field-where-the-archive-lists-extended \
+    {a query by id asks the archive's disco#info first and, where it lists urn:xmpp:mam:2#extended, sends the field `ids` with the ids as values} \
+    {*}$mam_common \
+    -body {
+        lassign [mam_ids_query room@muc.example.com {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}] asked vars
+        set req [lindex [c.conn get_written] end]
+        set values [xsearch $req query -ns urn:xmpp:mam:2 x -ns jabber:x:data field value -gather body]
+        list $asked $vars $values [xsearch $req -get @to]
+    } -result {room@muc.example.com {FORM_TYPE ids} {urn:xmpp:mam:2 m1 m2} room@muc.example.com}
+
+test mam-query-by-ids-of-our-own-archive-asks-our-bare-jid \
+    {a query by id of our own archive asks our bare JID's disco#info for urn:xmpp:mam:2#extended} \
+    {*}$mam_common \
+    -body {
+        mam_ids_query "" {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}
+    } -result {user@test.example.com {FORM_TYPE ids}}
+
+test mam-query-by-ids-fails-where-the-archive-lacks-extended \
+    {a query by id to an archive without urn:xmpp:mam:2#extended sends nothing and fails feature-not-implemented} \
+    {*}$mam_common \
+    -body {
+        lassign [mam_ids_query room@muc.example.com {urn:xmpp:mam:2}] asked vars
+        list $asked $vars [dict get $::got error] [dict get $::got error_condition] \
+            [dict get $::got messages]
+    } -result {room@muc.example.com {} 1 feature-not-implemented {}}
+
+cleanupTests

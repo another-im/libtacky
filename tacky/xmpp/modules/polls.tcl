@@ -546,9 +546,11 @@ snit::type tacky_polls {
     }
 
     # The poll a <poll-closed/> names, asked of the chat's archive by id
-    # (§5.7, the {urn:xmpp:mam:2}ids field), once a session. What comes is
+    # (§5.7, the XEP-0313 `ids` field), once a session. What comes is
     # stored like any page's message when it carries that id; OnStored
-    # then checks the close against it.
+    # then checks the close against it. An archive that does not list
+    # urn:xmpp:mam:2#extended is not asked (mam SendQuery fails the
+    # query): the close stays shown on trust.
     method FetchPoll {chatJid id} {
         if {[info exists Fetched($chatJid,$id)] || [array size Fetched] >= $MaxAsks} return
         if {[$self Holds $chatJid]} {

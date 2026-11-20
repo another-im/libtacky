@@ -12,8 +12,10 @@ if 0 {
                    -fulltext "hello" -max 50 -command [list mycallback]
         $client mam query -to room@muc.example.com -ids {id1 id2} -max 2 \
                    -command [list mycallback]
-            (-ids, since 1.2.0: the {urn:xmpp:mam:2}ids field, the archive's
-            messages of those ids alone)
+            (-ids, since 1.2.0: the XEP-0313 `ids` field, the archive's
+            messages of those ids alone; after 1.2.25 sent only to an
+            archive whose disco#info lists urn:xmpp:mam:2#extended, else
+            the query fails feature-not-implemented)
         $client mam cancel $qid
 
     The callback receives a dict:
@@ -300,14 +302,20 @@ snit::type tacky_mam {
         # one: dropping the term here would return the tail of the archive as
         # if every message matched.
         if {$ftVal ne "" && $ftVar eq ""} {
-            set callback $Callbacks($queryId)
-            unset -nocomplain Results($queryId)
-            unset -nocomplain Callbacks($queryId)
-            unset -nocomplain Archives($queryId)
-            unset -nocomplain Limits($queryId)
-            {*}$callback [dict create messages {} complete 0 first "" last "" \
-                error 1 error_condition fulltext-unsupported]
-            $client emit mam <QueryEnd> -id $queryId
+            $self FailQuery $queryId fulltext-unsupported
+            return
+        }
+
+        # XEP-0313 §4.1: the `ids` field is the extended query's, which an
+        # archive that takes it advertises as urn:xmpp:mam:2#extended. One
+        # that does not would refuse the form (ejabberd's bad-request for a
+        # field it does not know) or ignore it and answer its tail, so the
+        # archive's disco#info is asked first (once a stream, disco ask)
+        # and a query by id to one without the feature fails at once,
+        # feature-not-implemented.
+        if {[llength $idsVal] && ![dict exists $opts -extended]} {
+            set to [expr {$cacheKey eq "" ? [jid bare [$client cget -jid]] : $cacheKey}]
+            ::tacky::disco::ask $client $to [mymethod OnExtendedDisco $queryId $opts]
             return
         }
 
@@ -336,9 +344,11 @@ snit::type tacky_mam {
                         j value -body $ftVal
                     }
                 }
-                # XEP-0313 (1.1) §4.1.1: the archive's messages of these ids.
+                # XEP-0313 (1.1) §4.1.3: the archive's messages of these ids,
+                # in the field `ids` (Example 11). Through 1.2.25 it went as
+                # `{urn:xmpp:mam:2}ids`, which no archive knows.
                 if {[llength $idsVal]} {
-                    j field -var "{urn:xmpp:mam:2}ids" {
+                    j field -var ids {
                         foreach id $idsVal { j value -body $id }
                     }
                 }
@@ -366,6 +376,38 @@ snit::type tacky_mam {
         }
 
         $client iq request {*}$iqArgs
+    }
+
+    # The archive's disco#info for a query by id (SendQuery): sent with the
+    # field where it lists urn:xmpp:mam:2#extended, failed otherwise, an
+    # error answer included (nothing is sent the archive could take for a
+    # plain query of its tail).
+    method OnExtendedDisco {queryId opts stanza} {
+        if {![info exists Callbacks($queryId)]} return
+        set feats {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
+                feature -gather @var]
+        }
+        if {"urn:xmpp:mam:2#extended" ni $feats} {
+            $self FailQuery $queryId feature-not-implemented
+            return
+        }
+        dict set opts -extended 1
+        $self SendQuery $queryId $opts
+    }
+
+    # A query ended before anything went out: its callback hears the error
+    # condition, and <QueryEnd> is told as for one the archive answered.
+    method FailQuery {queryId condition} {
+        set callback $Callbacks($queryId)
+        unset -nocomplain Results($queryId)
+        unset -nocomplain Callbacks($queryId)
+        unset -nocomplain Archives($queryId)
+        unset -nocomplain Limits($queryId)
+        {*}$callback [dict create messages {} complete 0 first "" last "" \
+            error 1 error_condition $condition]
+        $client emit mam <QueryEnd> -id $queryId
     }
 
     method OnFieldsThenQuery {queryId opts fields} {
@@ -631,6 +673,10 @@ snit::type tacky_mam {
 
         # XEP-0313 6: only accept results from the archive we queried.
         # Own-archive results arrive with no from or our own bare JID.
+        # Another archive's (a room's) come from its bare JID alone (§8.2:
+        # the 'from' is the entity queried): room@service/nick is an
+        # occupant, whose private message may carry a <result/> naming a
+        # query of ours, and is never the room's archive.
         set from [xsearch $stanza -get @from]
         set archive ""
         if {[info exists Archives($queryId)]} {
@@ -639,7 +685,8 @@ snit::type tacky_mam {
         if {$archive eq ""} {
             set ok [jid fromMe $from [$client cget -jid]]
         } else {
-            set ok [expr {[jid valid $from] && [jid matches-bare $from $archive]}]
+            set ok [expr {[jid valid $from] && [jid resource $from] eq ""
+                && [jid matches-bare $from $archive]}]
         }
         if {!$ok} {
             jlog error "Dropping MAM result from '$from' for archive '$archive'" \
