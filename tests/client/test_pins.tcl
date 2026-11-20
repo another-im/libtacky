@@ -225,6 +225,23 @@ proc pins_mam_asks {} {
     return $out
 }
 
+# Answer the disco#info questions written so far as an archive listing
+# urn:xmpp:mam:2#extended (mam asks for it before a query by id).
+proc pins_archive_disco {acc} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq"
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        set to [xsearch $st -get @to]
+        if {$to eq ""} { set to $acc }
+        $::_client conn feed [j iq -type result -from $to -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category account -type registered
+                foreach f {urn:xmpp:mam:2 urn:xmpp:mam:2#extended} { j feature -var $f }
+            }
+        }]
+    }
+}
+
 # The newest archive query written, or "".
 proc pins_mam_query {} {
     set q ""
@@ -240,6 +257,7 @@ test pins-unresolved-asked-of-the-archive {a pin naming a message not stored her
         pins_remote {{alice@example.com {{s-old o-old}}}}
         $::_client conn configure -bound-jid $acc/res
         $::_client conn fire_ready 0
+        pins_archive_disco $acc
         set catchup [pins_mam_query]
         $::_client conn clear
         set during [pins_mam_asks]
@@ -247,6 +265,7 @@ test pins-unresolved-asked-of-the-archive {a pin naming a message not stored her
         $::_client conn feed [j iq -type result -from $acc -id [xsearch $catchup -get @id] {
             j fin -ns urn:xmpp:mam:2 -complete true
         }]
+        pins_archive_disco $acc
         set settled [pins_mam_asks]
         # A second list naming it again asks nothing more.
         pins_remote {{alice@example.com {{s-old o-old}}}}
