@@ -411,6 +411,20 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
 - A build without the native CSPRNG says once in the log that its stanza
   ids come from rand() and can be guessed (L22).
 
+Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
+- A pinned message another device lacks is asked of the archive by the
+  pin's id alone, one query per pin, one message (RV26 H3): the
+  origin-id and our own id beside it are no stanza-id of the archive,
+  and ejabberd refused the whole query. An archive that takes no `ids`
+  field (ejabberd through 26.09 lists no `urn:xmpp:mam:2#extended`) is
+  paged to it instead (RSM after the pinned id, then before what came).
+  Test: test_pins; rig test_pins_sync on Prosody and ejabberd 26.09.
+- A room's pin names and finds its message by the room's stanza-id (or
+  our own send's id) alone, with no `<also/>`: an occupant's origin-id
+  no longer stands for a pinned message a device lacks (RV26 L15).
+- A pin keeps at most four `<also/>` ids, and a room we are neither in
+  nor have bookmarked is not asked for its pins (RV26 L16).
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed

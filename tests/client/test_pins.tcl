@@ -227,7 +227,7 @@ proc pins_mam_asks {} {
 
 # Answer the disco#info questions written so far as an archive listing
 # urn:xmpp:mam:2#extended (mam asks for it before a query by id).
-proc pins_archive_disco {acc} {
+proc pins_archive_disco {acc {features {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}}} {
     foreach st [$::_client conn get_written] {
         if {[dict get $st tag] ne "iq"
                 || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
@@ -236,7 +236,7 @@ proc pins_archive_disco {acc} {
         $::_client conn feed [j iq -type result -from $to -id [xsearch $st -get @id] {
             j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category account -type registered
-                foreach f {urn:xmpp:mam:2 urn:xmpp:mam:2#extended} { j feature -var $f }
+                foreach f $features { j feature -var $f }
             }
         }]
     }
@@ -251,7 +251,7 @@ proc pins_mam_query {} {
     return $q
 }
 
-test pins-unresolved-asked-of-the-archive {a pin naming a message not stored here waits for the catch-up, is then asked of the chat's archive by its ids, once; what the archive brings resolves it and tells it} \
+test pins-unresolved-asked-of-the-archive {a pin naming a message not stored here waits for the catch-up, is then asked of the chat's archive by its id, once; what the archive brings resolves it and tells it} \
     {*}$pins_env -body {
         # Kept from before (another device's pin), the stream not up yet.
         pins_remote {{alice@example.com {{s-old o-old}}}}
@@ -288,4 +288,225 @@ test pins-unresolved-asked-of-the-archive {a pin naming a message not stored her
         }]
         set p [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0]
         list $during $settled $asks [expr {[dict get $p timestamp] > 0}] $::pinEvents
-    } -result {{} {{{} {s-old o-old}}} {{{} {s-old o-old}}} 1 {{alice@example.com s-old}}}
+    } -result {{} {{{} s-old}} {{{} s-old}} 1 {{alice@example.com s-old}}}
+
+# --- what the archive is asked, rooms (RV26 H3, L15, L16) --------------------
+
+# The RSM max of each archive query by id written, in order.
+proc pins_mam_maxes {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query -ns urn:xmpp:mam:2] eq ""} continue
+        set ids 0
+        foreach f [xsearch $st query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+            if {[string match *ids [xsearch $f -get @var]]} { set ids 1 }
+        }
+        if {$ids} { lappend out [xsearch $st query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm max -get body] }
+    }
+    return $out
+}
+
+# The stream up and its catch-up ended with nothing new: the sync settles,
+# and the pins kept from before are asked of the archive (the disco#info
+# for the ids field answered).
+proc pins_settled {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    pins_archive_disco $::acc
+    set catchup [pins_mam_query]
+    $::_client conn clear
+    $::_client conn feed [j iq -type result -from $::acc -id [xsearch $catchup -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete true
+    }]
+    pins_archive_disco $::acc
+}
+
+# The archive queries by id written, each as {to queryid iq-id ids}.
+proc pins_mam_queries {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query -ns urn:xmpp:mam:2] eq ""} continue
+        foreach f [xsearch $st query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+            if {[string match *ids [xsearch $f -get @var]]} {
+                lappend out [list [xsearch $st -get @to] [xsearch $st query -ns urn:xmpp:mam:2 -get @queryid] \
+                    [xsearch $st -get @id] [lmap v [xsearch $f value] { xsearch $v -get body }]]
+            }
+        }
+    }
+    return $out
+}
+
+proc pins_store_row {chat ts sid origin own {from alice@example.com/phone}} {
+    $::_client message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+        from_jid $from body row server_id $sid origin_id $origin own_id $own]]
+}
+
+set room room@conf.example.com
+set roomKey room@conf.example.com?join
+
+test pins-unresolved-asked-by-its-stanza-id-alone {a pin whose message is not stored here is asked of the archive by its id alone, one message, one query per pin: the origin-id and our own id beside it are no stanza-id of the archive, and ejabberd refuses a whole query naming one} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-a o-a own-a} {s-b o-b}}}}
+        pins_settled
+        list [pins_mam_asks] [pins_mam_maxes]
+    } -result {{{{} s-a} {{} s-b}} {1 1}}
+
+test pins-an-archive-refusal-leaves-the-other-pins {an archive that answers item-not-found for one pin's id does not keep the next pin from being asked and resolved} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-a o-a} {s-b o-b}}}}
+        pins_settled
+        lassign [pins_mam_queries] qa qb
+        $::_client conn feed [j iq -type error -from $acc -id [lindex $qa 2] {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        $::_client conn feed [j message -from $acc {
+            j result -ns urn:xmpp:mam:2 -queryid [lindex $qb 1] -id s-b {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-01-01T10:00:00Z
+                    j message -type chat -id o-b -from alice@example.com/phone -to $acc {
+                        j body -body "the second"
+                    }
+                }
+            }
+        }]
+        $::_client conn feed [j iq -type result -from $acc -id [lindex $qb 2] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        lmap p [tacky chats pinned_messages -acc $acc -jid alice@example.com] {
+            list [dict get $p id] [expr {[dict get $p timestamp] > 0}]
+        }
+    } -result {{s-a 0} {s-b 1}}
+
+test pins-room-pin-names-the-stanza-id-alone {a pin in a room names its message by the room's stanza-id and nothing beside it: an origin-id is the occupant's to choose} \
+    {*}$pins_env -body {
+        pins_store_row $roomKey 1700000000000003 s-r o-r "" $room/carol
+        tacky chats pin_message -acc $acc -jid $roomKey -timestamp 1700000000000003
+        set st [lindex [pins_publishes] end]
+        set out {}
+        xsearch $st pubsub publish item pins chat message -script m {
+            lappend out [list [xsearch $m -get @id] {*}[lmap a [xsearch $m also] { xsearch $a -get @id }]]
+        }
+        set out
+    } -result {s-r}
+
+test pins-room-pin-not-taken-by-an-occupants-origin-id {a room pin from another device is not resolved by an occupant's message whose origin-id is the pin's id or one of its also} \
+    {*}$pins_env -body {
+        pins_remote [list [list $roomKey {{s-r o-r}}]]
+        pins_store_row $roomKey 1700000000000004 s-mallory o-r "" $room/mallory
+        pins_store_row $roomKey 1700000000000005 s-mallory2 s-r "" $room/mallory
+        set p [lindex [tacky chats pinned_messages -acc $acc -jid $roomKey] 0]
+        pins_store_row $roomKey 1700000000000006 s-r o-real "" $room/carol
+        set q [lindex [tacky chats pinned_messages -acc $acc -jid $roomKey] 0]
+        list [dict get $p timestamp] [dict get $q timestamp]
+    } -result {0 1700000000000006}
+
+test pins-room-not-in-is-not-asked {a pin of a room we are neither in nor have bookmarked is not asked of that room's archive, which would learn our JID} \
+    {*}$pins_env -body {
+        pins_remote [list [list $roomKey {s-r}] {alice@example.com {s-a}}]
+        pins_settled
+        pins_mam_asks
+    } -result {{{} s-a}}
+
+test pins-also-capped {a remote pin carrying many also ids keeps four of them} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-a a1 a2 a3 a4 a5 a6 a7 a8}}}}
+        pins_store_row alice@example.com 1700000000000007 s-z o-z ""
+        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp 1700000000000007
+        set st [lindex [pins_publishes] end]
+        set out {}
+        xsearch $st pubsub publish item pins chat message -script m {
+            lappend out [llength [xsearch $m also]]
+        }
+        set out
+    } -result {4 1}
+
+
+test pins-room-bookmarked-is-asked-by-its-stanza-id {a pin of a room we have bookmarked is asked of the room's archive by the room's stanza-id} \
+    {*}$pins_env -body {
+        $::_client bookmarks Put [dict create jid $room name "" autojoin 0 nick me password "" extensions ""]
+        pins_remote [list [list $roomKey {s-r}]]
+        pins_settled
+        pins_archive_disco $acc
+        pins_mam_asks
+    } -result {{room@conf.example.com s-r}}
+
+# The archive queries written, each as {iq-id queryid after before}, the
+# RSM after and before ("-" when absent).
+proc pins_mam_pages {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query -ns urn:xmpp:mam:2] eq ""} continue
+        set rsm [lindex [xsearch $st query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm] 0]
+        if {$rsm eq ""} continue
+        set after [expr {[llength [xsearch $rsm after]] ? [xsearch $rsm after -get body] : "-"}]
+        set before [expr {[llength [xsearch $rsm before]] ? [xsearch $rsm before -get body] : "-"}]
+        lappend out [list [xsearch $st -get @id] [xsearch $st query -ns urn:xmpp:mam:2 -get @queryid] $after $before]
+    }
+    return $out
+}
+
+proc pins_mam_result {page sid oid body} {
+    $::_client conn feed [j message -from $::acc {
+        j result -ns urn:xmpp:mam:2 -queryid [lindex $page 1] -id $sid {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-01-01T10:00:00Z
+                j message -type chat -id $oid -from alice@example.com/phone -to $::acc {
+                    j body -body $body
+                }
+            }
+        }
+    }]
+}
+
+proc pins_mam_fin {page} {
+    $::_client conn feed [j iq -type result -from $::acc -id [lindex $page 0] {
+        j fin -ns urn:xmpp:mam:2 -complete true
+    }]
+}
+
+test pins-archive-without-ids-paged-to-the-pin {an archive that takes no ids field (no urn:xmpp:mam:2#extended, ejabberd through 26.09) is asked for the message after the pinned one, then the one before that, and only a result under the pinned id is stored} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-a o-a}}}}
+        $::_client conn configure -bound-jid $acc/res
+        $::_client conn fire_ready 0
+        pins_archive_disco $acc urn:xmpp:mam:2
+        set catchup [pins_mam_query]
+        $::_client conn clear
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch $catchup -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        pins_archive_disco $acc urn:xmpp:mam:2
+        set asks [pins_mam_asks]
+        set after [lindex [pins_mam_pages] 0]
+        pins_mam_result $after s-c o-c "the next one"
+        pins_mam_fin $after
+        set before [lindex [pins_mam_pages] 1]
+        pins_mam_result $before s-a o-a "the pinned one"
+        pins_mam_fin $before
+        set p [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0]
+        list $asks [lrange $after 2 3] [lrange $before 2 3] [expr {[dict get $p timestamp] > 0}] \
+            [llength [dict get [$::_client message messagestore get latest alice@example.com] messages]]
+    } -result {{} {s-a -} {- s-c} 1 1}
+
+test pins-archive-without-ids-newest-is-the-pin {with nothing after the pinned message, the archive's newest is asked, and a newest that is another message is not stored} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-a o-a}}}}
+        $::_client conn configure -bound-jid $acc/res
+        $::_client conn fire_ready 0
+        pins_archive_disco $acc urn:xmpp:mam:2
+        set catchup [pins_mam_query]
+        $::_client conn clear
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch $catchup -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        pins_archive_disco $acc urn:xmpp:mam:2
+        set after [lindex [pins_mam_pages] 0]
+        pins_mam_fin $after
+        set newest [lindex [pins_mam_pages] 1]
+        pins_mam_result $newest s-x s-a "not the pinned one"
+        pins_mam_fin $newest
+        set p [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0]
+        list [lrange $newest 2 3] [dict get $p timestamp]
+    } -result {{- {}} 0}

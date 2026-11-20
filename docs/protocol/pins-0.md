@@ -46,11 +46,14 @@ One item, id `current`, every chat's pins (`PublishPins`):
 - `jid`: the chat key (a bare JID, or `room@service?join`).
 - `id`: the message's XEP-0359 server stanza-id, else its origin-id, else the
   id we sent it under (`RowIds`): an id every device of the account can find
-  it by.
-- `<also id/>` (optional, any number): the message's other ids (its
-  origin-id, the id we sent it under), for a device that holds it under
-  one of those alone: a 1:1 message sent from one device has no stanza-id
-  there, while the carbon gave the others one.
+  it by. In a room: the room's stanza-id, else (our own send the room has
+  not given one yet) the id we sent it under; never an origin-id, which is
+  the occupant's to choose.
+- `<also id/>` (optional, at most four are read): the message's other ids
+  (its origin-id, the id we sent it under), for a device that holds it
+  under one of those alone: a 1:1 message sent from one device has no
+  stanza-id there, while the carbon gave the others one. Never in a room's
+  `<chat/>` (a reader ignores them there).
 - `at`: when it was pinned, RFC 3339 UTC, whole seconds.
 - Order: pinning order.
 
@@ -83,15 +86,25 @@ held chats excepted; entries whose `jid` is no chat key, and `<message/>`s
 without an `id`, are dropped; an unparseable `at` reads as 0. Every chat
 whose pins moved is told (`<PinnedMessages>`).
 
-A pin resolves by `id`, then each `<also/>`. One naming a message not
+A pin resolves by `id`, then each `<also/>`; in a room by `id` alone, as
+the room's stanza-id or the id of a send of ours (`refTargetTs`,
+`ownTargetTs`), never by an occupant's origin-id. One naming a message not
 stored here is kept; when a row carrying one of its ids is stored (live,
 a catch-up or history page, any batch: `messagestore:<Inserted>`) the
 chat's pins are told again (`OnInserted`). One still unresolved is asked
-of the chat's archive by its ids (XEP-0313 `ids` field, `mam queryChat
--ids`), held while the chat syncs and asked once it settles, once per pin
-a session and at most 64 a session (`FetchUnresolved`); what comes is
-stored as a fetched island when it carries one of the ids (`message
-StoreFetched`). A purge or delete empties
+of the chat's archive by its `id` alone, one query per pin, `max` 1
+(XEP-0313 `ids` field, `mam queryChat -ids`): an origin-id or our own id
+is no stanza-id of the archive, and ejabberd answers item-not-found for a
+whole query naming one; a pin the archive does not hold fails its own
+query alone. An archive that takes no `ids` field (no
+`urn:xmpp:mam:2#extended`: ejabberd through 26.09) is paged to it
+instead: RSM `after` the pinned id, `max` 1, then `before` the message
+that came (or the newest when none came), `max` 1, keeping only a result
+under the pinned id (`FetchAround`). Held while the chat syncs and asked
+once it settles, once per pin a session and at most 64 a session
+(`FetchUnresolved`); a room we are neither in nor have bookmarked is not
+asked. What comes is stored as a fetched island when it carries the id
+(`message StoreFetched`). A purge or delete empties
 the list while no stamp is kept here, and, like a list in clear, never on a
 device with an OMEMO identity.
 
@@ -109,10 +122,14 @@ reads which messages are pinned. A sealed list no newer than the one here
 is never applied, so the server cannot replay an older one the account
 signed to a device that holds a stamp; one that holds none yet takes the
 newest it is shown. See [sealed-1.md §7](sealed-1.md#7-security-considerations).
-A device that lacks a pinned message asks the archive for it by its ids,
+A device that lacks a pinned message asks the archive for it by its id,
 so the server (or a room's archive) learns that this account wanted that
 message, as it would from a history page reaching it; a secret chat's
-pins are never asked for.
+pins are never asked for, nor those of a room we are neither in nor have
+bookmarked. In a room an occupant chooses its messages' origin-ids, so a
+room's pin names and finds its message by the room's stanza-id (or our
+own send's id) alone: an occupant's message cannot stand for the pinned
+one on a device that lacks it.
 
 ## 8. Interoperability
 

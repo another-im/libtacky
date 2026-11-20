@@ -180,4 +180,21 @@ namespace eval ::test::pins_sync_int {
             waitUntil {[pinnedOnB $PEER [stamp $B $PEER $text]]}
             set ok 1
         } -result 1
+
+    test pins-sync-int-a-message-b-lacks-is-fetched-from-the-archive \
+        {a pin on A names a message B no longer holds (B cleared the chat): B asks the account's archive for it by the pin's stanza-id alone and shows it pinned (ejabberd refused the whole query when the pin's origin-id rode beside it in the ids field, RV26 H3)} \
+        {*}$common \
+        -body {
+            variable ME
+            variable PEER
+            variable B
+            set text [body archived]
+            [tacky client $PEER] message send -chat $ME -body $text
+            waitUntil {[stamp [tacky client $ME] $PEER $text] ne "" && [stamp $B $PEER $text] ne ""}
+            $B message messagestore clearChat $PEER
+            waitUntil {[stamp $B $PEER $text] eq ""}
+            tacky chats pin_message -acc $ME -jid $PEER -timestamp [stamp [tacky client $ME] $PEER $text]
+            waitUntil {[stamp $B $PEER $text] ne "" && [pinnedOnB $PEER [stamp $B $PEER $text]]}
+            set ok 1
+        } -result 1
 }
