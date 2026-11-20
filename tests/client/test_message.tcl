@@ -2801,6 +2801,30 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T09:30:00Z after 0 early 0 sent 0 status {}}
 
+# PA1 #12 of the r14 audit: an origin-id is its sender's to choose.
+test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
+    {another occupant's archived message carrying the origin-id of a send of ours pending at close does not confirm it: the row stays pending, keeps no stanza-id of theirs, and theirs is a row of its own} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room-x
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        msg_archive_answer $iq [list \
+            [mam_result id r-theirs from room@conf.example.com/mallory type groupchat \
+                origin_id oid-room-x body "to room" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        set mine [msg_row {own_id oid-room-x}]
+        set theirs [msg_row {server_id r-theirs}]
+        list [dict get $mine server_status] [dict get $mine server_id] \
+            [dict get $theirs own_id] [dict get $theirs from_jid]
+    } -result {pending {} {} room@conf.example.com/mallory}
+
 test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
     {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
     {*}$msg_common \
@@ -2892,7 +2916,7 @@ test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
             msg_room_pending_then_newer oid-room-probe
             msg_muc_join room@conf.example.com me
             msg_archive_answer [mam_iq_to room@conf.example.com] [list \
-                [mam_result id r-x from room@conf.example.com/bob type groupchat \
+                [mam_result id r-x from room@conf.example.com/me type groupchat \
                     origin_id o-x body "two" stamp 2024-06-01T12:01:30Z]]
         } finally {
             trace remove execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe

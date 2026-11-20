@@ -12485,13 +12485,37 @@ snit::type tacky_message {
         return $id
     }
 
+    # Whether a room's copy of a message ($chatJid room?join; its reflection
+    # or its archive's) is ours: from the room, under our own nick, or our
+    # own occupant id where the room vouches for one ($occ, the copy's).
+    # Another occupant's copy carrying our origin-id (a hostile room) must
+    # not give our row its ids, which SameAuthor would then let correct or
+    # retract it (the audit of 2026-10-26 #29).
+    method RoomCopyOfOurs {chatJid msgNode occ} {
+        if {![IsRoomChatJid $chatJid]
+                || [catch {jid bare [xsearch $msgNode -get @from]} fb]} { return 0 }
+        regsub {\?join$} $chatJid {} roomBare
+        if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
+        set nick [jid resource [xsearch $msgNode -get @from]]
+        set myNick [expr {[catch {$client muc my_nick -jid $roomBare} n] ? "" : $n}]
+        set myOcc [expr {[catch {$client muc my_occupant_id -jid $roomBare} o] ? "" : $o}]
+        expr {($myNick ne "" && $nick eq $myNick)
+            || ($myOcc ne "" && $occ ne "" && $occ eq $myOcc)}
+    }
+
     # The own_id of the send of ours still pending in $chatJid that the
     # stanza's origin-id, or else its id, names; "" when it names none.
+    # Only a copy that is ours (RoomCopyOfOurs: our nick, or our occupant
+    # id): an origin-id is its sender's to choose (XEP-0359 §6), and
+    # another occupant's archived message under the same id must not
+    # confirm our row with their stanza-id and occupant id (PA1 #12 of the
+    # r14 audit).
     method PendingOwnIdOf {chatJid msgNode} {
         # A room with no send of ours pending, as nearly every one is at
         # nearly every result of its walk, is answered without the two
         # row reads below.
         if {![$messagestore hasPendingIn $chatJid]} { return "" }
+        if {![$self RoomCopyOfOurs $chatJid $msgNode [$self OccupantIdOf $msgNode]]} { return "" }
         foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
                 [xsearch $msgNode -get @id]] {
             if {$id eq ""} continue
@@ -12661,22 +12685,7 @@ snit::type tacky_message {
         set occ [$self OccupantIdOf $msgNode]
         # A copy from the room itself (its reflection, its archive) may give
         # an acked send of ours the room's stanza-id (messagestore reconcile).
-        set fromRoom 0
-        if {[IsRoomChatJid $chatJid] && ![catch {jid bare [xsearch $msgNode -get @from]} fb]} {
-            regsub {\?join$} $chatJid {} roomBare
-            if {[jid norm $fb] eq [jid norm $roomBare]} {
-                # ... and under our own nick, or our own occupant id where the
-                # room vouches for one: another occupant's copy carrying our
-                # origin-id (a hostile room) must not give our acked row its
-                # ids, which SameAuthor would then let correct or retract it
-                # (the audit of 2026-10-26 #29).
-                set nick [jid resource [xsearch $msgNode -get @from]]
-                set myNick [expr {[catch {$client muc my_nick -jid $roomBare} n] ? "" : $n}]
-                set myOcc [expr {[catch {$client muc my_occupant_id -jid $roomBare} o] ? "" : $o}]
-                set fromRoom [expr {($myNick ne "" && $nick eq $myNick)
-                    || ($myOcc ne "" && $occ ne "" && $occ eq $myOcc)}]
-            }
-        }
+        set fromRoom [$self RoomCopyOfOurs $chatJid $msgNode $occ]
         set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn $fromRoom]
         switch [dict get $v verdict] {
             confirmed {
