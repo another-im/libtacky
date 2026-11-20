@@ -1295,6 +1295,13 @@ snit::type tacky_type {
                 catch {$client mtproto OnSetting $key $value}
             }
         }
+        # `room_presence_status`: the rooms hear our presence with or
+        # without our status text and idle time (muc.tcl).
+        if {$key eq "room_presence_status"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client muc OnSetting $key $value}
+            }
+        }
         # `software_info_public`: our XEP-0232 form published or withdrawn
         # (caps.tcl).
         if {$key eq "software_info_public"} {

@@ -996,11 +996,68 @@ test muc-a-rooms-own-status-outlives-our-presence-changes \
         muc_join room@muc.example.com me
         c muc status -jid room@muc.example.com -show chat -status "ask me"
         c.conn clear
-        c presence set -show away -status gone
-        c presence set_idle -since [clock microseconds]
-        update idletasks
+        set saved $::tacky_muc::OwnIdleMs
+        set ::tacky_muc::OwnIdleMs 20
+        try {
+            c presence set -show away -status gone
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            after 60 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+        } finally {
+            set ::tacky_muc::OwnIdleMs $saved
+        }
         muc_own_room_presences room@muc.example.com
     } -result {{room@muc.example.com/me chat {ask me} 1 not-ready 1 0}}
+
+test muc-status-with-no-arguments-follows-our-presence-again     {`muc status` with neither show nor status drops the room's own: the room gets our presence as it stands, and follows its changes again} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        c presence set -show away -status gone
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -show chat -status "ask me"
+        c.conn clear
+        c muc status -jid room@muc.example.com
+        set out [muc_own_room_presences room@muc.example.com]
+        c.conn clear
+        c presence set -show dnd -status busy
+        update idletasks
+        lappend out {*}[muc_own_room_presences room@muc.example.com]
+    } -result {{room@muc.example.com/me away gone 1 not-ready 0 0} {room@muc.example.com/me dnd busy 1 not-ready 0 0}}
+
+test muc-an-idle-change-alone-waits-and-a-switch-back-sends-nothing     {a change of our XEP-0319 idle time alone reaches the rooms only after OwnIdleMs, so idle and back within it writes the rooms nothing; one that stays goes once; a show change goes at once} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::OwnIdleMs
+        set ::tacky_muc::OwnIdleMs 40
+        try {
+            c.conn fire_state connected
+            muc_join a@muc.example.com me
+            muc_join b@muc.example.com me
+            update idletasks
+            c.conn clear
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            set out [llength [muc_own_room_presences a@muc.example.com]]
+            c presence set_idle -since 0
+            update idletasks
+            after 100 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+            lappend out [llength [muc_own_room_presences a@muc.example.com]]
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            after 100 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+            lappend out [muc_own_room_presences a@muc.example.com] [muc_own_room_presences b@muc.example.com]
+            c.conn clear
+            c presence set -show away
+            update idletasks
+            lappend out [muc_own_room_presences a@muc.example.com]
+        } finally {
+            set ::tacky_muc::OwnIdleMs $saved
+        }
+    } -result {0 0 {{a@muc.example.com/me {} {} 1 not-ready 1 0}} {{b@muc.example.com/me {} {} 1 not-ready 1 0}} {{a@muc.example.com/me away {} 1 not-ready 1 0}}}
 
 test muc-raw-presence-on-the-bus {every available occupant presence reaches the bus raw, its real JID recorded first} \
     {*}$muc_common \

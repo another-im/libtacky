@@ -437,6 +437,7 @@ snit::type tacky_muc {
         after cancel $StaleTimer
         after cancel $RejoinTimer
         after cancel $OwnDue
+        after cancel $OwnIdleDue
         foreach r [array names InfoRetryTimers] { after cancel $InfoRetryTimers($r) }
         dict for {- t} $HeldSendTimers { after cancel $t }
         dict for {- t} $ReflectChecks { after cancel $t }
@@ -2319,8 +2320,10 @@ snit::type tacky_muc {
     }
 
     # Kept, so a module's extension (SetPresenceExtension) sent later
-    # carries it too.
+    # carries it too. With neither -show nor -status the room's own is
+    # dropped: it follows our presence again (since 1.2.26).
     method status {args} {
+        set custom [expr {[dict exists $args -show] || [dict exists $args -status]}]
         array set opts {-show "" -status ""}
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
@@ -2328,7 +2331,7 @@ snit::type tacky_muc {
         if {![info exists Rooms($opts(-jid))]} return
         dict set Rooms($opts(-jid)) show $opts(-show)
         dict set Rooms($opts(-jid)) status $opts(-status)
-        dict set Rooms($opts(-jid)) custom 1
+        dict set Rooms($opts(-jid)) custom $custom
         # A room still joining hears it once we are in (see `nick`).
         if {![dict get $Rooms($opts(-jid)) joined]} {
             dict set Rooms($opts(-jid)) owed 1
@@ -2364,11 +2367,15 @@ snit::type tacky_muc {
     # RoomChildren), with the show and status `status` set for the room in
     # place of ours, then, unless $ext is 0, every module's extension
     # elements. Without the presence module (a test's client) only the
-    # room's own show and status and the caps.
+    # room's own show and status and the caps. With the installation
+    # setting `room_presence_status` at 0 (unset is 1; since 1.2.26) a room
+    # gets our show alone: no status text of ours and no XEP-0319 idle
+    # time, a room's own `muc status` text still going to that room.
     method OwnChildren {roomJid {ext 1}} {
         set r $Rooms($roomJid)
+        set custom [dict getdef $r custom 0]
         set over {}
-        if {[dict getdef $r custom 0]} {
+        if {$custom} {
             set over [list -show [dict get $r show] -status [dict get $r status]]
         }
         if {[catch {$client presence RoomChildren {*}$over} out]} {
@@ -2378,6 +2385,13 @@ snit::type tacky_muc {
             if {![catch {$client caps cNode} c]} { lappend out $c }
             if {![catch {$client caps c2Node} c] && $c ne ""} { lappend out $c }
         }
+        if {![$self RoomPresenceStatus]} {
+            set out [lmap c $out {
+                set tag [dict get $c tag]
+                if {$tag eq "idle" || $tag eq "status" && !$custom} continue
+                set c
+            }]
+        }
         if {$ext} {
             dict for {key nodes} [dict get $r ext] {
                 foreach node $nodes { lappend out $node }
@@ -2386,14 +2400,48 @@ snit::type tacky_muc {
         return $out
     }
 
-    # Our presence changed (presence <Own>) or our caps did (<DiscoChanged>
-    # of the entity itself): every room hears it once the turn is over.
+    # Whether rooms get our status text and idle time (OwnChildren): the
+    # installation setting `room_presence_status`, unset or anything but 0
+    # on.
+    method RoomPresenceStatus {} {
+        expr {[tacky_setting_get $client room_presence_status 1] ne "0"}
+    }
+
+    # Our presence changed (presence <Own>), our caps did (<DiscoChanged>
+    # of the entity itself) or `room_presence_status` was set: every room
+    # hears it once the turn is over. A change of our XEP-0319 idle time
+    # alone waits OwnIdleMs (RV26 M3): every room rebroadcasts our presence
+    # to all its occupants, and a host marks us idle at each switch to the
+    # background and active at the next touch, so an app switch back within
+    # it sends the rooms nothing, and a run of them one presence a room.
     variable OwnDue ""
+    variable OwnIdleDue ""
+    typevariable OwnIdleMs 5000
     # 1 when a change came while the link was down: it goes at the resume.
     variable OwnOwed 0
 
     method OwnChanged {args} {
         if {$OwnDue eq ""} { set OwnDue [after idle [mymethod OwnToRooms]] }
+    }
+
+    # The setting `room_presence_status` was written (client.tcl's
+    # SettingChanged): the rooms hear our presence as it now reads, at
+    # once, the idle time it adds or drops too.
+    method OnSetting {key value} {
+        if {$key eq "room_presence_status"} { after idle [mymethod OwnToRooms 1] }
+    }
+
+    method OwnIdleFire {} {
+        set OwnIdleDue ""
+        $self OwnToRooms 1
+    }
+
+    # $children without the XEP-0319 <idle/>.
+    proc WithoutIdle {children} {
+        lmap c $children {
+            if {[dict get $c tag] eq "idle"} continue
+            set c
+        }
     }
 
     method OwnCapsChanged {node} {
@@ -2407,7 +2455,9 @@ snit::type tacky_muc {
     # stream's replay, a room we are no longer in (ejabberd takes it for a
     # join); it waits for the resume instead (OwnOwed), and a fresh stream's
     # joins carry it anyway.
-    method OwnToRooms {} {
+    # A room whose presence differs from what it has in the idle time
+    # alone waits for OwnIdleFire ($idleDue 1, or the next other change).
+    method OwnToRooms {{idleDue 0}} {
         set OwnDue ""
         if {[array size Rooms] == 0} return
         if {[catch {$client conn state} state] || $state ne "connected"} {
@@ -2415,15 +2465,26 @@ snit::type tacky_muc {
             return
         }
         set OwnOwed 0
+        set held 0
         foreach roomJid [array names Rooms] {
             set r $Rooms($roomJid)
             if {[dict get $r leaving]} continue
-            if {[$self OwnChildren $roomJid] eq [dict getdef $r sent {}]} continue
+            set now [$self OwnChildren $roomJid]
+            set sent [dict getdef $r sent {}]
+            if {$now eq $sent} continue
+            if {!$idleDue && [dict get $r joined]
+                    && [WithoutIdle $now] eq [WithoutIdle $sent]} {
+                set held 1
+                continue
+            }
             if {![dict get $r joined]} {
                 if {[dict get $r joinId] ne ""} { dict set Rooms($roomJid) owed 1 }
                 continue
             }
             $self SendOwn $roomJid
+        }
+        if {$held && $OwnIdleDue eq ""} {
+            set OwnIdleDue [after $OwnIdleMs [mymethod OwnIdleFire]]
         }
     }
 

@@ -468,6 +468,19 @@ Fixes (the re-review RV26 of 2026-11-20)
   mention with a span no longer reached them. A 0.1.0 and a 0.1.1
   mention naming the same over one span read as one.
 
+- A change of our idle time alone (`presence set_idle`) reaches the rooms
+  we are in 5 s later, with whatever it is then (RV26 M3): every room
+  rebroadcasts our presence to all its occupants, and a host that marks us
+  idle at each switch to the background sent one presence a room per app
+  switch. Idle and back within 5 s sends the rooms nothing; a show or
+  status change still goes at once.
+- New installation setting `room_presence_status` (`0` or `1`, unset is
+  `1`; RV26 M4): at 0 rooms get our show alone, no status text and no
+  XEP-0319 idle time, which strangers in an open room see since 1.2.26's
+  XEP-0045 §7.7 fix. `muc status` with neither show nor status drops the
+  room's own and the room follows our presence again (before, a room's
+  own status could not be undone).
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed
