@@ -245,7 +245,7 @@ proc mn_room_rows {room} {
 }
 
 test mentions-explicit-send-names-the-occupant-id-the-caller-gave \
-    {a mention with the caller's occupant_id goes out as a reference and a XEP-0513 0.1.1 #occupant <mention/> over its span, and the row keeps the id} \
+    {a mention with the caller's occupant_id goes out as a reference, a XEP-0513 0.1.1 #occupant <mention/> over its span and 0.1.0's <mention occupantid/> beside it, and the row keeps the id} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
         tacky message send -acc $acc -chat room@muc.example.com?join -body "hi Alice" \
@@ -253,10 +253,10 @@ test mentions-explicit-send-names-the-occupant-id-the-caller-gave \
                 occupant_id occ-given]]
         set row [lindex [mn_room_rows room@muc.example.com] end]
         list [mn_wire room@muc.example.com] [dict get $row mentions]
-    } -result {{{{3 8 xmpp:room@muc.example.com/Alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-given}}} {{begin 3 end 8 uri xmpp:room@muc.example.com/Alice occupant_id occ-given kind user}}}
+    } -result {{{{3 8 xmpp:room@muc.example.com/Alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-given} {begin 3 end 8 occupantid occ-given}}} {{begin 3 end 8 uri xmpp:room@muc.example.com/Alice occupant_id occ-given kind user}}}
 
 test mentions-explicit-send-resolves-the-occupant-from-the-room \
-    {with no id given, a mention of room/nick names the occupant id of whoever is there where the room vouches for ids, and nobody (the reference alone, 0.1.1 naming no one by JID) where it does not} \
+    {with no id given, a mention of room/nick names the occupant id of whoever is there where the room vouches for ids, and where it does not no id (0.1.1 none, 0.1.0 the real JID a non-anonymous room shows)} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
         mn_occupant room@muc.example.com Alice occ-alice alice@example.com/phone
@@ -270,7 +270,7 @@ test mentions-explicit-send-resolves-the-occupant-from-the-room \
                             [dict create begin 8 end 13 uri xmpp:plain@muc.example.com/Carol]]
         list [lindex [mn_wire room@muc.example.com] 1] [lindex [mn_wire plain@muc.example.com] 1] \
             [llength [lindex [mn_wire plain@muc.example.com] 0]]
-    } -result {{{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice}} {} 2}
+    } -result {{{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 3 end 8 occupantid occ-alice}} {{begin 3 end 6 jid bob@example.com}} 2}
 
 test mentions-explicit-send-names-someone-gone-by-the-id-they-last-had \
     {a mention by the real JID of a member who left a room that vouches for ids goes out with the occupant id the room last gave them} \
@@ -287,10 +287,10 @@ test mentions-explicit-send-names-someone-gone-by-the-id-they-last-had \
             -mentions [list [dict create begin 3 end 8 uri xmpp:room@muc.example.com/Alice \
                 jid alice@example.com]]
         mn_wire room@muc.example.com
-    } -result {{{3 8 xmpp:room@muc.example.com/Alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice}}}
+    } -result {{{3 8 xmpp:room@muc.example.com/Alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 3 end 8 occupantid occ-alice}}}
 
 test mentions-explicit-send-never-repeats-a-real-jid-a-semi-anonymous-room-hides \
-    {in a room that neither vouches for occupant ids nor is non-anonymous (or has not answered its disco#info), a moderator's mention of room/nick carries no jid even though presence showed them the real JID, and a caller's jid beside a room/nick uri is dropped; a bare-JID uri goes as its reference alone} \
+    {in a room that neither vouches for occupant ids nor is non-anonymous (or has not answered its disco#info), a moderator's mention of room/nick carries no jid even though presence showed them the real JID, and a caller's jid beside a room/nick uri is dropped; a bare-JID uri goes as its reference and 0.1.0's <mention jid/>} \
     {*}$common -body {
         mn_join_room semi@muc.example.com me -role moderator -features {http://jabber.org/protocol/muc}
         mn_occupant semi@muc.example.com Bob "" bob@example.com/pc
@@ -307,10 +307,10 @@ test mentions-explicit-send-never-repeats-a-real-jid-a-semi-anonymous-room-hides
         set row [lindex [mn_room_rows semi@muc.example.com] 1]
         list [lindex $a 1] [llength [lindex $a 0]] [lindex $b 1] $c \
             [string match *bob@example.com* [dict get $row mentions]]
-    } -result {{} 1 {} {} 0}
+    } -result {{} 1 {} {{begin 3 end 7 jid carl@example.com}} 0}
 
 test mentions-explicit-send-everyone-and-a-role \
-    {kind everyone goes out as #channel and kind role as the role's group, with no reference: over its span in 0.1.1's markup, or with none as 0.1.0's <mention mentions/>; the row's uri is the room's} \
+    {kind everyone goes out as #channel and kind role as the role's group, with no reference: as 0.1.0's <mention mentions/> (begin and end where it marks a span) and, over a span, in 0.1.1's markup too; the row's uri is the room's} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
         tacky message send -acc $acc -chat room@muc.example.com?join -body "@all mods, look" \
@@ -318,7 +318,7 @@ test mentions-explicit-send-everyone-and-a-role \
                             [dict create kind role role moderator]]
         set row [lindex [mn_room_rows room@muc.example.com] end]
         list [mn_wire room@muc.example.com] [lmap m [dict get $row mentions] { dict get $m uri }]
-    } -result {{{} {{start 0 end 4 type urn:xmpp:mentions:0#channel} {mentions urn:xmpp:mentions:0#moderators}}} {xmpp:room@muc.example.com xmpp:room@muc.example.com}}
+    } -result {{{} {{start 0 end 4 type urn:xmpp:mentions:0#channel} {begin 0 end 4 mentions urn:xmpp:mentions:0#channel} {mentions urn:xmpp:mentions:0#moderators}}} {xmpp:room@muc.example.com xmpp:room@muc.example.com}}
 
 test mentions-explicit-send-refuses-a-group-outside-a-room-and-a-bad-role \
     {kind everyone in a 1:1 chat, a role that is no room role, an unknown kind and a full JID as jid are errors and nothing is sent} \
@@ -335,14 +335,14 @@ test mentions-explicit-send-refuses-a-group-outside-a-room-and-a-bad-role \
         list $errs [llength [mn_latest alice@example.com]]
     } -result {{1 1 1 1} 0}
 
-test mentions-explicit-send-in-a-chat-is-the-reference-alone \
-    {in a 1:1 chat a mention goes out as its reference alone (XEP-0513 0.1.1 names no one by JID), and the row keeps the bare JID} \
+test mentions-explicit-send-in-a-chat-is-the-reference-and-a-jid-mention \
+    {in a 1:1 chat a mention goes out as its reference and 0.1.0's <mention jid/> (XEP-0513 0.1.1 names no one by JID), and the row keeps the bare JID} \
     {*}$common -body {
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "ask Bob" \
             -mentions [list [dict create begin 4 end 7 uri xmpp:Bob@Example.com]]
         list [mn_wire alice@example.com] [dict get [lindex [dict get [lindex [mn_latest alice@example.com] 0] mentions] 0] jid]
-    } -result {{{{4 7 xmpp:Bob@Example.com}} {}} bob@example.com}
+    } -result {{{{4 7 xmpp:Bob@Example.com}} {{begin 4 end 7 jid bob@example.com}}} bob@example.com}
 
 test mentions-explicit-our-occupant-id-mentions-us-where-the-room-vouches \
     {a <mention occupantid/> of our own id names us in a room that vouches for occupant ids, and not in one that does not} \
@@ -632,7 +632,7 @@ test mentions-explicit-send-never-names-a-jid-where-the-room-vouches \
             -mentions [list [dict create begin 3 end 8 uri xmpp:alice@example.com]]
         list $first [lindex [mn_wire room@muc.example.com] 1] \
             [llength [lindex [mn_wire room@muc.example.com] 0]]
-    } -result {{{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice}} 1}
+    } -result {{{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 3 end 8 occupantid occ-alice}} {{start 3 end 8 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 3 end 8 occupantid occ-alice}} 1}
 
 test mentions-explicit-a-spanless-mention-pairs-with-its-reference-by-uri \
     {a person's <mention/> with no offsets and a reference naming the same occupant are one mention, at the reference's span} \
@@ -711,7 +711,7 @@ test mentions-in-a-room-offsets-after-a-character-beyond-the-bmp \
         list $refs $ms $sent \
             [string range [dict get $row body] [dict get $rm begin] [expr {[dict get $rm end] - 1}]] \
             [dict get $row mentions_me]
-    } -result {{{6 11 xmpp:room@muc.example.com/Alice}} {{start 6 end 11 type urn:xmpp:mentions:0#occupant target occ-alice}} Alice me 1}
+    } -result {{{6 11 xmpp:room@muc.example.com/Alice}} {{start 6 end 11 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 6 end 11 occupantid occ-alice}} Alice me 1}
 
 test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
     {a #channel marked <noping/> does not alert by itself, but our nick in the text still does} \
@@ -762,7 +762,7 @@ test mentions-send-percent-encodes-a-nick-and-keeps-it-plain-on-the-row \
             -mentions [list [dict create begin 3 end [expr {3 + [string length $nick]}] uri xmpp:room@muc.example.com/$nick]]
         set row [lindex [mn_room_rows room@muc.example.com] end]
         list [mn_wire room@muc.example.com] [dict get [lindex [dict get $row mentions] 0] uri]
-    } -result {{{{3 17 xmpp:room@muc.example.com/Anna%20%231%20100%25%20%D0%90}} {{start 3 end 17 type urn:xmpp:mentions:0#occupant target occ-anna}}} {xmpp:room@muc.example.com/Anna #1 100% А}}
+    } -result {{{{3 17 xmpp:room@muc.example.com/Anna%20%231%20100%25%20%D0%90}} {{start 3 end 17 type urn:xmpp:mentions:0#occupant target occ-anna} {begin 3 end 17 occupantid occ-anna}}} {xmpp:room@muc.example.com/Anna #1 100% А}}
 
 test mentions-an-encoded-reference-to-our-nick-mentions-us \
     {a reference to our occupant percent-encoded (RFC 5122) or raw (older senders) counts as a mention and the row keeps the nick decoded; one encoding a '?' names nobody, not the occupant before it} \
@@ -876,3 +876,52 @@ test mentions-explicit-0-1-1-active-is-kept-and-styles-in-the-span-stay \
             [lmap sp [dict getdef $r spans {}] { list [dict get $sp kind] [dict get $sp styles] }]
     } -result {1 1 {{markup italic}}}
 
+
+# RV26 H2: during the move to 0.1.1 a sender says each mention in both forms.
+test mentions-explicit-both-forms-are-one-mention \
+    {a message carrying a mention as 0.1.0's <mention begin end/> and as 0.1.1's in a markup span over the same range (an @all, a role, a person by occupant id beside its reference) yields one mention each, a modifier of either kept} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com alice occ-alice "" moderator
+        $::_client conn feed [j message -type groupchat -id b1 -from room@muc.example.com/alice {
+            j body -body "@all mods me"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 10 -end 12 \
+                -uri xmpp:room@muc.example.com/me
+            j mention -ns urn:xmpp:mentions:0 -begin 0 -end 4 -mentions urn:xmpp:mentions:0#channel
+            j mention -ns urn:xmpp:mentions:0 -begin 5 -end 9 -mentions urn:xmpp:mentions:0#participants {
+                j noping -ns urn:xmpp:mentions:0
+            }
+            j mention -ns urn:xmpp:mentions:0 -begin 10 -end 12 -occupantid occ-me
+            j #as-is [mn_markup {0 4 channel ""} {5 9 participants ""} {10 12 occupant occ-me}]
+        }]
+        set r [lindex [mn_room_rows room@muc.example.com] 0]
+        lmap m [dict get $r mentions] {
+            list [dict get $m begin] [dict get $m end] [dict get $m kind] [dict getdef $m role ""] \
+                [dict getdef $m occupant_id ""] [dict getdef $m noping 0] [dict get $m uri]
+        }
+    } -result {{0 4 everyone {} {} 0 xmpp:room@muc.example.com} {5 9 role participant {} 1 xmpp:room@muc.example.com} {10 12 user {} occ-me 0 xmpp:room@muc.example.com/me}}
+
+test mentions-explicit-what-we-send-reads-back-as-one-mention-each \
+    {our own send of a person, an @all and a role, each over a span, read back as another occupant's message is one mention each and names us} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com Alice occ-alice "" moderator
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "hi Alice, @all mods" \
+            -mentions [list [dict create begin 3 end 8 uri xmpp:room@muc.example.com/Alice] \
+                            [dict create begin 10 end 14 kind everyone] \
+                            [dict create begin 15 end 19 kind role role participant]]
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "message" && [xsearch $st -get @to] eq "room@muc.example.com"} { set sent $st }
+        }
+        set kids [lmap c [dict get $sent children] {
+            if {[dict get $c tag] ni {body reference mention markup}} continue
+            set c
+        }]
+        $::_client conn feed [j message -type groupchat -id echo1 -from room@muc.example.com/Alice {
+            foreach c $kids { j #as-is $c }
+        }]
+        set r [lindex [mn_room_rows room@muc.example.com] end]
+        list [dict get $r mentions_me] [lmap m [dict get $r mentions] {
+            list [dict get $m begin] [dict get $m end] [dict get $m kind]
+        }]
+    } -result {1 {{3 8 user} {10 14 everyone} {15 19 role}}}

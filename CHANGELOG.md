@@ -459,6 +459,15 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   and the next hash will not. The C ABI is unchanged (codes 6 and 7 were
   added). Test: a compile_fail doctest in hash.rs.
 
+Fixes (the re-review RV26 of 2026-11-20)
+- Mentions go out in both XEP-0513 forms while readers move to 0.1.1
+  (RV26 H2): 0.1.0's `<mention/>` under the message as up to 1.2.25 (a
+  person by occupantid or bare jid, a group by `mentions`, with begin and
+  end over a span) beside 0.1.1's markup span. mod_apush, the Matrix
+  gateway and libtacky up to 1.2.25 read only 0.1.0, so an @all or a role
+  mention with a span no longer reached them. A 0.1.0 and a 0.1.1
+  mention naming the same over one span read as one.
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed

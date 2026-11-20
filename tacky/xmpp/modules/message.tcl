@@ -14940,9 +14940,10 @@ proc ParseMentions {msgNode wireBody fbRanges} {
 #     room@service/nick goes to uri: it is an occupant, not a person's
 #     JID); a group by `mentions`, its uri naming this room or nothing.
 # A group is read only in a room ($room, "" outside one). One whose span is
-# not a range of the body or falls in a stripped span is left out. More
-# than 64 is a message mentioning everyone it can, and none of them are
-# read.
+# not a range of the body or falls in a stripped span is left out. A 0.1.0
+# mention naming what a 0.1.1 one over the same span names is that one
+# (a sender of both forms). More than 64 of either form is a message
+# mentioning everyone it can, and none of them are read.
 proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
     set len [string length $wireBody]
     # {el start end form}: 0.1.1's spans first (what a reader of both
@@ -14961,8 +14962,11 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
     foreach el [xsearch $msgNode mention -ns urn:xmpp:mentions:0] {
         lappend items [list $el [xsearch $el -get @begin] [xsearch $el -get @end] 0]
     }
-    if {[llength $items] > 64} { return {} }
+    set n11 [llength [lsearch -all -index 3 $items 1]]
+    if {$n11 > 64 || [llength $items] - $n11 > 64} { return {} }
     set out {}
+    # MentionSameKey -> index in $out of a 0.1.1 mention.
+    set seen [dict create]
     foreach item $items {
         lassign $item el b e v11
         if {!$v11 && $b eq "" && $e eq ""} {
@@ -14981,6 +14985,9 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
             set m [MentionOfType $m [xsearch $el -get @type] [xsearch $el -get @target] $room]
             if {$m eq ""} continue
             if {[string tolower [xsearch $el -get @active]] in {true 1}} { dict set m active 1 }
+            if {[dict get $m kind] in {user everyone role}} {
+                dict set seen [MentionSameKey $m] [llength $out]
+            }
             lappend out $m
             continue
         }
@@ -15014,9 +15021,29 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
         }
         if {[llength [xsearch $el noping -ns urn:xmpp:mentions:0]] > 0} { dict set m noping 1 }
         if {[llength [xsearch $el active -ns urn:xmpp:mentions:0]] > 0} { dict set m active 1 }
+        # A sender of both forms (MentionNodes, during the move to 0.1.1)
+        # says one mention twice: 0.1.0's over the span a 0.1.1 one already
+        # names the same way is that one, its modifiers added.
+        set key [MentionSameKey $m]
+        if {[dict exists $seen $key]} {
+            set i [dict get $seen $key]
+            set kept [lindex $out $i]
+            foreach f {noping active} {
+                if {[dict exists $m $f]} { dict set kept $f 1 }
+            }
+            lset out $i $kept
+            continue
+        }
         lappend out $m
     }
     return $out
+}
+
+# What makes two parsed <mention/>s one (ParseExplicitMentions): the span
+# and whom or which group it names.
+proc MentionSameKey {m} {
+    list [dict get $m begin] [dict get $m end] [dict getdef $m kind ""] \
+        [dict getdef $m role ""] [dict getdef $m occupant_id ""]
 }
 
 # A XEP-0513 0.1.1 mention's `type` and `target` onto the Mention dict $m,
@@ -15280,46 +15307,55 @@ proc CheckMentions {body mentions} {
 
 # The nodes of the mentions a row keeps, their offsets moved $shift code
 # points on (the reply quote the wire body starts with): a person's XEP-0372
-# <reference type='mention'/> and, for a group or a person ResolveMentions
-# found an occupant id for, a XEP-0513 0.1.1 <mention/> (since 1.2.26;
-# 0.1.0's before) in one XEP-0394 <markup/>, a <span/> per range marked:
-# #occupant with the id, #channel, or the role's group. 0.1.1 names a
-# person by occupant id alone, so one known by bare JID only (a 1:1, a
-# room that vouches for no ids) goes out as the reference alone. A group
-# that marks no span, which 0.1.1 cannot say, goes as 0.1.0's
-# <mention mentions/> under the message, which readers of 0.1.0 (ours
-# included) still take.
+# <reference type='mention'/>; XEP-0513 0.1.0's <mention/> under the message
+# as libtacky up to 1.2.25 sent it (begin and end where it marks a span; a
+# person by occupantid, else by bare jid, a group by mentions='...#channel'
+# or the role's group), which mod_apush, the Matrix gateway and readers of
+# 0.1.0 take; and, during the move to XEP-0513 0.1.1 (since 1.2.26), beside
+# it the 0.1.1 <mention/> in one XEP-0394 <markup/>, a <span/> per range
+# marked: #occupant with the id, #channel, or the role's group. 0.1.1 names
+# a person by occupant id alone and cannot say a group that marks no span,
+# so those go as 0.1.0's alone. A reader of both takes the two as one
+# mention (ParseExplicitMentions).
 proc MentionNodes {mentions shift} {
     set out {}
-    # span key {begin end} -> the <mention/>s over it, in order.
+    # span key {begin end} -> the 0.1.1 <mention/>s over it, in order.
     set spans [dict create]
     foreach m $mentions {
         set b [dict get $m begin]
         set e [dict get $m end]
         set hasSpan [expr {$e > $b}]
+        set span [expr {$hasSpan ? [list -begin [expr {$b + $shift}] -end [expr {$e + $shift}]] : {}}]
         set kind [dict getdef $m kind ""]
         if {$kind in {"" user}} {
             lappend out [j reference -ns urn:xmpp:reference:0 -type mention \
-                {*}[expr {$hasSpan ? [list -begin [expr {$b + $shift}] -end [expr {$e + $shift}]] : {}}] \
-                -uri [MentionUriWire [dict get $m uri]]]
+                {*}$span -uri [MentionUriWire [dict get $m uri]]]
         }
+        set what {}
         switch -- $kind {
             user {
-                if {[dict getdef $m occupant_id ""] eq ""} continue
-                set what [list -type urn:xmpp:mentions:0#occupant -target [dict get $m occupant_id]]
+                if {[dict getdef $m occupant_id ""] ne ""} {
+                    set who [list -occupantid [dict get $m occupant_id]]
+                    set what [list -type urn:xmpp:mentions:0#occupant -target [dict get $m occupant_id]]
+                } elseif {[dict getdef $m jid ""] ne ""} {
+                    set who [list -jid [dict get $m jid]]
+                } else continue
             }
-            everyone { set what {-type urn:xmpp:mentions:0#channel} }
-            role     { set what [list -type urn:xmpp:mentions:0#[dict get $m role]s] }
+            everyone {
+                set who {-mentions urn:xmpp:mentions:0#channel}
+                set what {-type urn:xmpp:mentions:0#channel}
+            }
+            role {
+                set who [list -mentions urn:xmpp:mentions:0#[dict get $m role]s]
+                set what [list -type urn:xmpp:mentions:0#[dict get $m role]s]
+            }
             default  continue
         }
-        if {!$hasSpan} {
-            # 0.1.0's form: no span to put it in.
-            if {$kind ni {everyone role}} continue
-            lappend out [j mention -ns urn:xmpp:mentions:0 -mentions [lindex $what 1]]
-            continue
+        lappend out [j mention -ns urn:xmpp:mentions:0 {*}$span {*}$who]
+        if {$hasSpan && $what ne {}} {
+            dict lappend spans [list [expr {$b + $shift}] [expr {$e + $shift}]] \
+                [j mention -ns urn:xmpp:mentions:0 {*}$what]
         }
-        dict lappend spans [list [expr {$b + $shift}] [expr {$e + $shift}]] \
-            [j mention -ns urn:xmpp:mentions:0 {*}$what]
     }
     if {[dict size $spans]} {
         set spanNodes [lmap key [dict keys $spans] {
