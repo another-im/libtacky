@@ -132,6 +132,7 @@ snit::type mock_conn {
     variable mockHeard {}
     method status {args} {
         set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0 \
+            connected [dict get $mockTrust connected] \
             encrypted [dict get $mockTrust encrypted] cert_exception [dict get $mockTrust cert_exception]]
         if {[dict size $mockLink]} { dict set st link $mockLink }
         if {[dict size $mockHeard]} { set st [dict merge $st $mockHeard] }
@@ -140,8 +141,11 @@ snit::type mock_conn {
     method set_sm {on} { set smEnabled $on }
     method set_link {link} { set mockLink $link }
     # What `status` says of the link's protection (client.tcl change_password).
-    variable mockTrust {encrypted 1 cert_exception 0}
-    method set_trust {encrypted exception} { set mockTrust [dict create encrypted $encrypted cert_exception $exception] }
+    # connected: whether there is a connection at all (the session's `connected`).
+    variable mockTrust {connected 1 encrypted 1 cert_exception 0}
+    method set_trust {encrypted exception {linked 1}} {
+        set mockTrust [dict create connected $linked encrypted $encrypted cert_exception $exception]
+    }
     method set_heard {ms slept} { set mockHeard [dict create last_heard_ms $ms slept $slept] }
 
     # As the real conn: when the stream became ready, 0 when it is not.

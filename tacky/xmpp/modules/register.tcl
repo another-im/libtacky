@@ -417,6 +417,10 @@ snit::type tacky_register {
     # (PA2 M2, 2026-11-20). The SASL layer keeps the same rule for the
     # sign-in (sasl.tcl R3).
     proc PasswordRefusal {status} {
+        # No connection at all reads as encrypted 0: say what it is (RV26 L4).
+        if {[dict exists $status connected] && ![dict get $status connected]} {
+            return "the account is not connected"
+        }
         if {![dict getdef $status encrypted 0]} {
             return "the connection to the server is not encrypted, so no password is sent over it"
         }

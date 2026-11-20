@@ -456,6 +456,15 @@ test client-password-change-refused-over-an-unprotected-stream \
         lappend out [xsearch [lindex [$::_client.conn get_written] end] query password -get body]
     } -result {1 0 1 1 0 1 newpass}
 
+test client-password-change-while-disconnected-says-so {a password change with no connection fails saying the account is not connected, not that the stream is unencrypted (the session's status has encrypted 0 then), and writes nothing (RV26 L4)} \
+    {*}$pw_common \
+    -body {
+        $::_client.conn set_trust 0 0 0
+        $::_client.conn clear
+        set code [catch {$::_client change_password -password newpass} msg]
+        list $code $msg [llength [$::_client.conn get_written]]
+    } -result {1 {The password is not changed: the account is not connected} 0}
+
 # -- unregister (XEP-0077 <remove/>) -------------------------------------------
 
 test client-unregister-asks-the-server {unregister sends <remove/> to the account's server, with no to (XEP-0077 3.2: none for the entity's own server)} \

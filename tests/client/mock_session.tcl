@@ -98,7 +98,9 @@ proc mocksession::Cmd {c args} {
         }
         close     { dict set S($h) live 0 }
         status    {
-            return [dict create state ? connected 0 ready 0 sm_enabled 0 resumable 0 \
+            # connected: a connect not closed since, as the session's own
+            # (a link attached) is near enough for what the modules read.
+            return [dict create state ? connected [dict get $S($h) live] ready 0 sm_enabled 0 resumable 0 \
                 unacked 0 pending 0 durable_h 0 attempt [dict get $S($h) attempt] last_error "" \
                 encrypted [dict getdef $S($h) encrypted 1] cert_exception [dict getdef $S($h) cert_exception 0]]
         }
