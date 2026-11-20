@@ -124,6 +124,9 @@
 #     ;# elsewhere a stanza from history ($history 1: the join replay, the
 #     ;# archive) never counts, whoever holds the nick now may not have
 #     ;# sent it; 0 for anyone not here
+#   $client muc OccupantFeatures $room $nick
+#     ;# {known {feature ...}} as the occupant's caps resolve, or unknown
+#     ;# (no caps named, not resolved, nobody under that nick)
 #   $client muc IsHidden $room
 #   $client muc MemberList $room
 #     ;# {list L members {bareJid affiliation ...}}: who reads a private
@@ -396,6 +399,12 @@ snit::type tacky_muc {
     # ids (here_since): XEP-0308 §5 takes a correction there from the same
     # nick only for a message sent since that occupant joined.
     variable HereSince -array {}
+    # room -> {nick -> the caps ver (caps peerKey) of the occupant's latest
+    # presence}: what message.tcl asks (OccupantFeatures) before it asks a
+    # room's private chat for receipts and markers. Memory only; a nick
+    # gone from the room answers unknown, and a room's map is started again
+    # past twice MaxOccupants.
+    variable OccVers -array {}
 
     option -client -readonly yes
 
@@ -3290,6 +3299,32 @@ snit::type tacky_muc {
         return ""
     }
 
+    # The caps ver an occupant's presence named (OccVers).
+    method NoteOccupantVer {roomJid nick stanza} {
+        if {[catch {lindex [$client caps peerKey $stanza] 1} ver]} { set ver "" }
+        if {[info exists OccVers($roomJid)] && [dict size $OccVers($roomJid)] >= 2 * $MaxOccupants} {
+            set OccVers($roomJid) {}
+        }
+        dict set OccVers($roomJid) $nick $ver
+    }
+
+    # The features of the occupant under $nick in $roomJid, as its caps
+    # resolve (a ver some contact's or occupant's disco#info answered, in
+    # the caps cache), or "unknown" when it named no caps, its ver is not
+    # resolved, or nobody is there under the nick. Not a wire verb:
+    # message.tcl asks it of a private chat's partner (ReceiptsAsked).
+    method OccupantFeatures {roomJid nick} {
+        set roomJid [jid norm $roomJid]
+        if {![dict exists [$self OccupantsOf $roomJid] $nick]
+                || ![info exists OccVers($roomJid)]
+                || ![dict exists $OccVers($roomJid) $nick]} { return unknown }
+        set ver [dict get $OccVers($roomJid) $nick]
+        if {$ver eq "" || [catch {$client caps discoFor $ver} disco] || $disco eq ""} {
+            return unknown
+        }
+        return [list known [dict get $disco features]]
+    }
+
     # When the occupant now under -nick in joined room -jid came in (our
     # clock, microseconds), or "" when nobody is there under it.
     # Not a wire verb: message.tcl's own question (not in the schema), so
@@ -4468,6 +4503,7 @@ snit::type tacky_muc {
         if {![dict exists $occs $nick]} {
             dict set HereSince($roomJid) $nick [clock microseconds]
         }
+        $self NoteOccupantVer $roomJid $nick $stanza
         dict set Rooms($roomJid) occupants $nick $occupant
         if {![dict get $Rooms($roomJid) joined]} { dict set Rooms($roomJid) told 1 }
         $self LearnOccupant $roomJid $occupant

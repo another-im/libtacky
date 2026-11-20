@@ -7212,6 +7212,38 @@ test message-outgoing-groupchat-no-markers \
              [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
     } -result {0 1}
 
+# PA1 #14 of the r14 audit: a room's private chat is one device, a full JID,
+# asked for receipts and markers only where its caps say it takes them.
+test message-outgoing-private-chat-asks-only-what-the-occupants-caps-list \
+    {a message to a room occupant asks for a receipt and markers only as the occupant's resolved caps list them, and for both while its caps are unknown} \
+    {*}$msg_common \
+    -body {
+        set ver markers-only-ver
+        $::_client caps Store $ver [dict create node x identities \
+            [list [dict create name X category client type pc]] \
+            features "urn:xmpp:chat-markers:0 http://jabber.org/protocol/muc"]
+        msg_muc_join room@conf.example.com me
+        $::_client conn feed [j presence -from room@conf.example.com/bob {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node x -ver $ver
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+            }
+        }]
+        $::_client conn feed [j presence -from room@conf.example.com/carol {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+            }
+        }]
+        set out {}
+        foreach nick {bob carol nobody} {
+            set s [$::_client message BuildMessageStanza wire \
+                room@conf.example.com/$nick body oid-$nick chat room@conf.example.com/$nick ""]
+            lappend out $nick [llength [xsearch $s request -ns urn:xmpp:receipts]] \
+                [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
+        }
+        set out
+    } -result {bob 0 1 carol 1 1 nobody 1 1}
+
 # =============================================================================
 # Reactions (XEP-0444)
 # =============================================================================

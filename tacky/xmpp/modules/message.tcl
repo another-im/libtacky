@@ -5391,6 +5391,29 @@ snit::type tacky_message {
             [jid resource [$client cget -jid]]]
     }
 
+    # {receipt markers}: whether a message to $chatJid asks for an XEP-0184
+    # receipt and XEP-0333 markers. A bare JID's contact is asked both, as
+    # any of its devices may answer. A full JID -- a room's private chat
+    # (room@service/nick), or one resource -- is asked each only where its
+    # caps list the feature, or while they are unknown (no caps, a ver not
+    # resolved): XEP-0184 §5.2 and XEP-0333 §3 have the sender find out
+    # first and ask nothing of an entity without it.
+    method SignalsAsked {chatJid} {
+        set res [jid resource $chatJid]
+        if {$res eq ""} { return {1 1} }
+        set bare [jid bare $chatJid]
+        set feats unknown
+        if {[$self IsKnownRoom $bare]} {
+            if {[catch {$client muc OccupantFeatures $bare $res} feats]} { set feats unknown }
+        } elseif {![catch {$client presence resources -jid $bare} rs] && [dict exists $rs $res]} {
+            set info [dict get $rs $res client]
+            if {$info ne ""} { set feats [list known [dict get $info features]] }
+        }
+        if {[lindex $feats 0] ne "known"} { return {1 1} }
+        set f [lindex $feats 1]
+        list [expr {"urn:xmpp:receipts" in $f}] [expr {"urn:xmpp:chat-markers:0" in $f}]
+    }
+
     # What `extra` may not bring into BuildMessageStanza (the old stack's
     # rule, reports/OMEMO_issues.md §7): a ciphertext, an SCE envelope or an
     # XEP-0380 hint, which are the encryption's own and would make one
@@ -5582,8 +5605,13 @@ snit::type tacky_message {
             lappend signals [j active -ns http://jabber.org/protocol/chatstates]
         }
         if {$msgType eq "chat"} {
-            lappend signals [j request -ns urn:xmpp:receipts] \
-                [j markable -ns urn:xmpp:chat-markers:0]
+            # To a full JID (a room's private chat) only what the partner's
+            # caps list, or both while they are unknown (XEP-0184 §5.2:
+            # SHOULD NOT request a receipt from an entity known not to
+            # support it; PA1 #14 of the r14 audit).
+            lassign [$self SignalsAsked $chatJid] askReceipt askMarkers
+            if {$askReceipt} { lappend signals [j request -ns urn:xmpp:receipts] }
+            if {$askMarkers} { lappend signals [j markable -ns urn:xmpp:chat-markers:0] }
         } elseif {$msgType eq "groupchat"} {
             lappend signals [j markable -ns urn:xmpp:chat-markers:0]
         }
