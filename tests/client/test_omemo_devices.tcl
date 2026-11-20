@@ -1891,8 +1891,42 @@ test omemo-own-device-resource-not-from-this-device-or-a-room {our own echo (thi
 test omemo-own-device-resource-goes-with-the-device {a device of ours forgotten loses its resource, in memory and in the store} \
     {*}$idle -body {
         ::test::omdev::up
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
         c omemo NoteResource $::test::omdev::JBARE/tab 777 0
         set kept [expr {[c omemo Text omemo resource/777] ne ""}]
         c omemo ForgetDevice $::test::omdev::JBARE 777
         list $kept [c omemo ResourceOf 777] [c omemo Text omemo resource/777]
     } -result {1 {resource {} resource_seen 0} {}}
+
+# RV26 L9: any resource of ours may put any sid in a header, so a sighting
+# counts only for a message that opened, and only for a device on our own
+# list (else every forged sid would leave a row).
+test omemo-own-device-resource-only-from-a-message-that-opens {a stanza from a resource of ours that claims a listed device of ours but does not open records no resource for it} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777 778}
+        ::test::omdev::reconnectAndWait
+        set dev [c omemo device_id]
+        c feed [j message -from $::test::omdev::JBARE/evil -to $::test::omdev::JULIET -type chat -id forged1 {
+            j encrypted -ns eu.siacs.conversations.axolotl {
+                j header -sid 778 {
+                    j key -rid $dev -body [binary encode base64 [string repeat x 40]]
+                    j iv -body AAAAAAAAAAAAAAAA
+                }
+                j payload -body AAAA
+            }
+        }]
+        ::test::omdev::settle
+        list [c omemo ResourceOf 778] [c omemo Text omemo resource/778]
+    } -result {{resource {} resource_seen 0} {}}
+
+test omemo-own-device-resource-not-for-a-device-off-our-list {a sighting for a device id not on our own list records nothing} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        c omemo NoteResource $::test::omdev::JBARE/x 999 0
+        list [c omemo ResourceOf 999] [c omemo Text omemo resource/999]
+    } -result {{resource {} resource_seen 0} {}}

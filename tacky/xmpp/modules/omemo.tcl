@@ -4448,13 +4448,21 @@ snit::type tacky_omemo {
     # OMEMO device $sid, sent at $when (0 for now): a sent carbon, a copy
     # from another resource, the archive's. The device's resource as last
     # seen, so a host can tell which session is which device. Display only,
-    # never a trust input: any resource of ours may put any sid in a header.
+    # never a trust input: any resource of ours may put any sid in a header,
+    # so it is noted only once the message opened under that device's
+    # session (DispatchDecrypt, decryptForwarded) and only for a device on
+    # one of our own lists, never one a stanza made up (RV26 L9).
     # The newest sighting wins (an older archived copy moves nothing); the
     # row is written when the resource changes or the time by ACTIVE_STEP.
     method NoteResource {from sid when} {
         if {[catch {jid resource $from} res] || $res eq "" || ![isDeviceId $sid]} return
         set sid [expr {$sid + 0}]
         if {$sid == $Device} return
+        set listed 0
+        foreach p {legacy v2} {
+            if {$sid in [dict getdef $Lists [list $accountJid $p] {}]} { set listed 1 }
+        }
+        if {!$listed} return
         set now [clock seconds]
         if {$when <= 0 || $when > $now} { set when $now }
         set old [dict getdef $OwnResources $sid {}]
@@ -5375,9 +5383,6 @@ snit::type tacky_omemo {
             jlog debug "OMEMO drop: reflected own stanza (sid=$sid)"
             return 1
         }
-        if {$peerJid eq $accountJid && $room eq ""} {
-            $self NoteResource $from $sid [$self SentAt $peerJid $stanza]
-        }
         $self DispatchDecrypt $stanza $encNode $peerJid [expr {$room ne ""}]
         return 1
     }
@@ -5419,6 +5424,9 @@ snit::type tacky_omemo {
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
+        }
+        if {$peerJid eq $accountJid && !$relayed && [dict getdef $r status ""] eq "ok"} {
+            $self NoteResource [xsearch $stanza -get @from] [dict get $r dev] [$self SentAt $peerJid $stanza]
         }
         set r [$self Unshown $stanza $r $peerJid]
         set kind [dict get $r kind]
@@ -5938,7 +5946,6 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
-        if {$peerJid eq $accountJid && $room eq ""} { $self NoteResource $from $sid $when }
         # A message with no body opened live (NoteSignal): no row holds it,
         # and its key is spent. Read again it would fail once the ratchet
         # left its chain, a run's "could not be decrypted" for a receipt
@@ -5949,6 +5956,9 @@ snit::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        if {$peerJid eq $accountJid && $room eq "" && [dict getdef $r status ""] eq "ok"} {
+            $self NoteResource $from $sid $when
+        }
         set r [$self Unshown $msgNode $r $peerJid]
         $self TellRefused $r $peerJid
         return [$self PlainOf $msgNode $r]
