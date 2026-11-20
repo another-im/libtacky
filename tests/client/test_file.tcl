@@ -517,8 +517,42 @@ test file-discover-answer-from-before-a-drop-is-dropped \
     $::_client conn feed [j iq -type result -id $id2 -from $domain {
         j query -ns http://jabber.org/protocol/disco#items {}
     }]
+    # The domain's own disco#info (probed first) answers without uploads.
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from $domain {
+        j query -ns http://jabber.org/protocol/disco#info {}
+    }]
     list $reasked [expr {$id2 ne $id}] $joined $::_svc
 } -result {1 1 0 {old: new:}}
+
+test file-discover-asks-the-account-domain-first \
+    {the account's domain is probed for the upload feature before the disco#items it listed, and once only when it lists itself: an upload service on the VirtualHost itself (Prosody's mod_http_file_share) is found} \
+    {*}$file_env -body {
+    set ::_svc NONE
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {set ::_svc $s}}]
+    $::_client file OnDiscoItems [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#items {
+            j item -jid muc.test.example.com
+            j item -jid test.example.com
+        }
+    }]
+    set first [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $first -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category server -type im
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    set second [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $second -get @id] -from muc.test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j feature -var http://jabber.org/protocol/muc
+        }
+    }]
+    list [xsearch $first -get @to] [xsearch $first query -get ns] [xsearch $second -get @to] \
+        [llength [$::_client conn get_written]] $::_svc
+} -result {test.example.com http://jabber.org/protocol/disco#info muc.test.example.com 3 test.example.com}
 
 # --- two slot services --------------------------------------------------
 
@@ -2604,6 +2638,10 @@ test file-slot-without-a-service-errors {no upload component reaches -onerror} \
     $::_client file DiscoverService [list apply {{s} {}}]
     $::_client file OnDiscoItems [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#items {}
+    }]
+    # The domain itself, probed first, has no upload feature either.
+    $::_client file OnDiscoInfo test.example.com {} [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info { j identity -category server -type im }
     }]
     set ::_why NONE
     $::_client file slot -name a.png -size 10 \

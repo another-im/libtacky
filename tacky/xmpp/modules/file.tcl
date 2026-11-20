@@ -2955,10 +2955,15 @@ snit::type tacky_file {
             foreach cmd $waiters { {*}$cmd "" }
             return
         }
-        set items {}
+        # The account's domain is probed first: Prosody's
+        # mod_http_file_share (and other servers' upload modules) may sit on
+        # the VirtualHost itself, which no disco#items lists (PA2 M7 of
+        # 2026-11-20; Conversations, Gajim and Fluux read it too).
+        set domain [jid domain [$client cget -jid]]
+        set items [list [jid norm $domain]]
         xsearch $stanza query item -script it {
             set ij [xsearch $it -get @jid]
-            if {$ij ne ""} { lappend items $ij }
+            if {$ij ne "" && [jid norm $ij] ni $items} { lappend items $ij }
         }
         $self ProbeNext $items
     }
