@@ -1043,10 +1043,13 @@ snit::type tacky_muc {
     }
 
     # The room's disco#info answered with an error or timed out: asked
-    # again, InfoRetryMs apart, while the room has not answered (what it
-    # vouches for waits on it: TrustsOccupantId). item-not-found and gone
-    # are a room the join creates (asked again once in) or none at all.
-    typevariable InfoRetryMs {5000 30000}
+    # again, InfoRetryMs apart, while we stay in the room and it has not
+    # answered (what it vouches for waits on it: TrustsOccupantId). The
+    # waits grow to half an hour, about 45 minutes in all (RV26 M6: two
+    # tries, 35 s, left a stay that never trusted ids after a slow
+    # answer). item-not-found and gone are a room the join creates (asked
+    # again once in) or none at all.
+    typevariable InfoRetryMs {5000 30000 120000 600000 1800000}
     variable InfoRetryTimers -array {}
 
     method RoomInfoRetry {roomJid stanza} {

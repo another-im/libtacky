@@ -490,6 +490,11 @@ Fixes (the re-review RV26 of 2026-11-20)
   occupant id: a semi-anonymous room without XEP-0421) not seen for 30
   days is dropped (RV18 M6); before, every nick a leaver ever used stayed
   listed, and stored, for good.
+- A room whose disco#info fails is asked again for longer (RV26 M6): 5 s,
+  30 s, 2 min, 10 min and 30 min while we stay, where two tries in 35 s
+  left a slow room's stay never trusting its occupant ids (our other
+  device's messages under another nick read as someone else's). The
+  join's history stored before the answer is not read again.
 
 ## 1.2.25 — 2026-11-20
 

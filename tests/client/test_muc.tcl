@@ -7017,6 +7017,40 @@ test muc-mucsub-room-vouches-for-occupant-ids-once-asked \
         list $before [c muc TrustsOccupantId room@muc.example.com]
     } -result {0 1}
 
+# RV26 M6: the disco#info is asked again with growing waits while we stay.
+test muc-room-info-is-asked-again-with-backoff-while-we-stay \
+    {a room whose disco#info keeps failing is asked again at least four times, each wait longer than the one before} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::InfoRetryMs
+        # The default waits, a thousand times shorter.
+        set ::tacky_muc::InfoRetryMs [lmap ms $saved { expr {max(1, $ms / 1000)} }]
+        try {
+            set grows [expr {[llength $saved] >= 4 && [lsort -integer $saved] eq $saved
+                && [llength [lsort -unique $saved]] == [llength $saved]}]
+            c muc join -jid room@muc.example.com -nick me
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            set asked 0
+            set last ""
+            for {set i 0} {$i < 8} {incr i} {
+                set q [muc_info_query room@muc.example.com]
+                if {$q ne $last} {
+                    incr asked
+                    set last $q
+                    c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+                        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    }]
+                }
+                set ::waited 0
+                after 400 {set ::waited 1}
+                vwait ::waited
+            }
+            list $grows [expr {$asked >= 5}]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {1 1}
+
 # PA1 #10 (the protocol audit of 2026-11-19): XEP-0421 §7, an id is ignored
 # until the room's disco#info announces the feature.
 test muc-occupant-ids-wait-for-the-rooms-disco-info \
