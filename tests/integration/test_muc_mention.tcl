@@ -4,7 +4,9 @@
 # being in it, romeo mentions her by a XEP-0372 reference, and the room's
 # forwarded copy reaches her as message <Mentioned>. ejabberd 26.09 has no
 # such module, nor have Openfire 5.1.2 (`notOpenfire`) and MongooseIM
-# 6.10.0 (`notMongoose`), so the suite is Prosody's.
+# 6.10.0 (`notMongoose`), so that test is Prosody's. The XEP-0513 0.1.1 one
+# (r14, PA1 #4) runs on Prosody and ejabberd: a mention by occupant id in
+# a XEP-0394 markup span passes through the room and names its occupant.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -41,6 +43,21 @@ namespace eval ::test::muc_mention_int {
 
     proc cleanup {} { catch {tacky destroy} }
 
+    proc settle {ms} {
+        set v [namespace current]::settled
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 15000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} { error "never true within $ms ms: $script" }
+            settle 100
+        }
+    }
+
     set common {
         -constraints {withServer notEjabberd notOpenfire notMongoose}
         -setup { ::test::muc_mention_int::setup }
@@ -73,4 +90,35 @@ namespace eval ::test::muc_mention_int {
             set a [set $got]
             list [dict get $a -jid] [dict get $a -nick] [dict get $a -body] [expr {[dict get $a -id] ne ""}]
         } -match glob -result {mmn-*@conference.example.local romeo {juliet: look} 1}
+
+    test muc-mention-int-a-0-1-1-mention-by-occupant-id-names-its-occupant \
+        {romeo mentions juliet, in the room, by the occupant id the room gave her: the 0.1.1 <mention/> goes in a markup span, and her row is a mention of her with that id} \
+        -constraints {withServer notOpenfire notMongoose} \
+        -setup { ::test::muc_mention_int::setup } \
+        -cleanup { ::test::muc_mention_int::cleanup } -body {
+            variable ROMEO
+            variable JULIET
+            set room "m0513-[clock microseconds]@conference.example.local"
+            set c [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            $c muc join -jid $room -nick romeo
+            waitUntil {[$c muc is_joined -jid $room]}
+            wait_call $c muc create_instant -jid $room
+            $jc muc join -jid $room -nick juliet
+            waitUntil {[$jc muc is_joined -jid $room]}
+            waitUntil {[$jc muc my_occupant_id -jid $room] ne ""}
+            waitUntil {[$c muc occupant -jid $room -nick juliet] ne ""}
+            set occ [$jc muc my_occupant_id -jid $room]
+            tacky message send -acc $ROMEO -chat $room?join -body "hey you, look" \
+                -mentions [list [dict create begin 4 end 7 uri xmpp:$room/juliet]]
+            set row ""
+            waitUntil {
+                [set row [lindex [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
+                    if {[::test::helpers::msgText $m] ne "hey you, look"} continue
+                    set m }] 0]] ne ""
+            } 10000
+            set m [lindex [dict get $row mentions] 0]
+            list [dict get $row mentions_me] [dict get $m kind] [expr {[dict get $m occupant_id] eq $occ}] \
+                [dict get $m begin] [dict get $m end]
+        } -result {1 user 1 4 7}
 }
