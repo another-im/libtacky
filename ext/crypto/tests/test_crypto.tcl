@@ -138,6 +138,14 @@ foreach {algo hex} {
 } {
     check "digest $algo of abc is the FIPS vector" {[binary encode hex [tacky::crypto::digest $algo abc]] eq $hex}
 }
+# BLAKE2b (XEP-0414, since 1.2.26): RFC 7693 Appendix A's -512 of "abc",
+# the reference code's -256 of it.
+foreach {algo hex} {
+    blake2b-256 bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319
+    blake2b-512 ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923
+} {
+    check "digest $algo of abc is the RFC 7693 vector" {[binary encode hex [tacky::crypto::digest $algo abc]] eq $hex}
+}
 check "digest sha-256 of nothing is the empty-message digest" \
     {[binary encode hex [tacky::crypto::digest sha-256 ""]] eq "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
 set rc [catch {tacky::crypto::digest md5 abc} msg]

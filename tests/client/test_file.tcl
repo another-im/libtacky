@@ -121,9 +121,21 @@ test file-unicode-url-hashable {non-ASCII URL can be used for the attachment pat
 
 # --- XEP-0300 hashes -----------------------------------------------------
 
-test file-hash-algos {the build computes sha-256, sha-512, sha3-256 and sha3-512} -body {
+test file-hash-algos {the build computes sha-256, sha-512, sha3-256, sha3-512, blake2b-256 and blake2b-512} -body {
     hash_algos
-} -result {sha-256 sha-512 sha3-256 sha3-512}
+} -result {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
+
+# XEP-0414's BLAKE2b (PA1 #17 of r14): RFC 7693 Appendix A's BLAKE2b-512 of
+# "abc", BLAKE2b-256 of it as the reference code gives it.
+test file-hash-check-takes-a-share-hashed-only-in-blake2b \
+    {a share hashed in blake2b-256 or blake2b-512 alone is checked: the right digest is ok, a wrong one a mismatch} -body {
+    set b512 [binary encode base64 [binary decode hex \
+        ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923]]
+    set b256 [binary encode base64 [binary decode hex \
+        bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319]]
+    list [hash_check [list [list blake2b-512 $b512]] abc] [hash_check [list [list blake2b-256 $b256]] abc] \
+        [hash_check [list [list blake2b-256 $b256]] abd] [string length [hash_digest blake2b-256 ""]]
+} -result {ok ok mismatch 32}
 
 test file-hash-check-matches-every-function {a peer's hashes are checked in every function we compute} -body {
     set bytes "the file"
@@ -133,9 +145,9 @@ test file-hash-check-matches-every-function {a peer's hashes are checked in ever
     }
     set bad [lreplace $good 2 2 [list sha3-256 [binary encode base64 [hash_digest sha3-256 other]]]]
     list [hash_check $good $bytes] [hash_check $bad $bytes] \
-        [hash_check [list {blake2b-256 AAAA}] $bytes] [hash_check {} $bytes] \
+        [hash_check [list {md5 AAAA}] $bytes] [hash_check {} $bytes] \
         [hash_check [list {sha-256 not*base64}] $bytes] \
-        [hash_check [concat $good [list {blake2b-256 AAAA}]] $bytes]
+        [hash_check [concat $good [list {md5 AAAA}]] $bytes]
 } -result {ok mismatch unknown unknown mismatch ok}
 
 test file-hash-nodes-reads-the-peers-hashes {the <hash/> children of a node, first per function, empty ones dropped} -body {
@@ -3443,6 +3455,8 @@ test aescbc-parse-wants-96-hex-digits {aescbc_parse reads a 16-byte iv and a 32-
 proc kaidan_cbc_share {plain key iv32 {sha ""}} {
     set url https://upload.example.net:5281/file_share/01a1c0f3/5tguSQyso9
     if {$sha eq ""} { set sha [binary encode base64 [hash_digest sha-256 $plain]] }
+    # Of this plaintext, as Kaidan's was of its own: checked since 1.2.26.
+    set blake [binary encode base64 [hash_digest blake2b-256 $plain]]
     set ct [::tacky::crypto::aes_cbc_encrypt $key [string range $iv32 0 15] $plain]
     set m [j message -from vm-kaidan@example.net/QXmpp~Eth -to user@test.example.com -type chat {
         j body -body $url
@@ -3454,7 +3468,7 @@ proc kaidan_cbc_share {plain key iv32 {sha ""}} {
             j file -ns urn:xmpp:file:metadata:0 {
                 j date
                 j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
-                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body $blake
                 j height -body 240
                 j media-type -body image/png
                 j name -body pic-193013-kaidan.png
@@ -4151,7 +4165,7 @@ test file-download-without-an-advertised-hash-is-unverified {a plain download wh
     set url https://up.test.example.com/h/plain.pdf
     set a [verified_facts $url [land $url "some bytes"]]
     set url2 https://up.test.example.com/h/odd.pdf
-    $::_client file ExpectHashes -url $url2 -hashes {{blake2b-256 AAAA}}
+    $::_client file ExpectHashes -url $url2 -hashes {{md5 AAAA}}
     set ev [land $url2 "other bytes"]
     list $a [dict get $ev -state]/[dict get $ev -verified] \
         [dict get [$::_client file describe -url $url2] verified]

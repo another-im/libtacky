@@ -1,13 +1,15 @@
 //! Digests and what is built on them: HMAC, HKDF and PBKDF2.
 //!
-//! Five hashes are enough for the whole tree: SHA-1 only because SQLCipher's
+//! Seven hashes are enough for the whole tree: SHA-1 only because SQLCipher's
 //! provider table offers it, SHA-256 for HMAC, HKDF and PBKDF2 everywhere
 //! else, SHA-512 for SQLCipher's default KDF (and libomemo-c's fingerprints, once),
-//! and SHA3-256 and SHA3-512 because XEP-0300 names them for the files Tacky
-//! hashes (tackycrypto's `digest`).
+//! and SHA3-256, SHA3-512, BLAKE2b-256 and BLAKE2b-512 because XEP-0300 (by
+//! XEP-0414) names them for the files Tacky hashes (tackycrypto's `digest`).
 
 use std::fmt;
 
+use blake2::Blake2b;
+use blake2::digest::consts::{U32, U64};
 use hmac::Mac;
 use sha1::Sha1;
 use sha2::digest::{FixedOutputReset, Update};
@@ -29,15 +31,26 @@ pub enum Hash {
     Sha3_256,
     /// SHA3-512 (FIPS 202), 64 bytes.
     Sha3_512,
+    /// BLAKE2b (RFC 7693) with a 32-byte digest, unkeyed: XEP-0414's
+    /// `blake2b-256`.
+    Blake2b256,
+    /// BLAKE2b (RFC 7693) with a 64-byte digest, unkeyed: XEP-0414's
+    /// `blake2b-512`.
+    Blake2b512,
 }
+
+/// BLAKE2b at the two sizes XEP-0414 names, each its own parameter block
+/// (the digest length is in it, so BLAKE2b-256 is no truncated -512).
+type Blake2b256 = Blake2b<U32>;
+type Blake2b512 = Blake2b<U64>;
 
 impl Hash {
     /// The digest's size in bytes.
     pub fn output_len(self) -> usize {
         match self {
             Hash::Sha1 => 20,
-            Hash::Sha256 | Hash::Sha3_256 => 32,
-            Hash::Sha512 | Hash::Sha3_512 => 64,
+            Hash::Sha256 | Hash::Sha3_256 | Hash::Blake2b256 => 32,
+            Hash::Sha512 | Hash::Sha3_512 | Hash::Blake2b512 => 64,
         }
     }
 }
@@ -143,6 +156,8 @@ impl Digest {
             Hash::Sha512 => Box::new(Wiped(Sha512::default())),
             Hash::Sha3_256 => Box::new(Wiped(Sha3_256::default())),
             Hash::Sha3_512 => Box::new(Wiped(Sha3_512::default())),
+            Hash::Blake2b256 => Box::new(Wiped(Blake2b256::default())),
+            Hash::Blake2b512 => Box::new(Wiped(Blake2b512::default())),
         };
         Digest(Running { hash, state })
     }
@@ -183,6 +198,15 @@ impl Hmac {
             Hash::Sha512 => Box::new(Wiped(hmac::Hmac::<Sha512>::new_from_slice(key).expect(ANY_KEY))),
             Hash::Sha3_256 => Box::new(Wiped(hmac::Hmac::<Sha3_256>::new_from_slice(key).expect(ANY_KEY))),
             Hash::Sha3_512 => Box::new(Wiped(hmac::Hmac::<Sha3_512>::new_from_slice(key).expect(ANY_KEY))),
+            // BLAKE2b's core is no block-level hash the Hmac type takes;
+            // SimpleHmac is RFC 2104 over the whole digest, its 128-byte
+            // block the same.
+            Hash::Blake2b256 => {
+                Box::new(Wiped(hmac::SimpleHmac::<Blake2b256>::new_from_slice(key).expect(ANY_KEY)))
+            }
+            Hash::Blake2b512 => {
+                Box::new(Wiped(hmac::SimpleHmac::<Blake2b512>::new_from_slice(key).expect(ANY_KEY)))
+            }
         };
         Hmac(Running { hash, state })
     }
@@ -230,6 +254,10 @@ pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], rounds: u32, out: &mut [
         Hash::Sha512 => pbkdf2::pbkdf2_hmac::<Sha512>(password, salt, rounds, out),
         Hash::Sha3_256 => pbkdf2::pbkdf2_hmac::<Sha3_256>(password, salt, rounds, out),
         Hash::Sha3_512 => pbkdf2::pbkdf2_hmac::<Sha3_512>(password, salt, rounds, out),
+        Hash::Blake2b256 => pbkdf2::pbkdf2::<hmac::SimpleHmac<Blake2b256>>(password, salt, rounds, out)
+            .map_err(|_| Error::Length)?,
+        Hash::Blake2b512 => pbkdf2::pbkdf2::<hmac::SimpleHmac<Blake2b512>>(password, salt, rounds, out)
+            .map_err(|_| Error::Length)?,
     }
     Ok(())
 }
@@ -242,7 +270,15 @@ mod tests {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
     }
 
-    const ALL: [Hash; 5] = [Hash::Sha1, Hash::Sha256, Hash::Sha512, Hash::Sha3_256, Hash::Sha3_512];
+    const ALL: [Hash; 7] = [
+        Hash::Sha1,
+        Hash::Sha256,
+        Hash::Sha512,
+        Hash::Sha3_256,
+        Hash::Sha3_512,
+        Hash::Blake2b256,
+        Hash::Blake2b512,
+    ];
 
     // "abc": the one-block examples of FIPS 180-2 appendices A.1, B.1 and C.1
     // (NIST's examples for FIPS 180-4), RFC 6234 §8.4 TEST1.
@@ -259,6 +295,18 @@ mod tests {
     const SHA3_256_EMPTY: &str = "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a";
     const SHA3_512_EMPTY: &str = "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6\
                                   15b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26";
+    // BLAKE2b-512("abc"): RFC 7693 Appendix A. The rest (BLAKE2b-256 of
+    // "abc", both of the empty message and of a million "a") are Python's
+    // hashlib.blake2b with digest_size 32 or 64, the reference code's.
+    const BLAKE2B_512_ABC: &str = "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1\
+                                   7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923";
+    const BLAKE2B_256_ABC: &str = "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319";
+    const BLAKE2B_512_EMPTY: &str = "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419\
+                                     d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce";
+    const BLAKE2B_256_EMPTY: &str = "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8";
+    const BLAKE2B_256_MILLION_A: &str = "0741850f36cba4259628355d1073e24ddb9ca0e1bfac36fd39ae5dc2101e23a4";
+    const BLAKE2B_512_MILLION_A: &str = "98fb3efb7206fd19ebf69b6f312cf7b64e3b94dbe1a17107913975a793f177e1\
+                                         d077609d7fba363cbba00d05f7aa4e4fa8715d6428104c0a75643b0ff3fd3eaf";
     // The empty message: NIST CAVP SHAVS, byte-oriented ShortMsg, Len = 0.
     const SHA1_EMPTY: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
     const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -276,7 +324,7 @@ mod tests {
 
     #[test]
     fn output_len_is_the_digest_size() {
-        assert_eq!(ALL.map(Hash::output_len), [20, 32, 64, 32, 64]);
+        assert_eq!(ALL.map(Hash::output_len), [20, 32, 64, 32, 64, 32, 64]);
         for hash in ALL {
             assert_eq!(digest(hash, b"").len(), hash.output_len());
         }
@@ -290,6 +338,8 @@ mod tests {
             (Hash::Sha512, SHA512_ABC, SHA512_EMPTY),
             (Hash::Sha3_256, SHA3_256_ABC, SHA3_256_EMPTY),
             (Hash::Sha3_512, SHA3_512_ABC, SHA3_512_EMPTY),
+            (Hash::Blake2b256, BLAKE2B_256_ABC, BLAKE2B_256_EMPTY),
+            (Hash::Blake2b512, BLAKE2B_512_ABC, BLAKE2B_512_EMPTY),
         ];
         for (hash, abc, empty) in cases {
             assert_eq!(digest(hash, b"abc"), hex(abc), "{hash:?}");
@@ -309,6 +359,8 @@ mod tests {
             (Hash::Sha512, SHA512_MILLION_A),
             (Hash::Sha3_256, SHA3_256_MILLION_A),
             (Hash::Sha3_512, SHA3_512_MILLION_A),
+            (Hash::Blake2b256, BLAKE2B_256_MILLION_A),
+            (Hash::Blake2b512, BLAKE2B_512_MILLION_A),
         ];
         for (hash, expected) in cases {
             let mut digest = Digest::new(hash);
@@ -341,13 +393,18 @@ mod tests {
     const HMAC_SHA3_256_SAMPLE: &str = "4fe8e202c4f058e8dddc23d8c34e467343e23555e24fc2f025d598f558f67205";
     const HMAC_SHA3_512_SAMPLE: &str = "4efd629d6c71bf86162658f29943b1c308ce27cdfa6db0d9c3ce81763f9cbce5\
                                         f7ebe9868031db1a8f8eb7b6b95e5c5e3f657a8996c86a2f6527e307f0213196";
+    // HMAC over BLAKE2b (RFC 2104 with its 128-byte block) has no published
+    // vector; Python's hmac over hashlib.blake2b is the referee.
+    const HMAC_BLAKE2B_512_2: &str = "6ff884f8ddc2a6586b3c98a4cd6ebdf14ec10204b6710073eb5865ade37a2643\
+                                      b8807c1335d107ecdb9ffeaeb6828c4625ba172c66379efcd222c2de11727ab4";
+    const HMAC_BLAKE2B_256_6: &str = "8211788e2a5a2113c9297ab147e9e0cf0630e83a52f1c7d46241bbe0e1fc7bdc";
 
     #[test]
     fn hmac_known_answers() {
         let key_1 = [0x0b; 20];
         let key_6 = [0xaa; 131];
         let counting: Vec<u8> = (0..64).collect();
-        let cases: [(Hash, &[u8], &[u8], &str); 10] = [
+        let cases: [(Hash, &[u8], &[u8], &str); 12] = [
             (Hash::Sha1, &key_1, HI_THERE, HMAC_SHA1_1),
             (Hash::Sha1, b"Jefe", JEFE, HMAC_SHA1_2),
             (Hash::Sha256, &key_1, HI_THERE, HMAC_SHA256_1),
@@ -358,6 +415,8 @@ mod tests {
             (Hash::Sha512, &key_6, LONG_KEY, HMAC_SHA512_6),
             (Hash::Sha3_256, &counting[..32], SAMPLE, HMAC_SHA3_256_SAMPLE),
             (Hash::Sha3_512, &counting, SAMPLE, HMAC_SHA3_512_SAMPLE),
+            (Hash::Blake2b512, b"Jefe", JEFE, HMAC_BLAKE2B_512_2),
+            (Hash::Blake2b256, &key_6, LONG_KEY, HMAC_BLAKE2B_256_6),
         ];
         for (hash, key, data, expected) in cases {
             assert_eq!(hmac(hash, key, data), hex(expected), "{hash:?} {key:02x?}");
@@ -431,10 +490,15 @@ mod tests {
     const PBKDF2_SHA3_256_1: &str = "94613f3ee2ea730e0b06754f3fc816d4f87c9be9cbd8556b5d59b52330e333a8";
     const PBKDF2_SHA3_512_1: &str = "f7a2684630ec0f81f23abbf606278deeaad1a35053db3c066903d9114ed3fd6e\
                                      44c23dd5bddbe4e81626880cef267ef7dcf13b183194a5530f154ec57f646e2d";
+    // Nor for BLAKE2b: hashlib.pbkdf2_hmac('blake2b') for -512, the same
+    // construction over hmac and blake2b(digest_size=32) for -256.
+    const PBKDF2_BLAKE2B_256_1: &str = "2ae662d8acc3fd98ab694ad1fb998e6edf22153ddaa7ab6b7e659f0f3d4686f2";
+    const PBKDF2_BLAKE2B_512_1: &str = "684e7cc1dd9b241d2c977f38a896645da49b85eb13cf8f5c021efc167aad7993\
+                                        43c06f50e2959de06a0bca80a154457d8e92e70ebdcdb3722dcf9badd6ff1dfb";
 
     #[test]
     fn pbkdf2_known_answers() {
-        let cases: [(Hash, &[u8], u32, &str); 9] = [
+        let cases: [(Hash, &[u8], u32, &str); 11] = [
             (Hash::Sha1, b"password", 1, PBKDF2_SHA1_1),
             (Hash::Sha1, b"password", 4096, PBKDF2_SHA1_4096),
             (Hash::Sha256, b"password", 1, PBKDF2_SHA256_1),
@@ -444,6 +508,8 @@ mod tests {
             (Hash::Sha512, b"password", 4096, PBKDF2_SHA512_4096),
             (Hash::Sha3_256, b"password", 1, PBKDF2_SHA3_256_1),
             (Hash::Sha3_512, b"password", 1, PBKDF2_SHA3_512_1),
+            (Hash::Blake2b256, b"password", 1, PBKDF2_BLAKE2B_256_1),
+            (Hash::Blake2b512, b"password", 1, PBKDF2_BLAKE2B_512_1),
         ];
         for (hash, password, rounds, expected) in cases {
             let mut out = vec![0; expected.len() / 2];

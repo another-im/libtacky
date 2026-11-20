@@ -53,6 +53,10 @@ aes = { version = "0.8", features = ["zeroize"] }
 # but a consumer of the standalone crate resolves its own (review of
 # 2026-10-07, nit 5).
 aes-gcm = { version = "0.10.3", features = ["zeroize"] }
+# BLAKE2b-256 and -512 (RFC 7693), XEP-0414's MUST and SHOULD for file
+# hashes beside SHA-2 and SHA-3 (src/hash.rs, since 1.2.26); the version
+# tacky-core and tacky-keyring already build (argon2's).
+blake2 = "0.10"
 cbc = { version = "0.1", features = ["alloc", "zeroize"] }
 ctr = { version = "0.9", features = ["zeroize"] }
 ghash = { version = "0.5", default-features = false, features = ["zeroize"] }

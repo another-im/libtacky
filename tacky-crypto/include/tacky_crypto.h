@@ -65,12 +65,16 @@ extern "C" {
 #define TACKY_CRYPTO_E_INTERNAL (-6)
 
 /* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
- * SHA3-256 (32) and SHA3-512 (64), the last two for XEP-0300's file hashes. */
+ * SHA3-256 (32), SHA3-512 (64), BLAKE2b-256 (32) and BLAKE2b-512 (64), the
+ * last four for XEP-0300's file hashes (BLAKE2b, RFC 7693, unkeyed, since
+ * 1.2.26). */
 #define TACKY_CRYPTO_SHA1     1
 #define TACKY_CRYPTO_SHA256   2
 #define TACKY_CRYPTO_SHA512   3
 #define TACKY_CRYPTO_SHA3_256 4
 #define TACKY_CRYPTO_SHA3_512 5
+#define TACKY_CRYPTO_BLAKE2B_256 6
+#define TACKY_CRYPTO_BLAKE2B_512 7
 
 /* AES modes, for keys of 16, 24 or 32 bytes and a 16-byte IV:
  * CBC with PKCS#7 padding (libomemo-c's SG_CIPHER_AES_CBC_PKCS5), CBC over

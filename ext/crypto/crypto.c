@@ -85,7 +85,8 @@
  *       The same over a file's bytes, read in 64 KiB pieces, so a large
  *       file is never held in memory whole.
  *       A hash function by its text name: XEP-0300's sha-256, sha-512,
- *       sha3-256, sha3-512 (its MUST and SHOULD functions but BLAKE2), and
+ *       sha3-256, sha3-512, blake2b-256 and blake2b-512 (its MUST and
+ *       SHOULD functions, XEP-0414's; BLAKE2b since 1.2.26), and
  *       sha-1, which SCRAM-SHA-1's StoredKey and the XEP-0114 handshake
  *       need.
  *       Another name is an ARG error, so a caller can ask `digest` itself
@@ -723,6 +724,8 @@ hash_named(Tcl_Obj *obj)
     if (strcmp(name, "sha-512") == 0)  return TACKY_CRYPTO_SHA512;
     if (strcmp(name, "sha3-256") == 0) return TACKY_CRYPTO_SHA3_256;
     if (strcmp(name, "sha3-512") == 0) return TACKY_CRYPTO_SHA3_512;
+    if (strcmp(name, "blake2b-256") == 0) return TACKY_CRYPTO_BLAKE2B_256;
+    if (strcmp(name, "blake2b-512") == 0) return TACKY_CRYPTO_BLAKE2B_512;
     if (strcmp(name, "sha-1") == 0)    return TACKY_CRYPTO_SHA1;
     return 0;
 }

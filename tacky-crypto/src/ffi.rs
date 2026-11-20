@@ -49,6 +49,10 @@ pub const TACKY_CRYPTO_SHA512: c_int = 3;
 pub const TACKY_CRYPTO_SHA3_256: c_int = 4;
 /// [`Hash::Sha3_512`].
 pub const TACKY_CRYPTO_SHA3_512: c_int = 5;
+/// [`Hash::Blake2b256`].
+pub const TACKY_CRYPTO_BLAKE2B_256: c_int = 6;
+/// [`Hash::Blake2b512`].
+pub const TACKY_CRYPTO_BLAKE2B_512: c_int = 7;
 
 /// [`Mode::CbcPkcs7`].
 pub const TACKY_CRYPTO_AES_CBC_PKCS7: c_int = 1;
@@ -79,6 +83,8 @@ fn hash_of(hash: c_int) -> Result<Hash, c_int> {
         TACKY_CRYPTO_SHA512 => Ok(Hash::Sha512),
         TACKY_CRYPTO_SHA3_256 => Ok(Hash::Sha3_256),
         TACKY_CRYPTO_SHA3_512 => Ok(Hash::Sha3_512),
+        TACKY_CRYPTO_BLAKE2B_256 => Ok(Hash::Blake2b256),
+        TACKY_CRYPTO_BLAKE2B_512 => Ok(Hash::Blake2b512),
         _ => Err(TACKY_CRYPTO_E_ARG),
     }
 }
