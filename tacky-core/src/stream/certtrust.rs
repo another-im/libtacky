@@ -316,9 +316,9 @@ impl TrustingVerifier {
     }
 
     /// Accept, for an XMPP client stream, the identities RFC 6120
-    /// §13.7.2.1 names beside the DNS-ID: see [`xmpp_identity`]. Not for a
-    /// WebSocket's or an HTTPS fetch's certificate, which name the URL's
-    /// host.
+    /// §13.7.2.1 names beside the DNS-ID: see `xmpp_identity` below. Not
+    /// for a WebSocket's or an HTTPS fetch's certificate, which name the
+    /// URL's host.
     pub fn with_xmpp_ids(mut self, on: bool) -> Self {
         self.xmpp_ids = on;
         self

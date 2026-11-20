@@ -11,8 +11,9 @@
 //! NFKC is `unicode-normalization`'s. A string of printable ASCII comes back
 //! as it went in.
 //!
-//! The bytes [`tacky_saslprep`] hands out are freed (and zeroed: a password)
-//! by [`tacky_xml_bytes_free`](crate::ffi::xml::tacky_xml_bytes_free).
+//! The bytes [`tacky_saslprep`](crate::ffi::text::tacky_saslprep) hands
+//! out are freed (and zeroed: a password) by
+//! [`tacky_xml_bytes_free`](crate::ffi::xml::tacky_xml_bytes_free).
 
 use std::ffi::c_int;
 use std::ptr;
