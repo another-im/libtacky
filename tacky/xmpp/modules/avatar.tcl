@@ -115,6 +115,12 @@ snit::type tacky_avatar {
     # each {hash type bytes width height}, tried in order when the picked
     # one is not there (NextRendition).
     variable Alternates {}
+    # How many items our own data node was found to keep (OnDataKept), ""
+    # while unknown: a server forcing fewer than our renditions (ejabberd's
+    # force_node_config, max_items 1, which takes the configuration we ask
+    # and keeps its own) has the next publishes of the session send the PNG
+    # alone.
+    variable DataKeeps ""
 
     option -client -readonly yes
 
@@ -200,6 +206,7 @@ snit::type tacky_avatar {
         set VCardAsked [dict create]
         set VCardInFlight {}
         set DataAsked {}
+        set DataKeeps ""
         set UrlQueue {}
         $self CancelVCardRetries
         set ServerConvertsVCard 0
@@ -315,6 +322,10 @@ snit::type tacky_avatar {
             }
         }
         set png [lindex $renditions 0]
+        if {[string is entier -strict $DataKeeps] && $DataKeeps < [llength $renditions]} {
+            jlog inform "avatar publish: the data node keeps $DataKeeps item(s); the PNG alone goes out"
+            set renditions [list $png]
+        }
 
         # Always chain: data IQs -> wait for each result -> metadata IQ.
         # Publishing metadata before the server confirms data storage
@@ -388,6 +399,46 @@ snit::type tacky_avatar {
             $self PublishData $publishCtx [expr {$i + 1}] $tag $command $onerror
             return
         }
+        # Several renditions: whether the node kept them all is read back
+        # from its configuration, since a server may take the max_items we
+        # asked and keep its own (ejabberd's force_node_config); the PNG,
+        # published last, is what such a node holds, and the metadata then
+        # names it alone.
+        if {[llength $renditions] > 1} {
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                    j configure -node urn:xmpp:avatar:data
+                }] -command [mymethod OnDataKept $publishCtx $tag $command $onerror]
+            return
+        }
+        $self PublishMetadata $publishCtx $tag $command $onerror
+    }
+
+    # The data node's configuration after a publish of several renditions:
+    # a max_items under their count leaves the PNG alone in the node (and
+    # in the metadata), and is remembered for the session. No form, or no
+    # number in it, changes nothing.
+    method OnDataKept {publishCtx tag command onerror stanza} {
+        set kept ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach f [xsearch $stanza pubsub configure x field] {
+                if {[xsearch $f -get @var] eq "pubsub#max_items"} {
+                    set kept [string trim [xsearch $f value -get body]]
+                }
+            }
+        }
+        set renditions [dict get $publishCtx renditions]
+        if {[string is entier -strict $kept] && $kept < [llength $renditions]} {
+            jlog inform "avatar publish: the data node keeps $kept item(s), not\
+                [llength $renditions]; the metadata names the PNG alone"
+            set DataKeeps $kept
+            dict set publishCtx renditions [list [dict get $publishCtx png]]
+        }
+        $self PublishMetadata $publishCtx $tag $command $onerror
+    }
+
+    method PublishMetadata {publishCtx tag command onerror} {
+        set renditions [dict get $publishCtx renditions]
         set acc [dict get $publishCtx acc]
         $client emit avatar <Progress> -acc $acc -message "Updating metadata..."
         # The metadata item id is the PNG's SHA-1 (XEP-0084 §4.2).

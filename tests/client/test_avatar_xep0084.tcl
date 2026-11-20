@@ -108,15 +108,17 @@ test avatar-publish-jpeg-carries-its-png \
             -width 64 -height 64 -png $::av_png
         set d1 [av_last]; av_ok
         set d2 [av_last]; av_ok
+        set kept [av_last]; av_ok
         set meta [av_last]; av_ok
         list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hjpg}] \
             [expr {[xsearch $d2 pubsub publish item -get @id] eq $::av_hpng}] \
+            [xsearch $kept pubsub configure -get @node] \
             [expr {[xsearch $meta pubsub publish item -get @id] eq $::av_hpng}] \
             [xsearch $meta pubsub publish item metadata info -gather @type] \
             [expr {[xsearch $meta pubsub publish item metadata info -gather @id] eq [list $::av_hpng $::av_hjpg]}] \
             [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
             [expr {$::av_updates eq [list [list user@test.example.com $::av_hpng]]}]
-    } -result {1 1 1 {image/png image/jpeg} 1 1 1}
+    } -result {1 1 urn:xmpp:avatar:data 1 {image/png image/jpeg} 1 1 1}
 
 # The publish-options of a publish iq, as {var value ...} without FORM_TYPE.
 proc av_options {iq} {
@@ -137,6 +139,7 @@ test avatar-publish-of-two-renditions-asks-the-data-node-to-keep-both \
         c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
         set d1 [av_last]; av_ok
         set d2 [av_last]; av_ok
+        av_ok
         set meta [av_last]; av_ok
         c.conn clear
         c avatar publish -acc user@test.example.com -data $::av_png
@@ -181,6 +184,59 @@ test avatar-publish-reconfigures-a-data-node-that-keeps-one-item \
         list [xsearch $set -get @type] $kept \
             [expr {[xsearch $again pubsub publish item -get @id] eq $::av_hjpg}] [av_options $again]
     } -result {set 2 1 {pubsub#max_items 2}}
+
+# The data node's configuration as the server answers it, max_items $n.
+proc av_config {n} {
+    set req [av_last]
+    c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+            j configure -node urn:xmpp:avatar:data {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden {
+                        j value -body http://jabber.org/protocol/pubsub#node_config
+                    }
+                    j field -var pubsub#max_items { j value -body $n }
+                }
+            }
+        }
+    }]
+    update idletasks
+}
+
+test avatar-publish-names-the-png-alone-when-the-data-node-keeps-one \
+    {a data node that took our max_items and still keeps one item (ejabberd's force_node_config) has the metadata name the PNG alone, and the next publish of the session sends the PNG alone; a node keeping both keeps both infos} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
+        av_ok; av_ok
+        set ask [av_last]
+        av_config 1
+        set meta [av_last]; av_ok
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
+        set only [av_last]; av_ok
+        set meta2 [av_last]; av_ok
+        set n 0
+        foreach w [c.conn get_written] {
+            if {[xsearch $w pubsub publish -get @node] eq "urn:xmpp:avatar:data"} { incr n }
+        }
+        list [xsearch $ask pubsub configure -get @node] \
+            [xsearch $meta pubsub publish item metadata info -gather @type] \
+            [expr {[xsearch $only pubsub publish item -get @id] eq $::av_hpng}] [av_options $only] \
+            [xsearch $meta2 pubsub publish -get @node] \
+            [xsearch $meta2 pubsub publish item metadata info -gather @type] $n
+    } -result {urn:xmpp:avatar:data image/png 1 {} urn:xmpp:avatar:metadata image/png 1}
+
+test avatar-publish-keeps-both-infos-when-the-data-node-keeps-both \
+    {a data node whose configuration keeps two items after a two-rendition publish leaves both infos in the metadata} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
+        av_ok; av_ok
+        av_config 2
+        set meta [av_last]; av_ok
+        xsearch $meta pubsub publish item metadata info -gather @type
+    } -result {image/png image/jpeg}
 
 # The stream's refusal of a stanza over the server's limit (XEP-0478), as
 # the session raises it, in place of the mock conn's write for anything

@@ -200,6 +200,75 @@ namespace eval ::test::avatar_int {
             [dict get $meta width] [dict get $meta height]
     } -result {1 image/png 1 128 128}
 
+    # --- Two renditions: the PNG survives on the data node (PA2 H1) ---
+
+    # The data node's item $id of $jid's avatar as $acc reads it: its bytes,
+    # or "" when the node does not hold it.
+    proc dataItem {acc jid id} {
+        variable TIMEOUT
+        set var [namespace current]::_item_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        [tacky client $acc] iq request -type get -to $jid -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data { j item -id $id }
+            }] -command [list apply {{var stanza} { set $var $stanza }} $var]
+        wait_var $var $TIMEOUT
+        set stanza [set $var]
+        if {[xsearch $stanza -get @type] ne "result"} { return "" }
+        set b64 [xsearch $stanza pubsub items item data -get body]
+        if {$b64 eq ""} { return "" }
+        ::base64::decode $b64
+    }
+
+    # The ids of the <info/>s of $jid's avatar metadata as $acc reads it.
+    proc metadataIds {acc jid} {
+        variable TIMEOUT
+        set var [namespace current]::_meta_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        [tacky client $acc] iq request -type get -to $jid -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:metadata -max_items 1
+            }] -command [list apply {{var stanza} { set $var $stanza }} $var]
+        wait_var $var $TIMEOUT
+        xsearch [set $var] pubsub items item metadata info -gather @id
+    }
+
+    # ejabberd's PEP nodes keep one item by default (node_pep max_items 1),
+    # and the rig forces it for the avatar nodes (force_node_config, as
+    # ejabberd's example configuration does): the JPEG's data item,
+    # published after the PNG, evicted the PNG the metadata names, and
+    # juliet never had the avatar. Now the PNG goes out last and survives,
+    # and the metadata lists only what the node holds: both on Prosody, the
+    # PNG alone where the server keeps one.
+    test avatar-int-jpeg-with-its-png "Romeo publishes a JPEG with its PNG; Juliet gets the PNG, and every rendition the metadata lists is in the data node" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        set jpeg "\xff\xd8\xff\xe0\x00\x10JFIF\x00[string repeat \x07 64]\xff\xd9"
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            set ::test::avatar_int::pubResult ""
+            tacky avatar publish -acc $ROMEO -data $jpeg -type image/jpeg -png $SAMPLE_PNG_RAW \
+                -width 1 -height 1 \
+                -command [list apply {{var result} { set $var 1 }} $pubVar] \
+                -onerror [list apply {{var m} { set ::test::avatar_int::pubResult $m; set $var 1 }} $pubVar]
+            wait_var $pubVar 5000
+        }]
+        set ids [metadataIds $JULIET $ROMEO]
+        set missing {}
+        foreach id $ids {
+            if {[dataItem $JULIET $ROMEO $id] eq ""} { lappend missing $id }
+        }
+        list $::test::avatar_int::pubResult \
+            [expr {[dict get $eventArgs -hash] eq $SAMPLE_PNG_HASH}] \
+            [expr {[tacky avatar data -acc $JULIET -hash $SAMPLE_PNG_HASH] eq $SAMPLE_PNG_RAW}] \
+            [expr {[lindex $ids 0] eq $SAMPLE_PNG_HASH}] \
+            [expr {[dataItem $JULIET $ROMEO $SAMPLE_PNG_HASH] eq $SAMPLE_PNG_RAW}] $missing
+    } -result {{} 1 1 1 1 {}}
+
     # --- Fresh-startup: Juliet loads Romeo's pre-existing avatar on connect ---
 
     test avatar-int-fresh-startup "Juliet loads Romeo's pre-existing avatar via initial PEP push on a fresh connect" {*}$common -body {
