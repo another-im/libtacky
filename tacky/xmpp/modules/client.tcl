@@ -330,7 +330,30 @@ snit::type tacky_client {
             $self TakeOver
             return
         }
+        catch {$conn configure -lang [$self Language]}
         $conn connect
+    }
+
+    # The user's language as a BCP 47 tag: the installation's `language`
+    # setting, else the locale the environment names; "" when neither says
+    # or what they say is no tag. The stream header's xml:lang (conn -lang)
+    # and serverinfo's choice among an operator's texts.
+    method Language {} {
+        set lang ""
+        catch {set lang [$options(-owner) setting get -key language]}
+        if {$lang eq ""} {
+            foreach var {LC_ALL LC_MESSAGES LANG} {
+                if {[info exists ::env($var)] && $::env($var) ne ""} {
+                    set lang $::env($var)
+                    break
+                }
+            }
+            set lang [lindex [split $lang .@] 0]
+            if {$lang in {C POSIX}} { set lang "" }
+        }
+        set lang [string map {_ -} $lang]
+        if {![regexp {^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$} $lang]} { return "" }
+        return $lang
     }
 
     # -- the stream across a tier switch ---------------------------------------
@@ -1306,6 +1329,10 @@ snit::type tacky_client {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $self account change_password $opts(-command) $opts(-onerror)]
+        set why [::tacky_register::PasswordRefusal [$conn status]]
+        if {$why ne ""} {
+            error "The password is not changed: $why"
+        }
 
         set payload [j query -ns jabber:iq:register {
             j username -body [$conn cget -username]

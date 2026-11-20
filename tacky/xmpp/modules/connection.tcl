@@ -190,6 +190,11 @@
 #                          tokens are issued per id, so it is never shared.
 #   -software text         The client's name: XEP-0388 <software/> and the
 #                          Bind 2 <tag/> (backend's -client-name).
+#   -lang tag              The user's language, a BCP 47 tag: xml:lang on the
+#                          stream header (RFC 6120 §4.7.4), so the server's
+#                          error texts come in it; "" for none. The client
+#                          sets it at each connect from the `language`
+#                          setting, else the environment's locale.
 #   -device-name text      XEP-0388 <device/>: what the user sees the session
 #                          as in a session list; the hostname when ""
 #   -fast-token t          XEP-0484: a token to sign in with, tried before
@@ -465,6 +470,12 @@ snit::type bareconn {
         }
     }
 
+    # The session's status (conn's `status`), {} before the first connect.
+    method status {args} {
+        if {$Handle eq ""} { return {} }
+        return [tacky::xmpp::session::status $Handle]
+    }
+
     method Handle {} {
         if {$Handle eq ""} {
             set Handle [tacky::xmpp::session::open -command [mymethod OnEvent] -core $options(-core)]
@@ -579,6 +590,9 @@ snit::type conn {
     # The client's name (backend's -client-name): <software/> in the SASL2
     # user agent and the Bind 2 tag. "" leaves the library's default.
     option -software -default ""
+    # RFC 6120 §4.7.4: the user's language (a BCP 47 tag) as the stream
+    # header's xml:lang; "" for none. Read at each connect.
+    option -lang -default ""
     option -fast-token -default ""
     option -fast-token-mechanism -default ""
     option -fast-token-count -default ""
@@ -837,6 +851,7 @@ snit::type conn {
         set oauth {}
         if {$options(-oauth-token) ne ""} { lappend oauth -oauth-token $options(-oauth-token) }
         if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
+        if {$options(-lang) ne ""} { lappend oauth -lang $options(-lang) }
         tacky::xmpp::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
             -username $options(-username) -password $options(-password) \
@@ -1356,7 +1371,12 @@ snit::type conn {
             auth_error {
                 set msg [dict get $ev reason]
                 set lastError $msg
-                if {[dict get $ev condition] eq "conflict" && $options(-onresourceconflict) ne ""} {
+                # A bind refused with <conflict/>: another resource is the
+                # answer. A stream ended with <conflict/> ("stream error:
+                # conflict ...") that the session gave up on after being
+                # replaced again and again is an auth end like any other.
+                if {[dict get $ev condition] eq "conflict" && $options(-onresourceconflict) ne ""
+                        && ![string match "stream error:*" $msg]} {
                     jlog inform "resource conflict; asking for another resource"
                     {*}$options(-onresourceconflict)
                     return

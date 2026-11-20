@@ -17,6 +17,8 @@ snit::type mock_conn {
 
     # Connection options (stored, not used)
     option -host -default ""
+    # The stream header's xml:lang (client.tcl connect sets it).
+    option -lang -default ""
     # The TCP endpoint as the real conn takes it: "" for port and connect-host
     # is "not named", and with -url "" too the session looks the domain up.
     option -connect-host -default ""
@@ -128,13 +130,17 @@ snit::type mock_conn {
     # absent, as a conn from before they were said, until it does.
     variable mockHeard {}
     method status {args} {
-        set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
+        set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0 \
+            encrypted [dict get $mockTrust encrypted] cert_exception [dict get $mockTrust cert_exception]]
         if {[dict size $mockLink]} { dict set st link $mockLink }
         if {[dict size $mockHeard]} { set st [dict merge $st $mockHeard] }
         return $st
     }
     method set_sm {on} { set smEnabled $on }
     method set_link {link} { set mockLink $link }
+    # What `status` says of the link's protection (client.tcl change_password).
+    variable mockTrust {encrypted 1 cert_exception 0}
+    method set_trust {encrypted exception} { set mockTrust [dict create encrypted $encrypted cert_exception $exception] }
     method set_heard {ms slept} { set mockHeard [dict create last_heard_ms $ms slept $slept] }
 
     # As the real conn: when the stream became ready, 0 when it is not.

@@ -191,6 +191,11 @@ if 0 {
 
 snit::type tacky_roster {
     variable client
+    # The timer of a get held for the server's own features (OnReady), "".
+    variable FeaturesWait ""
+    # How long a get at Ready waits for the server's own post-auth features
+    # when they may still be coming (PostAuthFeaturesUnknown).
+    typevariable FEATURES_WAIT_MS 1500
 
     option -client -readonly yes
 
@@ -199,14 +204,50 @@ snit::type tacky_roster {
         set client $options(-client)
         $client iq handler set jabber:iq:roster [mymethod OnPush]
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self conn:<Features> [mymethod OnFeatures]
+        $client bus subscribe $self <Disconnect> [mymethod StopWaiting]
+        $client bus subscribe $self <Interrupted> [mymethod StopWaiting]
     }
 
     destructor {
+        catch {after cancel $FeaturesWait}
         catch {$client bus unsubscribe $self}
     }
 
+    # The roster get of a new session. RFC 6121 §2.6.1: `ver` MUST NOT go to
+    # a server that did not advertise roster versioning. A session bound
+    # inside SASL2 (XEP-0386 Bind 2) is ready before the server's own
+    # post-authentication features, which Prosody sends right behind the
+    # <success/> and ejabberd after the bind (ejabberd also lists rosterver
+    # before authentication, which the session carries: StreamHas knows at
+    # once). Where it cannot know yet, the get waits for those features, up
+    # to FEATURES_WAIT_MS, and then goes with `ver` when they name
+    # versioning: a get sent at once without it fetched, cleared and
+    # re-announced the whole roster on every Prosody login, and one with it
+    # went to a server that may not version (until 2026-11-20, PA2 L8).
     method OnReady {args} {
+        $self StopWaiting
+        if {[$self StreamHas urn:xmpp:features:rosterver] || ![$self PostAuthFeaturesUnknown]} {
+            $self request
+            return
+        }
+        set FeaturesWait [after $FEATURES_WAIT_MS [mymethod FeaturesCame]]
+    }
+
+    method OnFeatures {args} {
+        if {$FeaturesWait ne ""} { $self FeaturesCame }
+    }
+
+    method FeaturesCame {} {
+        $self StopWaiting
         $self request
+    }
+
+    method StopWaiting {args} {
+        if {$FeaturesWait ne ""} {
+            after cancel $FeaturesWait
+            set FeaturesWait ""
+        }
     }
 
     # The account's store and storage id, where the roster lives as typed rows.
@@ -282,17 +323,11 @@ snit::type tacky_roster {
     # Request roster from server. RFC 6121 2.6.1: `ver` goes only to a
     # server that advertised roster versioning, and it is "" when nothing
     # is stored yet (2.6.2), which asks for the whole roster and a version.
-    #
-    # A session bound inside SASL2 (XEP-0386 Bind 2) is ready before the
-    # server's own post-authentication features, which Prosody sends right
-    # behind the <success/> and ejabberd after the bind, often after this
-    # get. There whether the server versions is unknown, and `ver` is sent
-    # anyway, as a server that does not version ignores it; otherwise
-    # every login fetched, cleared and re-announced the whole roster.
+    # The get at a new session's Ready waits for the server's own features
+    # when they may still be coming (OnReady).
     method request {args} {
         set verAttr {}
-        if {[$self StreamHas urn:xmpp:features:rosterver]
-                || [$self PostAuthFeaturesUnknown]} {
+        if {[$self StreamHas urn:xmpp:features:rosterver]} {
             dict set verAttr -ver [[$self S] roster_version [$self A]]
         }
         $client iq request \

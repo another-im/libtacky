@@ -407,6 +407,25 @@ snit::type tacky_register {
     # The client (client.tcl change_password) fills it from what it knows and
     # sends it once; these two are the protocol half, pure.
 
+    # XEP-0077 §3.3 and §11: a client SHOULD NOT send a password (a change,
+    # or a registration's) unless the stream is encrypted and the server's
+    # certificate is one it verified. Why the session STATUS (the
+    # connection's `status`) is no stream for one, or "" when it is: not
+    # encrypted (-allow-plain on a server without STARTTLS), or a
+    # certificate accepted only by the user's time-limited exception, whose
+    # holder may be anyone on the path; a pinned certificate is verified
+    # (PA2 M2, 2026-11-20). The SASL layer keeps the same rule for the
+    # sign-in (sasl.tcl R3).
+    proc PasswordRefusal {status} {
+        if {![dict getdef $status encrypted 0]} {
+            return "the connection to the server is not encrypted, so no password is sent over it"
+        }
+        if {[dict getdef $status cert_exception 0]} {
+            return "the server's certificate is accepted only by an exception, so no password is sent over it; trust the certificate permanently (pin it) first"
+        }
+        return ""
+    }
+
     # The form an error answer to a password change carries, or "".
     proc PasswordForm {stanza} {
         set x [xsearch $stanza query -ns jabber:iq:register x -ns jabber:x:data -get node]
@@ -759,6 +778,13 @@ snit::type tacky_register_session {
             return
         }
         set filled [::tacky::forms::apply $currentForm $values]
+        if {[dict exists $values password] && [dict get $values password] ne ""} {
+            set why [::tacky_register::PasswordRefusal [$conn status]]
+            if {$why ne ""} {
+                $self FireEvent <Error> -message "Registration refused: $why"
+                return
+            }
+        }
         set submitting 1
         set id [incr idCounter]
         set SubmitId reg-$id

@@ -412,6 +412,50 @@ test client-password-rejected-no-text {a rejected change with no text falls back
     } -result {not-allowed}
 
 
+test client-connect-names-the-users-language-on-the-stream {connect gives the conn the `language` setting as -lang (the stream header's xml:lang, RFC 6120 §4.7.4); none set and no locale, none; a value that is no language tag is not passed on (PA2 L1)} \
+    {*}$pw_common \
+    -body {
+        set saved {}
+        foreach v {LC_ALL LC_MESSAGES LANG} {
+            if {[info exists ::env($v)]} { dict set saved $v $::env($v) }
+            unset -nocomplain ::env($v)
+        }
+        set out {}
+        try {
+            foreach lang {uk "" "en'><x"} {
+                tacky setting set -key language -value $lang
+                $::_client connect
+                lappend out [$::_client.conn cget -lang]
+            }
+            tacky setting set -key language -value ""
+            set ::env(LANG) pt_BR.UTF-8
+            $::_client connect
+            lappend out [$::_client.conn cget -lang]
+        } finally {
+            tacky setting set -key language -value ""
+            foreach v {LC_ALL LC_MESSAGES LANG} { unset -nocomplain ::env($v) }
+            dict for {v x} $saved { set ::env($v) $x }
+        }
+        set out
+    } -result {uk {} {} pt-BR}
+
+test client-password-change-refused-over-an-unprotected-stream \
+    {no password change goes over a stream that is not encrypted, or whose certificate only the user's time-limited exception lets through: the call fails saying why and nothing is written; a pinned or verified certificate is fine (XEP-0077 3.3, PA2 M2)} \
+    {*}$pw_common \
+    -body {
+        set out {}
+        foreach {enc exc} {0 0 1 1} {
+            $::_client.conn set_trust $enc $exc
+            $::_client.conn clear
+            set code [catch {$::_client change_password -password newpass} msg]
+            lappend out $code [llength [$::_client.conn get_written]] \
+                [string match "The password is not changed: *[expr {$enc ? "exception" : "not encrypted"}]*" $msg]
+        }
+        $::_client.conn set_trust 1 0
+        $::_client change_password -password newpass
+        lappend out [xsearch [lindex [$::_client.conn get_written] end] query password -get body]
+    } -result {1 0 1 1 0 1 newpass}
+
 # -- unregister (XEP-0077 <remove/>) -------------------------------------------
 
 test client-unregister-asks-the-server {unregister sends <remove/> to the account's server, with no to (XEP-0077 3.2: none for the entity's own server)} \
