@@ -89,6 +89,69 @@ Host-visible
   digest_file, hmac and pbkdf2 take `blake2b-256` and `blake2b-512`
   (tacky-crypto over the `blake2` crate).
 
+Fixes (the session against RFC 6120, RFC 5802 and XEP-0198/0077; the
+protocol audit of 2026-11-20, PA2)
+- SCRAM SASLpreps the password and the username (RFC 4013 as a query,
+  RFC 5802 §2.2), and so do the XEP-0480 upgrade hashes: a password with
+  a no-break space, a soft hyphen, a ligature, fullwidth or decomposed
+  letters signs in to a server that stored the prepared form (Prosody,
+  ejabberd), where every SCRAM sign-in failed with not-authorized and a
+  -PLUS-only server left no PLAIN to fall back to. When the prepared form
+  differs and is refused, the raw bytes are tried once on the same stream
+  and kept for the session, so an account that signed in before keeps
+  signing in. ASCII passwords go out as before. tacky-core gains
+  `tacky_saslprep` (stringprep's tables, unicode-normalization's NFKC),
+  Tcl `tacky::core::text::saslprep`.
+- A password change, and a registration with a password, are refused
+  over a stream that is not encrypted (`-allow-plain`) or whose
+  certificate only the user's time-limited exception accepts (a pin is
+  fine), the error saying why (XEP-0077 §3.3, §11): the R3 rule the
+  sign-in already kept.
+- A stream the server ends with `<conflict/>` (another session took its
+  place, or a cap on sessions kicked the oldest) is redialled under the
+  backoff with the same resource; the third within five minutes ends
+  with an auth error saying so, not retried until the host connects
+  again. Before, each was an instant redial with a new resource, which
+  against ejabberd's max_user_sessions kicked another of the user's
+  devices each time, for ever. A bind refused with `<conflict/>` still
+  rerolls the resource.
+- SASL's temporary-auth-failure, aborted and malformed-request are no
+  verdict on the credential: under -autoreconnect a conn_error and a
+  redial after the backoff, the fourth in a row final (RFC 6120
+  §6.5.12). Before, an auth backend's hiccup left every reconnecting
+  device "Sign-in refused" until the user acted. not-authorized,
+  credentials-expired, account-disabled and the rest stay final.
+- The reconnect backoff is jittered (each wait drawn from the upper half
+  of its entry; the first retry still within a second), a
+  `<system-shutdown/>` adds up to 20 s more, and the cap on instant
+  failures doubles after the first three in a row instead of holding a
+  foreground session at 5 s for ever (RFC 6120 §3.3).
+- Every stream header carries xml:lang from the user's language (the
+  `language` setting, else the locale), the STARTTLS preamble the core
+  writes included (`tacky_stream_config_t` gains `lang`, the connect
+  dict's key of the same name), so the server's error texts come in it
+  (RFC 6120 §4.7.4).
+- RFC 3921's `<session/>` is asked for after the bind when the server
+  lists it without `<optional/>` (a legacy server refusing the roster
+  until then).
+- A graceful close with stream management on sends a last `<a/>` with
+  the durable count before the footer (XEP-0198 §4), so the server
+  neither resends what was handled nor bounces it to its sender.
+- A resume goes first to the `<enabled location/>` the server named,
+  under see-other-host's rules, and at once to the usual endpoint when
+  that fails (XEP-0198 §3): a cluster's resume no longer lands on another
+  node and fails.
+- The roster get carries `ver` only where the server advertised roster
+  versioning (RFC 6121 §2.6.1 MUST NOT). A Bind 2 session whose server
+  has not said yet waits up to 1.5 s for its own features (Prosody sends
+  them right behind the success) instead of sending `ver` blind.
+- A certificate that verifies against the roots for one of its own
+  DNS-IDs and names the domain as an SRV-ID (`_xmpp-client.` or
+  `_xmpps-client.`) or an XmppAddr is the domain's on an XMPP stream
+  (RFC 6120 §13.7.2.1, RFC 6125), where it failed hostname_mismatch.
+- Through a SOCKS5 proxy the SRV lookup stays skipped (it would leave
+  the proxy); a failed dial of `<domain>:5222` now says the server must
+  be named in the account's host setting.
 Tests
 - test_pins: a pin told again when its message comes later (a quiet
   batch store and live), nothing told for a message no pin names, the
@@ -101,6 +164,19 @@ Tests
   shows on device B live and after B was offline, and a message B sent
   itself, pinned on A by its carbon's stanza-id, is found on B by the
   origin-id beside it (that case fails on the old code on ejabberd 26.09).
+- test_session_sasl: the RFC 4013 examples, SCRAM against a peer
+  holding the prepared password, the raw retry for one holding the raw
+  one, the passing refusals retried and the fourth final, a sign-in
+  starting their count over. test_session_stream: a replaced stream
+  backed off and the third the end, xml:lang on every header and in the
+  connect dict. test_session_liveness: the growing instant-failure cap,
+  the jitter's bounds, the shutdown spread. test_session_sm: the last
+  `<a/>` at close, the resume at the `<enabled location/>`.
+  test_session_bind: RFC 3921's session iq, the stream conflict retried.
+  test_roster_push: no `ver` unadvertised, the Bind 2 wait for the
+  server's features. test_client, test_register: no password over an
+  unprotected stream; the conn's -lang from the setting. tacky-core:
+  saslprep, SRV-ID and XmppAddr, the proxied SRV hint.
 - test_muc: subscribers listed (by nick in a semi-anonymous room), asked
   only where readable, kept by the subscribers node; affiliation lists
   asked by an owner, not by a plain member; the leave grace, a flap, a
