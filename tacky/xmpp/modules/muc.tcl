@@ -2326,7 +2326,7 @@ snit::type tacky_muc {
 
     # Kept, so a module's extension (SetPresenceExtension) sent later
     # carries it too. With neither -show nor -status the room's own is
-    # dropped: it follows our presence again (since 1.2.26).
+    # dropped: it follows our presence again (since 1.3.0).
     method status {args} {
         set custom [expr {[dict exists $args -show] || [dict exists $args -status]}]
         array set opts {-show "" -status ""}
@@ -2373,7 +2373,7 @@ snit::type tacky_muc {
     # place of ours, then, unless $ext is 0, every module's extension
     # elements. Without the presence module (a test's client) only the
     # room's own show and status and the caps. With the installation
-    # setting `room_presence_status` at 0 (unset is 1; since 1.2.26) a room
+    # setting `room_presence_status` at 0 (unset is 1; since 1.3.0) a room
     # gets our show alone: no status text of ours and no XEP-0319 idle
     # time, a room's own `muc status` text still going to that room.
     method OwnChildren {roomJid {ext 1}} {

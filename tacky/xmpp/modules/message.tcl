@@ -15319,7 +15319,7 @@ proc CheckMentions {body mentions} {
 # as libtacky up to 1.2.25 sent it (begin and end where it marks a span; a
 # person by occupantid, else by bare jid, a group by mentions='...#channel'
 # or the role's group), which mod_apush, the Matrix gateway and readers of
-# 0.1.0 take; and, during the move to XEP-0513 0.1.1 (since 1.2.26), beside
+# 0.1.0 take; and, during the move to XEP-0513 0.1.1 (since 1.3.0), beside
 # it the 0.1.1 <mention/> in one XEP-0394 <markup/>, a <span/> per range
 # marked: #occupant with the id, #channel, or the role's group. 0.1.1 names
 # a person by occupant id alone and cannot say a group that marks no span,

@@ -475,7 +475,7 @@ Fixes (the re-review RV26 of 2026-11-20)
   status change still goes at once.
 - New installation setting `room_presence_status` (`0` or `1`, unset is
   `1`; RV26 M4): at 0 rooms get our show alone, no status text and no
-  XEP-0319 idle time, which strangers in an open room see since 1.2.26's
+  XEP-0319 idle time, which strangers in an open room now see since the
   XEP-0045 §7.7 fix. `muc status` with neither show nor status drops the
   room's own and the room follows our presence again (before, a room's
   own status could not be undone).
