@@ -223,7 +223,19 @@ protocol audit of 2026-11-20, PA2)
 - Through a SOCKS5 proxy the SRV lookup stays skipped (it would leave
   the proxy); a failed dial of `<domain>:5222` now says the server must
   be named in the account's host setting.
+- A gateway's room (its service a gateway, XEP-0100) whose autojoin was
+  refused as gone (item-not-found, gone) is no longer left as a deleted
+  room (issue #51: Telegram groups read "deleted" after Telegram was
+  unlinked and linked again, until the app restarted): it is joined
+  again after 30 s, 2 min and 10 min, and every room of that gateway
+  refused for good is joined again at once when the gateway's presence
+  is available again or a registration with it completes. A room's own
+  `<destroy/>` stays final, as do a MUC service's refusals (since 1.3.0).
 Tests
+- test_bookmarks: a gateway's room refused item-not-found joined again at
+  each step of the backoff and then no more, a MUC service's room not; a
+  gateway's refused rooms joined at once on its presence coming back and
+  on a registration with it, another service's and a destroyed room not.
 - test_pins: a pin told again when its message comes later (a quiet
   batch store and live), nothing told for a message no pin names, the
   origin-id published beside the stanza-id and kept from a remote list,

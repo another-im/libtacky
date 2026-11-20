@@ -1011,3 +1011,115 @@ test bookmarks-join-retry-survives-a-resume-not-a-leave \
             lappend out [bm_joining d@muc.example.com]
         }
     } -result {1 0 0 0}
+
+# libtacky #51: a gateway's room (its service identity category gateway)
+# refused item-not-found or gone -- the gateway answering while it loads
+# the user's groups again after a relink, or with the link gone -- is no
+# room deleted: it is joined again after GatewayRetryMs, and every such
+# room of the gateway at once when the gateway is back (its presence
+# available again, a registration with it completed). A MUC service's
+# room and a room's own <destroy/> stay final. GatewayRetryMs is
+# shortened here.
+proc bm_gw_knobs {ms script} {
+    set old $::tacky_bookmarks::GatewayRetryMs
+    set ::tacky_bookmarks::GatewayRetryMs $ms
+    try { uplevel 1 $script } finally { set ::tacky_bookmarks::GatewayRetryMs $old }
+}
+
+# Answer the disco#info asked of service $dom: a gateway when $gw, else a
+# MUC service. "" when none was asked (the answer cached already).
+proc bm_service_info {dom gw} {
+    set q ""
+    foreach st [lreverse [c.conn get_written]] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $dom
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st; break }
+    }
+    if {$q eq ""} { return "" }
+    c.conn feed [j iq -type result -id [xsearch $q -get @id] -from $dom -to user@test.example.com/res {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            if {$gw} { j identity -category gateway -type telegram }
+        }
+    }]
+    update idletasks
+    return $q
+}
+
+# Our join of $jid given up (as muc gives up a join that failed).
+proc bm_unjoin {jid} {
+    catch {c muc CancelJoinTimer $jid}
+    catch {c muc CleanupRoom $jid}
+}
+
+test bookmarks-gateway-room-not-found-is-retried \
+    {an autojoin room of a gateway refused item-not-found is joined again after GatewayRetryMs, each step longer, then no more; a MUC service's room so refused is not} \
+    {*}$bookmarks_common \
+    -body {
+        bm_gw_knobs {40 120 200} {
+            c.conn configure -bound-jid user@test.example.com/res
+            bm_insert -1001@tg.example.com autojoin 1 nick me
+            bm_insert gone@muc.example.com autojoin 1 nick me
+            bm_join_error -1001@tg.example.com item-not-found cancel
+            bm_join_error gone@muc.example.com item-not-found cancel
+            set out [list [expr {[bm_service_info tg.example.com 1] ne ""}] \
+                [expr {[bm_service_info muc.example.com 0] ne ""}]]
+            bm_settle 80
+            lappend out [bm_joining -1001@tg.example.com] [bm_joining gone@muc.example.com]
+            # Refused again: the next step, 120 ms.
+            bm_unjoin -1001@tg.example.com
+            bm_join_error -1001@tg.example.com item-not-found cancel
+            bm_settle 60
+            lappend out [bm_joining -1001@tg.example.com]
+            bm_settle 120
+            lappend out [bm_joining -1001@tg.example.com]
+            # The third step, then nothing.
+            bm_unjoin -1001@tg.example.com
+            bm_join_error -1001@tg.example.com gone cancel
+            bm_settle 260
+            lappend out [bm_joining -1001@tg.example.com]
+            bm_unjoin -1001@tg.example.com
+            bm_join_error -1001@tg.example.com item-not-found cancel
+            bm_settle 260
+            lappend out [bm_joining -1001@tg.example.com]
+        }
+    } -result {1 1 1 0 0 1 1 0}
+
+test bookmarks-gateway-back-joins-its-refused-rooms \
+    {the rooms of a gateway refused for good (registration-required, item-not-found) are joined at once when the gateway's presence is available again, or a registration with it completes; another service's rooms, and a destroyed room, are not} \
+    {*}$bookmarks_common \
+    -body {
+        bm_gw_knobs {60000} {
+            c.conn configure -bound-jid user@test.example.com/res
+            c roster StoreItem [j item -jid tg.example.com -subscription both]
+            foreach r {-1001 -1002 -1003} { bm_insert $r@tg.example.com autojoin 1 nick me }
+            bm_insert members@muc.example.com autojoin 1 nick me
+            c.conn feed [j presence -from tg.example.com -to user@test.example.com]
+            bm_settle 20
+            bm_join_error -1001@tg.example.com registration-required auth
+            bm_join_error -1002@tg.example.com item-not-found cancel
+            bm_join_error -1003@tg.example.com item-not-found cancel
+            bm_join_error members@muc.example.com registration-required auth
+            bm_service_info tg.example.com 1
+            bm_service_info muc.example.com 0
+            # -1003 destroyed meanwhile: its autojoin goes.
+            c bus publish muc:<Destroyed> -jid -1003@tg.example.com
+            set out [lmap r {-1001 -1002 -1003} { bm_joining $r@tg.example.com }]
+            # The gateway unavailable (the unlink), then available (the link again).
+            c.conn feed [j presence -type unavailable -from tg.example.com -to user@test.example.com]
+            bm_settle 20
+            lappend out [lmap r {-1001 -1002} { bm_joining $r@tg.example.com }]
+            c.conn feed [j presence -from tg.example.com -to user@test.example.com]
+            bm_settle 20
+            lappend out [lmap r {-1001 -1002 -1003} { bm_joining $r@tg.example.com }] \
+                [bm_joining members@muc.example.com]
+            # Refused again; then a registration with the gateway completes.
+            foreach r {-1001 -1002} {
+                bm_unjoin $r@tg.example.com
+                bm_join_error $r@tg.example.com registration-required auth
+            }
+            bm_settle 20
+            lappend out [lmap r {-1001 -1002} { bm_joining $r@tg.example.com }]
+            c bus publish search:<Linked> -jid tg.example.com
+            lappend out [lmap r {-1001 -1002} { bm_joining $r@tg.example.com }]
+        }
+    } -result {0 0 0 {0 0} {1 1 0} 0 {0 0} {1 1}}

@@ -697,6 +697,8 @@ snit::type tacky_search {
             return
         }
         $self IfGateway $gw [mymethod LinkedGateway $gw]
+        # The rooms of it a join was refused (bookmarks GatewayBack).
+        $client bus publish search:<Linked> -jid $gw
     }
 
     # {*}$yes when $gw is a gateway: by the domain's discovery when it
