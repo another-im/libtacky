@@ -1067,6 +1067,8 @@ snit::type tacky_bookmarks {
         if {$doLeave && [$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
+        # Left and unbookmarked, the room's people go too (RV26 M5).
+        if {$doLeave} { catch {$client muc ForgetPeople $jid} }
 
         $self Delete $jid
         $client emit bookmarks <Changed> -action remove -jid $jid

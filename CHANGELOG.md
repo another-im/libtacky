@@ -467,7 +467,6 @@ Fixes (the re-review RV26 of 2026-11-20)
   gateway and libtacky up to 1.2.25 read only 0.1.0, so an @all or a role
   mention with a span no longer reached them. A 0.1.0 and a 0.1.1
   mention naming the same over one span read as one.
-
 - A change of our idle time alone (`presence set_idle`) reaches the rooms
   we are in 5 s later, with whatever it is then (RV26 M3): every room
   rebroadcasts our presence to all its occupants, and a host that marks us
@@ -480,6 +479,13 @@ Fixes (the re-review RV26 of 2026-11-20)
   XEP-0045 §7.7 fix. `muc status` with neither show nor status drops the
   room's own and the room follows our presence again (before, a room's
   own status could not be undone).
+- `muc people` keeps no real JID a room no longer shows us (RV26 M5):
+  in a room that is not non-anonymous, once we are no moderator, admin or
+  owner (or it refuses its affiliation lists), the absent lose the JIDs
+  learnt before, in memory and on disk. A destroyed room's people, and a
+  room's whose bookmark is removed with it left, are dropped from the
+  store. An absent member under the nick of someone present whose JID the
+  room hides is listed once.
 
 ## 1.2.25 — 2026-11-20
 

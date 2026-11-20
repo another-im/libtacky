@@ -3577,6 +3577,7 @@ snit::type tacky_muc {
             me [dict create request_voice 0 destroy 0] people {}]
         if {[info exists Hidden($roomJid)]} { return $none }
         set inRoom [expr {[info exists Rooms($roomJid)] || [info exists SubRooms($roomJid)]}]
+        if {[$self SeesRealJids $roomJid] eq "0"} { $self AbsentHideJids $roomJid }
         set roster [$self AbsentOf $roomJid]
         set snap [$self SnapshotOf $roomJid]
         if {!$inRoom && ![dict size $roster] && ![dict size $snap]} { return $none }
@@ -3614,11 +3615,15 @@ snit::type tacky_muc {
         }
         set people {}
         set also [dict create]
-        set here [dict create jid {} occ {} nick {}]
+        set here [dict create jid {} occ {} nick {} hidden {}]
         foreach p $present {
             set id [$self PersonIdentity $p $trusts]
             dict lappend here nick [dict get $p nick]
-            if {[dict get $p jid] ne ""} { dict lappend here jid [dict get $p jid] }
+            if {[dict get $p jid] ne ""} {
+                dict lappend here jid [dict get $p jid]
+            } else {
+                dict lappend here hidden [dict get $p nick]
+            }
             if {$trusts && [dict getdef $p occupant_id ""] ne ""} {
                 dict lappend here occ [dict get $p occupant_id]
             }
@@ -3669,9 +3674,12 @@ snit::type tacky_muc {
             if {($real ne "" && $real eq $myJid)
                     || ($occId ne "" && $occId eq $myOcc)
                     || ($real eq "" && $occId eq "" && $nick ne "" && $nick eq $myNick)} continue
+            # One with a real JID under the nick of someone here whose JID
+            # the room hides is that one.
             if {($real ne "" && $real in [dict get $here jid])
                     || ($occId ne "" && $occId in [dict get $here occ])
-                    || ($real eq "" && $nick ne "" && $nick in [dict get $here nick])} continue
+                    || ($real eq "" && $nick ne "" && $nick in [dict get $here nick])
+                    || ($real ne "" && $nick ne "" && $nick in [dict get $here hidden])} continue
             set ids {}
             if {$real ne ""} { lappend ids j:$real }
             if {$occId ne ""} { lappend ids o:$occId }
@@ -3866,7 +3874,11 @@ snit::type tacky_muc {
     #       kept current by the room's subscribers node (OnSubscriberChanged);
     #   members seen leaving: their nick, occupant id and hats as last shown.
     # An entry with neither an affiliation nor a subscription is dropped.
-    # Nothing here is a real JID the room did not give us.
+    # Nothing here is a real JID the room did not give us, nor one it no
+    # longer shows us: in a room that is not non-anonymous, once we are no
+    # moderator, admin or owner there (or it refuses us its lists), the
+    # entries lose their JIDs (AbsentHideJids). A destroyed room's, and a
+    # room's whose bookmark goes with it left, are dropped (ForgetPeople).
 
     method AbsentOf {roomJid} {
         if {![info exists Absent($roomJid)]} {
@@ -3958,6 +3970,57 @@ snit::type tacky_muc {
         if {![info exists Absent($roomJid)]} return
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] muc_people $roomJid $Absent($roomJid)]]}
+    }
+
+    # The room is gone for us (destroyed, or its bookmark removed with the
+    # room left: bookmarks remove): its people go from memory and the
+    # store (RV26 M5).
+    method ForgetPeople {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists AbsentSaveDue($roomJid)]} {
+            after cancel $AbsentSaveDue($roomJid)
+            unset AbsentSaveDue($roomJid)
+        }
+        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid)
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] muc_people $roomJid]]}
+    }
+
+    # Whether the room shows us its occupants' real JIDs now: 1 in a
+    # non-anonymous room or as its moderator, admin or owner, 0 where it
+    # does not, "" when we cannot tell (not in it, its disco#info not
+    # read).
+    method SeesRealJids {roomJid} {
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]} { return "" }
+        set info [$self InfoOf $roomJid]
+        if {![dict get $info fetched]} { return "" }
+        if {"muc_nonanonymous" in [dict get $info features]} { return 1 }
+        expr {[$self MyOccupantField $roomJid role] eq "moderator"
+            || [$self MyOccupantField $roomJid affiliation] in {owner admin}}
+    }
+
+    # In a room that no longer shows us real JIDs (we lost moderator,
+    # admin or owner, or it refused us its lists), the real JIDs learnt
+    # while it did go from its people (RV26 M5): each entry keeps its nick
+    # and occupant id, and one with neither goes.
+    method AbsentHideJids {roomJid} {
+        set roster [$self AbsentOf $roomJid]
+        set out [dict create]
+        set changed 0
+        dict for {k e} $roster {
+            if {[dict get $e jid] ne ""} {
+                set changed 1
+                dict set e jid ""
+                if {[dict get $e nick] eq "" && [dict get $e occupant_id] eq ""} continue
+            }
+            set nk [AbsentEntryKey $e]
+            if {[dict exists $out $nk]} continue
+            dict set out $nk $e
+        }
+        if {!$changed} { return 0 }
+        set Absent($roomJid) $out
+        $self AbsentSave $roomJid
+        return 1
     }
 
     # {ourBareJid ourNick ourOccupantId} in $roomJid.
@@ -4074,15 +4137,16 @@ snit::type tacky_muc {
         set affil [expr {$joined ? [$self MyOccupantField $roomJid affiliation]
             : [dict getdef $SubRooms($roomJid) affiliation none]}]
         set serial $StreamSerial
+        if {[$self SeesRealJids $roomJid] eq "0" && [$self AbsentHideJids $roomJid]} {
+            $self PeopleChanged $roomJid
+        }
         # A private room's members are asked by FetchMembers already.
         if {[llength [$self RoomReasons $roomJid]]
                 && ($affil in {owner admin}
                     || ($affil eq "member" && "muc_nonanonymous" in $features))} {
             $self members -jid $roomJid -withrefused 1 \
                 -command [mymethod OnAbsentMembers $roomJid $serial] \
-                -onerror [list apply {{room text} {
-                    jlog debug "muc people: $room keeps its affiliation lists: $text"
-                }} $roomJid]
+                -onerror [mymethod OnAbsentMembersRefused $roomJid $serial]
         }
         if {"urn:xmpp:mucsub:0" in $features
                 && ($subbed || $role eq "moderator" || $affil in {owner admin})} {
@@ -4121,6 +4185,16 @@ snit::type tacky_muc {
             }
         }
         if {$changed} { $self PeopleChanged $roomJid }
+    }
+
+    # The room refused all three lists: in a room that is not
+    # non-anonymous, the real JIDs they once gave are not ours to keep.
+    method OnAbsentMembersRefused {roomJid serial text} {
+        jlog debug "muc people: $roomJid keeps its affiliation lists: $text"
+        if {$serial != $StreamSerial} return
+        set info [$self InfoOf $roomJid]
+        if {"muc_nonanonymous" in [dict get $info features]} return
+        if {[$self AbsentHideJids $roomJid]} { $self PeopleChanged $roomJid }
     }
 
     # The subscriber list (mucsub ParseRows: jid "" where the room names a
@@ -5533,6 +5607,7 @@ snit::type tacky_muc {
     # the subscription; what a destroyed room or a ban leaves of the room's
     # subscribed state is dropped here.
     method RoomGone {roomJid reason} {
+        if {$reason eq "destroyed"} { $self ForgetPeople $roomJid }
         if {$reason ne "kicked"} { unset -nocomplain SubRooms($roomJid) }
         if {![$self Subscribed $roomJid]} return
         if {[catch {$self Mucsub OnRoomGone $roomJid $reason} err]} {

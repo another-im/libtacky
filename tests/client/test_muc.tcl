@@ -7266,7 +7266,8 @@ test muc-people-subscribers-asked-only-where-readable {the subscriber list is as
 
 test muc-people-subscriber-node-keeps-the-list {the room's subscribers node adds a subscriber to the absent and takes one away} \
     {*}$muc_people_sub_env -body {
-        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        # Non-anonymous: the node names subscribers by real JID to anyone.
+        muc_join room@muc.example.com me -features [list {*}$::muc_ejabberd_features muc_nonanonymous]
         update idletasks
         mockmucsub::answer_subscribers room@muc.example.com {}
         c muc OnSubscriberChanged room@muc.example.com dave@example.com dave 1
@@ -7308,7 +7309,8 @@ test muc-people-affiliation-lists-asked-by-an-owner {an owner of an open room is
 test muc-people-a-leave-waits-its-grace {someone who leaves is still present, and nothing is told, until the grace is over; a member is absent then, anyone else gone} \
     {*}$muc_people_env -body {
         c muc SetPeopleTimes 60 60000
-        muc_join room@muc.example.com me
+        # Non-anonymous: the room shows us juliet's real JID.
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
         muc_people_occupant romeo participant
         c.conn feed [muc_presence from room@muc.example.com/juliet self 0 \
             role participant affiliation member jid juliet@capulet.lit/balcony]
@@ -7446,6 +7448,87 @@ test muc-people-one-person-by-occupant-id {two occupants with one occupant id th
         set r [muc_people_entry occ:OR]
         list [muc_people_all] [dict get $r also]
     } -result {{{nick:me me participant 1} {occ:OR romeo participant 1}} romeo-phone}
+
+# RV26 M5: what the absent roster keeps, and when it goes.
+proc muc_people_stored {room} {
+    [c store] module_get_text [c account_id] muc_people $room
+}
+
+test muc-people-real-jids-go-when-we-lose-admin \
+    {in a semi-anonymous room, the real JIDs the affiliation lists gave us as its owner go from the absent, in memory and in the store, once we are a plain member: one with a nick stays by nick, one with nothing else goes} \
+    {*}$muc_people_env -body {
+        muc_join own@muc.example.com me -affiliation owner -role moderator
+        c muc AbsentPut own@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        c muc AbsentPut own@muc.example.com {jid benvolio@montague.lit affiliation member}
+        update idletasks
+        set before [lmap x [dict get [c muc people -jid own@muc.example.com] people] { dict get $x key }]
+        c.conn feed [muc_presence from own@muc.example.com/me self 1 role participant affiliation member]
+        set after [lmap x [dict get [c muc people -jid own@muc.example.com] people] {
+            list [dict get $x key] [dict get $x jid] }]
+        update idletasks
+        set stored [muc_people_stored own@muc.example.com]
+        list $before $after [string match *@* $stored] [dict keys $stored]
+    } -result {{nick:me benvolio@montague.lit tybalt@capulet.lit} {{nick:me {}} {nick:Tybalt {}}} 0 nick:Tybalt}
+
+test muc-people-real-jids-stay-in-a-non-anonymous-room \
+    {a non-anonymous room shows everyone the real JIDs, so a member there keeps the JIDs its absent were learnt by} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
+        c muc AbsentPut room@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        lmap x [dict get [c muc people -jid room@muc.example.com] people] { dict get $x key }
+    } -result {nick:me tybalt@capulet.lit}
+
+test muc-people-real-jids-go-when-the-lists-are-refused \
+    {an owner whose three affiliation lists the semi-anonymous room refuses keeps no real JID of its absent} \
+    {*}$muc_people_env -body {
+        muc_join own@muc.example.com me -affiliation owner -role moderator
+        c muc AbsentPut own@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        c.conn clear
+        update idletasks
+        foreach st [c.conn get_written] {
+            if {[xsearch $st -get @to] ne "own@muc.example.com"
+                    || [xsearch $st query -ns http://jabber.org/protocol/muc#admin] eq ""} continue
+            c.conn feed [j iq -type error -from own@muc.example.com -id [xsearch $st -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        dict keys [c muc AbsentOf own@muc.example.com]
+    } -result nick:Tybalt
+
+test muc-people-forgotten-when-the-room-is-destroyed-or-unbookmarked \
+    {a destroyed room's absent leave memory and the store, and so do those of a room whose bookmark is removed with it left} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_join other@muc.example.com me
+        foreach r {room@muc.example.com other@muc.example.com} {
+            c muc AbsentPut $r {jid tybalt@capulet.lit nick Tybalt affiliation member}
+        }
+        update idletasks
+        set before [list [dict size [muc_people_stored room@muc.example.com]] \
+            [dict size [muc_people_stored other@muc.example.com]]]
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy
+                j status -code 110
+            }
+        }]
+        c bookmarks remove -jid other@muc.example.com
+        update idletasks
+        list $before [muc_people_stored room@muc.example.com] [dict size [c muc AbsentOf room@muc.example.com]] \
+            [muc_people_stored other@muc.example.com] [dict size [c muc AbsentOf other@muc.example.com]]
+    } -result {{1 1} {} 0 {} 0}
+
+test muc-people-an-absent-member-under-a-hidden-nick-is-the-one-here \
+    {an absent member known by real JID whose nick is that of someone here whose JID the room hides is that person, listed once} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        c muc AbsentPut room@muc.example.com {jid alice@example.com nick Alice affiliation member}
+        muc_people_occupant Alice participant
+        lmap x [dict get [c muc people -jid room@muc.example.com] people] {
+            list [dict get $x nick] [dict get $x present]
+        }
+    } -result {{Alice 1} {me 1}}
 
 # -- person: who sent a message, as one of the room's people ----------------
 
