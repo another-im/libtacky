@@ -286,6 +286,7 @@ proc ::tacky::xmpp::session::connect {S} {
     # (passing SASL refusals in a row, sasl.tcl Refused; replaced streams,
     # liveness.tcl Ended) is counted from nothing again.
     Set $S auth_transient 0
+    sasl::RawUnborne $S
     liveness::HostDial $S
     session::Dial $S
     liveness::Settle $S
@@ -686,6 +687,9 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
 # `disconnected`; or, with no network, `offline` alone.
 proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
+    # A raw SCRAM retry this dial did not carry to Ready is no verdict on
+    # the account (RV26 M1).
+    if {![Get $S ready]} { sasl::RawUnborne $S }
     if {$relink eq ""} { set relink [Get $S relink] }
     if {[Get $S at_location 0] && ![Get $S ready] && $kind eq "transport"} {
         # The <enabled location/> did not take the resume: forgotten, and the
@@ -1020,6 +1024,8 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     Set $S phase ready
     Set $S last_error ""
     Set $S auth_transient 0
+    # The raw SCRAM retry, if this dial made one, was the account's way in.
+    Set $S scram_raw_trial 0
     liveness::Ready $S
     if {$jid ne "" && !$resumed} { Set $S bound_jid $jid }
     if {[llength $acked]} { sm::EmitAcked $S $acked }

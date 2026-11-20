@@ -1071,6 +1071,21 @@ test sasl-peer-scram-tries-the-raw-password-once-for-an-account-from-before {aga
     cut
 } -result {1 2 1 1 not-authorized 2}
 
+test sasl-peer-scram-a-refused-raw-retry-is-not-kept {a raw retry refused as well leaves nothing behind: the host's next dial, to a peer that stored the prepared password, signs in with it at the first try, where the raw bytes stuck for the life of the session (RV26 M1)} -body {
+    arig::new -password "I\u00ADX"
+    set p [peer -password "wrong"]
+    linked $p
+    set e [wait auth_error]
+    set out [list [dict get $e condition] [llength [lsearch -all -index 0 [$p events] auth]]]
+    cut
+    $p destroy
+    set p [peer -password IX]
+    linked $p
+    lappend out [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] auth]]
+} -cleanup {
+    cut
+} -result {not-authorized 2 1 1}
+
 # The redial the backoff started, opened and up to its pre-auth features.
 proc redialled {ms features} {
     mockstream::advance $ms

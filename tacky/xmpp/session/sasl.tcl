@@ -96,7 +96,9 @@
 # ServerKey} for the configured password, raw 1 for its unprepared bytes
 # (ForgetKeys drops it when the password changes; the session's state goes
 # with destroy), and `scram_raw` 1 when the account signs in with its
-# password and username as they are, not SASLprepped (ScramText, RawRetry).
+# password and username as they are, not SASLprepped (ScramText, RawRetry);
+# `scram_raw_trial` 1 while that word is the raw retry's and not yet borne
+# out by a Ready (session.tcl drops an unborne one, RV26 M1).
 
 package require tacky::core
 
@@ -886,6 +888,18 @@ proc ::tacky::xmpp::session::sasl::KeepKeys {S k keys} {
 proc ::tacky::xmpp::session::sasl::ForgetKeys {S} {
     Set $S scramkeys {}
     Set $S scram_raw 0
+    Set $S scram_raw_trial 0
+}
+
+# The raw retry's word, unless a Ready bore it out: dropped when the dial
+# that tried it ends short of Ready (refused both ways, or cut) and when
+# the host dials, so one refusal for another reason does not leave every
+# later dial hashing the raw bytes (RV26 M1).
+proc ::tacky::xmpp::session::sasl::RawUnborne {S} {
+    if {[Get $S scram_raw_trial 0]} {
+        Set $S scram_raw 0
+        Set $S scram_raw_trial 0
+    }
 }
 
 # RFC 5802 §2.2 / RFC 7677: SCRAM hashes Normalize(password), the RFC 4013
@@ -918,13 +932,15 @@ proc ::tacky::xmpp::session::sasl::Prepared {text} {
 # server that stored the unprepared form): 1, the session's word set to the
 # raw bytes, for the caller to try once more on the same stream (RFC 6120
 # §6.4.5 lets a client retry). The word stays for the session's later dials
-# when that succeeds; a password change drops it (ForgetKeys).
+# once that dial reaches Ready (session.tcl), and goes when it does not
+# (RawUnborne); a password change drops it (ForgetKeys).
 proc ::tacky::xmpp::session::sasl::RawRetry {S kind cond} {
     if {$kind ne "scram" || $cond ne "not-authorized" || [Get $S scram_raw 0]} { return 0 }
     set pw [Cfg $S -password]
     set user [Cfg $S -username]
     if {[Prepared $pw] eq $pw && [Prepared $user] eq $user} { return 0 }
     Set $S scram_raw 1
+    Set $S scram_raw_trial 1
     Log $S "SCRAM refused with the SASLprepped credentials; trying once more with them as they are"
     return 1
 }
