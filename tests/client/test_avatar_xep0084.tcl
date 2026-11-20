@@ -101,7 +101,7 @@ test avatar-a-refusal-without-onerror-is-a-method-error \
     } -result {NONE 1 avatar publish user@test.example.com 1}
 
 test avatar-publish-jpeg-carries-its-png \
-    {a JPEG publish with -png writes the PNG's data item first, then the JPEG's, and metadata named by the PNG's hash with both infos, the PNG first; the PNG is what we cache} \
+    {a JPEG publish with -png writes the JPEG's data item first and the PNG's last (a node keeping one item keeps the PNG), then metadata named by the PNG's hash with both infos, the PNG first; the PNG is what we cache} \
     {*}$av_common -body {
         c.conn clear
         c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg \
@@ -109,14 +109,78 @@ test avatar-publish-jpeg-carries-its-png \
         set d1 [av_last]; av_ok
         set d2 [av_last]; av_ok
         set meta [av_last]; av_ok
-        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hpng}] \
-            [expr {[xsearch $d2 pubsub publish item -get @id] eq $::av_hjpg}] \
+        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hjpg}] \
+            [expr {[xsearch $d2 pubsub publish item -get @id] eq $::av_hpng}] \
             [expr {[xsearch $meta pubsub publish item -get @id] eq $::av_hpng}] \
             [xsearch $meta pubsub publish item metadata info -gather @type] \
             [expr {[xsearch $meta pubsub publish item metadata info -gather @id] eq [list $::av_hpng $::av_hjpg]}] \
             [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
             [expr {$::av_updates eq [list [list user@test.example.com $::av_hpng]]}]
     } -result {1 1 1 {image/png image/jpeg} 1 1 1}
+
+# The publish-options of a publish iq, as {var value ...} without FORM_TYPE.
+proc av_options {iq} {
+    set out {}
+    foreach f [xsearch $iq pubsub publish-options x field] {
+        set var [dict get $f attrs var]
+        if {$var eq "FORM_TYPE"} continue
+        lappend out $var [xsearch $f value -get body]
+    }
+    return $out
+}
+
+test avatar-publish-of-two-renditions-asks-the-data-node-to-keep-both \
+    {a JPEG publish with its PNG asks pubsub#max_items 2 on both data items, beside the access model, and the metadata nothing of max_items; a PNG alone asks no max_items (ejabberd's PEP nodes keep one item, and the second evicted the PNG)} \
+    {*}$av_common -body {
+        c vcard set_visibility -level contacts
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
+        set d1 [av_last]; av_ok
+        set d2 [av_last]; av_ok
+        set meta [av_last]; av_ok
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_png
+        set p1 [av_last]
+        list [av_options $d1] [av_options $d2] [av_options $meta] [av_options $p1]
+    } -result {{pubsub#access_model presence pubsub#max_items 2} {pubsub#access_model presence pubsub#max_items 2} {pubsub#access_model presence} {pubsub#access_model presence}}
+
+test avatar-publish-reconfigures-a-data-node-that-keeps-one-item \
+    {a data node refusing max_items 2 with precondition-not-met is configured to keep 2 and the item published again with the options} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
+        set d1 [av_last]
+        c.conn feed [j iq -type error -id [xsearch $d1 -get @id] {
+            j error -type modify {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }]
+        update idletasks
+        set get [av_last]
+        c.conn feed [j iq -type result -id [xsearch $get -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node urn:xmpp:avatar:data {
+                    j x -ns jabber:x:data -type form {
+                        j field -var FORM_TYPE -type hidden {
+                            j value -body http://jabber.org/protocol/pubsub#node_config
+                        }
+                        j field -var pubsub#max_items { j value -body 1 }
+                    }
+                }
+            }
+        }]
+        update idletasks
+        set set [av_last]
+        av_ok
+        set again [av_last]
+        set kept {}
+        foreach f [xsearch $set pubsub configure x field] {
+            if {[dict get $f attrs var] eq "pubsub#max_items"} { set kept [xsearch $f value -get body] }
+        }
+        list [xsearch $set -get @type] $kept \
+            [expr {[xsearch $again pubsub publish item -get @id] eq $::av_hjpg}] [av_options $again]
+    } -result {set 2 1 {pubsub#max_items 2}}
 
 # The stream's refusal of a stanza over the server's limit (XEP-0478), as
 # the session raises it, in place of the mock conn's write for anything
@@ -137,13 +201,13 @@ proc av_unlimit {} {
 }
 
 test avatar-publish-over-the-stream-limit-answers-onerror \
-    {a JPEG over the stream's limit, published after its PNG was confirmed, is never written and answers -onerror with the refusal, once; nothing is cached} \
+    {a PNG over the stream's limit, published after its JPEG was confirmed, is never written and answers -onerror with the refusal, once; nothing is cached} \
     {*}$av_common -body {
         av_limit 2048
         c.conn clear
         set ::errs {}
-        set big "\xff\xd8\xff\xe0[string repeat \x02 3000]"
-        c avatar publish -acc user@test.example.com -data $big -type image/jpeg -png $::av_png \
+        set big "\x89PNG\r\n\x1a\n[string repeat \x02 3000]"
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $big \
             -onerror {apply {{m} { lappend ::errs $m }}}
         set d1 [av_last]
         av_ok
@@ -152,7 +216,7 @@ test avatar-publish-over-the-stream-limit-answers-onerror \
         after 100 {set ::av_idle 1}
         vwait ::av_idle
         av_unlimit
-        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hpng}] $n \
+        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hjpg}] $n \
             [llength $::errs] [string match "*over the 2048 this stream's server accepts*" [lindex $::errs 0]] \
             $::av_updates
     } -result {1 1 1 1 {}}
@@ -249,6 +313,82 @@ test avatar-reader-asks-by-id-when-the-newest-item-is-another-rendition \
             [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
             [c avatar data -hash $::av_hjpg]
     } -result {1 1 {}}
+
+# A data-node answer from $from to $req holding item $id with $bytes.
+proc av_data_answer {from req id bytes} {
+    c.conn feed [j iq -type result -from $from -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:avatar:data {
+                j item -id $id {
+                    j data -ns urn:xmpp:avatar:data -body [binary encode base64 $bytes]
+                }
+            }
+        }
+    }]
+}
+
+test avatar-reader-takes-the-jpeg-when-the-data-node-kept-only-it \
+    {metadata naming a PNG and a JPEG, from a data node whose newest (and only) item is the JPEG, gives the JPEG rendition as the avatar at once: its hash, its type, its bytes, one <Update>} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]] \
+            [list -id $::av_hjpg -type image/jpeg -bytes [string length $::av_jpg] -width 64 -height 64]]]
+        set req [av_last]
+        av_data_answer alice@example.com $req $::av_hjpg $::av_jpg
+        set n [llength [c.conn get_written]]
+        set m [c avatar metadata -jid alice@example.com]
+        list $n [expr {[dict get $m hash] eq $::av_hjpg}] [dict get $m type] [dict get $m width] \
+            [expr {[c avatar data -hash $::av_hjpg] eq $::av_jpg}] \
+            [expr {$::av_updates eq [list [list alice@example.com $::av_hjpg]]}]
+    } -result {1 1 image/jpeg 64 1 1}
+
+test avatar-reader-asks-the-next-rendition-when-the-png-item-is-not-found \
+    {when the PNG asked for by id answers item-not-found, the next rendition the metadata lists is asked for by its id and becomes the avatar; when none is left nothing more is asked} \
+    {*}$av_common -body {
+        set other "\x47\x49\x46\x38[string repeat \x03 30]"
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]] \
+            [list -id $::av_hjpg -type image/jpeg -bytes [string length $::av_jpg]]]]
+        set req [av_last]
+        # The newest item is neither rendition (a third client's leftover).
+        av_data_answer alice@example.com $req [::sha1::sha1 -hex $other] $other
+        set byPng [av_last]
+        c.conn feed [j iq -type error -from alice@example.com -id [xsearch $byPng -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set byJpg [av_last]
+        av_data_answer alice@example.com $byJpg $::av_hjpg $::av_jpg
+        set n [llength [c.conn get_written]]
+        list [expr {[xsearch $byPng pubsub items item -get @id] eq $::av_hpng}] \
+            [expr {[xsearch $byJpg pubsub items item -get @id] eq $::av_hjpg}] $n \
+            [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hjpg}] \
+            [expr {$::av_updates eq [list [list alice@example.com $::av_hjpg]]}]
+    } -result {1 1 3 1 1}
+
+test avatar-reader-gives-up-when-no-rendition-is-in-the-data-node \
+    {item-not-found for the PNG and then for the JPEG asks nothing more and announces no avatar} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]] \
+            [list -id $::av_hjpg -type image/jpeg -bytes [string length $::av_jpg]]]]
+        set other "\x47\x49\x46\x38[string repeat \x03 30]"
+        set req [av_last]
+        av_data_answer alice@example.com $req [::sha1::sha1 -hex $other] $other
+        foreach k {1 2} {
+            set q [av_last]
+            c.conn feed [j iq -type error -from alice@example.com -id [xsearch $q -get @id] {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        list [llength [c.conn get_written]] $::av_updates \
+            [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
+    } -result {3 {} 1}
 
 # The backend's http module, faked: the download asked for, answered with $::av_http.
 proc av_fake_backend {args} {
