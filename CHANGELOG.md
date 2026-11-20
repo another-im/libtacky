@@ -293,6 +293,59 @@ Tests
   the room's archive), test_mds (a reply on one device reads the chat for
   the others).
 
+Fixes (the protocol audit PA2 of 2026-11-20)
+- An avatar published with a second rendition (a JPEG beside the PNG)
+  shows on ejabberd again. Its PEP nodes keep one item by default, so
+  the JPEG's data item evicted the PNG the metadata names and every
+  contact saw a letter tile. The data items now ask the node to keep as
+  many items as there are renditions (`pubsub#max_items`, beside the
+  access model; a node configured otherwise is reconfigured) and go out
+  the PNG last, so a node that keeps one keeps the PNG; where the server
+  still keeps one (ejabberd's force_node_config takes our configuration
+  and keeps its own), the metadata names the PNG alone and the rest of
+  the session publishes the PNG alone. A reader whose
+  fetch of the named rendition finds nothing takes the next rendition
+  the metadata lists, by its id, and a newest item that is another
+  listed rendition is that rendition at once.
+- HTTP upload discovery asks the account's domain itself first, then
+  the items it lists: an upload service on the VirtualHost (Prosody's
+  mod_http_file_share) is found. Before, every file send failed "no
+  upload service advertised by server" there.
+- A subscription request carries our nick (XEP-0172), our published
+  nick or else our vCard NICKNAME, when the host gives none: add,
+  subscribe, accepting a request (the ask back), an accepted invitation
+  and a gateway's user. Other clients showed a bare address on the
+  request. Broadcast presence still carries none.
+- A Jingle call initiate with no XEP-0353 proceed of ours (a plain
+  Jingle caller) is refused service-unavailable, as file transfers are,
+  instead of unknown-session ("session does not exist" for a fresh sid).
+  A group call's leg (`<muji/>`) and actions for an unknown sid stay
+  unknown-session.
+- An OMEMO 2 1:1 envelope without the `<from/>` affix (a SHOULD) opens;
+  a present wrong one is still refused, and a room's envelope still
+  needs it. Before, such a sender's every message read as undecryptable.
+- A XEP-0215 STUN/TURN service listed without a port is used at its
+  type's default (3478, or 5349 for stuns/turns) instead of dropped.
+- An OMEMO 0.3 heartbeat carries the `<store/>` hint 0.3 asks for, so an
+  offline device takes its ratchet step from its archive; OMEMO 2
+  heartbeats stay unstored.
+
+Tests (the protocol audit fixes)
+- test_avatar_xep0084: publish order and max_items, a reconfigured data
+  node, a node that keeps one (PNG alone in the metadata and after), the
+  JPEG taken when the node kept only it, the next rendition by id after
+  item-not-found, giving up when none is there. The rig's test_avatar
+  (Prosody and ejabberd): a JPEG with its PNG reaches the contact, and
+  every rendition the metadata lists is in the data node.
+  test_file: the domain probed first. test_roster: our nick on
+  subscribes by default, the vCard fallback; the rig's
+  test_subscription_one_action: the request carries the published nick.
+  test_calls,
+  test_calls_tier, test_calls_media, test_calls_category,
+  test_calls_group: the initiate refusal. test_sce and fixtures/sce: a 1:1 envelope without from, a
+  group one refused (new vector no_from_groupchat). test_extdisco_timeout:
+  default ports. test_omemo: the 0.3 heartbeat stored, the OMEMO 2 one not.
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed
