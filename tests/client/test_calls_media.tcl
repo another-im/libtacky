@@ -1310,7 +1310,7 @@ test media-session-accept-twice-is-out-of-order {a second session-accept is out 
     } -result {{unexpected-request out-of-order} 1}
 
 test media-crossing-initiate-with-the-higher-sid-loses \
-    {an initiate for a sid we never saw, crossing ours to the same resource, is a tie-break when its sid is higher, unknown-session when lower} \
+    {an initiate for a sid we never saw, crossing ours to the same resource, is a tie-break when its sid is higher, service-unavailable when lower} \
     {*}$media_env -body {
         set sid [media_caller]
         mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
@@ -1318,7 +1318,7 @@ test media-crossing-initiate-with-the-higher-sid-loses \
         set higher [media_jingle_error [calls_last_written]]
         c.conn feed [media_session_initiate "tk-" $::MEDIA_PEER]
         list $higher [media_jingle_error [calls_last_written]]
-    } -result {{conflict tie-break} {item-not-found unknown-session}}
+    } -result {{conflict tie-break} {service-unavailable {}}}
 
 # -- Hold and mute (XEP-0167 session-info) --
 

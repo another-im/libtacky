@@ -168,7 +168,7 @@ test category-a-strangers-description-info-is-unknown-session \
     } -result {{error unknown-session} camera {}}
 
 test category-a-strangers-initiate-for-our-call-changes-nothing \
-    {a session-initiate naming our call's sid from someone else, refused unknown-session, neither sets the call's category nor its focus (audit 2026-11-02 W3-4)} \
+    {a session-initiate naming our call's sid from someone else, refused service-unavailable, neither sets the call's category nor its focus (audit 2026-11-02 W3-4)} \
     {*}$cat_env -body {
         cat_callee tk-c8
         set st [cat_initiate tk-c8 1 slides]
@@ -180,7 +180,7 @@ test category-a-strangers-initiate-for-our-call-changes-nothing \
         list [cat_error [calls_last_written]] [dict get [cat_row tk-c8] category] \
             [cat_screen_events] [dict get [c.calls conference_info -sid tk-c8] focus] \
             [lmap e [calls_events] { if {[lindex $e 0] ne "<ConferenceInfo>"} continue; set e }]
-    } -result {{error unknown-session} camera {} 0 {}}
+    } -result {{error {}} camera {} 0 {}}
 
 test category-the-peers-initiate-names-its-screen \
     {a session-initiate whose video description carries slides (XEP-0507's example's first content) starts the call with CallRow.category screen} \

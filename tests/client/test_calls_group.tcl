@@ -142,13 +142,13 @@ test calls-group-leg-inbound-admitted {an initiate naming a call groupcall admit
     } -result [list {result {}} [list -room $ROOM -peer $BOB -sid bob-sid -video 0] \
         $ROOM incoming 1 {}]
 
-test calls-group-leg-inbound-refused {an initiate groupcall refuses, or one naming no room, is an unknown session} \
+test calls-group-leg-inbound-refused {an initiate groupcall refuses is an unknown session; one with no <muji/> is a plain call we never proceeded to, refused service-unavailable} \
     {*}$leg_env -body {
         set ::accept_answer ""
         c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
         c.conn feed [leg_initiate bob-sid2 $BOB "" si2]
         list [leg_answer si1] [leg_answer si2] [llength $::accept_asked] [llength [c.calls list]]
-    } -result {{error item-not-found} {error item-not-found} 1 0}
+    } -result {{error item-not-found} {error service-unavailable} 1 0}
 
 test calls-group-leg-held-then-taken-up {a held initiate waits unanswered with its sender's candidates, and is taken up whole} \
     {*}$leg_env -body {

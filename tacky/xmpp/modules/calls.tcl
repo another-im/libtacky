@@ -3770,16 +3770,23 @@ snit::type tacky_calls {
         # JMI is mandatory: a session-initiate must be preceded by our
         # own <proceed>. Otherwise the user never agreed to ring and
         # we reject the IQ — the call never existed locally.
-        # A sender that isn't our peer gets the same answer as an unknown
-        # sid, so a guessed sid can't be confirmed.
+        # The refusal is service-unavailable (XEP-0166 §6.3.2's immediate
+        # error for a session we will not take, as jinglefile answers), not
+        # unknown-session, which says the sid was a session once (§8): a
+        # plain-Jingle caller (Psi, Pidgin, older Gajim, a gateway) read
+        # "session does not exist" for a fresh sid (PA2 M10 of 2026-11-20).
+        # A group call's leg (<muji room/>) groupcall refuses stays
+        # unknown-session, as its peers expect (the file header). A sender
+        # that isn't our peer gets the same answer as a sid we never saw,
+        # so a guessed sid can't be confirmed.
         if {![$self PeerMatches $sid $from]} {
             # Crossing initiates (XEP-0166 §7.2.16, no session yet): an
             # initiate of ours in flight to the same resource and this one
             # with the higher sid, i;octet, loses to ours. The lower one
             # would win by the XEP, but a session nobody here agreed to
-            # ring is still not one (JMI above), so it is unknown-session
-            # like any other -- unless it is a group call's leg, which
-            # groupcall admits, refuses or holds (OpenGroupLeg).
+            # ring is still not one (JMI above), so it is refused like any
+            # other -- unless it is a group call's leg, which groupcall
+            # admits, refuses or holds (OpenGroupLeg).
             if {[$self CrossesOurInitiate $sid $from]} {
                 $self IqError $stanza tie-break
                 return
@@ -3788,7 +3795,8 @@ snit::type tacky_calls {
                 held   { return }
                 opened {}
                 default {
-                    $self IqError $stanza unknown-session
+                    set muji [llength [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0]]
+                    $self IqError $stanza [expr {$muji ? "unknown-session" : "service-unavailable"}]
                     return
                 }
             }

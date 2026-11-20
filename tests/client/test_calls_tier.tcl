@@ -343,7 +343,7 @@ test calltier-room-call-initiate-is-refused {a group call's initiate (muji) is a
             [dict exists [calls_state] tk-t9]
     } -result {error unknown-session 0}
 
-test calltier-file-transfer-initiate-is-refused {a Jingle file transfer's initiate is an unknown session in the call tier: there is no jinglefile to take it} \
+test calltier-file-transfer-initiate-is-refused {a Jingle file transfer's initiate is refused service-unavailable in the call tier, as jinglefile refuses one it will not take: there is no jinglefile to take it} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/res -id ft1 {
@@ -357,8 +357,9 @@ test calltier-file-transfer-initiate-is-refused {a Jingle file transfer's initia
             }
         }]
         set r [calls_last_iq]
-        list [xsearch $r -get @type] [xsearch $r error * -ns urn:xmpp:jingle:errors:1 -get tag]
-    } -result {error unknown-session}
+        list [xsearch $r -get @type] [xsearch $r error * -ns urn:xmpp:jingle:errors:1 -get tag] \
+            [xsearch $r error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+    } -result {error {} service-unavailable}
 
 test calltier-a-chat-message-goes-nowhere {a chat message to the call tier is dropped quietly: no answer, no event, no call} \
     {*}$tier_env -body {

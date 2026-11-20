@@ -477,15 +477,15 @@ test calls-ringing-binds-to-peer {only the called account's resources may report
     } -result [list 1 {<Ringing> -sid SID}]
 
 test calls-session-initiate-hides-unknown-sid \
-    {a guessed sid and a wrong sender get the same answer} \
+    {an initiate with no JMI proceed of ours (a plain-Jingle call) is refused service-unavailable, not unknown-session, and a wrong sender for a live sid gets the same answer, so a guessed sid is never confirmed} \
     {*}$calls_env -body {
         calls_accepted tk-in8 $::PEER
         c.conn feed [calls_session_iq session-initiate tk-nosuch $::PEER]
         set unknown [calls_jingle_error [calls_last_written]]
         c.conn feed [calls_session_iq session-initiate tk-in8 stranger@example.com/x]
         set stranger [calls_jingle_error [calls_last_written]]
-        list $unknown $stranger
-    } -result {{item-not-found unknown-session} {item-not-found unknown-session}}
+        list $unknown $stranger [dict exists [calls_state] tk-nosuch]
+    } -result {{service-unavailable {}} {service-unavailable {}} 0}
 
 # -- IQ ordering --
 
