@@ -68,6 +68,24 @@ test extdisco-answer-before-timeout-wins {an answer in time resolves with its se
         set ::ed_got
     } -result {stun:stun.example.com:3478}
 
+test extdisco-a-service-without-a-port-is-at-its-types-default \
+    {XEP-0215 only recommends a port: a stun or turn service without one is handed out at 3478, a stuns or turns one at 5349, its transport kept; a port that is not one still leaves the service out} \
+    {*}$extdisco_common \
+    -body {
+        c extdisco fetch -command {apply {{s} { lappend ::ed_got $s }}}
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $req -get @id] {
+            j services -ns urn:xmpp:extdisco:2 {
+                j service -type stun -host stun.example.com
+                j service -type turn -host turn.example.com -transport udp -username u -password p
+                j service -type turns -host turn.example.com -transport tcp -username u -password p
+                j service -type stuns -host stun.example.com
+                j service -type stun -host bad.example.com -port x
+            }
+        }]
+        lindex $::ed_got 0
+    } -result {stun:stun.example.com:3478 turn:u:p@turn.example.com:3478?transport=udp turns:u:p@turn.example.com:5349?transport=tcp stuns:stun.example.com:5349}
+
 # -- Credentials (XEP-0215 §3.3), expiry and the cache --
 
 proc ed_services {req script} {

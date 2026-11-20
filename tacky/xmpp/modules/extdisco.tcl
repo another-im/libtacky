@@ -286,10 +286,18 @@ snit::type tacky_extdisco {
         set transport [xsearch $svcNode -get @transport]
         set username  [xsearch $svcNode -get @username]
         set password  [xsearch $svcNode -get @password]
-        if {$host eq "" || $port eq ""} { return "" }
+        if {$host eq ""} { return "" }
         switch -- $type_ {
             stun - stuns - turn - turns {}
             default { return "" }
+        }
+        # XEP-0215 §3 only recommends a port: a service without one is at
+        # its type's default (RFC 7064/7065: 3478, and 5349 over TLS), which
+        # the URL names so every ICE stack reads it the same (PA2 L14 of
+        # 2026-11-20; before, such a service was dropped and calls behind
+        # NAT went without STUN/TURN).
+        if {$port eq ""} {
+            set port [expr {$type_ in {stuns turns} ? 5349 : 3478}]
         }
         # The server's words become parts of a URL: a port that is not a
         # port, a transport that is not one, or a host with a character
