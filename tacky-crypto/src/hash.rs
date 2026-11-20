@@ -19,7 +19,27 @@ use sha3::{Sha3_256, Sha3_512};
 use crate::Error;
 
 /// The hash functions offered. [`Hash::output_len`] is the digest size.
+///
+/// Non-exhaustive: more may come (BLAKE2b came in 1.2.26), so a `match`
+/// outside this crate needs a wildcard arm and does not compile without
+/// one:
+///
+/// ```compile_fail
+/// use tacky_crypto::hash::Hash;
+/// fn name(h: Hash) -> &'static str {
+///     match h {
+///         Hash::Sha1 => "sha-1",
+///         Hash::Sha256 => "sha-256",
+///         Hash::Sha512 => "sha-512",
+///         Hash::Sha3_256 => "sha3-256",
+///         Hash::Sha3_512 => "sha3-512",
+///         Hash::Blake2b256 => "blake2b-256",
+///         Hash::Blake2b512 => "blake2b-512",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Hash {
     /// SHA-1, 20 bytes: SQLCipher's `SQLCIPHER_HMAC_SHA1` alone.
     Sha1,
