@@ -133,8 +133,9 @@ def verify(data, frm, to, groupchat=False):
     if 'rpad' not in seen:
         return 'NO_RPAD'
     if 'from' not in seen:
-        return 'NO_FROM'
-    if bare(seen['from'].get('jid')) != bare(frm):
+        if groupchat:
+            return 'NO_FROM'
+    elif bare(seen['from'].get('jid')) != bare(frm):
         return 'FROM_MISMATCH'
     if 'to' in seen:
         if bare(seen['to'].get('jid')) != bare(to):
@@ -192,6 +193,7 @@ vectors = [
     ])), R, J, False),
     ('no_rpad', slix(envelope([body('x')], rpad=None)), R, J, False),
     ('no_from', slix(envelope([body('x')], frm=None)), R, J, False),
+    ('no_from_groupchat', slix(envelope([body('x')], to=ROOM, frm=None)), R, ROOM, True),
     ('spoofed_from', slix(envelope([body('x')], frm='mallory@evil.lit')), R, J, False),
     ('wrong_to', slix(envelope([body('x')], to='nurse@capulet.lit')), R, J, False),
     ('pm_turned_groupchat', slix(envelope([body('x')], to=None)), R, ROOM, True),

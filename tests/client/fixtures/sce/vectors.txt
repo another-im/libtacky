@@ -15,7 +15,8 @@ no_to_1to1|romeo@montague.lit|juliet@capulet.lit|0|ok|{jabber:client}body;time=1
 extra_affix|romeo@montague.lit|juliet@capulet.lit|0|ok|{jabber:client}body;time=1791619200
 server_elements|romeo@montague.lit|juliet@capulet.lit|0|ok|{jabber:client}body;{urn:xmpp:sid:0}origin-id;time=1791619200
 no_rpad|romeo@montague.lit|juliet@capulet.lit|0|NO_RPAD|
-no_from|romeo@montague.lit|juliet@capulet.lit|0|NO_FROM|
+no_from|romeo@montague.lit|juliet@capulet.lit|0|ok|{jabber:client}body;time=1791619200
+no_from_groupchat|romeo@montague.lit|verona@rooms.capulet.lit|1|NO_FROM|
 spoofed_from|romeo@montague.lit|juliet@capulet.lit|0|FROM_MISMATCH|
 wrong_to|romeo@montague.lit|juliet@capulet.lit|0|TO_MISMATCH|
 pm_turned_groupchat|romeo@montague.lit|verona@rooms.capulet.lit|1|NO_TO|
