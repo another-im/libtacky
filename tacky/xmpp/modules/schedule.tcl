@@ -809,9 +809,14 @@ snit::type tacky_schedule {
                 set key [WireKey $fwd]
                 if {$fwd ne "" && $key ne "" && $key ne [dict getdef $row _wirekey ""]
                         && $key ne [WireKey [$self StoredStanza $lchat $loid]]} {
-                    # Changed by another device: its new payload.
+                    # Changed by another device: its new payload, under
+                    # the timestamp the host knows the row by (RowFromWire
+                    # makes one afresh for an origin-id that is no number).
                     set fresh [$self RowFromWire $lchat $loid $fwd]
-                    if {$fresh ne ""} { set row $fresh }
+                    if {$fresh ne ""} {
+                        dict set fresh timestamp [dict get $row timestamp]
+                        set row $fresh
+                    }
                 }
                 $db eval {UPDATE scheduled_message SET schedule_id = $id, scheduler = $entity,
                           at_us = $at, state = $state, error = $error, msg = $row,

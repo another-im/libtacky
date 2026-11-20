@@ -443,6 +443,30 @@ test schedule-another-devices-item-is-listed-on-its-headline {an item another de
             [dict get $row origin_id] [dict get $row server_status]
     } -result {S9 {from the phone} 1 777 scheduled}
 
+# Until the fix of RV26 L17 a row another device changed was made afresh,
+# its timestamp now for an origin-id that is no number (a UUID), so the
+# host's handle for it named nothing any more.
+test schedule-another-devices-change-keeps-the-rows-timestamp \
+    {an item of another device's with a UUID origin-id, changed there, is listed with its new text and the timestamp it had, by which edit still finds it} \
+    {*}$sch_env -body {
+        sch_ready
+        set at [expr {[clock microseconds] + $hour}]
+        set oid 3f1c0e9a-7b2d-4e51-9a6f-0c2b8d4e1f00
+        foreach {text what} {"from the phone" added "fixed on the phone" changed} {
+            dict set ::fs::Items S9 [dict create to alice@example.com type chat at $at status scheduled error "" \
+                msg [j message -ns jabber:client -to alice@example.com -type chat -id $oid {
+                    j origin-id -ns urn:xmpp:sid:0 -id $oid
+                    j body -body $text
+                }]]
+            ::fs::headline alice@example.com S9 $what
+            set row [lindex [sch_list alice@example.com] 0]
+            lappend seen [dict get $row timestamp] [dict get $row content body]
+            after 2
+        }
+        set edited [sch_call edit -chat alice@example.com -timestamp [lindex $seen 0] -body "from here"]
+        list [expr {[lindex $seen 0] == [lindex $seen 2]}] [lindex $seen 3] [lindex $edited 0]
+    } -result {1 {fixed on the phone} ok}
+
 test schedule-a-changed-from-anyone-but-the-scheduler-is-ignored {a <changed/> headline from an entity that is neither our server nor a gateway we are registered with is ignored before anything is asked: no disco#info, no list, to it or to the domains it names} \
     {*}$sch_env -body {
         set ::fs::Schedulers {test.example.com 86400 evil.example 86400}

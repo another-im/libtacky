@@ -399,6 +399,8 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
   device, a chat only older clients read) is read up to the newest message
   of ours the catch-up brings, once the node's answer is in; with an item or
   a read point of its own, a message of ours moves nothing (M11).
+- A scheduled message another device changed keeps its timestamp here, so
+  `schedule edit`, `cancel` and `send_now` by it still find it (L17).
 
 ## 1.2.25 — 2026-11-20
 
