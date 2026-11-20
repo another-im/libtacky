@@ -424,6 +424,12 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   no longer stands for a pinned message a device lacks (RV26 L15).
 - A pin keeps at most four `<also/>` ids, and a room we are neither in
   nor have bookmarked is not asked for its pins (RV26 L16).
+- An OMEMO 2 key exchange without the `<from/>` affix that would make a
+  session where there was none, under an identity key pinned for another
+  bare JID, is refused (the sce placeholder) and leaves no session (RV26
+  M2): a server could send a contact's first exchange on as someone
+  else's, and the contact's text read as theirs. A from-less message
+  under a session there is still opens. Test: test_omemo.
 - C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
   bytes (LP64) with `lang` at its end, and the struct has no size or
   version field, so a host that fills it itself (an out-of-tree consumer

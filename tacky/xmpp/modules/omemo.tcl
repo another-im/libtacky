@@ -4020,6 +4020,30 @@ snit::type tacky_omemo {
     # What a read moved goes back (Unwrap): a key exchange's store and
     # session from $kept, a plain message's chain from $sessBefore, which is
     # all a plain message has ($kept is a key exchange's alone).
+    # Whether identity key $key (pinOf) is pinned for a device of a bare
+    # JID other than $jid.
+    method KeyPinnedElsewhere {jid key} {
+        dict for {j devs} $Devs {
+            if {$j eq $jid} continue
+            dict for {dev row} $devs {
+                if {[dict getdef $row key ""] eq $key} { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # Whether the SCE envelope $bytes carries a <from/> affix; 1 when it
+    # does not parse (OpenEnvelope refuses it then).
+    proc EnvelopeNamesSender {bytes} {
+        if {[catch {::tacky::xmpp::sce::parse $bytes} env]} { return 1 }
+        foreach c [dict get $env children] {
+            if {[dict get $c tag] eq "from" && [dict get $c ns] in [list "" $::tacky::xmpp::sce::NS]} {
+                return 1
+            }
+        }
+        return 0
+    }
+
     method UndoMove {jid dev p kept sessBefore} {
         if {$kept ne ""} {
             lassign $kept storeBytes sessBytes
@@ -4298,6 +4322,23 @@ snit::type tacky_omemo {
             dict set d status payload
         } else {
             dict set d plaintext $pt
+        }
+        # XEP-0384's <from/> affix is a SHOULD, and an envelope without it
+        # opens (sce unwrap); but then nothing the ratchet vouches for names
+        # the sender, and a key exchange that makes a session where there
+        # was none could be another's sent on under this JID (an unknown
+        # key-share: a server replays alice's first exchange to us as
+        # mallory's, and alice's text reads as mallory's). One whose
+        # identity key is pinned under another bare JID is refused, and
+        # nothing it moved stays (RV26 M2); a message under a session there
+        # is, or a key exchange with <from/>, is read as before.
+        if {$kex && [lindex $kept 1] eq "" && $p eq "v2" && !$relayed
+                && [dict get $d status] eq "ok" && ![dict getdef $d is_key_transport 0]
+                && [$self KeyPinnedElsewhere $jid $key]
+                && ![EnvelopeNamesSender [dict get $d plaintext]]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            jlog warn "OMEMO v2 from $jid/$dev: a key exchange without <from/> under an identity key pinned for another JID; refused"
+            return [dict replace $d status unattributed sender_fingerprint $key]
         }
         if {[dict get $d status] eq "ok"} { set row [$self Active $row $when] }
         if {$row ne [$self Row $jid $dev]} {
@@ -5658,6 +5699,7 @@ snit::type tacky_omemo {
                 return [Result dropped "" $fp $p $dev]
             }
             no_session { return [Failed crypto $fp $p $dev] }
+            unattributed { return [Failed sce $fp $p $dev] }
             not_for_us - unlisted - no_key - payload - crypto { return [Failed $status $fp $p $dev] }
         }
         return {}

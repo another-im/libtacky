@@ -4008,6 +4008,62 @@ test omemo-v2-archived-envelope-too-old-is-told {an archived envelope whose <tim
     } -result [list {[OMEMO] Message refused: written for another conversation} \
         [list [list romeo@montague.lit sce]]]
 
+# RV26 M2: a 1:1 envelope may leave out <from/> (a SHOULD), but then
+# nothing inside the encryption names the sender, and a key exchange that
+# makes a session where there was none can be sent on under another JID
+# (an unknown key-share): one whose identity key is pinned under another
+# bare JID is refused, and the session it would have made is not kept.
+proc ::test::omemo::fromless {text} {
+    set env [::tacky::xmpp::sce::wrap [list [j body -ns jabber:client -body $text]] \
+        -to $::test::omemo::JBARE -from $::test::omemo::ROMEO]
+    dict set env children [lmap c [dict get $env children] {
+        if {[dict get $c tag] eq "from"} continue
+        set c
+    }]
+    ::tacky::xmpp::sce::serialize $env
+}
+
+proc ::test::omemo::sendsAs {from enc} {
+    variable JULIET; variable JBARE
+    j message -from $from -to $JULIET -type chat -id m[incr ::test::omemo::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode $enc]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemo::seq -by $JBARE
+    }
+}
+
+test omemo-v2-envelope-without-from-is-read {an envelope without <from/> opens, from the key exchange that makes the session and under the session after it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        c clear
+        c feed [::test::omemo::sendsAs $::test::omemo::ROMEO/garden \
+            [dict get [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::fromless first]] enc]]
+        c feed [::test::omemo::sendsAs $::test::omemo::ROMEO/garden \
+            [dict get [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::fromless second]] enc]]
+        lindex [::test::omemo::readAs] 0
+    } -result {first second}
+
+test omemo-v2-fromless-key-exchange-under-another-jid-is-refused {a key exchange without <from/> sent on as mallory's, its identity key pinned under romeo, is the sce placeholder and leaves mallory no session} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        c feed [::test::omemo::sendsAs $::test::omemo::ROMEO/garden \
+            [dict get [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::fromless "romeo's own"]] enc]]
+        # Romeo starts a session afresh (a new pre-key), and his next
+        # exchange reaches juliet as mallory's.
+        $::R heal $::test::omemo::JBARE [c omemo device_id] v2
+        c clear
+        set enc [dict get [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::fromless "to juliet"]] enc]
+        c feed [::test::omemo::sendsAs mallory@evil.lit/x $enc]
+        set got [list {*}[::test::omemo::readAs] [c omemo Session mallory@evil.lit $::test::omemo::RDEV v2]]
+        # Romeo's own copy still opens: the pre-key was not spent.
+        c clear
+        c feed [::test::omemo::sendsAs $::test::omemo::ROMEO/garden $enc]
+        lappend got [::test::omemo::bodies]
+    } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce {} {{to juliet}}}
+
 test omemo-v2-envelope-for-someone-else-is-refused {an envelope written for another recipient, delivered to juliet, is refused} \
     {*}$common -body {
         ::test::omemo::up
