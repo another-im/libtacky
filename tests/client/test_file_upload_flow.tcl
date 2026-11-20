@@ -525,11 +525,15 @@ test file-upload-started-with-no-stream-is-not-timed-until-it-is-back \
     } -result {{active {}} {done {}}}
 
 test file-upload-unanswered-discovery-is-not-kept \
-    {a disco#items that gets an error (the IQ's own timeout) fails the upload saying so, and the next upload asks again} \
+    {a disco#items that gets an error (the IQ's own timeout) and a domain without uploads fail the upload saying so, and the next upload asks again} \
     {*}$upf_env -body {
         upf_upload [upf_file pic.png 64]
         upf_answer [upf_request http://jabber.org/protocol/disco#items] error {
             j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        # The domain itself is still asked (RV26 L11), and has none.
+        upf_answer [upf_request http://jabber.org/protocol/disco#info] result {
+            j query -ns http://jabber.org/protocol/disco#info {}
         }
         set first [upf_last]
         $::_client conn clear

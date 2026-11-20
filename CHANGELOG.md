@@ -437,6 +437,9 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
 - A contact's avatar metadata listing many renditions the data node does
   not hold is tried by id for at most four besides the one picked (RV26
   L10), not one ask per `<info/>`.
+- HTTP upload discovery asks the account's domain itself when the
+  server's disco#items fails (RV26 L11); what that does not find is still
+  not kept for the session.
 - C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
   bytes (LP64) with `lang` at its end, and the struct has no size or
   version field, so a host that fills it itself (an out-of-tree consumer

@@ -2944,15 +2944,18 @@ snit::type tacky_file {
     }
 
     method OnDiscoItems {stanza} {
-        # No answer (the IQ's own deadline, a refusal): nothing is known
-        # about the server, so nothing is kept for the session -- a timeout
-        # read as "no items" used to fail every upload "no upload service"
-        # until the next reconnect. The waiters hear "" and say why.
+        # No answer (the IQ's own deadline, a refusal): the domain itself
+        # is still asked (RV26 L11: an upload service on the VirtualHost
+        # needs no item), but what is not found is not kept for the session
+        # -- a timeout read as "no items" used to fail every upload "no
+        # upload service" until the next reconnect. The waiters hear "" and
+        # say why (OnDomainInfo).
         if {[xsearch $stanza -get @type] eq "error"} {
             set ProbeError [dict get [stanza_error $stanza] condition]
-            set waiters $ServiceWaiters
-            set ServiceWaiters {}
-            foreach cmd $waiters { {*}$cmd "" }
+            set domain [jid norm [jid domain [$client cget -jid]]]
+            $client iq request -type get -to $domain \
+                -payload [j query -ns $DISCO_INFO] \
+                -command [mymethod IfProbe $ProbeGen OnDomainInfo $domain]
             return
         }
         # The account's domain is probed first: Prosody's
@@ -2966,6 +2969,20 @@ snit::type tacky_file {
             if {$ij ne "" && [jid norm $ij] ni $items} { lappend items $ij }
         }
         $self ProbeNext $items
+    }
+
+    # The domain's disco#info after a disco#items that failed: its upload
+    # service resolves the probe; none leaves nothing kept and the waiters
+    # hearing "" (ProbeError says why).
+    method OnDomainInfo {domain stanza} {
+        $self Consider $domain $stanza
+        if {$Candidate ne ""} {
+            $self ServiceResolved $Candidate $CandidateMax
+            return
+        }
+        set waiters $ServiceWaiters
+        set ServiceWaiters {}
+        foreach cmd $waiters { {*}$cmd "" }
     }
 
     # Probe the components one at a time, all of them: the first with the
@@ -2989,6 +3006,13 @@ snit::type tacky_file {
     # its items like any component (since 1.2.11; a gateway may advertise
     # uploads on its users' JIDs alone, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
+        $self Consider $jidProbed $stanza
+        $self ProbeNext $rest
+    }
+
+    # What $jidProbed's disco#info $stanza makes of it: the transient
+    # service (Candidate) or the personal one (StorageJid), or nothing.
+    method Consider {jidProbed stanza} {
         if {[llength [xsearch $stanza query feature @var $NS]] > 0
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {
             set max [$self ReadMaxFileSize $stanza]
@@ -3002,7 +3026,6 @@ snit::type tacky_file {
                 set CandidateMax $max
             }
         }
-        $self ProbeNext $rest
     }
 
     # XEP-0363 §3: the limit is the max-file-size of the XEP-0128 form

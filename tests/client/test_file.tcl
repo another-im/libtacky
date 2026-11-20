@@ -554,6 +554,48 @@ test file-discover-asks-the-account-domain-first \
         [llength [$::_client conn get_written]] $::_svc
 } -result {test.example.com http://jabber.org/protocol/disco#info muc.test.example.com 3 test.example.com}
 
+# RV26 L11: a disco#items the server refuses or never answers still leaves
+# the domain itself to ask (Prosody's mod_http_file_share on the
+# VirtualHost); what is not found then is not kept, as before.
+proc file_items_error {} {
+    set items [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $items -get @id] -from test.example.com {
+        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+test file-discover-items-error-still-asks-the-domain \
+    {a refused disco#items still asks the account's domain, whose upload service is found} \
+    {*}$file_env -body {
+    set ::_svc NONE
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {set ::_svc $s}}]
+    file_items_error
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    list [xsearch $info -get @to] [xsearch $info query -get ns] $::_svc
+} -result {test.example.com http://jabber.org/protocol/disco#info test.example.com}
+
+test file-discover-items-error-without-a-domain-service-is-not-kept \
+    {a refused disco#items and a domain without uploads answer "" and keep nothing: the next upload asks again} \
+    {*}$file_env -body {
+    set ::_svc {}
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {lappend ::_svc first:$s}}]
+    file_items_error
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {}
+    }]
+    set before [llength [$::_client conn get_written]]
+    $::_client file DiscoverService [list apply {{s} {lappend ::_svc second:$s}}]
+    list $::_svc [expr {[llength [$::_client conn get_written]] - $before}]
+} -result {first: 1}
+
 # --- two slot services --------------------------------------------------
 
 proc file_seed_two_services {} {
