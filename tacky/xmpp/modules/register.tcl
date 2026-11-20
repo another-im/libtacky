@@ -771,6 +771,15 @@ snit::type tacky_register_session {
     }
 
     method Submit {values} {
+        # Before any proof of work: one solved for a submit the stream
+        # cannot carry is wasted (RV26 L5).
+        if {[dict exists $values password] && [dict get $values password] ne ""} {
+            set why [::tacky_register::PasswordRefusal [$conn status]]
+            if {$why ne ""} {
+                $self FireEvent <Error> -message "Registration refused: $why"
+                return
+            }
+        }
         if {$PowLabel ne "" && ![dict exists $values SHA-256]} {
             # The answer is computed, not typed: hold the submit until the
             # digest matches, then come back here with it filled in.
@@ -782,13 +791,6 @@ snit::type tacky_register_session {
             return
         }
         set filled [::tacky::forms::apply $currentForm $values]
-        if {[dict exists $values password] && [dict get $values password] ne ""} {
-            set why [::tacky_register::PasswordRefusal [$conn status]]
-            if {$why ne ""} {
-                $self FireEvent <Error> -message "Registration refused: $why"
-                return
-            }
-        }
         set submitting 1
         set id [incr idCounter]
         set SubmitId reg-$id

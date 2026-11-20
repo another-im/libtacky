@@ -691,6 +691,24 @@ test reg-pow-submit-solves-and-sends {submit finds sha256(<server-jid><counter>)
             [string match "*a" [::sha2::sha256 -hex $solution]]
     } -result {set alice 9876543210 1 1}
 
+test reg-pow-refused-over-an-unprotected-stream-before-solving {a registration that cannot go over the stream is refused at the submit, before any proof of work is solved: no "Solving" <Progress>, <Error> says why, nothing is written (RV26 L5)} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow a]
+        $::_mock_conn clear
+        set ::_mock_trust {encrypted 0 cert_exception 0}
+        set ::_events {}
+        tacky register submit -values {username alice password secret}
+        set ev [lsearch -inline -index 0 $::_events <Error>]
+        set out [list [llength [lsearch -all -index 0 $::_events <Progress>]] \
+            [string match "Registration refused: *" [dict get [lrange $ev 1 end] -message]] \
+            [llength [$::_mock_conn get_written]]]
+        unset ::_mock_trust
+        set out
+    } -result {0 1 0}
+
 test reg-pow-no-field-no-solving {a form without the field submits at once, as before} \
     {*}$common \
     -body {
