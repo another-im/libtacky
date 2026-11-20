@@ -59,7 +59,10 @@ if 0 {
                                       its XEP-0115 {node ver}
         $client caps addFeature VAR - advertise VAR (the disco module's
                                       `feature`, on the entity itself)
-        $client caps discoFor $ver  - get cached identity + features for a ver hash
+        $client caps discoFor $ver ?$fullJid?
+                                    - get cached identity + features for a ver
+                                      hash (or what $fullJid answered of itself
+                                      for a hash we do not do: JidOnly)
         $client caps peerHas $bareJid $wanted
                                     - 1 when one online resource resolved to
                                       caps holding every feature in the list
@@ -216,6 +219,7 @@ snit::type tacky_caps {
     }
 
     destructor {
+        after cancel $ResendDue
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
         foreach a $Aliases2 { catch {$client disco unalias $a} }
@@ -296,7 +300,15 @@ snit::type tacky_caps {
     }
 
     # The entity's own answer changed: the ver is stale, and the old node#ver
-    # is no longer ours to describe.
+    # is no longer ours to describe. On a client our presence goes out again
+    # with the new ver (XEP-0115 §6.1), once for however many changes the
+    # turn makes (a setting that adds a form and a feature, a module
+    # turning on), so peers and the server's PEP (+notify) learn it; before
+    # 1.2.26 only tune did, and every other change waited for an unrelated
+    # presence (the protocol audit of 2026-11-19, L10). The rooms we are in
+    # hear of it from muc's own <DiscoChanged>.
+    variable ResendDue ""
+
     method OnDiscoChanged {node} {
         if {$node ne ""} return
         set cachedVer ""
@@ -308,6 +320,20 @@ snit::type tacky_caps {
         }
         foreach a $Aliases2 { catch {$client disco unalias $a} }
         set Aliases2 {}
+        if {$Identity ne "" && $ResendDue eq ""} {
+            set ResendDue [after idle [mymethod ResendPresence]]
+        }
+    }
+
+    method ResendPresence {} {
+        set ResendDue ""
+        # Before the first session (and after a close) there is nothing to
+        # resend: the bind says the ver as it then is.
+        if {![$client has presence]
+                || [catch {$client conn state} state] || $state in {"" disconnected}} return
+        if {[catch {$client presence resend} err]} {
+            jlog warn "caps: our presence with the new ver was not sent: $err"
+        }
     }
 
     # -- the server's features (its own disco#info) -----------------------
@@ -325,6 +351,11 @@ snit::type tacky_caps {
     variable ServerQuery ""
 
     method OnReady {args} {
+        # A fresh session: the vers peers named to the last one, and what
+        # their full JIDs answered (JidInfo), are of a session that is gone.
+        set LastVers {}
+        array unset JidInfo
+        array unset JidAsked
         ::tacky::disco::ask $client [jid domain [$client cget -jid]] [mymethod OnServerDisco]
     }
 
@@ -336,6 +367,8 @@ snit::type tacky_caps {
         set Wanted {}
         set Strangers {}
         set LastVers {}
+        array unset JidInfo
+        array unset JidAsked
         array unset Others
         set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
@@ -673,12 +706,21 @@ snit::type tacky_caps {
         list [xsearch $stanza c -ns $capsNs -get @node] [xsearch $stanza c -ns $capsNs -get @ver]
     }
 
-    # Cached identity and features for a verification hash, or {} if unknown.
-    method discoFor {ver} {
+    # Cached identity and features for a verification hash, or {} if
+    # unknown; with $fullJid, what that JID answered of itself for a hash
+    # we do not do (JidOnly), when the ver is the one it was asked under.
+    method discoFor {ver {fullJid ""}} {
         if {$ver eq ""} {
             return {}
         }
-        set row [$self Cached $ver]
+        if {$fullJid ne "" && [info exists JidInfo($fullJid)]
+                && [dict get $JidInfo($fullJid) ver] eq $ver} {
+            set row $JidInfo($fullJid)
+        } elseif {[string match jid:* $ver]} {
+            return {}
+        } else {
+            set row [$self Cached $ver]
+        }
         if {$row ne ""} {
             set identity [PreferredIdentity [dict get $row identities]]
             return [dict merge $identity [dict create features [dict get $row features]]]
@@ -895,6 +937,16 @@ snit::type tacky_caps {
 
     method OnPresence {stanza} {
         set from [xsearch $stanza -get @from]
+        if {[array size JidInfo] && [xsearch $stanza -get @type] in {unavailable error}} {
+            if {[jid valid $from] && [jid resource $from] eq ""} {
+                set bare [jid norm $from]
+                foreach k [array names JidInfo] {
+                    if {[jid norm [jid bare $k]] eq $bare} { unset JidInfo($k) }
+                }
+            } else {
+                unset -nocomplain JidInfo([JidKey $from])
+            }
+        }
         lassign [$self peerKey $stanza] node ver
         # A room occupant's new ver is the occupant's, not the room's: the
         # bare JID is the room, whose answer stays (the TG5B review of
@@ -906,9 +958,12 @@ snit::type tacky_caps {
             set cNodes [xsearch $stanza c -ns http://jabber.org/protocol/caps]
             if {[llength $cNodes] == 0} return
             # Only a SHA-1 ver can be checked against the answer (the legacy
-            # form has no @hash); asking for any other would be asked again on
-            # every presence, the answer never matching.
-            if {[xsearch [lindex $cNodes 0] -get @hash] ne "sha-1"} return
+            # form has no @hash): another hash is the full JID's to answer
+            # for itself (JidOnly).
+            if {[xsearch [lindex $cNodes 0] -get @hash] ne "sha-1"} {
+                $self JidOnly $stanza $from $ver
+                return
+            }
         }
 
         if {$ver eq "" || $from eq ""} return
@@ -931,6 +986,64 @@ snit::type tacky_caps {
 
         if {[dict exists $Strangers $ver]} { $self NoteOther $ver $node $from }
         $self Enqueue $ver $node $from
+    }
+
+    # XEP-0115 §5.4 step 2: a <c/> whose hash we do not do (the legacy
+    # form with no @hash, sha-256, ...) cannot be checked, so its ver names
+    # nothing we could cache for others; the full JID is asked its own
+    # disco#info instead, with no node, and the answer is kept for that JID
+    # for the session (JidInfo, discoFor's second argument): what it says
+    # it does, on its own word, as any disco#info answer is. Asked again
+    # when it names another ver; dropped when it goes unavailable or the
+    # session ends. A room occupant is not asked (the header), nor anyone
+    # but a contact, our own account or a room we know (IsWanted): a
+    # stranger's presence costs no query here.
+    variable JidInfo -array {}
+    typevariable MaxJidInfo 1024
+
+    method JidOnly {stanza from ver} {
+        if {$from eq "" || $ver eq ""} return
+        if {[xsearch $stanza -get @type] in {unavailable error}} return
+        if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} return
+        set k [JidKey $from]
+        if {[info exists JidInfo($k)] && [dict get $JidInfo($k) ver] eq $ver} return
+        if {![$self IsWanted $from]} return
+        set key jid:$from
+        if {[info exists Resolving($key)] || [dict exists $Wanted $key]} return
+        unset -nocomplain JidInfo($k)
+        if {[array size JidInfo] >= $MaxJidInfo} return
+        # The ver the answer is to be kept under, read back by TakeJidInfo.
+        set JidAsked($from) $ver
+        $self Enqueue $key "" $from
+    }
+
+    # The ver each full JID was last asked for (JidOnly).
+    variable JidAsked -array {}
+
+    # A full JID as presencemod keys it: the bare JID normalised.
+    proc JidKey {full} {
+        if {![jid valid $full]} { return $full }
+        set bare [jid norm [jid bare $full]]
+        set res [jid resource $full]
+        expr {$res eq "" ? $bare : "$bare/$res"}
+    }
+
+    method TakeJidInfo {from stanza} {
+        if {![info exists JidAsked($from)]} { return 0 }
+        set ver $JidAsked($from)
+        unset JidAsked($from)
+        if {[xsearch $stanza -get @type] ne "result"} { return 0 }
+        set queryNode [lindex [xsearch $stanza query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$queryNode eq ""} { return 0 }
+        set JidInfo([JidKey $from]) [dict create ver $ver \
+            identities [lmap identityNode [xsearch $queryNode identity] {
+                dict create name [xsearch $identityNode -get @name] \
+                    category [xsearch $identityNode -get @category] \
+                    type [xsearch $identityNode -get @type]
+            }] \
+            features [lsort [xsearch $queryNode feature -gather @var]]]
+        $client bus publish <CapsResolved> -jid $from
+        return 1
     }
 
     # $from now names $ver: a ver other than the one it named before is
@@ -1049,11 +1162,16 @@ snit::type tacky_caps {
     method Ask {ver query} {
         lassign $query node from
         set Resolving($ver) $from
+        if {[string match jid:* $ver]} {
+            set payload [j query -ns http://jabber.org/protocol/disco#info]
+        } else {
+            set payload [j query -ns http://jabber.org/protocol/disco#info \
+                -node "$node#$ver"]
+        }
         $client iq request \
             -to $from \
             -timeout $options(-query-timeout) \
-            -payload [j query -ns http://jabber.org/protocol/disco#info \
-                          -node "$node#$ver"] \
+            -payload $payload \
             -command [mymethod OnDiscoInfoResult $ver $from]
     }
 
@@ -1084,6 +1202,7 @@ snit::type tacky_caps {
 
     # 1 when the answer was the ver's and is stored, else 0.
     method TakeDiscoInfo {expectedVer from stanza} {
+        if {[string match jid:* $expectedVer]} { return [$self TakeJidInfo $from $stanza] }
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} { return 0 }
 

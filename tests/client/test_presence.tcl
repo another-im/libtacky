@@ -492,8 +492,10 @@ test presence-own-photo-unchanged-sends-nothing-more \
         own_photo
     } -result {no presence}
 
-test presence-own-photo-hash-kept-for-the-next-client \
-    {a client built anew over the store binds with the photo hash the last one read, and the same vCard read again sends no second presence} \
+# PA2 L12 (the protocol audit of 2026-11-19): XEP-0153 §4.2, a hash from an
+# earlier session is not said before this session's vCard answers.
+test presence-own-photo-hash-waits-for-each-sessions-vcard \
+    {a client built anew over the store, and a fresh session of the same client, bind with an empty vcard-temp:x:update and say the hash once this session's vCard answers} \
     {*}[tacky_env -mock conn \
         -extra-setup {tacky_store create pstore} \
         -extra-cleanup {catch {c2 destroy}; catch {c1 destroy}; pstore destroy}] \
@@ -505,23 +507,54 @@ test presence-own-photo-hash-kept-for-the-next-client \
                 -host test.example.com -port 5222 \
                 -username user -password pass -resource res
             $c_.conn configure -bound-jid user@test.example.com/res
-            $c_.conn fire_state connected
-            $c_.conn fire_ready 0
-            set bind [last_own_presence $c_.conn]
-            foreach iq [$c_.conn get_written] {
-                if {[xsearch $iq vCard -ns vcard-temp] ne "" && [xsearch $iq -get @type] eq "get"} { set req $iq }
+            foreach round {1 2} {
+                $c_.conn clear
+                $c_.conn fire_ready 0
+                set bind [last_own_presence $c_.conn]
+                foreach iq [$c_.conn get_written] {
+                    if {[xsearch $iq vCard -ns vcard-temp] ne "" && [xsearch $iq -get @type] eq "get"} { set req $iq }
+                }
+                $c_.conn clear
+                $c_.conn feed [j iq -type result -id [xsearch $req -get @id] {
+                    j vCard -ns vcard-temp { foreach p_ $photo { j #as-is $p_ } }
+                }]
+                update idletasks
+                lappend out [list [expr {[xsearch $bind x -ns vcard-temp:x:update] ne ""}] \
+                    [xsearch $bind x -ns vcard-temp:x:update photo] \
+                    [expr {[xsearch [last_own_presence $c_.conn] x -ns vcard-temp:x:update photo -get body]
+                        eq [::sha1::sha1 -hex pixels]}]]
             }
-            $c_.conn clear
-            $c_.conn feed [j iq -type result -id [xsearch $req -get @id] {
-                j vCard -ns vcard-temp { foreach p_ $photo { j #as-is $p_ } }
-            }]
-            update idletasks
-            lappend out [xsearch $bind x -ns vcard-temp:x:update photo -get body] \
-                [expr {[last_own_presence $c_.conn] ne ""}]
             $c_ destroy
         }
-        expr {$out eq [list "" 1 [::sha1::sha1 -hex pixels] 0]}
-    } -result 1
+        set out
+    } -result {{1 {} 1} {1 {} 1} {1 {} 1} {1 {} 1}}
+
+# PA2 M6: RFC 6121 §4.3.2, a server need not tell who went offline while we
+# had no session.
+test presence-a-fresh-session-forgets-the-last-sessions-contacts \
+    {a fresh session (not a resume) drops every contact's presence before the bind, with <Changed> -action clear, and a resume keeps it} \
+    {*}$presence_common -body {
+        set ::events {}
+        tacky listen presence <Changed> {apply {{ev} {
+            if {[dict getdef $ev -action ""] eq "clear"} { lappend ::events clear }
+        }}}
+        c roster StoreItem [j item -jid friend@example.com -subscription both]
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        set ::events {}
+        c.conn feed [presence_available friend@example.com/phone]
+        c.conn feed [presence_available stranger@example.com/x]
+        c.conn fire_state waiting
+        c.conn fire_ready 1
+        set resumed [list [c presence is_online -jid friend@example.com] $::events]
+        c.conn fire_state waiting
+        c.conn fire_ready 0
+        set fresh [list [c presence is_online -jid friend@example.com] \
+            [c presence is_online -jid stranger@example.com] \
+            [dict size [c presence resources -jid friend@example.com]] $::events]
+        c.conn fire_ready 0
+        list $resumed $fresh $::events
+    } -result {{1 {}} {0 0 0 clear} clear}
 
 test presence-contact-photo-hash-asks-for-the-vcard \
     {a contact's presence with a vcard-temp:x:update photo hash makes a shown contact's vCard be fetched} \

@@ -41,10 +41,22 @@ if 0 {
 
     Our own presence carries <x xmlns='vcard-temp:x:update'/> always
     (XEP-0153 §4.1): with <photo/> holding our vCard photo's hash once the
-    vCard module has read or written the vCard (ownPhoto), and empty before
-    that, which says "not ready to say". A change of the hash sends our
-    presence again. Our own XEP-0319 <idle/> rides with it once set_idle
-    set one.
+    vCard module has read or written the vCard this session (ownPhoto), and
+    empty before that, which says "not ready to say" (§4.2: another device
+    may have changed the photo while we were away, so a hash from an earlier
+    session is not said; since 1.2.26). A change of the hash, and the first
+    answer of a session, send our presence again. Our own XEP-0319 <idle/>
+    rides with it once set_idle set one.
+
+    The rooms we are in get the same (muc.tcl OwnStanza, from RoomChildren):
+    show, status, idle, caps and the photo hash, sent again to each room
+    whenever our presence changes (muc listens to <Own>).
+
+    A fresh session (<Ready>, not a resume) forgets every contact's
+    presence first, as a disconnect does (RFC 6121 §4.3.2: a server need not
+    say who went offline while we had no session), with <Changed> -action
+    clear when anything was tracked; the new session's presences fill it
+    again.
 
     Our own presence is the exception to "in-memory only": `set` keeps the
     show, the status text and the priority per client and in the account's
@@ -95,6 +107,10 @@ if 0 {
         $client presence set -show S ?-status T? ?-priority N? ?-follow_mood B?
         $client presence moodChanged              - our mood or activity moved
         $client presence ownStanza                - the <presence/> to send
+        $client presence RoomChildren ?-show S? ?-status T?
+                                                  - what a room presence of ours
+                                                    carries (muc.tcl OwnStanza)
+        $client presence resend                   - our presence again (new caps)
 
     Events (via $client emit presence ...):
         <Changed> -action clear                   - all presence wiped on disconnect
@@ -161,7 +177,6 @@ snit::type tacky_presence {
         catch {set Tier [$client tier]}
         set Own [$self LoadOwn]
         $self AdoptCallCopy
-        $self LoadPhoto
         $client caps addFeature urn:xmpp:idle:1
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <CapsResolved> [mymethod OnCapsResolved]
@@ -177,23 +192,17 @@ snit::type tacky_presence {
     # Whether `set` changed the own presence while no stream was up.
     variable OwnDirty 0
 
-    # XEP-0153: our vCard photo's hash, once the vCard module knows it
-    # ("" for no photo); PhotoKnown 0 until then. Kept across sessions, so
-    # a reconnect's bind says what the last vCard said, and in the store
-    # (module presence, key photo: {hash H}), so a client built anew (a
-    # restart, the tiers' rebuild at a lock or an unlock) says it too: it
-    # bound with an empty <x/> and sent its presence again when its own
-    # vCard came back a second later, at every connect (an Android log of
-    # 2026-11-03, 06:25:31.018 and 31.953).
+    # XEP-0153: our vCard photo's hash, once the vCard module has read or
+    # written it this session ("" for no photo); PhotoKnown 0 until then,
+    # and again at every fresh session (OnReady). From 1.2.0 to 1.2.25 the
+    # last session's hash was kept (from 2026-11-03 in the store too) and
+    # said at the bind, which saved the presence the vCard's answer sends a
+    # second later; but
+    # §4.2 says a client MUST NOT advertise a hash it has not checked this
+    # session (another device may have changed the photo meanwhile), so the
+    # bind says "not ready" again (the protocol audit of 2026-11-19, L12).
     variable PhotoKnown 0
     variable PhotoHash ""
-
-    method LoadPhoto {} {
-        if {[catch {[$client store] module_get_text [$client account_id] presence photo} v]
-                || [catch {dict get $v hash} hash]} return
-        set PhotoKnown 1
-        set PhotoHash $hash
-    }
 
     # XEP-0319: when we went idle, in microseconds; 0 when we are not.
     variable IdleSince 0
@@ -204,9 +213,17 @@ snit::type tacky_presence {
         $client write [$self ownStanza]
     }
 
-    # The bind sent the stored presence (client.tcl OnBound).
+    # A fresh session (or a stream adopted from the call tier): the bind
+    # sends the stored presence (client.tcl InitialPresence) after the
+    # <Ready> subscribers. What the last session knew of the contacts is
+    # dropped first (the header), and our photo's hash waits for this
+    # session's vCard.
     method OnReady {args} {
         set OwnDirty 0
+        set PhotoKnown 0
+        if {[array size Presence] || [array size Strangers] || [dict size $Pending]} {
+            $self OnDisconnect
+        }
     }
 
     destructor {
@@ -541,9 +558,20 @@ snit::type tacky_presence {
         if {$PhotoKnown && $hash eq $PhotoHash} return
         set PhotoKnown 1
         set PhotoHash $hash
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] presence photo [dict create hash $hash]]]}
         $self SendOwn
+    }
+
+    # Our presence again without anything of ours set having changed: the
+    # caps (XEP-0115 §6.1, caps OnDiscoChanged). Written on a live stream
+    # (the client's write drops one the stream carries already), else at
+    # the resume; a fresh bind sends it anyway. The rooms hear of it on
+    # their own (muc listens to <DiscoChanged>).
+    method resend {} {
+        if {[$client conn state] eq "connected"} {
+            $client write [$self ownStanza]
+        } else {
+            set OwnDirty 1
+        }
     }
 
     # The <presence/> that says who we are: <show/> unless available,
@@ -552,30 +580,53 @@ snit::type tacky_presence {
     # makes an absent one 0), and the caps node
     # (XEP-0115) the bare bind presence always carried.
     method ownStanza {} {
-        set show [dict get $Own show]
         set status [$self StatusSent]
         set LastStatus $status
         $self KeepCallCopy
         set priority [dict get $Own priority]
-        set caps [$client caps cNode]
-        set caps2 [$client caps c2Node]
-        set photoKnown $PhotoKnown
-        set photo $PhotoHash
-        set idle $IdleSince
-        j presence {
-            if {$show ne "available"} { j show -body $show }
-            if {$status ne ""} { j status -body $status }
-            if {$priority != 0} { j priority -body $priority }
-            j #as-is $caps
-            if {$caps2 ne ""} { j #as-is $caps2 }
-            j x -ns vcard-temp:x:update {
-                if {$photoKnown} { j photo -body $photo }
-            }
-            if {$idle > 0} {
-                j idle -ns urn:xmpp:idle:1 -since [clock format [expr {$idle / 1000000}] \
-                    -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        # <priority/> after <show/> and <status/>, as it always went.
+        set head {}
+        set tail {}
+        foreach child [$self RoomChildren] {
+            if {[dict get $child tag] in {show status}} {
+                lappend head $child
+            } else {
+                lappend tail $child
             }
         }
+        j presence {
+            foreach child_ $head { j #as-is $child_ }
+            if {$priority != 0} { j priority -body $priority }
+            foreach child_ $tail { j #as-is $child_ }
+        }
+    }
+
+    # The children of our presence that a room hears too (muc.tcl
+    # OwnStanza, the join's presence among them): <show/> unless available,
+    # <status/> when there is text, the caps (XEP-0115 §8.3: directed
+    # presence carries the same), the XEP-0153 update (§4.1) and our
+    # XEP-0319 idle time. -show and -status replace ours (a room's own
+    # `muc status`); no <priority/>, which means nothing to a room.
+    method RoomChildren {args} {
+        set show [dict getdef $args -show [dict get $Own show]]
+        if {$show eq ""} { set show available }
+        set status [expr {[dict exists $args -status] ? [dict get $args -status] : [$self StatusSent]}]
+        set out {}
+        if {$show ne "available"} { lappend out [j show -body $show] }
+        if {$status ne ""} { lappend out [j status -body $status] }
+        lappend out [$client caps cNode]
+        set caps2 [$client caps c2Node]
+        if {$caps2 ne ""} { lappend out $caps2 }
+        if {$PhotoKnown} {
+            lappend out [j x -ns vcard-temp:x:update { j photo -body $PhotoHash }]
+        } else {
+            lappend out [j x -ns vcard-temp:x:update]
+        }
+        if {$IdleSince > 0} {
+            lappend out [j idle -ns urn:xmpp:idle:1 -since [clock format \
+                [expr {$IdleSince / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]
+        }
+        return $out
     }
 
     # Returns best-resource presence, or the offline shape if none are known.
@@ -601,7 +652,7 @@ snit::type tacky_presence {
         if {!$found} {
             return [Offline]
         }
-        return [$self Entry [dict get $resDict $bestRes]]
+        return [$self Entry [dict get $resDict $bestRes] [FullJid $bareJid $bestRes]]
     }
 
     # Returns dict(resource -> presence), or {}
@@ -612,7 +663,7 @@ snit::type tacky_presence {
         }
         set result {}
         dict for {res info} $Presence($bareJid) {
-            dict set result $res [$self Entry $info]
+            dict set result $res [$self Entry $info [FullJid $bareJid $res]]
         }
         return $result
     }
@@ -621,10 +672,16 @@ snit::type tacky_presence {
         return {show offline status "" priority 0 idle_since 0 client_form "" client {}}
     }
 
-    # Public shape of one stored resource.
-    method Entry {info} {
+    proc FullJid {bare res} {
+        expr {$res eq "" ? $bare : "$bare/$res"}
+    }
+
+    # Public shape of one stored resource, $fullJid's: what its caps hash
+    # resolved to, or what it answered of itself for a hash we do not do
+    # (caps JidOnly).
+    method Entry {info {fullJid ""}} {
         set ver [dict get $info caps_ver]
-        set disco [$client caps discoFor $ver]
+        set disco [$client caps discoFor $ver $fullJid]
         if {$disco eq ""} {
             set clientInfo {}
         } else {
