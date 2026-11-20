@@ -7435,6 +7435,20 @@ test muc-people-senders-where-no-list-is-read {a room with no list we may read l
         list [muc_people_all] [dict get $bob nick] [dict get $bob sender] [dict get $bob occupant_id]
     } -result {{{nick:alice alice participant 1} {occ:OME me participant 1} {occ:OB bob absent 0} {nick:zoe zoe absent 0}} bob 1 OB}
 
+test muc-people-senders-are-read-again-only-when-a-row-is-stored \
+    {the recent senders are read once and kept until a row is stored in the room's chat (RV26 L14): a row gone behind the store's back is still a sender until the next message, which brings the archive's senders afresh} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -occupant OME
+        muc_people_said bob OB "hello" m1
+        update idletasks
+        set first [muc_people_all]
+        [[c store] db] eval {DELETE FROM chat_message WHERE chat_jid = 'room@muc.example.com?join'}
+        set kept [muc_people_all]
+        muc_people_said zoe "" "hey" m2
+        update idletasks
+        list $first $kept [muc_people_all]
+    } -result {{{occ:OME me participant 1} {occ:OB bob absent 0}} {{occ:OME me participant 1} {occ:OB bob absent 0}} {{occ:OME me participant 1} {nick:zoe zoe absent 0}}}
+
 test muc-people-senders-on-ask {`senders` adds the recent senders even where a list was read; without it a room whose subscribers are known lists them alone} \
     {*}$muc_people_sub_env -body {
         muc_join room@muc.example.com me -features $::muc_ejabberd_features

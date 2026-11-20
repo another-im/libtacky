@@ -500,6 +500,9 @@ Fixes (the re-review RV26 of 2026-11-20)
 - A caps `ver` starting with `jid:` is refused (RV26 L13): a contact
   could hold another's own disco#info query (XEP-0115 §5.4, under the
   key `jid:<full JID>`) until it timed out.
+- `muc people` in a room with no list to read reads its recent senders
+  once, until a row is stored in the room or it is cleared, not at every
+  call (RV26 L14).
 
 ## 1.2.25 — 2026-11-20
 

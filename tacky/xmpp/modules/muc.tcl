@@ -417,6 +417,8 @@ snit::type tacky_muc {
         $client bus subscribe $self conn:<State> [mymethod OnConnState]
         # Our presence's changes reach the rooms (the header).
         $client bus subscribe $self presence:<Own> [mymethod OwnChanged]
+        $client bus subscribe $self messagestore:<Inserted> [mymethod OnStoreInserted]
+        $client bus subscribe $self message:<Cleared> [mymethod OnStoreInserted]
         $client bus subscribe $self <DiscoChanged> [mymethod OwnCapsChanged]
         # XEP-0045 6.1 and XEP-0249 2: a client that joins rooms and takes
         # direct invitations says so.
@@ -3619,17 +3621,19 @@ snit::type tacky_muc {
         }
         set people {}
         set also [dict create]
+        # Who is here, as sets (key -> 1): jid, occupant id, nick, and the
+        # nick of one whose JID the room hides.
         set here [dict create jid {} occ {} nick {} hidden {}]
         foreach p $present {
             set id [$self PersonIdentity $p $trusts]
-            dict lappend here nick [dict get $p nick]
+            dict set here nick [dict get $p nick] 1
             if {[dict get $p jid] ne ""} {
-                dict lappend here jid [dict get $p jid]
+                dict set here jid [dict get $p jid] 1
             } else {
-                dict lappend here hidden [dict get $p nick]
+                dict set here hidden [dict get $p nick] 1
             }
             if {$trusts && [dict getdef $p occupant_id ""] ne ""} {
-                dict lappend here occ [dict get $p occupant_id]
+                dict set here occ [dict get $p occupant_id] 1
             }
             if {$id ne "" && [dict get $primary $id] ne [dict get $p nick]} {
                 dict lappend also [dict get $primary $id] [dict get $p nick]
@@ -3680,10 +3684,10 @@ snit::type tacky_muc {
                     || ($real eq "" && $occId eq "" && $nick ne "" && $nick eq $myNick)} continue
             # One with a real JID under the nick of someone here whose JID
             # the room hides is that one.
-            if {($real ne "" && $real in [dict get $here jid])
-                    || ($occId ne "" && $occId in [dict get $here occ])
-                    || ($real eq "" && $nick ne "" && $nick in [dict get $here nick])
-                    || ($real ne "" && $nick ne "" && $nick in [dict get $here hidden])} continue
+            if {($real ne "" && [dict exists $here jid $real])
+                    || ($occId ne "" && [dict exists $here occ $occId])
+                    || ($real eq "" && $nick ne "" && [dict exists $here nick $nick])
+                    || ($real ne "" && $nick ne "" && [dict exists $here hidden $nick])} continue
             set ids {}
             if {$real ne ""} { lappend ids j:$real }
             if {$occId ne ""} { lappend ids o:$occId }
@@ -4013,7 +4017,7 @@ snit::type tacky_muc {
             after cancel $AbsentSaveDue($roomJid)
             unset AbsentSaveDue($roomJid)
         }
-        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid)
+        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid)
         catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
             [$client account_id] muc_people $roomJid]]}
     }
@@ -4114,7 +4118,29 @@ snit::type tacky_muc {
     # (people keeps it only where the room vouches) and the real JID the
     # room once vouched that id for. The last SendersRows rows are read, at
     # most SendersMax senders; our own rows are not.
+    # The rows' {nick occupantId} pairs, kept per room until a row is
+    # stored in its chat or it is cleared (OnStoreInserted), so a `people` call in an open
+    # room does not scan SendersRows rows each time (RV26 L14).
+    variable SendersCache -array {}
+
+    method OnStoreInserted {args} {
+        set chat [dict getdef $args -jid ""]
+        if {![string match {*\?join} $chat]} return
+        unset -nocomplain SendersCache([string range $chat 0 end-5])
+    }
+
     method RecentSenders {roomJid} {
+        if {![info exists SendersCache($roomJid)]} {
+            set SendersCache($roomJid) [$self SendersRead $roomJid]
+        }
+        lmap pair $SendersCache($roomJid) {
+            lassign $pair nick o
+            dict create jid [$self OccupantJid $roomJid $o] nick $nick \
+                occupant_id $o affiliation none subscribed 0 hats {} sender 1
+        }
+    }
+
+    method SendersRead {roomJid} {
         set out {}
         if {[catch {
             set db [[$client store] db]
@@ -4136,8 +4162,7 @@ snit::type tacky_muc {
                         || ($o ne "" && [dict exists $seen o:$o])} continue
                 dict set seen n:$nick 1
                 if {$o ne ""} { dict set seen o:$o 1 }
-                lappend out [dict create jid [$self OccupantJid $roomJid $o] nick $nick \
-                    occupant_id $o affiliation none subscribed 0 hats {} sender 1]
+                lappend out [list $nick $o]
                 if {[llength $out] >= $SendersMax} break
             }
         } err]} {
