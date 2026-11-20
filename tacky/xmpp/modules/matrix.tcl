@@ -2070,7 +2070,7 @@ snit::type tacky_matrix {
             }
         }
         $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
         return $ts
     }
@@ -2393,7 +2393,7 @@ snit::type tacky_matrix {
             attachments [list [dict replace $att url ""]] \
             thread $opts(-thread) thread_parent $opts(-thread_parent)]
         $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         # Its place in the chat's queue is taken now (the job waits for its
         # content), so a caption sent after it follows it on the wire.
         $self Enqueue $chat [dict create kind file oid $ts content ""]

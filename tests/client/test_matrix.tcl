@@ -125,6 +125,28 @@ test matrix-a-message-from-the-peer-is-decrypted-on-both-devices \
         return $out
     } -result {{hi juliet} matrix 1 1 {} {hi juliet} matrix 1 1 {}}
 
+# Until the fix of RV26 M9 our own sends in an encrypted Matrix chat left
+# the read point where it was.
+test matrix-our-reply-and-our-file-read-what-was-above-them \
+    {a message and a file of ours in the encrypted DM each move the read point to themselves: bob's message above is read} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hi juliet"
+        ::mxg::pump
+        set out [list [dict get [c message own_read -chat $::mxg::BOBJID] unread]]
+        set ts [c message send -chat $::mxg::BOBJID -body "hi bob"]
+        ::mxg::pump
+        set own [c message own_read -chat $::mxg::BOBJID]
+        lappend out [dict get $own unread] [expr {[dict get $own timestamp] == $ts}]
+        ::mxg::peer::say BOBPHONEAA $room "a letter?"
+        ::mxg::pump
+        lappend out [dict get [c message own_read -chat $::mxg::BOBJID] unread]
+        c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile l.txt "dear bob"] -mime text/plain
+        ::mxg::pump
+        lappend out [dict get [c message own_read -chat $::mxg::BOBJID] unread]
+    } -result {1 0 1 1 0}
+
 test matrix-olm-checks-refuse-a-forged-room-key \
     {a room key whose Olm plaintext names another recipient, another recipient key, another sender or another sending key is dropped: the message stays a placeholder} \
     {*}$::mxg::common -body {

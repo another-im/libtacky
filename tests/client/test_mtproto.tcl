@@ -809,6 +809,28 @@ proc ::mtg::mkfile {name bytes} {
     return $path
 }
 
+# Until the fix of RV26 M9 our own sends in a secret chat left the read
+# point where it was.
+test mtproto-our-reply-and-our-file-read-what-was-above-them \
+    {a message and a file of ours in a secret chat each move the read point to themselves: the peer's message above is read} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "read me"
+        ::mtg::pump
+        set out [list [dict get [d message own_read -chat $rjid] unread]]
+        set ts [d message send -chat $rjid -body "read it"]
+        ::mtg::pump
+        set own [d message own_read -chat $rjid]
+        lappend out [dict get $own unread] [expr {[dict get $own timestamp] == $ts}]
+        c message send -chat $cjid -body "and this"
+        ::mtg::pump
+        lappend out [dict get [d message own_read -chat $rjid] unread]
+        d message send_file -chat $rjid -path [::mtg::mkfile r.bin [string repeat r 40]]
+        ::mtg::pump
+        lappend out [dict get [d message own_read -chat $rjid] unread]
+    } -result {1 0 1 1 0}
+
 test mtproto-a-file-goes-encrypted-and-is-fetched-when-opened \
     {send_file: the ciphertext (not the bytes) uploaded, <file url size key_fingerprint> in the <send>, no mime in the clear (AUDIT 2026-10-25 #18); the peer's row carries an mtproto: url, not fetched until asked, then the gateway's url downloaded and decrypted to the same bytes} \
     {*}$::mtg::common -body {

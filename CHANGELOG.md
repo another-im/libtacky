@@ -387,6 +387,10 @@ Tests (the protocol audit fixes)
   group one refused (new vector no_from_groupchat). test_extdisco_timeout:
   default ports. test_omemo: the 0.3 heartbeat stored, the OMEMO 2 one not.
 
+Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
+- Our own send in an OTR or Telegram secret chat, or in an encrypted Matrix
+  chat, moves the read point to it again, as in 1.2.25 (M9).
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed

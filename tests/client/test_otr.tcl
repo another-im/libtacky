@@ -334,6 +334,21 @@ test otr-no-chat-state-marker-or-read-point-leaves \
         list [llength [c conn get_written]] [dict get [c message own_read -chat $::otrt::RFULL] unread]
     } -result {0 0}
 
+# Until the fix of RV26 M9 our own send in a secret chat left the read point
+# where it was (HandleInsertion read only for an own send flagged as one).
+test otr-our-reply-reads-what-was-above-it \
+    {a message of ours in a secret chat moves the read point to it: the peer's message above is read} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "read me"
+        ::otrt::pump
+        set before [dict get [c message own_read -chat $::otrt::RFULL] unread]
+        set ts [c message send -chat $::otrt::RFULL -body "read it"]
+        ::otrt::pump
+        set own [c message own_read -chat $::otrt::RFULL]
+        list $before [dict get $own unread] [expr {[dict get $own timestamp] == $ts}]
+    } -result {1 0 1}
+
 test otr-a-notification-says-secret-message \
     {notify <Notify> for a secret chat's message carries "Secret message", never the text} \
     {*}$::otrt::common -body {

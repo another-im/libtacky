@@ -5210,7 +5210,8 @@ snit::type tacky_message {
     }
 
     # $ownSend 1: the row is a send of this device's (a forward, our own
-    # call invite), which reads the chat (ReadBySend). A carbon or a room's
+    # call invite, a send of a secret or encrypted Matrix chat), which reads
+    # the chat (ReadBySend). A carbon or a room's
     # echo of another device's send is not (XEP-0490 §5.1, PA1 #2 of the
     # r14 audit): that device's own XEP-0490 item moves the read point here.
     method HandleInsertion {chatJid inserted {ownSend 0}} {

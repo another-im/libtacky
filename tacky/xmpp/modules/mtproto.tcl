@@ -1711,7 +1711,7 @@ snit::type tacky_mtproto {
         set row [$self OwnRow $jid $ts $rid $opts(-body) $why $fp $replyRid]
         dict set row silent $silent
         $client message messagestore store [list $row]
-        $client message HandleInsertion $jid [list $ts]
+        $client message HandleInsertion $jid [list $ts] 1
         if {$why ne ""} {
             return -code error -errorcode [expr {$why eq "disabled" ? {MTPROTO REFUSED disabled} : {MTPROTO NOT_READY}}] \
                 "the Telegram secret chat is not ready: $why"
@@ -1852,7 +1852,7 @@ snit::type tacky_mtproto {
         if {$opts(-sticker)} { dict set row sticker 1 }
         dict set row silent $silent
         $client message messagestore store [list $row]
-        $client message HandleInsertion $jid [list $ts]
+        $client message HandleInsertion $jid [list $ts] 1
         if {$why ne ""} {
             return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
         }
