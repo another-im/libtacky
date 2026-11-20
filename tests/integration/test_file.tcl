@@ -71,6 +71,8 @@ namespace eval ::test::file_int {
     proc kaidanShare {url name plain cipher key iv} {
         variable JULIET
         set sha [binary encode base64 [::tacky::crypto::digest sha-256 $plain]]
+        # Since BLAKE2b is verified too (XEP-0414), Kaidan's second hash is the plaintext's own.
+        set b2 [binary encode base64 [::tacky::crypto::digest blake2b-256 $plain]]
         j message -to $JULIET -type chat -id kaidan[clock microseconds] {
             j body -body $url
             j x -ns jabber:x:oob { j url -body $url }
@@ -79,7 +81,7 @@ namespace eval ::test::file_int {
                 j file -ns urn:xmpp:file:metadata:0 {
                     j date
                     j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
-                    j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body jI3ojAjbucrjNReGF6im57Ad7/XNoQY7raO8R8gX0Wg=
+                    j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body $b2
                     j media-type -body image/png
                     j name -body $name
                     j size -body [string length $plain]
