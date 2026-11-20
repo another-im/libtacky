@@ -181,7 +181,7 @@ snit::type tacky_chats {
         }
         lassign [$client message DeriveAddressing $chat] msgType toJid
         # The id a send has (message send), nothing saying what it is.
-        set oid [clock microseconds]
+        set oid [new_wire_id]
         set stanza [$self SharedPinStanza $chat $toJid $msgType $oid $target $action]
         $client write $stanza
         $self LoadShared $chat

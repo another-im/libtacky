@@ -3589,6 +3589,28 @@ test message-send-marks-read \
         $::_client message messagestore unreadCount alice@example.com
     } -result 0
 
+# PA1 #16 of the r14 audit: XEP-0359 §2.1, §3; XEP-0424 §5.2.
+test message-send-ids-are-random-uuids-not-the-send-time \
+    {a send's id and origin-id are one random UUID (version 4), not the row's timestamp, and two sends get two} \
+    {*}$msg_common -body {
+        msg_ready
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        set ts1 [tacky message send -acc $acc -chat alice@example.com -body "one"]
+        tacky message send -acc $acc -chat alice@example.com -body "two"
+        set out {}
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "message" || [xsearch $st body] eq ""} continue
+            set id [xsearch $st -get @id]
+            lappend out [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} $id] \
+                [expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq $id}]
+            lappend ids $id
+        }
+        set row [msg_row [list timestamp $ts1]]
+        list $out [expr {[lindex $ids 0] ne [lindex $ids 1]}] \
+            [expr {[dict get $row own_id] eq [lindex $ids 0] && [dict get $row own_id] ne $ts1}]
+    } -result {{1 1 1 1} 1 1}
+
 test message-send-then-receive-earlier-ts {incoming with earlier timestamp inserts before sent} \
     {*}$msg_common \
     -body {

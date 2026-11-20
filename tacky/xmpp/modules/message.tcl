@@ -3684,14 +3684,14 @@ snit::type tacky_message {
         if {[IsRoomChatJid $opts(-chat)]} {
             regsub {\?join$} $opts(-chat) {} roomJid
             if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
-            $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+            $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
                 j $state -ns http://jabber.org/protocol/chatstates
                 j no-store -ns urn:xmpp:hints
             }]
             return
         }
         if {[$self ChatStatesSupported $opts(-chat)] ne "1"} return
-        $client write [j message -to $opts(-chat) -type chat -id [clock microseconds] {
+        $client write [j message -to $opts(-chat) -type chat -id [new_wire_id] {
             j $state -ns http://jabber.org/protocol/chatstates
             j no-store -ns urn:xmpp:hints
         }]
@@ -3724,7 +3724,7 @@ snit::type tacky_message {
     # as the clear form has.
     method SendMarker {toJid element nss refId {chatJid ""}} {
         set content [lmap ns $nss { j $element -ns $ns -id $refId }]
-        set write [list WriteMarker $toJid $element $content [clock microseconds]]
+        set write [list WriteMarker $toJid $element $content [new_wire_id]]
         if {$chatJid eq ""} {
             $self {*}$write ""
             return
@@ -6281,7 +6281,7 @@ snit::type tacky_message {
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
         set ts [clock microseconds]
-        set oid $ts
+        set oid [new_wire_id]
 
         lassign [$self DeriveAddressing $opts(-chat)] \
             msgType toJid fromJid fromRes
@@ -6733,7 +6733,8 @@ snit::type tacky_message {
         # A scheduled file is uploaded, never sent directly: nobody may be
         # there to take it when it goes.
         set target [expr {$at ne "" ? "" : [$self P2pTarget $chatJid $opts(-path)]}]
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
@@ -6762,7 +6763,7 @@ snit::type tacky_message {
             lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
         }
         set msg [dict create \
-            timestamp $oid chat_jid $chatJid \
+            timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             encryption $encMode \
@@ -6972,11 +6973,12 @@ snit::type tacky_message {
             if {$h ne ""} { dict set att sha256 $h }
             lappend atts $att
         }
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         if {$at ne ""} {
             # Scheduled: the one-message form (AlbumWire), the caption its body.
             set msg [dict create \
-                timestamp $oid chat_jid $chatJid \
+                timestamp $sentAt chat_jid $chatJid \
                 from_jid $fromJid from_resource $fromRes \
                 body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption $encMode attachments $atts \
@@ -7013,7 +7015,7 @@ snit::type tacky_message {
         set attach [dict create state wait form album caption $caption \
             reply_ts $replyTs silent $silent mentions $mentions]
         set msg [dict create \
-            timestamp $oid chat_jid $chatJid \
+            timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
@@ -9297,7 +9299,7 @@ snit::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+        $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
         }]
@@ -9853,7 +9855,7 @@ snit::type tacky_message {
             if {[dict getdef $a id ""] eq $opts(-id)} { set found 1; break }
         }
         if {!$found} { error "select_action: the message offers no action \"$opts(-id)\"" }
-        $client write [j message -to $chatJid -type chat -id [clock microseconds] {
+        $client write [j message -to $chatJid -type chat -id [new_wire_id] {
             j action-selected -ns urn:xmpp:tmp:quick-response -id $opts(-id)
         }]
         return
@@ -9901,7 +9903,7 @@ snit::type tacky_message {
                 "The message has no id to edit it by"
         }
         set newBody [XmlText $opts(-body)]
-        set oid [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         # A correction is the whole message again (XEP-0308), its thread with it.
@@ -10046,7 +10048,8 @@ snit::type tacky_message {
         # not whoever forwarded it last (ForwardOfForward).
         set header [$self ForwardOfForward $row $header]
         set share [ForwardShare $row]
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
 
@@ -10074,7 +10077,7 @@ snit::type tacky_message {
             # The same optimistic row send_file leaves while its bytes go up:
             # `uploading`, the url empty, the local path for the view to draw.
             set att [dict replace $share url ""]
-            set msg [dict create timestamp $oid chat_jid $target \
+            set msg [dict create timestamp $sentAt chat_jid $target \
                 from_jid $fromJid from_resource $fromRes \
                 body $origBody server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption "" attachments [ShareAttachments $att ""] \
@@ -10118,7 +10121,7 @@ snit::type tacky_message {
         # it waits for it: forwards of several leave in their order, and a
         # comment after them after them (issue 13).
         $self FlushHeld $target
-        set behind [$self HeldBefore $target $oid]
+        set behind [$self HeldBefore $target $sentAt $oid]
         try {
             if {!$behind} {
                 set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
@@ -10133,7 +10136,7 @@ snit::type tacky_message {
             set status failed
             set failReason encrypt
         }
-        set msg [dict create timestamp $oid chat_jid $target \
+        set msg [dict create timestamp $sentAt chat_jid $target \
             from_jid $fromJid from_resource $fromRes \
             body $origBody server_id "" own_id $oid origin_id $oid \
             raw_xml [expr {$stanza eq "" ? "" \
@@ -10565,7 +10568,7 @@ snit::type tacky_message {
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set rid [clock microseconds]
+        set rid [new_wire_id]
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
@@ -11094,7 +11097,7 @@ snit::type tacky_message {
     # (held while it cannot say yet, SendSignal), the origin-id, the
     # XEP-0380 marker and <store/> beside it.
     method SendReactions {toJid msgType targetId emojis} {
-        set rid [clock microseconds]
+        set rid [new_wire_id]
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
         }]
@@ -16345,6 +16348,26 @@ proc ShareAttachment {args} {
 proc ValidSha256 {h} {
     if {$h eq "" || ![regexp {^[A-Za-z0-9+/]{43}=$} $h]} { return 0 }
     return 1
+}
+
+# A fresh id for a stanza we send, its @id and its XEP-0359 origin-id: a
+# random UUID (RFC 9562 version 4), as XEP-0359 §2.1 recommends, which says
+# nothing of when it was sent and cannot be guessed (XEP-0359 §3, XEP-0424
+# §5.2: globally unique). Through 1.2.25 it was the send's
+# `clock microseconds`, the row's key as well; the key is still that, the
+# id no longer. rand() stands in where the CSPRNG is missing (an id is no
+# secret).
+proc new_wire_id {} {
+    if {[catch {::tacky::omemo::random 16} r] || [string length $r] != 16} {
+        set r ""
+        for {set i 0} {$i < 16} {incr i} {
+            append r [binary format c [expr {int(rand() * 256)}]]
+        }
+    }
+    binary scan $r H* hex
+    set hex [string replace $hex 12 12 4]
+    set hex [string replace $hex 16 16 [string index 89ab [expr {"0x[string index $hex 16]" & 3}]]]
+    return [string range $hex 0 7]-[string range $hex 8 11]-[string range $hex 12 15]-[string range $hex 16 19]-[string range $hex 20 31]
 }
 
 # A fresh XEP-0447 file-sharing id.
