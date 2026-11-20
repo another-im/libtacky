@@ -18,7 +18,7 @@ namespace eval ::test::subone {
     variable A subonea@example.local
     variable B suboneb@example.local
     variable TIMEOUT 30000
-    # Every roster <Subscribe> of either account: {acc jid type preauth reason}.
+    # Every roster <Subscribe> of either account: {acc jid type preauth reason nick}.
     variable said {}
 
     proc settle {ms} {
@@ -52,7 +52,7 @@ namespace eval ::test::subone {
     }
     proc heard {ev} {
         lappend ::test::subone::said [list [dict get $ev -acc] [dict get $ev -jid] \
-            [dict get $ev -type] [dict get $ev -preauth] [dict get $ev -reason]]
+            [dict get $ev -type] [dict get $ev -preauth] [dict get $ev -reason] [dict get $ev -nick]]
     }
 
     proc setup {} {
@@ -82,11 +82,16 @@ namespace eval ::test::subone {
 }
 
 test subone-add-then-accept-once-is-both \
-    {A adds B, B accepts once: both rosters read both, and A is asked nothing} \
+    {A adds B, B accepts once: both rosters read both, and A is asked nothing; A's request carries A's published nick (XEP-0172) though the host gave none} \
     -constraints withServer \
     -setup ::test::subone::setup -cleanup ::test::subone::cleanup -body {
         namespace upvar ::test::subone A A B B TIMEOUT TIMEOUT said said
         set pre [expr {"urn:xmpp:features:pre-approval" in [[tacky client $A] conn features]}]
+        set ::test::subone::nicked ""
+        [tacky client $A] nick publish -nick "Ayy Bee" \
+            -command {apply {{r} { set ::test::subone::nicked ok }}} \
+            -onerror {apply {{m} { set ::test::subone::nicked $m }}}
+        ::test::subone::until {$::test::subone::nicked ne ""} $TIMEOUT
         # A: one action.
         tacky roster add -acc $A -jid $B -name Bee -status "hi, it is A"
         ::test::subone::until {[llength [lsearch -all -inline -index 0 $said $B]] > 0} $TIMEOUT
@@ -103,9 +108,9 @@ test subone-add-then-accept-once-is-both \
         }]
         # The chats say it in rows (since 1.2.22): B's the request with its
         # line and that B accepted it; A's that B added A.
-        list $pre [lrange $askB 1 4] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA \
+        list $pre $::test::subone::nicked [lrange $askB 1 5] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA \
             [::test::subone::notices $B $A] [::test::subone::notices $A $B]
-    } -result [list 1 [list subonea@example.local subscribe 0 {}] 1 both both {} \
+    } -result [list 1 ok [list subonea@example.local subscribe 0 {} {Ayy Bee}] 1 both both {} \
         {{subscription_request {Subscription request: hi, it is A}} {subscription_approved {Contact request accepted}}} \
         {{subscription_accepted {Added to contacts}}}]
 
