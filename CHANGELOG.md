@@ -88,6 +88,35 @@ Host-visible
   are checked and the functions advertised; tacky::crypto's digest,
   digest_file, hmac and pbkdf2 take `blake2b-256` and `blake2b-512`
   (tacky-crypto over the `blake2` crate).
+- Our availability reaches the rooms we are in (XEP-0045 7.7): the join
+  and every later presence to a room carry our show, status, XEP-0319
+  idle time, XEP-0115 and caps 2.0 `<c/>` and the XEP-0153 photo hash,
+  and a change of any of them (`presence set`, `set_idle`, the mood, our
+  photo, our features) goes to each room once, on a live stream (at the
+  resume when the link was down). Before, occupants on every client saw
+  us plain available in every room, with no status text, no caps and no
+  photo hash. `muc status` still sets a room's own show and status, kept
+  for that room in place of ours.
+- A change of our own disco features (a setting, a module turned on)
+  sends our presence again with the new caps ver, once per turn
+  (XEP-0115 §6.1); before, only tune did.
+- A fresh session (a reconnect that could not resume) forgets every
+  contact's presence before its own goes out, with `presence <Changed>
+  -action clear` as a disconnect has; before, a contact who went offline
+  while we were away could stay online, and callable, until they next
+  sent a presence (RFC 6121 §4.3.2).
+- Our presence says our photo's hash only once this session's own vCard
+  has answered (XEP-0153 §4.2); the bind's presence says "not ready" (an
+  empty `vcard-temp:x:update`) again, and the hash follows a second
+  later. Before, the last session's hash went out at the bind.
+- A contact whose XEP-0115 `<c/>` names a hash other than sha-1 has its
+  full JID asked its own disco#info (§5.4), kept for that resource for
+  the session, so its `client`, `callable` and feature checks work;
+  before, it resolved to nothing.
+- A room vouches for XEP-0421 occupant ids only once its disco#info has
+  answered and lists urn:xmpp:occupant-id:0 (§7 MUST); an id on our own
+  self-presence no longer stands in before then, and a disco#info lost
+  to an error or a timeout is asked again (5 s, then 30 s).
 
 Fixes (the session against RFC 6120, RFC 5802 and XEP-0198/0077; the
 protocol audit of 2026-11-20, PA2)
@@ -198,6 +227,17 @@ Tests
   OMEMO 2 upload's fallback. test_message_reply: reply_fallback.
   test_file: BLAKE2b checked (an unknown function is md5 now), Kaidan's
   share hashed in it; tacky-crypto's hash tests with RFC 7693's vector.
+- test_muc: the join carries our presence, a change reaches every room
+  once (a joining one once in), nothing for no change or while down then
+  at the resume, the photo hash and a new caps ver reach the rooms, a
+  room's own `muc status` kept; occupant ids wait for the room's
+  disco#info, asked again after an error, never trusted without the
+  feature. test_presence: a fresh session forgets the contacts, the photo
+  hash waits for each session's vCard. test_caps: a hash we do not do
+  asks the full JID (once per ver, dropped with the resource; never a
+  stranger or an occupant), a feature change sends our presence once.
+  The rig's new test_muc_own_presence (the join's show and status, a
+  later change and our caps ver seen by another occupant).
 
 ## 1.2.25 — 2026-11-20
 

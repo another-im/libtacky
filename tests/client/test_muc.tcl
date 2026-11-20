@@ -843,7 +843,7 @@ test muc-presence-extension-keeps-show-and-status {a module's extension rides ou
         c muc SetPresenceExtension room@muc.example.com urn:example:ext {}
         list $with $later [muc_presence_parts [muc_last_presence]] \
             [xsearch [muc_last_presence] -get @to]
-    } -result {{away lunch 1 thing} {dnd busy 1 thing} {dnd busy 0 {}} room@muc.example.com/me}
+    } -result {{away lunch 1 thing} {dnd busy 1 thing} {dnd busy 1 {}} room@muc.example.com/me}
 
 test muc-nick-change-keeps-extension {a nick change carries the extension and the status} \
     {*}$muc_common \
@@ -864,6 +864,143 @@ test muc-presence-extension-needs-the-room {an extension for a room we are not i
             [list [j thing -ns urn:example:ext]]
         llength [c.conn get_written]
     } -result 0
+
+# -- Our presence in the rooms (the protocol audit of 2026-11-19: PA1 #1,
+# PA2 M9, L10, L16) ----------------------------------------------------------
+
+# Our presences to $room written so far, each as {to show status caps photo
+# idle muc}: caps 1 when it has XEP-0115's <c/>, photo the XEP-0153 update
+# (none, not-ready or the hash), idle 1 with a XEP-0319 <idle/>, muc 1 for a
+# join.
+proc muc_own_room_presences {room} {
+    set out {}
+    foreach st [c.conn get_written] {
+        set to [xsearch $st -get @to]
+        if {[dict get $st tag] ne "presence" || $to eq "" || [jid bare $to] ne $room} continue
+        if {[xsearch $st -get @type] ne ""} continue
+        set photo none
+        if {[xsearch $st x -ns vcard-temp:x:update] ne ""} {
+            set photo not-ready
+            if {[xsearch $st x -ns vcard-temp:x:update photo] ne ""} {
+                set photo [xsearch $st x -ns vcard-temp:x:update photo -get body]
+            }
+        }
+        lappend out [list [xsearch $st -get @to] [xsearch $st show -get body] \
+            [xsearch $st status -get body] \
+            [expr {[xsearch $st c -ns http://jabber.org/protocol/caps -get @ver] ne ""}] \
+            $photo [expr {[xsearch $st idle -ns urn:xmpp:idle:1] ne ""}] \
+            [expr {[xsearch $st x -ns http://jabber.org/protocol/muc] ne ""}]]
+    }
+    return $out
+}
+
+test muc-join-presence-carries-our-presence \
+    {the join's presence carries our show, status, caps and XEP-0153 update beside the muc <x/>} \
+    {*}$muc_common \
+    -body {
+        c presence set -show dnd -status "in a meeting"
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        muc_own_room_presences room@muc.example.com
+    } -result {{room@muc.example.com/me dnd {in a meeting} 1 not-ready 0 1}}
+
+test muc-our-presence-change-reaches-every-joined-room-once \
+    {on a live stream a change of our presence goes to each room we are in, once for the changes of one turn, and to a room still joining once it is in} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join a@muc.example.com me
+        muc_join b@muc.example.com me
+        c muc join -jid c@muc.example.com -nick me
+        muc_info_answer c@muc.example.com $::muc_features
+        c.conn clear
+        c presence set -show away -status brb
+        c presence set_idle -since [clock microseconds]
+        update idletasks
+        set out [list [muc_own_room_presences a@muc.example.com] \
+            [muc_own_room_presences b@muc.example.com] [muc_own_room_presences c@muc.example.com]]
+        c.conn feed [muc_presence from c@muc.example.com/me self 1]
+        lappend out [muc_own_room_presences c@muc.example.com]
+    } -result {{{a@muc.example.com/me away brb 1 not-ready 1 0}} {{b@muc.example.com/me away brb 1 not-ready 1 0}} {} {{c@muc.example.com/me away brb 1 not-ready 1 0}}}
+
+test muc-our-presence-unchanged-sends-a-room-nothing \
+    {a <Own> that leaves what the room has as it was writes nothing to the room, and a room that is in with our presence as it stands gets no second one} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        c presence set -show away
+        muc_join room@muc.example.com me
+        update idletasks
+        c.conn clear
+        c presence set -show away
+        update idletasks
+        muc_own_room_presences room@muc.example.com
+    } -result {}
+
+test muc-our-presence-while-the-link-is-down-goes-at-the-resume \
+    {a change while the link is down is not written to the rooms then, and goes once the stream resumes} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c.conn fire_state waiting
+        c.conn clear
+        c presence set -show xa
+        update idletasks
+        set down [muc_own_room_presences room@muc.example.com]
+        c.conn fire_ready 1
+        update idletasks
+        list $down [lmap p [muc_own_room_presences room@muc.example.com] { lindex $p 1 }]
+    } -result {{} xa}
+
+test muc-our-photo-hash-reaches-the-rooms \
+    {once our vCard photo is known the rooms we are in get its XEP-0153 hash, and the next join carries it} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c.conn clear
+        c presence ownPhoto 0123456789abcdef0123456789abcdef01234567
+        update idletasks
+        set out [lmap p [muc_own_room_presences room@muc.example.com] { lindex $p 4 }]
+        c.conn clear
+        c muc join -jid other@muc.example.com -nick me
+        lappend out [lmap p [muc_own_room_presences other@muc.example.com] { lindex $p 4 }]
+    } -result {0123456789abcdef0123456789abcdef01234567 0123456789abcdef0123456789abcdef01234567}
+
+test muc-a-feature-change-reaches-the-rooms-with-the-new-ver \
+    {a change of our own disco features sends the rooms we are in our presence with the new caps ver} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        update idletasks
+        c.conn clear
+        c caps addFeature urn:example:new
+        update idletasks
+        set ps {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq "room@muc.example.com/me"} {
+                lappend ps [xsearch $st c -ns http://jabber.org/protocol/caps -get @ver]
+            }
+        }
+        expr {$ps eq [list [dict get [c caps own] ver]]}
+    } -result 1
+
+test muc-a-rooms-own-status-outlives-our-presence-changes \
+    {a show and status `muc status` set for one room stay on it when our presence changes, which still brings the room the new idle time} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -show chat -status "ask me"
+        c.conn clear
+        c presence set -show away -status gone
+        c presence set_idle -since [clock microseconds]
+        update idletasks
+        muc_own_room_presences room@muc.example.com
+    } -result {{room@muc.example.com/me chat {ask me} 1 not-ready 1 0}}
 
 test muc-raw-presence-on-the-bus {every available occupant presence reaches the bus raw, its real JID recorded first} \
     {*}$muc_common \
@@ -5487,7 +5624,7 @@ test muc-occupant-id-untrusted-in-a-room-without-0421 \
     } -result {{} {} {}}
 
 test muc-occupant-id-untrusted-before-the-room-answers \
-    {while the room's disco#info is not in, an occupant-id is not taken until our own self-presence carries one, which only the room can have put there} \
+    {while the room's disco#info is not in, no occupant-id is taken, not even once our own self-presence carries one (XEP-0421 §7); the room's answer listing the feature makes them count} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
@@ -5495,9 +5632,12 @@ test muc-occupant-id-untrusted-before-the-room-answers \
         set before [list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
             [c muc my_occupant_id -jid room@muc.example.com]]
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        list $before [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+        set in [list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [c muc my_occupant_id -jid room@muc.example.com]]
+        muc_info_answer room@muc.example.com $::muc_features
+        list $before $in [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
             [c muc my_occupant_id -jid room@muc.example.com]
-    } -result {{{} {}} occ-bob occ-me}
+    } -result {{{} {}} {{} {}} occ-bob occ-me}
 
 test muc-occupant-id-untrusted-before-the-room-answers-without-one-on-our-presence \
     {while the room's disco#info is not in and our self-presence carries no occupant-id, none is taken} \
@@ -5585,8 +5725,8 @@ test muc-occupant-ids-shown-once-the-room-vouches \
         list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
     } -result {{bob occ-bob me {}} {}}
 
-test muc-occupant-ids-shown-once-our-self-presence-vouches \
-    {occupants heard before our self-presence are told again, with their ids, when its occupant-id vouches for the room's before the room has answered} \
+test muc-occupant-ids-shown-once-the-room-answers-after-our-self-presence \
+    {an occupant-id on our self-presence does not vouch for the room's; occupants are told again with their ids once the room's answer does} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
@@ -5596,8 +5736,11 @@ test muc-occupant-ids-shown-once-our-self-presence-vouches \
             lappend ::got [dict get $ev -nick] [dict get $ev -occupant occupant_id]
         }}}
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
-    } -result {{bob occ-bob me occ-me} occ-me}
+        set atSelf [lsort -stride 2 $::got]
+        set ::got {}
+        muc_info_answer room@muc.example.com $::muc_features
+        list $atSelf [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{bob {} me {}} {bob occ-bob me occ-me} occ-me}
 
 test muc-unavailable-occupant-id-withheld-in-a-room-without-0421 \
     {an <Unavailable>'s occupant carries no occupant-id where the room does not vouch} \
@@ -6816,6 +6959,41 @@ test muc-mucsub-room-vouches-for-occupant-ids-once-asked \
         muc_info_answer room@muc.example.com {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
         list $before [c muc TrustsOccupantId room@muc.example.com]
     } -result {0 1}
+
+# PA1 #10 (the protocol audit of 2026-11-19): XEP-0421 §7, an id is ignored
+# until the room's disco#info announces the feature.
+test muc-occupant-ids-wait-for-the-rooms-disco-info \
+    {a room whose disco#info answered an error does not vouch for occupant ids, not even on our self-presence's; it is asked again, and its answer that lists the feature makes it vouch} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::InfoRetryMs
+        set ::tacky_muc::InfoRetryMs {20 20}
+        try {
+            c muc join -jid room@muc.example.com -nick me
+            set q [muc_info_query room@muc.example.com]
+            c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+            set before [c muc TrustsOccupantId room@muc.example.com]
+            set ::waited 0
+            after 60 {set ::waited 1}
+            vwait ::waited
+            set again [expr {[muc_info_query room@muc.example.com] ne $q}]
+            muc_info_answer room@muc.example.com $::muc_features
+            list $before $again [c muc TrustsOccupantId room@muc.example.com]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {0 1 1}
+
+test muc-occupant-ids-of-a-room-without-the-feature-are-never-trusted \
+    {a room whose disco#info lists no urn:xmpp:occupant-id:0 does not vouch, whatever our self-presence carries} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me -features {http://jabber.org/protocol/muc}
+        c muc TrustsOccupantId room@muc.example.com
+    } -result 0
 
 # -- People (tacky a937890) ---------------------------------------------------
 

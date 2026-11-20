@@ -245,6 +245,17 @@ test sharedpin-omemo-reader-keeps-it-beside-0.3-only \
 # and the occupants {nick role affiliation occupant-id ...} there.
 proc sp_join {myRole myAffil occupants} {
     $::_client muc join -jid $::ROOM -nick me
+    # The room's disco#info vouches for the ids (XEP-0421 §7).
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::ROOM
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+    }
+    $::_client conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} { j feature -var $f }
+        }
+    }]
     foreach {nick role affil occ} $occupants {
         $::_client conn feed [j presence -from $::ROOM/$nick {
             j x -ns http://jabber.org/protocol/muc#user { j item -role $role -affiliation $affil }

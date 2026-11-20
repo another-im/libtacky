@@ -68,12 +68,23 @@
 # tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
 # tacky listen muc <PeopleChanged> $cmd      ;# -jid $room: what `people` answers changed (once per burst)
 #
+# Our presence in a room (since 1.2.26; XEP-0045 7.7, XEP-0115 8.3,
+# XEP-0153 4.1): the join and every later presence to the room carry what
+# our own presence carries -- show, status, idle (XEP-0319), caps and the
+# XEP-0153 photo hash (presence RoomChildren) -- and a change of it
+# (presence <Own>: `presence set`, idle, mood, our photo; our caps,
+# <DiscoChanged>) goes to each room we are in, once per turn, on a live
+# stream (else at the resume; a fresh stream's joins carry it), and not to
+# a room that has it already. `muc status` sets a room's show and status
+# of its own, kept for that room in place of ours.
+#
 # For the other modules (not the wire):
 #   $client muc SetPresenceExtension $room $key $nodes
-#     ;# extension elements that ride every presence of ours to the room
-#     ;# (join, status, nick), kept under $key ({} takes them off), each
-#     ;# change sent at once with our show, status and caps: how groupcall
-#     ;# says <muji/> without losing what `status` set
+#     ;# extension elements that ride our presences to the room once we
+#     ;# are in (not the join's: status, nick, our presence's changes),
+#     ;# kept under $key ({} takes them off), each change sent at once with
+#     ;# what our presence carries: how groupcall says <muji/> without
+#     ;# losing our show and status
 #   $client bus subscribe $tag muc:presence $cmd
 #     ;# -jid $room -nick $nick -self 0|1 -stanza $stanza: every available
 #     ;# presence of a room we track, raw, once the occupant is recorded
@@ -395,6 +406,9 @@ snit::type tacky_muc {
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
         $client bus subscribe $self conn:<State> [mymethod OnConnState]
+        # Our presence's changes reach the rooms (the header).
+        $client bus subscribe $self presence:<Own> [mymethod OwnChanged]
+        $client bus subscribe $self <DiscoChanged> [mymethod OwnCapsChanged]
         # XEP-0045 6.1 and XEP-0249 2: a client that joins rooms and takes
         # direct invitations says so.
         $client caps addFeature http://jabber.org/protocol/muc
@@ -413,6 +427,8 @@ snit::type tacky_muc {
         after cancel $ResumePings
         after cancel $StaleTimer
         after cancel $RejoinTimer
+        after cancel $OwnDue
+        foreach r [array names InfoRetryTimers] { after cancel $InfoRetryTimers($r) }
         dict for {- t} $HeldSendTimers { after cancel $t }
         dict for {- t} $ReflectChecks { after cancel $t }
     }
@@ -498,6 +514,7 @@ snit::type tacky_muc {
     # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
+        set OwnOwed 0
         array unset Abandoned *
         array unset AbsentAsked *
         # What a pending join heard of the room was the old session's (the
@@ -708,6 +725,8 @@ snit::type tacky_muc {
     # (interop issue 1, M10).
     method OnResumed {args} {
         $self SetJoinClock live
+        # Our presence changed while the link was down.
+        if {$OwnOwed} { $self OwnChanged }
         # A nick change written while the link was down has only now
         # reached the room: the self-ping's wait for its answer starts now.
         set now [clock milliseconds]
@@ -987,7 +1006,10 @@ snit::type tacky_muc {
             $self SendJoinPresence $roomJid
         }
         set info [$self ParseRoomInfo $roomJid $stanza]
-        if {$info eq ""} return
+        if {$info eq ""} {
+            $self RoomInfoRetry $roomJid $stanza
+            return
+        }
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
         $self ReservedNodeGone $roomJid
@@ -1008,6 +1030,33 @@ snit::type tacky_muc {
             }
         }
         $self NoteRoomFeatures $roomJid
+    }
+
+    # The room's disco#info answered with an error or timed out: asked
+    # again, InfoRetryMs apart, while the room has not answered (what it
+    # vouches for waits on it: TrustsOccupantId). item-not-found and gone
+    # are a room the join creates (asked again once in) or none at all.
+    typevariable InfoRetryMs {5000 30000}
+    variable InfoRetryTimers -array {}
+
+    method RoomInfoRetry {roomJid stanza} {
+        if {[info exists Hidden($roomJid)]} return
+        if {[dict get [stanza_error $stanza] condition] in {item-not-found gone}} return
+        if {[dict get $Rooms($roomJid) info fetched]} return
+        set tries [dict getdef $Rooms($roomJid) infoTries 0]
+        if {$tries >= [llength $InfoRetryMs]} return
+        dict set Rooms($roomJid) infoTries [expr {$tries + 1}]
+        after cancel [expr {[info exists InfoRetryTimers($roomJid)] ? $InfoRetryTimers($roomJid) : ""}]
+        set InfoRetryTimers($roomJid) [after [lindex $InfoRetryMs $tries] \
+            [mymethod RoomInfoAgain $roomJid [dict get $Rooms($roomJid) serial]]]
+    }
+
+    method RoomInfoAgain {roomJid serial} {
+        unset -nocomplain InfoRetryTimers($roomJid)
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict get $Rooms($roomJid) info fetched]} return
+        $self FetchRoomInfo $roomJid
     }
 
     # Whether a disco#info answer is a user account's (identity account,
@@ -1790,7 +1839,7 @@ snit::type tacky_muc {
             leaving 0 occupants [dict create] \
             serial [incr JoinSerial] pinging 0 nextPing 0 \
             info [dict create fetched 0 features {} name "" form {}] \
-            infoPending 0 created 0 show "" status "" ext {} \
+            infoPending 0 created 0 show "" status "" custom 0 sent {} ext {} \
             mav [$self MavStart $opts(-jid)] \
             members {} memberList none memberSerial 0 \
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
@@ -1873,7 +1922,12 @@ snit::type tacky_muc {
         set id mj[incr JoinIdSeq]
         dict set Rooms($roomJid) joinId $id
         dict lappend Rooms($roomJid) joinIds $id
+        # What our presence carries (the header), but a module's extension:
+        # those wait until we are in.
+        set own [$self OwnChildren $roomJid 0]
+        dict set Rooms($roomJid) sent $own
         $client write [j presence -to $roomJid/$nick -id $id {
+            foreach child_ $own { j #as-is $child_ }
             j x -ns http://jabber.org/protocol/muc {
                 if {$mucChildren ne ""} {
                     foreach {ctag cval} $mucChildren {
@@ -2265,6 +2319,7 @@ snit::type tacky_muc {
         if {![info exists Rooms($opts(-jid))]} return
         dict set Rooms($opts(-jid)) show $opts(-show)
         dict set Rooms($opts(-jid)) status $opts(-status)
+        dict set Rooms($opts(-jid)) custom 1
         # A room still joining hears it once we are in (see `nick`).
         if {![dict get $Rooms($opts(-jid)) joined]} {
             dict set Rooms($opts(-jid)) owed 1
@@ -2273,10 +2328,6 @@ snit::type tacky_muc {
         $self SendOwn $opts(-jid)
     }
 
-    # Our available presence to a room: the show and status `status` last
-    # set and every module's extension elements, with our caps when there
-    # are any (a room's rebroadcast is the only presence of ours its
-    # occupants see, and what the extension says may need our features).
     # Our presence to a room we are in, as it stands. One whose nick change
     # the room has not answered yet waits for the answer (NickSettled):
     # sent to the old nick, the room would read it as a change back to it;
@@ -2289,27 +2340,82 @@ snit::type tacky_muc {
         $client write [$self OwnStanza $roomJid]
     }
 
+    # Our available presence to a room (the header), noted as what the
+    # room has (Rooms sent).
     method OwnStanza {roomJid {nick ""}} {
-        set r $Rooms($roomJid)
-        if {$nick eq ""} { set nick [dict get $r nick] }
-        set show [dict get $r show]
-        set status [dict get $r status]
-        set ext [dict get $r ext]
-        set capsNode ""
-        set caps2Node ""
-        if {[dict size $ext]} {
-            catch {set capsNode [$client caps cNode]}
-            catch {set caps2Node [$client caps c2Node]}
-        }
+        if {$nick eq ""} { set nick [dict get $Rooms($roomJid) nick] }
+        set children [$self OwnChildren $roomJid]
+        dict set Rooms($roomJid) sent $children
         return [j presence -to $roomJid/$nick {
-            if {$show ne ""} { j show -body $show }
-            if {$status ne ""} { j status -body $status }
-            if {$capsNode ne ""} { j #as-is $capsNode }
-            if {$caps2Node ne ""} { j #as-is $caps2Node }
-            dict for {key nodes} $ext {
-                foreach node $nodes { j #as-is $node }
-            }
+            foreach child_ $children { j #as-is $child_ }
         }]
+    }
+
+    # The children of our presence to a room: our presence's (presence
+    # RoomChildren), with the show and status `status` set for the room in
+    # place of ours, then, unless $ext is 0, every module's extension
+    # elements. Without the presence module (a test's client) only the
+    # room's own show and status and the caps.
+    method OwnChildren {roomJid {ext 1}} {
+        set r $Rooms($roomJid)
+        set over {}
+        if {[dict getdef $r custom 0]} {
+            set over [list -show [dict get $r show] -status [dict get $r status]]
+        }
+        if {[catch {$client presence RoomChildren {*}$over} out]} {
+            set out {}
+            if {[dict get $r show] ne ""} { lappend out [j show -body [dict get $r show]] }
+            if {[dict get $r status] ne ""} { lappend out [j status -body [dict get $r status]] }
+            if {![catch {$client caps cNode} c]} { lappend out $c }
+            if {![catch {$client caps c2Node} c] && $c ne ""} { lappend out $c }
+        }
+        if {$ext} {
+            dict for {key nodes} [dict get $r ext] {
+                foreach node $nodes { lappend out $node }
+            }
+        }
+        return $out
+    }
+
+    # Our presence changed (presence <Own>) or our caps did (<DiscoChanged>
+    # of the entity itself): every room hears it once the turn is over.
+    variable OwnDue ""
+    # 1 when a change came while the link was down: it goes at the resume.
+    variable OwnOwed 0
+
+    method OwnChanged {args} {
+        if {$OwnDue eq ""} { set OwnDue [after idle [mymethod OwnToRooms]] }
+    }
+
+    method OwnCapsChanged {node} {
+        if {$node eq ""} { $self OwnChanged }
+    }
+
+    # A room we are in that has not got our presence as it now stands gets
+    # it (SendOwn: after a nick change's answer); a join still waiting for
+    # the room's answer takes it once in (owed). Only on a live stream: a
+    # presence written while the link is down could reach, on a fresh
+    # stream's replay, a room we are no longer in (ejabberd takes it for a
+    # join); it waits for the resume instead (OwnOwed), and a fresh stream's
+    # joins carry it anyway.
+    method OwnToRooms {} {
+        set OwnDue ""
+        if {[array size Rooms] == 0} return
+        if {[catch {$client conn state} state] || $state ne "connected"} {
+            set OwnOwed 1
+            return
+        }
+        set OwnOwed 0
+        foreach roomJid [array names Rooms] {
+            set r $Rooms($roomJid)
+            if {[dict get $r leaving]} continue
+            if {[$self OwnChildren $roomJid] eq [dict getdef $r sent {}]} continue
+            if {![dict get $r joined]} {
+                if {[dict get $r joinId] ne ""} { dict set Rooms($roomJid) owed 1 }
+                continue
+            }
+            $self SendOwn $roomJid
+        }
     }
 
     # A module's elements on our presence to $roomJid, under $key ({}
@@ -3215,28 +3321,26 @@ snit::type tacky_muc {
         return [dict get $SubRooms($jid) myOccupantId]
     }
 
-    # Whether the room vouches for XEP-0421 occupant ids: it advertises
-    # urn:xmpp:occupant-id:0, so it stamps every occupant's stanza and
-    # strips any the occupant put there itself. Anywhere else -- a room
-    # without the feature, or one whose disco#info has not answered -- an
-    # <occupant-id/> is the sender's own word, and taking it would let one
-    # occupant pass for another (an edit, a reaction, our own message).
-    # Until the room's disco#info has answered (still on its way, lost to a
-    # timeout, an error), our own self-presence speaks for it: we never put
-    # an <occupant-id/> in a presence of ours, so one on it is the room's
-    # stamp. Without that, what came between our join and the answer -- the
-    # join's history among it -- was read by nick alone, and our other
-    # device's messages under a nick of its own were filed as someone
-    # else's, for good.
+    # Whether the room vouches for XEP-0421 occupant ids: its disco#info
+    # has answered and advertises urn:xmpp:occupant-id:0, so it stamps
+    # every occupant's stanza and strips any the occupant put there itself.
+    # Anywhere else -- a room without the feature, or one whose disco#info
+    # has not answered -- an <occupant-id/> is the sender's own word, and
+    # taking it would let one occupant pass for another (an edit, a
+    # reaction, our own message); XEP-0421 §7 says it MUST be ignored. From
+    # 1.2.9 to 1.2.25 an id on our own self-presence stood in for the
+    # answer while it was out (we never put one there ourselves); the
+    # protocol audit of 2026-11-19 (PA1 #10) holds to the letter instead.
+    # The answer is asked before the join presence (`join`), so it is in
+    # before the join's history on every server we know; one lost to an
+    # error or a timeout is asked again (RoomInfoRetry), and what came
+    # before it is read by nick.
     method TrustsOccupantId {roomJid} {
         set roomJid [jid norm $roomJid]
         if {![info exists Rooms($roomJid)] && ![info exists SubRooms($roomJid)]} { return 0 }
         set info [$self InfoOf $roomJid]
-        if {[dict get $info fetched]} {
-            return [expr {"urn:xmpp:occupant-id:0" in [dict get $info features]}]
-        }
-        expr {[info exists Rooms($roomJid)]
-              && [dict get $Rooms($roomJid) myOccupantId] ne ""}
+        expr {[dict get $info fetched]
+              && "urn:xmpp:occupant-id:0" in [dict get $info features]}
     }
 
     # Whether the room shows every occupant's real JID to every occupant:
@@ -4294,7 +4398,7 @@ snit::type tacky_muc {
                     dict set Rooms($roomJid) nickTo $want
                     dict set Rooms($roomJid) nickSince [clock milliseconds]
                     $client write [$self OwnStanza $roomJid $want]
-                } else {
+                } elseif {[$self OwnChildren $roomJid] ne [dict getdef $Rooms($roomJid) sent {}]} {
                     $client write [$self OwnStanza $roomJid]
                 }
             }
