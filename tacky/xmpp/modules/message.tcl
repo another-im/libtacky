@@ -12691,18 +12691,26 @@ snit::type tacky_message {
     # id): an origin-id is its sender's to choose (XEP-0359 §6), and
     # another occupant's archived message under the same id must not
     # confirm our row with their stanza-id and occupant id (PA1 #12 of the
-    # r14 audit).
+    # r14 audit). A copy under the nick the pending row went out under is
+    # ours too, though we hold another nick now and the room has not
+    # vouched for its ids yet (RV26 L18: else it was filed as a second row
+    # and RetrySend sent the message again).
     method PendingOwnIdOf {chatJid msgNode} {
         # A room with no send of ours pending, as nearly every one is at
         # nearly every result of its walk, is answered without the two
         # row reads below.
         if {![$messagestore hasPendingIn $chatJid]} { return "" }
-        if {![$self RoomCopyOfOurs $chatJid $msgNode [$self OccupantIdOf $msgNode]]} { return "" }
+        set ours [$self RoomCopyOfOurs $chatJid $msgNode [$self OccupantIdOf $msgNode]]
+        if {!$ours && ![IsRoomChatJid $chatJid]} { return "" }
+        set nick [jid resource [xsearch $msgNode -get @from]]
         foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
                 [xsearch $msgNode -get @id]] {
             if {$id eq ""} continue
             set row [$messagestore rowByOwnId $chatJid $id]
-            if {$row ne "" && [dict get $row server_status] eq "pending"} { return $id }
+            if {$row eq "" || [dict get $row server_status] ne "pending"} continue
+            if {$ours || ($nick ne "" && [jid resource [dict get $row from_jid]] eq $nick)} {
+                return $id
+            }
         }
         return ""
     }

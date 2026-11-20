@@ -503,6 +503,10 @@ Fixes (the re-review RV26 of 2026-11-20)
 - `muc people` in a room with no list to read reads its recent senders
   once, until a row is stored in the room or it is cleared, not at every
   call (RV26 L14).
+- A room send still pending is confirmed by its copy under the nick it
+  went out under, though we hold another nick there now and the room
+  has not vouched for its ids (RV26 L18); before, the copy was a second
+  row and the retry sent the message again.
 
 ## 1.2.25 — 2026-11-20
 

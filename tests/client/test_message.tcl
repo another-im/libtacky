@@ -2825,6 +2825,36 @@ test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
             [dict get $theirs own_id] [dict get $theirs from_jid]
     } -result {pending {} {} room@conf.example.com/mallory}
 
+# RV26 L18: a copy under the nick the send went out under is ours, though we
+# hold another nick now and the room vouches for no ids.
+test message-room-walk-confirms-a-pending-send-under-the-nick-it-went-with \
+    {a room send pending at close, sent as "old", is confirmed by its archived copy from room/old once we are "me" there, and not sent again} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid room@conf.example.com -value 0
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "to room" \
+            from_jid room@conf.example.com/old own_id oid-old server_status pending encryption "" \
+            timestamp $::pending_sent]]
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "newer" \
+            from_jid room@conf.example.com/bob server_id r-newer \
+            timestamp [expr {$::pending_sent + 60000000}]]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        msg_archive_answer $iq [list \
+            [mam_result id r-old from room@conf.example.com/old type groupchat \
+                origin_id oid-old body "to room" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        set mine [msg_row {own_id oid-old}]
+        list [dict get $mine server_status] [dict get $mine server_id] \
+            [msg_sent_to room@conf.example.com "to room"]
+    } -result {{} r-old 0}
+
 test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
     {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
     {*}$msg_common \
