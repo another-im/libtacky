@@ -465,7 +465,7 @@ snit::type tacky_message {
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
     # Since 1.2.26 (RV26 M11): 1 once this stream's fetch of the node was
-    # answered, its items or item-not-found (a node never published); and
+    # answered: its items, or no node (item-not-found and the like); and
     # chat -> the stamp of the newest message of ours a catch-up page holds
     # in a chat with no read point, waiting for that answer
     # (SeedReadPoints). Memory only, both reset at <Ready>.
@@ -9625,10 +9625,15 @@ snit::type tacky_message {
     # The answer to OnReady's fetch of the whole node.
     method OnMdsItems {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            # No node yet: none of our devices ever published one.
-            if {[xsearch $stanza error item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
-                set MdsAnswered 1
-                $self SeedReadPoints
+            # No node yet (none of our devices ever published one), or no
+            # PEP to hold one: the node names no chat. A timeout says
+            # nothing.
+            foreach cond {item-not-found feature-not-implemented service-unavailable} {
+                if {[xsearch $stanza error $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
+                    set MdsAnswered 1
+                    $self SeedReadPoints
+                    break
+                }
             }
             return
         }
