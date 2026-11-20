@@ -295,6 +295,38 @@ test roster-subscribe-carries-nick-and-status {subscribe -nick -status puts both
              [llength [xsearch $pres preauth]]
     } -result {{It's me} Me 0}
 
+test roster-subscribe-carries-our-own-nick-by-default {XEP-0172 §4.1: with no -nick, a subscribe (subscribe, add, approve's ask back) carries our published nick; a -nick given still wins} \
+    {*}$roster_common \
+    -body {
+        $_client nick Remember user@example.com Juliet
+        tacky roster subscribe -acc user@example.com -jid alice@example.com
+        set a [lindex [$_client.conn get_written] end]
+        tacky roster add -acc user@example.com -jid bob@example.com -name Bob
+        set b [lindex [$_client.conn get_written] end]
+        $_client.conn feed [j presence -type subscribe -from carol@example.com/res]
+        $_client.conn clear
+        tacky roster approve -acc user@example.com -jid carol@example.com
+        set c [lindex [$_client.conn get_written] end]
+        tacky roster subscribe -acc user@example.com -jid dave@example.com -nick Jules
+        set d [lindex [$_client.conn get_written] end]
+        lmap p [list $a $b $c $d] {
+            list [xsearch $p -get @type] [xsearch $p -get @to] \
+                [xsearch $p nick -ns http://jabber.org/protocol/nick -get body]
+        }
+    } -result {{subscribe alice@example.com Juliet} {subscribe bob@example.com Juliet} {subscribe carol@example.com Juliet} {subscribe dave@example.com Jules}}
+
+test roster-subscribe-nick-falls-back-to-the-vcard-and-is-left-out-without-one {with no published nick our vCard's NICKNAME is the subscribe's nick; with neither the subscribe has no <nick/>} \
+    {*}$roster_common \
+    -body {
+        tacky roster subscribe -acc user@example.com -jid alice@example.com
+        set none [lindex [$_client.conn get_written] end]
+        set [$_client vcard info vars CachedVCard] [j vCard -ns vcard-temp { j NICKNAME -body Jules }]
+        tacky roster subscribe -acc user@example.com -jid bob@example.com
+        set vc [lindex [$_client.conn get_written] end]
+        list [llength [xsearch $none nick]] \
+            [xsearch $vc nick -ns http://jabber.org/protocol/nick -get body]
+    } -result {0 Jules}
+
 # -- RFC 3986 / RFC 5122: the URI is decoded strictly, never evaluated ---------
 
 test roster-uri-decode-is-strict-percent-decoding {%XX is its byte and the bytes are UTF-8; + and backslashes are themselves} -body {

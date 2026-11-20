@@ -538,16 +538,31 @@ snit::type tacky_roster {
     }
 
     # The subscribe stanza, with what the other side's request card shows:
-    # our nick (XEP-0172) and a line of text, when given. -preauth adds the
-    # XEP-0379 token.
+    # our nick (XEP-0172 §4.1: a subscription request SHOULD carry it) and
+    # a line of text, when given. -nick left empty is our own nick, the
+    # published one, else our vCard's NICKNAME (PA2 M8 of
+    # 2026-11-20: the request showed a bare address in Conversations, Gajim
+    # and Dino, which cannot read our PEP nick before approving). Only a
+    # subscribe carries it, never a broadcast presence (§4.4 MUST NOT).
+    # -preauth adds the XEP-0379 token.
     method SubscribeStanza {jid args} {
         array set opts {-nick "" -status "" -preauth ""}
         array set opts $args
+        if {$opts(-nick) eq ""} { set opts(-nick) [$self OwnNick] }
         j presence -type subscribe -to $jid {
             if {$opts(-status) ne ""} { j status -body $opts(-status) }
             if {$opts(-nick) ne ""} { j nick -ns http://jabber.org/protocol/nick -body $opts(-nick) }
             if {$opts(-preauth) ne ""} { j preauth -ns urn:xmpp:pars:0 -token $opts(-preauth) }
         }
+    }
+
+    # The nick we go by: our published PEP nick, else our vCard NICKNAME,
+    # else "".
+    method OwnNick {} {
+        set own [jid norm [jid bare [$client cget -jid]]]
+        if {[catch {$client nick get -jid $own} nick]} { set nick "" }
+        if {[string trim $nick] eq "" && [catch {$client vcard nick} nick]} { set nick "" }
+        string trim $nick
     }
 
     method subscribe {args} {
