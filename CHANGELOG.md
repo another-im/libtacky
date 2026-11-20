@@ -440,6 +440,11 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
 - HTTP upload discovery asks the account's domain itself when the
   server's disco#items fails (RV26 L11); what that does not find is still
   not kept for the session.
+- A server certificate is no longer taken for the account's domain on an
+  SRV-ID or XmppAddr when an intermediate of its chain carries
+  nameConstraints (RV26 L8): webpki applies those to DNS-IDs only, so a
+  sub-CA constrained to its own names could vouch for any domain so.
+  Test: tacky-core certtrust.
 - C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
   bytes (LP64) with `lang` at its end, and the struct has no size or
   version field, so a host that fills it itself (an out-of-tree consumer
