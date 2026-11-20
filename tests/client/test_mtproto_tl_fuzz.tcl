@@ -99,16 +99,20 @@ proc ::f::mutate {b} {
 }
 
 test mtproto-tl-fuzz-mutations-decode-or-raise-parse \
-    {20,000 mutations of the seeds decode to a dict or raise {MTPROTO PARSE}, nothing else, in under 2 s; a decoded dict encodes again} -body {
+    {20,000 mutations of the seeds decode to a dict or raise {MTPROTO PARSE}, nothing else, none of them taking 250 ms; a decoded dict encodes again} -body {
     set other {}
     set parsed 0
     set refused 0
+    set slowest 0
     set t0 [clock milliseconds]
     for {set i 0} {$i < 20000} {incr i} {
         set s [lindex $::f::seeds [::f::rand [llength $::f::seeds]]]
         set m [::f::mutate $s]
         if {[::f::rand 4] == 0} { set m [::f::mutate $m] }
-        if {[catch {::tacky::xmpp::mtproto::tl::decode $m} r opts]} {
+        set u0 [clock microseconds]
+        set failed [catch {::tacky::xmpp::mtproto::tl::decode $m} r opts]
+        set slowest [expr {max($slowest, [clock microseconds] - $u0)}]
+        if {$failed} {
             if {[dict get $opts -errorcode] ne {MTPROTO PARSE}} { lappend other $i [dict get $opts -errorcode] $r }
             incr refused
         } else {
@@ -117,8 +121,13 @@ test mtproto-tl-fuzz-mutations-decode-or-raise-parse \
         }
     }
     set ms [expr {[clock milliseconds] - $t0}]
-    puts stderr "mtproto TL mutations: 20000 in $ms ms, $parsed decoded, $refused refused"
-    list [lrange $other 0 5] [expr {$parsed > 1000 && $refused > 1000}] [expr {$ms < 2000}]
+    puts stderr "mtproto TL mutations: 20000 in $ms ms, $parsed decoded, $refused refused, the slowest decode [expr {$slowest / 1000.0}] ms"
+    # The bound is on one decode, not on the run: what it guards against is
+    # an input the decoder spends long on (a length word it trusted), which a
+    # bound on that decode catches, while a bound on the run's wall time
+    # failed whenever the machine was busy -- beside `make test`'s other
+    # jobs the run took 9.5 s, alone 2 (2026-11-20).
+    list [lrange $other 0 5] [expr {$parsed > 1000 && $refused > 1000}] [expr {$slowest < 250000}]
 } -result {{} 1 1}
 
 test mtproto-tl-fuzz-receive-never-raises \
