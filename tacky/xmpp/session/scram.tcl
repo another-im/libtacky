@@ -21,8 +21,10 @@
 #
 # Messages in and out are Tcl strings, their UTF-8 bytes being what goes on
 # the wire; CBDATA, the keys and the signature are byte strings. The password
-# is encoded to UTF-8 and nothing more: no SASLprep, as the Rust session's
-# sasl crate did none, so a password that signed in before signs in now.
+# and the username come in prepared: sasl.tcl SASLpreps them (RFC 5802 §2.2,
+# since 2026-11-20; ScramText) and keeps the raw bytes as the one retry for
+# an account that signed in before; here they are encoded to UTF-8 and
+# nothing more.
 #
 # The iteration count is the server's to choose, and PBKDF2 runs on the
 # event loop's thread: a count outside 1..1,000,000 is refused before any

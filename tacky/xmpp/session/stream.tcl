@@ -92,6 +92,11 @@ proc ::tacky::xmpp::session::stream::ConnectDict {S} {
             if {[dict get $cfg -happy-eyeballs]} { dict set d happy_eyeballs 1 }
         }
     }
+    if {[dict get $cfg -mode] eq "client"} {
+        # The header the core writes itself (the STARTTLS preamble) names
+        # the language too (Header, RFC 6120 §4.7.4).
+        if {[dict get $cfg -lang] ne ""} { dict set d lang [dict get $cfg -lang] }
+    }
     if {[dict get $cfg -mode] eq "component"} {
         dict set d tls none
     } elseif {[dict get $cfg -allow-plain]} {
@@ -258,6 +263,11 @@ proc ::tacky::xmpp::session::stream::Header {S attrs} {
         dict set a from "[dict get $cfg -username]@[dict get $cfg -domain]"
     }
     dict set a xmlns [expr {$mode eq "component" ? "jabber:component:accept" : "jabber:client"}]
+    # RFC 6120 §4.7.4: the language the user reads, so the server's <text/>
+    # in a stream or SASL error comes in it (-lang, a BCP 47 tag; none when
+    # "", the server's default then). On every header, restarts included.
+    set lang [dict get $cfg -lang]
+    if {$lang ne "" && $mode ne "component"} { dict set a xml:lang $lang }
     return [dict merge $a $attrs]
 }
 
@@ -596,11 +606,19 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
         session::Offending $S $condition $reason
     }
     Set $S serr $condition
-    # <conflict/> is the server closing this stream because another bound
-    # the same resource: redialled with the same resource it kicks the
-    # other, which kicks back, for ever. The host hears the condition and
-    # picks another resource, as for a refused bind.
-    session::End $S [expr {$condition eq "conflict" ? "auth" : "transport"}] $reason $condition
+    # <conflict/> is the server closing this stream because another took its
+    # place (the same resource bound elsewhere, or a server's cap on
+    # sessions kicking the oldest): a transport end like any stream error,
+    # under the backoff and the streak, and after a few within minutes the
+    # end (liveness.tcl Ended, CONFLICT_MAX). Until 2026-11-20 it was an
+    # auth end the host answered with a new resource and an instant redial,
+    # which against a cap on sessions kicked another device each time, for
+    # ever (PA2 M3). Only a bind refused with <conflict/> (bind.tcl) still
+    # asks the host for another resource. A component's conflict (the
+    # server still holding its old stream) stays the auth end it was: the
+    # component layer redials it under its own count (component.tcl Ended).
+    set kind [expr {$condition eq "conflict" && [Get $S mode] eq "component" ? "auth" : "transport"}]
+    session::End $S $kind $reason $condition
 }
 
 # The server closed its stream: RFC 7395's <close/> may name where to go.

@@ -115,8 +115,13 @@ proc mockstream::install {} {
     # The session reads the wall clock through this command, so a test can
     # make a process look as if it slept.
     set ::tacky::xmpp::session::liveness::WallCmd ::mockstream::Wall
+    # No jitter on the backoff (liveness.tcl Draw): the suites read its
+    # entries as configured; a test of the jitter sets its own.
+    set ::tacky::xmpp::session::liveness::DrawCmd ::mockstream::Draw
     set Installed 1
 }
+
+proc mockstream::Draw {max} { return 0 }
 
 proc mockstream::uninstall {} {
     variable Installed
@@ -127,6 +132,7 @@ proc mockstream::uninstall {} {
         rename ::tacky::stream__real ::tacky::core::stream
     }
     set ::tacky::xmpp::session::liveness::WallCmd {clock milliseconds}
+    set ::tacky::xmpp::session::liveness::DrawCmd {}
     array unset H
     set Installed 0
 }

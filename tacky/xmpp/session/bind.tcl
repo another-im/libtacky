@@ -32,12 +32,14 @@
 # advertises those before authentication, and its own features after the
 # bind may come after the roster is fetched.
 #
-# The `bind` key holds {carbons 0|1 csi 0|1 bound {NS ...} id ID}.
+# The `bind` key holds {carbons 0|1 csi 0|1 bound {NS ...} id ID session ID},
+# the last the RFC 3921 session iq's while it is out (SessionRequired).
 
 namespace eval ::tacky::xmpp::session::bind {
     namespace path ::tacky::xmpp::session
     variable NS_BIND urn:ietf:params:xml:ns:xmpp-bind
     variable NS_BIND2 urn:xmpp:bind:0
+    variable NS_SESSION urn:ietf:params:xml:ns:xmpp-session
     variable NS_SASL2 urn:xmpp:sasl:2
     variable NS_SM urn:xmpp:sm:3
     variable NS_CARBONS urn:xmpp:carbons:2
@@ -163,6 +165,7 @@ proc ::tacky::xmpp::session::bind::Begin {S features} {
     set b [Get $S bind]
     if {$b eq ""} { set b [dict create carbons 0 csi 0 bound {}] }
     dict set b id $id
+    dict set b session ""
     Set $S bind $b
     # Over RFC 7395 each element is a document of its own, with no header to
     # inherit jabber:client from; on a stream the header's default
@@ -179,6 +182,10 @@ proc ::tacky::xmpp::session::bind::Handle {S node} {
     variable NS_BIND
     if {[dict get $node tag] ne "iq"} { return 0 }
     set attrs [dict get $node attrs]
+    set sid [Dget $S bind session]
+    if {$sid ne "" && [dict exists $attrs id] && [dict get $attrs id] eq $sid} {
+        return [SessionAnswer $S $node]
+    }
     set id [Dget $S bind id]
     if {$id eq "" || ![dict exists $attrs id] || [dict get $attrs id] ne $id} {
         session::Log $S debug "an iq that is not the answer to the bind, held for the host"
@@ -203,9 +210,45 @@ proc ::tacky::xmpp::session::bind::Handle {S node} {
     set jid [Body [Child [Child $node bind $NS_BIND] jid]]
     Set $S jid $jid
     Set $S inline {}
+    if {[SessionRequired [Get $S features]]} {
+        variable NS_SESSION
+        set sid sess-[format %08x [expr {int(rand() * 0x7fffffff)}]]
+        Dset $S bind session $sid
+        set ns [expr {[Get $S framed] ? "jabber:client" : ""}]
+        session::Send $S [E iq $ns [dict create type set id $sid] [list [E session $NS_SESSION]]]
+        return 1
+    }
     # XEP-0198 last, so the counters start where stanzas begin; sm.tcl says
     # Ready itself when the features offer none.
     sm::Begin $S
+    return 1
+}
+
+# RFC 3921 §3's session establishment, which RFC 6120 dropped: a legacy
+# server (an old Openfire, jabberd2) that lists <session/> in its
+# post-authentication features without draft-cridland-xmpp-session's
+# <optional/> may refuse the roster and presence until it is asked for.
+# Asked then, right after the bind; a server that marks it optional, or
+# lists none (every modern one), is not asked (PA2 L2, 2026-11-20). Bind 2
+# has no such step.
+proc ::tacky::xmpp::session::bind::SessionRequired {features} {
+    variable NS_SESSION
+    set s [Child $features session $NS_SESSION]
+    if {$s eq ""} { return 0 }
+    return [expr {[Child $s optional $NS_SESSION] eq ""}]
+}
+
+# The answer to the session iq: a result goes on as a bind result does; an
+# error ends the connection.
+proc ::tacky::xmpp::session::bind::SessionAnswer {S node} {
+    Dset $S bind session ""
+    set type [expr {[dict exists $node attrs type] ? [dict get $node attrs type] : ""}]
+    if {$type eq "result"} {
+        sm::Begin $S
+        return 1
+    }
+    set cond [expr {$type eq "error" ? [StanzaCondition $node] : "the answer is of type [expr {$type eq "" ? "(none)" : $type}]"}]
+    session::End $S transport "session establishment failed: $cond" [expr {$type eq "error" ? $cond : ""}]
     return 1
 }
 

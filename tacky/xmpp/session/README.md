@@ -27,7 +27,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
     tacky::xmpp::session::console_backlog H -> list of {dir xml bytes ts}
     tacky::xmpp::session::status H -> dict state connected ready sm_enabled encrypted
-                                     resumable csi unacked pending durable_h attempt
+                                     cert_exception resumable csi unacked pending durable_h attempt
                                      retry_in_ms last_error last_heard_ms slept link {..}
     tacky::xmpp::session::fast_token_stored H TOKEN
     tacky::xmpp::session::finishing SCRIPT

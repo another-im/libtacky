@@ -119,6 +119,41 @@ test sm-r11-resume-offers-the-durable-count {a resume offers the h the host made
 # A burst handled and never made durable (its commit failed and was rolled
 # back) is redelivered after the resume; the first durable on the resumed
 # stream acks only what was handled again (the audit of 2026-10-26 #6).
+test sm-a-resume-goes-first-to-the-enabled-location {an <enabled location/> is where the resume dials first, STARTTLS kept and the domain unchanged; a resume there keeps it; a dial there that fails before Ready is followed at once by one to the usual endpoint, the id still offered; an unusable location is ignored (XEP-0198 §3, PA2 L6)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(location) node2.example.test:5299
+    rig::connect
+    rig::events
+    set where {apply {{} {
+        set c [mockstream::config [rig::h]]
+        list [dict get $c host] [dict get $c port] [dict get $c domain]
+    }}}
+    drop
+    rig::advance 100
+    set out [list [{*}$where]]
+    rig::open
+    rig::login
+    lappend out [string match *<resume* [rig::wire]] [rig::st ready]
+    rig::events
+    drop
+    rig::advance 100
+    lappend out [{*}$where]
+    # The location refuses the connection: at once to the usual endpoint.
+    mockstream::closed [rig::h] refused "connection refused"
+    rig::drain
+    lappend out [{*}$where] [rig::st resumable]
+    rig::open
+    rig::login
+    lappend out [string match *<resume* [rig::wire]]
+    # A location that is no host is not followed.
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(location) "not a host!"
+    rig::connect
+    drop
+    rig::advance 100
+    lappend out [{*}$where]
+} -result {{node2.example.test 5299 example.test} 1 1 {node2.example.test 5299 example.test} {127.0.0.1 1 example.test} 1 1 {127.0.0.1 1 example.test}}
+
 test sm-r11-a-resume-forgets-what-was-handled-and-not-durable {handled 3 with 1 durable, then a resume: the server sends 2 and 3 again; once 2 is handled and durable the <a/> says 2, not 3} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     in a; in b; in c
@@ -773,6 +808,28 @@ test sm-r14-close-drops-the-id-and-keeps-the-queue {close forgets the id and kee
     set w [rig::wire]
     lappend out [string match *<resume* $w] [string match *id='m1'* $w]
 } -result {0 1 0 1}
+
+test sm-a-close-says-the-last-durable-count-before-the-footer {a graceful close with stream management on writes one last <a/> with what the host made durable, a stanza handled but not stored left out (XEP-0198 §4); without stream management nothing (PA2 L5)} -body {
+    set S [ready]
+    in a; in b; in c
+    rig::events
+    tacky::xmpp::session::handled $S 3
+    tacky::xmpp::session::durable $S
+    rig::wire
+    in d
+    tacky::xmpp::session::handled $S 4
+    tacky::xmpp::session::close $S
+    set out [list [rig::wire]]
+    set S [rig::new]
+    set ::rig::Server(enabled) 0
+    rig::connect
+    in a
+    tacky::xmpp::session::handled $S 1
+    tacky::xmpp::session::durable $S
+    rig::wire
+    tacky::xmpp::session::close $S
+    lappend out [string match *<a* [rig::wire]]
+} -result {{<a xmlns='urn:xmpp:sm:3' h='3'/></stream:stream>} 0}
 
 test sm-r14-the-enable-refused-runs-without {an <enable/> the server refuses leaves the stream ready without stream management} -body {
     set S [rig::new]

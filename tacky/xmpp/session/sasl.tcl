@@ -92,9 +92,11 @@
 # offered cbtypes ssdp scram (hash clientfirst cb serversig) bearer (errored
 # status discovered) verified upgrades task done, and oauth_dead -- the OAuth
 # token refused, kept across dials so that none presents it again. The
-# session's `scramkeys` key holds {hash salt iterations} -> {ClientKey
-# ServerKey} for the configured password (ForgetKeys drops it when the
-# password changes; the session's state goes with destroy).
+# session's `scramkeys` key holds {hash salt iterations raw} -> {ClientKey
+# ServerKey} for the configured password, raw 1 for its unprepared bytes
+# (ForgetKeys drops it when the password changes; the session's state goes
+# with destroy), and `scram_raw` 1 when the account signs in with its
+# password and username as they are, not SASLprepped (ScramText, RawRetry).
 
 package require tacky::core
 
@@ -116,6 +118,10 @@ namespace eval ::tacky::xmpp::session::sasl {
     # from offline, binding or not (since 1.2.11; interop #29 batch 7c,
     # repro-fuzz-2).
     variable EXCEPTION_MIN_ITERATIONS 4096
+    # The <failure/> conditions that are no verdict on the credential
+    # (Refused), and how many of them in a row are retried.
+    variable TRANSIENT {temporary-auth-failure aborted malformed-request}
+    variable TRANSIENT_MAX 3
 }
 
 # -- small things ------------------------------------------------------------
@@ -209,6 +215,37 @@ proc ::tacky::xmpp::session::sasl::Log {S text} { session::Log $S debug $text }
 proc ::tacky::xmpp::session::sasl::Fail {S reason {condition ""} {relink ""}} {
     Put $S mech ""
     session::End $S auth $reason $condition $relink
+}
+
+# The server refused the authentication with CONDITION. RFC 6120 §6.5's
+# temporary-auth-failure (§6.5.12: "try again later"), aborted and
+# malformed-request say nothing against the credential: an auth backend's
+# hiccup, a cluster node restarting, a request the server could not read.
+# Under -autoreconnect they end the connection as a transport failure, so
+# the reconnect backoff tries again (without it nothing would, and they are
+# the auth end they always were), up to TRANSIENT_MAX of them in a row
+# (session.tcl's Ready starts the count over, and so does the host's
+# connect): a server that keeps refusing that way is final then, not
+# dialled for ever (PA2 M4, 2026-11-20). Every other
+# condition (not-authorized, credentials-expired, account-disabled,
+# invalid-mechanism, mechanism-too-weak, encryption-required, ...) is final
+# at once.
+proc ::tacky::xmpp::session::sasl::Refused {S cond {relink ""}} {
+    variable TRANSIENT
+    variable TRANSIENT_MAX
+    set reason "authentication failed: $cond"
+    if {$cond in $TRANSIENT && [dict get [Get $S config] -autoreconnect]} {
+        set n [expr {[Get $S auth_transient 0] + 1}]
+        Set $S auth_transient $n
+        if {$n <= $TRANSIENT_MAX} {
+            Put $S mech ""
+            session::Log $S info "the server refused the sign-in with $cond, a passing condition: retrying ($n of $TRANSIENT_MAX)"
+            session::End $S transport $reason $cond
+            return
+        }
+        append reason " ($n times in a row)"
+    }
+    Fail $S $reason $cond $relink
 }
 
 # The condition a <failure/> names: its first child that is not <text/>.
@@ -490,7 +527,7 @@ proc ::tacky::xmpp::session::sasl::Initial {S pick} {
         }
         scram {
             set hash [scram::Hash [dict get $pick mech]]
-            set first [scram::ClientFirst $hash $user [scram::Nonce] [dict get $pick gs2]]
+            set first [scram::ClientFirst $hash [ScramText $S $user] [scram::Nonce] [dict get $pick gs2]]
             Put $S scram [dict create hash $hash clientfirst $first cb [dict get $pick cb] \
                 serversig ""]
             Put $S ssdp 1
@@ -806,10 +843,10 @@ proc ::tacky::xmpp::session::sasl::Challenge {S node ns} {
                 set response ""
             } else {
                 if {![CheckServerFirst $S $text]} return
-                set k [list [dict get $sc hash] [scram::Salt $text] [scram::Iterations $text]]
+                set k [list [dict get $sc hash] [scram::Salt $text] [scram::Iterations $text] [Get $S scram_raw 0]]
                 set cache [Get $S scramkeys]
                 set keys [expr {[dict exists $cache $k] ? [dict get $cache $k] : {}}]
-                if {[catch {scram::ClientFinal [dict get $sc hash] [Cfg $S -password] \
+                if {[catch {scram::ClientFinal [dict get $sc hash] [ScramText $S [Cfg $S -password]] \
                         [dict get $sc clientfirst] $text [dict get $sc cb] $keys} result]} {
                     Fail $S "authentication failed: $result"
                     return
@@ -844,9 +881,52 @@ proc ::tacky::xmpp::session::sasl::KeepKeys {S k keys} {
     Set $S scramkeys $cache
 }
 
-# The password changed: what was derived from the old one goes.
+# The password changed: what was derived from the old one goes, and so
+# does the word that it signs in unprepared (ScramText).
 proc ::tacky::xmpp::session::sasl::ForgetKeys {S} {
     Set $S scramkeys {}
+    Set $S scram_raw 0
+}
+
+# RFC 5802 §2.2 / RFC 7677: SCRAM hashes Normalize(password), the RFC 4013
+# SASLprep of it as a query string, and the client SHOULD prepare the
+# username it sends in n= the same way. Until 2026-11-20 neither was
+# prepared ("as the Rust session's sasl crate did none"), so a password with
+# a no-break space, a soft hyphen, a ligature, a fullwidth or decomposed
+# character failed every SCRAM sign-in to a server that stored the prepared
+# form (Prosody, ejabberd), and on a -PLUS-only server there was no PLAIN
+# to fall back to (PA2 M1). The text SCRAM uses for TEXT now: prepared
+# (tacky::core::text::saslprep, Rust: stringprep's tables and NFKC), or TEXT
+# itself when SASLprep refuses it (prohibited output, a bidirectional
+# violation: what this client always sent, which a server that prepared
+# nothing may hold), or when this session's `scram_raw` says the account
+# signs in with its raw bytes. Printable ASCII is the same either way.
+proc ::tacky::xmpp::session::sasl::ScramText {S text} {
+    if {[Get $S scram_raw 0]} { return $text }
+    return [Prepared $text]
+}
+
+proc ::tacky::xmpp::session::sasl::Prepared {text} {
+    if {[regexp {^[\x20-\x7e]*$} $text]} { return $text }
+    if {[catch {tacky::core::text::saslprep $text} prepared]} { return $text }
+    return $prepared
+}
+
+# A SCRAM sign-in refused with not-authorized: when what was prepared
+# differs from the raw password or username, and the raw bytes were not
+# tried yet, the account may be one that signed in before SASLprep (a
+# server that stored the unprepared form): 1, the session's word set to the
+# raw bytes, for the caller to try once more on the same stream (RFC 6120
+# §6.4.5 lets a client retry). The word stays for the session's later dials
+# when that succeeds; a password change drops it (ForgetKeys).
+proc ::tacky::xmpp::session::sasl::RawRetry {S kind cond} {
+    if {$kind ne "scram" || $cond ne "not-authorized" || [Get $S scram_raw 0]} { return 0 }
+    set pw [Cfg $S -password]
+    set user [Cfg $S -username]
+    if {[Prepared $pw] eq $pw && [Prepared $user] eq $user} { return 0 }
+    Set $S scram_raw 1
+    Log $S "SCRAM refused with the SASLprepped credentials; trying once more with them as they are"
+    return 1
 }
 
 # The first SCRAM challenge: an iteration count this client will spend,
@@ -1007,7 +1087,7 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
     set cond [Condition $node]
     set kind [Take $S kind]
     if {[Take $S mech] eq ""} {
-        Fail $S "authentication failed: $cond" $cond
+        Refused $S $cond
         return
     }
     Put $S mech ""
@@ -1017,7 +1097,11 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
         }
         return
     }
-    Fail $S "authentication failed: $cond" $cond
+    if {[RawRetry $S $kind $cond]} {
+        Start $S [Take $S offered]
+        return
+    }
+    Refused $S $cond
 }
 
 # The <failure/> that ends an OAuth mechanism. On a discovery dial it is the
@@ -1037,7 +1121,7 @@ proc ::tacky::xmpp::session::sasl::OAuthFailure {S cond} {
         return 0
     }
     if {$cond ni {not-authorized credentials-expired} && $status ne "invalid_token"} {
-        Fail $S "authentication failed: $cond" $cond
+        Refused $S $cond
         return 0
     }
     set reported [expr {$cond eq "undefined-condition" && $status ne "" ? $status : $cond}]
@@ -1045,7 +1129,7 @@ proc ::tacky::xmpp::session::sasl::OAuthFailure {S cond} {
     Log $S "OAuth token refused: $reported"
     session::Emit $S [dict create type oauth_token_rejected condition $reported]
     if {[Cfg $S -password] ne ""} { return 1 }
-    Fail $S "authentication failed: $cond" $cond
+    Refused $S $cond
     return 0
 }
 
@@ -1063,7 +1147,7 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
     set cond [Condition $node]
     set kind [Take $S kind]
     if {[Take $S mech] eq ""} {
-        Fail $S "authentication failed: $cond" $cond
+        Refused $S $cond
         return
     }
     Put $S mech ""
@@ -1073,17 +1157,21 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
         }
         return
     }
+    if {[RawRetry $S $kind $cond]} {
+        Start2 $S [Take $S offer] 0
+        return
+    }
     if {$kind eq "ht"} {
         set sole [expr {[Cfg $S -password] eq "" && [OAuth $S] eq ""}]
         switch -- [fast::Rejected $S $cond $sole] {
-            keep   { Fail $S "authentication failed: $cond" $cond 0 }
+            keep   { Refused $S $cond 0 }
             relink { Fail $S "authentication failed: $cond" $cond 1 }
-            end    { Fail $S "authentication failed: $cond" $cond 0 }
+            end    { Refused $S $cond 0 }
             retry  { Start2 $S [Take $S offer] 0 }
         }
         return
     }
-    Fail $S "authentication failed: $cond" $cond
+    Refused $S $cond
 }
 
 # XEP-0388 §2.6.3: the mechanism is done and the server wants a task before
@@ -1163,7 +1251,7 @@ proc ::tacky::xmpp::session::sasl::TaskData {S node} {
     Put $S task ""
     Put $S upgrades [lsearch -all -inline -not -exact [Take $S upgrades] $task]
     set hash [scram::Hash $task]
-    set salted [scram::Salted $hash [Cfg $S -password] $bytes $i]
+    set salted [scram::Salted $hash [ScramText $S [Cfg $S -password]] $bytes $i]
     session::Send $S [E task-data $NS_SASL2 {} [list [E hash $NS_SCRAM_UPGRADE {} {} [B64 $salted]]]]
 }
 

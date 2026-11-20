@@ -97,11 +97,37 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable FAST_FAILURE 2000
     variable FAST_FAILURE_WAIT 5000
     variable FAST_FAILURE_ATTEMPTS 3
+    # Past those, the cap doubles with each further attempt in a row,
+    # active or away, until the backoff entry is the shorter: a refused port
+    # is not dialled every 5 s for ever (PA2 M5, 2026-11-20).
+    # A client stream's every backoff wait grows by a random draw of up to
+    # half of it (RFC 6120 §3.3's "unpredictable"): after a server restart
+    # its clients come back spread out, not all at +1 s, +3 s, +6 s, and no
+    # wait is shorter than its entry, so the schedule still only grows. The
+    # first retry stays within a second and a half. After a
+    # <system-shutdown/> the wait grows by a draw from 0..SHUTDOWN_SPREAD
+    # besides, the whole user base of the server reconnecting at once
+    # otherwise. A component's waits are its entries (one process, its own
+    # server).
+    variable SHUTDOWN_SPREAD 20000
+    # The draw: a command given MAX answering an integer in 0..MAX; "" is
+    # rand(). mock_stream.tcl sets one answering 0, so the session suites
+    # read the backoff's entries as they are.
+    variable DrawCmd {}
     # A stream that a server ends with the same stream error as the one
     # before it, within this long of its bind, did not recover: the redial
     # counts on from the attempts before that bind (RFC 6120 §3.3's back
     # off), not from the first, and waits the whole entry.
     variable STREAM_ERROR_SETTLE 60000
+    # A stream the server ends with <conflict/> (RFC 6120 §4.9.3.3: another
+    # session took this one's place, or the server allows only so many) is
+    # redialled under the backoff like any stream error; the CONFLICT_MAX-th
+    # within CONFLICT_WINDOW is the end, an auth end the host shows: with
+    # more devices than a server's max_user_sessions each redial would kick
+    # another, for ever (PA2 M3, 2026-11-20). The host's next connect starts
+    # the count over.
+    variable CONFLICT_MAX 3
+    variable CONFLICT_WINDOW 300000
     # The states a scheduled redial fires in.
     variable WAITS {waiting connecting offline}
 }
@@ -120,7 +146,7 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
         last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
-        timer "" timer_at "" hold_until "" hold_n 0 streak ""]
+        timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {}]
 }
 
 # The deadlines of one connection, gone with it.
@@ -384,7 +410,9 @@ proc ::tacky::xmpp::session::liveness::Hedge {S now} {
 }
 
 # A connection ended (session::End): what comes next. `auth` for an
-# authentication failure (never retried), `offline HEDGE` with no network,
+# authentication failure (never retried), `auth TEXT` for a transport end
+# that is given up as one (TEXT says why: replaced streams), `offline HEDGE`
+# with no network,
 # `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
 # `serr` is the server's stream error condition when one ended it.
 proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
@@ -402,6 +430,21 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     set auto [dict get $cfg -autoreconnect]
     if {$kind eq "auth"} { return auth }
     if {!$auto} { return stop }
+    if {$serr eq "conflict"} {
+        variable CONFLICT_MAX
+        variable CONFLICT_WINDOW
+        set recent {}
+        foreach t [G $S conflicts] {
+            if {$now - $t < $CONFLICT_WINDOW} { lappend recent $t }
+        }
+        lappend recent $now
+        P $S conflicts $recent
+        if {[llength $recent] >= $CONFLICT_MAX} {
+            P $S conflicts {}
+            return [list auth "replaced by another session [llength $recent] times within\
+                [expr {$CONFLICT_WINDOW / 60000}] minutes: not reconnecting"]
+        }
+    }
     if {![G $S online]} {
         # The host said there is no network: not a failure to count or to
         # announce, a wait for its next word, with a hedge in case it was
@@ -431,10 +474,18 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     if {$atonce} {
         set delay 0
     } else {
+        variable SHUTDOWN_SPREAD
         set delay [lindex $backoff $idx]
         if {$delay eq ""} { set delay 5000 }
         if {$fast && ([csi::IsActive $S] || $attempt < $FAST_FAILURE_ATTEMPTS)} {
-            set delay [expr {min($delay, $FAST_FAILURE_WAIT)}]
+            set over [expr {max(0, $attempt - $FAST_FAILURE_ATTEMPTS + 1)}]
+            set delay [expr {min($delay, $FAST_FAILURE_WAIT << min($over, 16))}]
+        }
+        if {[Get $S mode] eq "client"} {
+            incr delay [Draw [expr {$delay / 2}]]
+            if {$serr eq "system-shutdown"} {
+                incr delay [Draw $SHUTDOWN_SPREAD]
+            }
         }
     }
     incr attempt
@@ -443,10 +494,25 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     return [list redial $delay $atonce $attempt]
 }
 
+# The host dials (`connect`): the replaced streams counted toward giving up
+# (Ended) are forgotten.
+proc ::tacky::xmpp::session::liveness::HostDial {S} {
+    P $S conflicts {}
+}
+
+# A random integer in 0..MAX (DrawCmd's, else rand()'s).
+proc ::tacky::xmpp::session::liveness::Draw {max} {
+    variable DrawCmd
+    if {$max <= 0} { return 0 }
+    if {$DrawCmd ne ""} { return [{*}$DrawCmd $max] }
+    return [expr {min($max, int(rand() * ($max + 1)))}]
+}
+
 # The host closed or suspended: no retry pending, none counted.
 proc ::tacky::xmpp::session::liveness::Stop {S} {
     HoldOver $S
     P $S streak ""
+    P $S conflicts {}
     Set $S attempt 0
     P $S next_attempt ""
     P $S redial_now 0

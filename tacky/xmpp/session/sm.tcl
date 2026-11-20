@@ -60,10 +60,12 @@
 #     unacked {{seq node op} ..}, sent_h (every stanza sent on this
 #     session, on every stream of it, resends included: the bound on any h
 #     the server reports), window (the resumption time the <enabled/> of
-#     the id held offered, in ms, "" when it named none), struck {op 1 ..}
+#     the id held offered, in ms, "" when it named none), location (the
+#     endpoint its <enabled location/> named, "" for none: Where),
+#     struck {op 1 ..}
 #     (the ops of stanzas out unacknowledged when a stream error over a
 #     stanza ended a stream, StreamError)
-#   per connection: enabled, received, outbound, newid, max, r_pending,
+#   per connection: enabled, received, outbound, newid, newloc, max, r_pending,
 #     last_op (the op of the host's last element written, "" when it was
 #     no stanza),
 #     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
@@ -98,7 +100,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
         unacked {} unacked_bytes 0 sent_h 0 window "" max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
-        pinging 0 pings {} ping_seq 0 answered {} struck {} last_op ""]
+        pinging 0 pings {} ping_seq 0 answered {} struck {} last_op "" location "" newloc ""]
 }
 
 # 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
@@ -118,7 +120,7 @@ proc ::tacky::xmpp::session::sm::Reset {S} {
     Unconfirmed $S
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
-                   pinging 0 pings {} last_op ""} {
+                   pinging 0 pings {} last_op "" newloc ""} {
         P $S $k $v
     }
 }
@@ -179,7 +181,37 @@ proc ::tacky::xmpp::session::sm::Unconfirmed {S} {
 # duplicate the server did have is the receiver's to drop (its id). What
 # the replay leaves out is what a fresh session says afresh: its own
 # presence, the answered requests, the room joins (held for muc.tcl).
-proc ::tacky::xmpp::session::sm::Drop {S} { P $S id "" }
+proc ::tacky::xmpp::session::sm::Drop {S} {
+    P $S id ""
+    P $S location ""
+}
+
+# XEP-0198 §3: the endpoint the <enabled location/> of the id held named,
+# where a resume is tried first (session.tcl Dial), "" for none.
+proc ::tacky::xmpp::session::sm::Location {S} { return [G $S location] }
+
+# A resume dial to the location failed: the next goes where the session
+# always dials.
+proc ::tacky::xmpp::session::sm::ForgetLocation {S} { P $S location "" }
+
+# The endpoint an <enabled location/> names, read as a <see-other-host/>
+# is, against the dial it came on (stream.tcl RedirectHost: the same
+# domain in the header and on the certificate, STARTTLS stays STARTTLS,
+# direct TLS stays direct): "" when it names none, or one not followed
+# (any on a WebSocket stream, which has no host:port to name). A cluster
+# names the node that holds the session, where a resume is cheap, and the
+# configured endpoint may land on another, which answers <failed/> (PA2 L6,
+# 2026-11-20).
+proc ::tacky::xmpp::session::sm::Where {S text} {
+    set text [string trim $text]
+    if {$text eq "" || [Get $S framed]} { return "" }
+    lassign [stream::RedirectHost [Get $S dialled] $text] ok ep
+    if {$ok ne "ok"} {
+        session::Log $S debug "the <enabled/> location \"$text\" is not followed: $ep"
+        return ""
+    }
+    return $ep
+}
 
 # What the host has made durable, in the current session's count: what an
 # <a/> may carry. Nothing of this session yet while the host is still on
@@ -477,6 +509,19 @@ proc ::tacky::xmpp::session::sm::Release {S} {
     }
 }
 
+# A graceful close (session.tcl Close): one last <a/> with the count the
+# host has made durable, right before the footer (XEP-0198 §4 RECOMMENDED),
+# so the server neither resends what was handled nor bounces it back to
+# its sender as undelivered; what the host has not stored yet is not
+# counted, and the server's offline handling keeps it.
+proc ::tacky::xmpp::session::sm::Final {S} {
+    if {![G $S enabled] || ![Get $S opened]} return
+    set dh [SessionDurable $S]
+    session::Send $S [Node a [dict create h $dh]]
+    P $S last_acked $dh
+    P $S r_pending 0
+}
+
 # RFC 6120 path: after the post-authentication features (an id held) or
 # after the bind. <resume/>, else <enable/>, else Ready without stream
 # management.
@@ -584,6 +629,7 @@ proc ::tacky::xmpp::session::sm::Setup {S node} {
             P $S max [expr {$resumable ? [Attr $node max] : ""}]
             set max [U32 [G $S max]]
             P $S window [expr {$max ne "" && $max > 0 ? $max * 1000 : ""}]
+            P $S newloc [expr {$resumable ? [Where $S [Attr $node location]] : ""}]
             return enabled
         }
         resumed {
@@ -603,6 +649,7 @@ proc ::tacky::xmpp::session::sm::Setup {S node} {
             P $S enabled 1
             P $S outbound $h
             P $S newid [dict get $r id]
+            P $S newloc [G $S location]
             return resumed
         }
         failed {
@@ -611,6 +658,7 @@ proc ::tacky::xmpp::session::sm::Setup {S node} {
                 P $S resume_refused 1
                 P $S received 0
                 P $S id ""
+                P $S location ""
                 return failed
             }
             P $S enabled 0
@@ -699,6 +747,7 @@ proc ::tacky::xmpp::session::sm::Settle {S resumed} {
         return -code error [CountError $S $old]
     }
     P $S id [expr {[G $S enabled] ? [G $S newid] : ""}]
+    P $S location [expr {[G $S id] ne "" ? [G $S newloc] : ""}]
     if {!$resumed} {
         # The new session's count starts past every h the host has been
         # given or reported, not at the last one delivered: a resume takes
