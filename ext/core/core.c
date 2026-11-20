@@ -32,7 +32,8 @@
  * is tacky_stream_config_t as a dict (domain, endpoint srv|tcp|websocket,
  * host, port, url, direct_tls, tls required|prefer|none, ca_pem, overrides
  * as a list of {host sha256 ignore_until ignore_sha256} dicts, discover_websocket,
- * happy_eyeballs, step_timeout_ms), ATTRS the header's attribute dict, NODE the
+ * happy_eyeballs, step_timeout_ms, lang), ATTRS the header's attribute dict,
+ * NODE the
  * {tag ns attrs children body tail} dict, which crosses as the element view
  * (view.c), never as text. Events are delivered as
  *   {*}PREFIX HANDLE KIND DATA
@@ -544,7 +545,7 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o, Tcl_O
  * DICT's keys are tacky_stream_config_t's: domain, endpoint srv|tcp|
  * websocket, host, port, url, direct_tls, tls required|prefer|none, ca_pem,
  * overrides, discover_websocket, happy_eyeballs (since 1.2.0),
- * step_timeout_ms, proxy; absent is the
+ * step_timeout_ms, proxy, lang (since 1.2.26); absent is the
  * zeroed config's (SRV, TLS required). proxy is "" or a dict {host H port
  * N ?username U? ?password W?}: a SOCKS5 proxy every candidate goes
  * through (tacky_core.h, proxy_host). */
@@ -572,6 +573,7 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         else if (strcmp(key, "host") == 0) cfg.host = ts_str(v);
         else if (strcmp(key, "url") == 0) cfg.url = ts_str(v);
         else if (strcmp(key, "ca_pem") == 0) cfg.ca_pem = ts_str(v);
+        else if (strcmp(key, "lang") == 0) cfg.lang = ts_str(v);
         else if (strcmp(key, "endpoint") == 0) {
             val = Tcl_GetString(v);
             if (strcmp(val, "srv") == 0) cfg.endpoint = TACKY_STREAM_ENDPOINT_SRV;

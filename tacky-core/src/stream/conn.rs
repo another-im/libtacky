@@ -98,6 +98,9 @@ pub struct Config {
     /// once the whole group failed. Off: one target at a time, each one's
     /// own addresses still raced (RFC 8305).
     pub happy_eyeballs: bool,
+    /// A BCP 47 tag, xml:lang on the header the core writes itself (the
+    /// STARTTLS preamble's; RFC 6120 §4.7.4); "" none.
+    pub lang: String,
     /// A SOCKS5 proxy every candidate is dialled through, named to it and
     /// never resolved here. Through one, [`Endpoint::Srv`] looks nothing
     /// up -- neither SRV nor XEP-0156's host-meta, both of which would ask
@@ -124,6 +127,7 @@ impl Config {
             discover_websocket: false,
             step_timeout: STEP_TIMEOUT,
             happy_eyeballs: false,
+            lang: String::new(),
             proxy: None,
             srv_lookup: None,
             host_meta_at: None,
@@ -1070,7 +1074,24 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
             Err(e) => ctx.log(LogLevel::Debug, format!("XEP-0156: {e}")),
         }
     }
-    Err(walk.end(domain))
+    let mut f = walk.end(domain);
+    if cfg.endpoint == Endpoint::Srv && cfg.proxy.is_some() {
+        // The lookup stays skipped (a DNS query outside the proxy says
+        // which server this user talks to), so a domain that delegates by
+        // SRV is unreachable this way: the error says what to do about it
+        // (RFC 6120 §3.2.1, PA2 L4).
+        f.reason = proxied_srv_hint(&f.reason, domain);
+    }
+    Err(f)
+}
+
+/// A failed proxied dial of `<domain>:5222` (no SRV lookup through a
+/// proxy): the reason, and that the server must be named to be reached.
+fn proxied_srv_hint(reason: &str, domain: &str) -> String {
+    format!(
+        "{reason}; through a proxy the domain's SRV records are not looked up, so a server that is not \
+         at {domain}:5222 must be named in the account's server (host and port) setting"
+    )
 }
 
 /// What the candidates of a walk said, for the CLOSED that ends it: the
@@ -1216,8 +1237,13 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
     let deadline = Instant::now() + timeout;
     bound(t, Some(timeout));
     let to = escape(&cfg.domain).map_err(|e| Fail::new(ClosedCode::Io, e))?;
+    let lang = if cfg.lang.is_empty() {
+        String::new()
+    } else {
+        format!(" xml:lang='{}'", escape(&cfg.lang).map_err(|e| Fail::new(ClosedCode::Io, e))?)
+    };
     let header = format!(
-        "<?xml version='1.0'?><stream:stream to='{to}' version='1.0' xmlns='{NS_CLIENT}' xmlns:stream='{NS_STREAM}'>"
+        "<?xml version='1.0'?><stream:stream to='{to}'{lang} version='1.0' xmlns='{NS_CLIENT}' xmlns:stream='{NS_STREAM}'>"
     );
     t.write_all(header.as_bytes()).map_err(io)?;
     ctx.trace(TraceDir::Out, header);

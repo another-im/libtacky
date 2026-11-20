@@ -423,6 +423,11 @@ typedef struct {
                                              * before the next priority;
                                              * 0 one target after another.
                                              * Since 1.2.0 */
+    tacky_str_t lang;                       /* a BCP 47 tag: xml:lang on the
+                                             * header the core writes
+                                             * itself (the STARTTLS
+                                             * preamble's); "" none. Since
+                                             * 1.2.26 */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */
@@ -631,6 +636,14 @@ int tacky_xml_write(const tacky_xml_node_t *el, uint8_t **out, size_t *out_len);
 
 /* Zero and free what tacky_xml_write handed out; NULL is ignored. */
 void tacky_xml_bytes_free(uint8_t *p, size_t len);
+
+/* RFC 4013 SASLprep of `len` bytes of UTF-8 at `text`, prepared as a query
+ * string (RFC 5802 2.2: unassigned code points allowed), into *out, *out_len
+ * bytes (not NUL-terminated), freed with tacky_xml_bytes_free. Not UTF-8,
+ * prohibited output (RFC 4013 2.3) and a bidirectional violation (RFC 3454
+ * 6) are TACKY_STREAM_E_ARG naming what tripped; *out is NULL then, and for
+ * an empty string. Printable ASCII comes back unchanged. */
+int tacky_saslprep(const uint8_t *text, size_t len, uint8_t **out, size_t *out_len);
 
 /* ------------------------------------------------------------------------
  * JSON: text to a view, for a host that reads JSON without a parser of its

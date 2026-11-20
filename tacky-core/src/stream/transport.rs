@@ -265,6 +265,9 @@ pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> 
 pub(crate) struct Verdicts {
     pub(crate) excepted: super::certtrust::ExceptionFlag,
     pub(crate) pinned: super::certtrust::PinnedFlag,
+    /// The certificate is an XMPP client stream's: SRV-ID and XmppAddr
+    /// count beside the DNS-ID (certtrust's `with_xmpp_ids`).
+    pub(crate) xmpp_ids: bool,
 }
 
 /// [`tls_config`], its verifier raising `verdicts`' flags: the stream's
@@ -285,7 +288,8 @@ pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Resul
         .map_err(|e| Error::tls(format!("tls verifier: {e}")))?;
     let verifier = super::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
         .with_exception_flag(verdicts.excepted.clone())
-        .with_pin_flag(verdicts.pinned.clone());
+        .with_pin_flag(verdicts.pinned.clone())
+        .with_xmpp_ids(verdicts.xmpp_ids);
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -366,7 +370,8 @@ fn wrap_tls(
 ) -> Result<Box<Tls>, Error> {
     let name = super::certtrust::server_name(domain)
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
-    let mut config = tls_config_flagged(trust, verdicts)?;
+    let xmpp = Verdicts { xmpp_ids: true, ..verdicts.clone() };
+    let mut config = tls_config_flagged(trust, &xmpp)?;
     if direct {
         let mut c = (*config).clone();
         c.alpn_protocols = vec![ALPN_XMPP_CLIENT.to_vec()];
