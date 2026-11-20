@@ -325,12 +325,29 @@ snit::type tacky_caps {
         }
     }
 
+    # A tier switch is no change to tell (RL30, the rig's test_tier_keep):
+    # its new client registers its modules' features anew, the call tier
+    # fewer of them, and each turn of that is a <DiscoChanged>. The call
+    # tier says no presence of its own, so the full tier's caps on the
+    # stream stand for the locked phone; the unlock's full client says ours
+    # only where they differ from those on the stream (client.tcl
+    # AdoptedReady), and a resend here does the same. So a feature toggled
+    # on a live full client still goes out once, with the ver as it is
+    # then, and a lock or an unlock says nothing, to contacts or rooms
+    # (a call-tier client is in none).
     method ResendPresence {} {
         set ResendDue ""
         # Before the first session (and after a close) there is nothing to
         # resend: the bind says the ver as it then is.
         if {![$client has presence]
                 || [catch {$client conn state} state] || $state in {"" disconnected}} return
+        if {![catch {$client tier} tier] && $tier eq "call"} return
+        if {![catch {$client wireCaps} wire] && $wire ne ""} {
+            set now [list [$self cNode]]
+            set c2 [$self c2Node]
+            if {$c2 ne ""} { lappend now $c2 }
+            if {$now eq $wire} return
+        }
         if {[catch {$client presence resend} err]} {
             jlog warn "caps: our presence with the new ver was not sent: $err"
         }

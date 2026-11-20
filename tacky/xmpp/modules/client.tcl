@@ -578,6 +578,10 @@ snit::type tacky_client {
         $self CallInboxReplay
     }
 
+    # Our caps elements on the stream (WireCaps): caps.tcl's resend says
+    # nothing when they are its own already.
+    method wireCaps {} { return $WireCaps }
+
     # Our own available broadcast presence, written now; its caps are the
     # wire's from here.
     method WritePresence {stanza} {
