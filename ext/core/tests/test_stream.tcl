@@ -453,6 +453,21 @@ set took [expr {[clock milliseconds] - $t0}]
 tacky::core::stream destroy $h
 check "finish ends at the server's footer, well inside its bound ($took ms)" {$r == 1 && $took < 500}
 check "and the server read our footer and then the end" {[wait_for [format {[info exists ::srv_eof(%d)]} $n]] && [string match "*</stream:stream>" $::srv_in($n)]}
+# The server's footer read by the core's thread before the host's close
+# reaches it (the host has not polled it yet: `after` without the event
+# loop): the close's wait starts from what was read, not the grace. The
+# case above met this only when the machine was busy, and then waited out
+# its bound (1401 ms, 2026-11-20).
+lassign [plain_stream f4b] h n
+srv_send $n "<presence xmlns='jabber:client' from='x@example.test'/></stream:stream>"
+after 200
+tacky::core::stream close $h
+set t0 [clock milliseconds]
+set r [tacky::core::stream finish $h 1500]
+set took [expr {[clock milliseconds] - $t0}]
+tacky::core::stream destroy $h
+check "finish after the server's footer was read before the close ends at once, well inside its bound ($took ms)" {$r == 1 && $took < 500}
+check "and the server read our footer and then the end" {[wait_for [format {[info exists ::srv_eof(%d)]} $n]] && [string match "*</stream:stream>" $::srv_in($n)]}
 # A server that reads nothing more: the outbox stays full, the footer
 # cannot go, and finish gives up at its bound.
 lassign [plain_stream f3] h n

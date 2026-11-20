@@ -1355,6 +1355,12 @@ fn serve(ctx: &Ctx) {
     let mut buf: Vec<u8> = Vec::with_capacity(16 * 1024);
     // The WebSocket sweep stopped at the cap with frames left in tungstenite.
     let mut held = false;
+    // The last bytes read, for a polite close: the server's footer may have
+    // come before the host's close reached this thread (both at once, a
+    // server ending the stream as the host does), and been read here as
+    // input; the wait for it then starts from what is already here rather
+    // than waiting out the grace for a footer that came (2026-11-20).
+    let mut tail: Vec<u8> = Vec::new();
     loop {
         // 1. The host's orders.
         let (ops, stalled) = {
@@ -1389,7 +1395,7 @@ fn serve(ctx: &Ctx) {
                         };
                         if write_counted(ctx, &mut t, f).is_ok() {
                             let deadline = lock(&ctx.inner.shared).close_by.unwrap_or_else(|| Instant::now() + CLOSE_GRACE);
-                            await_footer(ctx, &mut t, framing, deadline);
+                            await_footer(ctx, &mut t, framing, deadline, std::mem::take(&mut tail));
                         }
                     }
                     // RFC 8446 §6.1: the TLS ends with close_notify, not a
@@ -1498,6 +1504,10 @@ fn serve(ctx: &Ctx) {
             let mut g = lock(&ctx.inner.shared);
             g.bytes_in += buf.len() as u64;
             drop(g);
+            tail.extend_from_slice(&buf);
+            if tail.len() > TAIL_KEEP {
+                tail.drain(..tail.len() - TAIL_KEEP);
+            }
             items.push(Item::Bytes(std::mem::take(&mut buf)));
         }
         let ended = end.is_some() || ended_by_server;
@@ -1541,20 +1551,29 @@ fn fail(ctx: &Ctx, t: &Transport, code: ClosedCode, reason: String) {
     }
 }
 
+/// How much of the input the I/O thread keeps for [`await_footer`]: room
+/// for the longest footer, the framed `<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>`,
+/// with what may follow it in the same read.
+const TAIL_KEEP: usize = 128;
+
 /// After our footer: the server's, its hang-up, `deadline` (the polite
 /// close's call plus [`CLOSE_GRACE`]) or the sooner end the host set
 /// ([`Stream::finish`], looked at every [`HURRY_LOOK`]), whichever comes
 /// first (the runner's `await_footer`). What the server sends meanwhile is
 /// read and dropped, so the socket ends with nothing unread (a reset).
-fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant) {
+/// `seen` is the tail of what the thread read before the close (at most
+/// [`TAIL_KEEP`] bytes): a footer already in it ends the wait at once.
+fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant, mut seen: Vec<u8>) {
     let footer: &[u8] = match framing {
         Framing::Open => b"</stream:stream>",
         Framing::Framed => b"<close",
     };
+    if seen.windows(footer.len()).any(|w| w == footer) {
+        return;
+    }
     // What was read, searched for the footer: only its last bytes are kept
     // between reads (a footer split across two still matches), so a server
     // that floods during the grace costs a bounded buffer and no rescan.
-    let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
         let by = match lock(&ctx.inner.shared).finish_by {
