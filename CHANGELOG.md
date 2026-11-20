@@ -231,6 +231,30 @@ protocol audit of 2026-11-20, PA2)
   refused for good is joined again at once when the gateway's presence
   is available again or a registration with it completes. A room's own
   `<destroy/>` stays final, as do a MUC service's refusals (since 1.3.0).
+Fixes (the session after the re-review of 2026-11-20, RV26)
+- A stream the server ends with `<conflict/>` for another that bound
+  our resource asks for another resource again, once per five-minute
+  window, before the backoff redial: two devices on one `-client-name`
+  replaced each other on servers that bind without Bind 2 until one
+  gave up. The give-up after three still comes; its `conn <AuthError>`
+  says `replaced` 1 (the field to match, not the message).
+- The resume id goes with a stream `<conflict/>`: the redial binds at
+  once instead of a `<resume/>` refused.
+- The SASLprep raw retry is kept only when its dial gets to Ready: one
+  refused as well no longer makes every later dial hash the raw bytes.
+- The `<enabled location/>` is not followed by an account that names
+  its host or a proxy, and a certificate refused there asks nothing;
+  the usual endpoint follows.
+- A refused RFC 3921 `<session/>` iq is logged and passed over, not a
+  redial into the same refusal for ever.
+- A password change with no connection says the account is not
+  connected (it said the stream was not encrypted).
+- A registration whose password the stream cannot carry is refused
+  before the proof of work is solved, not after.
+- A roster get held for a Bind 2 server's features and cut short by an
+  interruption goes out on the resumed stream.
+- tacky-core: a WebSocket's polite close waits for the framing
+  `<close/>` only; an IBB `<close/>` read just before no longer ends it.
 Tests
 - test_bookmarks: a gateway's room refused item-not-found joined again at
   each step of the backoff and then no more, a MUC service's room not; a
