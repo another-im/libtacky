@@ -473,7 +473,7 @@ test sharedpin-s3-our-marker-takes-the-servers-stamp \
         }]
         sp_apply alice@example.com [dict set copy archived 1] 2000000
         sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 unpin u1 1] 3000000
-        list [string is wide -strict $id] [sp_pins alice@example.com]
+        list [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} $id] [sp_pins alice@example.com]
     } -result {1 {}}
 
 test sharedpin-s4-anonymous-room-history-not-counted \

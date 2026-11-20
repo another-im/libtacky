@@ -543,7 +543,8 @@ test adhoc-a-client-offers-a-command {a client registers a command and answers a
             j command -ns $ns_cmd -node hello
         }]
         update idletasks
-        set r [lindex [c.conn get_written] end]
+        # a new command changes our disco features, so our presence may go out beside the answer
+        foreach w [c.conn get_written] { if {[xsearch $w -get @id] eq "h1"} { set r $w } }
         set sid [xsearch $r command -get @sessionid]
         set live [c adhoc sessions]
         c.conn clear
@@ -551,7 +552,7 @@ test adhoc-a-client-offers-a-command {a client registers a command and answers a
             j command -ns $ns_cmd -node hello -sessionid $sid -action complete
         }]
         update idletasks
-        set r2 [lindex [c.conn get_written] end]
+        foreach w [c.conn get_written] { if {[xsearch $w -get @id] eq "h2"} { set r2 $w } }
         list [xsearch $r -get @type] [xsearch $r -get @id] [xsearch $r command -get @status] \
             [xsearch $r command note -get body] $live [xsearch $r2 command -get @status] \
             [c adhoc sessions] $::reqs
