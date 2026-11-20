@@ -6902,13 +6902,16 @@ snit::type tacky_omemo {
     # names it, under 0.3 none, as 0.3 clients write it. A store hint when
     # $stored, so it reaches a device that is offline through its archive:
     # a heal's re-key and the answer to a key exchange, which the sender
-    # repeats on every message until it reads one. A heartbeat alone
-    # (XEP-0384 6: so the sender takes a ratchet step) is not stored: a
-    # device offline takes the same step from our next message, and every
-    # stored heartbeat is a row each of our devices reads again at every
-    # catch-up (OMEMO 0.3's blanket "SHOULD include a <store/> hint"; OMEMO
-    # 2 asks nothing of the kind).
+    # repeats on every message until it reads one. A 0.3 heartbeat carries
+    # one too, as OMEMO 0.3 asks ("SHOULD include a <store/> hint", PA2 L15
+    # of 2026-11-20: an offline peer device missed it and took its ratchet
+    # step only from our next message). An OMEMO 2 heartbeat alone (XEP-0384
+    # 6: so the sender takes a ratchet step) is not stored: OMEMO 2 asks
+    # nothing of the kind, a device offline takes the same step from our
+    # next message, and every stored heartbeat is a row each of our devices
+    # reads again at every catch-up.
     method SendEmpty {jid p enc {stored 1}} {
+        if {$p eq "legacy"} { set stored 1 }
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
             if {$p eq "v2"} {

@@ -1309,7 +1309,7 @@ proc ::test::omemo::emptyMessagesTo {jid} {
     return $out
 }
 
-test omemo-heartbeat-after-53-unanswered {juliet sends romeo's device an empty message after 53 of his without a reply} \
+test omemo-heartbeat-after-53-unanswered {juliet sends romeo's device an empty message after 53 of his without a reply; under OMEMO 0.3 it carries the store hint 0.3 asks for, so an offline device reads it from its archive} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::acknowledged
@@ -1320,13 +1320,31 @@ test omemo-heartbeat-after-53-unanswered {juliet sends romeo's device an empty m
         set beats [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]
         set enc [lindex [xsearch [lindex $beats 0] encrypted] 0]
         set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $enc]]
-        # A heartbeat alone carries no store hint: a device offline takes
-        # the ratchet step from our next message, and a stored one is a row
-        # every device of ours reads at every catch-up.
         list $before [llength $beats] [llength [c delivered]] \
              [llength [xsearch [lindex $beats 0] store -ns urn:xmpp:hints]] \
              [dict get $d status] [dict get $d is_key_transport]
-    } -result {0 1 53 0 ok 1}
+    } -result {0 1 53 1 ok 1}
+
+test omemo-2-heartbeat-is-not-stored {an OMEMO 2 heartbeat after 53 unanswered carries no store hint: OMEMO 2 asks none, a device offline takes the ratchet step from our next message, and a stored one is a row every device of ours reads at every catch-up} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        ::test::omemo::romeoOffers v2
+        c clear
+        c feed [::test::omemo::romeoSends hello v2]
+        ::test::omemo::settle
+        # Juliet's answer to the key exchange, read by romeo: his next
+        # messages are plain ones on the session.
+        set answer [lindex [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] 0]
+        set d [$::R decrypt $::test::omemo::JBARE \
+            [::xmpp::client::omemo::encFromNode [lindex [xsearch $answer encrypted] 0]]]
+        if {[dict get $d status] ne "ok"} { error "romeo cannot read juliet's answer: $d" }
+        c clear
+        for {set i 1} {$i <= 53} {incr i} { c feed [::test::omemo::romeoSends "m$i" v2] }
+        set beats [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]
+        list [llength $beats] [xsearch [lindex $beats 0] encrypted -get ns] \
+             [llength [xsearch [lindex $beats 0] store -ns urn:xmpp:hints]]
+    } -result {1 urn:xmpp:omemo:2 0}
 
 test omemo-answer-to-a-key-exchange-is-stored {the empty message that answers a key exchange carries a store hint: an offline sender learns from its archive that the exchange was taken, or repeats it on every message} \
     {*}$common -body {
