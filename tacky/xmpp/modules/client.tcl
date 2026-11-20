@@ -387,7 +387,7 @@ snit::type tacky_client {
 
     # The conn callbacks a client sets (the constructor's list).
     typevariable CONN_CALLBACKS {-emit -onbound -onready -onautherror
-        -onresourceconflict -ondisconnect -oninterrupted -onclosed
+        -onresourceconflict -onreplaced -ondisconnect -oninterrupted -onclosed
         -onsuspended -onfasttoken -onfasttokenrejected -onfasttokenused
         -onoauthtokenrejected -oncertificate -onstanza}
     # At most this many presences in the ledger; the oldest go first.
@@ -752,6 +752,7 @@ snit::type tacky_client {
             -onready [mymethod OnReady] \
             -onautherror [mymethod OnAuthError] \
             -onresourceconflict [mymethod OnResourceConflict] \
+            -onreplaced [mymethod OnReplaced] \
             -ondisconnect [mymethod OnDisconnect] \
             -oninterrupted [mymethod OnInterrupted] \
             -onclosed [mymethod OnClosed] \
@@ -1320,6 +1321,17 @@ snit::type tacky_client {
         $conn configure -resource $new
         if {!$options(-enabled)} return
         $conn connect
+    }
+
+    # The server ended our stream for another that bound the same resource
+    # (a second device with this -client-name, or a restored backup): a new
+    # resource, persisted, for the redial the session makes by itself under
+    # its backoff, so the two stop replacing each other (RV26 H1).
+    method OnReplaced {} {
+        if {[llength $Unregistering] || $Removed} return
+        set acc [jid bare $options(-jid)]
+        set new [$options(-owner) account reroll_resource -acc $acc]
+        $conn configure -resource $new
     }
 
     # XEP-0077 password change. A server that answers with a form (3.3) is

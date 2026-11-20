@@ -125,7 +125,11 @@ namespace eval ::tacky::xmpp::session::liveness {
     # within CONFLICT_WINDOW is the end, an auth end the host shows: with
     # more devices than a server's max_user_sessions each redial would kick
     # another, for ever (PA2 M3, 2026-11-20). The host's next connect starts
-    # the count over.
+    # the count over. The first conflict of a window also asks the host for
+    # another resource before the redial (the conn_error's `reroll`): two
+    # devices that bind the same one (one -client-name) replace each other
+    # on servers that kick the old stream (ejabberd, Prosody) instead of
+    # refusing the bind, and only one of them moving apart ends it (RV26 H1).
     variable CONFLICT_MAX 3
     variable CONFLICT_WINDOW 300000
     # The states a scheduled redial fires in.
@@ -146,7 +150,8 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
         last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
-        timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {}]
+        timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {} \
+        rerolled "" reroll 0]
 }
 
 # The deadlines of one connection, gone with it.
@@ -441,8 +446,14 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
         P $S conflicts $recent
         if {[llength $recent] >= $CONFLICT_MAX} {
             P $S conflicts {}
+            P $S rerolled ""
             return [list auth "replaced by another session [llength $recent] times within\
                 [expr {$CONFLICT_WINDOW / 60000}] minutes: not reconnecting"]
+        }
+        set was [G $S rerolled]
+        if {$was eq "" || $now - $was >= $CONFLICT_WINDOW} {
+            P $S rerolled $now
+            P $S reroll 1
         }
     }
     if {![G $S online]} {
@@ -498,6 +509,14 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
 # (Ended) are forgotten.
 proc ::tacky::xmpp::session::liveness::HostDial {S} {
     P $S conflicts {}
+    P $S rerolled ""
+}
+
+# Whether the end Ended just judged asks for another resource (taken once).
+proc ::tacky::xmpp::session::liveness::TakeReroll {S} {
+    set r [G $S reroll]
+    P $S reroll 0
+    return $r
 }
 
 # A random integer in 0..MAX (DrawCmd's, else rand()'s).
@@ -513,6 +532,8 @@ proc ::tacky::xmpp::session::liveness::Stop {S} {
     HoldOver $S
     P $S streak ""
     P $S conflicts {}
+    P $S rerolled ""
+    P $S reroll 0
     Set $S attempt 0
     P $S next_attempt ""
     P $S redial_now 0

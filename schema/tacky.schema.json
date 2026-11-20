@@ -4745,7 +4745,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "message": {"type": "string"},
-            "relink": {"type": "bool", "doc": "1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal."}
+            "relink": {"type": "bool", "doc": "1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal."},
+            "replaced": {"type": "bool", "doc": "Since 1.2.26: 1 when the credential was not refused at all: the server ended the stream with `<conflict/>` for another that took its place three times within five minutes (the account signed in elsewhere on the same resource, or a server's cap on sessions kicking the oldest), and the session stopped redialling. A host says so (\"signed in elsewhere\") and offers to reconnect; the next connect counts from nothing. 0 for every other refusal."}
           }
         },
         "Bound": {

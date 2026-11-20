@@ -606,6 +606,10 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
         session::Offending $S $condition $reason
     }
     Set $S serr $condition
+    # Replaced: the server dropped this session for the stream that took
+    # its place, so its resume id is dead and the next dial binds afresh
+    # rather than spend a round trip on <failed/> (RV26 L1).
+    if {$condition eq "conflict"} { sm::Drop $S }
     # <conflict/> is the server closing this stream because another took its
     # place (the same resource bound elsewhere, or a server's cap on
     # sessions kicking the oldest): a transport end like any stream error,
@@ -613,8 +617,12 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
     # end (liveness.tcl Ended, CONFLICT_MAX). Until 2026-11-20 it was an
     # auth end the host answered with a new resource and an instant redial,
     # which against a cap on sessions kicked another device each time, for
-    # ever (PA2 M3). Only a bind refused with <conflict/> (bind.tcl) still
-    # asks the host for another resource. A component's conflict (the
+    # ever (PA2 M3). A bind refused with <conflict/> (bind.tcl) asks the
+    # host for another resource, and so does the first such end within the
+    # window (liveness.tcl Ended, session.tcl's resource_replaced, RV26 H1):
+    # the servers that kick the old stream never refuse the bind, so two
+    # devices on one resource would otherwise replace each other until the
+    # third strike. A component's conflict (the
     # server still holding its old stream) stays the auth end it was: the
     # component layer redials it under its own count (component.tcl Ended).
     set kind [expr {$condition eq "conflict" && [Get $S mode] eq "component" ? "auth" : "transport"}]

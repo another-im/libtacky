@@ -106,6 +106,11 @@
 #   -onbound cmd           Called after a fresh bind, before -onready
 #   -onautherror cmd       Called with message on SASL/bind failure
 #   -onresourceconflict cmd  Called instead when the bind fails with <conflict/>
+#   -onreplaced cmd        Called when the server ended the stream with
+#                          <conflict/> for one that bound our resource, the
+#                          first time in the session's window: the handler
+#                          sets another -resource, which the session's own
+#                          redial binds (no connect of its own)
 #   -autoreconnect bool    Retry transport failures with backoff (default off)
 #   -connect-timeout ms    Give up a dial that goes nowhere (default 20000)
 #   -ack-timeout ms        Give up a stream whose <r/> (or ping) behind a sent stanza
@@ -581,7 +586,8 @@ snit::type conn {
     option -url -default ""
     option -username -default ""
     option -password -default ""
-    option -resource -default ""
+    # Handed to a configured session at once, for its own redial (-onreplaced).
+    option -resource -default "" -configuremethod SetLive
     # XEP-0388 / XEP-0484; see the header. Read at each connect, as the
     # password is, so a token stored while connected is what the next dial
     # presents.
@@ -621,6 +627,9 @@ snit::type conn {
     # Called when the server rejects the bind with <conflict/>; the handler
     # is expected to pick a new resource and reconnect
     option -onresourceconflict -default ""
+    # Called with no arguments when another stream took this one's place
+    # (a stream <conflict/>), once per window; see the header
+    option -onreplaced -default ""
     # Called when conn gives up (autoreconnect off + transport error); receives message
     option -ondisconnect -default ""
     # Called with the message on every interruption the session retries on
@@ -672,10 +681,10 @@ snit::type conn {
     option -tls-ca -default ""
     # The certificates the user accepted although they do not verify, and
     # who hears of one refused; see the header (CERTPIN). A change reaches a
-    # session already configured at once (SetTlsOverrides): its own
+    # session already configured at once (SetLive): its own
     # automatic reconnects dial with the stored settings, so a pin the user
     # took back would otherwise stay accepted until the next `connect`.
-    option -tls-overrides -default {} -configuremethod SetTlsOverrides
+    option -tls-overrides -default {} -configuremethod SetLive
     # A SOCKS5 proxy in front of the dial; see the header. Read at each
     # connect: account.tcl restarts a live connection whose route changed.
     option -proxy -default ""
@@ -826,7 +835,7 @@ snit::type conn {
     # Whether the session has been handed its settings (the first connect).
     variable Configured 0
 
-    method SetTlsOverrides {option value} {
+    method SetLive {option value} {
         set options($option) $value
         # Stored for the session's next dial, its own retries included; the
         # live connection is left alone (the session's configure).
@@ -1357,6 +1366,12 @@ snit::type conn {
                 }
                 $self Interrupted $msg
             }
+            resource_replaced {
+                jlog inform "[$self Where]: replaced by another stream on our resource; asking for another resource"
+                if {$options(-onreplaced) ne ""} {
+                    {*}$options(-onreplaced)
+                }
+            }
             disconnected {
                 set msg [dict get $ev reason]
                 set lastError $msg
@@ -1399,8 +1414,14 @@ snit::type conn {
                 if {$relink} {
                     jlog error "the FAST token, this account's only credential, was refused: the device needs linking again"
                 }
+                # replaced: given up after other streams took this one's place
+                # again and again (signed in elsewhere), not a refused sign-in.
+                set replaced 0
+                if {[dict exists $ev replaced] && [string is true -strict [dict get $ev replaced]]} {
+                    set replaced 1
+                }
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) conn <AuthError> -message $msg -relink $relink
+                    {*}$options(-emit) conn <AuthError> -message $msg -relink $relink -replaced $replaced
                 }
                 if {$options(-onautherror) ne ""} {
                     {*}$options(-onautherror) $msg

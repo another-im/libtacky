@@ -953,6 +953,29 @@ test conn-auth-error-says-relink {an auth error the session marks relink emits <
         list [emitted <AuthError> -relink] [c cget -fast-token]
     } -result {{1 0 0} only}
 
+test conn-auth-error-says-replaced {an auth error the session marks replaced (given up after streams that took this one's place) emits <AuthError> -replaced 1, any other -replaced 0 (RV26 H1)} \
+    {*}$common \
+    -body {
+        c connect
+        mocksession::event [h] {type auth_error reason {stream error: conflict; replaced by another session 3 times within 5 minutes: not reconnecting} condition conflict relink 0 replaced 1}
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized relink 0 replaced 0}
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized}
+        list [emitted <AuthError> -replaced] [llength $_tauth_err] $_tconflict
+    } -result {{1 0 0} 3 0}
+
+test conn-a-replaced-stream-asks-onreplaced-and-leaves-the-redial-to-the-session {the session's resource_replaced fires -onreplaced, and the resource the handler sets reaches the session at once, for the redial it makes itself: conn does not connect again (RV26 H1)} \
+    {*}$common \
+    -body {
+        set ::_treplaced 0
+        c configure -onreplaced {apply {{} { incr ::_treplaced; c configure -resource {res 2} }}}
+        c connect
+        drive_to_ready
+        set before [llength [lsearch -all [mocksession::calls [h]] connect*]]
+        mocksession::event [h] {type resource_replaced reason {stream error: conflict}}
+        list $::_treplaced [dict get [mocksession::config [h]] -resource] \
+            [expr {[llength [lsearch -all [mocksession::calls [h]] connect*]] == $before}]
+    } -result {1 {res 2} 1}
+
 test conn-fast-token-rejected-is-forgotten {a fast_token_rejected event clears the token and reaches -onfasttokenrejected} \
     {*}$common \
     -body {

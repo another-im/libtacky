@@ -624,7 +624,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         author/<Changed>        {dict {authors {dict {}}}}
         calls/<Active>          {dict {since int}}
         calls/<Outgoing>        {dict {video bool}}
-        conn/<AuthError>        {dict {relink bool}}
+        conn/<AuthError>        {dict {relink bool replaced bool}}
         muc/<Invite>            {dict {request bool}}
         notify/<MissedCall>     {dict {timestamp int video bool}}
         otr/<State>             {dict {fingerprint_changed bool}}

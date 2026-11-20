@@ -76,6 +76,7 @@ snit::type mock_conn {
     option -onbound -default ""
     option -onautherror -default ""
     option -onresourceconflict -default ""
+    option -onreplaced -default ""
     option -ondisconnect -default ""
     option -onstanza -default ""
     option -ondebugstanza -default ""

@@ -713,14 +713,24 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S serr ""
     set next [liveness::Ended $S $kind $serr]
     Set $S last_serr $serr
+    # Replaced by a stream that bound our resource (RV26 H1): the host is
+    # asked for another one before anything about the end, so whatever dial
+    # follows -- the redial below, or the host's own -- binds it.
+    if {[liveness::TakeReroll $S]} {
+        Emit $S [dict create type resource_replaced reason $reason]
+    }
     switch -- [lindex $next 0] {
         auth {
+            # Given up after being replaced again and again: the host can
+            # say "signed in elsewhere" rather than a refused sign-in.
+            set replaced 0
             if {[llength $next] > 1} {
                 append reason "; " [lindex $next 1]
                 Set $S last_error $reason
+                set replaced [expr {$serr eq "conflict"}]
             }
             Emit $S [dict create type auth_error reason $reason condition $condition \
-                relink [expr {$relink ? 1 : 0}]]
+                relink [expr {$relink ? 1 : 0}] replaced $replaced]
             SetState $S disconnected
             Log $S debug $ended
         }
