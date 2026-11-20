@@ -424,6 +424,14 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   no longer stands for a pinned message a device lacks (RV26 L15).
 - A pin keeps at most four `<also/>` ids, and a room we are neither in
   nor have bookmarked is not asked for its pins (RV26 L16).
+- C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
+  bytes (LP64) with `lang` at its end, and the struct has no size or
+  version field, so a host that fills it itself (an out-of-tree consumer
+  of tacky-core's `tacky_core.h`) must be rebuilt against the new header:
+  one built against 1.2.25 passes a short struct whose missing `lang`
+  `tacky_stream_connect` reads past its end. libtacky's own hosts
+  (ext/core, the Tcl extension) are rebuilt with it. Appended as
+  `happy_eyeballs` was in 1.2.0; the header says so above the struct.
 
 ## 1.2.25 — 2026-11-20
 
