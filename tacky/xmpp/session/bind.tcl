@@ -238,11 +238,18 @@ proc ::tacky::xmpp::session::bind::SessionRequired {features} {
     return [expr {[Child $s optional $NS_SESSION] eq ""}]
 }
 
-# The answer to the session iq: a result goes on as a bind result does; an
-# error ends the connection.
+# The answer to the session iq: a result goes on as a bind result does, and
+# so does an error: the step is RFC 6120's no longer, and ending on it
+# redialled into the same refusal under the backoff for ever (RV26 L3); a
+# server that truly needs it refuses what follows, which the host sees. An
+# answer of any other type ends the connection.
 proc ::tacky::xmpp::session::bind::SessionAnswer {S node} {
     Dset $S bind session ""
     set type [expr {[dict exists $node attrs type] ? [dict get $node attrs type] : ""}]
+    if {$type eq "error"} {
+        session::Log $S warning "the server refused the RFC 3921 session iq ([StanzaCondition $node]); going on without it"
+        set type result
+    }
     if {$type eq "result"} {
         sm::Begin $S
         return 1

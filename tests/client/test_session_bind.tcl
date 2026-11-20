@@ -76,13 +76,18 @@ test bind-a-session-listed-without-optional-is-established-after-the-bind {post-
     set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'><optional/></session><sm xmlns='urn:xmpp:sm:3'/>"]
     el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk</jid></bind></iq>"
     lappend r [shape [out]]
-    set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'/>"]
+} -result {iq set 1 0 enable 1 enable}
+
+test bind-a-refused-session-iq-goes-on {a session iq the server answers with an error is no end: RFC 6120 dropped the step and a redial would be refused the same way under the backoff for ever, so the session goes on to <enable/> and Ready as after a result (RV26 L3)} -body {
+    set NS_SESSION urn:ietf:params:xml:ns:xmpp-session
+    set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'/><sm xmlns='urn:xmpp:sm:3'/>"]
     el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk</jid></bind></iq>"
     set sess [lindex [out] 0]
     el "<iq type='error' id='[attr $sess id]'><error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
-    set e [lindex [of [notable] disconnected] 0]
-    lappend r [dict get $e reason] [st ready]
-} -result {iq set 1 0 enable 1 enable {session establishment failed: not-allowed} 0}
+    set r [list [shape [out]] [llength [of [notable] disconnected]]]
+    el "<enabled xmlns='urn:xmpp:sm:3' id='s' resume='true'/>"
+    lappend r [st ready]
+} -result {enable 0 1}
 
 test bind-stanzas-before-sm-enabled-reach-the-host {a message and an iq routed to the bound JID after the bind's answer and before <enabled/> are held and handed to the host once ready, uncounted (the review's A-L1)} -body {
     set iq [to_bind]
