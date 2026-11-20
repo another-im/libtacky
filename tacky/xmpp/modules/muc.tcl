@@ -4822,10 +4822,15 @@ snit::type tacky_muc {
         $self NoteUnavailable $roomJid $occupant
         set QuietPeople [expr {![info exists Hidden($roomJid)]
             && [$self NoteLeave $roomJid $nick $prev $occupant $codes]}]
-        $self emit muc <Unavailable> \
-            -jid $roomJid -nick $nick -reason $reason -codes $codes \
-            -occupant [$self Shown $roomJid $occupant]
-        set QuietPeople 0
+        # A listener's error must not leave every room's <PeopleChanged>
+        # silenced (RV26 L12).
+        try {
+            $self emit muc <Unavailable> \
+                -jid $roomJid -nick $nick -reason $reason -codes $codes \
+                -occupant [$self Shown $roomJid $occupant]
+        } finally {
+            set QuietPeople 0
+        }
     }
 
     # =====================================================================

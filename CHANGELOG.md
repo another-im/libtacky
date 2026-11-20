@@ -495,6 +495,8 @@ Fixes (the re-review RV26 of 2026-11-20)
   left a slow room's stay never trusting its occupant ids (our other
   device's messages under another nick read as someone else's). The
   join's history stored before the answer is not read again.
+- An error out of a leave's `<Unavailable>` no longer silences every
+  room's `<PeopleChanged>` for the rest of the session (RV26 L12).
 
 ## 1.2.25 — 2026-11-20
 

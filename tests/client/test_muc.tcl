@@ -7564,6 +7564,32 @@ test muc-people-an-absent-member-under-a-hidden-nick-is-the-one-here \
         }
     } -result {{Alice 1} {me 1}}
 
+test muc-people-a-failing-unavailable-emit-silences-nothing \
+    {an <Unavailable> whose emit fails during a leave's grace leaves <PeopleChanged> working for the next presence (RV26 L12)} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 60000 60000
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        update idletasks
+        # The host's emit fails on it (a field the wire cannot convert).
+        rename ::tacky ::muc_l12_tacky
+        proc ::tacky {sub args} {
+            if {$sub eq "emit" && [lindex $args 1] eq "<Unavailable>"} { error "cannot convert" }
+            tailcall ::muc_l12_tacky $sub {*}$args
+        }
+        try {
+            catch {muc_people_leave romeo}
+        } finally {
+            rename ::tacky ""
+            rename ::muc_l12_tacky ::tacky
+        }
+        update idletasks
+        set ::_emitted {}
+        muc_people_occupant juliet participant
+        update idletasks
+        muc_people_changed
+    } -result room@muc.example.com
+
 # RV18 M6: one known by nick alone ages out.
 test muc-people-someone-known-by-nick-alone-ages-out \
     {an absent entry with neither real JID nor occupant id not seen for 30 days is dropped, from the store too; one seen since, and one with a JID or an id however old, stay} \
