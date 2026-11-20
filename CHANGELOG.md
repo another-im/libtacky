@@ -30,8 +30,34 @@ Host-visible
 - A mention (`message send`) by the real JID of someone not in a room
   that vouches for occupant ids goes out with the occupant id the room
   last gave them (XEP-0513), where before it was the reference alone.
+- A message pinned on another device of the account (`chats
+  pin_message`, urn:tacky:pins:0) shows pinned here when this device did
+  not hold that message yet: `chats <PinnedMessages>` is told again as
+  soon as the message is stored (live, a catch-up's or a history page,
+  any batch), and a pin still naming nothing here once a sync settles is
+  asked of the chat's archive by its ids (XEP-0313 ids field, once a
+  session, at most 64), so it lands. Before, the pin stayed at timestamp
+  0 until the chat was read again, and for a message older than this
+  device's history for good.
+- A pin carries the message's other ids beside the one it is named by
+  (`<also id/>` children of `<message/>` in urn:tacky:pins:0, optional):
+  a message sent from the phone in a 1:1 chat has no stanza-id there,
+  while the desktop pins it by the stanza-id its carbon brought, so the
+  phone never found it. Pin, unpin and the lookup match any of the ids;
+  older readers ignore `<also/>`.
 
 Tests
+- test_pins: a pin told again when its message comes later (a quiet
+  batch store and live), nothing told for a message no pin names, the
+  origin-id published beside the stanza-id and kept from a remote list,
+  a pin by another device's stanza-id resolved, unpinned and not pinned
+  twice through the origin-id, and an unresolved pin held through the
+  catch-up, then asked of the archive once by its ids and resolved by
+  what comes. Each fails on the old code.
+- Rig test_pins_sync (new; accounts pinsync, pinpeer): a pin on device A
+  shows on device B live and after B was offline, and a message B sent
+  itself, pinned on A by its carbon's stanza-id, is found on B by the
+  origin-id beside it (that case fails on the old code on ejabberd 26.09).
 - test_muc: subscribers listed (by nick in a semi-anonymous room), asked
   only where readable, kept by the subscribers node; affiliation lists
   asked by an owner, not by a plain member; the leave grace, a flap, a

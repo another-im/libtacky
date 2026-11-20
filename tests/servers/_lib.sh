@@ -165,6 +165,9 @@ USERS=(
   # test_two_devices.tcl: the two-device account and its contact.
   "twodev:twodevpass"
   "twopeer:twopeerpass"
+  # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
+  "pinsync:pinsyncpass"
+  "pinpeer:pinpeerpass"
   # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
   "pepa:pepapass"
   "pepb:pepbpass"

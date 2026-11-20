@@ -4410,7 +4410,7 @@
           }
         },
         "PinnedMessages": {
-          "doc": "The chat's pinned messages changed, here or on another of our devices.",
+          "doc": "The chat's pinned messages changed, here or on another of our devices, or a message a pin names was stored here after the pin (live, a catch-up, a history page, the archive asked for it by id since 1.2.26): its pin's timestamp is no longer 0.",
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -55,7 +55,12 @@ proc pins_remote {chats} {
                         foreach c $chats {
                             lassign $c jid ids
                             j chat -jid $jid {
-                                foreach id $ids { j message -id $id -at 2026-10-05T12:00:00Z }
+                                # An entry {ID ALSO...}: a pin carrying the message's other ids.
+                                foreach id $ids {
+                                    j message -id [lindex $id 0] -at 2026-10-05T12:00:00Z {
+                                        foreach a [lrange $id 1 end] { j also -id $a }
+                                    }
+                                }
                             }
                         }
                     }
@@ -119,3 +124,149 @@ test pins-remote-empties {a remote list without a chat clears its pins and tells
         list [tacky chats pinned_messages -acc $acc -jid alice@example.com] $::pinEvents
     } -result {{} {{alice@example.com {}}}}
 
+
+# --- a pin naming a message not stored here (yet) ----------------------------
+
+# Rows stored the way a catch-up or a history page stores them: no
+# message <New>, messagestore:<Inserted> alone.
+proc pins_store_quietly {ts sid origin} {
+    $::_client message messagestore store [list [dict create timestamp $ts chat_jid alice@example.com \
+        from_jid alice@example.com/phone body late server_id $sid origin_id $origin own_id ""]]
+}
+
+test pins-message-after-pin-tells-again {a pin from another device whose message comes later (here a catch-up's batch, no message <New>) is told again with its stamp once the message is stored} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com s9}}
+        set before [lmap p [tacky chats pinned_messages -acc $acc -jid alice@example.com] { dict get $p timestamp }]
+        set ::pinEvents {}
+        set ::pinStamps {}
+        tacky listen chats <PinnedMessages> {apply {{ev} {
+            lappend ::pinStamps [lmap p [dict get $ev -pins] { dict get $p timestamp }]
+        }}}
+        pins_store_quietly 1700000000000000 s9 o-9
+        list $before $::pinEvents $::pinStamps
+    } -result {0 {{alice@example.com s9}} 1700000000000000}
+
+test pins-unrelated-message-tells-nothing {a stored message no pin names tells no pins} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com s9}}
+        set ::pinEvents {}
+        pins_store_quietly 1700000000000000 s8 o-8
+        set ::pinEvents
+    } -result {}
+
+test pins-live-message-after-pin {a pin whose message arrives live later resolves and is told} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com s5}}
+        set ::pinEvents {}
+        set ts [pins_incoming s5 hi]
+        list $::pinEvents [expr {[dict get [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0] timestamp] == $ts}]
+    } -result {{{alice@example.com s5}} 1}
+
+test pins-publish-carries-every-id {a pin carries the message's origin-id beside its stanza-id, so a device holding it by the origin-id alone finds it} \
+    {*}$pins_env -body {
+        set ts [pins_incoming s1 hello]
+        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp $ts
+        set st [lindex [pins_publishes] end]
+        set out {}
+        xsearch $st pubsub publish item pins chat message -script m {
+            lappend out [xsearch $m -get @id] [lmap a [xsearch $m also] { xsearch $a -get @id }]
+        }
+        set out
+    } -result {s1 o-s1}
+
+test pins-resolved-by-origin-id {a pin by stanza-id with the origin-id beside it names a message stored here without the stanza-id (one sent from this device: no stanza-id in 1:1), and is told when it is stored} \
+    {*}$pins_env -body {
+        pins_remote {{alice@example.com {{s-desk o-mine}}}}
+        set ::pinEvents {}
+        pins_store_quietly 1700000000000001 "" o-mine
+        set p [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0]
+        list [dict get $p id] [dict get $p timestamp] $::pinEvents
+    } -result {s-desk 1700000000000001 {{alice@example.com s-desk}}}
+
+test pins-unpin-by-origin-id {unpinning the message here takes off the pin that named it by another device's stanza-id and its origin-id} \
+    {*}$pins_env -body {
+        pins_store_quietly 1700000000000001 "" o-mine
+        pins_remote {{alice@example.com {{s-desk o-mine}}}}
+        tacky chats unpin_message -acc $acc -jid alice@example.com -timestamp 1700000000000001
+    } -result {}
+
+test pins-pin-again-by-other-id {pinning here a message another device pinned under ids this row shares is one pin} \
+    {*}$pins_env -body {
+        pins_store_quietly 1700000000000001 "" o-mine
+        pins_remote {{alice@example.com {{s-desk o-mine}}}}
+        llength [tacky chats pin_message -acc $acc -jid alice@example.com -timestamp 1700000000000001]
+    } -result 1
+
+test pins-also-kept-and-republished {the ids a remote pin carries are kept and go up again with the list} \
+    {*}$pins_env -body {
+        pins_store_quietly 1700000000000002 s2 o-2
+        pins_remote {{alice@example.com {{s-desk o-mine}}}}
+        tacky chats pin_message -acc $acc -jid alice@example.com -timestamp 1700000000000002
+        set st [lindex [pins_publishes] end]
+        set out {}
+        xsearch $st pubsub publish item pins chat message -script m {
+            lappend out [list [xsearch $m -get @id] {*}[lmap a [xsearch $m also] { xsearch $a -get @id }]]
+        }
+        set out
+    } -result {{s-desk o-mine} {s2 o-2}}
+
+# The archive queries written, as {to ids-field-values}.
+proc pins_mam_asks {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query -ns urn:xmpp:mam:2] eq ""} continue
+        foreach f [xsearch $st query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+            if {[string match *ids [xsearch $f -get @var]]} {
+                lappend out [list [xsearch $st -get @to] [lmap v [xsearch $f value] { xsearch $v -get body }]]
+            }
+        }
+    }
+    return $out
+}
+
+# The newest archive query written, or "".
+proc pins_mam_query {} {
+    set q ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set q $st }
+    }
+    return $q
+}
+
+test pins-unresolved-asked-of-the-archive {a pin naming a message not stored here waits for the catch-up, is then asked of the chat's archive by its ids, once; what the archive brings resolves it and tells it} \
+    {*}$pins_env -body {
+        # Kept from before (another device's pin), the stream not up yet.
+        pins_remote {{alice@example.com {{s-old o-old}}}}
+        $::_client conn configure -bound-jid $acc/res
+        $::_client conn fire_ready 0
+        set catchup [pins_mam_query]
+        $::_client conn clear
+        set during [pins_mam_asks]
+        # The catch-up ends with nothing new: the sync settles.
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch $catchup -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        set settled [pins_mam_asks]
+        # A second list naming it again asks nothing more.
+        pins_remote {{alice@example.com {{s-old o-old}}}}
+        set asks [pins_mam_asks]
+        set q [pins_mam_query]
+        set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
+        set ::pinEvents {}
+        $::_client conn feed [j message -from $acc {
+            j result -ns urn:xmpp:mam:2 -queryid $qid -id s-old {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-01-01T10:00:00Z
+                    j message -type chat -id o-old -from alice@example.com/phone -to $acc {
+                        j body -body "an old one"
+                    }
+                }
+            }
+        }]
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch $q -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        set p [lindex [tacky chats pinned_messages -acc $acc -jid alice@example.com] 0]
+        list $during $settled $asks [expr {[dict get $p timestamp] > 0}] $::pinEvents
+    } -result {{} {{{} {s-old o-old}}} {{{} {s-old o-old}}} 1 {{alice@example.com s-old}}}
