@@ -199,6 +199,19 @@ test omemo-own-devices-trust-and-last-active {each of our devices carries this d
         list [dict exists $known 111] [dict get $out 111] [dict get $out self]
     } -result {1 1 {{} 0}}
 
+test omemo-own-devices-resource {each of our devices carries the resource it was last seen sending from, as trust_list has it: this device the one bound now, another the one its message came from, "" and 0 for one not heard from} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        c omemo NoteResource $::test::omwipe::JBARE/phone 111 0
+        set out {}
+        foreach r [::test::omwipe::call own_devices] {
+            set dev [expr {[dict get $r device] == $own ? "self" : [dict get $r device]}]
+            dict set out $dev [list [dict get $r resource] [expr {[dict get $r resource_seen] > 0}]]
+        }
+        list [dict get $out self] [dict get $out 111] [dict get $out 222]
+    } -result {{balcony 1} {phone 1} {{} 0}}
+
 test omemo-own-devices-changes-nothing {listing applies nothing: our :2 list read is not taken for our devices, and nothing is published} \
     {*}$common -body {
         ::test::omwipe::upSeeded

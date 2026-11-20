@@ -45,6 +45,14 @@ Host-visible
   while the desktop pins it by the stanza-id its carbon brought, so the
   phone never found it. Pin, unpin and the lookup match any of the ids;
   older readers ignore `<also/>`.
+- `omemo trust_list` rows of our own devices and `omemo own_devices`
+  rows gain `resource` and `resource_seen`: the XMPP resource the device
+  was last seen sending from (a sent carbon, our own message from
+  another resource, an archived copy, under the device's OMEMO sid) and
+  when, kept in the store, the newest sighting winning; this device's is
+  the resource bound now. So a host can show which session is which
+  device where every install publishes the same label. Display only: it
+  moves no trust.
 
 Tests
 - test_pins: a pin told again when its message comes later (a quiet
@@ -67,6 +75,11 @@ Tests
   stored; one person by occupant id; the real-JID test now merges the
   second nick. test_mucsub: the subscribers node reaches the muc module.
   test_message_mentions: someone gone named by their last occupant id.
+- test_omemo_devices: an own device's resource from its message, newest
+  wins over an older archived one, dated by the archive, kept across a
+  restart, never this device's echo or a resource-less from, gone with
+  the device. test_omemo_client: a sent carbon names its resource.
+  test_omemo_wipe: own_devices carries it, this device the bound one.
 
 ## 1.2.25 — 2026-11-20
 

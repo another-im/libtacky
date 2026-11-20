@@ -1180,7 +1180,7 @@ proc ::test::omdev::ownDevice {id {ps {legacy v2}}} {
 }
 
 # A legacy message from our device $id to this one, as its client sends it.
-proc ::test::omdev::ownSends {id text} {
+proc ::test::omdev::ownSends {id text {res ""}} {
     variable JBARE; variable JULIET; variable owns
     set dev [c omemo device_id]
     set acct $owns($id)
@@ -1188,7 +1188,8 @@ proc ::test::omdev::ownSends {id text} {
     $acct set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode \
         [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
     set r [$acct encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
-    j message -from $JBARE/d$id -to $JULIET -type chat -id own[incr ::test::omdev::ownSeq] {
+    if {$res eq ""} { set res d$id }
+    j message -from $JBARE/$res -to $JULIET -type chat -id own[incr ::test::omdev::ownSeq] {
         j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
     }
 }
@@ -1802,3 +1803,96 @@ test omemo-unheard-counts-are-kept-across-restarts {the count of messages a devi
         set row [c omemo Text omemo unheard]
         dict get $row [list $::test::omdev::ROMEO 4243] n
     } -result 2
+
+# Which resource each of our devices was last seen sending from (the
+# coordinator, 2026-11-20: a session in the host's own profile shows its
+# OMEMO key, and every another.im install publishes one label): the from
+# resource of a message under the device's sid, kept, newest first.
+proc ::test::omdev::ownResource {id} {
+    foreach row [c omemo trust_list -jid $::test::omdev::JBARE] {
+        if {[dict get $row device] == $id} {
+            return [list [dict getdef $row resource ?] [dict getdef $row resource_seen ?]]
+        }
+    }
+    return none
+}
+
+test omemo-own-device-resource-from-its-message {a message from another device of ours names the resource it came from in that device's trust_list row, with when; a peer's rows have no such field} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        set before [clock seconds]
+        set unseen [::test::omdev::ownResource 777]
+        c feed [::test::omdev::ownSends 777 "hi" phone-a1]
+        ::test::omdev::settle
+        lassign [::test::omdev::ownResource 777] res at
+        list $unseen $res [expr {$at >= $before && $at <= [clock seconds]}] \
+            [lsearch -all -inline [concat {*}[lmap r [c omemo trust_list -jid $::test::omdev::ROMEO] {
+                dict keys $r
+            }]] resource*]
+    } -result {{{} 0} phone-a1 1 {}}
+
+test omemo-own-device-resource-newest-wins {a newer message from the device under another resource replaces the one kept; an older one from the archive does not, and its own date is kept} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        c feed [::test::omdev::ownSends 777 "one" laptop]
+        ::test::omdev::settle
+        set first [lindex [::test::omdev::ownResource 777] 0]
+        set old [::test::omdev::daysAgo 3]
+        c omemo decryptForwarded [::test::omdev::ownSends 777 "old" tablet] [expr {$old * 1000000}]
+        set afterOld [lindex [::test::omdev::ownResource 777] 0]
+        c feed [::test::omdev::ownSends 777 "two" phone]
+        ::test::omdev::settle
+        list $first $afterOld [lindex [::test::omdev::ownResource 777] 0]
+    } -result {laptop laptop phone}
+
+test omemo-own-device-resource-from-the-archive-dated-by-it {a device first seen in the archive gets the archived message's resource and date} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        set old [::test::omdev::daysAgo 2]
+        c omemo decryptForwarded [::test::omdev::ownSends 777 "archived" desk] [expr {$old * 1000000}]
+        expr {[::test::omdev::ownResource 777] eq [list desk $old]}
+    } -result 1
+
+test omemo-own-device-resource-survives-a-restart {the resource kept for a device of ours is stored: a client opened on the same store has it} \
+    {*}$idle -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        c feed [::test::omdev::ownSends 777 "hi" phone-x]
+        ::test::omdev::settle
+        set at [lindex [::test::omdev::ownResource 777] 1]
+        omemo_test_client create c2 -jid $::test::omdev::JULIET -store [c store]
+        set got [c2 omemo ResourceOf 777]
+        catch {c2 destroy}
+        expr {$got eq [list resource phone-x resource_seen $at]}
+    } -result 1
+
+test omemo-own-device-resource-not-from-this-device-or-a-room {our own echo (this device's sid) and a message with no resource record nothing; this device's resource is the one bound now} \
+    {*}$idle -body {
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        c omemo NoteResource $::test::omdev::JBARE/elsewhere $dev 0
+        c omemo NoteResource $::test::omdev::JBARE 777 0
+        c omemo NoteResource $::test::omdev::JBARE/x not-a-device 0
+        list [c omemo ResourceOf 777] [lindex [c omemo ResourceOf $dev] 1] \
+            [expr {[lindex [c omemo ResourceOf $dev] 3] > 0}] [c omemo Text omemo resource/777]
+    } -result {{resource {} resource_seen 0} balcony 1 {}}
+
+test omemo-own-device-resource-goes-with-the-device {a device of ours forgotten loses its resource, in memory and in the store} \
+    {*}$idle -body {
+        ::test::omdev::up
+        c omemo NoteResource $::test::omdev::JBARE/tab 777 0
+        set kept [expr {[c omemo Text omemo resource/777] ne ""}]
+        c omemo ForgetDevice $::test::omdev::JBARE 777
+        list $kept [c omemo ResourceOf 777] [c omemo Text omemo resource/777]
+    } -result {1 {resource {} resource_seen 0} {}}

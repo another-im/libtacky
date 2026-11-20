@@ -695,6 +695,30 @@ namespace eval ::test::omemo2_int {
             set sent [lindex [::test::omemo2_int::stanzas $mark out $peer] 0]
             list first_reads $read keyed_for_new [regexp "rid=\['\"\]$dev2\['\"\]" $sent]
         } -result {first_reads read keyed_for_new 1}
+
+    # Which resource each of our devices last sent from (r14 SF2, since
+    # 1.2.26): a host's own sessions list pairs a session with its OMEMO
+    # key by it, every another.im install labelling itself alike. The
+    # second device writes; the first, reading its carbon, names the
+    # second's bound resource in its row of our list.
+    test omemo2-int-own-device-resource \
+        {a message from our second device names, on the first, the resource the second is bound to} \
+        {*}[with botV2 omemo2] -body {
+            set peer $::test::omemo2_int::V2
+            set me $::test::omemo2_int::ME
+            set c [tacky client $me]
+            set c2 [::test::omemo2_int::secondDevice]
+            set dev2 [$c2 omemo device_id]
+            ::test::omemo2_int::prepare $peer
+            set body "INFO:which resource"
+            ::tacky2 message send -acc $me -chat $peer -body $body
+            ::test::omemo2_int::waitFor {[::test::omemo2_int::rowWithBody $c $peer $body] ne ""}
+            set row [lsearch -inline -index 1 [lmap r [$c omemo trust_list -jid $me] {
+                list x [dict get $r device] [dict getdef $r resource ""] [dict getdef $r resource_seen 0]
+            }] $dev2]
+            set want [jid resource [$c2 cget -jid]]
+            list known [expr {$want ne "" && [lindex $row 2] eq $want}] dated [expr {[lindex $row 3] > 0}]
+        } -result {known 1 dated 1}
 }
 
 

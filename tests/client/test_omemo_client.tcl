@@ -491,9 +491,14 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             c conn feed [::test::omemoclient::carbon sent $inner]
             ::test::omemoclient::settleClient
             set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+            # The phone's resource is its device's, as last seen.
+            set own [lsearch -inline -index 1 [lmap t [c omemo trust_list -jid $::test::omemoclient::JBARE] {
+                list x [dict get $t device] [dict getdef $t resource ""] [expr {[dict getdef $t resource_seen 0] > 0}]
+            }] 777]
             list [dict get $r status] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
-                [dict get $row encryption] [expr {[dict get $row own_id] ne "" || [jid bare [dict get $row from_jid]] eq $::test::omemoclient::JBARE}]
-        } -result {ok {{sent from the phone}} omemo 1}
+                [dict get $row encryption] [expr {[dict get $row own_id] ne "" || [jid bare [dict get $row from_jid]] eq $::test::omemoclient::JBARE}] \
+                [lrange $own 2 end]
+        } -result {ok {{sent from the phone}} omemo 1 {phone 1}}
 }
 unset ::p
 

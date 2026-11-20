@@ -113,6 +113,9 @@
 #                            does not fetch it again (WarmBundles); dropped
 #                            when a bundle of it is taken, when it leaves
 #                            its list, and REFUSED_RECHECK_S after
+#   resource/<dev>           {resource R at SECS}: the resource our own
+#                            device <dev> was last seen sending from, and
+#                            when (NoteResource); display only
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -1163,6 +1166,9 @@ snit::type tacky_omemo {
     # {jid device profile} -> {reason R at SECS}: the refusals kept in the
     # store (refused/ rows), read with the device rows.
     variable RefusedKept {}
+    # device -> {resource R at SECS}: our own other devices' last resource
+    # (NoteResource, the resource/ rows), read with the device rows.
+    variable OwnResources {}
     variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to the device since the last
     # key exchange read from it, which that exchange waits for (Unwrap's
@@ -1674,6 +1680,13 @@ snit::type tacky_omemo {
             set v [encoding convertfrom utf-8 $value]
             if {[catch {dict get $v at}]} continue
             dict set RefusedKept [list $jid $dev $p] $v
+        }
+        set OwnResources {}
+        foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE resource/] {
+            if {![regexp {^resource/([0-9]+)$} $key -> dev]} continue
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $v resource}] || [catch {dict get $v at}]} continue
+            dict set OwnResources $dev $v
         }
         set PendingTrust {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
@@ -4383,7 +4396,51 @@ snit::type tacky_omemo {
         if {$p eq ""} {
             $self PutRow $jid $dev ""
             $self NoteHeard $jid $dev
+            if {$jid eq $accountJid && [dict exists $OwnResources $dev]} {
+                dict unset OwnResources $dev
+                catch {$self DeleteRows $::xmpp::client::omemo::MODULE [list resource/$dev]}
+            }
         }
+    }
+
+    # A message of ours from $from (a full JID of our account) under the
+    # OMEMO device $sid, sent at $when (0 for now): a sent carbon, a copy
+    # from another resource, the archive's. The device's resource as last
+    # seen, so a host can tell which session is which device. Display only,
+    # never a trust input: any resource of ours may put any sid in a header.
+    # The newest sighting wins (an older archived copy moves nothing); the
+    # row is written when the resource changes or the time by ACTIVE_STEP.
+    method NoteResource {from sid when} {
+        if {[catch {jid resource $from} res] || $res eq "" || ![isDeviceId $sid]} return
+        set sid [expr {$sid + 0}]
+        if {$sid == $Device} return
+        set now [clock seconds]
+        if {$when <= 0 || $when > $now} { set when $now }
+        set old [dict getdef $OwnResources $sid {}]
+        if {$old ne ""} {
+            set at [dict get $old at]
+            if {$when < $at} return
+            if {[dict get $old resource] eq $res
+                    && $when - $at < $::xmpp::client::omemo::ACTIVE_STEP} return
+        }
+        set v [dict create resource $res at $when]
+        dict set OwnResources $sid $v
+        if {[catch {$self PutText $::xmpp::client::omemo::MODULE resource/$sid $v} err]} {
+            jlog warn "OMEMO: device $sid's resource not stored: $err"
+        }
+    }
+
+    # The resource fields of our own device $dev (trust_list, own_devices):
+    # this device's bound resource now, another's as last seen.
+    method ResourceOf {dev} {
+        if {$Keys ne "" && $dev == $Device} {
+            set res ""
+            catch {set res [jid resource [$client cget -jid]]}
+            return [list resource $res resource_seen [expr {$res eq "" ? 0 : [clock seconds]}]]
+        }
+        set v [dict getdef $OwnResources $dev {}]
+        if {$v eq ""} { return [list resource "" resource_seen 0] }
+        list resource [dict get $v resource] resource_seen [dict get $v at]
     }
 
     # Sign $bytes as this device (XEP-0384's Sig(IK, data)), for chatsync.
@@ -5277,6 +5334,9 @@ snit::type tacky_omemo {
             jlog debug "OMEMO drop: reflected own stanza (sid=$sid)"
             return 1
         }
+        if {$peerJid eq $accountJid && $room eq ""} {
+            $self NoteResource $from $sid [$self SentAt $peerJid $stanza]
+        }
         $self DispatchDecrypt $stanza $encNode $peerJid [expr {$room ne ""}]
         return 1
     }
@@ -5836,6 +5896,7 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
+        if {$peerJid eq $accountJid && $room eq ""} { $self NoteResource $from $sid $when }
         # A message with no body opened live (NoteSignal): no row holds it,
         # and its key is spent. Read again it would fail once the ratchet
         # left its chain, a run's "could not be decrypted" for a receipt
@@ -6934,7 +6995,8 @@ snit::type tacky_omemo {
                 label       $label \
                 fingerprint [$self OwnDeviceFingerprint $inv $dev $own] \
                 trust       [dict getdef $known $dev trust ""] \
-                last_active [dict getdef $known $dev last_active 0]]
+                last_active [dict getdef $known $dev last_active 0] \
+                {*}[$self ResourceOf $dev]]
         }
         return $rows
     }
@@ -7451,7 +7513,8 @@ snit::type tacky_omemo {
 
     # trust_list -jid J: an OmemoTrust per device known for the peer
     # (Devices): {jid device trust pending active fingerprint new_fingerprint
-    # label profiles downgrade first_seen last_active verified}. pending is the trust
+    # label profiles downgrade first_seen last_active verified}, and for our own
+    # devices {resource resource_seen} (ResourceOf). pending is the trust
     # chosen for a device whose key is not in yet (untrusted), "" for none;
     # new_fingerprint is the key a device claims since its key changed
     # (KeyChanged), profiles what it speaks that we do (listed now, or
@@ -7470,7 +7533,8 @@ snit::type tacky_omemo {
             return $out
         }
         lmap row [$self Devices $jid] {
-            dict create jid $jid \
+            set extra [expr {$jid eq $accountJid ? [$self ResourceOf [dict get $row device]] : {}}]
+            dict create {*}$extra jid $jid \
                 device          [dict get $row device] \
                 trust           [dict get $row trust] \
                 pending         [dict get $row pending] \
