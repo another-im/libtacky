@@ -717,6 +717,11 @@ snit::type tacky_mucsub {
         set subscribed [expr {$tag eq "subscribe"}]
         $client emit mucsub <SubscriberChanged> -jid $room -user_jid $user \
             -nick $nick -subscribed $subscribed
+        # The room's people (muc people) list subscribers who are not in it;
+        # we are never one of them.
+        if {$user eq "" || ![jid matches-bare $user [$client cget -jid]]} {
+            catch {$client muc OnSubscriberChanged $room $user $nick $subscribed}
+        }
         # A moderator took us off the room's list.
         if {!$subscribed && $user ne "" && [jid matches-bare $user [$client cget -jid]]} {
             $self Gone $room removed

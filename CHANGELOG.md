@@ -1,5 +1,47 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- `muc people` lists who belongs to a room and is not in it, in any room
+  (before, only a members-only, non-anonymous room's members): the
+  affiliation lists where the room lets us read them (an owner or admin,
+  or a member of a non-anonymous room), the room's MUC/Sub subscribers
+  where we are subscribed or moderate (by nick alone where the room shows
+  no real JID; ejabberd's subscribers node keeps them current), members
+  seen leaving with the nick, occupant id and hats they last had, and,
+  where no list can be read or the new `senders` asks, the room's recent
+  senders in the local archive. They are kept in the account's store
+  (module state `muc_people`), so a reconnect or a restart lists them at
+  once, and a room we are out of still has them. Nothing is a real JID
+  the room did not give us. MucPerson gains `hats`, `subscribed` and
+  `sender`; the absent have their `nick` and, where the room vouches for
+  ids, `occupant_id`.
+- Each person once: occupants with one real JID, or one occupant id the
+  room vouches for (another device under another nick), are one entry,
+  the other nicks in `also`; the key is `occ:<id>` for an occupant known
+  by id alone.
+- The list stays put: a plain leave (no status code) is listed as present
+  for 5 s and is no change at all when they are back by then; after a
+  stay that the stream or the room ended unasked (a fresh stream's leave
+  and rejoin), those who were in the room stay listed until we are in
+  again, a minute at most. Before, a phone's reconnect emptied it and a
+  flapping occupant vanished and came back.
+- A mention (`message send`) by the real JID of someone not in a room
+  that vouches for occupant ids goes out with the occupant id the room
+  last gave them (XEP-0513), where before it was the reference alone.
+
+Tests
+- test_muc: subscribers listed (by nick in a semi-anonymous room), asked
+  only where readable, kept by the subscribers node; affiliation lists
+  asked by an owner, not by a plain member; the leave grace, a flap, a
+  kick at once; a lost stay's occupants kept until the rejoin, our own
+  leave keeping no one; archive senders as the fallback and on `senders`,
+  occupant ids only where vouched; hats and id kept for the absent and
+  stored; one person by occupant id; the real-JID test now merges the
+  second nick. test_mucsub: the subscribers node reaches the muc module.
+  test_message_mentions: someone gone named by their last occupant id.
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed

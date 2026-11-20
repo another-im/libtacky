@@ -551,6 +551,21 @@ proc mockmucsub::subscribe {room {nick me}} {
     }
 }
 
+# Answer the room's `subscribers` ask with $rows ({jid J nick N events E} ...),
+# or with the error $error; 0 when it was never asked.
+proc mockmucsub::answer_subscribers {room rows {error ""}} {
+    variable State
+    if {![dict exists $State asked $room]} { return 0 }
+    set a [dict get $State asked $room]
+    dict unset State asked $room
+    if {$error ne ""} {
+        {*}[dict get $a -onerror] $error
+    } else {
+        {*}[dict get $a -command] $rows
+    }
+    return 1
+}
+
 # The OnRoomGone calls so far.
 proc mockmucsub::gone {} {
     variable State
@@ -571,6 +586,10 @@ proc mockmucsub::Answer {verb args} {
         rooms { return [dict keys $rooms] }
         OnRoomGone {
             dict lappend State gone $args
+            return
+        }
+        subscribers {
+            dict set State asked [jid norm [dict get $args -jid]] $args
             return
         }
     }

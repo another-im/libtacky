@@ -1378,28 +1378,32 @@
         "groups": {"type": "map<int>", "required": true, "doc": "How many people each group has, groups with none left out."},
         "list": {"type": "string", "required": true, "doc": "The member list's state, as OmemoRoomStatus.member_list: the absent are known only where it is `complete` or `partial`; `none` for a room we are not in or whose readers are not known (not members-only and non-anonymous)."},
         "me": {"type": "MucRoomCaps", "required": true, "doc": "What we may do about the room itself."},
-        "people": {"type": "list<MucPerson>", "required": true, "doc": "Everyone in the room, by group (moderator, participant, visitor, other) and by nick within it, then every member who is not, by JID."}
+        "people": {"type": "list<MucPerson>", "required": true, "doc": "Everyone in the room, by group (moderator, participant, visitor, other) and by nick within it, then everyone who is not, by nick (else JID) without case."}
       }
     },
     "MucPerson": {
-      "doc": "Someone to show for a room (muc people, muc person): an occupant, as `occupants` gives one, or someone not in the room -- a member, or (muc person) a sender who left. Modules may add fields; OMEMO adds `keys`.",
+      "doc": "Someone to show for a room (muc people, muc person): an occupant, as `occupants` gives one, or someone not in the room -- a member, a subscriber, a recent sender, or (muc person) a sender who left. Modules may add fields; OMEMO adds `keys`.",
       "kind": "object",
       "open": true,
       "fields": {
         "affiliation": {"type": "string", "required": true, "doc": "owner, admin, member, none (or \"\" where the room said none)."},
+        "also": {"type": "list<string>", "doc": "Since 1.2.26. The other nicks the same person is in the room under (another device: the same real JID, or the same occupant id where the room vouches for ids), merged into this entry, the first of them by group and nick (ours: our own nick); absent when none."},
         "caps": {"type": "OccupantCaps", "required": true, "doc": "What we may do to them, as for an occupant; all false for ourselves and the absent."},
-        "group": {"type": "string", "required": true, "doc": "`moderator`, `participant`, `visitor`, `other` (no role yet) or `absent` (a member not in the room)."},
+        "group": {"type": "string", "required": true, "doc": "`moderator`, `participant`, `visitor`, `other` (no role yet) or `absent` (someone not in the room)."},
+        "hats": {"type": "list<Hat>", "doc": "Since 1.2.26. The XEP-0317 hats they wear, as Occupant.hats; for the absent, the hats they wore when last seen here. Absent when none."},
         "jid": {"type": "jid", "required": true, "doc": "Their bare real JID, \"\" where the room shows none."},
-        "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, or `nick:<nick>` where the room shows none (or another of their nicks has it already; for an absent sender of muc person, the nick they wrote under)."},
+        "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, else (since 1.2.26) `occ:<id>`, the occupant id the room vouches for, else `nick:<nick>` (for an absent sender of muc person, the nick they wrote under)."},
         "keys": {"type": "OmemoMemberKeys", "doc": "Their OMEMO keys as room_status counts them, for a member of a room that can use OMEMO; {} for anyone else, ourselves included."},
-        "nick": {"type": "string", "required": true, "doc": "Their nick; \"\" for the absent of `people`, the nick they wrote under for an absent sender of `person`."},
+        "nick": {"type": "string", "required": true, "doc": "Their nick; for the absent (since 1.2.26) the nick a list, their last stay or their messages give, \"\" when none does (a member the lists name without one; before 1.2.26 always \"\"); for an absent sender of `person`, the nick they wrote under."},
         "occupant": {"type": "jid", "required": true, "doc": "room/nick, \"\" for the absent."},
-        "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; \"\" for the absent."},
+        "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; for the absent (since 1.2.26) the id they last had here or wrote under, only where the room vouches for occupant ids, else \"\"."},
         "present": {"type": "bool", "required": true, "doc": "Whether they are in the room."},
         "role": {"type": "string", "required": true, "doc": "moderator, participant, visitor, or none (the absent)."},
         "self": {"type": "bool", "required": true, "doc": "Whether this is us."},
+        "sender": {"type": "bool", "doc": "Since 1.2.26, the absent only: known from their messages in the local archive alone (`senders`, or no list readable); absent otherwise."},
         "show": {"type": "string", "doc": "As Occupant.show; \"\" for the absent."},
-        "status": {"type": "string", "doc": "As Occupant.status; \"\" for the absent."}
+        "status": {"type": "string", "doc": "As Occupant.status; \"\" for the absent."},
+        "subscribed": {"type": "bool", "doc": "Since 1.2.26, the absent only: subscribed to the room (MUC/Sub), so its messages still reach them."}
       }
     },
     "MucRoomCaps": {
@@ -8673,11 +8677,12 @@
         },
         "people": {
           "kind": "request",
-          "doc": "Who to show for a room: everyone in it, then every member (owner, admin, member) who is not, already ordered and grouped. An occupant is matched to a member by the real JID its presence carries. The members are those a members-only, non-anonymous room lists once we are in (the same list as omemo room_status's member_list); elsewhere only those present are listed. A room we are not in answers `list` none and no people. <PeopleChanged> says when to read it again.",
+          "doc": "Who to show for a room: everyone in it, then everyone who belongs to it and is not, each person once, already ordered and grouped. An occupant is matched to the others by the real JID its presence carries, else by the occupant id the room vouches for; several occupants of one person (their devices under other nicks) are one entry, the others in `also` (since 1.2.26). The absent are a members-only, non-anonymous room's members (the same list as omemo room_status's member_list, asked once we are in), and since 1.2.26 in any room: the members of the affiliation lists where the room lets us read them (an owner or admin, or a member of a non-anonymous room), its MUC/Sub subscribers where we are subscribed or moderate (urn:xmpp:mucsub:0; by nick alone where the room shows no real JID), kept current by the room's subscribers node, and the members and subscribers seen leaving, with the nick, occupant id and hats they last had; where no list could be read, or `senders` asks, the room's recent senders in the local archive (by the nick they wrote under). These are kept in the account's store, so they are listed across a reconnect and a restart, and for a room we are not in. Nothing is a real JID the room did not give us: a semi-anonymous room names its subscribers by nick to a non-moderator. Since 1.2.26 someone who leaves with no status code (not a kick, ban or nick change) is still listed as present for 5 seconds, and nothing changes when they are back by then; after a stay that the stream or the room ended unasked, those who were in the room stay listed as present until we are in again, for at most a minute; so a flap or a reconnect moves no one. A room we have no one for answers `list` none and no people. <PeopleChanged> says when to read it again.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "senders": {"type": "bool", "required": false, "doc": "Since 1.2.26. List the room's recent senders in the local archive among the absent even where its lists were read (for a mention picker): the last 2000 rows, at most 200 senders; our own rows are not."}
           },
           "reply": "MucPeople"
         },
@@ -9002,7 +9007,7 @@
           }
         },
         "PeopleChanged": {
-          "doc": "What `people` answers for the room changed (someone came, left, changed nick, role or affiliation, a member's keys or the member list moved): read it again. Once per burst, so a join is one event.",
+          "doc": "What `people` answers for the room changed (someone came, left once their grace was over, changed nick, role or affiliation, a member's keys, the member or subscriber lists moved): read it again. Once per burst, so a join is one event.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

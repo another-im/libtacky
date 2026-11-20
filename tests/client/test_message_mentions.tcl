@@ -261,6 +261,23 @@ test mentions-explicit-send-resolves-the-occupant-from-the-room \
             [llength [lindex [mn_wire plain@muc.example.com] 0]]
     } -result {{{begin 3 end 8 occupantid occ-alice}} {{begin 3 end 6 jid bob@example.com}} 2}
 
+test mentions-explicit-send-names-someone-gone-by-the-id-they-last-had \
+    {a mention by the real JID of a member who left a room that vouches for ids goes out with the occupant id the room last gave them} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com Alice occ-alice alice@example.com/phone
+        $::_client conn feed [j presence -from room@muc.example.com/Alice -type unavailable {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation member -jid alice@example.com/phone
+            }
+        }]
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "hi Alice" \
+            -mentions [list [dict create begin 3 end 8 uri xmpp:room@muc.example.com/Alice \
+                jid alice@example.com]]
+        mn_wire room@muc.example.com
+    } -result {{{3 8 xmpp:room@muc.example.com/Alice}} {{begin 3 end 8 occupantid occ-alice}}}
+
 test mentions-explicit-send-never-repeats-a-real-jid-a-semi-anonymous-room-hides \
     {in a room that neither vouches for occupant ids nor is non-anonymous (or has not answered its disco#info), a moderator's mention of room/nick carries no jid even though presence showed them the real JID, and a caller's jid beside a room/nick uri is dropped; a bare-JID uri still names its own JID} \
     {*}$common -body {

@@ -14422,11 +14422,16 @@ snit::type tacky_message {
                 # A person's JID in a room that vouches: their occupant id.
                 set real [dict get $m jid]
                 dict unset m jid
+                set occ ""
                 if {![catch {$client muc NickOfMention $room "" $real} nick] && $nick ne ""
-                        && ![catch {$client muc MentionIds $room $nick} ids]
-                        && [lindex $ids 0] ne ""} {
-                    dict set m occupant_id [lindex $ids 0]
+                        && ![catch {$client muc MentionIds $room $nick} ids]} {
+                    set occ [lindex $ids 0]
                 }
+                # Someone not here: the id the room last gave them (since 1.2.26).
+                if {$occ eq "" && [catch {$client muc KnownOccupantId $room $real} occ]} {
+                    set occ ""
+                }
+                if {$occ ne ""} { dict set m occupant_id $occ }
             }
             if {[dict exists $m occupant_id] || [dict exists $m jid]} {
                 dict set m kind user

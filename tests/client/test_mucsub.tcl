@@ -15,7 +15,7 @@ proc ms_stub {} {
     set ::ms_calls {}
     foreach {comp hooks} {
         message {OnSubscribedRoomMessage}
-        muc {OnSubscribedSubject OnSubscribedPresence OnSubscribedConfig}
+        muc {OnSubscribedSubject OnSubscribedPresence OnSubscribedConfig OnSubscriberChanged}
     } {
         rename ::c.$comp ::c.$comp.real
         proc ::c.$comp {args} [string map [list %C% $comp %H% $hooks] {
@@ -559,6 +559,19 @@ test mucsub-subscribers-event-emits-subscriber-changed \
     } -result [list [list \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 1]] \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 0]]] 1]
+
+test mucsub-subscribers-event-tells-the-room-its-people \
+    {a subscribers event is handed to the muc module, which lists subscribers among a room's people} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_calls {}
+        c.conn feed [ms_event $ROOM subscribers [j subscribe -ns $NS -jid Bob@server.com -nick bob]]
+        c.conn feed [ms_event $ROOM subscribers [j unsubscribe -ns $NS -nick eve]]
+        update idletasks
+        set ::ms_calls
+    } -result [list [list muc OnSubscriberChanged $ROOM bob@server.com bob 1] \
+        [list muc OnSubscriberChanged $ROOM {} eve 0]]
 
 test mucsub-a-semi-anonymous-room-names-subscribers-by-nick {M25: a subscriber row or event with a nick and no jid (a semi-anonymous room) is kept with jid ""; one with neither, or a bad jid, is not} \
     {*}$ms_common \

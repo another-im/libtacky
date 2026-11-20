@@ -300,7 +300,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int verified bool}
         omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
-        muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} keys omemo_member_keys}
+        muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} keys omemo_member_keys hats {list hat} also list subscribed bool sender bool}
         omemo_own_device {device int this bool lists list bundles list last_active int}
         omemo_chat_state {enabled bool explicit bool profiles {list string} legacy_jids {list string}}
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
