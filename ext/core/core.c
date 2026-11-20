@@ -545,7 +545,7 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o, Tcl_O
  * DICT's keys are tacky_stream_config_t's: domain, endpoint srv|tcp|
  * websocket, host, port, url, direct_tls, tls required|prefer|none, ca_pem,
  * overrides, discover_websocket, happy_eyeballs (since 1.2.0),
- * step_timeout_ms, proxy, lang (since 1.2.26); absent is the
+ * step_timeout_ms, proxy, lang (since 1.3.0); absent is the
  * zeroed config's (SRV, TLS required). proxy is "" or a dict {host H port
  * N ?username U? ?password W?}: a SOCKS5 proxy every candidate goes
  * through (tacky_core.h, proxy_host). */

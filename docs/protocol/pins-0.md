@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `urn:tacky:pins:0` (PEP node and payload) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
-| **Since** | v0.9.9-alpha6 (as `urn:libtacky:pins:0`); `urn:tacky:pins:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5; stamp order since 1.1.0-beta1; `<also/>` since 1.2.26 |
+| **Since** | v0.9.9-alpha6 (as `urn:libtacky:pins:0`); `urn:tacky:pins:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5; stamp order since 1.1.0-beta1; `<also/>` since 1.3.0 |
 | **Code** | `tacky/xmpp/modules/chatsync.tcl` (`pin_message`, `unpin_message`, `pinned_messages`, `RowIds`, `PinTs`, `PublishPins`, `ApplyPinsItem`, `OnInserted`, `FetchUnresolved`) |
 | **Disco feature** | `urn:tacky:pins:0+notify` (`chatsync.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, XEP-0359 (message ids), [sealed-1.md](sealed-1.md) |
@@ -21,7 +21,7 @@ Pins are the account's own: nothing is sent to the chat's peer.
 clear is still read (while no stamp is kept here) and, from a device without
 an OMEMO identity, still written. Since 1.1.0-beta1 a sealed list is applied
 only when newer than the one here; the wire is unchanged (the stamp on
-`<sealed/>`, which every sealed list carries). Since 1.2.26 a `<message/>`
+`<sealed/>`, which every sealed list carries). Since 1.3.0 a `<message/>`
 may carry `<also/>` children; a reader without them ignores them (and
 drops them when it next publishes the list).
 

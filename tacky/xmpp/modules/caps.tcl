@@ -304,7 +304,7 @@ snit::type tacky_caps {
     # with the new ver (XEP-0115 §6.1), once for however many changes the
     # turn makes (a setting that adds a form and a feature, a module
     # turning on), so peers and the server's PEP (+notify) learn it; before
-    # 1.2.26 only tune did, and every other change waited for an unrelated
+    # 1.3.0 only tune did, and every other change waited for an unrelated
     # presence (the protocol audit of 2026-11-19, L10). The rooms we are in
     # hear of it from muc's own <DiscoChanged>.
     variable ResendDue ""

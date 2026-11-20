@@ -531,7 +531,7 @@ proc ::tacky_backup::RowExtension {row} {
     # And a notice (an OMEMO session's, a gateway's service message), a
     # shared place, and the silent mark (since 1.1.5 in the document).
     if {[dict get $row silent] ne "" && [dict get $row silent] != 0} { dict set attrs silent 1 }
-    # A reply whose quote is not in the body (since 1.2.26).
+    # A reply whose quote is not in the body (since 1.3.0).
     if {[dict get $row reply_fallback] ne "" && [dict get $row reply_fallback] != 0} {
         dict set attrs reply-fallback 1
     }

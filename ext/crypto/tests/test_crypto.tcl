@@ -138,7 +138,7 @@ foreach {algo hex} {
 } {
     check "digest $algo of abc is the FIPS vector" {[binary encode hex [tacky::crypto::digest $algo abc]] eq $hex}
 }
-# BLAKE2b (XEP-0414, since 1.2.26): RFC 7693 Appendix A's -512 of "abc",
+# BLAKE2b (XEP-0414, since 1.3.0): RFC 7693 Appendix A's -512 of "abc",
 # the reference code's -256 of it.
 foreach {algo hex} {
     blake2b-256 bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319

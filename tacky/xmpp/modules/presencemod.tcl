@@ -44,7 +44,7 @@ if 0 {
     vCard module has read or written the vCard this session (ownPhoto), and
     empty before that, which says "not ready to say" (§4.2: another device
     may have changed the photo while we were away, so a hash from an earlier
-    session is not said; since 1.2.26). A change of the hash, and the first
+    session is not said; since 1.3.0). A change of the hash, and the first
     answer of a session, send our presence again. Our own XEP-0319 <idle/>
     rides with it once set_idle set one.
 

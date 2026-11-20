@@ -3535,7 +3535,7 @@ test aescbc-parse-wants-96-hex-digits {aescbc_parse reads a 16-byte iv and a 32-
 proc kaidan_cbc_share {plain key iv32 {sha ""}} {
     set url https://upload.example.net:5281/file_share/01a1c0f3/5tguSQyso9
     if {$sha eq ""} { set sha [binary encode base64 [hash_digest sha-256 $plain]] }
-    # Of this plaintext, as Kaidan's was of its own: checked since 1.2.26.
+    # Of this plaintext, as Kaidan's was of its own: checked since 1.3.0.
     set blake [binary encode base64 [hash_digest blake2b-256 $plain]]
     set ct [::tacky::crypto::aes_cbc_encrypt $key [string range $iv32 0 15] $plain]
     set m [j message -from vm-kaidan@example.net/QXmpp~Eth -to user@test.example.com -type chat {

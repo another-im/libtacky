@@ -86,7 +86,7 @@
  *       file is never held in memory whole.
  *       A hash function by its text name: XEP-0300's sha-256, sha-512,
  *       sha3-256, sha3-512, blake2b-256 and blake2b-512 (its MUST and
- *       SHOULD functions, XEP-0414's; BLAKE2b since 1.2.26), and
+ *       SHOULD functions, XEP-0414's; BLAKE2b since 1.3.0), and
  *       sha-1, which SCRAM-SHA-1's StoredKey and the XEP-0114 handshake
  *       need.
  *       Another name is an ARG error, so a caller can ask `digest` itself

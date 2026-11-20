@@ -11711,7 +11711,7 @@ test message-ids-that-read-as-numbers-are-kept-as-sent {a message id or an origi
         lmap m [msg_store_latest bob@example.com] { dict get $m origin_id }
     } -result {70262E937439 1E5 0x10}
 
-test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope with its XEP-0428 fallback (since 1.2.26): nothing of it beside the ciphertext} \
+test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope with its XEP-0428 fallback (since 1.3.0): nothing of it beside the ciphertext} \
     {*}$msg_common -body {
         set share [dict create url $legacy_note_url path "" type file name note.ogg \
             size 1234 mime audio/ogg kind voice duration 3200 thumb "" thumb_width 0 thumb_height 0]

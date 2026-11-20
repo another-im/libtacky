@@ -3564,7 +3564,7 @@ proc hash_file_digest {algo path} {
 # The functions this build computes, by their text names: the MUST and
 # SHOULD ones of XEP-0414 §5 (which XEP-0300 §4 defers to) that
 # tacky::crypto::digest has, sha-256 first, the one every peer speaks and
-# the one we send; since 1.2.26 BLAKE2b-256 and -512 too (before, a share
+# the one we send; since 1.3.0 BLAKE2b-256 and -512 too (before, a share
 # hashed only in those was kept unverified). A peer's hash in any other
 # function is one we cannot check, never one we trust.
 proc hash_algos {} {

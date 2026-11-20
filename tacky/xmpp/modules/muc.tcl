@@ -68,7 +68,7 @@
 # tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
 # tacky listen muc <PeopleChanged> $cmd      ;# -jid $room: what `people` answers changed (once per burst)
 #
-# Our presence in a room (since 1.2.26; XEP-0045 7.7, XEP-0115 8.3,
+# Our presence in a room (since 1.3.0; XEP-0045 7.7, XEP-0115 8.3,
 # XEP-0153 4.1): the join and every later presence to the room carry what
 # our own presence carries -- show, status, idle (XEP-0319), caps and the
 # XEP-0153 photo hash (presence RoomChildren) -- and a change of it

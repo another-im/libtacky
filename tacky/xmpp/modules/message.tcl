@@ -623,7 +623,7 @@ snit::type tacky_message {
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
         # (XEP-0393), replies (XEP-0461), OOB and SIMS shares (XEP-0066,
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
-        # their room-wide #channel group; since 1.2.26, 0.1.1's
+        # their room-wide #channel group; since 1.3.0, 0.1.1's
         # #associations, every role and affiliation of which is read, and
         # #hats),
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
@@ -5694,7 +5694,7 @@ snit::type tacky_message {
             # one the session went to showed both, lane DF of r14).
             # An uploaded file's body inside is its aesgcm:// url, the
             # share's stand-in too: XEP-0447 §3 has the fallback marked
-            # whenever there is one (since 1.2.26; before, for a direct
+            # whenever there is one (since 1.3.0; before, for a direct
             # file alone, and a reader honouring XEP-0428 might show the
             # url, its key with it, as a caption). Once: a sticker's
             # content brings its own (StickerFallbackWire).
@@ -5845,7 +5845,7 @@ snit::type tacky_message {
             if {$oobUrl ne "" && !$encWire} {
                 j x -ns jabber:x:oob { j url -body $oobUrl }
                 # XEP-0428: a body that is the url stands in for the OOB
-                # (since 1.2.26), as for the XEP-0447 share below. Not an
+                # (since 1.3.0), as for the XEP-0447 share below. Not an
                 # aesgcm:// one's, which file_never_plain sends as it is.
                 if {!$nobody && $body eq $oobUrl && ![is_media_key_url $oobUrl]} {
                     j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
@@ -14027,13 +14027,13 @@ snit::type tacky_message {
         # XEP-0428 for XEP-0066: the url a sender put in the body for a
         # reader without OOB (Fluux: "caption\nurl", the url's range
         # marked) is not caption text where the OOB is the attachment we
-        # show (since 1.2.26; before, the caption read "caption\nurl").
+        # show (since 1.3.0; before, the caption read "caption\nurl").
         set oobFallback [HasOobAttachment $msgNode]
         if {$oobFallback} { lappend fallbackFors jabber:x:oob }
         set fbRanges {}
         set quoteOnly 0
         # Whether the reply's quote the sender marked is what goes from the
-        # body (Message.reply_fallback, since 1.2.26): a host then strips no
+        # body (Message.reply_fallback, since 1.3.0): a host then strips no
         # leading quote lines of its own from what is left.
         set replyFallback 0
         if {[llength $fallbackFors] > 0} {
@@ -14576,7 +14576,7 @@ snit::type tacky_message {
     # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
     # occupant id (only where the room vouches for ids: my_occupant_id is ""
     # elsewhere), of our bare JID, of everyone in the room, of a role or
-    # (0.1.1, since 1.2.26) an affiliation we hold or a hat we wear; or our
+    # (0.1.1, since 1.3.0) an affiliation we hold or a hat we wear; or our
     # nick in the text, caseless and as a whole word: not
     # inside a longer one, however the nick starts or ends -- a nick of
     # punctuation or ending in it ("[bot]", "a.") is found as much as a word
@@ -14676,7 +14676,7 @@ snit::type tacky_message {
     }
 
     # Whether $senderNick may alert the whole room or a group in it with a
-    # XEP-0513 group mention (#channel, a role, and since 1.2.26 an
+    # XEP-0513 group mention (#channel, a role, and since 1.3.0 an
     # affiliation or a hat): a moderator, or an admin or owner
     # of the room, as our MUC state knows the occupant now. XEP-0513 §3.6
     # has the room set who may ("Receiving entities SHOULD ignore a given
@@ -14778,7 +14778,7 @@ snit::type tacky_message {
                         && ![catch {$client muc MentionIds $room $nick} ids]} {
                     set occ [lindex $ids 0]
                 }
-                # Someone not here: the id the room last gave them (since 1.2.26).
+                # Someone not here: the id the room last gave them (since 1.3.0).
                 if {$occ eq "" && [catch {$client muc KnownOccupantId $room $real} occ]} {
                     set occ ""
                 }
@@ -14933,7 +14933,7 @@ proc ParseMentions {msgNode wireBody fbRanges} {
 # occupant_id, role, affiliation or hat, noping and active where set),
 # their offsets moved past the fallback spans as ParseMentions moves a
 # reference's. Two forms are read:
-#   0.1.1 (since 1.2.26, what we send): XEP-0394 markup, <markup
+#   0.1.1 (since 1.3.0, what we send): XEP-0394 markup, <markup
 #     xmlns='urn:xmpp:markup:0'><span start end><mention type target
 #     active/></span></markup>, the span the mention's (several mentions
 #     may share one). `type` is urn:xmpp:mentions:0# and #occupant (target

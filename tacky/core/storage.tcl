@@ -383,7 +383,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         moderated_by   TEXT   NOT NULL DEFAULT '',
         retract_reason TEXT   NOT NULL DEFAULT '',
         -- 1 on a reply whose body holds no compatibility quote
-        -- (REPLY_FALLBACK_COLUMNS, since 1.2.26): the range the sender
+        -- (REPLY_FALLBACK_COLUMNS, since 1.3.0): the range the sender
         -- marked with XEP-0428 <fallback for='urn:xmpp:reply:0'/> was taken
         -- out, or the reply is a send of ours, whose quote the body never
         -- held; 0 on every other row.
@@ -680,7 +680,7 @@ set ::tacky::core::storage::MODERATION_COLUMNS {
     retract_reason {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's reply_fallback (HISTORY_SQL), added in place the same way
-# (1.2.26): whether a reply's quote was the sender's marked fallback and is
+# (1.3.0): whether a reply's quote was the sender's marked fallback and is
 # gone from the body (message.tcl ParseMessage), so a host strips nothing
 # of what is left.
 set ::tacky::core::storage::REPLY_FALLBACK_COLUMNS {

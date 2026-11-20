@@ -90,7 +90,7 @@ test album-plain-goes-in-the-desktops-form \
         pending 2 {} 1]
 
 test album-source-messages-mark-their-url-body-as-the-sfs-fallback \
-    {each source message's url body is marked as XEP-0447's fallback (XEP-0447 3.3, interop C14), and since 1.2.26 the OOB's too (XEP-0428)} \
+    {each source message's url body is marked as XEP-0447's fallback (XEP-0447 3.3, interop C14), and since 1.3.0 the OOB's too (XEP-0428)} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear

@@ -67,7 +67,7 @@ extern "C" {
 /* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
  * SHA3-256 (32), SHA3-512 (64), BLAKE2b-256 (32) and BLAKE2b-512 (64), the
  * last four for XEP-0300's file hashes (BLAKE2b, RFC 7693, unkeyed, since
- * 1.2.26). */
+ * 1.3.0). */
 #define TACKY_CRYPTO_SHA1     1
 #define TACKY_CRYPTO_SHA256   2
 #define TACKY_CRYPTO_SHA512   3

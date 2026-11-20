@@ -432,7 +432,7 @@ typedef struct {
                                              * header the core writes
                                              * itself (the STARTTLS
                                              * preamble's); "" none. Since
-                                             * 1.2.26 */
+                                             * 1.3.0 */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */

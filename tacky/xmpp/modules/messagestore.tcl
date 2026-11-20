@@ -4061,7 +4061,7 @@ snit::type tacky_messagestore {
     # are not ours (no own_id, and in a 1:1 chat not from $ownBare, our
     # bare JID), newest first, as {timestamp raw_xml} dicts: what a send
     # of ours or a read of this device passed (message.tcl ReadBySend,
-    # mark_displayed's look back). Since after 1.2.25.
+    # mark_displayed's look back). Since 1.3.0.
     method inboundRowsBetween {chatJid fromTs toTs ownBare limit} {
         set fromTs [Int $fromTs]
         set toTs [Int $toTs]
@@ -4315,7 +4315,7 @@ snit::type tacky_messagestore {
     # peer's side comes after our server's ack.
     # The chats holding a send of ours under $ownId that a bounce may still
     # fail: pending, or acked ('') and stamped at $since or later
-    # (message.tcl OwnBounceChat). Since after 1.2.25.
+    # (message.tcl OwnBounceChat). Since 1.3.0.
     method ownIdChats {ownId since} {
         set since [Int $since]
         $db eval {SELECT DISTINCT chat_jid FROM chat_message

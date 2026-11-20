@@ -79,7 +79,7 @@
 #       </pins>
 #     ID is the message's server stanza-id, else its origin-id, else the
 #     id we sent it under: what every device of the account can find it
-#     by (messagestore resolveTargetTs); since 1.2.26 the message's other
+#     by (messagestore resolveTargetTs); since 1.3.0 the message's other
 #     ids ride as <also/> (optional, at most four, none in a room), for a
 #     device that holds it under one of those alone. A pin whose message is
 #     not stored here is kept, told again when the message is stored, and

@@ -697,7 +697,7 @@ namespace eval ::test::omemo2_int {
         } -result {first_reads read keyed_for_new 1}
 
     # Which resource each of our devices last sent from (r14 SF2, since
-    # 1.2.26): a host's own sessions list pairs a session with its OMEMO
+    # 1.3.0): a host's own sessions list pairs a session with its OMEMO
     # key by it, every another.im install labelling itself alike. The
     # second device writes; the first, reading its carbon, names the
     # second's bound resource in its row of our list.

@@ -7238,7 +7238,7 @@ test muc-people-hidden-room-says-nothing {a hidden room has no people and no <Pe
         list [muc_people_changed] [dict get [c muc people -jid call@muc.example.com] list]
     } -result {{} none}
 
-# -- The absent: subscribers, affiliation lists, leavers, senders (1.2.26) ----
+# -- The absent: subscribers, affiliation lists, leavers, senders (1.3.0) ----
 
 set muc_people_sub_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222

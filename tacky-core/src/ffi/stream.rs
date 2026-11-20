@@ -839,7 +839,7 @@ mod tests {
         assert_eq!(offset_of!(tacky_stream_config_t, proxy_password), 152);
         // happy_eyeballs (int, padded) after the login, since 1.2.0.
         assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, happy_eyeballs)), (192, 168));
-        // lang after it, since 1.2.26.
+        // lang after it, since 1.3.0.
         assert_eq!(offset_of!(tacky_stream_config_t, lang), 176);
         // Five strings, then the port and five flags packed into the next
         // eight bytes, then the report.
