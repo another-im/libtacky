@@ -147,7 +147,7 @@ check "::tacky::core::stream is an ensemble over them" {[namespace ensemble exis
 check "package version" {[package present tacky::core] eq "0.1"}
 # The Rust session's frame commands went with it on 2026-10-07; tls moved
 # under net the same day.
-check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, keyring, net and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json keyring net stream xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
+check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, keyring, net, text and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json keyring net stream text xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
 check "net holds the socket and tls namespaces and no command of its own" {[lsort [lmap n [namespace children ::tacky::core::net] {namespace tail $n}]] eq {socket tls} && [info commands ::tacky::core::net::*] eq ""}
 
 puts "-- now"
