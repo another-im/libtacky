@@ -16515,9 +16515,13 @@ proc ValidSha256 {h} {
 # §5.2: globally unique). Through 1.2.25 it was the send's
 # `clock microseconds`, the row's key as well; the key is still that, the
 # id no longer. rand() stands in where the CSPRNG is missing (an id is no
-# secret).
+# secret, but such ids can be guessed): said once in the log (RV26 L22).
 proc new_wire_id {} {
     if {[catch {::tacky::omemo::random 16} r] || [string length $r] != 16} {
+        if {![info exists ::tacky_message_weak_ids]} {
+            set ::tacky_message_weak_ids 1
+            jlog warn "message: no CSPRNG (::tacky::omemo::random): stanza ids come from rand() and can be guessed"
+        }
         set r ""
         for {set i 0} {$i < 16} {incr i} {
             append r [binary format c [expr {int(rand() * 256)}]]

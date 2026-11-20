@@ -408,6 +408,8 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
   is no longer lost as its duplicate (L20).
 - An XEP-0428 fallback for jabber:x:oob hides only the url: its range counts
   when its text, trimmed, is one of the message's OOB urls (L21).
+- A build without the native CSPRNG says once in the log that its stanza
+  ids come from rand() and can be guessed (L22).
 
 ## 1.2.25 — 2026-11-20
 

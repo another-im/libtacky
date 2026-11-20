@@ -447,3 +447,24 @@ test message-id-on-pinned-messages {a pinned message names its row by id as well
         set pins [tacky chats pin_message -acc $acc -jid alice@example.com -id [dict get $row id]]
         expr {[dict get [lindex $pins 0] message_id] eq [dict get $row id]}
     } -result 1
+
+# Until the fix of RV26 L22 a build without the native CSPRNG made its
+# stanza ids from rand() and said nothing of it.
+test message-wire-ids-without-the-csprng-say-so-once \
+    {without ::tacky::omemo::random new_wire_id still makes UUIDs, each its own, and the log says once that they can be guessed} \
+    -setup {
+        set ::_records {}
+        set ::_saved [jlog cget -logproc]
+        jlog configure -logproc {apply {{opts} { lappend ::_records $opts }}}
+        unset -nocomplain ::tacky_message_weak_ids
+        rename ::tacky::omemo::random ::_mi_random
+    } -body {
+        set ids [lmap i {1 2 3} { new_wire_id }]
+        set warned [llength [lsearch -all $::_records *rand()*]]
+        list [llength [lsort -unique $ids]] \
+            [llength [lsearch -all -regexp $ids {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$}]] $warned
+    } -cleanup {
+        rename ::_mi_random ::tacky::omemo::random
+        jlog configure -logproc $::_saved
+        unset -nocomplain ::tacky_message_weak_ids
+    } -result {3 3 1}
