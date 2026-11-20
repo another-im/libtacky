@@ -5590,7 +5590,18 @@ snit::type tacky_message {
             # the share shows its file row alone, not the words beside it
             # (since 1.2.21; before, every device of the peer's but the
             # one the session went to showed both, lane DF of r14).
-            if {[dict size $share] > 0 && [dict getdef $share p2p 0]} {
+            # An uploaded file's body inside is its aesgcm:// url, the
+            # share's stand-in too: XEP-0447 §3 has the fallback marked
+            # whenever there is one (since 1.2.26; before, for a direct
+            # file alone, and a reader honouring XEP-0428 might show the
+            # url, its key with it, as a caption). Once: a sticker's
+            # content brings its own (StickerFallbackWire).
+            set shareFile [expr {[llength [lmap n $inside {
+                if {[dict get $n tag] ne "file-sharing"} continue; set n }]] > 0}]
+            set marked [expr {[llength [lmap n $extra {
+                if {[dict get $n tag] ne "fallback" || [xsearch $n -get @for] ne "urn:xmpp:sfs:0"} continue
+                set n }]] > 0}]
+            if {[dict size $share] > 0 && ([dict getdef $share p2p 0] || $shareFile) && !$marked} {
                 lappend inside [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
             }
             # XEP-0466's timer is content too (its section 5: in the wrapper
@@ -5731,6 +5742,12 @@ snit::type tacky_message {
             # encrypted body's, and a cleartext copy would give it away.
             if {$oobUrl ne "" && !$encWire} {
                 j x -ns jabber:x:oob { j url -body $oobUrl }
+                # XEP-0428: a body that is the url stands in for the OOB
+                # (since 1.2.26), as for the XEP-0447 share below. Not an
+                # aesgcm:// one's, which file_never_plain sends as it is.
+                if {!$nobody && $body eq $oobUrl && ![is_media_key_url $oobUrl]} {
+                    j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+                }
             }
             # The content nodes the caller brought (`extra`); on an OMEMO
             # wire they went inside the envelope above.
@@ -6405,6 +6422,7 @@ snit::type tacky_message {
             origin_id $oid \
             reply_id $replyId \
             reply_to $replyTo \
+            reply_fallback [expr {$replyId ne ""}] \
             thread $thread \
             thread_parent $threadParent \
             raw_xml [expr {$stanza eq "" ? "" \
@@ -6697,7 +6715,7 @@ snit::type tacky_message {
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             encryption $encMode \
             attachments [ShareAttachments $att ""] \
-            reply_id $replyId reply_to $replyTo attach $attach \
+            reply_id $replyId reply_to $replyTo reply_fallback [expr {$replyId ne ""}] attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         # Scheduled: the upload and the submit are schedule.tcl's; a caption
@@ -7248,6 +7266,9 @@ snit::type tacky_message {
         set stanza [j message -to $toJid -type $msgType -id $id {
             j body -body $url
             j x -ns jabber:x:oob { j url -body $url }
+            if {![is_media_key_url $url]} {
+                j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+            }
             j attach-to -ns urn:xmpp:message-attaching:1 -id [dict get $src ref]
             j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
@@ -12208,6 +12229,16 @@ snit::type tacky_message {
         # sealed placeholder's copy, which is read to open it in order; and
         # not a subscribed room's copy, keyed by the room's id inside it.
         set known ""
+        # An archive's tombstone (XEP-0424/0425, ArchiveTombstone) stands
+        # where the message was: the row with its archive id is retracted.
+        # Only the archive this chat is paged against says so (the room's
+        # for a room, ours for a 1:1 or a PM), never a MUC/Sub copy in ours
+        # nor a contact's (gwhistory).
+        set tomb [expr {$roomCopy || $gateway || $serverId eq "" ? "" : [ArchiveTombstone $msgNode]}]
+        if {$tomb ne ""} {
+            set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
+            if {$v ne ""} { return $v }
+        }
         if {!$roomCopy && $serverId ne ""} {
             set known [$messagestore knownArchiveId $chatJid $serverId]
             # A 1:1 row holding the archive's id that is another message
@@ -12289,12 +12320,69 @@ snit::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
+        # A tombstone of a message never stored here: a row of its own, a
+        # tombstone already, where history would otherwise have a gap
+        # (unless an id of it names a row after all: adoptArchiveId above).
+        if {$tomb ne ""} {
+            set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
+            if {$v ne ""} { return $v }
+            return [$self TombstoneRow $chatJid $msgNode $ts $ids $tomb]
+        }
         # A 1:1 or PM message of ours: its archive id goes onto our row if
         # the row has none (messagestore reconcile). A room's rows keep
         # theirs from the room's echo.
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # An archive tombstone ($tomb, ArchiveTombstone) for the row of $chatJid
+    # holding archive id $serverId: that row retracted, by the moderator
+    # and for the reason the room's archive gives (the retraction stamped
+    # when the tombstone says, else at $ts), and the result a duplicate of
+    # it, as the message's own copy would have been. "" when no row holds
+    # the id. In a 1:1 or a PM our own archive is the server's word, for a
+    # row of the tombstone's author alone: one holding the id from a copy
+    # of another's that named it (a forged stanza-id) is not this message.
+    # A row that reads retracted already is left as it is.
+    method TombstoneOnRow {chatJid msgNode serverId ts tsClock tomb} {
+        set known [$messagestore knownArchiveId $chatJid $serverId]
+        if {$known eq ""} { return "" }
+        set dup [dict create verdict duplicate timestamp $ts \
+            stored_ts [dict get $known timestamp] clock $tsClock sid_filled 0 sealed 0]
+        if {![IsRoomChatJid $chatJid]} {
+            set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
+            if {[SidHolderDiffers "" [dict get $known from_jid] $fromJid ""]} {
+                jlog warn "MAM: $chatJid's tombstone '$serverId' from $fromJid names\
+                    another's row; not applied"
+                return $dup
+            }
+        }
+        set row [$messagestore rowAt $chatJid [dict get $known timestamp]]
+        if {$row eq "" || [dict get $row retracted]} { return $dup }
+        set at [dict get $tomb stamp]
+        set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
+        lassign [TombstoneModeration $chatJid $tomb] by reason
+        $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
+            target_id $serverId target_ts [dict get $known timestamp] \
+            moderated_by $by reason $reason]
+        return $dup
+    }
+
+    # The `new` verdict for an archive tombstone whose message is not
+    # stored: a row of the author's with the archive's ids, retracted, the
+    # room's moderator and reason on it, and nothing it said.
+    method TombstoneRow {chatJid msgNode ts ids tomb} {
+        lassign $ids serverId ownId originId
+        lassign [TombstoneModeration $chatJid $tomb] by reason
+        set rawFrom [xsearch $msgNode -get @from]
+        set msg [dict create timestamp $ts chat_jid $chatJid \
+            from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
+            from_resource [SplitFromResource $chatJid $rawFrom] \
+            body "" server_id $serverId own_id $ownId origin_id $originId \
+            occupant_id [$self OccupantIdOf $msgNode] server_status "" \
+            retracted 1 moderated_by $by retract_reason $reason]
+        return [dict create verdict new timestamp $ts msg $msg]
     }
 
     # A 1:1 message the server archived twice: MongooseIM re-routes what a
@@ -13713,11 +13801,24 @@ snit::type tacky_message {
         # (not in a room's chat, where nothing answers them yet).
         set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $msgNode]}]
         if {$quick ne ""} { lappend fallbackFors urn:xmpp:tmp:quick-response }
+        # XEP-0428 for XEP-0066: the url a sender put in the body for a
+        # reader without OOB (Fluux: "caption\nurl", the url's range
+        # marked) is not caption text where the OOB is the attachment we
+        # show (since 1.2.26; before, the caption read "caption\nurl").
+        set oobFallback [HasOobAttachment $msgNode]
+        if {$oobFallback} { lappend fallbackFors jabber:x:oob }
         set fbRanges {}
         set quoteOnly 0
+        # Whether the reply's quote the sender marked is what goes from the
+        # body (Message.reply_fallback, since 1.2.26): a host then strips no
+        # leading quote lines of its own from what is left.
+        set replyFallback 0
         if {[llength $fallbackFors] > 0} {
             set fbRanges [reply::fallback_ranges $msgNode $body $fallbackFors]
             set stripped [reply::strip_ranges $body $fbRanges]
+            if {$replyId ne "" && [llength [reply::fallback_ranges $msgNode $body urn:xmpp:reply:0]]} {
+                set replyFallback 1
+            }
             if {$quick ne "" && [llength $fbRanges]} {
                 # The words above the buttons, without the blank line
                 # between them; none at all is a message of buttons alone.
@@ -13730,6 +13831,7 @@ snit::type tacky_message {
                 # quote, and that is so: no message, whatever the <body/>.
                 if {[reply::fallback_explicit $msgNode]} {
                     set fbRanges {}
+                    set replyFallback 0
                 } else {
                     set body $stripped
                     set quoteOnly 1
@@ -13737,6 +13839,9 @@ snit::type tacky_message {
             } else {
                 set body $stripped
             }
+            # The caption is what is left above the url, without the line
+            # break before it (trimmed at the end alone, so no offset moves).
+            if {$oobFallback && [llength $fbRanges]} { set body [string trimright $body] }
         }
         # XEP-0372 and XEP-0513 mentions, moved from the body as sent onto
         # the body kept.
@@ -13996,6 +14101,7 @@ snit::type tacky_message {
             notice     $notice \
             call       $serviceCall \
             quick      $quick \
+            reply_fallback $replyFallback \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -14246,8 +14352,9 @@ snit::type tacky_message {
     # Does this room message name us? A XEP-0372 mention of our occupant
     # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
     # occupant id (only where the room vouches for ids: my_occupant_id is ""
-    # elsewhere), of our bare JID, of everyone in the room or of a role we
-    # hold; or our nick in the text, caseless and as a whole word: not
+    # elsewhere), of our bare JID, of everyone in the room, of a role or
+    # (0.1.1, since 1.2.26) an affiliation we hold or a hat we wear; or our
+    # nick in the text, caseless and as a whole word: not
     # inside a longer one, however the nick starts or ends -- a nick of
     # punctuation or ending in it ("[bot]", "a.") is found as much as a word
     # is. A mention marked <noping/> is the sender's wish that we not be
@@ -15550,6 +15657,58 @@ proc ExtractAttachments {msgNode body} {
         lappend atts [attachment_dict [string trim $body]]
     }
     return $atts
+}
+
+# The tombstone an archive keeps in a retracted message's place, as
+# {by B reason R stamp S} (S microseconds, "" when it gives none), or "":
+# XEP-0424's <retracted xmlns='urn:xmpp:message-retract:1' stamp/>, with
+# XEP-0425's <moderated by xmlns='urn:xmpp:message-moderate:1'/> and
+# <reason/> inside for a room's moderation, and the legacy <moderated
+# xmlns='urn:xmpp:message-moderate:0' by><retracted
+# xmlns='urn:xmpp:message-retract:0'/><reason/></moderated>. The moderator
+# and reason are a room's word alone (TombstoneModeration); a moderator
+# that is no JID is none.
+proc ArchiveTombstone {msgNode} {
+    set by ""
+    set reason ""
+    set ret [lindex [xsearch $msgNode retracted -ns urn:xmpp:message-retract:1] 0]
+    if {$ret ne ""} {
+        set by [xsearch $ret moderated -ns urn:xmpp:message-moderate:1 -get @by]
+        set reason [xsearch $ret reason -get body]
+        set stamp [xsearch $ret -get @stamp]
+    } else {
+        set mod [lindex [xsearch $msgNode moderated -ns urn:xmpp:message-moderate:0] 0]
+        if {$mod eq ""} { return "" }
+        set old [lindex [xsearch $mod retracted -ns urn:xmpp:message-retract:0] 0]
+        if {$old eq ""} { return "" }
+        set by [xsearch $mod -get @by]
+        set reason [xsearch $mod reason -get body]
+        set stamp [xsearch $old -get @stamp]
+    }
+    if {$by ne "" && ![jid valid $by]} { set by "" }
+    set us [expr {$stamp eq "" ? "" : [ParseTimestamp $stamp]}]
+    dict create by [string range $by 0 3071] reason [string range $reason 0 1023] stamp $us
+}
+
+# {moderated_by reason} a tombstone leaves on the row: a room's moderation
+# alone, as a live one (ParseRetraction); nobody moderates a 1:1 or a PM.
+proc TombstoneModeration {chatJid tomb} {
+    if {![IsRoomChatJid $chatJid]} { return {"" ""} }
+    list [dict get $tomb by] [dict get $tomb reason]
+}
+
+# Whether a message carries an XEP-0066 <x/> url ExtractAttachments takes
+# as an attachment (a remote url that is no XEP-0483 meeting's link): the
+# message whose body a <fallback for='jabber:x:oob'/> may mark.
+proc HasOobAttachment {msgNode} {
+    set urls [xsearch $msgNode x -ns jabber:x:oob url -gather body]
+    if {![llength $urls]} { return 0 }
+    set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
+        external -ns urn:xmpp:call-invites:0 -gather @uri]
+    foreach url $urls {
+        if {[string trim $url] ni $meetingUris && [is_remote_attachment_url $url]} { return 1 }
+    }
+    return 0
 }
 
 # XEP-0447 Stateless File Sharing: a <file-sharing/> carrying XEP-0446

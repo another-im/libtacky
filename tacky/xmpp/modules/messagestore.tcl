@@ -154,7 +154,7 @@ snit::type tacky_messagestore {
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires
-                moderated_by retract_reason id}
+                moderated_by retract_reason reply_fallback id}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -494,7 +494,8 @@ snit::type tacky_messagestore {
                             omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
-                            eph_ttl, eph_expires, id, wire_id)
+                            eph_ttl, eph_expires, id, wire_id, reply_fallback,
+                            retracted, moderated_by, retract_reason)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -505,7 +506,8 @@ snit::type tacky_messagestore {
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
-                            $eph_ttl, $eph_expires, $id, $wire_id)}
+                            $eph_ttl, $eph_expires, $id, $wire_id, $reply_fallback,
+                            $retracted, $moderated_by, $retract_reason)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -624,6 +626,18 @@ snit::type tacky_messagestore {
         }
         set mentions [dict getdef $m mentions_me ""]
         dict set row mentions_me [expr {$mentions ne "" && $mentions ? 1 : 0}]
+        # A reply whose quote is not in the body (message.tcl ParseMessage,
+        # a send of ours): 0 or 1.
+        set rf [dict getdef $m reply_fallback 0]
+        dict set row reply_fallback [expr {[string is true -strict $rf] ? 1 : 0}]
+        # An archive's tombstone stored as one (message.tcl
+        # ArchiveTombstone): retracted, with the moderator and reason the
+        # archive gave.
+        set rt [dict getdef $m retracted 0]
+        dict set row retracted [expr {[string is true -strict $rt] ? 1 : 0}]
+        foreach k {moderated_by retract_reason} {
+            dict set row $k [expr {[dict get $row retracted] ? [dict getdef $m $k ""] : ""}]
+        }
         return $row
     }
 
@@ -2948,7 +2962,7 @@ snit::type tacky_messagestore {
                    invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires
-                   moderated_by retract_reason} { dict unset d $k }
+                   moderated_by retract_reason reply_fallback} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -3177,7 +3191,8 @@ snit::type tacky_messagestore {
                         fail_text=$fail_text, silent=$silent, attach_to=$attach_to,
                         attached_ts=$attached_ts, attach=$attach, poll=$poll,
                         contact=$contact, spans=$spans, link_metadata=$link_metadata,
-                        quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires
+                        quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires,
+                        reply_fallback=$reply_fallback
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
                       AND kind='message' AND unreadable='sealed'}
             }
@@ -4689,6 +4704,13 @@ snit::type tacky_messagestore {
         # A silent message (docs/protocol/silent-0.md): `silent` 1, absent
         # when it was not.
         if {![string is true -strict [dict getdef $d silent 0]]} { dict unset d silent }
+        # A reply whose quote tacky took out (or never put in, ours): its
+        # body is the sender's own words alone; absent otherwise.
+        if {[string is true -strict [dict getdef $d reply_fallback 0]] && ![dict get $d retracted]} {
+            dict set d reply_fallback 1
+        } else {
+            dict unset d reply_fallback
+        }
         # urn:tacky:spans:0 (hidden links, spoilers): absent when none, and
         # on a tombstone. A caption's are the media row's.
         set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]

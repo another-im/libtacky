@@ -53,6 +53,41 @@ Host-visible
   the resource bound now. So a host can show which session is which
   device where every install publishes the same label. Display only: it
   moves no trust.
+- XEP-0513 0.1.1 mentions (the r14 protocol audit, PA1 #4): read in a
+  XEP-0394 `<markup/>` span (`<mention type target active/>`) beside the
+  0.1.0 form, and sent so: a person known by occupant id as `#occupant`
+  over the reference's span, a group as `#channel` or the role's over its
+  span (0.1.0's `<mention mentions/>` when it marks none). 0.1.1 names
+  nobody by JID, so a person known by bare JID alone (a 1:1, a room that
+  vouches for no ids) goes out as the XEP-0372 reference alone. New read
+  kinds `affiliation` (#owners, #admins, #members, #none) and `hat`
+  (#hats, the hat's uri), which set `mentions_me` when we hold the
+  affiliation or wear the hat, from a moderator, admin or owner as the
+  other groups; `urn:xmpp:mentions:0#associations` and `#hats` are
+  advertised. A 0.1.1 mention breaking its type's target rule is none.
+- A file whose url the body repeats for clients without OOB
+  (XEP-0428 `<fallback for='jabber:x:oob'/>`, Fluux's
+  "caption\nurl") shows its caption alone, not the url in it (PA1 #3);
+  our own url bodies beside an OOB now carry that fallback too (not an
+  aesgcm:// one).
+- Archive tombstones (PA1 #5): XEP-0424's `<retracted/>`, XEP-0425's
+  moderated one and the legacy `moderate:0` form, met in a MAM page or
+  the catch-up, retract the row with the same archive id, with the
+  room's moderator and reason; one whose message is not stored is
+  stored as a tombstone in its place. A room's only from the room's
+  archive; a 1:1's from our own, for a row of the tombstone's author.
+- An uploaded file under OMEMO 2 marks its aesgcm:// body as the
+  XEP-0447 share's fallback inside the envelope (PA1 #7), as a direct
+  file's and a sticker's were.
+- Message.reply_fallback (PA1 #15): true on a reply whose marked quote
+  tacky took out of the body (XEP-0428 for urn:xmpp:reply:0), and on our
+  own replies, so a host strips no leading `>` lines of its own. Stored
+  with the row (column `reply_fallback`, added in place) and in backups
+  (`reply-fallback`, pie-0).
+- BLAKE2b-256 and BLAKE2b-512 (XEP-0414, PA1 #17): file hashes in them
+  are checked and the functions advertised; tacky::crypto's digest,
+  digest_file, hmac and pbkdf2 take `blake2b-256` and `blake2b-512`
+  (tacky-crypto over the `blake2` crate).
 
 Tests
 - test_pins: a pin told again when its message comes later (a quiet
@@ -80,6 +115,13 @@ Tests
   restart, never this device's echo or a resource-less from, gone with
   the device. test_omemo_client: a sent carbon names its resource.
   test_omemo_wipe: own_devices carries it, this device the bound one.
+- test_message_mentions: 0.1.1 sends (the 0.1.0 send pins moved), 0.1.1
+  reads of #occupant, groups by role, affiliation and hat, the target
+  rule, active and a styled span. test_message: the OOB fallback both
+  ways, archive tombstones in a 1:1 and a room. test_omemo_client: the
+  OMEMO 2 upload's fallback. test_message_reply: reply_fallback.
+  test_file: BLAKE2b checked (an unknown function is md5 now), Kaidan's
+  share hashed in it; tacky-crypto's hash tests with RFC 7693's vector.
 
 ## 1.2.25 — 2026-11-20
 

@@ -1054,6 +1054,7 @@
         "remote_status": {"type": "string"},
         "reply_author_jid": {"type": "jid"},
         "reply_body": {"type": "string", "doc": "The XEP-0461 target, as tacky resolved it from its own row: one line of the quoted body and who wrote it (`\"\"` for a reply to ourselves)."},
+        "reply_fallback": {"type": "bool", "doc": "Since 1.2.26. True on a reply whose body holds no compatibility quote: the sender marked its quote with XEP-0428 <fallback for='urn:xmpp:reply:0'/> and tacky took exactly that range out of the body, or the reply is a send of ours, whose quote the body never held. A host then strips no leading `>` lines of its own: what is left is the sender's words, a quote they wrote included. Absent otherwise (no reply, a reply with no marked quote, one whose marked range would have left nothing and was kept whole, a tombstone)."},
         "reply_id": {"type": "string", "doc": "What `message goto_reply` needs to find the target again."},
         "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, since 1.1.5 `album` (two attachments or more that are all pictures or clips), or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},

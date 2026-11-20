@@ -132,6 +132,35 @@ test reply-fallback-live-reply-that-is-all-fallback \
     } -result {0}
 
 
+# Message.reply_fallback (PA1 #15 of r14): the host strips no quote of its
+# own where tacky took out the one the sender marked.
+test reply-fallback-flags-the-row-whose-marked-quote-went \
+    {a reply whose marked quote was taken out of the body carries reply_fallback, the sender's own quote line after it stays; one with no marked quote, one kept whole and a plain message do not; our own reply does, also from the store} \
+    {*}$common -body {
+        foreach {id body fb} {
+            r1 "> asked\n> quoting Carol\nmine" {0 8}
+            r2 "> asked\nmine" ""
+            r3 "> asked" {0 7}
+        } {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body $body
+                j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1
+                if {$fb ne ""} {
+                    j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                        j body -start [lindex $fb 0] -end [lindex $fb 1]
+                    }
+                }
+            }]
+        }
+        $::_client conn feed [j message -type chat -id r4 -from alice@example.com/phone { j body -body "plain" }]
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] timestamp]
+        tacky message send -acc $acc -chat alice@example.com -body "> mine too" -reply_to_ts $ts
+        lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+            list [dict get $m content body] [dict getdef $m reply_fallback 0]
+        }
+    } -result [list [list "> quoting Carol\nmine" 1] [list "> asked\nmine" 0] [list "> asked" 0] {plain 0} [list "> mine too" 1]]
+
 test reply-fallback-naming-only-a-subject-keeps-the-body \
     {a <fallback for=reply/> whose only child is a <subject/> covers none of the body (XEP-0428 §2: only a childless one covers it all), and the live reply is stored} \
     {*}$common -body {

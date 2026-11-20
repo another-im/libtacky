@@ -978,6 +978,32 @@ test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OME
         {{urn:xmpp:sfs:0 1 {}} {urn:xmpp:stickers:0 1 {}}} 0 0 0 0 0 1 1 omemo 😺 \
         https://ebala.net/sticker.webp {{sticker.webp 1 1}} 😺]
 
+test omemo-client-uploaded-file-marks-its-aesgcm-body-as-the-shares-fallback {an uploaded file sent under OMEMO 2 has its XEP-0447 share inside the envelope and, beside the aesgcm:// body, one XEP-0428 fallback for urn:xmpp:sfs:0 naming the whole body, nothing of it beside the ciphertext (XEP-0447 §3)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $ROMEO -value 1
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        c conn clear
+        set url "aesgcm://up.example/x/out.png#[string repeat ab 12][string repeat cd 32]"
+        c message send_file -chat $ROMEO -url $url -name out.png -size 10 -mime image/png
+        ::test::omemoclient::settleClient
+        set s ""
+        foreach w [c conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { set s $w }
+        }
+        set content [::test::omemoclient::v2Content $s]
+        list [expr {[xsearch $content body -get body] eq $url}] \
+            [llength [xsearch $content file-sharing -ns urn:xmpp:sfs:0]] \
+            [lmap f [xsearch $content fallback -ns urn:xmpp:fallback:0] {
+                list [xsearch $f -get @for] [llength [xsearch $f body]] [xsearch $f body -get @start]}] \
+            [llength [xsearch $s fallback]] [llength [xsearch $s file-sharing]]
+    } -result {1 1 {{urn:xmpp:sfs:0 1 {}}} 0 0}
+
 # The peer signals of $node (a stanza, or an envelope's <content/>): chat
 # state, receipt request and markable, by tag.
 proc ::test::omemoclient::signals {node} {

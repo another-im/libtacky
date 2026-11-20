@@ -3637,7 +3637,7 @@ test sfs-parse-bodyless-share-is-a-message {a share with no body is stored, not 
 
 # Sending: the plaintext share carries XEP-0447 beside OOB and SIMS, says the
 # body is its fallback, and reads back as the same attachment.
-test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB, SIMS and XEP-0447, with the body as fallback} \
+test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB, SIMS and XEP-0447, with the body as the fallback of both the OOB and the share} \
     {*}$file_env -body {
         set url https://up.example/GET/pic.png
         set share [dict create url $url path "" type image name pic.png size 1234 \
@@ -3652,10 +3652,10 @@ test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB,
             [xsearch $fs sources url-data -get @target] \
             [string match cid:* [xsearch $fs file thumbnail -ns urn:xmpp:thumbs:1 -get @uri]] \
             [llength [xsearch $s data -ns urn:xmpp:bob]] \
-            [xsearch $s fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [lsort [xsearch $s fallback -ns urn:xmpp:fallback:0 -gather @for]] \
             [llength [xsearch $s x -ns jabber:x:oob]] \
             [dict get $back url] [dict get $back size] [dict get $back thumb]
-    } -result [list inline pic.png 1234 image/png https://up.example/GET/pic.png 1 1 urn:xmpp:sfs:0 1 \
+    } -result [list inline pic.png 1234 image/png https://up.example/GET/pic.png 1 1 {jabber:x:oob urn:xmpp:sfs:0} 1 \
         https://up.example/GET/pic.png 1234 $thumb_uri]
 
 test sfs-outgoing-document-is-an-attachment {a file that is not drawn in place is disposition attachment, and a share with no thumbnail names none} \

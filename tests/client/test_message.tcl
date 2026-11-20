@@ -3357,6 +3357,47 @@ test message-oob-empty-body-is-attachment \
             [llength [dict get $m content attachments]]
     } -result {media {} 1}
 
+# XEP-0428 for XEP-0066 (PA1 #3 of r14): Fluux sends a captioned file as
+# body "caption\nurl" with the url's range marked as the OOB's fallback.
+test message-oob-fallback-leaves-the-caption-without-the-url \
+    {a body whose url range is marked as the OOB's XEP-0428 fallback keeps only the caption, a fallback naming no range leaves no caption, and the mark means nothing without an OOB attachment} \
+    {*}$msg_common -body {
+        set url https://up.example/IMG.jpg
+        $::_client conn feed [j message -type chat -id of1 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 -end 31 }
+        }]
+        $::_client conn feed [j message -type chat -id of2 -from alice@example.com/phone {
+            j body -body "$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+        }]
+        $::_client conn feed [j message -type chat -id of3 -from alice@example.com/phone {
+            j body -body "see $url"
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 4 -end 30 }
+        }]
+        lmap m [msg_store_latest alice@example.com] {
+            set c [dict get $m content]
+            list [dict get $c type] [expr {[dict exists $c caption] ? [dict get $c caption] : [dict get $c body]}]
+        }
+    } -result [list {media look} {media {}} [list text "see https://up.example/IMG.jpg"]]
+
+test message-oob-send-marks-the-url-body-as-its-fallback \
+    {a file sent in the clear marks its url body as the fallback of the OOB as of the XEP-0447 share (XEP-0428), and reads back with no caption} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send_file -acc $acc -chat alice@example.com -url https://x.example/a.png \
+            -name a.png -size 1 -mime image/png
+        set st [lindex [$::_client conn get_written] end]
+        set m [$::_client message ParseMessage [dict replace $st attrs \
+                [dict replace [dict get $st attrs] from alice@example.com/phone]] \
+            -chat_jid alice@example.com -timestamp 5000000 -server_id ""]
+        list [lsort [lmap f [xsearch $st fallback -ns urn:xmpp:fallback:0] {
+                list [xsearch $f -get @for] [llength [xsearch $f body]] [xsearch $f body -get @start]}]] \
+            [xsearch $st body -get body] [dict get $m body]
+    } -result {{{jabber:x:oob 1 {}} {urn:xmpp:sfs:0 1 {}}} https://x.example/a.png {}}
+
 # Incoming read receipts / chat markers advance remote_status (XEP-0184/0333).
 test message-marker-received-marks-delivered \
     {a XEP-0184 receipt from the peer advances the sent message to delivered} \
@@ -7867,6 +7908,67 @@ test message-patch-by-the-id-attribute-keeps-the-author-rule \
         list [dict get $m content body] [dict get $m retracted]
     } -result {theirs 0}
 
+# Archive tombstones (PA1 #5 of r14): an archive keeps a retracted or
+# moderated message as a tombstone under its archive id (Prosody, the
+# planned ejabberd patch). The row with that id reads retracted; with no
+# such row the tombstone is stored as one.
+proc msg_mam_ingest {chat results} {
+    lassign [$::_client message IngestMamBatch $chat [dict create messages $results]] parsed toStore
+    if {[llength $toStore]} { $::_client message messagestore store $toStore }
+}
+
+test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
+    {a XEP-0424 tombstone in our archive retracts the 1:1 row holding its archive id, and one from another author naming that id does not} \
+    {*}$msg_common -body {
+        msg_mam_ingest alice@example.com [list \
+            [mam_result id a1 from alice@example.com/phone body "first" stamp 2024-01-01T00:00:00Z] \
+            [mam_result id a2 from alice@example.com/phone body "second" stamp 2024-01-01T00:01:00Z]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with a1 2024-01-01T00:00:00Z [j message -type chat -from alice@example.com/phone -to $acc {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]] \
+            [mam_result_with a2 2024-01-01T00:01:00Z [j message -type chat -from $acc/res -to alice@example.com {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m server_id] [dict get $m retracted] [dict getdef $m moderated_by ""]
+        }
+    } -result {{a1 1 {}} {a2 0 {}}}
+
+test message-archive-tombstone-of-a-room-keeps-the-moderator-and-reason \
+    {a room archive's XEP-0425 tombstone, and the legacy moderate:0 one, retract the row with their archive id and keep who moderated and why; one whose message is not stored is stored as a tombstone at its place} \
+    {*}$msg_common -body {
+        set room room@muc.example.com?join
+        msg_mam_ingest $room [list \
+            [mam_result_with r1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body "spam one" }]] \
+            [mam_result_with r2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body "spam two" }]]]
+        msg_mam_ingest $room [list \
+            [mam_result_with r1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                    j reason -body "spam"
+                }
+            }]] \
+            [mam_result_with r2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retracted -ns urn:xmpp:message-retract:0 -stamp 2024-01-02T00:00:00Z
+                    j reason -body "old form"
+                }
+            }]] \
+            [mam_result_with r3 2024-01-01T00:02:00Z [j message -type groupchat -from room@muc.example.com/bob {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                }
+            }]]]
+        lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m from_jid] [dict get $m retracted] \
+                [dict get $m moderated_by] [dict get $m retract_reason]
+        }
+    } -result {{r1 room@muc.example.com/alice 1 room@muc.example.com/mod spam} {r2 room@muc.example.com/alice 1 room@muc.example.com/mod {old form}} {r3 room@muc.example.com/bob 1 room@muc.example.com/mod {}}}
+
 # A XEP-0461 reply naming such a message by its id attribute finds it too,
 # live and when the reply is stored before its target (the quote is read
 # when the row is, messagestore resolveReply).
@@ -11160,7 +11262,7 @@ test message-ids-that-read-as-numbers-are-kept-as-sent {a message id or an origi
         lmap m [msg_store_latest bob@example.com] { dict get $m origin_id }
     } -result {70262E937439 1E5 0x10}
 
-test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
+test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope with its XEP-0428 fallback (since 1.2.26): nothing of it beside the ciphertext} \
     {*}$msg_common -body {
         set share [dict create url $legacy_note_url path "" type file name note.ogg \
             size 1234 mime audio/ogg kind voice duration 3200 thumb "" thumb_width 0 thumb_height 0]
@@ -11172,7 +11274,7 @@ test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelo
         list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
              [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
              [lmap n $extra {dict get $n tag}]
-    } -result {0 0 {file-sharing active request markable}}
+    } -result {0 0 {file-sharing fallback active request markable}}
 
 # ---- the forward walk's end against a server that never says complete (M2) --
 
