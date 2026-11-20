@@ -1590,11 +1590,7 @@ const TAIL_KEEP: usize = 128;
 /// `seen` is the tail of what the thread read before the close (at most
 /// [`TAIL_KEEP`] bytes): a footer already in it ends the wait at once.
 fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant, mut seen: Vec<u8>) {
-    let footer: &[u8] = match framing {
-        Framing::Open => b"</stream:stream>",
-        Framing::Framed => b"<close",
-    };
-    if seen.windows(footer.len()).any(|w| w == footer) {
+    if holds_footer(&seen, framing) {
         return;
     }
     // What was read, searched for the footer: only its last bytes are kept
@@ -1615,10 +1611,10 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
             Ok(0) => return,
             Ok(_) => {
                 seen.extend_from_slice(&buf);
-                if seen.windows(footer.len()).any(|w| w == footer) {
+                if holds_footer(&seen, framing) {
                     return;
                 }
-                let keep = footer.len() - 1;
+                let keep = TAIL_KEEP;
                 if seen.len() > keep {
                     seen.drain(..seen.len() - keep);
                 }
@@ -1629,9 +1625,59 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
     }
 }
 
+/// Whether `seen` holds the server's footer: `</stream:stream>` on a TCP
+/// stream; on a WebSocket a `<close` element whose start tag names the
+/// framing namespace (RFC 7395), so another namespace's `<close/>` (XEP-0047's IBB
+/// close inside an iq) does not end the wait for the real one (RV26 L7).
+/// A start tag cut off by the end of `seen` does not match yet; the caller
+/// keeps [`TAIL_KEEP`] bytes, more than such a tag.
+fn holds_footer(seen: &[u8], framing: Framing) -> bool {
+    match framing {
+        Framing::Open => {
+            let footer: &[u8] = b"</stream:stream>";
+            seen.windows(footer.len()).any(|w| w == footer)
+        }
+        Framing::Framed => {
+            let open: &[u8] = b"<close";
+            (0..seen.len().saturating_sub(open.len() - 1)).any(|i| {
+                if &seen[i..i + open.len()] != open {
+                    return false;
+                }
+                let rest = &seen[i + open.len()..];
+                if !matches!(rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
+                    return false;
+                }
+                match rest.iter().position(|&b| b == b'>') {
+                    Some(end) => {
+                        let ns = NS_FRAMING.as_bytes();
+                        rest[..end].windows(ns.len()).any(|w| w == ns)
+                    }
+                    None => false,
+                }
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_framing_close_is_a_websocket_footer() {
+        let ibb = b"<iq type='set'><close xmlns='http://jabber.org/protocol/ibb' sid='s'/></iq>";
+        assert!(!holds_footer(ibb, Framing::Framed));
+        assert!(holds_footer(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
+        assert!(holds_footer(b"x<close\n xmlns=\"urn:ietf:params:xml:ns:xmpp-framing\"/>", Framing::Framed));
+        let mut both = ibb.to_vec();
+        both.extend_from_slice(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+        assert!(holds_footer(&both, Framing::Framed));
+        // Cut off before its namespace: not yet.
+        assert!(!holds_footer(b"<close xmlns='urn:ietf:par", Framing::Framed));
+        assert!(!holds_footer(b"<closed xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
+        assert!(holds_footer(b"<a/></stream:stream>", Framing::Open));
+        assert!(!holds_footer(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Open));
+    }
 
     /// The restart's premise: a header right behind `<success/>` in one
     /// read is still there after the reader restarts.
