@@ -85,7 +85,7 @@
 #       nothing (refused, not https, an HTTP error, not JSON) keeps the
 #       last status and says why in `error`.
 
-snit::type tacky_serverinfo {
+tacky::type tacky_serverinfo {
     option -client -readonly yes
 
     variable client

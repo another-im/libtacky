@@ -11,7 +11,7 @@
 #         ones not in protocols left out by the build: protocols.mk's WITH_*
 #         knobs). The same set as tacky_protocols() (embed/tacky.h) answers.
 
-snit::type tacky_library {
+tacky::type tacky_library {
 
     tackymethod version {args} {
         dict create \

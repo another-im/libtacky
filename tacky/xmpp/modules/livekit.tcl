@@ -1,7 +1,7 @@
 # livekit.tcl - the client half of a call on a LiveKit SFU, shared by the
 # modules whose calls run there (since 1.3.0-beta6): matrixrtc.tcl (a Matrix
 # chat's MatrixRTC call) and muxvoice.tcl (a MUX voice channel). Not a
-# module: the snit macro `livekit_engine NS`, which a module type expands
+# module: the tacky::type macro `livekit_engine NS`, which a module type expands
 # in its own body, so each keeps its own sessions and constants (NS, the
 # namespace of WS_TIMEOUT_MS, RESUME_DELAYS_MS, RESUME_BUDGET_MS, TICK_MS,
 # PROTOCOL, HOLD_MS, HOLD_MAX, KEY_WAIT_MS, CODECS, LEVEL_MS, SRC_SCREEN,
@@ -56,7 +56,7 @@
 #   StateExtra JID ST      the type's fields of a GroupcallState
 # and the procs Bare (a call JID from what a host passes) and IdentityOf.
 
-snit::macro livekit_engine {ns} {
+tacky::type::macro livekit_engine {ns} {
     proc V {name} "set ${ns}::\$name"
 
     proc J {cmd args} {

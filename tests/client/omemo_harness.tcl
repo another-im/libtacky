@@ -28,13 +28,13 @@
 # and stores, so a later fetch sees it).
 package provide tacky::omemoharness 0.1
 
-package require snit
+package require tacky::core::type
 package require tacky::xmpp::client
 package require tacky::omemo 0.2
 package require tacky::omemov2standin
 package require tcltest
 
-snit::type omemo_test_client {
+tacky::type omemo_test_client {
     option -jid -default ""
     # What the client calls itself (backend's -client-name): the default device label.
     option -client-name -default ""
@@ -148,7 +148,7 @@ snit::type omemo_test_client {
 }
 
 # A PEP service: nodes per JID, answering the client's IQs.
-snit::type omemo_fake_server {
+tacky::type omemo_fake_server {
     # {jid node} -> list of item nodes (each a <item id=..> node dict)
     variable Nodes
     # Published {jid node itemId} in order, for assertions.
@@ -413,7 +413,7 @@ snit::type omemo_fake_server {
 # forms (Contract A of the OMEMO 2 work; omemo_v2_standin.tcl until the
 # binding has them), one identity under both: a :2 payload is whatever bytes
 # the test hands it -- an SCE envelope (envelope, below) for a message.
-snit::type omemo_test_peer {
+tacky::type omemo_test_peer {
     option -jid -readonly yes
     option -device -readonly yes
 

@@ -10,7 +10,7 @@ package provide tacky::draftsharness 0.1
 package require tacky::omemoharness
 
 # What omemo_fake_server answers through: a client's connection.
-snit::type drafts_probe {
+tacky::type drafts_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

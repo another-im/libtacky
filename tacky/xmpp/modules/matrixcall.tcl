@@ -61,7 +61,7 @@ namespace eval ::tacky::xmpp::client::matrixcall {
     }
 }
 
-snit::type tacky_matrixcall {
+tacky::type tacky_matrixcall {
     option -client -readonly yes
     option -matrix -readonly yes
 

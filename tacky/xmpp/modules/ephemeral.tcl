@@ -229,7 +229,7 @@ proc ephemeral::with {stanza seconds} {
     return $stanza
 }
 
-snit::type tacky_ephemeral {
+tacky::type tacky_ephemeral {
     option -client -readonly yes
 
     variable client

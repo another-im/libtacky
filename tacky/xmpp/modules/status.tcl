@@ -32,7 +32,7 @@
 # Nothing here is sent or stored of its own: the mood, activity and
 # presence modules keep what this reads.
 
-snit::type tacky_status {
+tacky::type tacky_status {
     # An emoji token is at most this many characters (a family or a flag
     # with its joiners and selectors is under it).
     typevariable MaxEmoji 16

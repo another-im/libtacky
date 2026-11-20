@@ -91,7 +91,7 @@
 #   sent over it" before any of it goes out: tacky/http's exception rule,
 #   the session's own (session/sasl.tcl, R3).
 
-snit::type tacky_http {
+tacky::type tacky_http {
     option -owner -default ""
 
     # Enough for a broker's answer, and far more than one should be.

@@ -85,7 +85,7 @@ proc pep_own_child {child ns} {
     expr {[dict getdef $child ns ""] in [list "" $ns]}
 }
 
-snit::type tacky_pep_expiry {
+tacky::type tacky_pep_expiry {
     option -client -readonly yes
     option -ns -readonly yes
     option -name -readonly yes

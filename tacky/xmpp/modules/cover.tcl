@@ -36,7 +36,7 @@ if 0 {
             Payload: -jid <bare-jid> -hash <sha1> (-hash "" when removed)
 }
 
-snit::type tacky_cover {
+tacky::type tacky_cover {
 
     typevariable DATA_NODE https://ns.another.im/cover/0#data
     typevariable META_NODE https://ns.another.im/cover/0#metadata

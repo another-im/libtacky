@@ -98,7 +98,7 @@ namespace eval ::tacky::xmpp::client::ox {
     variable FALLBACK_BODY "Encrypted message (OpenPGP)"
 }
 
-snit::type tacky_ox {
+tacky::type tacky_ox {
     option -client -readonly yes
 
     variable client

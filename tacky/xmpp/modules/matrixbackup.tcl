@@ -74,7 +74,7 @@ namespace eval ::tacky::xmpp::client::matrixbackup {
     variable UNAVAILABLE {feature-not-implemented service-unavailable}
 }
 
-snit::type tacky_matrixbackup {
+tacky::type tacky_matrixbackup {
     option -client -readonly yes
     option -matrix -readonly yes
 

@@ -178,7 +178,7 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable HttpHandle ""
 }
 
-snit::type tacky_matrixrtc {
+tacky::type tacky_matrixrtc {
     option -client -readonly yes
 
     variable client

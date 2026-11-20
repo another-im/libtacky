@@ -108,7 +108,7 @@
 #   -reason $text            (the failure in words; empty unless state is error)
 #   -error $errorCondition   (the stanza error condition; empty unless error)
 
-snit::type tacky_bookmarks {
+tacky::type tacky_bookmarks {
     variable client
     variable mucStatus {}
     variable mucReason {}

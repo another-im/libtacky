@@ -1,4 +1,4 @@
-snit::type tacky_client {
+tacky::type tacky_client {
     # Install order matters: a module's constructor may register with one
     # installed before it (pubsub handlers, caps features), never after.
     # pubsub and caps therefore come first; message needs both (XEP-0490,

@@ -134,9 +134,9 @@ test fault-left-in-the-record-fails-the-test \
 # An archive result whose filing raises after it wrote: stands in for a bug
 # in the filing, the store's own write made before it.
 proc fault_poison_store {} {
-    rename ::tacky_messagestore::Snit_methodstore ::tacky_messagestore::Snit_methodstore.real
-    proc ::tacky_messagestore::Snit_methodstore {type selfns win self messages} {
-        set r [::tacky_messagestore::Snit_methodstore.real $type $selfns $win $self $messages]
+    mock_rename ::tacky_messagestore store store.real
+    mock_proc ::tacky_messagestore store {messages} {
+        set r [$self store.real $messages]
         foreach m $messages {
             if {[dict getdef $m body ""] eq "poison"} { error "filing failed" }
         }
@@ -144,8 +144,8 @@ proc fault_poison_store {} {
     }
 }
 proc fault_unpoison_store {} {
-    rename ::tacky_messagestore::Snit_methodstore {}
-    rename ::tacky_messagestore::Snit_methodstore.real ::tacky_messagestore::Snit_methodstore
+    mock_rename ::tacky_messagestore store {}
+    mock_rename ::tacky_messagestore store.real store
 }
 
 test fault-archive-result-takes-back-only-its-own-writes \
@@ -217,15 +217,15 @@ test fault-storage-error-reading-a-row-raises \
     {*}$fault_common \
     -body {
         fault_store [list [fault_msg timestamp 200 server_id s2 body hi]]
-        rename ::tacky_messagestore::Snit_methodRowToDictFull ::tacky_messagestore::Snit_methodRowToDictFull.real
-        proc ::tacky_messagestore::Snit_methodRowToDictFull {type selfns win self row} {
+        mock_rename ::tacky_messagestore RowToDictFull RowToDictFull.real
+        mock_proc ::tacky_messagestore RowToDictFull {row} {
             error "database is locked"
         }
         try {
             set r [list [catch {fault_page alice@example.com} err] $err]
         } finally {
-            rename ::tacky_messagestore::Snit_methodRowToDictFull {}
-            rename ::tacky_messagestore::Snit_methodRowToDictFull.real ::tacky_messagestore::Snit_methodRowToDictFull
+            mock_rename ::tacky_messagestore RowToDictFull {}
+            mock_rename ::tacky_messagestore RowToDictFull.real RowToDictFull
         }
         lappend r [fault_take] [dict get [lindex [fault_page alice@example.com] 0] content body]
     } -result {1 {database is locked} {} hi}
@@ -252,18 +252,18 @@ test fault-archive-result-return-leaves-the-page \
     {a return in a page result's body leaves CatchupPage there, the results before it stored, the ones after it not filed, no fault} \
     {*}$fault_common \
     -body {
-        rename ::tacky_message::Snit_methodParseResultNode ::tacky_message::Snit_methodParseResultNode.real
-        proc ::tacky_message::Snit_methodParseResultNode {type selfns win self resultNode args} {
+        mock_rename ::tacky_message ParseResultNode ParseResultNode.real
+        mock_proc ::tacky_message ParseResultNode {resultNode args} {
             if {[xsearch $resultNode -get @id] eq "r2"} { return -level 2 left }
-            ::tacky_message::Snit_methodParseResultNode.real $type $selfns $win $self $resultNode {*}$args
+            $self ParseResultNode.real $resultNode {*}$args
         }
         try {
             set r [$::_client message CatchupPage [dict create complete 1 messages [list \
                 [fault_result r1 one] [fault_result r2 two] [fault_result r3 three]]] \
                 alice@example.com]
         } finally {
-            rename ::tacky_message::Snit_methodParseResultNode {}
-            rename ::tacky_message::Snit_methodParseResultNode.real ::tacky_message::Snit_methodParseResultNode
+            mock_rename ::tacky_message ParseResultNode {}
+            mock_rename ::tacky_message ParseResultNode.real ParseResultNode
         }
         list $r [lmap m [fault_page alice@example.com] { dict get $m content body }] [fault_take]
     } -result {left one {}}

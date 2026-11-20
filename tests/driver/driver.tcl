@@ -216,7 +216,9 @@ oo::class create tacky_base {
         }
         array set opts [lrange $args 2 end]
         if {![info exists opts(-obj)]} {
-            catch {set opts(-obj) gui.[uplevel 1 {set self}]}
+            if {![catch {uplevel 1 {set self}} obj] || ![catch {uplevel 1 self} obj]} {
+                set opts(-obj) gui.$obj
+            }
         }
         if {![info exists opts(-acc)]} {
             catch {set opts(-acc) [uplevel 1 {set options(-acc)}]}

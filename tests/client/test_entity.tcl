@@ -125,7 +125,7 @@ proc answer {{timeout 2000}} {
 }
 
 # A module as the parts load them: a snit type tacky_NAME taking -client.
-snit::type tacky_etest {
+tacky::type tacky_etest {
     option -client
     option -x ""
     constructor args {

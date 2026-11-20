@@ -206,7 +206,7 @@ proc webxdc::parse_realtime {msgNode} {
     dict create thread [string trim [xsearch $msgNode thread -get body]] data $bytes
 }
 
-snit::type tacky_webxdc {
+tacky::type tacky_webxdc {
     option -client -readonly yes
     variable client
     # A sealed update whose keys are being fetched is tried again every

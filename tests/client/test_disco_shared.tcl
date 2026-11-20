@@ -14,7 +14,7 @@ package require tacky::testhelpers
 
 # -- the fake entity -----------------------------------------------------------
 
-snit::type fake_entity {
+tacky::type fake_entity {
     option -kind -default component
     option -jid -default comp.example.test
     option -client-name -default ""

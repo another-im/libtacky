@@ -381,7 +381,7 @@ tacky_test account-endpoint-conn-set-and-cleared {a host set later reaches the c
 # pointing a domain at 127.0.0.1) is what an account without a host of its
 # own dials; one with a host outranks it. backend's option is read-only, so the
 # module is given a stand-in backend here rather than the suite's.
-snit::type fake_tacky_for_endpoints {
+tacky::type fake_tacky_for_endpoints {
     option -connect-host -default 127.0.0.1
     option -connect-port -default ""
 }

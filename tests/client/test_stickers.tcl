@@ -992,8 +992,8 @@ proc st_uri {jid item {node urn:xmpp:stickers:0}} {
 proc st_stub_uploads {} {
     set ::st_uploads {}
     set ::st_upload_fails {}
-    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} {
         set path [dict get $args -path]
         lappend ::st_uploads [file tail $path]
         set url [expr {$path in $::st_upload_fails ? "" : "https://up.example/[file tail $path]"}]
@@ -1001,8 +1001,8 @@ proc st_stub_uploads {} {
     }
 }
 proc st_unstub_uploads {} {
-    rename ::tacky_file::Snit_methodupload {}
-    rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+    mock_rename ::tacky_file upload {}
+    mock_rename ::tacky_file upload.real upload
 }
 # An image file of the suite's own: a WebP of $size bytes, its first byte
 # after the header $salt so each one hashes apart.

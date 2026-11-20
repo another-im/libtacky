@@ -11,7 +11,7 @@
 package provide tacky::testhelpers::integration 0.1
 
 package require tacky::testwait
-package require snit
+package require tacky::testhelpers::mock
 
 # The id (Message.id) of the row at stamp $ts of chat $chat in account
 # $acc's store, "" when there is none: what `-id` takes, the one way to
@@ -409,7 +409,7 @@ proc ::test::helpers::msgText {msg} {
 # "kill" abruptly severs both sides, causing the client's reader to
 # see EOF -- same as a real network drop from the server; "freeze" leaves
 # them open and silent, as a network taken down under a phone does.
-snit::type TcpProxy {
+tacky::type TcpProxy {
     variable listenSock ""
     variable clientSock ""
     variable serverSock ""

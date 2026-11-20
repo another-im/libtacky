@@ -94,8 +94,8 @@ perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -
         dict set q $r [dict create mode after value x sweepFloor 0 peeked 0]
     }
     pm_rows $rows
-    rename ::tacky_message::Snit_methodDoMucWalk ::tacky_message::Snit_methodDoMucWalk.real
-    proc ::tacky_message::Snit_methodDoMucWalk {type selfns win self roomChatJid start} {}
+    mock_rename ::tacky_message DoMucWalk DoMucWalk.real
+    mock_proc ::tacky_message DoMucWalk {roomChatJid start} {}
     set [pm_var Live] 1
     set [pm_var RoomWalksHeld] 0
     set [pm_var CatchupInFlight] {}
@@ -104,8 +104,8 @@ perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -
 } {
     $c message PumpRoomWalks
 } {
-    rename ::tacky_message::Snit_methodDoMucWalk {}
-    rename ::tacky_message::Snit_methodDoMucWalk.real ::tacky_message::Snit_methodDoMucWalk
+    mock_rename ::tacky_message DoMucWalk {}
+    mock_rename ::tacky_message DoMucWalk.real DoMucWalk
     pm_drop_rows m01
 }
 
@@ -163,8 +163,8 @@ perf::case M05 "100 omemo <SessionReady> events of one peer, SealedSignal stubbe
     set c [pm_client]
     incr ::pm_seq
     set ::tacky_message::MaxHeldSignals [expr {max(256, $n)}]
-    rename ::tacky_message::Snit_methodSealedSignal ::tacky_message::Snit_methodSealedSignal.real
-    proc ::tacky_message::Snit_methodSealedSignal {type selfns win self chatJid content} {
+    mock_rename ::tacky_message SealedSignal SealedSignal.real
+    mock_proc ::tacky_message SealedSignal {chatJid content} {
         return {wait keys}
     }
     set [pm_var HeldSignals] {}
@@ -174,8 +174,8 @@ perf::case M05 "100 omemo <SessionReady> events of one peer, SealedSignal stubbe
 } {
     for {set i 0} {$i < 100} {incr i} { $c message OnOmemoSessionReady -jid alice@example.com }
 } {
-    rename ::tacky_message::Snit_methodSealedSignal {}
-    rename ::tacky_message::Snit_methodSealedSignal.real ::tacky_message::Snit_methodSealedSignal
+    mock_rename ::tacky_message SealedSignal {}
+    mock_rename ::tacky_message SealedSignal.real SealedSignal
     set [pm_var HeldSignals] {}
     after cancel [set [pm_var SignalTimer]]
     set ::tacky_message::MaxHeldSignals 256

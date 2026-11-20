@@ -30,7 +30,7 @@
 # refusal is asked about once a minute at most, so a lookup per keystroke
 # does not ask per keystroke.
 
-snit::type tacky_setting {
+tacky::type tacky_setting {
     # tacky_setting_memo's: its depth, and {client key} -> {failed value}.
     typevariable MemoDepth 0
     typevariable Memo {}

@@ -115,7 +115,7 @@ proc ::tacky::MlsCtHash {bytes} {
     binary encode hex [::tacky::crypto::digest sha-256 $bytes]
 }
 
-snit::type tacky_mls {
+tacky::type tacky_mls {
     option -client -readonly yes
 
     typevariable NS https://ns.another.im/mls/0

@@ -217,16 +217,15 @@ proc qr_written {} { lindex [$::_client conn get_written] end }
 proc qr_own {{chat bot@gw.example}} {
     lindex [dict get [$::_client message messagestore get latest $chat] messages] end
 }
-# A snit method of $type stood in for by $body for the script $script.
+# A method of $type stood in for by $body for the script $script.
 proc qr_stub {type method params body script} {
-    set name ::${type}::Snit_method$method
-    rename $name $name.real
-    proc $name [list type selfns win self {*}$params] $body
+    mock_rename ::$type $method $method.real
+    mock_proc ::$type $method $params $body
     try {
         uplevel 1 $script
     } finally {
-        rename $name {}
-        rename $name.real $name
+        mock_rename ::$type $method {}
+        mock_rename ::$type $method.real $method
     }
 }
 

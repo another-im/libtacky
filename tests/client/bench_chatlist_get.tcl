@@ -29,33 +29,27 @@ namespace eval ::bench::cl {
     variable rec 0
     variable stack {}
     proc wrapProf {} {
-        set cmds {}
         foreach ns [namespace children ::] {
-            if {[string match ::tacky_* $ns]} {
-                lappend cmds {*}[info commands ${ns}::Snit_method*]
-            }
-        }
-        foreach c $cmds {
-            if {[string match *__prof $c]} continue
-            set label [string trimleft [namespace qualifiers $c] :]::[string range [namespace tail $c] 11 end]
-            rename $c ${c}__prof
-            proc $c args [string map [list @O@ [list ${c}__prof] @L@ [list $label]] {
+            if {!([string match ::tacky_* $ns]) || ![info object isa class $ns]} continue
+            foreach m [mock_methods $ns] {
+                mock_wrap $ns $m {
                 if {!$::bench::cl::rec} { tailcall @O@ {*}$args }
-                set t0 [clock microseconds]
+                set __t0 [clock microseconds]
                 lappend ::bench::cl::stack 0
-                set c [catch {uplevel 1 [list @O@ {*}$args]} r o]
-                set el [expr {[clock microseconds] - $t0}]
-                set inner [lindex $::bench::cl::stack end]
+                set __c [catch {@O@ {*}$args} __r __o]
+                set __el [expr {[clock microseconds] - $__t0}]
+                set __inner [lindex $::bench::cl::stack end]
                 set ::bench::cl::stack [lrange $::bench::cl::stack 0 end-1]
                 if {[llength $::bench::cl::stack]} {
-                    lset ::bench::cl::stack end [expr {[lindex $::bench::cl::stack end] + $el}]
+                    lset ::bench::cl::stack end [expr {[lindex $::bench::cl::stack end] + $__el}]
                 }
-                incr ::bench::cl::self(@L@) [expr {$el - $inner}]
-                incr ::bench::cl::incl(@L@) $el
+                incr ::bench::cl::self(@L@) [expr {$__el - $__inner}]
+                incr ::bench::cl::incl(@L@) $__el
                 incr ::bench::cl::calls(@L@)
-                dict incr o -level
-                return -options $o $r
-            }]
+                dict incr __o -level
+                return -options $__o $__r
+                }
+            }
         }
         set db [[$::_client store] db]
         set cmd [namespace which -command $db]

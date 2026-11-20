@@ -3,9 +3,10 @@
 # tests/run.tcl sources this file in each suite's child before the suite
 # when TACKY_COVER names a directory (deps.mk `coverage-tcl` does that).
 # Every procedure created while a file under tacky/ is being sourced -- a
-# plain proc, and every snit method, typemethod and constructor, which snit
-# compiles into procs -- gets an enter trace that records its first call and
-# then removes itself, so the suite runs at nearly its usual speed. At the
+# plain proc, or a type's proc -- gets an enter trace that records its first
+# call and then removes itself, so the suite runs at nearly its usual speed;
+# a tacky::type's methods, typemethods, constructor and destructor, which
+# are TclOO's and no procs, are recorded by OnType below. At the
 # end the child writes TACKY_COVER/<suite>.tsv, one line per procedure:
 #
 #   <file relative to tacky/> TAB <fully qualified name> TAB <1 if called, else 0>
@@ -13,7 +14,7 @@
 # tools/stats.py coverage takes the union over every suite: a procedure counts
 # as covered when any suite called it. This is the measure the 2026-09-19
 # review's "82 % of Tacky's procedures" was (ROBOTS §10.113), now repeatable;
-# a line-level measure needs an instrumenter that parses Tcl 9 and snit's
+# a line-level measure needs an instrumenter that parses Tcl 9 and the types'
 # bodies, which the build image has not got.
 
 #
@@ -99,6 +100,61 @@ proc ::tacky_cov::dump {} {
 }
 
 trace add execution proc leave ::tacky_cov::OnProc
+
+# A tacky::type's methods are no procs (tacky/core/type.tcl tells of each
+# type it builds): each method, typemethod, constructor and destructor of
+# one built while a file under tacky/ is sourced is recorded as TYPE::NAME,
+# its file the one being sourced. A method is replaced by a recorder that,
+# on its first call, records it, puts the real method back under the name
+# it was called by (a suite may have renamed it meanwhile) and calls it, so
+# the rest of the run pays nothing; the constructor is recorded by the
+# instance's start (<tacky-init>, every instance's first call), the
+# destructor by a line before its body.
+proc ::tacky_cov::OnType {cls methods hasDtor typemethods} {
+    variable root
+    variable defined
+    set script [info script]
+    if {$script eq ""} return
+    set file [file normalize $script]
+    if {[string first $root/ $file] != 0} return
+    set rel [string range $file [string length $root]+1 end]
+    set public [info class methods $cls]
+    # A method defined twice is one method (the later body).
+    set methods [dict keys [dict create {*}[concat {*}[lmap m $methods { list $m 1 }]]]]
+    foreach {m fq} [list <tacky-init> ${cls}::constructor {*}[concat {*}[lmap m $methods { list $m ${cls}::$m }]]] {
+        dict set defined $fq $rel
+        Recorder [list oo::define $cls] $m $fq [expr {$m in $public}]
+    }
+    foreach m $typemethods {
+        dict set defined ${cls}::$m $rel
+        Recorder [list oo::objdefine $cls] $m ${cls}::$m 1
+    }
+    if {$hasDtor} {
+        dict set defined ${cls}::destructor $rel
+        oo::define $cls destructor "[list ::tacky_cov::OnEnter ${cls}::destructor];[info class destructor $cls]"
+    }
+}
+
+# Method M (defined by the prefix DEFINE: oo::define CLS or oo::objdefine
+# OBJ) replaced by its first-call recorder.
+proc ::tacky_cov::Recorder {define m fq public} {
+    set real "$m <cov>"
+    {*}$define renamemethod $m $real
+    {*}$define method $m args [string map [list %FQ% [list $fq] %DEFINE% [list $define] \
+            %REAL% [list $real] %EXPORT% [expr {$public ? "export" : "unexport"}]] {
+        ::tacky_cov::OnEnter %FQ%
+        set __cov [self method]
+        {*}%DEFINE% deletemethod $__cov
+        {*}%DEFINE% renamemethod %REAL% $__cov
+        {*}%DEFINE% %EXPORT% $__cov
+        tailcall my $__cov {*}$args
+    }]
+    {*}$define [expr {$public ? "export" : "unexport"}] $m
+}
+namespace eval ::tacky::type {
+    variable OnBuild
+    lappend OnBuild ::tacky_cov::OnType
+}
 
 if {[info exists ::env(TACKY_COVER_CHILD_OF)] && $::env(TACKY_COVER_CHILD_OF) ne [pid]} {
     # A daemon child: stream, and nothing to dump.

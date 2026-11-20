@@ -31,7 +31,7 @@
 #       the rule): it names a stranger or an unnamed roster item, never a
 #       contact the roster names, and a published nick outranks it.
 
-snit::type tacky_author {
+tacky::type tacky_author {
     option -client -readonly yes
     variable client
 

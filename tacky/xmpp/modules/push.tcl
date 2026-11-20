@@ -137,7 +137,7 @@ if 0 {
 package require tacky::crypto
 package require tacky::core
 
-snit::type tacky_push {
+tacky::type tacky_push {
     typevariable NS urn:xmpp:push:0
     typevariable ENVELOPE_LABEL apush-v2
     typevariable PUBLISH_OPTIONS_NS http://jabber.org/protocol/pubsub#publish-options

@@ -284,8 +284,8 @@ test message-send-carries-an-origin-id \
 proc reply_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
-    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+    mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+    mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
         set ::_enc_seen [list $plaintext $extra]
         return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
     }
@@ -298,8 +298,8 @@ proc reply_under_omemo {p} {
         tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
         return [list {*}$::_enc_seen [lindex [$::_client conn get_written] end]]
     } finally {
-        rename ::tacky_omemo::Snit_methodencrypt_message {}
-        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        mock_rename ::tacky_omemo encrypt_message {}
+        mock_rename ::tacky_omemo encrypt_message.real encrypt_message
     }
 }
 

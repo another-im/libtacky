@@ -25,7 +25,7 @@ if {[info exists ::env(MUCJ_MATCH)] && $::env(MUCJ_MATCH) ne ""} {
     ::tcltest::configure -match $::env(MUCJ_MATCH)
 }
 
-snit::type RejoinProxy {
+tacky::type RejoinProxy {
     variable listenSock ""
     variable clientSock ""
     variable serverSock ""

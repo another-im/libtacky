@@ -75,7 +75,7 @@
 # does to take a reader off) ends the subscription; the next `fetch` makes
 # it again if we are still allowed.
 
-snit::type tacky_geoloc {
+tacky::type tacky_geoloc {
     typevariable NS http://jabber.org/protocol/geoloc
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner

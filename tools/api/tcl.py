@@ -34,7 +34,7 @@ generate(schema) writes tacky/core/methods.tcl, the method table the
 dispatcher admits: `::tacky::core::wire::dispatch` refuses a frame whose (module,
 method) is not in it, so a frame reaches exactly what the schema names: the
 internal verbs (hooks, getters that return instead of answering, verbs that
-take a command prefix such as `transfer request -progress`) and snit's own
+take a command prefix such as `transfer request -progress`) and a type's own
 instance methods (`configure`, `cget`, and `destroy`/`info` except where the
 schema names them as wire verbs, `storage destroy`/`storage info`) are not
 in it.
@@ -42,7 +42,7 @@ in it.
 import os
 import re
 
-TYPE_RE = re.compile(r'^snit::type\s+(\S+)\s*\{', re.M)
+TYPE_RE = re.compile(r'^(?:snit|tacky)::type\s+(\S+)\s*\{', re.M)
 METHOD_RE = re.compile(
     r'^    (tackymethod|method)\s+(\{[^}]*\}|\S+)\s+(\{[^}]*\}|\S+)', re.M)
 DELEGATE_RE = re.compile(
@@ -85,7 +85,7 @@ def strip(name):
 
 
 def type_bodies(src):
-    """-> {type name: body text} for every top-level snit::type."""
+    """-> {type name: body text} for every top-level tacky::type (or snit::type)."""
     out = {}
     for m in TYPE_RE.finditer(src):
         start = m.end()
@@ -222,7 +222,7 @@ class TclTree:
                         continue
                     out[key] = dict(info, scope=scope, owners=[t.name],
                                     path=self.rel(t.path))
-        # snit's own `info`/`destroy` on an instance, renamed by a delegate.
+        # A type's own `info`/`destroy` on an instance, renamed by a delegate.
         for delegates, scope in ((self.tacky_delegates, 'process'),
                                  (self.client_delegates, 'account')):
             for name, (comp, target, using) in delegates.items():
@@ -450,7 +450,7 @@ def generate(schema):
     w('# methods: the (module, method) pairs a frame may name, every method of')
     w('# the schema that is not `internal`. ::tacky::core::wire::dispatch refuses any')
     w('# other pair, so a host cannot reach a Tcl hook, a verb that takes a')
-    w("# command prefix, or snit's configure/cget/destroy/info on a module")
+    w("# command prefix, or a type's configure/cget/destroy/info on a module")
     w("# (`storage destroy` and `storage info` are the schema's own verbs).")
     w('# required: the arguments a frame must carry. argtypes: the arguments')
     w('# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).')

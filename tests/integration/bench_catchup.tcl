@@ -71,6 +71,25 @@ namespace eval ::bench::prof {
     # Wrap the command $name so its inclusive time and calls are counted
     # under $label; a nested call of the same label counts once.
     proc wrap {name label} {
+        # A type's method, named as snit's proc for it was
+        # (::TYPE::Snit_methodNAME): wrapped as a method.
+        if {[regexp {^(.*)::Snit_method(.+)$} $name -> type m]} {
+            mock_wrap $type $m [string map [list @LABEL@ [list $label]] {
+                set __L @LABEL@
+                upvar #0 ::bench::prof::D($__L) __d
+                if {![info exists __d]} { set __d 0 }
+                incr __d
+                set __t0 [clock microseconds]
+                set __c [catch {@O@ {*}$args} __r __o]
+                if {[incr __d -1] == 0} {
+                    incr ::bench::prof::T($__L) [expr {[clock microseconds] - $__t0}]
+                    incr ::bench::prof::N($__L)
+                }
+                dict incr __o -level
+                return -options $__o $__r
+            }]
+            return
+        }
         set orig ${name}__bench
         if {[info commands $orig] ne ""} return
         rename $name $orig
@@ -154,10 +173,10 @@ namespace eval ::bench::obs {
     # The traces and listeners, once; begin and stop say when they count.
     proc install {me} {
         set ::bench::obs::me $me
-        trace add execution ::tacky_mam::Snit_methodSendQuery enter ::bench::obs::onSend
-        trace add execution ::tacky_mam::Snit_methodonResultMessage enter ::bench::obs::onResult
-        trace add execution ::tacky_mam::Snit_methodOnFin enter ::bench::obs::onFin
-        trace add execution ::tacky_mam::Snit_methodOnFin leave ::bench::obs::onFinDone
+        mock_trace add ::tacky_mam SendQuery enter ::bench::obs::onSend
+        mock_trace add ::tacky_mam onResultMessage enter ::bench::obs::onResult
+        mock_trace add ::tacky_mam OnFin enter ::bench::obs::onFin
+        mock_trace add ::tacky_mam OnFin leave ::bench::obs::onFinDone
         tacky listen conn <State> -acc $me {apply {{ev} {
             if {[catch {
                 if {$::bench::obs::on} { lappend ::bench::obs::states [list [::bench::obs::now] [dict get $ev -state]] }
@@ -1136,17 +1155,16 @@ namespace eval ::bench::catchup {
         $P ::tacky_client::Snit_methodemit      "12 events (bus + host)"
         $P ::tacky_notify::Snit_methodOnNew     "13 notify OnNew"
         # ParseResultNode again, split by the verdict it returns.
-        rename ::tacky_message::Snit_methodParseResultNode ::tacky_message::PRN__bench
-        proc ::tacky_message::Snit_methodParseResultNode args {
-            set t0 [clock microseconds]
-            set c [catch {uplevel 1 [list ::tacky_message::PRN__bench {*}$args]} r o]
-            set v ?
-            catch {set v [dict get $r verdict]}
-            if {$v eq "marker"} { append v / [dict get $r tier] [expr {[dict get $r own] ? "/own" : "/peer"}] }
-            incr ::bench::prof::T([list 5v verdict $v]) [expr {[clock microseconds] - $t0}]
-            incr ::bench::prof::N([list 5v verdict $v])
-            dict incr o -level
-            return -options $o $r
+        mock_wrap ::tacky_message ParseResultNode {
+            set __t0 [clock microseconds]
+            set __c [catch {@O@ {*}$args} __r __o]
+            set __v ?
+            catch {set __v [dict get $__r verdict]}
+            if {$__v eq "marker"} { append __v / [dict get $__r tier] [expr {[dict get $__r own] ? "/own" : "/peer"}] }
+            incr ::bench::prof::T([list 5v verdict $__v]) [expr {[clock microseconds] - $__t0}]
+            incr ::bench::prof::N([list 5v verdict $__v])
+            dict incr __o -level
+            return -options $__o $__r
         }
         foreach c [info commands ::tacky::omemo::ratchet::*] {
             if {[string match *__bench $c]} continue
@@ -1419,11 +1437,11 @@ namespace eval ::bench::catchup {
             # The archive's bytes, as the wire carried them (near enough: the
             # result serialised again).
             if {[info exists ::env(BENCH_BYTES)] && $::env(BENCH_BYTES)} {
-                trace add execution ::tacky_mam::Snit_methodonResultMessage enter \
+                mock_trace add ::tacky_mam onResultMessage enter \
                     {apply {{cmd op} { incr ::bench::bytes [string length [::tacky::core::xml::write [lindex $cmd end]]] }}}
             }
             # Count what the host is told during the walk, by name.
-            trace add execution ::tacky_client::Snit_methodemit enter \
+            mock_trace add ::tacky_client emit enter \
                 {apply {{cmd op} { incr ::bench::events([lindex $cmd 5]/[lindex $cmd 6]) }}}
             lassign [catchup] n r
             # What this client says once the walks are over, held until then.

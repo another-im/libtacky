@@ -173,7 +173,7 @@
 #   $client pte_seal resealable $node $maxItems ?signer? ?recipients?
 #       (its items sealed again for a new recipient; `sync` declares its own)
 
-snit::type tacky_pte_seal {
+tacky::type tacky_pte_seal {
     option -client -readonly yes
 
     typevariable NS_SEALED1 https://ns.another.im/sealed/1
@@ -876,7 +876,7 @@ snit::type tacky_pte_seal {
 #                     `settling` answers 1 until then while a session is up
 #                     or coming up (a -lazy list not asked for: 0)
 
-snit::type tacky_pte_list {
+tacky::type tacky_pte_list {
     option -client -readonly yes
     option -node -readonly yes
     option -what -readonly yes

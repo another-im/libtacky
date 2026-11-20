@@ -133,7 +133,7 @@
 # jabber:x:data and its own -features. Timers go through `$E after`, so
 # destroying the entity leaves none; destroy drops open tickets unanswered.
 
-snit::type tacky_adhoc {
+tacky::type tacky_adhoc {
     variable client
 
     option -client -readonly yes

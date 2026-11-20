@@ -22,7 +22,7 @@ if 0 {
     before it threw is not answered twice.
 }
 
-snit::type iq {
+tacky::type iq {
     # Array of incoming request handlers in the form
     # RequestHandlers($type,$ns)=$cmdPref where $cmdPref gets called like
     # {*}$cmdPref $stanza

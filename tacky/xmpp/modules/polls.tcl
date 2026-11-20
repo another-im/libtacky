@@ -45,7 +45,7 @@ if 0 {
         polls <Updated>  -jid $chat -timestamp $ts -poll $poll
 }
 
-snit::type tacky_polls {
+tacky::type tacky_polls {
     option -client -readonly yes
 
     variable client

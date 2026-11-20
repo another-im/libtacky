@@ -86,7 +86,7 @@
 #   ask                        ask now; -> how many messages are asked for
 #   <Relayed>  -count N -chats L -device D   messages kept from one answer of our device D
 
-snit::type tacky_historyrelay {
+tacky::type tacky_historyrelay {
     option -client -readonly yes
 
     typevariable NS https://ns.another.im/history-relay/0

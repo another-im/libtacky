@@ -67,7 +67,7 @@ package require tacky::media
 package require tacky::media::host
 package require tacky::media::remote
 
-snit::type tacky_media {
+tacky::type tacky_media {
     # The backend names -media-backend takes, and the old names read as one
     # of them (warned about once per process: OldNameWarned).
     typevariable NAMES {webrtc datachannel host remote auto}

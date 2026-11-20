@@ -72,7 +72,7 @@
 # globals (jlog, stanza_error, tacky emit, the store): it logs and emits
 # through the entity.
 
-package require snit
+package require tacky::core::type
 package require tacky::xmpp
 package require tacky::crypto
 
@@ -90,9 +90,8 @@ if {[info commands ::tacky_client_bus] eq ""} {
 # method itself, with the -command and -onerror of the client's: the result
 # to -command, an error to -onerror or raised.
 apply {{} {
-    ::snit::Comp.Init
-    if {[$::snit::compiler eval {info commands tackymethod}] ne ""} return
-    snit::macro tackymethod {name arglist body} {
+    if {[info commands ::tacky::type::kw::tackymethod] ne ""} return
+    tacky::type::macro tackymethod {name arglist body} {
         method $name $arglist [string map [list %BODY% $body] {
             set _code [catch {%BODY%} _result _opts]
             if {$_code == 2 && [dict get $_opts -code] == 1} {
@@ -137,7 +136,7 @@ proc ::tacky::xmpp::component::entity::AnswerTo {cmd to id result} {
     {*}$cmd $node
 }
 
-snit::type ::tacky::xmpp::component::entity::Entity {
+tacky::type ::tacky::xmpp::component::entity::Entity {
     option -handle -readonly yes -default ""
     option -jid -readonly yes -default ""
 

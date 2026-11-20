@@ -42,7 +42,7 @@
 # undo it. A change of the name it gives is told as <Changed> -jid, as a
 # published nick's is.
 
-snit::type tacky_nick {
+tacky::type tacky_nick {
     typevariable NS http://jabber.org/protocol/nick
 
     # A carried nick as it may name a row: C0 and C1 controls made spaces, and

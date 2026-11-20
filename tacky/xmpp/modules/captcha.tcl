@@ -84,7 +84,7 @@
 # out a room's challenge that holds our join. An id already pending under
 # another asker is never taken over, however full the table.
 
-snit::type tacky_captcha {
+tacky::type tacky_captcha {
     variable client
     # id -> {from J known 0|1 form F at MS seq N ?solve T tell ARGS?}: `at`
     # for expiry, `seq` (the order of arrival) for which is the oldest;

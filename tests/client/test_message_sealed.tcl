@@ -28,8 +28,8 @@ set sealed_common [tacky_env -mock conn -account $acc -extra-setup {
     # unreadable in order; `nothing` is a key transport, nothing to show.
     # Each call's mode is recorded.
     set ::_modes {}
-    rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
-    proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {mode 0}} {
+    mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+    mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {mode 0}} {
         set enc [lindex [xsearch $msgNode encrypted] 0]
         if {$enc eq ""} { return $msgNode }
         lappend ::_modes $mode
@@ -54,8 +54,8 @@ set sealed_common [tacky_env -mock conn -account $acc -extra-setup {
         error "unknown payload $what"
     }
 } -extra-cleanup {
-    rename ::tacky_omemo::Snit_methoddecryptForwarded {}
-    rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+    mock_rename ::tacky_omemo decryptForwarded {}
+    mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
 }]
 
 # The archive's result $id, stamped $stamp, of an OMEMO message from alice

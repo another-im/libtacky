@@ -354,7 +354,7 @@ proc ::tacky::spaces::parse_mine {iq} {
     return $out
 }
 
-snit::type tacky_spaces {
+tacky::type tacky_spaces {
     option -client -readonly yes
     variable client
 

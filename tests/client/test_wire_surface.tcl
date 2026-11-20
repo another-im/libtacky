@@ -552,9 +552,11 @@ test wire-surface-no-internal-errors \
 test wire-surface-notifies-all-exist \
     {every notify the schema names reaches a method that exists} \
     -setup isSetup -cleanup isCleanup -body {
-        # snit reports an unknown method or a rejected option this way; any
-        # other error is the method running and failing for want of a
-        # connection, which is not what this checks.
+        # An unknown method or a rejected option is reported this way (snit
+        # said "unknown subcommand", which none of these matched: the check
+        # found nothing until the types moved to TclOO); any other error is
+        # the method running and failing for want of a connection, which is
+        # not what this checks.
         set shapes {
             {*bad option*} {*is not a valid*} {*unknown method*}
             {*invalid command name*} {*wrong # args*} {*no such method*}
@@ -565,7 +567,10 @@ test wire-surface-notifies-all-exist \
             # A per-account module is reached through the account's client,
             # and without -acc the frame fails in the routing, before the
             # method is looked up -- which checks nothing.
-            set args [expr {$module in [isHostModules] ? {} : [list acc $::isAcc]}]
+            # One the schema takes without it (`file transfer_done`, for the
+            # backend's transfer object) is sent without it.
+            set args [expr {$module in [isHostModules]
+                || ![dict exists $::isMethods $module $method args acc] ? {} : [list acc $::isAcc]}]
             set frame [::tacky::core::json::array \
                 [::tacky::core::json::string $module] \
                 [::tacky::core::json::string $method] \

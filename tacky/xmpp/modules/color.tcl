@@ -188,7 +188,7 @@ proc color::FromLinear {c} {
 
 # -- the module on backend -------------------------------------------------------
 
-snit::type tacky_color {
+tacky::type tacky_color {
 
     # The text one request names: exactly one of -text, -jid, -nick.
     proc TextOf {args} {

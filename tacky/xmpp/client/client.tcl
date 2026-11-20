@@ -19,12 +19,11 @@ foreach _pkg {tcllibc sha1c md5c cryptkit Trf} {
 unset -nocomplain _pkg
 
 package require base64
-package require snit
+package require tacky::core::type
 package require control
 package require tacky::xmpp
 # The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.
 source [file join [file dirname [info script]] redact.tcl]
-source [file join [file dirname [info script]] prolog.tcl]
 # The keyring (tacky-keyring/README.md): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
@@ -174,7 +173,7 @@ proc tacky_install_bgerror {} {
     proc ::bgerror {message} {::tacky_bg::report $message}
 }
 
-snit::macro tackymethod {name arglist body} {
+tacky::type::macro tackymethod {name arglist body} {
     method $name $arglist [string map [list %BODY% $body %NAME% $name] {
         set _code [catch {%BODY%} _result _opts]
         # `return -code error` in the body is caught as a return (2) that
@@ -339,7 +338,7 @@ unset _tacky_dir
 # runs until tacky_type is constructed.
 package require tacky::core::storage
 
-snit::type tacky_type {
+tacky::type tacky_type {
     component db
     component account -public account
     component setting -public setting
@@ -1528,6 +1527,3 @@ snit::type tacky_type {
     }
 }
 
-# Every snit type there is now, the modules' and tacky_type, its method
-# prologs cut to the variables each method names (prolog.tcl).
-::tacky::prolog::trim

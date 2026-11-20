@@ -38,7 +38,7 @@ if 0 {
     nowhere.
 }
 
-snit::type tacky_signal {
+tacky::type tacky_signal {
     option -client -readonly yes
 
     constructor args {

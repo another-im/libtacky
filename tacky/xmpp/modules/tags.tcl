@@ -173,7 +173,7 @@ package require sha1
 # before 1.3.0-rc1 that saves the list drops it, and the workspace shows
 # the account lists' pins again). There is no limit on how many.
 
-snit::type tacky_tags {
+tacky::type tacky_tags {
     option -owner -readonly yes
 
     typevariable NS https://ns.another.im/tags/0
@@ -1374,7 +1374,7 @@ snit::type tacky_tags {
 #   tacky workspaces move -id I -acc A -jid J -place N  -> the workspace's pins
 # The pins verbs are this module's alone (tacky_tags pinChange; the
 # header's "A workspace's pins").
-snit::type tacky_workspaces {
+tacky::type tacky_workspaces {
     option -owner -readonly yes
 
     tackymethod list {args} { return [$options(-owner) tags list {*}$args] }

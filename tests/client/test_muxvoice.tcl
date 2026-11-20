@@ -1032,14 +1032,14 @@ proc vk_setup {} {
             -expires 2026-11-22T10:10:00Z -e2ee mls]
     }}}
 }
-snit::method tacky_mls Usable {} { expr {[info exists ::vk(ready)] ? 1 : ![catch {$client omemo handle} h] && $h ne ""} }
-snit::method tacky_mls VoiceGroup {c command} {
+tacky::type::method tacky_mls Usable {} { expr {[info exists ::vk(ready)] ? 1 : ![catch {$client omemo handle} h] && $h ne ""} }
+tacky::type::method tacky_mls VoiceGroup {c command} {
     if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
     after 0 [list {*}$command $::vk(ready)]
 }
-snit::method tacky_mls SendFrameKey {c identity index key} { lappend ::vk(sent) [list $c $identity $index [string length $key]] }
-snit::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
-snit::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
+tacky::type::method tacky_mls SendFrameKey {c identity index key} { lappend ::vk(sent) [list $c $identity $index [string length $key]] }
+tacky::type::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
+tacky::type::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
 namespace eval ::tacky::media::e2ee {}
 foreach v {set_key use_key} {
     proc ::tacky::media::e2ee::$v {s args} [string map [list VERB $v] {

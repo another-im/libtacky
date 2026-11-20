@@ -231,7 +231,7 @@ proc ::tacky::muxvoice::answer {iq} {
         e2ee [dict getdef $a e2ee none]
 }
 
-snit::type tacky_muxvoice {
+tacky::type tacky_muxvoice {
     option -client -readonly yes
     variable client
 

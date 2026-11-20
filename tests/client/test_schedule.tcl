@@ -624,8 +624,8 @@ test schedule-a-file-is-uploaded-then-submitted {send_file with -at uploads the 
         sch_ready
         set f [makeFile "picture bytes" sched.png]
         set ::uploads {}
-        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} {
             lappend ::uploads $args
         }
         try {
@@ -635,8 +635,8 @@ test schedule-a-file-is-uploaded-then-submitted {send_file with -at uploads the 
             set up [lindex $::uploads 0]
             {*}[dict get $up -command] https://up.example/sched.png
         } finally {
-            rename ::tacky_file::Snit_methodupload {}
-            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
         }
         ::fs::serve
         set m [lindex [xsearch [sch_last_submit] schedule forwarded message] 0]
@@ -651,8 +651,8 @@ test schedule-a-files-local-copy-is-a-pending-upload-until-it-is-up {message pen
         sch_ready
         set f [makeFile "picture bytes" pend.png]
         set ::uploads {}
-        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} {
             lappend ::uploads $args
         }
         try {
@@ -665,8 +665,8 @@ test schedule-a-files-local-copy-is-a-pending-upload-until-it-is-up {message pen
             sch_call send_now -chat alice@example.com -timestamp $ts
             {*}[dict get [lindex $::uploads 1] -command] https://up.example/pend.png
         } finally {
-            rename ::tacky_file::Snit_methodupload {}
-            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
         }
         ::fs::serve
         set one [lindex $going 0]

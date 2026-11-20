@@ -39,7 +39,7 @@
 # The <message/> form of the XEP is not spoken; an <open stanza='message'/>
 # is refused.
 
-snit::type tacky_ibb {
+tacky::type tacky_ibb {
     typevariable NS http://jabber.org/protocol/ibb
     typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     typevariable DEFAULT_BLOCK 4096

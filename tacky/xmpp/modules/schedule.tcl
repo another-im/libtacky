@@ -46,7 +46,7 @@
 # its plaintext, and the copy is never decrypted, so no OMEMO key is used
 # twice.
 
-snit::type tacky_schedule {
+tacky::type tacky_schedule {
     typevariable NS https://ns.another.im/schedule/0
     typevariable NS_FWD urn:xmpp:forward:0
     typevariable NS_INFO http://jabber.org/protocol/disco#info

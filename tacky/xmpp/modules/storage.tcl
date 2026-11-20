@@ -158,7 +158,7 @@
 package require tacky::core::keyring
 package require sqlite3
 
-snit::type tacky_storage {
+tacky::type tacky_storage {
     option -owner -default ""
     # Path of the installation-wide store, or "" for an ephemeral one.
     option -store-path -default "" -readonly yes

@@ -21,7 +21,7 @@ namespace eval ::test::mtomemo {
     variable RDEV   4242
 }
 
-snit::type mt_omemo_probe {
+tacky::type mt_omemo_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

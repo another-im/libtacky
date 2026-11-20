@@ -189,7 +189,7 @@ if 0 {
         <Changed> -action remove -jid <jid>         - item removed
 }
 
-snit::type tacky_roster {
+tacky::type tacky_roster {
     variable client
     # The timer of a get held for the server's own features (OnReady), "".
     variable FeaturesWait ""

@@ -1140,9 +1140,10 @@ namespace eval ::xmpp::client::omemo {
 }
 
 # The type's methods call the procs above by their bare names: the namespace
-# path is set after the type (at the end of the file), since snit::type
-# resets its namespace's.
-snit::type tacky_omemo {
+# path is set after the type (at the end of the file), since tacky::type
+# sets its namespace's; each instance takes the type namespace's path as it
+# is when the instance is made.
+tacky::type tacky_omemo {
     option -client -readonly yes
 
     variable client
@@ -9677,4 +9678,4 @@ snit::type tacky_omemo {
         return $out
     }
 }
-namespace eval ::tacky_omemo { namespace path ::xmpp::client::omemo }
+namespace eval ::tacky_omemo { namespace path [list ::xmpp::client::omemo {*}[namespace path]] }

@@ -14,7 +14,7 @@ package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
 
-snit::type ResumeProxy {
+tacky::type ResumeProxy {
     variable listenSock ""
     variable clientSock ""
     variable serverSock ""

@@ -115,7 +115,7 @@ package require tacky::http
 # body in an interpreter of its own, where [info script] is empty).
 set ::tacky_transfer_dir [file dirname [file normalize [info script]]]
 
-snit::type tacky_transfer {
+tacky::type tacky_transfer {
     option -owner -default ""
     # builtin | host | memory | none (the backend's -transfer).
     option -backend -default builtin -readonly yes

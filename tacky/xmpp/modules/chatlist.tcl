@@ -148,7 +148,7 @@
 #   chatlist <Changed>                         reset (refetch via `get`)
 # Sorting, filtering, and any windowing are the frontend's job.
 
-snit::type tacky_chatlist {
+tacky::type tacky_chatlist {
     option -client -readonly yes
 
     variable client

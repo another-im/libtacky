@@ -241,7 +241,7 @@ namespace eval ::tacky::xmpp::client::otr {
     variable SHOW_RANK {chat 0 available 1 away 2 xa 3 dnd 4}
 }
 
-snit::type tacky_otr {
+tacky::type tacky_otr {
     option -client -readonly yes
 
     variable client

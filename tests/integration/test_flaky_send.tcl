@@ -36,7 +36,7 @@ if {[info exists ::env(FLAKY_MATCH)] && $::env(FLAKY_MATCH) ne ""} {
 # A byte proxy with a fault per direction: `mode c2s|s2c pass|drop|hold`,
 # `release` (what a hold kept goes on), `kill` (both sides cut, as a drop
 # of the network), and `conns`, how many connections it has accepted.
-snit::type FlakyProxy {
+tacky::type FlakyProxy {
     variable listenSock ""
     variable clientSock ""
     variable serverSock ""

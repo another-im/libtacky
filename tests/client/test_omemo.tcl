@@ -14,6 +14,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::omemoharness
+package require tacky::testhelpers::mock
 
 namespace eval ::test::omemo {
     variable JULIET  juliet@capulet.lit/balcony
@@ -3466,19 +3467,17 @@ test omemo-rx-find-encrypted-still-answers-for-a-lone-element {FindEncrypted ret
 
 # ---- stubbing what the ratchet said ------------------------------------------
 #
-# Run $body with the module's method $method replaced by a proc taking
-# $params after snit's own four (type selfns win self) and running $script,
-# the real method reachable as ::tacky_omemo::Snit_method$method.real; the
-# real one is back afterwards whatever the body did.
+# Run $body with the module's method $method replaced by one taking $params
+# and running $script, the real method reachable as `$self $method.real`;
+# the real one is back afterwards whatever the body did.
 proc ::test::omemo::withStub {method params script body} {
-    set m ::tacky_omemo::Snit_method$method
-    rename $m $m.real
-    proc $m [list type selfns win self {*}$params] $script
+    mock_rename ::tacky_omemo $method $method.real
+    mock_proc ::tacky_omemo $method $params $script
     try {
         uplevel 1 $body
     } finally {
-        rename $m {}
-        rename $m.real $m
+        mock_rename ::tacky_omemo $method {}
+        mock_rename ::tacky_omemo $method.real $method
     }
 }
 
@@ -3486,7 +3485,7 @@ proc ::test::omemo::withStub {method params script body} {
 # from the ratchet) amended by the key/value pairs in $amend.
 proc ::test::omemo::withDecryptSaying {amend body} {
     uplevel 1 [list ::test::omemo::withStub Unwrap args [string map [list @AMEND@ [list $amend]] {
-        set d [::tacky_omemo::Snit_methodUnwrap.real $type $selfns $win $self {*}$args]
+        set d [$self Unwrap.real {*}$args]
         foreach {k v} @AMEND@ { dict set d $k $v }
         return $d
     }] $body]
@@ -3608,7 +3607,7 @@ test omemo-rx-plain-message-under-another-identity-is-untrusted \
         dict set $devs $::test::omemo::ROMEO $::test::omemo::RDEV key [string repeat ab 32]
         set ::dl1 {}
         ::test::omemo::withStub Unwrap args {
-            if {[catch {::tacky_omemo::Snit_methodUnwrap.real $type $selfns $win $self {*}$args} d opts]} {
+            if {[catch {$self Unwrap.real {*}$args} d opts]} {
                 lappend ::dl1 [list error $d]
                 return -options $opts $d
             }

@@ -345,14 +345,14 @@ test linkmeta-the-real-path-dials-no-private-address \
 proc lm_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
-    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-    rename ::tacky_omemo::Snit_methodCarriesContent ::tacky_omemo::Snit_methodCarriesContent.real
-    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+    mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+    mock_rename ::tacky_omemo CarriesContent CarriesContent.real
+    mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
         set ::_enc_seen $extra
         if {$::_enc_profile eq "legacy"} { set extra {} }
         return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
     }
-    proc ::tacky_omemo::Snit_methodCarriesContent {type selfns win self chatJid} {
+    mock_proc ::tacky_omemo CarriesContent {chatJid} {
         expr {$::_enc_profile eq "v2"}
     }
     try {
@@ -364,10 +364,10 @@ proc lm_under_omemo {p} {
         until {[llength [lm_written]] > 0}
         return [list [lmap n $::_enc_seen {dict get $n tag}] [lindex [lm_written] end] $::lm_fetched]
     } finally {
-        rename ::tacky_omemo::Snit_methodencrypt_message {}
-        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
-        rename ::tacky_omemo::Snit_methodCarriesContent {}
-        rename ::tacky_omemo::Snit_methodCarriesContent.real ::tacky_omemo::Snit_methodCarriesContent
+        mock_rename ::tacky_omemo encrypt_message {}
+        mock_rename ::tacky_omemo encrypt_message.real encrypt_message
+        mock_rename ::tacky_omemo CarriesContent {}
+        mock_rename ::tacky_omemo CarriesContent.real CarriesContent
     }
 }
 

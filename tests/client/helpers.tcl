@@ -8,6 +8,7 @@ package require tacky::xmpp::client
 package require tacky::omemov2standin
 package require tacky::mockconn
 package require tacky::testwait
+package require tacky::testhelpers::mock
 
 # The id (Message.id) of the row at stamp $ts of chat $chat in account
 # $acc's store, "" when there is none: what `-id` takes, the one way to

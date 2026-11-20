@@ -128,7 +128,7 @@ if 0 {
 # Manages token → session map. Delegates to session objects.
 # Emits events via $options(-owner) emit register ...
 
-snit::type tacky_register {
+tacky::type tacky_register {
     option -owner -default ""
 
     variable Sessions -array {}
@@ -559,7 +559,7 @@ snit::type tacky_register {
 # The proof of work is hashcash.tcl's (::tacky::hashcash), shared with a
 # room's challenge (captcha.tcl).
 
-snit::type tacky_register_session {
+tacky::type tacky_register_session {
     component conn -public conn
 
     # The domain registered at.

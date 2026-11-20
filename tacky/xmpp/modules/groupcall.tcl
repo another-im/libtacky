@@ -223,7 +223,7 @@
 # our own legs given up for a crossing initiate, whose ending is no news.
 # Live/Asking/Gen: whether a hosted call is still going (see there).
 
-snit::type tacky_groupcall {
+tacky::type tacky_groupcall {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:jingle:muji:0

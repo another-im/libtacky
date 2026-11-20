@@ -251,7 +251,7 @@ proc ::tacky::xmpp::client::mtproto::url_id {url} {
     return ""
 }
 
-snit::type tacky_mtproto {
+tacky::type tacky_mtproto {
     option -client -readonly yes
 
     variable client

@@ -31,7 +31,7 @@ namespace eval ::bencho {
     variable trickle 0
     variable queue {}
 
-    snit::type probe {
+    tacky::type probe {
         option -client -default ""
         method written {} { return [$options(-client) conn get_written] }
         method feed {stanza} {

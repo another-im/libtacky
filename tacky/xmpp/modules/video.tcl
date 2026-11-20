@@ -20,7 +20,7 @@
 
 package require tacky::media
 
-snit::type tacky_video {
+tacky::type tacky_video {
     option -owner -default ""
 
     # Where a synchronous backend's camera list lands, see enumerate_cameras.

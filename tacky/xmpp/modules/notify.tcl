@@ -51,7 +51,7 @@
 # message, with no delay and no watermark: a call has no read state. A call
 # we declined ourselves, or another device of ours took, is not missed.
 
-snit::type tacky_notify {
+tacky::type tacky_notify {
     option -client -readonly yes
 
     variable client

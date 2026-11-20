@@ -22,11 +22,11 @@ proc pf_calls {command script {pattern *}} {
     set ::pf_n 0
     set ::pf_pattern $pattern
     set cb {apply {{cmd op} { if {[string match $::pf_pattern $cmd]} { incr ::pf_n } }}}
-    trace add execution $command enter $cb
+    if {[llength $command] == 2} { mock_trace add {*}$command enter $cb } else { trace add execution $command enter $cb }
     try {
         uplevel 1 $script
     } finally {
-        trace remove execution $command enter $cb
+        if {[llength $command] == 2} { mock_trace remove {*}$command enter $cb } else { trace remove execution $command enter $cb }
     }
     return $::pf_n
 }
@@ -212,7 +212,7 @@ test perf-f02-the-seal-walk-reads-the-directory-once-and-steps-through-its-entri
         set full [$::_client file AttachPath $url]
         set before [expr {[pf_readb $full] eq $::png8}]
         set ::_emitted {}
-        set globs [pf_calls ::tacky_file::Snit_methodCachedFile {
+        set globs [pf_calls {::tacky_file CachedFile} {
             keep_decrypted 0
             pf_drain_sweeps
         }]
@@ -266,14 +266,14 @@ test perf-f02-a-walk-cancelled-by-a-seal-stops-in-that-step \
         pf_store_shares 20
         set ::_emitted {}
         set cancel {apply {{args} { $::_client file SweepCancel }}}
-        trace add execution ::tacky_file::Snit_methodSeal leave $cancel
+        mock_trace add ::tacky_file Seal leave $cancel
         try {
-            set seals [pf_calls ::tacky_file::Snit_methodSeal {
+            set seals [pf_calls {::tacky_file Seal} {
                 keep_decrypted 0
                 for {set i 0} {$i < 50} {incr i} { update }
             }]
         } finally {
-            trace remove execution ::tacky_file::Snit_methodSeal leave $cancel
+            mock_trace remove ::tacky_file Seal leave $cancel
         }
         set keyed 0
         foreach url $urls {
@@ -321,16 +321,16 @@ test perf-f02-a-walk-restarted-by-a-seal-keeps-one-step-chain \
             }
             if {$n > $::pf_chains} { set ::pf_chains $n }
         }}}
-        trace add execution ::tacky_file::Snit_methodSeal leave $restart
-        trace add execution ::tacky_file::Snit_methodSweepStep leave $count
+        mock_trace add ::tacky_file Seal leave $restart
+        mock_trace add ::tacky_file SweepStep leave $count
         try {
-            set seals [pf_calls ::tacky_file::Snit_methodSeal {
+            set seals [pf_calls {::tacky_file Seal} {
                 keep_decrypted 0
                 pf_drain_sweeps
             }]
         } finally {
-            trace remove execution ::tacky_file::Snit_methodSeal leave $restart
-            trace remove execution ::tacky_file::Snit_methodSweepStep leave $count
+            mock_trace remove ::tacky_file Seal leave $restart
+            mock_trace remove ::tacky_file SweepStep leave $count
         }
         set keyed 0
         foreach url $urls {
@@ -449,7 +449,7 @@ test perf-f11-a-seal-walk-with-no-cached-file-does-not-read-the-history \
         pf_drain_sweeps
         pf_store_shares 600
         set ::_emitted {}
-        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+        set reads [pf_calls {::tacky_messagestore omemoAttachmentLists} {
             keep_decrypted 0
             pf_drain_sweeps
         }]
@@ -468,7 +468,7 @@ test perf-f11-a-seal-walk-with-no-cached-file-does-not-read-the-history \
             server_id "" own_id "" raw_xml "" \
             attachments [list [dict create url $url type image name kept.png size "" mime image/png]]]]
         set full [$::_client file AttachPath $url]
-        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+        set reads [pf_calls {::tacky_messagestore omemoAttachmentLists} {
             keep_decrypted 0
             pf_drain_sweeps
         }]

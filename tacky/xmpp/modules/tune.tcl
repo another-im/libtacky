@@ -39,7 +39,7 @@
 # last tune per bare JID is kept in the account's store (pep_items), and
 # <Changed> goes out only when it changes.
 
-snit::type tacky_tune {
+tacky::type tacky_tune {
     typevariable NS http://jabber.org/protocol/tune
     # The text fields, in the XEP's order with length and rating.
     typevariable FIELDS {artist length rating source title track uri}

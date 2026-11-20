@@ -29,7 +29,7 @@ proc reply_definitions {} {
         set n [llength $lines]
         for {set i 0} {$i < $n} {incr i} {
             set l [lindex $lines $i]
-            regexp {^\s*snit::type\s+(\S+)} $l -> type
+            regexp {^\s*tacky::type\s+(\S+)} $l -> type
             if {![regexp {^\s*(tackymethod|method)\s+(\S+)\s} $l -> kind name]} continue
             set start [expr {$i + 1}]
             set cmd $l

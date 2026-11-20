@@ -66,13 +66,13 @@
 #   $chaos client-messages      message @id -> how many times it arrived
 #   $chaos last-ack / sent-count / handled-count
 package provide tacky::chaospeer 0.1
-package require snit
+package require tacky::core::type
 package require tacky::fakepeer
 
 # A small, seeded generator (xorshift32): the same seed gives the same
 # sequence in every interpreter, which `expr rand()` does not promise and
 # an unseeded one cannot give at all.
-snit::type chaosrng {
+tacky::type chaosrng {
     option -seed -default 1 -readonly yes
     variable S 1
 
@@ -118,7 +118,7 @@ snit::type chaosrng {
     }
 }
 
-snit::type chaospeer {
+tacky::type chaospeer {
     option -seed -default 1 -readonly yes
     option -domain -default 127.0.0.1 -readonly yes
     option -username -default me -readonly yes

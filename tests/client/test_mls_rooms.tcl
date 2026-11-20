@@ -22,13 +22,13 @@ set room den@conference.example.com
 
 testConstraint mls [expr {![catch {package require tacky::mls}]}]
 
-snit::method tacky_mls Roster {room command} {
+tacky::type::method tacky_mls Roster {room command} {
     after 0 [list {*}$command $::mls_roster]
 }
 # A JID's node: the items the suite set, and for this account those this
 # client published and has not retracted since ::mls_node_from (the index
 # in what it wrote where the node was last cleared).
-snit::method tacky_mls Packages {jid command} {
+tacky::type::method tacky_mls Packages {jid command} {
     set items [dict getdef $::mls_kps $jid {}]
     if {$jid eq $::acc} { lappend items {*}[mls_node_items] }
     after 0 [list {*}$command $items]
@@ -51,7 +51,7 @@ proc mls_node_items {} {
     }
     dict values $node
 }
-snit::method tacky_mls Private {room} { return $::mls_private }
+tacky::type::method tacky_mls Private {room} { return $::mls_private }
 
 set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::mls_roster [list $::acc]
@@ -1510,9 +1510,8 @@ test mls-a-room-mls-is-on-for-is-not-sealed-by-omemo-as-well {a send to a room M
         mls_up
         set peer [mls_peer [mls_other $acc 777]]
         # OMEMO says yes for every chat, as it does for a private room.
-        set p ::tacky_omemo::Snit_methodIsEnabled
-        set saved [list [info args $p] [info body $p]]
-        proc $p [lindex $saved 0] {return 1}
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled args {return 1}
         try {
             set before [$::_client message OutgoingEncMode ${room}?join groupchat]
             mls_started [list $peer]
@@ -1521,7 +1520,8 @@ test mls-a-room-mls-is-on-for-is-not-sealed-by-omemo-as-well {a send to a room M
             $::_client mls disable -jid $room
             set after [$::_client message OutgoingEncMode ${room}?join groupchat]
         } finally {
-            proc $p {*}$saved
+            mock_rename ::tacky_omemo IsEnabled {}
+            mock_rename ::tacky_omemo IsEnabled.real IsEnabled
         }
         list $before $on $other $after
     } -result {omemo {} omemo omemo}

@@ -69,7 +69,7 @@ set ::sample_reg_query [::tacky::core::xml::parse {<query xmlns='jabber:iq:regis
  </instructions>
 </query>}]
 
-snit::type mock_bareconn {
+tacky::type mock_bareconn {
     variable written
     variable writtenRaw
 

@@ -55,7 +55,7 @@ if 0 {
     kicked or banned) with `mucsub OnRoomGone $room $reason`.
 }
 
-snit::type tacky_mucsub {
+tacky::type tacky_mucsub {
     typevariable NS urn:xmpp:mucsub:0
     typevariable NS_EVENT http://jabber.org/protocol/pubsub#event
     typevariable NODE_PREFIX urn:xmpp:mucsub:nodes:

@@ -375,8 +375,8 @@ namespace eval ::bench::rc {
     # Every IQ the account asks, with when it went, when it was answered
     # and how long its handler ran.
     proc wrapIq {} {
-        rename ::iq::Snit_methodrequest ::iq::Snit_methodrequest__bench
-        proc ::iq::Snit_methodrequest {type selfns win self args} {
+        mock_rename ::iq request request__bench
+        mock_proc ::iq request {args} {
             if {$::bench::rc::rec && $self eq "$::bench::rc::meCmd.iq"} {
                 set i [incr ::bench::rc::iqn]
                 set p [dict getdef $args -payload ""]
@@ -387,7 +387,7 @@ namespace eval ::bench::rc {
                     dict set args -command [list ::bench::rc::iqAnswered $i [dict get $args -command]]
                 }
             }
-            tailcall ::iq::Snit_methodrequest__bench $type $selfns $win $self {*}$args
+            tailcall $self request__bench {*}$args
         }
     }
     proc iqAnswered {i cmd args} {
@@ -410,26 +410,25 @@ namespace eval ::bench::rc {
                     ::tacky_bookmarks ::tacky_roster ::tacky_chats ::tacky_store ::tacky_pubsub
                     ::tacky_caps ::tacky_disco ::tacky_vcard ::tacky_avatar ::tacky_stickers
                     ::tacky_push ::tacky_client ::iq ::conn ::tacky_presence ::tacky_blocking} {
-            foreach c [info commands ${ns}::Snit_method*] {
-                if {[string match *__bench $c] || [string match *__prof $c]} continue
-                rename $c ${c}__prof
-                proc $c args [string map [list @O@ [list ${c}__prof] @L@ [list [string trimleft $ns :]::[string range [namespace tail $c] 11 end]]] {
+            if {![info object isa class $ns]} continue
+            foreach m [mock_methods $ns] {
+                mock_wrap $ns $m {
                     if {!$::bench::rc::rec} { tailcall @O@ {*}$args }
-                    set t0 [clock microseconds]
+                    set __t0 [clock microseconds]
                     lappend ::bench::rc::stack 0
-                    set c [catch {uplevel 1 [list @O@ {*}$args]} r o]
-                    set el [expr {[clock microseconds] - $t0}]
-                    set inner [lindex $::bench::rc::stack end]
+                    set __c [catch {@O@ {*}$args} __r __o]
+                    set __el [expr {[clock microseconds] - $__t0}]
+                    set __inner [lindex $::bench::rc::stack end]
                     set ::bench::rc::stack [lrange $::bench::rc::stack 0 end-1]
                     if {[llength $::bench::rc::stack]} {
-                        lset ::bench::rc::stack end [expr {[lindex $::bench::rc::stack end] + $el}]
+                        lset ::bench::rc::stack end [expr {[lindex $::bench::rc::stack end] + $__el}]
                     }
-                    incr ::bench::rc::self(@L@) [expr {$el - $inner}]
-                    incr ::bench::rc::incl(@L@) $el
+                    incr ::bench::rc::self(@L@) [expr {$__el - $__inner}]
+                    incr ::bench::rc::incl(@L@) $__el
                     incr ::bench::rc::calls(@L@)
-                    dict incr o -level
-                    return -options $o $r
-                }]
+                    dict incr __o -level
+                    return -options $__o $__r
+                }
                 incr n
             }
         }
@@ -652,7 +651,7 @@ namespace eval ::bench::rc {
             setup
             set ::bench::rc::meCmd [tacky client $ME]
             wrapIq
-            trace add execution ::tacky_client::Snit_methodemit enter ::bench::rc::onEmit
+            mock_trace add ::tacky_client emit enter ::bench::rc::onEmit
             if {[env BENCH_DEBUG 0]} {
                 jlog configureDebug -debug-level debug -debug-file /tmp/bench-reconnect-debug.log
             }
