@@ -446,6 +446,30 @@ test avatar-reader-gives-up-when-no-rendition-is-in-the-data-node \
             [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
     } -result {3 {} 1}
 
+test avatar-reader-tries-at-most-four-other-renditions \
+    {metadata listing ten renditions besides the PNG, none of them in the data node, costs the PNG's ask and four others by id, not one per rendition (RV26 L10)} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        set infos [list [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]
+        foreach i {1 2 3 4 5 6 7 8 9 10} {
+            lappend infos [list -id [::sha1::sha1 -hex "alt $i"] -type image/jpeg -bytes 100]
+        }
+        c.conn feed [av_metadata alice@example.com $infos]
+        set other "\x47\x49\x46\x38[string repeat \x03 30]"
+        set req [av_last]
+        av_data_answer alice@example.com $req [::sha1::sha1 -hex $other] $other
+        for {set k 0} {$k < 12} {incr k} {
+            set q [av_last]
+            set before [llength [c.conn get_written]]
+            c.conn feed [j iq -type error -from alice@example.com -id [xsearch $q -get @id] {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            if {[llength [c.conn get_written]] == $before} break
+        }
+        llength [c.conn get_written]
+    } -result 6
+
 # The backend's http module, faked: the download asked for, answered with $::av_http.
 proc av_fake_backend {args} {
     if {[lrange $args 0 1] ne {http download}} { return -code error "fake backend: $args" }

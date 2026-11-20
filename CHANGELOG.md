@@ -434,6 +434,9 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   `own_devices`) is noted only from a message that opened under that
   device's session, and only for a device on our own list (RV26 L9):
   any resource of ours could label any device id and leave a row per id.
+- A contact's avatar metadata listing many renditions the data node does
+  not hold is tried by id for at most four besides the one picked (RV26
+  L10), not one ask per `<info/>`.
 - C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
   bytes (LP64) with `lang` at its end, and the struct has no size or
   version field, so a host that fills it itself (an out-of-tree consumer

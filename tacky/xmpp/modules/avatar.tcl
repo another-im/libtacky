@@ -59,6 +59,9 @@ snit::type tacky_avatar {
     # few kilobytes to a few hundred; anything past this is refused rather
     # than decoded and stored.
     typevariable MaxBytes 1048576
+    # The renditions besides the picked one a metadata item's other <info/>s
+    # may name that are kept to try (NextRendition).
+    typevariable MaxAlternates 4
 
     # The largest image we publish ourselves: 72 KiB, which keeps its data
     # item's stanza (base64, a third larger) under 100 KiB, as modern XMPP
@@ -634,9 +637,11 @@ snit::type tacky_avatar {
 
         # The other renditions in the data node, in their order: a fetch of
         # the picked one the node no longer holds (an ejabberd PEP node
-        # keeping one item evicts all but the newest) takes the next.
+        # keeping one item evicts all but the newest) takes the next. At
+        # most MaxAlternates of them: each costs an ask by id (RV26 L10).
         set others {}
         foreach i $infos {
+            if {[llength $others] >= $MaxAlternates} break
             if {$i eq $info} continue
             set alt [AltInfo $i]
             if {$alt eq "" || [dict get $alt hash] eq $hash} continue
