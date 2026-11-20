@@ -120,13 +120,13 @@ test sm-r11-resume-offers-the-durable-count {a resume offers the h the host made
 # back) is redelivered after the resume; the first durable on the resumed
 # stream acks only what was handled again (the audit of 2026-10-26 #6).
 test sm-a-resume-goes-first-to-the-enabled-location {an <enabled location/> is where the resume dials first, STARTTLS kept and the domain unchanged; a resume there keeps it; a dial there that fails before Ready is followed at once by one to the usual endpoint, the id still offered; an unusable location is ignored (XEP-0198 §3, PA2 L6)} -body {
-    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
     set ::rig::Server(location) node2.example.test:5299
     rig::connect
     rig::events
     set where {apply {{} {
         set c [mockstream::config [rig::h]]
-        list [dict get $c host] [dict get $c port] [dict get $c domain]
+        list [dict getdef $c host srv] [dict getdef $c port -] [dict get $c domain]
     }}}
     drop
     rig::advance 100
@@ -146,13 +146,41 @@ test sm-a-resume-goes-first-to-the-enabled-location {an <enabled location/> is w
     rig::login
     lappend out [string match *<resume* [rig::wire]]
     # A location that is no host is not followed.
-    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
     set ::rig::Server(location) "not a host!"
     rig::connect
     drop
     rig::advance 100
     lappend out [{*}$where]
-} -result {{node2.example.test 5299 example.test} 1 1 {node2.example.test 5299 example.test} {127.0.0.1 1 example.test} 1 1 {127.0.0.1 1 example.test}}
+} -result {{node2.example.test 5299 example.test} 1 1 {node2.example.test 5299 example.test} {srv - example.test} 1 1 {srv - example.test}}
+
+test sm-the-enabled-location-gives-way-to-a-named-host-or-proxy {an account that names its host, or a proxy, resumes where it always dials, not at the <enabled location/>; and a certificate refused at the location asks nothing of the host, the usual endpoint following at once (RV26 L2)} -body {
+    set where {apply {{} {
+        set c [mockstream::config [rig::h]]
+        list [dict getdef $c host srv] [dict getdef $c port -]
+    }}}
+    set out {}
+    foreach opts {{} {-proxy socks5://127.0.0.1:9050}} {
+        set S [rig::new -autoreconnect 1 -backoff {100} {*}$opts]
+        set ::rig::Server(location) node2.example.test:5299
+        rig::connect
+        rig::events
+        drop
+        rig::advance 100
+        lappend out [{*}$where]
+    }
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
+    set ::rig::Server(location) node2.example.test:5299
+    rig::connect
+    rig::events
+    drop
+    rig::advance 100
+    lappend out [lindex [{*}$where] 0]
+    mockstream::cert [rig::h] {host node2.example.test reason untrusted sha256 ab}
+    mockstream::closed [rig::h] tls "certificate refused"
+    set types [rig::types]
+    lappend out [expr {"certificate_untrusted" in $types}] [lindex [{*}$where] 0] [rig::st resumable]
+} -result {{127.0.0.1 1} {127.0.0.1 1} node2.example.test 0 srv 1}
 
 test sm-r11-a-resume-forgets-what-was-handled-and-not-durable {handled 3 with 1 durable, then a resume: the server sends 2 and 3 again; once 2 is handled and durable the <a/> says 2, not 3} -body {
     set S [ready -autoreconnect 1 -backoff {100}]

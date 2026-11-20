@@ -618,8 +618,12 @@ proc ::tacky::xmpp::session::session::Dial {S} {
         set ep [dict get $cfg endpoint]
         # A resume goes first where the server's <enabled location/> said
         # the session is held (sm.tcl Where); a dial there that ends before
-        # Ready is followed at once by one to the endpoint above (End).
-        if {$resuming && [sm::Location $S] ne ""} {
+        # Ready is followed at once by one to the endpoint above (End). Not
+        # when the account names where to go (a host, an .onion, a fixed
+        # IP) or a proxy: the user's route outranks the server's word
+        # (RV26 L2).
+        if {$resuming && [sm::Location $S] ne "" && [dict get $ep kind] eq "srv"
+                && [dict get $cfg -proxy] eq ""} {
             set ep [sm::Location $S]
             Set $S at_location 1
         }

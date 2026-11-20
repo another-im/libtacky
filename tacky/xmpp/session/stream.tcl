@@ -643,6 +643,13 @@ proc ::tacky::xmpp::session::stream::OnFooter {S node} {
 }
 
 proc ::tacky::xmpp::session::stream::OnCert {S report} {
+    # A cluster node the <enabled location/> named, its certificate refused:
+    # no question for the user, the usual endpoint is dialled next (session.tcl
+    # End), as for any failed dial there (RV26 L2).
+    if {[Get $S at_location 0]} {
+        session::Log $S info "the certificate of the <enabled location/> [dict getdef $report host ""] is not trusted ([dict getdef $report reason ""]): not asking, dialling the usual endpoint"
+        return
+    }
     set ev [dict create type certificate_untrusted]
     foreach k {host reason sha256 subject issuer not_before not_after detail} {
         dict set ev $k [expr {[dict exists $report $k] ? [dict get $report $k] : ""}]
