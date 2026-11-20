@@ -464,6 +464,13 @@ snit::type tacky_message {
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
+    # Since 1.2.26 (RV26 M11): 1 once this stream's fetch of the node was
+    # answered, its items or item-not-found (a node never published); and
+    # chat -> the stamp of the newest message of ours a catch-up page holds
+    # in a chat with no read point, waiting for that answer
+    # (SeedReadPoints). Memory only, both reset at <Ready>.
+    variable MdsAnswered 0
+    variable SeedOwn {}
     # Every item the node's reads brought, applied or not, keyed as
     # callinbox read_points keys one ({jid norm} of the item's id): what
     # readPointsKnown hands the call tier beside MdsPublished, so an item
@@ -727,6 +734,8 @@ snit::type tacky_message {
         set MdsPublished {}
         set MdsSeen {}
         set MdsKnown 0
+        set MdsAnswered 0
+        set SeedOwn {}
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:mds:displayed:0
@@ -3061,6 +3070,15 @@ snit::type tacky_message {
             # from <Ready> get their chance now, the rows they name may be
             # here.
             $self ResolvePendingMds
+            # A chat with no read point at all, for which the node holds no
+            # item (a fresh device, a chat only older clients read): the
+            # newest message of ours seeds it (SeedReadPoints, RV26 M11).
+            dict for {jid _} [expr {$replay ? {} : $perChatMax}] {
+                if {[dict get [$messagestore ownRead $jid] read_ts] != 0} continue
+                set own [$messagestore newestOwnTs $jid]
+                if {$own ne ""} { dict set SeedOwn $jid $own }
+            }
+            $self SeedReadPoints
         }
         } finally {
             $self PageMemo 0
@@ -9606,9 +9624,38 @@ snit::type tacky_message {
 
     # The answer to OnReady's fetch of the whole node.
     method OnMdsItems {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # No node yet: none of our devices ever published one.
+            if {[xsearch $stanza error item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
+                set MdsAnswered 1
+                $self SeedReadPoints
+            }
+            return
+        }
         $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
         set MdsKnown 1
+        set MdsAnswered 1
+        $self SeedReadPoints
+    }
+
+    # XEP-0490 §5.1 has a message of ours move no read point; but a chat
+    # the node holds no item for, and that has no read point here either,
+    # would then show its whole history unread (RV26 M11: a fresh device,
+    # a chat only clients without XEP-0490 read). Once the node's answer
+    # is in, each such chat a catch-up page brought a message of ours in
+    # (SeedOwn) is read up to that message, as through 1.2.25. A chat with
+    # an item, resolved or still waiting for its row, or with a read point
+    # since, is left to them.
+    method SeedReadPoints {} {
+        if {!$MdsAnswered} return
+        dict for {chatJid ts} $SeedOwn {
+            if {[dict exists $MdsPublished $chatJid] || [dict exists $MdsPending $chatJid]} continue
+            regsub {\?join$} $chatJid {} item
+            if {![catch {jid norm $item} item] && [dict exists $MdsSeen $item]} continue
+            if {[dict get [$messagestore ownRead $chatJid] read_ts] != 0} continue
+            $self AdvanceOwnRead $chatJid $ts
+        }
+        set SeedOwn {}
     }
 
     # What this client knows of the node, for the account's call-tier

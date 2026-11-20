@@ -1346,6 +1346,13 @@ snit::type tacky_messagestore {
         return $ts
     }
 
+    # The stamp of the newest message of ours in $chatJid, "" for none.
+    method newestOwnTs {chatJid} {
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' ORDER BY timestamp DESC LIMIT 1}
+    }
+
     # The newest message of ours in $chatJid at or after $sinceTs whose
     # remote_status is `read`, or "": a 1:1 peer's read point as the rows
     # alone tell it, for a chat read before its reader was kept (1.2.22).

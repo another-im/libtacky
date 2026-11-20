@@ -9870,6 +9870,74 @@ test message-catchup-own-row-never-moves-the-read-point-back {paging back throug
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
     } -result 1704067300000000
 
+# A chat with no read point and no XEP-0490 item would show its whole
+# history unread after a fresh install (RV26 M11): the newest message of
+# ours in the catch-up seeds the read point once the node's answer is in.
+proc msg_mds_ready {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    foreach s [$::_client conn get_written] {
+        if {[xsearch $s pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set fetch $s }
+    }
+    xsearch $fetch -get @id
+}
+proc msg_mds_page {} {
+    msg_catchup [dict create complete 1 messages [list \
+        [mam_result id ca1 from alice@example.com to $::acc stamp 2024-01-01T00:00:00Z body one] \
+        [mam_result id co1 from $::acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine origin_id m-co1] \
+        [mam_result id ca2 from alice@example.com to $::acc stamp 2024-01-01T00:00:20Z body two]]]
+}
+
+test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
+    {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \
+    {*}$msg_emit_common \
+    -body {
+        set id [msg_mds_ready]
+        msg_mds_page
+        set before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+        $::_client conn feed [j iq -type error -id $id {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {0 1704067210000000 1}
+
+test message-catchup-own-row-leaves-a-chat-with-an-item-to-it \
+    {the node holds an item for the chat: the read point is the item's message, not the newer one of ours} \
+    {*}$msg_emit_common \
+    -body {
+        set id [msg_mds_ready]
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id ca1
+                        }
+                    }
+                }
+            }
+        }]
+        msg_mds_page
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {1704067200000000 1}
+
+test message-catchup-own-row-leaves-a-stored-read-point \
+    {a chat with a read point of its own keeps it though the node has no item: the archived message of ours moves nothing} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1704067100000000 server_id sx0]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 1704067100000000
+        set id [msg_mds_ready]
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        msg_mds_page
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {1704067100000000 2}
+
 test message-mds-item-for-a-row-not-yet-held-waits-for-the-archive {a displayed item read at <Ready> names a message the catch-up has yet to land; the read point moves when the row arrives} \
     {*}$msg_emit_common \
     -body {

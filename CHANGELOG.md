@@ -395,6 +395,10 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
   an occupant's archived message carrying a tombstone with a body is the
   message it says (M10). Before, an occupant could have its own message
   read "moderated by X: Y".
+- A chat with no read point here and no XEP-0490 item on the node (a fresh
+  device, a chat only older clients read) is read up to the newest message
+  of ours the catch-up brings, once the node's answer is in; with an item or
+  a read point of its own, a message of ours moves nothing (M11).
 
 ## 1.2.25 — 2026-11-20
 
