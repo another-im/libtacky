@@ -4050,6 +4050,27 @@ snit::type tacky_messagestore {
             ORDER BY timestamp DESC LIMIT 1}
     }
 
+    # The newest $limit messages after $fromTs and at or before $toTs that
+    # are not ours (no own_id, and in a 1:1 chat not from $ownBare, our
+    # bare JID), newest first, as {timestamp raw_xml} dicts: what a send
+    # of ours or a read of this device passed (message.tcl ReadBySend,
+    # mark_displayed's look back). Since after 1.2.25.
+    method inboundRowsBetween {chatJid fromTs toTs ownBare limit} {
+        set fromTs [Int $fromTs]
+        set toTs [Int $toTs]
+        set limit [Int $limit]
+        set out {}
+        $db eval {SELECT timestamp, raw_xml FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id = '' AND timestamp > $fromTs AND timestamp <= $toTs
+              AND ($ownBare = '' OR NOT (from_jid = $ownBare
+                   OR substr(from_jid, 1, length($ownBare) + 1) = $ownBare || '/'))
+            ORDER BY timestamp DESC LIMIT $limit} {
+            lappend out [dict create timestamp $timestamp raw_xml $raw_xml]
+        }
+        return $out
+    }
+
     # The newest $limit messages at or before $ts that are not ours (no
     # own_id) and have a stanza-id, newest first, as {server_id timestamp
     # raw_xml} triples: the candidates a room's displayed marker may name

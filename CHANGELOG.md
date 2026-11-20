@@ -117,6 +117,48 @@ Host-visible
   answered and lists urn:xmpp:occupant-id:0 (§7 MUST); an id on our own
   self-presence no longer stands in before then, and a disco#info lost
   to an error or a timeout is asked again (5 s, then 30 s).
+- Only this device's own sends move its read point (XEP-0490 §5.1): a
+  message of ours from another device (a sent carbon, a room's echo of
+  it, an archive page holding it) no longer marks the chat read here,
+  so a bot, a web tab or a watch on the account writing once leaves the
+  backlog above it unread on every other device until that device's own
+  XEP-0490 item or displayed marker says otherwise.
+- A send of ours that moves the read point past messages of the other
+  side (a notification's Reply is `message send`) reads them as
+  `mark_displayed` does: the XEP-0333 `displayed` for the newest
+  received markable one (under the same rules: `send_chat_markers`, a
+  1:1 peer who sees our presence, a room that takes our markers) and the
+  XEP-0490 item for our other devices. A 1:1 read up to a message of
+  ours (`mark_displayed` after `mark_own_read`) marks the newest received
+  markable message above it, where before nothing was marked; a `chats
+  view` that moves nothing still marks what a `mark_own_read` alone
+  passed. Each is marked once a process.
+- A bounce (`type='error'`) from our own JID, or with no `from` (our
+  server's), fails the send of ours it names: a refused note to self, or
+  a send whose bounce our server sent, no longer stays "sent". The chat
+  is the self chat, else the one chat a pending or just-acked send of
+  ours with that id is in.
+- A message to a room's private chat (room/nick) or another full JID
+  asks for an XEP-0184 receipt and XEP-0333 markers only where the
+  partner's caps list them, or while its caps are unknown.
+- Message ids and origin-ids (messages, files, albums, forwards,
+  corrections, retractions, reactions, markers, chat states, shared
+  pins) are random UUIDs (RFC 9562 v4), no longer the send's
+  `clock microseconds`: they say nothing of when we sent and cannot be
+  guessed (XEP-0359 §2.1, §3). The row's key (`timestamp`) is unchanged.
+- A query of an archive by message id (`mam query -ids`, a poll's close
+  verified by the archive) sends XEP-0313's `ids` field (it went as
+  `{urn:xmpp:mam:2}ids`, which ejabberd refused with bad-request), and
+  only to an archive whose disco#info lists `urn:xmpp:mam:2#extended`;
+  elsewhere it fails `feature-not-implemented` without asking, and a
+  close stays shown on trust.
+- A room archive's results are taken from the room's bare JID alone
+  (XEP-0313 §8.2): an occupant (room/nick) whose private message
+  carries a `<result/>` naming an open query is dropped.
+- A room archive's copy confirms a send of ours left pending only when
+  it is ours (our nick, or our occupant id): another occupant's message
+  carrying the same origin-id no longer confirms our row with their
+  stanza-id and occupant id.
 
 Fixes (the session against RFC 6120, RFC 5802 and XEP-0198/0077; the
 protocol audit of 2026-11-20, PA2)
@@ -238,6 +280,18 @@ Tests
   stranger or an occupant), a feature change sends our presence once.
   The rig's new test_muc_own_presence (the join's show and status, a
   later change and our caps ver seen by another occupant).
+- test_message: carbons, room echoes and archive pages of ours leave the
+  chat unread; a send marks the received message above it displayed
+  once, publishes it to XEP-0490, and marks nothing with nothing
+  received above; a read up to our own newest marks the peer's message;
+  bounces from our own JID and with no `from`; private-chat receipts by
+  the occupant's caps; another occupant's archived copy leaves our
+  pending send. test_mam: an occupant's forged result, the `ids` field
+  and `#extended` (own archive, a room's, one without). test_polls: the
+  by-id fetch answers the room's disco first, and an archive without
+  `#extended` is not asked. Rig: test_polls (a message by its id from
+  the room's archive), test_mds (a reply on one device reads the chat for
+  the others).
 
 ## 1.2.25 — 2026-11-20
 

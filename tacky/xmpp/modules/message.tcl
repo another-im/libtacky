@@ -446,6 +446,17 @@ snit::type tacky_message {
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
     variable RoomMarked {}
+    # After 1.2.25 (PA1 #6 of the r14 audit), chat -> the read point it had
+    # before this device moved it (mark_own_read, a send of ours:
+    # ReadBySend) and no mark_displayed has read since: the 1:1 marker then
+    # names the newest received markable message past it, not only the one
+    # at the read point, which may be our own. Memory only, taken by the
+    # next mark_displayed.
+    variable LocalReadFrom {}
+    # After 1.2.25, 1:1 chat -> the stamp of the newest message this
+    # process sent a displayed marker for, so a look back does not mark it
+    # again. Memory only.
+    variable Marked1 {}
     # Since 1.2.22, room -> {chat JID, read stamp}, while a read waits for the room's
     # disco#info to say whether it gets markers (RoomMarkersAllowed).
     variable RoomHeld {}
@@ -2754,8 +2765,6 @@ snit::type tacky_message {
         # Per-chat min/max input timestamps.
         set perChatMin [dict create]
         set perChatMax [dict create]
-        # Per 1:1 chat, the newest message of ours the page held.
-        set perChatOwnMax [dict create]
         # The subscribed rooms' chats the page brought messages for
         # (MUC/Sub): told their tail, never swept or bracketed, as below.
         set roomCopies [dict create]
@@ -2776,7 +2785,7 @@ snit::type tacky_message {
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
                 set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
-                    $perChatMax $perChatOwnMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                    $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows]
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
@@ -2943,10 +2952,6 @@ snit::type tacky_message {
                                 dict set perChatMax $chatJid $msgTs
                             }
                         }
-                        if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
-                            || $msgTs > [dict get $perChatOwnMax $chatJid])} {
-                            dict set perChatOwnMax $chatJid $msgTs
-                        }
 
                         switch $verdict {
                             confirmed {
@@ -3018,7 +3023,7 @@ snit::type tacky_message {
                 if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
                     lassign $gathered seenSids archiveFloor archiveTop perChatMin \
-                        perChatMax perChatOwnMax roomCopies carriedNicks perChatCount peerRows
+                        perChatMax roomCopies carriedNicks perChatCount peerRows
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
                     $self FaultPlaceholder $resultNode $chatJid
@@ -3046,15 +3051,15 @@ snit::type tacky_message {
                 $messagestore hole removeBetween $jid $sweepFrom $sweepTo
             }
 
-            # A message of ours in the archive -- sent from this device or any
-            # other -- means we had read the chat up to it, so the read point
-            # moves there. Forward only (mark_own_read), so paging back through
-            # old history never moves it back; only a page that reaches past
-            # it does anything. Then the displayed items kept from <Ready> get
-            # their chance, now that the rows they name may be here.
-            dict for {jid ts} $perChatOwnMax {
-                $self AdvanceOwnRead $jid $ts
-            }
+            # A message of ours in the archive moves no read point (XEP-0490
+            # §5.1: an outgoing message, by carbon or the archive, SHOULD NOT
+            # mark the chat displayed; through 1.2.25 any of ours did, from
+            # whatever device, so a bot or a web tab on the account read
+            # every chat it wrote in). A send of this device moved it when
+            # it was made (ReadBySend), another device's moves it by its
+            # XEP-0490 item or displayed marker: the displayed items kept
+            # from <Ready> get their chance now, the rows they name may be
+            # here.
             $self ResolvePendingMds
         }
         } finally {
@@ -4892,7 +4897,7 @@ snit::type tacky_message {
             -timestamp [clock microseconds] -server_id "" -own_id $id -origin_id $id]
         if {$msg eq ""} return
         set result [$messagestore store [list $msg]]
-        $self HandleInsertion $chatJid [dict get $result inserted]
+        $self HandleInsertion $chatJid [dict get $result inserted] 1
     }
 
     # Membership, as an invite's state reads it: bookmarked with autojoin.
@@ -5204,16 +5209,18 @@ snit::type tacky_message {
         $self EmitTail $chatJid
     }
 
-    method HandleInsertion {chatJid inserted} {
+    # $ownSend 1: the row is a send of this device's (a forward, our own
+    # call invite), which reads the chat (ReadBySend). A carbon or a room's
+    # echo of another device's send is not (XEP-0490 §5.1, PA1 #2 of the
+    # r14 audit): that device's own XEP-0490 item moves the read point here.
+    method HandleInsertion {chatJid inserted {ownSend 0}} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         # A caption folded as it was stored (FoldCaption): its media row
         # was told already.
         if {$dbMsg eq ""} return
-        # A carbon or MUC echo of our own send from another device: we were
-        # reading there. Archive pages take the same view in CatchupPage.
-        if {[dict get $dbMsg is_outgoing]} {
-            $self AdvanceOwnRead $chatJid [dict get $dbMsg timestamp]
+        if {$ownSend && [dict get $dbMsg is_outgoing]} {
+            $self ReadBySend $chatJid [dict get $dbMsg timestamp]
         }
         # An XEP-0490 item that named this message before it got here (a
         # sibling read it first, or a server with no archive to walk).
@@ -5236,9 +5243,33 @@ snit::type tacky_message {
     }
 
     method AdvanceOwnRead {chatJid ts} {
-        if {![$messagestore markOwnRead $chatJid $ts]} return
+        if {![$messagestore markOwnRead $chatJid $ts]} { return 0 }
         $client emit message <OwnRead> -jid $chatJid -timestamp $ts
+        return 1
     }
+
+    # A send of this device at $ts: writing here means we have read what
+    # was above, so the read point moves to it, and where that passes
+    # messages of the other side (a reply from a notification, PA1 #6 of
+    # the r14 audit) they are read as mark_displayed reads them: the
+    # XEP-0333 displayed for the newest received markable one, by the same
+    # rules (the setting, a 1:1 peer that sees our presence, a room that
+    # takes our markers), and the XEP-0490 item for our other devices. A
+    # secret chat's read point moves alone, as before.
+    method ReadBySend {chatJid ts} {
+        set before [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {![$self AdvanceOwnRead $chatJid $ts]} return
+        if {[$self PrivateChat $chatJid] ne ""} return
+        set own [expr {[IsMucChatJid $chatJid] ? "" : [jid bare [$client cget -jid]]}]
+        if {![llength [$messagestore inboundRowsBetween $chatJid $before $ts $own 1]]} return
+        if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
+        $self mark_displayed -chat $chatJid -timestamp $ts
+    }
+
+    # Whether this device moved the read point of $chatJid (mark_own_read)
+    # past messages no mark_displayed has read since (chats.tcl Read, which
+    # then reads them though its view moves nothing).
+    method ReadUnmarked {chatJid} { dict exists $LocalReadFrom $chatJid }
 
     # own_id -> held for sends handed to the session and not yet settled:
     # held 1 when the session keeps the stanza for ack or replay (a stream
@@ -6522,8 +6553,8 @@ snit::type tacky_message {
             # chat's other devices learn it through the drafts node's retraction.
             catch {$client chatsync clearDraft $opts(-chat)}
         }
-        # Writing here means we have read what was above.
-        $self AdvanceOwnRead $opts(-chat) $newTs
+        # Writing here means we have read what was above (ReadBySend).
+        $self ReadBySend $opts(-chat) $newTs
 
         if {$stanza eq "" && $status eq "pending"} {
             $self Hold $opts(-chat) $oid $newTs
@@ -6787,7 +6818,7 @@ snit::type tacky_message {
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
-        $self AdvanceOwnRead $chatJid $ts
+        $self ReadBySend $chatJid $ts
         if {$caption ne ""} { catch {$client chatsync clearDraft $chatJid} }
         if {$opts(-url) ne ""} {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
@@ -7027,7 +7058,7 @@ snit::type tacky_message {
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
-        $self AdvanceOwnRead $chatJid $ts
+        $self ReadBySend $chatJid $ts
         catch {$client chatsync clearDraft $chatJid}
         $self AlbumNext $chatJid $oid $ts
         return $ts
@@ -9202,6 +9233,8 @@ snit::type tacky_message {
     tackymethod mark_displayed {args} {
         set args [$self RowArgs $args]
         array set opts $args
+        set readFrom [dict getdef $LocalReadFrom $opts(-chat) ""]
+        dict unset LocalReadFrom $opts(-chat)
         set private [$self PrivateChat $opts(-chat)]
         if {$private eq "mtproto"} { return [$client mtproto Displayed $opts(-chat) $opts(-timestamp)] }
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
@@ -9211,6 +9244,24 @@ snit::type tacky_message {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
+        }
+        # Read up to a message of ours that this device's read passed
+        # received ones to (a send of ours, a view whose newest is ours):
+        # the newest received markable message past where the read point
+        # was is the one marked (XEP-0333 §4.2: the most recent received
+        # message), as a room's marker looks back (RoomDisplayed), unless
+        # this process marked it already (Marked1).
+        if {[dict get $row own_id] ne "" && $readFrom ne ""} {
+            set own [expr {[IsMucChatJid $opts(-chat)] ? "" : [jid bare [$client cget -jid]]}]
+            foreach r [$messagestore inboundRowsBetween $opts(-chat) $readFrom \
+                    $opts(-timestamp) $own $RoomMarkLookback] {
+                if {![RowMarkable $r]} continue
+                set at [dict get $r timestamp]
+                if {$at > [dict getdef $Marked1 $opts(-chat) 0]} {
+                    set row [$messagestore rowAt $opts(-chat) $at]
+                }
+                break
+            }
         }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
         # as it came, which is the origin-id only when the sender made them
@@ -9228,6 +9279,8 @@ snit::type tacky_message {
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
                 && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
             $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId $opts(-chat)
+            set at [dict get $row timestamp]
+            if {$at > [dict getdef $Marked1 $opts(-chat) 0]} { dict set Marked1 $opts(-chat) $at }
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
@@ -9752,7 +9805,11 @@ snit::type tacky_message {
     tackymethod mark_own_read {args} {
         set args [$self RowArgs $args]
         array set opts $args
-        $self AdvanceOwnRead $opts(-chat) $opts(-timestamp)
+        set before [dict get [$messagestore ownRead $opts(-chat)] read_ts]
+        if {[$self AdvanceOwnRead $opts(-chat) $opts(-timestamp)]
+                && ![dict exists $LocalReadFrom $opts(-chat)]} {
+            dict set LocalReadFrom $opts(-chat) $before
+        }
         $client bus publish message:<ReadHere> -jid $opts(-chat)
     }
 
@@ -10085,7 +10142,7 @@ snit::type tacky_message {
             $self FlushHeld $target
             set inserted [dict get [$messagestore store [list $msg]] inserted]
             set ts [lindex $inserted 0]
-            $self HandleInsertion $target $inserted
+            $self HandleInsertion $target $inserted 1
             # Later sends to the chat wait for it (Held), as it would for
             # an earlier one held: it goes when its file is up.
             $self Hold $target $oid $ts
@@ -10150,7 +10207,7 @@ snit::type tacky_message {
             dict set msg attachments [list $share]
         }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
-        $self HandleInsertion $target $inserted
+        $self HandleInsertion $target $inserted 1
         if {$stanza eq "" && $status eq "pending"} {
             $self Hold $target $oid [lindex $inserted 0]
         }

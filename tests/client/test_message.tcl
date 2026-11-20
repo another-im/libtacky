@@ -3564,11 +3564,15 @@ test message-peer-marker-leaves-watermark \
             [expr {[msg_own_read alice@example.com] == $before}]
     } -result {read 1}
 
-test message-own-carbon-marks-read \
-    {a message we sent from another device catches this one up} \
+# XEP-0490 §5.1 (PA1 #2 of the r14 audit): an outgoing message, by carbon or
+# the archive, SHOULD NOT mark the chat displayed. Through 1.2.25 it did.
+test message-own-carbon-leaves-the-chat-unread \
+    {a message we sent from another device (a sent carbon) leaves what was unread above it unread here, and moves no read point} \
     {*}$msg_common -body {
         $::_client conn feed [j message -type chat -id m1 \
             -from alice@example.com/phone { j body -body hi }]
+        set ::evs {}
+        tacky listen message <OwnRead> {apply {{ev} { lappend ::evs [dict get $ev -jid] }}}
         $::_client conn feed [j message -type chat -from $::acc {
             j sent -ns urn:xmpp:carbons:2 {
                 j forwarded -ns urn:xmpp:forward:0 {
@@ -3577,8 +3581,26 @@ test message-own-carbon-marks-read \
                 }
             }
         }]
-        $::_client message messagestore unreadCount alice@example.com
-    } -result 0
+        list [$::_client message messagestore unreadCount alice@example.com] \
+            [msg_own_read alice@example.com] $::evs
+    } -result {1 0 {}}
+
+test message-own-room-echo-from-another-device-leaves-the-room-unread \
+    {a room's copy of a message another device of ours sent (our nick, no send of ours pending) leaves the room's unread messages unread} \
+    {*}$msg_common -body {
+        msg_muc_join room@conf.example.com me
+        $::_client conn feed [j message -type groupchat -id r1 -from room@conf.example.com/bob {
+            j body -body "hi all"
+            j stanza-id -ns urn:xmpp:sid:0 -id s-r1 -by room@conf.example.com
+        }]
+        $::_client conn feed [j message -type groupchat -id r2 -from room@conf.example.com/me {
+            j body -body "from my phone"
+            j stanza-id -ns urn:xmpp:sid:0 -id s-r2 -by room@conf.example.com
+        }]
+        list [llength [msg_store_latest room@conf.example.com?join]] \
+            [$::_client message messagestore unreadCount room@conf.example.com?join] \
+            [msg_own_read room@conf.example.com?join]
+    } -result {2 1 0}
 
 test message-send-marks-read \
     {writing in a chat clears what was unread above} \
@@ -6851,6 +6873,90 @@ proc msg_written_marker_count {element ns} {
     return $n
 }
 
+# PA1 #6 of the r14 audit: a reply (a notification's Reply sends with
+# `message send`) reads the message it answers, as mark_displayed would.
+test message-send-past-a-received-message-sends-its-displayed-marker \
+    {a send that moves the read point past a contact's markable message sends the XEP-0333 displayed for it, once} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        set first [msg_written_marker displayed urn:xmpp:chat-markers:0]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "and more"
+        list $first [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
+    } -result {m1 0}
+
+test message-send-with-nothing-received-above-sends-no-marker \
+    {a send whose read point move passes no message of the contact's sends no displayed marker} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        tacky message mark_own_read -acc $acc -chat alice@example.com \
+            -timestamp [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message mark_displayed -acc $acc -chat alice@example.com \
+            -timestamp [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-send-past-a-received-message-publishes-the-read-point \
+    {a send that moves the read point past a received message with a stanza-id publishes it as our XEP-0490 read point} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id sid-m1 -by $::acc
+        }]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        set out {}
+        foreach st [$::_client conn get_written] {
+            set item [xsearch $st pubsub -ns http://jabber.org/protocol/pubsub \
+                publish @node urn:xmpp:mds:displayed:0 item]
+            if {$item ne ""} {
+                lappend out [xsearch [lindex $item 0] -get @id] \
+                    [xsearch [lindex $item 0] displayed stanza-id -get @id]
+            }
+        }
+        set out
+    } -result {alice@example.com sid-m1}
+
+test message-view-of-our-own-newest-marks-the-contacts-message-above-it \
+    {reading a chat up to our own newest message (one another device sent) marks the newest received markable message above it} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m2 -from $::acc/other \
+                        -to alice@example.com { j body -body "from my phone" }
+                }
+            }
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
+        $::_client conn clear
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp $ts
+        list [msg_written_marker displayed urn:xmpp:chat-markers:0] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {m1 0}
+
 test message-autoreceipt-request \
     {incoming <request> triggers a XEP-0184 received echoing the message id} \
     {*}$msg_common \
@@ -9691,17 +9797,19 @@ test message-mds-fetched-on-ready {a fresh session asks the node and applies wha
     } -result {1 5600000}
 
 
-test message-catchup-own-row-advances-own-read {a message of ours in the archive moves the read point to it: what came before it is read, what follows is not} \
+# XEP-0490 §5.1 (PA1 #2 of the r14 audit); through 1.2.25 the read point
+# moved to the archived message of ours.
+test message-catchup-own-row-moves-no-read-point {a message of ours in the archive, from whatever device, moves no read point: what came before it stays unread} \
     {*}$msg_emit_common \
     -body {
         msg_catchup [dict create complete 1 messages [list \
             [mam_result id ca1 from alice@example.com to $acc stamp 2024-01-01T00:00:00Z body one] \
-            [mam_result id co1 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine] \
+            [mam_result id co1 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine origin_id m-co1] \
             [mam_result id ca2 from alice@example.com to $acc stamp 2024-01-01T00:00:20Z body two]]]
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com] \
             [lmap e [msg_emitted message <OwnRead>] { msg_without_id $e }]
-    } -result {1704067210000000 1 {{-jid alice@example.com -timestamp 1704067210000000}}}
+    } -result {0 2 {}}
 
 test message-catchup-own-row-never-moves-the-read-point-back {paging back through old history of ours leaves a later read point where it is} \
     {*}$msg_emit_common \
