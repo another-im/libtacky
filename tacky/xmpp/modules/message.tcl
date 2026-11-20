@@ -12491,6 +12491,8 @@ snit::type tacky_message {
         if {$tomb ne ""} {
             set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
             if {$v ne ""} { return $v }
+            set v [$self TombstoneOnOwnRow $chatJid $serverId $ts $tsClock $tomb $ids]
+            if {$v ne ""} { return $v }
             return [$self TombstoneRow $chatJid $msgNode $ts $ids $tomb]
         }
         # A 1:1 or PM message of ours: its archive id goes onto our row if
@@ -12531,6 +12533,30 @@ snit::type tacky_message {
         $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
             target_id $serverId target_ts [dict get $known timestamp] \
             moderated_by $by reason $reason]
+        return $dup
+    }
+
+    # An archive tombstone of a 1:1 message of ours whose row never got the
+    # archive's id (its echo or ack lost): the row is found by our own id
+    # (ExtractEnvelopeIds names one only for a stanza from our bare JID),
+    # among our rows alone, and only one holding no other archive id
+    # (RV26 L19). Filed as a row of its own it was the store's duplicate of
+    # ours, and the message stood. "" when there is none.
+    method TombstoneOnOwnRow {chatJid serverId ts tsClock tomb ids} {
+        if {[IsMucChatJid $chatJid]} { return "" }
+        set ownId [lindex $ids 1]
+        if {$ownId eq ""} { return "" }
+        set rowTs [$messagestore ownTargetTs $chatJid $ownId]
+        if {$rowTs eq ""} { return "" }
+        set row [$messagestore rowAt $chatJid $rowTs]
+        if {$row eq "" || [dict get $row server_id] ni [list "" $serverId]} { return "" }
+        set dup [dict create verdict duplicate timestamp $ts \
+            stored_ts $rowTs clock $tsClock sid_filled 0 sealed 0]
+        if {[dict get $row retracted]} { return $dup }
+        set at [dict get $tomb stamp]
+        set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
+        $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
+            target_id $ownId target_ts $rowTs moderated_by "" reason ""]
         return $dup
     }
 

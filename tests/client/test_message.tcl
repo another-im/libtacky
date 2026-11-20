@@ -8119,6 +8119,29 @@ test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
         }
     } -result {{a1 1 {}} {a2 0 {}}}
 
+# Until the fix of RV26 L19 the tombstone of our own 1:1 message whose
+# row never got the archive's id was filed as a row of its own, which the
+# store dropped as a duplicate of ours by own_id: the message stood.
+test message-archive-tombstone-of-our-row-without-its-archive-id-retracts-it \
+    {a XEP-0424 tombstone in our archive for a message of ours whose row has no archive id retracts that row, found by our id; one naming a row of ours that holds another archive id does not} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 1704067100000000 from_jid $acc own_id o-1 origin_id o-1 body "mine"] \
+            [msg_msg timestamp 1704067150000000 from_jid $acc own_id o-2 origin_id o-2 server_id k2 body "kept"]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with t1 2024-01-01T00:00:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-1 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-1
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]] \
+            [mam_result_with t2 2024-01-01T00:01:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-2 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-2
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m own_id] [dict get $m retracted]
+        }
+    } -result {{o-1 1} {o-2 0}}
+
 # The moderator and the reason are the room's word (RV26 M10): its
 # archived moderation broadcast, from the bare room JID, names them; the
 # tombstone in the message's place keeps the author's room/nick as its from,

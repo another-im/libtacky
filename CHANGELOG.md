@@ -401,6 +401,8 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
   a read point of its own, a message of ours moves nothing (M11).
 - A scheduled message another device changed keeps its timestamp here, so
   `schedule edit`, `cancel` and `send_now` by it still find it (L17).
+- Our archive's tombstone of a 1:1 message of ours whose row never got the
+  archive's id retracts that row, found by our own id (L19).
 
 ## 1.2.25 — 2026-11-20
 
