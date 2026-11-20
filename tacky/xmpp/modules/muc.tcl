@@ -3578,6 +3578,7 @@ snit::type tacky_muc {
         if {[info exists Hidden($roomJid)]} { return $none }
         set inRoom [expr {[info exists Rooms($roomJid)] || [info exists SubRooms($roomJid)]}]
         if {[$self SeesRealJids $roomJid] eq "0"} { $self AbsentHideJids $roomJid }
+        $self AbsentExpire $roomJid
         set roster [$self AbsentOf $roomJid]
         set snap [$self SnapshotOf $roomJid]
         if {!$inRoom && ![dict size $roster] && ![dict size $snap]} { return $none }
@@ -3887,16 +3888,38 @@ snit::type tacky_muc {
             catch {set text [[$client store] module_get_text [$client account_id] \
                 muc_people $roomJid]}
             if {$text ne "" && ![catch {dict size $text}]} {
+                # One stored before `seen` was kept is seen now.
+                set now [clock seconds]
                 dict for {k e} $text {
                     if {[catch {
-                        set e [dict merge {jid "" nick "" occupant_id "" affiliation none
-                            subscribed 0 hats {}} $e]
+                        set e [dict merge [list jid "" nick "" occupant_id "" affiliation none \
+                            subscribed 0 hats {} seen $now] $e]
                     }]} continue
                     dict set Absent($roomJid) $k $e
                 }
             }
+            $self AbsentExpire $roomJid
         }
         return $Absent($roomJid)
+    }
+
+    # Someone known by nick alone (no real JID, no occupant id: a
+    # semi-anonymous room without XEP-0421, seen leaving or named by a
+    # list) and not seen for AbsentNickDays is dropped (RV18 M6): nothing
+    # else ever tells us that nick is no longer anyone's, and each nick a
+    # leaver once used stayed for good. 1 when one went.
+    typevariable AbsentNickDays 30
+    method AbsentExpire {roomJid} {
+        if {![info exists Absent($roomJid)]} { return 0 }
+        set cut [expr {[clock seconds] - $AbsentNickDays * 86400}]
+        set out [dict filter $Absent($roomJid) script {k e} {
+            expr {[dict get $e jid] ne "" || [dict get $e occupant_id] ne ""
+                || [dict getdef $e seen 0] >= $cut}
+        }]
+        if {[dict size $out] == [dict size $Absent($roomJid)]} { return 0 }
+        set Absent($roomJid) $out
+        $self AbsentSave $roomJid
+        return 1
     }
 
     proc AbsentEntryKey {e} {
@@ -3936,12 +3959,17 @@ snit::type tacky_muc {
             if {!$make || ($real eq "" && $occId eq "" && $nick eq "")} { return 0 }
             if {[dict size $roster] >= $AbsentMax} { return 0 }
             set e [dict create jid "" nick "" occupant_id "" affiliation none \
-                subscribed 0 hats {}]
+                subscribed 0 hats {} seen 0]
         } else {
             set e [dict get $roster $k]
             dict unset roster $k
         }
         set was $e
+        # Seen now (AbsentExpire); a move of `seen` alone is no change, and
+        # is written at most once a day.
+        set seenWas [dict getdef $e seen 0]
+        set now [clock seconds]
+        dict set e seen $now
         foreach f {jid nick occupant_id} {
             if {[dict getdef $fields $f ""] ne ""} { dict set e $f [dict get $fields $f] }
         }
@@ -3954,8 +3982,9 @@ snit::type tacky_muc {
         }
         set Absent($roomJid) $roster
         set changed [expr {$k eq "" ? [dict exists $roster [AbsentEntryKey $e]]
-            : $e ne $was || ![dict exists $roster [AbsentEntryKey $e]] || $k ne [AbsentEntryKey $e]}]
-        if {$changed} { $self AbsentSave $roomJid }
+            : [dict remove $e seen] ne [dict remove $was seen]
+              || ![dict exists $roster [AbsentEntryKey $e]] || $k ne [AbsentEntryKey $e]}]
+        if {$changed || $now - $seenWas >= 86400} { $self AbsentSave $roomJid }
         return $changed
     }
 

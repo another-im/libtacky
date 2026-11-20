@@ -7530,6 +7530,40 @@ test muc-people-an-absent-member-under-a-hidden-nick-is-the-one-here \
         }
     } -result {{Alice 1} {me 1}}
 
+# RV18 M6: one known by nick alone ages out.
+test muc-people-someone-known-by-nick-alone-ages-out \
+    {an absent entry with neither real JID nor occupant id not seen for 30 days is dropped, from the store too; one seen since, and one with a JID or an id however old, stay} \
+    {*}$muc_people_env -body {
+        set old [expr {[clock seconds] - 31 * 86400}]
+        set stored [dict create \
+            nick:ghost [dict create jid "" nick ghost occupant_id "" affiliation member subscribed 0 hats {} seen $old] \
+            nick:fresh [dict create jid "" nick fresh occupant_id "" affiliation member subscribed 0 hats {} seen [clock seconds]] \
+            nick:legacy [dict create jid "" nick legacy occupant_id "" affiliation member subscribed 0 hats {}] \
+            occ:O1 [dict create jid "" nick idd occupant_id O1 affiliation member subscribed 0 hats {} seen $old] \
+            tybalt@capulet.lit [dict create jid tybalt@capulet.lit nick Tybalt occupant_id "" affiliation member subscribed 0 hats {} seen $old]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] muc_people room@muc.example.com $stored]]
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
+        set keys [lsort [lmap x [dict get [c muc people -jid room@muc.example.com] people] { dict get $x key }]]
+        update idletasks
+        list $keys [lsort [dict keys [muc_people_stored room@muc.example.com]]]
+    } -result {{nick:fresh nick:legacy nick:me occ:O1 tybalt@capulet.lit} {nick:fresh nick:legacy occ:O1 tybalt@capulet.lit}}
+
+test muc-people-a-leave-is-a-sighting \
+    {a member known by nick alone seen leaving again is seen then: the age counts from the last leave} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 0 60000
+        set stored [dict create nick:ghost [dict create jid "" nick ghost occupant_id "" \
+            affiliation member subscribed 0 hats {} seen [expr {[clock seconds] - 29 * 86400}]]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] muc_people room@muc.example.com $stored]]
+        muc_join room@muc.example.com me
+        muc_people_occupant ghost participant
+        muc_people_leave ghost {} member
+        update idletasks
+        expr {[clock seconds] - [dict get [muc_people_stored room@muc.example.com] nick:ghost seen] < 60}
+    } -result 1
+
 # -- person: who sent a message, as one of the room's people ----------------
 
 # An occupant of room@muc.example.com with an occupant id, come or gone.
