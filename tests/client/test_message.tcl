@@ -8981,6 +8981,47 @@ test message-late-bounce-of-an-old-acked-send-changes-nothing \
         list [dict get [msg_row {own_id oid-old}] server_status] $::st
     } -result {{} {}}
 
+# PA1 #13 of the r14 audit: a bounce from our own JID is a bounce too.
+test message-bounce-from-our-own-jid-fails-a-note-to-self \
+    {an error echo from our own bare JID fails the note to self it names, with its condition} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid $acc body "note" \
+            from_jid $acc own_id oid-self server_status pending timestamp [clock microseconds]]]
+        $::_client conn feed [j message -type error -from $acc -to $acc/res -id oid-self {
+            j body -body "note"
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        set r [msg_row {own_id oid-self}]
+        list [dict get $r server_status] [dict get $r fail_reason] \
+            [$::_client message messagestore count $acc]
+    } -result {failed not-acceptable 1}
+
+test message-bounce-with-no-from-fails-the-one-send-of-ours-under-its-id \
+    {an error with no from (our server's) fails the pending send of ours with that id in whatever chat it is; an id of no send of ours fails nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-nf server_status pending timestamp [clock microseconds]]]
+        msg_store [list [msg_msg chat_jid bob@example.com body "yo" \
+            from_jid $acc own_id oid-other server_status pending timestamp [expr {[clock microseconds] + 1}]]]
+        foreach id {oid-nf oid-unknown} {
+            $::_client conn feed [j message -type error -to $acc/res -id $id {
+                j error -type cancel {
+                    j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                }
+            }]
+        }
+        update idletasks
+        list [dict get [msg_row {own_id oid-nf}] server_status] \
+            [dict get [msg_row {own_id oid-other}] server_status] \
+            [$::_client message messagestore count alice@example.com message] \
+            [$::_client message messagestore count $acc message]
+    } -result {failed pending 1 0}
+
 # libtacky #20: a bounce of a message the peer still got. The receipt or
 # marker that names the row clears its failure; a read walk passes a row
 # that never left; a bounce after the peer's receipt fails nothing.

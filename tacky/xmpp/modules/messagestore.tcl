@@ -4285,6 +4285,17 @@ snit::type tacky_messagestore {
     # no row changed (none pending, so nothing to tell). With $acked a row our
     # server already took (server_status '') fails too: a bounce from the
     # peer's side comes after our server's ack.
+    # The chats holding a send of ours under $ownId that a bounce may still
+    # fail: pending, or acked ('') and stamped at $since or later
+    # (message.tcl OwnBounceChat). Since after 1.2.25.
+    method ownIdChats {ownId since} {
+        set since [Int $since]
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+              AND kind='message'
+              AND (server_status='pending' OR (server_status='' AND timestamp >= $since))}
+    }
+
     method markFailed {chatJid ownId reason {acked 0} {text ""}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
                 fail_text=$text

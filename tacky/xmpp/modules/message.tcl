@@ -3205,8 +3205,20 @@ snit::type tacky_message {
         # only within BounceWindowUs of the send: every recipient knows our
         # id, and a bounce of theirs much later must not fail a message
         # long delivered.
-        if {[xsearch $stanza -get @type] eq "error" && !$isOwn} {
+        #
+        # From our own JID too (after 1.2.25, PA1 #13 of the r14 audit): a
+        # note to self the server refused comes back from our bare JID, and
+        # a bounce with no `from` at all is our server's (RFC 6120 §8.1.2.1;
+        # the session fills it with our bare JID). Its chat is the one
+        # holding a send of ours under that id: the self chat, else the one
+        # chat a pending or just acked send of ours with that id is in. The
+        # id is ours, minted at random, and the from is our server's
+        # stamp, which no peer can forge.
+        if {[xsearch $stanza -get @type] eq "error"} {
             set id [xsearch $stanza -get @id]
+            if {$isOwn && $id ne ""} {
+                set chatJid [$self OwnBounceChat $chatJid $id]
+            }
             if {$id ne ""} {
                 set serr [stanza_error $stanza]
                 set condition [dict get $serr condition]
@@ -3289,6 +3301,18 @@ snit::type tacky_message {
     # a phantom 1:1 chat with room@muc beside the real room@muc/nick one.
     # A PM is known by the muc#user <x/> the room adds to it (XEP-0045
     # §7.5) or by the peer's bare JID being a room we know.
+    # The chat of a bounce from our own JID (OnMessage): $selfChat when a
+    # send of ours with that id is there, else the one chat where a send
+    # of ours with that id waits or was acked within BounceWindowUs, else
+    # $selfChat again (a reaction or a correction to ourselves has no row
+    # under its id), which fails nothing that is not there.
+    method OwnBounceChat {selfChat id} {
+        if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
+        set chats [$messagestore ownIdChats $id \
+            [expr {[clock microseconds] - $BounceWindowUs}]]
+        expr {[llength $chats] == 1 ? [lindex $chats 0] : $selfChat}
+    }
+
     method PeerChat {peer stanza} {
         set bare [jid norm [jid bare $peer]]
         set nick [jid resource $peer]
