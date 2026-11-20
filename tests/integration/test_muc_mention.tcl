@@ -119,6 +119,39 @@ namespace eval ::test::muc_mention_int {
             } 10000
             set m [lindex [dict get $row mentions] 0]
             list [dict get $row mentions_me] [dict get $m kind] [expr {[dict get $m occupant_id] eq $occ}] \
-                [dict get $m begin] [dict get $m end]
-        } -result {1 user 1 4 7}
+                [dict get $m begin] [dict get $m end] [llength [dict get $row mentions]]
+        } -result {1 user 1 4 7 1}
+
+    # RV26 H2: an @all with a span goes in both XEP-0513 forms (0.1.0's
+    # direct <mention mentions/>, which mod_apush and readers of 0.1.0 take,
+    # and 0.1.1's markup), and reads back as one mention.
+    test muc-mention-int-an-all-with-a-span-goes-in-both-forms \
+        {romeo, the room's owner, mentions everyone over "@all": the stanza juliet stores carries the 0.1.0 <mention mentions='...#channel'/> and the 0.1.1 markup, and her row has one mention, of her} \
+        -constraints {withServer notOpenfire notMongoose} \
+        -setup { ::test::muc_mention_int::setup } \
+        -cleanup { ::test::muc_mention_int::cleanup } -body {
+            variable ROMEO
+            variable JULIET
+            set room "m0513all-[clock microseconds]@conference.example.local"
+            set c [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            $c muc join -jid $room -nick romeo
+            waitUntil {[$c muc is_joined -jid $room]}
+            wait_call $c muc create_instant -jid $room
+            $jc muc join -jid $room -nick juliet
+            waitUntil {[$jc muc is_joined -jid $room]}
+            waitUntil {[$jc muc occupant -jid $room -nick romeo] ne ""}
+            tacky message send -acc $ROMEO -chat $room?join -body "@all look" \
+                -mentions [list [dict create begin 0 end 4 kind everyone]]
+            set row ""
+            waitUntil {
+                [set row [lindex [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
+                    if {[::test::helpers::msgText $m] ne "@all look"} continue
+                    set m }] 0]] ne ""
+            } 10000
+            set raw [dict getdef $row raw_xml ""]
+            list [dict get $row mentions_me] [lmap m [dict get $row mentions] { dict get $m kind }] \
+                [regexp {<mention[^>]*mentions=.urn:xmpp:mentions:0#channel} $raw] \
+                [regexp {<markup[^>]*urn:xmpp:markup:0} $raw]
+        } -result {1 everyone 1 1}
 }
