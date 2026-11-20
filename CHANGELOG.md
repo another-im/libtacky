@@ -497,6 +497,9 @@ Fixes (the re-review RV26 of 2026-11-20)
   join's history stored before the answer is not read again.
 - An error out of a leave's `<Unavailable>` no longer silences every
   room's `<PeopleChanged>` for the rest of the session (RV26 L12).
+- A caps `ver` starting with `jid:` is refused (RV26 L13): a contact
+  could hold another's own disco#info query (XEP-0115 §5.4, under the
+  key `jid:<full JID>`) until it timed out.
 
 ## 1.2.25 — 2026-11-20
 

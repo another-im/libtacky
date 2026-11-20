@@ -948,6 +948,10 @@ snit::type tacky_caps {
             }
         }
         lassign [$self peerKey $stanza] node ver
+        # A ver of "jid:..." is no hash (base64 has no ':') but the key
+        # JidOnly's queries go under: taken, a peer would hold another's
+        # query until it timed out (RV26 L13).
+        if {[string match jid:* $ver]} return
         # A room occupant's new ver is the occupant's, not the room's: the
         # bare JID is the room, whose answer stays (the TG5B review of
         # 1.2.14, L6).

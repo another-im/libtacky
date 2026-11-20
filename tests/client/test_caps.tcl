@@ -437,6 +437,23 @@ test caps-unknown-hash-of-a-stranger-or-occupant-asks-nothing {a stranger's or a
     c.conn get_written
 } -result {}
 
+# RV26 L13: a sha-1 ver is base64, never "jid:...", the key JidOnly queries go under.
+test caps-a-ver-naming-a-jid-is-refused \
+    {a contact's sha-1 <c ver='jid:...'/> naming another's full JID asks nothing, and that JID's own <c/> under a hash we do not do is still asked at once} {*}$caps_common -body {
+    c roster StoreItem [j item -jid friend@example.com -subscription both]
+    c roster StoreItem [j item -jid victim@example.com -subscription both]
+    c.conn clear
+    c.conn feed [j presence -from friend@example.com/phone {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://example.com -ver jid:victim@example.com/pc
+    }]
+    set first [llength [c.conn get_written]]
+    c.conn feed [j presence -from victim@example.com/pc {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver AAAA
+    }]
+    list $first [lmap st [c.conn get_written] { xsearch $st -get @to }]
+} -result {0 victim@example.com/pc}
+
 # PA2 L10: XEP-0115 §6.1.
 proc caps_own_vers {} {
     lmap st [c.conn get_written] {
