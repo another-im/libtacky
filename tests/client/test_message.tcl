@@ -3407,6 +3407,38 @@ test message-oob-fallback-leaves-the-caption-without-the-url \
         }
     } -result [list {media look} {media {}} [list text "see https://up.example/IMG.jpg"]]
 
+# Until the fix of RV26 L21 any range marked for the OOB went, whatever it
+# covered: caption words every other client shows.
+test message-oob-fallback-hides-only-the-url \
+    {an OOB fallback range hides the body only where its text, trimmed, is the OOB's url: one over the caption's words, a range off by the url's last letters, and a fallback with no child over a captioned body hide nothing} \
+    {*}$msg_common -body {
+        set url https://up.example/IMG.jpg
+        $::_client conn feed [j message -type chat -id og1 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 0 -end 4 }
+        }]
+        $::_client conn feed [j message -type chat -id og2 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 -end 28 }
+        }]
+        $::_client conn feed [j message -type chat -id og3 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob
+        }]
+        $::_client conn feed [j message -type chat -id og4 -from alice@example.com/phone {
+            j body -body "look\n $url "
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 }
+        }]
+        lmap m [msg_store_latest alice@example.com] {
+            set c [dict get $m content]
+            expr {[dict exists $c caption] ? [dict get $c caption] : [dict get $c body]}
+        }
+    } -result [list "look\nhttps://up.example/IMG.jpg" "look\nhttps://up.example/IMG.jpg" "look\nhttps://up.example/IMG.jpg" look]
+
 test message-oob-send-marks-the-url-body-as-its-fallback \
     {a file sent in the clear marks its url body as the fallback of the OOB as of the XEP-0447 share (XEP-0428), and reads back with no caption} \
     {*}$msg_common -body {

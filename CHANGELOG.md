@@ -406,6 +406,8 @@ Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
 - A 1:1 tombstone whose archive id another author's row took from a forged
   live copy takes the id off that row first, as any archive copy does, and
   is no longer lost as its duplicate (L20).
+- An XEP-0428 fallback for jabber:x:oob hides only the url: its range counts
+  when its text, trimmed, is one of the message's OOB urls (L21).
 
 ## 1.2.25 — 2026-11-20
 

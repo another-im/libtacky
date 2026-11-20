@@ -48,7 +48,9 @@ proc reply::parse {msgNode} {
 # A urn:tacky:spans:0 span counts only when it is a hidden link's own
 # ` (href)` (content::spans_fallback), and one naming no <body/> never: the
 # namespace marks nothing else, and any other span would hide words every
-# other client shows.
+# other client shows. Likewise a jabber:x:oob span counts only when its
+# text, trimmed, is one of the message's OOB urls (reply::oob_span, RV26
+# L21): the url a sender put in the body for a reader without OOB.
 proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     set len [string length $body]
     set ranges {}
@@ -56,12 +58,16 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
         set spans [expr {[xsearch $fb -get @for] eq "urn:tacky:spans:0"}]
+        set oob [expr {[xsearch $fb -get @for] eq "jabber:x:oob"}]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
             # Only a childless <fallback/> covers the whole body: one that
             # names a <subject/> alone leaves the body as it is, and a spans
             # fallback naming no <body/> hides nothing.
-            if {!$outside && !$spans && ![llength [dict get $fb children]]} { lappend ranges [list 0 $len] }
+            if {!$outside && !$spans && ![llength [dict get $fb children]]
+                    && (!$oob || [reply::oob_span $msgNode $body 0 $len])} {
+                lappend ranges [list 0 $len]
+            }
             continue
         }
         foreach b $bodies {
@@ -77,6 +83,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             }
             if {$end > $len} { set end $len }
             if {$start >= $end} continue
+            if {$oob && ![reply::oob_span $msgNode $body $start $end]} continue
             if {$outside && ($start != 0 || ![reply::quote_lines [string range $body 0 [expr {$end - 1}]]])} continue
             lappend ranges [list $start $end]
         }
@@ -92,6 +99,17 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         }
     }
     return $merged
+}
+
+# Whether the span [start, end) of `body`, trimmed, is one of the urls of
+# the message's XEP-0066 <x xmlns='jabber:x:oob'/>.
+proc reply::oob_span {msgNode body start end} {
+    set text [string trim [string range $body $start [expr {$end - 1}]]]
+    if {$text eq ""} { return 0 }
+    foreach url [xsearch $msgNode x -ns jabber:x:oob url -gather body] {
+        if {[string trim $url] eq $text} { return 1 }
+    }
+    return 0
 }
 
 # Where a reply's quote ends in `body`, given the `end` its fallback names.
