@@ -455,7 +455,7 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   `happy_eyeballs` was in 1.2.0; the header says so above the struct.
 - Rust: `tacky_crypto::hash::Hash` is `#[non_exhaustive]` (RV26 M8), so a
   `match` on it outside tacky-crypto needs a wildcard arm; the two
-  BLAKE2b variants of 1.2.26 would otherwise have broken an exhaustive one,
+  BLAKE2b variants of 1.3.0 would otherwise have broken an exhaustive one,
   and the next hash will not. The C ABI is unchanged (codes 6 and 7 were
   added). Test: a compile_fail doctest in hash.rs.
 

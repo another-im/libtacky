@@ -464,7 +464,7 @@ snit::type tacky_message {
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
-    # Since 1.2.26 (RV26 M11): 1 once this stream's fetch of the node was
+    # Since 1.3.0 (RV26 M11): 1 once this stream's fetch of the node was
     # answered: its items, or no node (item-not-found and the like); and
     # chat -> the stamp of the newest message of ours a catch-up page holds
     # in a chat with no read point, waiting for that answer

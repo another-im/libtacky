@@ -20,7 +20,7 @@ use crate::Error;
 
 /// The hash functions offered. [`Hash::output_len`] is the digest size.
 ///
-/// Non-exhaustive: more may come (BLAKE2b came in 1.2.26), so a `match`
+/// Non-exhaustive: more may come (BLAKE2b came in 1.3.0), so a `match`
 /// outside this crate needs a wildcard arm and does not compile without
 /// one:
 ///

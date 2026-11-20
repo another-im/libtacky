@@ -367,7 +367,7 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
 /* What tacky_stream_connect dials. Read during the call only. A zeroed
  * config with a domain looks the domain up and requires TLS. The struct
  * has no size or version field: new fields are appended at its end
- * (happy_eyeballs in 1.2.0, 168 to 176 bytes; lang in 1.2.26, 176 to 192
+ * (happy_eyeballs in 1.2.0, 168 to 176 bytes; lang in 1.3.0, 176 to 192
  * bytes on LP64), and a host built against an older tacky_core.h must be
  * rebuilt against the new one, since tacky_stream_connect reads every
  * field this header declares. */
