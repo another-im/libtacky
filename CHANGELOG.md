@@ -459,7 +459,7 @@ Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
   and the next hash will not. The C ABI is unchanged (codes 6 and 7 were
   added). Test: a compile_fail doctest in hash.rs.
 
-Fixes (the re-review RV26 of 2026-11-20)
+Fixes (the re-review RV26 of 2026-11-20: rooms, presence, mentions, caps)
 - Mentions go out in both XEP-0513 forms while readers move to 0.1.1
   (RV26 H2): 0.1.0's `<mention/>` under the message as up to 1.2.25 (a
   person by occupantid or bare jid, a group by `mentions`, with begin and
