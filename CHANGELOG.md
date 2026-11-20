@@ -260,6 +260,11 @@ Tests
   each step of the backoff and then no more, a MUC service's room not; a
   gateway's refused rooms joined at once on its presence coming back and
   on a registration with it, another service's and a destroyed room not.
+- RV26 lane A: test_session_stream (a replaced stream asks once per
+  window, again after it, drops its resume id), test_conn, test_client_conflict,
+  test_session_sasl, test_session_sm, test_session_bind, test_client,
+  test_register, test_roster_push, conn.rs; rig test_connection: two devices
+  on one resource both stay online. Each unit test fails on the old code.
 - test_pins: a pin told again when its message comes later (a quiet
   batch store and live), nothing told for a message no pin names, the
   origin-id published beside the stanza-id and kept from a remote list,
