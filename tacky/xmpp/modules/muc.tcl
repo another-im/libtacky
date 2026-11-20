@@ -3411,10 +3411,10 @@ snit::type tacky_muc {
     }
 
     # Our own XEP-0421 occupant-id in the room, captured from self-presence.
-    # Non-empty iff the room vouches for occupant ids (TrustsOccupantId: it
-    # advertises urn:xmpp:occupant-id:0, or has not answered yet) and
+    # Non-empty iff the room vouches for occupant ids (TrustsOccupantId: its
+    # disco#info answered and advertises urn:xmpp:occupant-id:0) and
     # stamped one on our presence; "" otherwise -- in a room that does not,
-    # an occupant-id is whatever the sender wrote.
+    # or has not answered yet, an occupant-id is whatever the sender wrote.
     tackymethod my_occupant_id {args} {
         set jid [jid norm [dict get $args -jid]]
         if {![$self TrustsOccupantId $jid]} {return ""}
@@ -4572,10 +4572,9 @@ snit::type tacky_muc {
         $self MavStanza $roomJid $stanza
 
         # Our own occupant-id is stable across nick changes, so capture it
-        # once; a stray self-presence without one must not clobber it. First,
-        # as before the room's disco#info answers it is what vouches for the
-        # room's ids (TrustsOccupantId).
-        set trusted [$self TrustsOccupantId $roomJid]
+        # once; a stray self-presence without one must not clobber it. It
+        # vouches for nothing: only the room's disco#info does
+        # (TrustsOccupantId), and OnRoomInfo takes the occupants' ids then.
         set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
         if {$occId ne ""} {
             dict set Rooms($roomJid) myOccupantId $occId
@@ -4586,15 +4585,6 @@ snit::type tacky_muc {
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
         $self NoteOccupant $roomJid $occupant
-
-        # The occupants' ids were withheld until the room vouched for them,
-        # as OnRoomInfo takes them once it answers.
-        if {!$trusted && [$self TrustsOccupantId $roomJid]} {
-            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
-                if {$onick eq $nick} continue
-                $self LearnOccupant $roomJid $occ
-            }
-        }
 
         if {![dict get $Rooms($roomJid) joined]} {
             # First self-presence = join complete
