@@ -193,6 +193,9 @@ snit::type tacky_roster {
     variable client
     # The timer of a get held for the server's own features (OnReady), "".
     variable FeaturesWait ""
+    # 1 when an interruption cut that wait short: the get is owed to the
+    # resumed stream, which no <Ready> announces (RV26 L6).
+    variable Owed 0
     # How long a get at Ready waits for the server's own post-auth features
     # when they may still be coming (PostAuthFeaturesUnknown).
     typevariable FEATURES_WAIT_MS 1500
@@ -205,8 +208,9 @@ snit::type tacky_roster {
         $client iq handler set jabber:iq:roster [mymethod OnPush]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self conn:<Features> [mymethod OnFeatures]
-        $client bus subscribe $self <Disconnect> [mymethod StopWaiting]
-        $client bus subscribe $self <Interrupted> [mymethod StopWaiting]
+        $client bus subscribe $self <Disconnect> [mymethod Forget]
+        $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
     }
 
     destructor {
@@ -227,6 +231,7 @@ snit::type tacky_roster {
     # went to a server that may not version (until 2026-11-20, PA2 L8).
     method OnReady {args} {
         $self StopWaiting
+        set Owed 0
         if {[$self StreamHas urn:xmpp:features:rosterver] || ![$self PostAuthFeaturesUnknown]} {
             $self request
             return
@@ -241,6 +246,22 @@ snit::type tacky_roster {
     method FeaturesCame {} {
         $self StopWaiting
         $self request
+    }
+
+    method OnInterrupted {args} {
+        if {$FeaturesWait ne ""} { set Owed 1 }
+        $self StopWaiting
+    }
+
+    method OnResumed {args} {
+        if {!$Owed} return
+        set Owed 0
+        $self request
+    }
+
+    method Forget {args} {
+        set Owed 0
+        $self StopWaiting
     }
 
     method StopWaiting {args} {

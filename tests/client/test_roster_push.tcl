@@ -199,6 +199,30 @@ test roster-request-bind2-no-features-come-no-ver {a Bind 2 session whose server
         rp_two_bind2_sessions {urn:xmpp:carbons:2 urn:xmpp:csi:0 urn:xmpp:sm:3}
     } -result {0 MISSING 0 MISSING}
 
+test roster-request-held-for-features-survives-an-interruption {a get held for the server's own features when the stream is interrupted is owed: the resumed stream sends it (no <Ready> comes after a resume), and a fresh one sends one get, not two (RV26 L6)} \
+    {*}$roster_common \
+    -body {
+        $::_client.conn set_link {sasl2 1 bind2 1}
+        $::_client.conn set_features {urn:xmpp:carbons:2 urn:xmpp:sm:3}
+        $::_client.conn clear
+        $::_client bus publish <Ready> 0
+        set out [llength [rp_gets]]
+        $::_client bus publish <Interrupted> "read failed"
+        $::_client.conn set_features {urn:xmpp:features:rosterver urn:xmpp:sm:3}
+        $::_client bus publish <Resumed>
+        lappend out [llength [rp_gets]]
+        $::_client bus publish <Resumed>
+        lappend out [llength [rp_gets]]
+        # Interrupted again while held, then a fresh session: one get from it.
+        $::_client.conn set_features {urn:xmpp:carbons:2 urn:xmpp:sm:3}
+        $::_client.conn clear
+        $::_client bus publish <Ready> 0
+        $::_client bus publish <Interrupted> "read failed"
+        $::_client.conn set_features {urn:xmpp:features:rosterver urn:xmpp:sm:3}
+        $::_client bus publish <Ready> 0
+        lappend out [llength [rp_gets]]
+    } -result {0 1 1 1}
+
 test roster-request-first-fetch-sends-empty-ver {with roster versioning and nothing stored, the first fetch says ver="" (2.6.2)} \
     {*}$roster_common \
     -body {
