@@ -12348,6 +12348,11 @@ snit::type tacky_message {
         # for a room, ours for a 1:1 or a PM), never a MUC/Sub copy in ours
         # nor a contact's (gwhistory).
         set tomb [expr {$roomCopy || $gateway || $serverId eq "" ? "" : [ArchiveTombstone $msgNode]}]
+        # A room's tombstone keeps nothing the message said (RV26 M10): a
+        # copy with a body is an occupant's message, whatever it carries.
+        if {$tomb ne "" && [IsRoomChatJid $chatJid] && [xsearch $msgNode body -get body] ne ""} {
+            set tomb ""
+        }
         if {$tomb ne ""} {
             set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
             if {$v ne ""} { return $v }
@@ -12475,7 +12480,7 @@ snit::type tacky_message {
         if {$row eq "" || [dict get $row retracted]} { return $dup }
         set at [dict get $tomb stamp]
         set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
-        lassign [TombstoneModeration $chatJid $tomb] by reason
+        lassign [TombstoneModeration $chatJid $msgNode $tomb] by reason
         $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
             target_id $serverId target_ts [dict get $known timestamp] \
             moderated_by $by reason $reason]
@@ -12487,7 +12492,7 @@ snit::type tacky_message {
     # room's moderator and reason on it, and nothing it said.
     method TombstoneRow {chatJid msgNode ts ids tomb} {
         lassign $ids serverId ownId originId
-        lassign [TombstoneModeration $chatJid $tomb] by reason
+        lassign [TombstoneModeration $chatJid $msgNode $tomb] by reason
         set rawFrom [xsearch $msgNode -get @from]
         set msg [dict create timestamp $ts chat_jid $chatJid \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
@@ -15812,11 +15817,24 @@ proc ArchiveTombstone {msgNode} {
     dict create by [string range $by 0 3071] reason [string range $reason 0 1023] stamp $us
 }
 
-# {moderated_by reason} a tombstone leaves on the row: a room's moderation
-# alone, as a live one (ParseRetraction); nobody moderates a 1:1 or a PM.
-proc TombstoneModeration {chatJid tomb} {
+# {moderated_by reason} a tombstone leaves on the row: a room's word alone,
+# as a live moderation's (ParseRetraction). A tombstone in a message's place
+# keeps its author's room/nick as its from (Prosody's), which an occupant can
+# send as well, so its moderator and reason are nobody's (RV26 M10): the
+# room's archived broadcast of the moderation, from the bare room JID, names
+# them on the row (ApplyRetractVerdict fills a retracted row that names
+# none). Only a tombstone from the bare room JID, moderated by one of the
+# room's own occupants, names them itself. Nobody moderates a 1:1 or a PM.
+proc TombstoneModeration {chatJid msgNode tomb} {
     if {![IsRoomChatJid $chatJid]} { return {"" ""} }
-    list [dict get $tomb by] [dict get $tomb reason]
+    set room [jid norm [regsub {\?join$} $chatJid {}]]
+    set from [xsearch $msgNode -get @from]
+    set by [dict get $tomb by]
+    if {![jid valid $from] || [jid resource $from] ne "" || [jid norm $from] ne $room
+            || $by eq "" || [jid norm [jid bare $by]] ne $room} {
+        return {"" ""}
+    }
+    list $by [dict get $tomb reason]
 }
 
 # Whether a message carries an XEP-0066 <x/> url ExtractAttachments takes

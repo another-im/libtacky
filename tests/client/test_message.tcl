@@ -8119,8 +8119,12 @@ test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
         }
     } -result {{a1 1 {}} {a2 0 {}}}
 
-test message-archive-tombstone-of-a-room-keeps-the-moderator-and-reason \
-    {a room archive's XEP-0425 tombstone, and the legacy moderate:0 one, retract the row with their archive id and keep who moderated and why; one whose message is not stored is stored as a tombstone at its place} \
+# The moderator and the reason are the room's word (RV26 M10): its
+# archived moderation broadcast, from the bare room JID, names them; the
+# tombstone in the message's place keeps the author's room/nick as its from,
+# which an occupant can write too, so it leaves the row retracted and no more.
+test message-archive-tombstone-of-a-room-retracts-and-the-rooms-broadcast-names-the-moderator \
+    {a room archive's XEP-0425 tombstone, and the legacy moderate:0 one, retract the row with their archive id and name nobody; the room's archived broadcast after them names who moderated and why; one whose message is not stored is stored as a tombstone at its place} \
     {*}$msg_common -body {
         set room room@muc.example.com?join
         msg_mam_ingest $room [list \
@@ -8146,12 +8150,57 @@ test message-archive-tombstone-of-a-room-keeps-the-moderator-and-reason \
                     j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
                 }
             }]]]
-        lmap m [$::_client message messagestore rows $room] {
+        set rows [lmap m [$::_client message messagestore rows $room] {
             if {[dict get $m kind] ne "message"} continue
             list [dict get $m server_id] [dict get $m from_jid] [dict get $m retracted] \
                 [dict get $m moderated_by] [dict get $m retract_reason]
+        }]
+        # The room's broadcasts, as Prosody archives them (muc-message-is-historic).
+        msg_mam_ingest $room [list \
+            [mam_result_with r4 2024-01-02T00:00:00Z [j message -type groupchat -from room@muc.example.com -id b1 {
+                j retract -ns urn:xmpp:message-retract:1 -id r1 {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                    j reason -body "spam"
+                }
+            }]] \
+            [mam_result_with r5 2024-01-02T00:00:01Z [j message -type groupchat -from room@muc.example.com -id b2 {
+                j apply-to -ns urn:xmpp:fasten:0 -id r2 {
+                    j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                        j retract -ns urn:xmpp:message-retract:0
+                        j reason -body "old form"
+                    }
+                }
+            }]]]
+        list $rows [lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m moderated_by] [dict get $m retract_reason]
+        }]
+    } -result {{{r1 room@muc.example.com/alice 1 {} {}} {r2 room@muc.example.com/alice 1 {} {}} {r3 room@muc.example.com/bob 1 {} {}}} {{r1 room@muc.example.com/mod spam} {r2 room@muc.example.com/mod {old form}} {r3 {} {}}}}
+
+test message-archive-copy-of-an-occupants-message-names-no-moderator \
+    {an occupant's archived message carrying a XEP-0425 tombstone of its own makes no moderator: with a body it is the message it says, without one a retracted row naming nobody} \
+    {*}$msg_common -body {
+        set room room@muc.example.com?join
+        msg_mam_ingest $room [list \
+            [mam_result_with m1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/eve {
+                j body -body "hello all"
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/owner
+                    j reason -body "eve is right"
+                }
+            }]] \
+            [mam_result_with m2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/eve {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/owner {
+                    j retracted -ns urn:xmpp:message-retract:0 -stamp 2024-01-02T00:00:00Z
+                    j reason -body "said the owner"
+                }
+            }]]]
+        lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m retracted] [dict get $m body] \
+                [dict get $m moderated_by] [dict get $m retract_reason]
         }
-    } -result {{r1 room@muc.example.com/alice 1 room@muc.example.com/mod spam} {r2 room@muc.example.com/alice 1 room@muc.example.com/mod {old form}} {r3 room@muc.example.com/bob 1 room@muc.example.com/mod {}}}
+    } -result {{m1 0 {hello all} {} {}} {m2 1 {} {} {}}}
 
 # A XEP-0461 reply naming such a message by its id attribute finds it too,
 # live and when the reply is stored before its target (the quote is read

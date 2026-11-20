@@ -390,6 +390,11 @@ Tests (the protocol audit fixes)
 Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
 - Our own send in an OTR or Telegram secret chat, or in an encrypted Matrix
   chat, moves the read point to it again, as in 1.2.25 (M9).
+- A room archive's tombstone names no moderator or reason of its own: the
+  room's archived moderation broadcast (from its bare JID) names them, and
+  an occupant's archived message carrying a tombstone with a body is the
+  message it says (M10). Before, an occupant could have its own message
+  read "moderated by X: Y".
 
 ## 1.2.25 — 2026-11-20
 
