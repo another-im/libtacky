@@ -443,6 +443,31 @@ test muc2-leave-stops-the-notifications \
         list $r [llength $::ev(Left)] [llength $::ev(ChannelsChanged)] [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
     } -result {{} 1 0 -}
 
+test muc2-and-another-module-follow-the-same-space-node \
+    {when another module follows the room's space node too, a notification reaches both, and leave drops only muc2's subscription kind} \
+    {*}$m2_env -body {
+        set ::probe {}
+        c pubsub kind probe [list apply {{st} { lappend ::probe [xsearch $st -get @from] }}]
+        c pubsub Remember $ROOM urn:xmpp:spaces:0 probe
+        joined_answer
+        call join -room $ROOM
+        events ChannelsChanged
+        set kinds [lsort [c pubsub subscribedKinds $ROOM urn:xmpp:spaces:0]]
+        set retract [j message -type headline -from $ROOM {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:spaces:0 { j retract -id $::DEV }
+            }
+        }]
+        c.conn feed $retract
+        on leave {apply {{iq p} { ok }}}
+        call leave -room $ROOM
+        c.conn feed $retract
+        set r [list $kinds [llength $::ev(ChannelsChanged)] $::probe \
+            [c pubsub subscribedKinds $ROOM urn:xmpp:spaces:0]]
+        c pubsub kind probe ""
+        set r
+    } -result {{muc2 probe} 1 {proj@muc2.test.example.com proj@muc2.test.example.com} probe}
+
 test muc2-leave-as-the-only-owner \
     {the room's only owner hears why it may not leave} \
     {*}$m2_env -body {

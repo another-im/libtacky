@@ -824,7 +824,7 @@ snit::type tacky_muc2 {
     }
 
     method Forget {room} {
-        catch {$client pubsub Remember $room $NS_SPACES -}
+        catch {$client pubsub ForgetKind $room $NS_SPACES muc2}
         dict unset Joined $room
         dict unset RoomForms $room
     }

@@ -921,7 +921,7 @@ snit::type tacky_spaces {
 
     # A space left or deleted: no longer kept, its notifications not taken.
     method Gone {service node command stanza} {
-        $self Remember $service $node -
+        catch {$client pubsub ForgetKind $service $node spaces}
         $self Unkeep [::tacky::spaces::wire_jid $service $node]
         $self Done $command $stanza
     }

@@ -148,7 +148,10 @@
 # from a (service, node) this account subscribed to, kept in the store
 # (pubsub subscribed S N -> its kind, "" a host's, "-" none): to its kind's
 # handler, else out to the host as <Notification>. Anything else is left
-# to the dispatch chain as before (0).
+# to the dispatch chain as before (0). Several modules may follow the same
+# node (a MUC2 room's space node is both muc2's and spaces'): each kind is
+# kept beside the others and handed every notification; ForgetKind drops
+# one of them, Remember's "-" all.
 
 snit::type tacky_pubsub {
     option -client -readonly yes
@@ -905,6 +908,10 @@ snit::type tacky_pubsub {
 
     # -- the subscriptions this account holds --------------------------------
 
+    # Subs: {service node} -> the kinds kept for it, each a module's (a
+    # word, or a list whose first word names it) or a host's "" (alone:
+    # a module's kind takes its place). The store keeps one {service node
+    # kind} per kind.
     method LoadSubs {} {
         if {$SubsLoaded} return
         set SubsLoaded 1
@@ -916,19 +923,36 @@ snit::type tacky_pubsub {
         foreach entry $text {
             if {[llength $entry] != 3} continue
             lassign $entry service node kind
-            dict set Subs [list $service $node] $kind
+            set key [list $service $node]
+            dict set Subs $key [AddKind [dict getdef $Subs $key {}] $kind]
         }
     }
 
     method SaveSubs {} {
         set text [list]
-        dict for {key kind} $Subs { lappend text [list {*}$key $kind] }
+        dict for {key kinds} $Subs {
+            foreach kind $kinds { lappend text [list {*}$key $kind] }
+        }
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] pubsub $SUBS_KEY $text]]}
     }
 
-    # Keep (or forget, $kind "-") a subscription to $node on $service. A
-    # module's kind wins over a host's "" for the same node.
+    # KINDS with KIND kept: a module's replaces the host's "" and its own
+    # earlier one (by its first word); a host's "" is kept only alone.
+    proc AddKind {kinds kind} {
+        if {$kind eq ""} {
+            return [expr {[llength $kinds] ? $kinds : [list ""]}]
+        }
+        set out [lmap k $kinds {
+            expr {$k eq "" || [lindex $k 0] eq [lindex $kind 0] ? [continue] : $k}
+        }]
+        lappend out $kind
+        return $out
+    }
+
+    # Keep (or forget, $kind "-", every kind of it) a subscription to
+    # $node on $service. A module's kind wins over a host's "" for the
+    # same node; another module's stays beside it.
     method Remember {service node kind} {
         $self LoadSubs
         set key [list [jid norm $service] $node]
@@ -936,32 +960,58 @@ snit::type tacky_pubsub {
             if {![dict exists $Subs $key]} return
             dict unset Subs $key
         } else {
-            if {[dict exists $Subs $key] && ($kind eq "" || [dict get $Subs $key] eq $kind)} return
+            set before [dict getdef $Subs $key {}]
+            set after [AddKind $before $kind]
+            if {$after eq $before} return
             if {![dict exists $Subs $key] && [dict size $Subs] >= $MaxSubscriptions} {
                 jlog warn "pubsub: $MaxSubscriptions subscriptions kept already; $node on $service is not"
                 return
             }
-            dict set Subs $key $kind
+            dict set Subs $key $after
         }
         $self SaveSubs
     }
 
+    # Drop one module's kind of the subscription to $node on $service (by
+    # its first word; "" the host's), the others kept; the subscription
+    # is forgotten with its last kind.
+    method ForgetKind {service node kind} {
+        $self LoadSubs
+        set key [list [jid norm $service] $node]
+        if {![dict exists $Subs $key]} return
+        set name [lindex $kind 0]
+        set before [dict get $Subs $key]
+        set after [lmap k $before { expr {[lindex $k 0] eq $name ? [continue] : $k} }]
+        if {$after eq $before} return
+        if {[llength $after]} { dict set Subs $key $after } else { dict unset Subs $key }
+        $self SaveSubs
+    }
+
     # The kind of our subscription to $node on $service: "" for a host's,
-    # a module's own word, or "-" when we hold none.
+    # a module's own word (the first kept, when several modules follow
+    # it), or "-" when we hold none.
     method subscribed {service node} {
         $self LoadSubs
         set key [list [jid norm $service] $node]
         if {![dict exists $Subs $key]} { return - }
-        return [dict get $Subs $key]
+        return [lindex [dict get $Subs $key] 0]
     }
 
-    # Every {service node kind} kept, for one kind or all.
+    # Every kind kept for $node on $service ({} for none).
+    method subscribedKinds {service node} {
+        $self LoadSubs
+        dict getdef $Subs [list [jid norm $service] $node] {}
+    }
+
+    # Every {service node kind} kept, for one kind (its first word) or all.
     method subscriptionsKept {{kind *}} {
         $self LoadSubs
         set out {}
-        dict for {key k} $Subs {
-            if {$kind ne "*" && $k ne $kind} continue
-            lappend out [list {*}$key $k]
+        dict for {key kinds} $Subs {
+            foreach k $kinds {
+                if {$kind ne "*" && $k ne $kind && [lindex $k 0] ne $kind} continue
+                lappend out [list {*}$key $k]
+            }
         }
         return $out
     }
@@ -980,18 +1030,23 @@ snit::type tacky_pubsub {
     # A notification's part for an unhandled node: to its kind's handler,
     # or out to the host. 1 when it was ours to take.
     method Generic {from node event stanza} {
-        set kind [$self subscribed $from $node]
-        if {$kind eq "-"} { return 0 }
+        set kinds [$self subscribedKinds $from $node]
+        if {![llength $kinds]} { return 0 }
         set sub [lindex [dict get $event children] 0]
         set what [dict get $sub tag]
         # A node deleted takes our subscription with it (§8.4.2).
         if {$what eq "delete"} { $self Remember $from $node - }
         # A kind is a word, or a list whose first word names the handler
-        # (a module keeping what the subscription is about beside it).
-        if {$kind ne "" && [dict exists $KindHandlers [lindex $kind 0]]} {
-            {*}[dict get $KindHandlers [lindex $kind 0]] $stanza
-            return 1
+        # (a module keeping what the subscription is about beside it);
+        # every module following the node hears of it.
+        set handled 0
+        foreach kind $kinds {
+            if {$kind ne "" && [dict exists $KindHandlers [lindex $kind 0]]} {
+                {*}[dict get $KindHandlers [lindex $kind 0]] $stanza
+                set handled 1
+            }
         }
+        if {$handled} { return 1 }
         set items {}
         set retracted {}
         if {$what eq "items"} {
@@ -1128,7 +1183,7 @@ snit::type tacky_pubsub {
         }
         foreach n $held {
             if {![dict exists $Subs [list $service $n]]} {
-                dict set Subs [list $service $n] ""
+                dict set Subs [list $service $n] [list ""]
                 set changed 1
             }
         }
