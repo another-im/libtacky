@@ -111,6 +111,48 @@ namespace eval ::test::muc_hats_int {
             http://example.local/hats#host \
             {{juliet@example.local http://example.local/hats#host}} {} {} 1]
 
+    # Juliet's hats as romeo sees them in $room, {uri title hue} each,
+    # once they say $want (or the last word after a while).
+    proc julietsHatsFull {room want} {
+        variable ROMEO
+        for {set i 0} {$i < 50} {incr i} {
+            set o [[tacky client $ROMEO] muc occupant -jid $room -nick juliet]
+            set h [lmap x [dict getdef $o hats {}] {
+                list [dict get $x uri] [dict get $x title] [dict getdef $x hue ""]
+            }]
+            if {$h eq $want} break
+            after 100
+            update
+        }
+        return $h
+    }
+
+    test muc-hats-int-the-hue-is-worn-changed-and-a-last-hat-destroyed \
+        {the hue reaches the wearer's presence; a hat made again under its URI shows its new title and hue on her; destroyed while it is her only hat, she wears nothing here (ejabberd 26.09 sends no presence for her)} \
+        {*}$common -constraints {withServer notProsody notOpenfire notMongoose} -body {
+            variable ROMEO
+            variable JULIET
+            set c [tacky client $ROMEO]
+            set room [freshRoom]
+            set uri http://example.local/hats#chair
+            wait_call $c muc create_hat -jid $room -uri $uri -title Host -hue 120
+            wait_call $c muc affiliation -jid $room -target $JULIET -affiliation member
+            awaitJoined $JULIET $room juliet
+            wait_call $c muc assign_hat -jid $room -user $JULIET -uri $uri
+            set worn [julietsHatsFull $room [list [list $uri Host 120]]]
+            wait_call $c muc create_hat -jid $room -uri $uri -title Chair -hue 245.5
+            set changed [julietsHatsFull $room [list [list $uri Chair 245.5]]]
+            set listed [lmap h [wait_call $c muc hats -jid $room] {
+                list [dict get $h title] [dict getdef $h hue ""]
+            }]
+            wait_call $c muc destroy_hat -jid $room -uri $uri
+            set gone [julietsHatsFull $room {}]
+            set info [wait_call $c muc room_info -jid $room]
+            list $worn $changed $listed $gone [dict get $info hats] \
+                [expr {[dict get $info hats_hash] ne ""}]
+        } -result [list [list {http://example.local/hats#chair Host 120}] \
+            [list {http://example.local/hats#chair Chair 245.5}] {{Chair 245.5}} {} 1 1]
+
     test muc-hats-int-a-member-may-not-make-hats \
         {juliet, a mere member, is refused the create command in words} \
         {*}$common -body {

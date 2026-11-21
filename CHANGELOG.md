@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+Host-visible
+- XEP-0317 hats (0.3.1): `muc room_info` says `hats` (the room has
+  urn:xmpp:hats:0) and `hats_hash` (its muc#roominfo hats#hash, §2), so a
+  host that keeps a room's hats reads them again when the hash changes.
+  An occupant's hats are told (<Presence>) once the room's disco#info says
+  it has hats, a presence read before that answer included, and hidden
+  once it stops. After our own `destroy_hat` the hat is off every
+  occupant and absent member here at once: ejabberd 26.09 sends no new
+  presence for a wearer whose only hat it was. The same hat twice in one
+  presence (its title in two xml:lang) is one hat. Since 1.3.0.
+
 Tests
+- test_muc_hats: the above, ejabberd's hue='' as no hue; the rig's
+  test_muc_hats checks the hue on the wearer's presence, a hat changed
+  under its URI (title and hue on the presence again) and the destroy of
+  a wearer's only hat.
 - Calls across releases (tests/servers/crossversion.sh): another
   release's checkout runs a call peer (tests/servers/crossversion/peer.tcl
   in its own image, on its own library) and this tree's

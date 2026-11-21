@@ -1632,6 +1632,8 @@
         "features": {"type": "list<string>", "required": true, "doc": "Every feature the room advertises, sorted."},
         "fetched": {"type": "bool", "required": true, "doc": "Whether the room has answered; until it has, every flag is false and every list empty."},
         "form": {"type": "DataForm", "doc": "The whole muc#roominfo form, when the room sent one."},
+        "hats": {"type": "bool", "doc": "Since 1.3.0. urn:xmpp:hats:0 (XEP-0317): the room puts hats on its occupants (Occupant.hats), and its admins and owners run its hats commands (muc hats, create_hat ...)."},
+        "hats_hash": {"type": "string", "doc": "Since 1.3.0. muc#roominfo hats#hash (XEP-0317 §2), \"\" when unsaid: a host that keeps the room's hats or who wears them reads them again when it changes (ejabberd's is a hash of who wears which)."},
         "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
         "lang": {"type": "string", "doc": "muc#roominfo_lang: the room's language."},
         "members_only": {"type": "bool", "required": true, "doc": "muc_membersonly: only members may enter."},

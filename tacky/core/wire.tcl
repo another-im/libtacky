@@ -257,7 +257,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         occupant    {caps {dict {kick bool ban bool make_moderator bool revoke_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool make_member bool make_admin bool make_owner bool unsubscribe bool}} hats {list hat}}
         hat         {hue double}
         muc_invite_link {expires_in int uses_left int}
-        room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
+        room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool hats bool occupants int contacts list form form}
         roster_item {approved bool groups list last_seen int}
         bookmark    {autojoin bool pinned bool}
         sticker_pack {restricted bool held bool stickers {list sticker}}

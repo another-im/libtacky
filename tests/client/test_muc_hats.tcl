@@ -325,3 +325,100 @@ test hats-the-uri-goes-into-the-rooms-hat-selection \
         set vals
     } -result {hats#jid bob@example.com hat u:1}
 
+
+test hats-an-empty-hue-is-no-hue \
+    {ejabberd 26.09 writes hue='' for a hat made without one: the hat has no hue, not an empty one} \
+    {*}$hats_env -body {
+        hats_join [list http://jabber.org/protocol/muc $HATS_NS]
+        c.conn feed [j presence -from $::ROOM/alice {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+            j hats -ns $::HATS_NS { j hat -uri u:host -title Host -hue "" }
+        }]
+        hats_of alice
+    } -result {{uri u:host title Host}}
+
+test hats-one-hat-per-uri \
+    {the same hat twice (its title in two xml:lang, XEP-0317 3.1) is shown once, the first} \
+    {*}$hats_env -body {
+        hats_join [list http://jabber.org/protocol/muc $HATS_NS]
+        c.conn feed [j presence -from $::ROOM/alice {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+            j hats -ns $::HATS_NS {
+                j hat -uri u:host -title Host -hue 10 @xml:lang en
+                j hat -uri u:host -title Gastgeber -hue 10 @xml:lang de
+                j hat -uri u:guest -title Guest
+            }
+        }]
+        hats_of alice
+    } -result {{uri u:host title Host hue 10} {uri u:guest title Guest}}
+
+test hats-shown-once-the-room-says-it-has-them \
+    {a presence read before the room's disco#info answered keeps its hats back, and they are told (<Presence>) once the answer says urn:xmpp:hats:0} \
+    {*}$hats_env -body {
+        c muc join -jid $ROOM -nick me
+        set q ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "iq"
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+                set q $st
+            }
+        }
+        c.conn feed [hats_presence alice {{u:host Host 200}}]
+        set before [hats_of alice]
+        set ::seen NONE
+        set tag [tacky listen muc <Presence> [list apply {{a} {
+            if {[dict get $a -nick] eq "alice"} { set ::seen [dict getdef [dict get $a -occupant] hats ""] }
+        }}]]
+        c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Room
+                j feature -var http://jabber.org/protocol/muc
+                j feature -var $::HATS_NS
+            }
+        }]
+        tacky unlisten $tag
+        list $before $::seen [hats_of alice]
+    } -result {NONE {{uri u:host title Host hue 200}} {{uri u:host title Host hue 200}}}
+
+test hats-a-destroyed-hat-leaves-its-wearers \
+    {once our destroy completes the hat is off every occupant here, told as <Presence>, though the room sends no presence for a wearer whose only hat it was (ejabberd 26.09)} \
+    {*}$hats_env -body {
+        hats_join [list http://jabber.org/protocol/muc $HATS_NS]
+        c.conn feed [hats_presence alice {{u:host Host}}]
+        c.conn feed [hats_presence bob {{u:host Host} {u:guest Guest}}]
+        set ::seen {}
+        set tag [tacky listen muc <Presence> [list apply {{a} {
+            lappend ::seen [dict get $a -nick] [dict getdef [dict get $a -occupant] hats NONE]
+        }}]]
+        c muc destroy_hat -jid $ROOM -uri u:host {*}[capture]
+        answer_command [last_command] {
+            j command -ns $::CMD_NS -node urn:xmpp:hats:commands:destroy -status completed
+        }
+        tacky unlisten $tag
+        list [hats_of alice] [hats_of bob] [lsort -stride 2 $::seen]
+    } -result {NONE {{uri u:guest title Guest}} {alice NONE bob {{uri u:guest title Guest}}}}
+
+test hats-room-info-says-hats-and-their-hash \
+    {room_info has hats (urn:xmpp:hats:0) and hats_hash (muc#roominfo hats#hash, XEP-0317 2)} \
+    {*}$hats_env -body {
+        c muc join -jid $ROOM -nick me
+        set q ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "iq"
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+                set q $st
+            }
+        }
+        c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Room
+                j feature -var $::HATS_NS
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/muc#roominfo }
+                    j field -var hats#hash -type text-single { j value -body d0f8d96e }
+                }
+            }
+        }]
+        set i [c muc room_info -jid $ROOM]
+        list [dict get $i hats] [dict get $i hats_hash]
+    } -result {1 d0f8d96e}

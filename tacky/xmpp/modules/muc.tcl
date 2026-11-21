@@ -1023,6 +1023,7 @@ snit::type tacky_muc {
             return
         }
         set trusted [$self TrustsOccupantId $roomJid]
+        set hadHats [$self HasHats $roomJid]
         dict set Rooms($roomJid) info $info
         $self ReservedNodeGone $roomJid
         if {![info exists Hidden($roomJid)]} {
@@ -1037,6 +1038,15 @@ snit::type tacky_muc {
         if {!$trusted && [$self TrustsOccupantId $roomJid]} {
             dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
                 $self LearnOccupant $roomJid $occ
+                $self emit muc <Presence> -jid $roomJid -nick $onick \
+                    -occupant [$self WithCaps $roomJid $occ]
+            }
+        } elseif {$hadHats != [$self HasHats $roomJid]} {
+            # Their hats likewise (XEP-0317 §2: a room that says
+            # urn:xmpp:hats:0): shown once it says so, a presence read
+            # before the answer included, and hidden once it stops.
+            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+                if {![llength [dict getdef $occ hats {}]]} continue
                 $self emit muc <Presence> -jid $roomJid -nick $onick \
                     -occupant [$self WithCaps $roomJid $occ]
             }
@@ -1245,6 +1255,8 @@ snit::type tacky_muc {
             moderation [expr {"urn:xmpp:message-moderate:1" in $f
                               || "urn:xmpp:message-moderate:0" in $f}] \
             archived [expr {"urn:xmpp:mam:2" in $f}] \
+            hats [expr {"urn:xmpp:hats:0" in $f}] \
+            hats_hash [lindex [$self RoomInfoField $form hats#hash] 0] \
             occupants $occupants \
             lang [lindex [$self RoomInfoField $form muc#roominfo_lang] 0] \
             contacts [$self RoomInfoField $form muc#roominfo_contactjid] \
@@ -7043,12 +7055,55 @@ snit::type tacky_muc {
                 return
             }
         }
+        if {$name eq "destroy"} {
+            $self HatGone $room [dict get $values hats#uri]
+        }
         if {$name in {list list-assigned}} {
             set out [::tacky::hats::wire [::tacky::hats::parse_form [dict get $stage form]]]
         } else {
             set out [join [lmap n [dict get $stage notes] {dict get $n text}] "\n"]
         }
         if {$command ne ""} { {*}$command $out }
+    }
+
+    # A hat we destroyed, taken off everyone here (XEP-0317 §3.3: it goes
+    # from every JID that wore it). The room is to send each wearer's
+    # presence again, but ejabberd 26.09 leaves out a wearer whose only
+    # hat it was, who would wear it here until their next presence: the
+    # occupants are told again (<Presence>) and the absent lose it
+    # (<PeopleChanged>), whatever the room sends after.
+    method HatGone {room uri} {
+        if {[info exists Rooms($room)]} {
+            dict for {nick occ} [dict get $Rooms($room) occupants] {
+                set hats [dict getdef $occ hats {}]
+                set kept [lmap h $hats {
+                    if {[dict get $h uri] eq $uri} continue
+                    set h
+                }]
+                if {[llength $kept] == [llength $hats]} continue
+                dict set occ hats $kept
+                dict set Rooms($room) occupants $nick $occ
+                $self emit muc <Presence> -jid $room -nick $nick \
+                    -occupant [$self WithCaps $room $occ]
+            }
+        }
+        set roster [$self AbsentOf $room]
+        set changed 0
+        dict for {k e} $roster {
+            set hats [dict getdef $e hats {}]
+            set kept [lmap h $hats {
+                if {[dict get $h uri] eq $uri} continue
+                set h
+            }]
+            if {[llength $kept] == [llength $hats]} continue
+            dict set roster $k hats $kept
+            set changed 1
+        }
+        if {$changed} {
+            set Absent($room) $roster
+            $self AbsentSave $room
+            $self PeopleChanged $room
+        }
     }
 
     method Refuse {onerror text} {

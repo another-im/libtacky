@@ -20,7 +20,7 @@
 #                                          {uri U title T hue H lang L}; a hat
 #                                          with no uri or no title is left out,
 #                                          a hue not a number in [0, 360) reads "";
-#                                          at most 32 are read
+#                                          one per uri (the first), at most 32
 #   ::tacky::hats::build HATS           -> the <hats/> node of such a list
 #   ::tacky::hats::wire HATS            -> HATS as the wire's Hat objects: lang
 #                                          dropped, an empty hue left out
@@ -84,6 +84,10 @@ proc ::tacky::hats::parse {presence} {
             set uri [dict getdef $a uri ""]
             set title [dict getdef $a title ""]
             if {$uri eq "" || $title eq ""} continue
+            # One hat once: the same URI again (its title in another
+            # xml:lang, §3.1) is the same hat.
+            if {[info exists seen($uri)]} continue
+            set seen($uri) 1
             lappend out [dict create uri $uri title $title \
                 hue [Hue [dict getdef $a hue ""]] lang [Lang $a]]
         }
