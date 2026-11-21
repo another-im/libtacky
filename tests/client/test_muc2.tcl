@@ -644,15 +644,29 @@ test muc2-hats-lists-positions-and-permissions \
     } -result {{uri https://ns.another.im/muc2/hat/moderator title Moderator position 5000 permissions {kick pin} hue 200}}
 
 test muc2-create-hat-fills-the-muc2-fields \
-    {create_hat completes the room's create form with the title, the permissions as a list and MUC2's position and flags, and answers the room's note} \
+    {create_hat completes the room's create form with the title, the permissions as a list and MUC2's position and flags, and answers the hat's URI from the room's result form} \
     {*}$m2_env -body {
         hat_command urn:xmpp:hats:commands:create {hats#title text-single hats#uri text-single
             muc2#hat_permissions list-multi muc2#hat_position text-single muc2#hat_mentionable boolean} \
-            { j note -type info -body {Hat created} }
+            {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:hats:commands }
+                    j field -var hats#uri { j value -body https://ns.another.im/muc2/hat/0123456789abcdef }
+                }
+                j note -type info -body {Hat created}
+            }
         set r [call create_hat -room $ROOM -title Dev -permissions {send pin} -position 300 -mentionable 1]
         list $r [dict get $::hat_submit hats#title] [dict get $::hat_submit muc2#hat_permissions] \
             [dict get $::hat_submit muc2#hat_position] [dict get $::hat_submit muc2#hat_mentionable]
-    } -result {{Hat created} Dev {send pin} 300 1}
+    } -result {https://ns.another.im/muc2/hat/0123456789abcdef Dev {send pin} 300 1}
+
+test muc2-create-hat-without-a-result-form-answers-the-uri-asked-for \
+    {a room that completes create with a note alone answers the -uri given} \
+    {*}$m2_env -body {
+        hat_command urn:xmpp:hats:commands:create {hats#title text-single hats#uri text-single} \
+            { j note -type info -body {Hat created} }
+        call create_hat -room $ROOM -title Ops -uri urn:example:ops
+    } -result urn:example:ops
 
 # -- invites -----------------------------------------------------------------------------
 

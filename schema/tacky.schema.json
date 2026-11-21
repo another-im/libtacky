@@ -10483,7 +10483,7 @@
             "uri": {"type": "string", "doc": "Its URI; the room mints one when empty."}
           },
           "reply": "string",
-          "notes": "Answers the room's note."
+          "notes": "Answers the hat's URI: the one the room's result form names (hats#uri), else the one asked for. Giving, taking and destroying a hat are muc assign_hat, unassign_hat and destroy_hat on the room's JID, which take MUC2's rooms as any XEP-0317 room."
         },
         "delete_channel": {
           "kind": "request",

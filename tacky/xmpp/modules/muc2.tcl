@@ -57,7 +57,10 @@ if 0 {
                                             -> Muc2Overwrites
         muc2 hats -room R                    -> list of Muc2Hat (XEP-0317 list)
         muc2 create_hat -room R -title T ?-uri? ?-hue? ?-permissions?
-            ?-position? ?-mentionable? ?-hoist? -> the room's note
+            ?-position? ?-mentionable? ?-hoist? -> the hat's URI (the
+            room's result form's hats#uri, else the one asked for); giving,
+            taking and destroying hats are muc's assign_hat, unassign_hat
+            and destroy_hat on the room's JID
         muc2 invite -room R ?-channel? ?-expire? ?-uses? ?-grant? ?-hats?
             ?-label?                         -> Muc2Invite (XEP-0488 <request/>)
         muc2 invites -room R                 -> list of Muc2Invite
@@ -1236,9 +1239,30 @@ snit::type tacky_muc2 {
         }
         if {$name eq "list"} {
             $self Reply $command [$self HatRows $form]
+        } elseif {$name eq "create"} {
+            $self Reply $command [$self CreatedHat $form $values [dict get $stage notes]]
         } else {
             $self Reply $command [join [lmap n [dict get $stage notes] {dict get $n text}] "\n"]
         }
+    }
+
+    # The URI of a hat create made: the room's result form's hats#uri (the
+    # service's answer), else the one we asked for, else one a note names.
+    method CreatedHat {form values notes} {
+        if {$form ne ""} {
+            foreach f [dict getdef $form fields {}] {
+                if {[dict get $f var] eq "hats#uri" && [lindex [dict get $f value] 0] ne ""} {
+                    return [lindex [dict get $f value] 0]
+                }
+            }
+        }
+        if {[dict exists $values hats#uri] && [dict get $values hats#uri] ne ""} {
+            return [dict get $values hats#uri]
+        }
+        foreach n $notes {
+            if {[regexp {[a-z][a-z0-9+.-]*://\S+} [dict get $n text] uri]} { return $uri }
+        }
+        return ""
     }
 
     method HatRows {form} {
