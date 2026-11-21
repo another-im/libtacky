@@ -29,4 +29,15 @@ test mucservice-eviction-counts-every-occupant-without-a-session {with -max-occu
     lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
 } -result {Mod P2 Romeo}
 
+test mucservice-notify-message-keeps-the-backends-nick-and-may-come-from-the-room {notify message keeps a backend's own XEP-0172 nick (a post's signature) instead of adding the author's; with no MID it is the room's own message from the bare room JID with no occupant id} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:9 {nick News}
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H message $R1 tg:9 [j message { j body -body post; j nick -ns http://jabber.org/protocol/nick -body Alice }] -id 5
+    set a [lindex [gather] 0]
+    tacky::xmpp::mucservice notify $::H message $R1 "" [j message -id s1 { j body -body "theme changed" }] -id 6
+    set b [lindex [gather] 0]
+    list [attr $a from] [xsearch $a nick -gather body] [attr $b from] [attr $b id] [sid $b] [llength [xsearch $b occupant-id]]
+} -result {r1@muc.example.test/News Alice r1@muc.example.test s1 6 0}
+
 cleanupTests

@@ -10,7 +10,7 @@
 namespace eval ::tacky::xmpp::mucservice {}
 
 # What a client may not say for the room: removed before reflection.
-proc ::tacky::xmpp::mucservice::Strip {room kids} {
+proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_SID
     variable NS_OCC
     variable NS_USER
@@ -22,7 +22,8 @@ proc ::tacky::xmpp::mucservice::Strip {room kids} {
         set ns [dict get $c ns]
         set tag [dict get $c tag]
         if {$tag eq "stanza-id" && $ns eq $NS_SID && [Bare [Attr $c by]] eq $room} continue
-        if {$ns in [list $NS_OCC $NS_USER $NS_HATS $NS_NICK]} continue
+        if {$ns in [list $NS_OCC $NS_USER $NS_HATS]} continue
+        if {$ns eq $NS_NICK && !$keepnick} continue
         if {$tag eq "delay" && $ns eq $NS_DELAY} continue
         lappend out $c
     }
@@ -540,6 +541,25 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     variable NS_DELAY
     if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
     set room [RoomOf $k]
+    if {$mid eq ""} {
+        # the room's own message (a service notice): from the bare room JID,
+        # no occupant, in the room's order
+        set kids [Strip $room [Getd $stanza children] 1]
+        set out [dict create tag message ns "" body "" tail "" \
+            attrs [dict create type groupchat from $room] children $kids]
+        if {[Attr $stanza id] ne ""} { dict set out attrs id [Attr $stanza id] }
+        set sid [Getd $opts -id]
+        if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
+        set stamp [Getd $opts -stamp]
+        if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
+            dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
+        }
+        foreach to [Sessions $k] {
+            dict set out attrs to $to
+            Send $H $out
+        }
+        return
+    }
     set m ""
     if {[Getd $opts -nick] ne ""} {
         set m [dict create mid $mid nick [dict get $opts -nick]]
@@ -553,12 +573,16 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     }
     set nick [RGet $k [list occ $mid nick]]
     set oid [OccupantId $H $room $mid]
-    set kids [Strip $room [Getd $stanza children]]
+    # the backend's own XEP-0172 nick (a post's signature) is kept; the
+    # author's room nick is added only when it gave none
+    set kids [Strip $room [Getd $stanza children] 1]
     set out [dict create tag message ns "" body "" tail "" \
         attrs [dict create type groupchat from $room/$nick] children $kids]
     if {[Attr $stanza id] ne ""} { dict set out attrs id [Attr $stanza id] }
     dict lappend out children [j occupant-id -ns $NS_OCC -id $oid]
-    if {[llength [xsearch $stanza body]]} { dict lappend out children [j nick -ns $NS_NICK -body $nick] }
+    if {[llength [xsearch $stanza body]] && ![llength [xsearch $stanza nick -ns $NS_NICK]]} {
+        dict lappend out children [j nick -ns $NS_NICK -body $nick]
+    }
     set sid [Getd $opts -id]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     set stamp [Getd $opts -stamp]
