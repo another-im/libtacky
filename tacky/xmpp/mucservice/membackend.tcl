@@ -11,7 +11,8 @@
 #   tacky::xmpp::mucservice::mem room M ROOM ?INFO?   make or update a room (INFO
 #       merged into its info: name description subject lang public membersonly
 #       moderated anonymity allowpm allowinvites changesubject maxhistory
-#       features forms roominfo password locknicks)
+#       features forms roominfo password locknicks undiscoverable: a room
+#       refused to disco when serve's -context 1 says the purpose)
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
 #       an XMPP member's affiliation (none forgets it)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
@@ -39,7 +40,7 @@ namespace eval ::tacky::xmpp::mucservice::mem {
     variable DEFAULT_INFO {
         name "" description "" subject "" subject_nick "" lang "" public 1 membersonly 0 moderated 0
         anonymity semi allowpm none allowinvites 0 changesubject 0 maxhistory 50
-        features {} forms {} roominfo {} password "" locknicks 0
+        features {} forms {} roominfo {} password "" locknicks 0 undiscoverable 0
     }
     variable ARCHIVED {message correct retract subject reaction}
 }
@@ -208,9 +209,10 @@ proc ::tacky::xmpp::mucservice::mem::R {m room} {
 
 # -- the methods ---------------------------------------------------------------------------
 
-proc ::tacky::xmpp::mucservice::mem::M_room {m room viewer} {
+proc ::tacky::xmpp::mucservice::mem::M_room {m room viewer {ctx {}}} {
     set r [R $m $room]
     set info [dict get $r info]
+    if {[G $info undiscoverable 0] && [G $ctx purpose] in {disco items}} { Fail item-not-found "No such room." }
     set av [dict get $r avatar]
     if {[G $av data] ne ""} {
         dict set info avatar_hash [binary encode hex [::tacky::crypto::digest sha-1 [binary decode base64 [dict get $av data]]]]
@@ -336,7 +338,7 @@ proc ::tacky::xmpp::mucservice::mem::M_history {m room viewer q} {
     dict create messages $msgs complete $complete count [llength $all]
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza} {
+proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
     variable M
     variable ARCHIVED
     set r [R $m $room]
@@ -430,7 +432,7 @@ proc ::tacky::xmpp::mucservice::mem::M_destroy {m room actor alt reason} {
     return
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason} {
+proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason {ctx {}}} {
     variable M
     set r [R $m $room]
     if {[G $r {info membersonly} 0] && ![dict exists $r members [Bare $invitee]]} {
@@ -439,7 +441,7 @@ proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason} {
     return
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason} {
+proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}} {
     variable M
     set r [R $m $room]
     set all [dict get $r archive]

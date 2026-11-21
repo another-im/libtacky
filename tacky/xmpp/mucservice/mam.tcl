@@ -51,7 +51,7 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
         set viewer [Bare $from]
         CheckHold $H $viewer
         set k [K $H $room $viewer]
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose mam from $from]]
         set me [Standing $H $k $from]
         set aff [dict get $me affiliation]
         if {$aff eq "outcast"} { Fail forbidden -text "You are banned from this room." }

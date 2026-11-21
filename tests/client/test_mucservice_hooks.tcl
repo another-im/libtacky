@@ -143,4 +143,19 @@ test mucservice-destroy-presence-says-110-to-the-receivers-own-occupant {the una
     list [attr $a from] [codes $a] [lsort [lmap n $out { expr {[dict get $n tag] eq "presence" ? [list [attr $n from] [codes $n]] : [continue]} }]]
 } -result {r1@muc.example.test/Romeo 110 {{r1@muc.example.test/Boss 110} {r1@muc.example.test/Romeo 110}}}
 
+test mucservice-context-tells-the-backend-why-and-who {with -context 1 the backend's room gets {purpose P from FULLJID} (disco refused for an unlisted room while the join is let in) and post its sender's full JID; without it the calls are as before} {*}$common -body {
+    up -context 1
+    tacky::xmpp::mucservice::mem room $::M $R1 {undiscoverable 1}
+    set d [lindex [iq get $ROMEO $R1 $DI] 0]
+    set j [codes [lindex [to [enter $ROMEO Romeo] $ROMEO] end-1]]
+    say $ROMEO hi c1
+    set rooms [lmap c [tacky::xmpp::mucservice::mem calls $::M room] { dict get [lindex $c 3] purpose }]
+    set post [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M post] 0] end]
+    cleanup
+    up
+    enter $ROMEO Romeo
+    set plain [llength [lindex [tacky::xmpp::mucservice::mem calls $::M room] 0]]
+    list [condition $d] $j $rooms $post $plain
+} -result {{cancel item-not-found} 110 {disco join} {from romeo@example.test/a} 3}
+
 cleanupTests

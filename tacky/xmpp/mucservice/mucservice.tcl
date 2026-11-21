@@ -16,7 +16,7 @@
 #   tacky::xmpp::mucservice serve H BACKEND ?-scope shared|user? ?-match CMD?
 #           ?-occupant-key BYTES? ?-history-default 20? ?-history-max 50?
 #           ?-max-occupants 0? ?-backend-timeout 30000? ?-name NAME?
-#           ?-mam-max 100? ?-occupant-id CMD?
+#           ?-mam-max 100? ?-occupant-id CMD? ?-context 0?
 #       makes H a MUC service: takes H's message and presence handlers and
 #       its iq routes for muc#admin, muc#owner, mam:2, ping, vcard-temp,
 #       message-moderate:1, disco#info and disco#items, keeping what was
@@ -25,7 +25,10 @@
 #       viewer's room apart (a gateway's per-account projection); -match is
 #       `{*}CMD ROOMJID -> 0|1`, which local@D are rooms (default: all);
 #       -max-occupants bounds the occupants shown without a session (0: no
-#       bound), the least recently active going first
+#       bound), the least recently active going first; -context 1 gives
+#       the backend's room, post, invite and moderate one more argument,
+#       a dict: {purpose join|disco|items|message|admin|owner|mam|vcard|refresh
+#       from FULLJID} for room, {from FULLJID} for the others
 #   tacky::xmpp::mucservice unserve H
 #       the handlers and routes as they were before serve; every room's state
 #       forgotten (nothing sent)
@@ -139,6 +142,7 @@ namespace eval ::tacky::xmpp::mucservice {
     variable Defaults {
         -scope shared -match "" -occupant-key "" -history-default 20 -history-max 50
         -max-occupants 0 -backend-timeout 30000 -name "" -mam-max 100 -occupant-id ""
+        -context 0
     }
     # The recent messages' authors a room keeps (corrections, retractions).
     variable RECENT_MAX 500
@@ -239,6 +243,13 @@ proc ::tacky::xmpp::mucservice::IsRoom {H room} {
         return 0
     }
     return [expr {$ok ? 1 : 0}]
+}
+
+# The CONTEXT argument a -context 1 backend gets last on room, post,
+# invite and moderate: {} (no argument) for an older backend.
+proc ::tacky::xmpp::mucservice::Cx {H args} {
+    if {![Opt $H -context]} { return {} }
+    list $args
 }
 
 # The room's key: the room (shared scope) or {viewer room} (user scope).
@@ -608,6 +619,8 @@ proc ::tacky::xmpp::mucservice::api::Serve {H backend args} {
         dict set o $kk $v
     }
     if {[dict get $o -scope] ni {shared user}} { Arg "-scope must be shared or user" }
+    if {![string is boolean -strict [dict get $o -context]]} { Arg "-context: expected boolean" }
+    dict set o -context [expr {[dict get $o -context] ? 1 : 0}]
     foreach kk {-history-default -history-max -max-occupants -backend-timeout -mam-max} {
         set v [dict get $o $kk]
         if {![string is entier -strict $v] || $v < 0} { Arg "$kk: expected a non-negative integer but got \"$v\"" }

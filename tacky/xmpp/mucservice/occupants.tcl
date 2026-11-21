@@ -228,7 +228,7 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     if {$nick eq "" || ![NickOk $room $nick]} {
         Fail jid-malformed -text "Join the room as room@domain/nick."
     }
-    set info [V $H room $room $viewer]
+    set info [V $H room $room $viewer {*}[Cx $H purpose join from $from]]
     RSet $k info $info
     set password [xsearch $x password -get body]
     set a [V $H admit $room $from $nick [dict create password $password]]

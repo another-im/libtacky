@@ -49,7 +49,7 @@ proc ::tacky::xmpp::mucservice::DiscoInfoing {H req room node} {
         set viewer [Bare $from]
         CheckHold $H $viewer
         set k [K $H $room $viewer]
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose disco from $from]]
         set nick [jid resource [Attr $req to]]
         set qattrs [expr {$node ne "" ? [list -node $node] : {}}]
         if {$nick ne ""} {
@@ -151,7 +151,7 @@ proc ::tacky::xmpp::mucservice::DiscoItemsing {H req room} {
     IqGuard $H $req {
         set viewer [Bare [Attr $req from]]
         CheckHold $H $viewer
-        V $H room $room $viewer
+        V $H room $room $viewer {*}[Cx $H purpose items from [Full [Attr $req from]]]
         # no occupant listing (XEP-0045 6.5 allows an empty answer)
         tacky::xmpp::component reply $H $req [j query -ns $NS_DISCO_ITEMS]
     }

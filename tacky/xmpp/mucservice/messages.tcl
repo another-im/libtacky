@@ -94,10 +94,10 @@ proc ::tacky::xmpp::mucservice::MessageIn {H room viewer node} {
 }
 
 # The room's info, fetched when no join brought it.
-proc ::tacky::xmpp::mucservice::Info {H k viewer} {
+proc ::tacky::xmpp::mucservice::Info {H k viewer {purpose message} {from ""}} {
     set info [RGet $k info]
     if {$info eq ""} {
-        set info [V $H room [RoomOf $k] $viewer]
+        set info [V $H room [RoomOf $k] $viewer {*}[Cx $H purpose $purpose from $from]]
         if {[dict size [RGet $k sessions]]} { RSet $k info $info }
     }
     return $info
@@ -118,7 +118,7 @@ proc ::tacky::xmpp::mucservice::Sender {H k from} {
     if {$m eq "" || [Getd $m affiliation] ni {owner admin member}} {
         Fail not-acceptable -text "You are not in this room: join it first."
     }
-    set info [Info $H $k [Bare $from]]
+    set info [Info $H $k [Bare $from] message $from]
     set e [Entry $m $info 1]
     set mid [Getd $m mid [Bare $from]]
     dict create mid $mid nick [dict get $e nick] role [dict get $e role] \
@@ -156,7 +156,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     variable NS_NICK
     set room [RoomOf $k]
     set who [Sender $H $k $from]
-    set info [Info $H $k [Bare $from]]
+    set info [Info $H $k [Bare $from] message $from]
     set kind [Kind $node]
     set role [dict get $who role]
     set mid [dict get $who mid]
@@ -188,7 +188,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }
     dict lappend out children [j occupant-id -ns $NS_OCC -id $oid]
     if {$kind in {message correct}} { dict lappend out children [j nick -ns $NS_NICK -body [dict get $who nick]] }
-    set r [V $H post $room $mid $kind $out]
+    set r [V $H post $room $mid $kind $out {*}[Cx $H from $from]]
     set sid [Getd $r id]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     if {$kind in {message correct}} {
@@ -373,7 +373,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
     if {$type eq "groupchat"} { Fail bad-request -text "A message to an occupant is not groupchat." }
     set s [RGet $k [list sessions $from]]
     if {$s eq ""} { Fail not-acceptable -text "You are not in this room." }
-    set info [Info $H $k [Bare $from]]
+    set info [Info $H $k [Bare $from] message $from]
     set mid [dict get $s mid]
     set role [RGet $k [list occ $mid role]]
     set allow [Getd $info allowpm none]
@@ -396,7 +396,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
     # the backend's verdict (a remote member is reached through it)
     set probe $out
     dict set probe attrs to $room/[RGet $k [list occ $target nick]]
-    V $H post $room $mid pm $probe
+    V $H post $room $mid pm $probe {*}[Cx $H from $from]
     dict for {f sv} [RGet $k sessions] {
         if {[dict get $sv mid] ne $target} continue
         dict set out attrs to $f
@@ -410,7 +410,7 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     variable NS_USER
     set room [RoomOf $k]
     set who [Sender $H $k $from]
-    set info [Info $H $k [Bare $from]]
+    set info [Info $H $k [Bare $from] message $from]
     if {![Getd $info allowinvites 0] && [dict get $who affiliation] ni {owner admin}
             && [dict get $who role] ne "moderator"} {
         Fail forbidden -text "Only moderators may invite to this room."
@@ -423,7 +423,7 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     foreach i $invites {
         set to [Bare [Attr $i to]]
         set reason [xsearch $i reason -get body]
-        V $H invite $room [dict get $who mid] $to $reason
+        V $H invite $room [dict get $who mid] $to $reason {*}[Cx $H from $from]
         set pw [xsearch $node x -ns $NS_USER password -get body]
         Send $H [j message -from $room -to $to {
             j x -ns $NS_USER {
@@ -476,7 +476,7 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
             Fail forbidden -text "Only a moderator in the room may moderate."
         }
         set mid [dict get $s mid]
-        set r [V $H moderate $room $mid $id $reason]
+        set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from]]
         tacky::xmpp::component reply $H $req
         Tombstone $H $k $id $mid $reason [Getd $r id]
     }

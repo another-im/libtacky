@@ -41,7 +41,7 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set k [K $H $room $viewer]
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose admin from $from]]
         set me [Standing $H $k $from]
         set item [lindex [xsearch $req query -ns $NS_ADMIN item] 0]
         set aff [Attr $item affiliation]
@@ -98,7 +98,7 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set from [Full [Attr $req from]]
-        set info [Info $H $k $viewer]
+        set info [Info $H $k $viewer admin $from]
         set me [Standing $H $k $from]
         set mine [dict get $me affiliation]
         set acts {}
@@ -285,7 +285,7 @@ proc ::tacky::xmpp::mucservice::OwnerGetting {H req room} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set k [K $H $room $viewer]
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose owner from $from]]
         if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
             Fail forbidden -text "Only an owner configures the room."
         }
@@ -307,7 +307,7 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set from [Full [Attr $req from]]
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose owner from $from]]
         set me [Standing $H $k $from]
         if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner configures the room." }
         set q [lindex [xsearch $req query -ns $NS_OWNER] 0]
@@ -356,7 +356,7 @@ proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes} {
     variable NS_USER
     if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
     set room [RoomOf $k]
-    set r [Call $H room $room [ViewerOf $k]]
+    set r [Call $H room $room [ViewerOf $k] {*}[Cx $H purpose refresh from ""]]
     if {[dict get $r ok]} { RSet $k info [dict get $r value] }
     foreach to [Sessions $k] {
         Send $H [j message -type groupchat -from $room -to $to {
@@ -398,7 +398,7 @@ proc ::tacky::xmpp::mucservice::VCardGetting {H req room} {
     IqGuard $H $req {
         set viewer [Bare [Attr $req from]]
         CheckHold $H $viewer
-        set info [V $H room $room $viewer]
+        set info [V $H room $room $viewer {*}[Cx $H purpose vcard from [Full [Attr $req from]]]]
         set av [V $H avatar $room $viewer]
         tacky::xmpp::component reply $H $req [j vCard -ns $NS_VCARD {
             if {[Getd $info name] ne ""} { j FN -body [Getd $info name] }
@@ -425,7 +425,7 @@ proc ::tacky::xmpp::mucservice::VCardSetting {H req room viewer} {
     IqGuard $H $req {
         CheckHold $H $viewer
         set from [Full [Attr $req from]]
-        V $H room $room $viewer
+        V $H room $room $viewer {*}[Cx $H purpose vcard from $from]
         set me [Standing $H $k $from]
         if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner sets the room's avatar." }
         set p [lindex [xsearch $req vCard -ns $NS_VCARD PHOTO] 0]
