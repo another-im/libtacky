@@ -1746,6 +1746,7 @@ test muc-accept-invite-joins {accepting bookmarks the room with the invite's pas
         muc_watch_edits
         c muc accept_invite -chat room@muc.example.com?join \
             -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
+        muc_info_answer room@muc.example.com $::muc_features
         set bm [c bookmarks Row room@muc.example.com]
         list [dict get $bm autojoin] [dict get $bm password] $::edits \
              [dict get [muc_latest room@muc.example.com?join] content state]
@@ -1771,6 +1772,45 @@ test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted 
         list [expr {$to ne ""}] [c bookmarks Row room@muc.example.com] \
             [dict get [muc_latest room@muc.example.com?join] content state]
     } -result {1 {} pending}
+
+# The MUC2 design §5.3: a MUC2 room's invite carries a single-use token as
+# its password, which the native join redeems; the bookmark keeps none.
+test muc-accept-invite-to-a-muc2-room-redeems-the-token-natively \
+    {accepting an invite to a room whose disco#info says MUC2 redeems its password by the native join and bookmarks the room without it} \
+    {*}$muc_common \
+    -body {
+        set room proj@muc2.example.com
+        set NS https://ns.another.im/muc2/0
+        c.conn feed [muc_invite sid inv-30 from $room password Zk3v]
+        c muc accept_invite -chat $room?join -id [row_id_of c $room?join [muc_invite_ts $room?join]]
+        set q [muc_info_query $room]
+        c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name general
+                j identity -category pubsub -type service -name Project
+                foreach f [list http://jabber.org/protocol/muc $NS urn:xmpp:spaces:0 urn:xmpp:muc-token-invite:0] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${NS}#room }
+                    j field -var join-model { j value -body invite }
+                }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${NS}#channel }
+                    j field -var kind { j value -body text }
+                    j field -var room { j value -body $room }
+                }
+            }
+        }]
+        set bmBefore [c bookmarks Row $room]
+        set join ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st join -ns $NS] ne ""} { set join $st }
+        }
+        c.conn feed [j iq -type result -from $room -id [xsearch $join -get @id] {
+            j joined -ns $NS { j nick -ns http://jabber.org/protocol/nick -body me }
+        }]
+        set bm [c bookmarks Row $room]
+        list $bmBefore [xsearch $join join token -get body] [dict get $bm autojoin] [dict get $bm password]
+    } -result {{} Zk3v 1 {}}
 
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
@@ -1838,6 +1878,7 @@ test muc-accept-takes-back-a-decline {accepting a declined invite joins and clea
         set ts [muc_invite_ts room@muc.example.com?join]
         c muc decline_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
         c muc accept_invite -chat room@muc.example.com?join -id [row_id_of c room@muc.example.com?join $ts]
+        muc_info_answer room@muc.example.com $::muc_features
         set accepted [dict get [muc_latest room@muc.example.com?join] content state]
         c bookmarks item -jid room@muc.example.com -autojoin 0
         list $accepted [dict get [muc_latest room@muc.example.com?join] content state]
@@ -1864,6 +1905,7 @@ test muc-invited-room-listed {an unjoined room with a waiting invite is listed, 
         set before [list [dict get $entry source] [dict get $entry invited]]
         c muc accept_invite -chat room@muc.example.com?join \
             -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
+        muc_info_answer room@muc.example.com $::muc_features
         set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
         list $before [list [dict get $entry source] [dict get $entry invited]]
     } -result {{free 1} {bookmarks 0}}

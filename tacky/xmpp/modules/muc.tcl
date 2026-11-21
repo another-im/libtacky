@@ -2898,18 +2898,52 @@ snit::type tacky_muc {
         if {[dict get $row state] eq "declined"} {
             {*}$store setInviteState $opts(-chat) $opts(-timestamp) ""
         }
-        set bm [list -jid [dict get $invite room] -autojoin 1]
-        if {[dict getdef $invite password ""] ne ""} {
-            lappend bm -password [dict get $invite password]
-        }
         set room [jid norm [jid bare [dict get $invite room]]]
+        set password [dict getdef $invite password ""]
         if {![$self is_joined -jid $room]} {
             set before ""
             catch {set before [$client bookmarks Row $room]}
             set AcceptedInvites($room) $before
         }
-        $client bookmarks item {*}$bm
+        if {$password eq ""} {
+            $client bookmarks item -jid [dict get $invite room] -autojoin 1
+            return
+        }
+        # A password may be a MUC2 room's single-use invite token (the MUC2
+        # design §5.3): such a room (its disco#info asked first, unless it
+        # is known as one) redeems it by muc2's native join and is
+        # bookmarked without it; any other keeps it as the room password.
+        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+            $self AcceptInviteAs $room [dict get $invite room] $password ""
+            return
+        }
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod AcceptInviteAs $room [dict get $invite room] $password]
         return
+    }
+
+    # accept_invite's bookmark once the room is known ($stanza its
+    # disco#info answer, "" when known already): a MUC2 room's token
+    # redeemed by the native join, the bookmark then without a password;
+    # else the bookmark with it. A refused native join writes no bookmark,
+    # so the invite reads pending still (the refusal logged).
+    method AcceptInviteAs {room jid password stanza} {
+        if {$stanza ne ""} { catch {$client muc2 LearnInfo $room $stanza} }
+        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+            $client muc2 join -room $room -token $password \
+                -command [list apply {{client jid r} {
+                    $client bookmarks item -jid $jid -autojoin 1 -password ""
+                }} $client $jid] \
+                -onerror [mymethod AcceptInviteRefused $room]
+            return
+        }
+        $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    method AcceptInviteRefused {room text} {
+        jlog warn "muc: the invite to $room was not accepted: $text"
+        if {[info exists AcceptedInvites($room)]} { unset AcceptedInvites($room) }
     }
 
     # The join an accepted invite started was refused for good (not a
