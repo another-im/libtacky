@@ -186,4 +186,16 @@ test mucservice-a-member-with-no-session-moderates-when-the-backend-says-so {an 
         [xsearch [lindex [to $ok $ROMEO] 0] retract moderated -get @by]
 } -result {{auth forbidden} {{iq result} {message groupchat}} r1@muc.example.test}
 
+test mucservice-a-room-may-list-its-occupants-in-disco-items {with ROOMINFO items occupants a room's disco#items lists room/nick of every occupant to an asker with a session there, and nothing to anyone else; by default nothing} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:1 {nick Bob}
+    enter $ROMEO Romeo
+    set DT "<query xmlns='http://jabber.org/protocol/disco#items'/>"
+    set none [lindex [iq get $ROMEO $R1 $DT] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {items occupants}
+    set in [lindex [iq get $ROMEO $R1 $DT] 0]
+    set out [lindex [iq get $JULIET $R1 $DT] 0]
+    list [llength [xsearch [q $none] item]] [lsort [xsearch [q $in] item -gather @jid]] [llength [xsearch [q $out] item]]
+} -result {0 {r1@muc.example.test/Bob r1@muc.example.test/Romeo} 0}
+
 cleanupTests

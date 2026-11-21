@@ -5,7 +5,8 @@
 # disco#info is the profile every client reads before it joins: identity
 # conference/text named by muc#roomconfig_roomname, the features in a
 # fixed order, the muc#roominfo form, and whatever the backend adds; its
-# disco#items are empty (no occupant listing), and the node x-roomuser-item
+# disco#items are empty (no occupant listing; ROOMINFO items occupants
+# lists them to a session of the room), and the node x-roomuser-item
 # names the asker's reserved nick.
 
 namespace eval ::tacky::xmpp::mucservice {
@@ -151,9 +152,18 @@ proc ::tacky::xmpp::mucservice::DiscoItemsing {H req room} {
     IqGuard $H $req {
         set viewer [Bare [Attr $req from]]
         CheckHold $H $viewer
-        V $H room $room $viewer {*}[Cx $H purpose items from [Full [Attr $req from]]]
-        # no occupant listing (XEP-0045 6.5 allows an empty answer)
-        tacky::xmpp::component reply $H $req [j query -ns $NS_DISCO_ITEMS]
+        set from [Full [Attr $req from]]
+        set info [V $H room $room $viewer {*}[Cx $H purpose items from $from]]
+        # No occupant listing (XEP-0045 6.5 allows an empty answer), unless
+        # the room says `items occupants`: then its occupants, to a session.
+        set k [K $H $room $viewer]
+        set nicks {}
+        if {[Getd $info items none] eq "occupants" && [RGet $k [list sessions $from]] ne ""} {
+            dict for {mid e} [RGet $k occ] { lappend nicks [dict get $e nick] }
+        }
+        tacky::xmpp::component reply $H $req [j query -ns $NS_DISCO_ITEMS {
+            foreach n $nicks { j item -jid $room/$n -name $n }
+        }]
     }
 }
 
