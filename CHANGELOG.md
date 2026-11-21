@@ -85,6 +85,21 @@ Build
   without the network, and `make vendor` packs the downloads as
   `libtacky-<version>-vendor.tar.zst` for an offline build from a tag.
 - `tools/release/upload.sh` attaches the packages to a tag's forge page.
+- The LiveKit client is its own crate, `tacky-livekit` (from
+  tacky-matrixrtc: the signalling, the frame cryptor, the key policy, the
+  frame transform; C ABI `tacky_livekit_*`, `tacky_livekit.h`,
+  `libtacky_livekit.a`), with its own binding `ext/livekit`, the package
+  `tacky::livekit`, which also provides `tacky::matrixrtc` for the
+  MatrixRTC module (registered only with `WITH_MATRIXRTC=1`). MatrixRTC has
+  no native code of its own any more: its Matrix side is
+  `tacky/xmpp/modules/matrixrtc.tcl`. New knob `WITH_LIVEKIT` (on by
+  default); `WITH_MATRIXRTC` needs it and follows it, so
+  `WITH_LIVEKIT=1 WITH_MATRIXRTC=0` keeps the LiveKit client (MUC2 voice
+  channels) without Matrix calls. `library version` and `tacky_protocols()`
+  name `livekit` (`TACKY_PROTOCOL_LIVEKIT` 0x80); the browser build's
+  `tacky_build.h` says `TACKY_BUILD_LIVEKIT`, its archive is
+  `libtacky_livekit.a` and its object carries `Tackylivekit_Init` and
+  `Tackymatrixrtc_Init`; fuzz targets `livekit_signal`, `livekit_frame`.
 
 ## 1.3.0-beta4 — 2026-11-21
 

@@ -46,8 +46,9 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             encryption; the secret chats' protocol is tacky/xmpp/mtproto.tcl's
    ├── tacky::olm ─ tacky-olm (Rust, over vodozemac): Olm, Megolm, the SAS
    │             and Ed25519 for Matrix chats through a gateway
-   ├── tacky::matrixrtc ─ tacky-matrixrtc (Rust, sans-I/O): LiveKit
-   │             signalling, LiveKit frame E2EE and the MatrixRTC key policy
+   ├── tacky::livekit ─ tacky-livekit (Rust, sans-I/O): the LiveKit client,
+   │             LiveKit signalling, frame E2EE and the key policy, for
+   │             MatrixRTC (tacky::matrixrtc, the same binding) and MUC2 voice
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
 
@@ -193,9 +194,9 @@ and the Rust core, statically linked); the browser build is
 `platforms/wasm.mk` (Emscripten); iOS is `platforms/ios.mk`
 (an xcframework). All run in the container image. Every end-to-end
 encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
-`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_MATRIXRTC`, all on by
-default; "Optional protocols" below); `make config` says what a build
-carries.
+`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`, `WITH_MATRIXRTC`,
+all on by default; "Optional protocols" below); `make config` says what a
+build carries.
 
 **Trust.** Peers' `from`, delay stamps, hashes and ids are checked before
 use; secrets are redacted from logs; a certificate that fails verification
@@ -258,10 +259,13 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
-  `tacky-matrixrtc`: MatrixRTC's media side without I/O, LiveKit's
-  signalling (protocol 17) as a state machine, its frame encryption with the
-  key ring, and the outbound key policy, a C ABI over tacky-crypto; the
-  per-frame entry point has tacky-media's frame transform signature.
+  `tacky-livekit`: the LiveKit client without I/O, LiveKit's signalling
+  (protocol 17) as a state machine, its frame encryption with the key ring,
+  and the outbound key policy, a C ABI over tacky-crypto; the per-frame
+  entry point has tacky-media's frame transform signature. Split out of
+  tacky-matrixrtc in 1.3.0 (the user, 2026-11-22): MatrixRTC's Matrix side is
+  Tcl (matrixrtc.tcl), and a MUC2 voice channel (muc2voice.tcl) uses the
+  client with no Matrix at all.
 - `ext/*`: eight stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
@@ -278,7 +282,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (in the browser build since 1.3.0) |
   | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
   | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
-  | `matrixrtc/` | `tacky::matrixrtc` | `make matrixrtc` | `tacky-matrixrtc`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (in the browser build since 1.3.0, with `tacky_wasm_frame_transform` for the page) |
+  | `livekit/` | `tacky::livekit` (and `tacky::matrixrtc`) | `make livekit` | `tacky-livekit`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (in the browser build since 1.3.0, with `tacky_wasm_frame_transform` for the page); `Tackymatrixrtc_Init` provides the same ensembles as `tacky::matrixrtc` for the MatrixRTC module, registered only with `WITH_MATRIXRTC=1` (`_build/ext/matrixrtc/pkgIndex.tcl`) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
   `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
@@ -420,13 +424,19 @@ a primitive; a protocol gets a crate.
 protocols optional, incl. matrixrtc, mtproto, otr and olm -- during
 configuration/building, and it should report enabled protocols". Each is a
 knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`),
-`?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, and
-`WITH_MATRIXRTC`, which follows `WITH_OLM` unless named (its call keys go
-over Olm's to-device messages; `WITH_MATRIXRTC=1 WITH_OLM=0` is a make
-error). MatrixRTC counts as built when `tacky-matrixrtc/` and
-`ext/matrixrtc/matrixrtc.c` are in the tree (`MATRIXRTC_IN_TREE`, so a
-checkout without them still configures), its rules hang on `PROTO_MATRIXRTC`
-and its Init on `TACKY_WITH_MATRIXRTC` (embed/extensions.h); the browser build
+`?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`
+(since 1.3.0, the user 2026-11-22: the LiveKit client split out of
+tacky-matrixrtc, so a build without MatrixRTC keeps MUC2 voice channels),
+and `WITH_MATRIXRTC`, which follows `WITH_OLM` and `WITH_LIVEKIT` unless
+named (its call keys go over Olm's to-device messages, its calls run on the
+LiveKit client; `WITH_MATRIXRTC=1` with `WITH_OLM=0` or `WITH_LIVEKIT=0` is
+a make error). The LiveKit client counts as built when `tacky-livekit/` and
+`ext/livekit/livekit.c` are in the tree (`LIVEKIT_IN_TREE`, so a checkout
+without them still configures), its rules hang on `PROTO_LIVEKIT` and its
+Init on `TACKY_WITH_LIVEKIT`; MatrixRTC has no crate or binding of its own:
+`PROTO_MATRIXRTC` writes `_build/ext/matrixrtc/pkgIndex.tcl` (requiring
+`tacky::livekit` and calling its internal `Matrixrtc`) and `TACKY_WITH_MATRIXRTC`
+calls `Tackymatrixrtc_Init` (embed/extensions.h); the browser build
 (platforms/wasm.mk) carries the same set, Olm and MatrixRTC included since
 1.3.0, and says it in `include/tacky_build.h` and `VERSION`. A protocol at 0 has no crate, binding, archive member,
 Init (`-DTACKY_WITHOUT_<P>` in EMBED_CFLAGS), fuzz target or suite in the
@@ -530,9 +540,9 @@ component stream under `-ping-interval` exactly like a client one's,
 through `-ping-to` (the component's `-server`, by default its domain minus
 its leftmost label); a component with no `-ping-to` is not probed.
 
-**MatrixRTC's crate (2026-11-11).** `tacky-matrixrtc` holds what of a
-MatrixRTC call is binary, hot or rule-heavy (design: matrixrtc-design-1.3,
-section 4.1): `livekit::proto` (a hand-written subset of livekit_rtc.proto,
+**The LiveKit crate (2026-11-11 as tacky-matrixrtc; tacky-livekit since
+2026-11-22).** `tacky-livekit` holds what of a call on a LiveKit SFU is
+binary, hot or rule-heavy (design: matrixrtc-design-1.3, section 4.1): `livekit::proto` (a hand-written subset of livekit_rtc.proto,
 unknown fields skipped), `livekit::Session` (bytes in, frames and events
 out, the publisher offer held until every `add_track` is published),
 `e2ee` (the frame format of livekit-client's e2ee worker, held byte for
@@ -542,7 +552,7 @@ Membership JSON, Olm, tokens and timers stay Tcl's. Events and actions
 cross the C ABI as self-describing records (`src/record.rs`), so the
 binding converts them without knowing each one. The frame transform takes
 the cryptor's mutex per frame; its context is an `Arc`, released by
-`tacky_matrixrtc_transform_ctx_release`. Two differences from LiveKit's
+`tacky_livekit_transform_ctx_release`. Two differences from LiveKit's
 JavaScript, both supersets: the ratchet window really ratchets up to N steps
 (the worker's re-derives one step each attempt), and the policy rotates for
 the next joiner after the last member left. Codec numbers are the frame
@@ -1926,9 +1936,9 @@ and keyRingSize 256 passed (its defaults PBKDF2 and 16 do not interoperate),
 so iOS runs `cryptor`; browsers run `cryptor` over livekit-client's e2ee
 worker (Apache-2.0, fed raw keys without a Room; RTCRtpScriptTransform in
 Chromium 141, Firefox 117, Safari 15.4; WebKitGTK has no WebRTC at all).
-`transform` on the page: the browser build carries tacky-matrixrtc and
+`transform` on the page: the browser build carries tacky-livekit and
 `tacky_wasm_frame_transform(fn, ctx, direction, track, kind, codec, keyframe,
-ssrc, rtp_ts, in, in_len, out, out_cap)` (ext/matrixrtc, `__EMSCRIPTEN__`),
+ssrc, rtp_ts, in, in_len, out, out_cap)` (ext/livekit, `__EMSCRIPTEN__`),
 which the page's RTCRtpScriptTransform glue calls per frame with the
 `<MediaFrameTransform>` integers; it answers the new length, -2 pass or -1
 drop. Without sockets (`-transfer memory`) the JWT POST goes through the

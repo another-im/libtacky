@@ -3,7 +3,8 @@
 Status: Implemented, the device side (since 1.3.0, work in progress). Code:
 `tacky/xmpp/modules/matrixrtc.tcl` (the device: membership, focus, token,
 ring, keys, the group-call rows), `tacky::matrixrtc` (the LiveKit
-signalling, the frame cryptor and the key policy, `ext/matrixrtc`),
+signalling, the frame cryptor and the key policy: the LiveKit client
+`tacky-livekit` through `ext/livekit`),
 `tacky::core::net::ws` (the SFU's WebSocket). A gateway that speaks this
 extension is any XMPP service that federates with Matrix for the users of
 its server and already speaks [matrix-e2e-0.md](matrix-e2e-0.md); libtacky

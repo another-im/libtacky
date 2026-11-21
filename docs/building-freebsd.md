@@ -52,7 +52,7 @@ libtacky's Linux container. `floor` ends with a load check that prints
 Every end-to-end encryption protocol is built unless its `WITH_*` knob
 leaves it out (`WITH_OTR=0` and the others, `protocols.mk`); `gmake HOST=1
 config` prints what a build carries. The tree tried was 1.2's: the crates
-1.3 adds, tacky-otr, tacky-mtproto and tacky-matrixrtc, have not been built
+1.3 adds, tacky-otr, tacky-mtproto and tacky-livekit, have not been built
 on FreeBSD yet.
 
 ## The Tk client

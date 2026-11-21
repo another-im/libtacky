@@ -16,7 +16,7 @@ Version 1.3.0-beta4. Licence GPL-3.0.
   the OTR, MTProto and Matrix protocol layers.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
-  tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-matrixrtc,
+  tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit,
   tacky-mls, tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 78 modules, 699
@@ -107,8 +107,8 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,285 | 758 | 94.6 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 1,691 | 2,190 | 97.9 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,084 | 2,206 | 100.0 % procs |
-| **matrixrtc** | C | `ext/matrixrtc`: the `tacky::matrixrtc` binding of MatrixRTC's media side | 1,086 | 257 | 96.8 % lines |
-|  | Rust | `tacky-matrixrtc`: LiveKit's signalling, its frame end-to-end encryption and the MatrixRTC key policy, without I/O, with a C ABI | 2,965 | 1,399 | 99.1 % lines |
+| **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,086 | 257 | 96.8 % lines |
+|  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 2,965 | 1,399 | 99.1 % lines |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,603 | 2,355 | 96.9 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,090 | 11,273 | -- |
 |  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,297 | 342 | -- |
@@ -196,7 +196,7 @@ yet. That is why no feature is DONE.
 | Rust: tacky-olm | 5 | 28 |
 | Rust: tacky-otr | 11 | 44 |
 | Rust: tacky-mtproto | 5 | 34 |
-| Rust: tacky-matrixrtc | 15 | 49 |
+| Rust: tacky-livekit | 15 | 49 |
 | Tcl extensions (ext/*) | 30 | 1705 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
@@ -221,9 +221,11 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 `MEDIA_BACKEND` is `webrtc` (default), `datachannel` or `none`.
 
 Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
-`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_MATRIXRTC` (follows
-`WITH_OLM`) and `WITH_OPENPGP` default to 1, `WITH_MLS` (experimental) to
-0. `make config` prints what a build carries.
+`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
+for calls on a LiveKit SFU: MatrixRTC, MUC2 voice channels),
+`WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
+`WITH_OPENPGP` default to 1, `WITH_MLS` (experimental) to 0. `make config`
+prints what a build carries.
 
 | target | what it does |
 |---|---|
