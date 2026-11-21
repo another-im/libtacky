@@ -1910,8 +1910,8 @@ snit::type tacky_chatsync {
         if {![IsChatJid $jid]} {
             # Another node's seal (a synced list's, pte_seal.tcl) planted under
             # its context: said without the id, which the server chose.
-            if {[string match -nocase urn:* $jid]} {
-                jlog inform "chatsync: a draft item under a urn: id was refused: not a chat"
+            if {[IsNamespace $jid]} {
+                jlog inform "chatsync: a draft item under a namespace id was refused: not a chat"
             }
             return
         }
@@ -2044,7 +2044,13 @@ snit::type tacky_chatsync {
 
     proc IsChatJid {id} {
         regsub {\?join$} $id {} bare
-        expr {$bare ne "" && ![string match -nocase urn:* $bare] && [jid valid $bare]}
+        expr {$bare ne "" && ![IsNamespace $bare] && [jid valid $bare]}
+    }
+
+    # A node namespace in an item id's place (urn:xmpp:*, ours under
+    # https://ns.another.im/): never a chat.
+    proc IsNamespace {id} {
+        expr {[string match -nocase urn:* $id] || [string match -nocase https://* $id]}
     }
 
     proc AsBool {value} {
