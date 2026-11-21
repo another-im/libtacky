@@ -97,6 +97,14 @@ namespace eval ::test::muc_membership_int {
             -payload [j query -ns http://jabber.org/protocol/disco#info]
     }
 
+    # Whether the room tells its occupants of an affiliation change for
+    # someone not in it (the room's own message, from its bare JID, with
+    # <item jid affiliation/>): Prosody and ejabberd do; MongooseIM 6.10 and
+    # Openfire 5.1 only answer the owner's muc#admin set, so there the
+    # membership given (twice) and the ban while away are no notices.
+    variable ABSENT_TOLD [expr {![info exists ::env(XMPP_SERVER)]
+        || $::env(XMPP_SERVER) ni {mongoose openfire}}]
+
     test muc-membership-int-owner-changes \
         {in a members-only room: membership given, a nick change, a kick, membership taken from an occupant, given again and a ban are notices in the owner's chat, none in the member's about themselves} \
         {*}$common -body {
@@ -131,11 +139,17 @@ namespace eval ::test::muc_membership_int {
             settle $JULIET $room
             set n [llength [notices $JULIET $room]]
             wait_call $j muc affiliation -jid $room -target $ROMEO -affiliation outcast
-            until {[llength [notices $JULIET $room]] > $n}
+            if {$::test::muc_membership_int::ABSENT_TOLD} {
+                until {[llength [notices $JULIET $room]] > $n}
+            } else {
+                settle $JULIET $room
+            }
 
             list $added $afterJoin [notices $JULIET $room] [notices $ROMEO $room] \
                 [$j message messagestore unreadCount ${room}?join]
-        } -result {{{joined {} romeo@example.local}} {{joined {} romeo@example.local}} {{joined {} romeo@example.local} {renamed romeo romeo@example.local romy} {removed romy romeo@example.local} {left romeo romeo@example.local} {joined {} romeo@example.local} {banned {} romeo@example.local}} {} 0}
+        } -result [expr {$ABSENT_TOLD
+            ? {{{joined {} romeo@example.local}} {{joined {} romeo@example.local}} {{joined {} romeo@example.local} {renamed romeo romeo@example.local romy} {removed romy romeo@example.local} {left romeo romeo@example.local} {joined {} romeo@example.local} {banned {} romeo@example.local}} {} 0}
+            : {{} {} {{renamed romeo romeo@example.local romy} {removed romy romeo@example.local} {left romeo romeo@example.local}} {} 0}}]
 
     test muc-membership-int-rejoin-and-leave-are-none \
         {a member's join, a plain leave, a stream ended without a leave and the join after a restart are no notices} \
