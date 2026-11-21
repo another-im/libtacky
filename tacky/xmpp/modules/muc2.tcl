@@ -757,7 +757,11 @@ snit::type tacky_muc2 {
                 -privacy privacy -slug slug} {
             if {[dict exists $args $opt]} { lappend values $var [list [dict get $o $opt]] }
         }
-        if {[dict exists $args -hats]} { lappend values hats [dict get $o -hats] }
+        if {[dict exists $args -hats]} {
+            # The service takes the hats only with the privacy they are for.
+            if {![dict exists $args -privacy]} { lappend values privacy hats }
+            lappend values hats [dict get $o -hats]
+        }
         if {![llength $values]} { error "muc2 update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $jid [j update -ns $NS { j #as-is $form }] \

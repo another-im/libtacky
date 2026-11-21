@@ -10717,7 +10717,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "category": {"type": "string", "doc": "A new heading."},
-            "hats": {"type": "list<string>", "doc": "With privacy hats: the hats that see it."},
+            "hats": {"type": "list<string>", "doc": "With privacy hats: the hats that see it; given without privacy, privacy hats is sent beside them."},
             "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
             "name": {"type": "string", "doc": "A new name."},
             "position": {"type": "int", "doc": "A new place."},

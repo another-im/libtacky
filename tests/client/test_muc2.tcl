@@ -332,6 +332,14 @@ test muc2-update-channel-names-the-channel-name-field \
         list [xsearch [asked update] -get @to] [submitted [Payload [asked update]]]
     } -result {proj.dev@muc2.test.example.com {channel-name Development position 5}}
 
+test muc2-update-channel-hats-alone-send-the-hats-privacy \
+    {update_channel with -hats and no -privacy sends privacy hats beside them, which the service needs to take the hats} \
+    {*}$m2_env -body {
+        on update {apply {{iq p} { ok }}}
+        call update_channel -jid $DEV -hats {https://ns.another.im/muc2/hat/ab}
+        submitted [Payload [asked update]]
+    } -result {privacy hats hats https://ns.another.im/muc2/hat/ab}
+
 test muc2-delete-channel-refuses-the-room-itself \
     {delete_channel asks the JID's disco#info and sends no <destroy/> to a room: there it would end the room; a channel is removed and told as retracted} \
     {*}$m2_env -body {
