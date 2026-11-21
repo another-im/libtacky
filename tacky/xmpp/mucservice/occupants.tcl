@@ -60,7 +60,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
     variable NS_HATS
     variable NS_MAV
     set o [dict merge {-type "" -codes {} -newnick "" -actor "" -reason "" -entry "" -id ""
-        -destroy "" -mav ""} $args]
+        -destroy "" -mav "" -status ""} $args]
     set e [dict get $o -entry]
     if {$e eq ""} { set e [RGet $k [list occ $mid]] }
     set room [RoomOf $k]
@@ -80,7 +80,11 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
     set see [expr {$real ne "" && [SeesJid $k $to $mid]}]
     j presence {*}$attrs {
         if {$type eq "" && [Getd $e show] ne ""} { j show -body [Getd $e show] }
-        if {$type eq "" && [Getd $e status] ne ""} { j status -body [Getd $e status] }
+        if {[dict get $o -status] ne ""} {
+            j status -body [dict get $o -status]
+        } elseif {$type eq "" && [Getd $e status] ne ""} {
+            j status -body [Getd $e status]
+        }
         j x -ns $NS_USER {
             set iattrs [list -affiliation $aff -role $role]
             if {$see} { lappend iattrs -jid $real }
@@ -436,7 +440,7 @@ proc ::tacky::xmpp::mucservice::Remove {H k mid codes args} {
     set aff [Getd $args -affiliation]
     if {$aff ne ""} { dict set e affiliation $aff }
     Broadcast $H $k $mid -type unavailable -codes $codes -entry $e \
-        -actor [Getd $args -actor] -reason [Getd $args -reason]
+        -actor [Getd $args -actor] -reason [Getd $args -reason] -status [Getd $args -status]
     dict for {f s} [RGet $k sessions] {
         if {[dict get $s mid] eq $mid} { RUnset $k [list sessions $f] }
     }
@@ -569,7 +573,8 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
         occupant_changed {
             lassign $pos mid info
             if {$info eq ""} {
-                Remove $H $k $mid [Getd $opts -codes] -actor [Getd $opts -actor] -reason [Getd $opts -reason]
+                Remove $H $k $mid [Getd $opts -codes] -actor [Getd $opts -actor] -reason [Getd $opts -reason] \
+                    -status [Getd $opts -status] -affiliation [Getd $opts -affiliation]
                 Tidy $k
                 return
             }

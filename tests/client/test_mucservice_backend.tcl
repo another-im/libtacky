@@ -40,4 +40,21 @@ test mucservice-notify-message-keeps-the-backends-nick-and-may-come-from-the-roo
     list [attr $a from] [xsearch $a nick -gather body] [attr $b from] [attr $b id] [sid $b] [llength [xsearch $b occupant-id]]
 } -result {r1@muc.example.test/News Alice r1@muc.example.test s1 6 0}
 
+test mucservice-a-removal-carries-the-backends-status-text {a ban's unavailable carries the status text the backend gave: from set_affiliation's answer {status T}, from notify affiliation_changed -status, and from notify occupant_changed "" -codes 301 -status with -affiliation outcast} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner
+    tacky::xmpp::mucservice::mem room $::M $R1 {ban_status "Banned until 2030-01-01 00:00 UTC"}
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:5 {nick Eve}
+    enter owner@example.test/o Boss
+    enter $ROMEO Romeo
+    enter $JULIET Juliet
+    set a [to [iq set owner@example.test/o $R1 "<query xmlns='$ADM'><item jid='romeo@example.test' affiliation='outcast'/></query>"] owner@example.test/o]
+    tacky::xmpp::mucservice notify $::H affiliation_changed $R1 juliet@example.test outcast -status "Until Monday"
+    set b [to [gather] owner@example.test/o]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 tg:5 "" -codes 301 -affiliation outcast -status "For a week"
+    set c [lindex [gather] 0]
+    list [lmap n $a { expr {[dict get $n tag] eq "presence" ? [xsearch $n status -get body] : [continue]} }] \
+        [xsearch [lindex $b 0] status -get body] [xsearch $c status -get body] [xsearch [item $c] -get @affiliation] [codes $c]
+} -result {{{Banned until 2030-01-01 00:00 UTC}} {Until Monday} {For a week} outcast 301}
+
 cleanupTests

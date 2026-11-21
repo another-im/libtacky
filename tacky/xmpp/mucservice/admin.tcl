@@ -152,13 +152,21 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
                 V $H set_role $room [dict get $me mid] $target $value $reason
                 RoleSet $H $k $target $value [dict get $me nick] $reason
             } else {
-                V $H set_affiliation $room [dict get $me mid] $target $value $reason
-                AffiliationChanged $H $k $target $value [dict create -actor [dict get $me nick] -reason $reason]
+                set v [V $H set_affiliation $room [dict get $me mid] $target $value $reason]
+                # the backend may word the removal ({status TEXT}: a ban's end)
+                AffiliationChanged $H $k $target $value [dict create -actor [dict get $me nick] -reason $reason \
+                    -status [AnswerKey $v status]]
             }
         }
         tacky::xmpp::component reply $H $req
     }
     Tidy $k
+}
+
+# KEY of a backend's answer V when V is a dict, else "".
+proc ::tacky::xmpp::mucservice::AnswerKey {v key} {
+    if {[catch {dict exists $v $key} has] || !$has} { return "" }
+    dict get $v $key
 }
 
 # Occupant MID's role is ROLE now: none is a kick (307).
@@ -192,13 +200,14 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
     if {$mid eq ""} return
     set actor [Getd $opts -actor]
     set reason [Getd $opts -reason]
+    set status [Getd $opts -status]
     set info [RGet $k info]
     if {$aff eq "outcast"} {
-        Remove $H $k $mid {301} -affiliation outcast -actor $actor -reason $reason
+        Remove $H $k $mid {301} -affiliation outcast -actor $actor -reason $reason -status $status
         return
     }
     if {$aff eq "none" && [Getd $info membersonly 0]} {
-        Remove $H $k $mid {321} -affiliation none -actor $actor -reason $reason
+        Remove $H $k $mid {321} -affiliation none -actor $actor -reason $reason -status $status
         return
     }
     set r [Call $H member [RoomOf $k] [ViewerOf $k] mid $mid]
