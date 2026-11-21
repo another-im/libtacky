@@ -404,6 +404,19 @@ proc ::tacky::xmpp::mucservice::Update {H k from node} {
     Broadcast $H $k $mid
 }
 
+# Every session of VIEWER out of room K, nothing sent to it; the others
+# see its occupant leave when it had no other session.
+proc ::tacky::xmpp::mucservice::ForgetViewer {H k viewer} {
+    set mids {}
+    dict for {f s} [RGet $k sessions] {
+        if {[Bare $f] ne $viewer} continue
+        RUnset $k [list sessions $f]
+        lappend mids [dict get $s mid]
+    }
+    foreach mid [lsort -unique $mids] { Gone $H $k $mid {} }
+    Tidy $k
+}
+
 # Session FROM leaves (SAY: its own unavailable 110 first).
 proc ::tacky::xmpp::mucservice::Leave {H k from say {status ""}} {
     set mid [MidOf $k $from]

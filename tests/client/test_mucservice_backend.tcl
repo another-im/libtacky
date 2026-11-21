@@ -172,4 +172,30 @@ test mucservice-a-pending-post-is-reflected-or-bounced-when-the-backend-answers 
     list [llength $held] [brief $ok] [sid [lindex $ok 0]] [attr [lindex $ok 0] id] [brief $no] [xsearch [lindex $no 0] error text -get body]
 } -result {0 {{message groupchat r1@muc.example.test/Romeo juliet@example.test/b body} {message groupchat r1@muc.example.test/Romeo romeo@example.test/a body}} 77 f1 {{message error r1@muc.example.test romeo@example.test/a}} {too big}}
 
+test mucservice-sessions-and-forget {sessions lists a room's session JIDs (of one member with -mid); forget -viewer drops a viewer's sessions with nothing sent to them, the other occupants seeing it leave} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    enter romeo@example.test/p Romeo
+    set all [lsort [tacky::xmpp::mucservice sessions $::H $R1]]
+    set mine [lsort [tacky::xmpp::mucservice sessions $::H $R1 -mid romeo@example.test]]
+    tacky::xmpp::mucservice forget $::H -viewer romeo@example.test
+    set out [gather]
+    list [llength $all] $mine [brief $out] [tacky::xmpp::mucservice sessions $::H $R1]
+} -result {3 {romeo@example.test/a romeo@example.test/p} {{presence unavailable r1@muc.example.test/Romeo juliet@example.test/b}} juliet@example.test/b}
+
+test mucservice-forget-in-user-scope-is-silent {in user scope forget -viewer drops that viewer's rooms with nothing sent at all} {*}$common -body {
+    up -scope user
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice forget $::H -viewer romeo@example.test
+    list [llength [gather]] [tacky::xmpp::mucservice sessions $::H $R1 -viewer romeo@example.test]
+} -result {0 {}}
+
+test mucservice-the-rooms-vcard-has-the-backends-fields {the room's vCard carries ROOMINFO url as URL and the backend's own vcard nodes} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 [list url https://t.me/news vcard [list [j NICKNAME -body news]]]
+    set v [lindex [iq get $ROMEO $R1 "<vCard xmlns='vcard-temp'/>"] 0]
+    list [xsearch [q $v] URL -get body] [xsearch [q $v] NICKNAME -get body] [xsearch [q $v] FN -get body]
+} -result {https://t.me/news news {Room One}}
+
 cleanupTests

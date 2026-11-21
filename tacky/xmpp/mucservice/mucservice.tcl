@@ -73,6 +73,10 @@
 #   tacky::xmpp::mucservice occupants H ROOM ?-viewer JID?
 #       -> {{mid M nick N jid J affiliation A role R sessions {FULL ..}} ..}
 #   tacky::xmpp::mucservice occupant_id H ROOM MID -> the XEP-0421 id
+#   tacky::xmpp::mucservice sessions H ROOM ?-viewer JID? ?-mid MID? -> {FULLJID ..}
+#   tacky::xmpp::mucservice forget H -viewer JID
+#       every session and room of that viewer dropped with nothing sent to
+#       it (its account went); in shared scope the others see it leave
 #   tacky::xmpp::mucservice status H -> {rooms N sessions N occupants N calls N}
 #   tacky::xmpp::mucservice sync CMD -> a BACKEND prefix over a synchronous
 #       backend: `{*}CMD METHOD ARG..` returns the value or raises
@@ -900,6 +904,49 @@ proc ::tacky::xmpp::mucservice::api::Occupants {H room args} {
     return $out
 }
 
+# The full JIDs of the sessions in ROOM (of VIEWER in user scope), of
+# member MID alone with -mid.
+proc ::tacky::xmpp::mucservice::api::Sessions {H room args} {
+    Check $H
+    set k [K $H [Bare $room] [Bare [Getd $args -viewer]]]
+    set mid [Getd $args -mid]
+    set out {}
+    dict for {f s} [RGet $k sessions] {
+        if {$mid eq "" || [dict get $s mid] eq $mid} { lappend out $f }
+    }
+    return $out
+}
+
+# Every session and room of VIEWER forgotten with nothing sent to it (its
+# account went); in shared scope the other occupants see it leave.
+proc ::tacky::xmpp::mucservice::api::Forget {H args} {
+    variable ::tacky::xmpp::mucservice::R
+    variable ::tacky::xmpp::mucservice::Q
+    variable ::tacky::xmpp::mucservice::Svc
+    Check $H
+    set viewer [Bare [Getd $args -viewer]]
+    if {$viewer eq ""} { Arg "forget: -viewer JID is required" }
+    if {[dict exists $Svc($H) parked]} {
+        dict for {n p} [dict get $Svc($H) parked] {
+            if {[dict get $p viewer] ne $viewer} continue
+            ::tacky::xmpp::component::Cancel $H [dict get $p timer]
+            dict unset Svc($H) parked $n
+        }
+    }
+    foreach k [array names R] {
+        if {[lindex $k 0] ne $H} continue
+        if {[Opt $H -scope] eq "user"} {
+            if {[ViewerOf $k] eq $viewer} {
+                unset R($k)
+                if {[info exists Q($k)]} { set Q($k) {} }
+            }
+        } else {
+            Enqueue $k [list ::tacky::xmpp::mucservice::ForgetViewer $H $k $viewer]
+        }
+    }
+    return
+}
+
 proc ::tacky::xmpp::mucservice::api::Occupant_id {H room mid} {
     Check $H
     OccupantId $H [Bare $room] $mid
@@ -938,6 +985,8 @@ namespace eval ::tacky::xmpp::mucservice [list namespace ensemble create \
         unserve ::tacky::xmpp::mucservice::api::Unserve
         reset ::tacky::xmpp::mucservice::api::Reset
         configure ::tacky::xmpp::mucservice::api::Configure
+        sessions ::tacky::xmpp::mucservice::api::Sessions
+        forget ::tacky::xmpp::mucservice::api::Forget
         state ::tacky::xmpp::mucservice::api::State
         notify ::tacky::xmpp::mucservice::api::Notify
         occupants ::tacky::xmpp::mucservice::api::Occupants
