@@ -16,7 +16,8 @@
 #       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
 #       set_affiliation outcast answers {status T}; list_extra NODES:
 #       affiliations answers {items .. extra NODES}; author_defer 1: an
-#       unknown id's author is {defer 1})
+#       unknown id's author is {defer 1}; post_pending 1: a message's post
+#       answers {pending TOKEN}, archived by nobody)
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
 #       an XMPP member's affiliation (none forgets it)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
@@ -353,6 +354,10 @@ proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
         dict set M($m) rooms $room info subject [xsearch $stanza subject -get body]
         set from [dict get $stanza attrs from]
         dict set M($m) rooms $room info subject_nick [jid resource $from]
+    }
+    if {[G $r {info post_pending} 0] && $kind eq "message"} {
+        # answered later by the test: notify posted
+        return [dict create pending t[clock microseconds]]
     }
     if {$kind ni $ARCHIVED} { return [dict create id ""] }
     set id [Next $m $room]

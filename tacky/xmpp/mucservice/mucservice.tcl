@@ -67,6 +67,9 @@
 #         retracted ROOM ID ?-moderator MID? ?-reason R? ?-mid MID?
 #             a message gone: the XEP-0425 moderation (with -moderator, or
 #             by the room) or the author's own XEP-0424 retraction (-mid)
+#         posted ROOM TOKEN ?-id ARCHIVE-ID? ?-condition C -text T?
+#             the backend's late answer to a post it answered {pending TOKEN}:
+#             the message reflected with its archive id, or bounced
 #   tacky::xmpp::mucservice occupants H ROOM ?-viewer JID?
 #       -> {{mid M nick N jid J affiliation A role R sessions {FULL ..}} ..}
 #   tacky::xmpp::mucservice occupant_id H ROOM MID -> the XEP-0421 id
@@ -867,7 +870,7 @@ proc ::tacky::xmpp::mucservice::api::Notify {H event room args} {
     Check $H
     set npos [dict get {
         occupant_changed 2 affiliation_changed 2 config_changed 0 destroyed 0
-        message 2 nick_changed 2 subject_changed 1 retracted 1
+        message 2 nick_changed 2 subject_changed 1 retracted 1 posted 1
     } $event]
     if {[llength $args] < $npos || ([llength $args] - $npos) % 2} {
         Arg "wrong # args for notify $event"

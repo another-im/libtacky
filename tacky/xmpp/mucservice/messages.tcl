@@ -196,7 +196,22 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     dict lappend out children [j occupant-id -ns $NS_OCC -id $oid]
     if {$kind in {message correct}} { dict lappend out children [j nick -ns $NS_NICK -body [dict get $who nick]] }
     set r [V $H post $room $mid $kind $out {*}[Cx $H from $from]]
-    set sid [Getd $r id]
+    set token [AnswerKey $r pending]
+    if {$token ne ""} {
+        # the backend answers later (an upload, the network's word): notify
+        # posted TOKEN reflects it or bounces it then
+        RSet $k [list pending $token] [dict create out $out node $node mid $mid oid $oid kind $kind \
+            nick [dict get $who nick]]
+        return
+    }
+    Reflect $H $k $out $node $mid $oid $kind [dict get $who nick] [AnswerKey $r id]
+}
+
+# Groupchat OUT (the stamped stanza, no stanza-id yet) of NODE, by MID, as
+# post took it under archive id SID: to every session, then reflected.
+proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
+    variable NS_SID
+    set room [RoomOf $k]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     if {$kind in {message correct}} {
         Recent $k [Attr $node id] $mid $oid
@@ -206,7 +221,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     }
     if {$kind eq "subject"} {
         RSet $k [list info subject] [xsearch $node subject -get body]
-        RSet $k [list info subject_nick] [dict get $who nick]
+        RSet $k [list info subject_nick] $nick
     }
     set live [Sessions $k]
     foreach to $live {
@@ -600,6 +615,25 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
         dict set out attrs to $to
         Send $H $out
     }
+}
+
+# The backend's answer to a post it held ({pending TOKEN}): reflected
+# with its archive id, or the sender's message bounced with its refusal.
+proc ::tacky::xmpp::mucservice::Posted {H k token opts} {
+    set p [RGet $k [list pending $token]]
+    if {$p eq ""} {
+        Log $H info "[RoomOf $k]: posted $token, which is pending no more"
+        return
+    }
+    RUnset $k [list pending $token]
+    set cond [Getd $opts -condition]
+    if {$cond ne ""} {
+        if {![dict exists $::tacky::xmpp::fail::Conditions $cond]} { set cond undefined-condition }
+        Bounce $H [dict get $p node] $cond [Getd $opts -text] [Getd $opts -type] [Getd $opts -uri]
+        return
+    }
+    dict with p {}
+    Reflect $H $k $out $node $mid $oid $kind $nick [Getd $opts -id]
 }
 
 proc ::tacky::xmpp::mucservice::SubjectChanged {H k text nick} {

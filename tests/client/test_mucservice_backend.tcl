@@ -156,4 +156,20 @@ test mucservice-an-invite-the-backend-delivered-is-not-relayed {an invite answer
     list [llength [gather]] [llength [tacky::xmpp::mucservice::mem calls $::M invite]]
 } -result {0 1}
 
+test mucservice-a-pending-post-is-reflected-or-bounced-when-the-backend-answers {a post answered {pending TOKEN} is not reflected and holds nothing: the next message of the room passes; notify posted TOKEN -id reflects it with that archive id, -condition bounces it to the sender} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem room $::M $R1 {post_pending 1}
+    set held [say $ROMEO "big file" f1]
+    say $ROMEO "second" f2
+    set k [list $::H $R1]
+    lassign [dict keys [tacky::xmpp::mucservice::RGet $k pending]] p1 p2
+    tacky::xmpp::mucservice notify $::H posted $R1 $p1 -id 77
+    set ok [gather]
+    tacky::xmpp::mucservice notify $::H posted $R1 $p2 -condition not-acceptable -text "too big"
+    set no [gather]
+    list [llength $held] [brief $ok] [sid [lindex $ok 0]] [attr [lindex $ok 0] id] [brief $no] [xsearch [lindex $no 0] error text -get body]
+} -result {0 {{message groupchat r1@muc.example.test/Romeo juliet@example.test/b body} {message groupchat r1@muc.example.test/Romeo romeo@example.test/a body}} 77 f1 {{message error r1@muc.example.test romeo@example.test/a}} {too big}}
+
 cleanupTests

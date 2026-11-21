@@ -607,5 +607,6 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
         }
         subject_changed { SubjectChanged $H $k [lindex $pos 0] [Getd $opts -nick] }
         retracted { Retracted $H $k [lindex $pos 0] $opts }
+        posted { Posted $H $k [lindex $pos 0] $opts }
     }
 }
