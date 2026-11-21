@@ -330,6 +330,43 @@ test jlog-stanza-dump-blanks-invitation-tokens \
         list [regexp {TOKENFFFF} $line] [regexp {token='\[redacted\]'} $line]
     } -result {0 1}
 
+# A MUC2 service's invite token in the native <join/> and <preview/>, and
+# its creation-token form field (review of feat/muc2-client, H1).
+test jlog-stanza-dump-blanks-muc2-join-preview-and-creation-tokens \
+    {a MUC2 <join/>'s and <preview/>'s <token/> and a creation-token field are blanked in a dumped stanza, by the node pass and by the text pass alone} \
+    {*}$probe -body {
+        set join [j iq -type set -to room@muc2.example -id j1 {
+            j join -ns https://ns.another.im/muc2/0 {
+                j nick -ns http://jabber.org/protocol/nick -body Juliet
+                j token -body TOKENMMMM1
+                j subscribe -channel room.dev@muc2.example -level all
+            }
+        }]
+        set preview [j iq -type get -to room@muc2.example -id p1 {
+            j preview -ns https://ns.another.im/muc2/0 { j token -body TOKENMMMM2 }
+        }]
+        set create [j iq -type set -to muc2.example -id c1 {
+            j create -ns https://ns.another.im/muc2/0 -room proj {
+                j x -ns jabber:x:data -type submit {
+                    j field -var creation-token { j value -body TOKENMMMM3 }
+                    j field -var name { j value -body Project }
+                }
+            }
+        }]
+        jprobe setLevel ::c verbose
+        set lines {}
+        foreach st [list $join $preview $create] {
+            set ::jlog_seen {}
+            jprobe log debug "stanza out" -obj ::c -stanza $st
+            lappend lines [jprobe FormatLine [lindex $::jlog_seen 0]]
+        }
+        set text [jprobe RedactXml [join [lmap st [list $join $preview $create] {
+            ::tacky::core::xml::write $st }] ""]]
+        list [regexp {TOKENMMMM} [join $lines]] [regexp {TOKENMMMM} $text] \
+            [string match {*Juliet*room.dev@muc2.example*} [lindex $lines 0]] \
+            [string match {*Project*} [lindex $lines 2]]
+    } -result {0 0 1 1}
+
 test jlog-uri-invitation-parameters-are-blanked \
     {preauth, password and ibr-token in an xmpp: URI are blanked in a log line and a trace, the rest of the URI kept} \
     {*}$probe -body {

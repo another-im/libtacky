@@ -61,6 +61,13 @@ proc log_redact_node {node} {
     if {$ns eq "urn:xmpp:muc-token-invite:0" && $tag in {token revoke}} {
         return [log_blank_node $node 1]
     }
+    # A MUC2 service's native join and preview carry the same token as a
+    # <token/> child of their own namespace.
+    if {$ns eq "https://ns.another.im/muc2/0" && $tag in {join preview} && [dict exists $node children]} {
+        dict set node children [lmap c [dict get $node children] {
+            if {[dict getdef $c tag ""] eq "token"} { log_blank_node $c } else { set c }
+        }]
+    }
     if {$ns eq "urn:xmpp:pars:0" && $tag eq "preauth" && [dict exists $node attrs token]} {
         dict set node attrs token {[redacted]}
     }
@@ -84,8 +91,9 @@ proc log_redact_node {node} {
 }
 
 # A data form's field that holds a secret: one that says so
-# (text-private), or one whose var names a password, passphrase or secret
-# anywhere in it, or is `pin`, whatever its type -- a room's
+# (text-private), or one whose var names a password, passphrase, secret or
+# token anywhere in it (a MUC2 service's creation-token), or is `pin`,
+# whatever its type -- a room's
 # muc#roomconfig_roomsecret (XEP-0045 10.2) declared text-single, a form's
 # old_password with no type. A boolean so named
 # (muc#roomconfig_passwordprotectedroom) holds no secret. jlog's RedactXml
@@ -96,7 +104,7 @@ proc log_private_field {node} {
     if {$type eq "boolean"} { return 0 }
     if {$type eq "text-private"} { return 1 }
     set var [string tolower [dict getdef $attrs var ""]]
-    expr {$var eq "pin" || [regexp {password|passphrase|secret} $var]}
+    expr {$var eq "pin" || [regexp {password|passphrase|secret|token} $var]}
 }
 
 # A decrypted node's text and, below it, its attribute values, as
@@ -537,7 +545,8 @@ snit::type jlog_type {
         set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
         set xml [regsub -all -nocase {(\s(?:pwd|password|passwd|credential|secret)=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
         set out ""
-        set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
+        set xml [$self RedactMuc2Tokens $xml]
+        set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret|token)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
         while {[regexp -nocase -indices $re $xml m]} {
             lassign $m a b
             append out [string range $xml 0 $a-1]
@@ -551,6 +560,20 @@ snit::type jlog_type {
         }
         append out $xml
         return $out
+    }
+
+    # A MUC2 native <join/> or <preview/> (https://ns.another.im/muc2/0):
+    # the text of each <token/> in it, as log_redact_node blanks it.
+    method RedactMuc2Tokens {xml} {
+        set out ""
+        set re {<(join|preview)\s[^>]*?https://ns\.another\.im/muc2/0[^>]*>.*?</(?:join|preview)>}
+        while {[regexp -indices $re $xml m]} {
+            lassign $m a b
+            append out [string range $xml 0 $a-1] \
+                [regsub -all {(<token(?:\s[^>]*)?>)[^<]*(</token>)} [string range $xml $a $b] {\1[redacted]\2}]
+            set xml [string range $xml $b+1 end]
+        }
+        return $out$xml
     }
 
     # -logproc target: one timestamped line per record on stderr. A process
