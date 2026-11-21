@@ -26,6 +26,10 @@ Security
 - mucservice: XEP-0463's lists (every owner's, admin's and member's real
   JID) go on a join to owners and admins only, not to any joiner that
   asked with `<mav/>`; others get no `<mav until/>`.
+- mucservice: a groupchat with a body and a `<retract/>` is a message
+  that needs the right to speak (its `<retract/>` dropped), where a
+  visitor or a muted member spoke through it as a retraction; a
+  retraction's XEP-0424 fallback body is the room's own words.
 
 ## 1.3.0-beta4 — 2026-11-21
 

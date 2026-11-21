@@ -31,7 +31,9 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
 }
 
 # What a groupchat NODE is, for the rights it needs: subject, retract,
-# correct, reaction, marker, chatstate or message.
+# correct, reaction, marker, chatstate or message. A body makes it a
+# message (or a correction) whatever else it carries, but for XEP-0424's
+# own fallback body (marked <fallback for=retract/>) beside a <retract/>.
 proc ::tacky::xmpp::mucservice::Kind {node} {
     variable NS_RETRACT
     variable NS_CORRECT
@@ -40,7 +42,9 @@ proc ::tacky::xmpp::mucservice::Kind {node} {
     variable NS_STATES
     set body [xsearch $node body]
     if {[llength [xsearch $node subject]] && ![llength $body]} { return subject }
-    if {[llength [xsearch $node retract -ns $NS_RETRACT]]} { return retract }
+    if {[llength [xsearch $node retract -ns $NS_RETRACT]] && (![llength $body] || [RetractFallback $node])} {
+        return retract
+    }
     if {[llength [xsearch $node replace -ns $NS_CORRECT]]} { return correct }
     if {![llength $body]} {
         if {[llength [xsearch $node reactions -ns $NS_REACTIONS]]} { return reaction }
@@ -52,6 +56,40 @@ proc ::tacky::xmpp::mucservice::Kind {node} {
         }
     }
     return message
+}
+
+# 1 when NODE's body is marked XEP-0424's fallback (XEP-0428).
+proc ::tacky::xmpp::mucservice::RetractFallback {node} {
+    variable NS_FALLBACK
+    variable NS_RETRACT
+    foreach f [xsearch $node fallback -ns $NS_FALLBACK] {
+        if {[Attr $f for] eq $NS_RETRACT} { return 1 }
+    }
+    return 0
+}
+
+# The children KIDS of a groupchat of KIND as the room reflects them: a
+# <retract/> only in a retraction, and a retraction's body (a fallback
+# for clients without XEP-0424) the room's own words, never the client's.
+proc ::tacky::xmpp::mucservice::KindStrip {kind kids} {
+    variable NS_RETRACT
+    variable NS_FALLBACK
+    set out {}
+    set body 0
+    foreach c $kids {
+        set ns [dict get $c ns]
+        set tag [dict get $c tag]
+        if {$tag eq "retract" && $ns eq $NS_RETRACT && $kind ne "retract"} continue
+        if {$kind eq "retract"} {
+            if {$tag eq "body" && $ns in {"" jabber:client jabber:component:accept}} { set body 1; continue }
+            if {$tag eq "fallback" && $ns eq $NS_FALLBACK && [Attr $c for] eq $NS_RETRACT} continue
+        }
+        lappend out $c
+    }
+    if {$body} {
+        lappend out [j fallback -ns $NS_FALLBACK -for $NS_RETRACT] [j body -body "This message was retracted."]
+    }
+    return $out
 }
 
 # Runs SCRIPT in the caller's frame: a `fail` raised in it bounces NODE.
@@ -189,7 +227,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
         }
     }
     # The room's own identity elements, never the client's.
-    set kids [Strip $room [dict get $node children]]
+    set kids [KindStrip $kind [Strip $room [dict get $node children]]]
     set out [dict create tag message ns "" body "" tail "" \
         attrs [dict create type groupchat from $room/[dict get $who nick]] children $kids]
     if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }

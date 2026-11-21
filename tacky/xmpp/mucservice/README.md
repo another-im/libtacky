@@ -249,6 +249,11 @@ history → the subject (always, even empty) → live traffic.
   backend whose permission to see JIDs is not the moderator role (a
   projected moderator that may kick but not see JIDs) says it per member:
   this deviates from XEP-0045's "moderators see JIDs" on purpose.
+- A groupchat with a body is a message (or a correction) whatever else it
+  carries, and needs the right to speak; a `<retract/>` in it is dropped.
+  A retraction may carry XEP-0424's fallback body (marked `<fallback
+  for='urn:xmpp:message-retract:1'/>`), which the room replaces with its
+  own words.
 - Corrections and XEP-0424 retractions must be the author's (occupant id,
   from the recent messages or the backend's `author`).
 - muc#admin: role changes need a moderator, moderator grants an admin, and

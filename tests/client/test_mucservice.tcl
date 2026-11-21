@@ -330,6 +330,23 @@ test mucservice-a-retraction-is-checked-by-occupant-id-even-after-a-restart {an 
     list [llength $own] [condition [lindex $other 0]] [llength [tacky::xmpp::mucservice::mem calls $::M author]]
 } -result {2 {auth forbidden} 2}
 
+test mucservice-a-body-beside-a-retract-needs-the-right-to-speak {a visitor's groupchat with a body and a <retract/> of its own message is a message, refused as a visitor's; a participant's is reflected as a message without the <retract/>; a retraction whose body is XEP-0424's fallback is reflected with the room's own fallback words} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {moderated 1}
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set sr [sid [lindex [say $JULIET mine m1] 0]]
+    set rx "<retract xmlns='urn:xmpp:message-retract:1' id='$sr'/>"
+    set vis [say $ROMEO "SPAM" m2 $rx]
+    set msg [lindex [to [say $JULIET "SPAM" m3 $rx] $ROMEO] 0]
+    set fb "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:message-retract:1'/>"
+    set ret [lindex [to [say $JULIET "SPAM" m4 "$rx$fb"] $ROMEO] 0]
+    list [brief $vis] [condition [lindex $vis 0]] [xsearch $msg body -get body] [llength [xsearch $msg retract]] \
+        [xsearch $ret retract -get @id] [xsearch $ret body -gather body] \
+        [lmap a [tacky::xmpp::mucservice::mem archive $::M $R1] { dict get $a kind }]
+} -result [list {{message error r1@muc.example.test romeo@example.test/a}} {auth forbidden} SPAM 0 1 {{This message was retracted.}} {message message retract}]
+
 # -- private messages and invites -------------------------------------------------------------
 
 test mucservice-private-messages-follow-allowpm {a private message to room/nick is not-acceptable while the room allows none; with allowpm anyone it reaches the occupant's sessions from room/<sender's nick>} {*}$common -body {
