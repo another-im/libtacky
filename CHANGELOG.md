@@ -42,6 +42,17 @@ Host-visible
   verdict; ROOMINFO `items occupants` lists a room's occupants in
   disco#items; `invite` may answer `{relay 0}` or `{to JID}`; `reset H`
   for a lost stream, and `unserve` ending the tasks under way.
+- mucservice for a gateway's per-account rooms: `-judge backend` (the
+  backend's verdict and words for speaking, PMs, invites, moderation and
+  muc#admin), `configure H` after `serve`, `state loading -hold-joins MS`
+  (joins wait for the rooms), `forget -viewer` and `sessions`; post may
+  answer `{pending TOKEN}` (notify `posted` later), author `{defer 1}`,
+  affiliations `{items .. extra NODES}`, set_affiliation `{status TEXT}`,
+  invite `{delivered 1}`; notify `message` keeps the backend's `<nick/>`
+  and, with no MID, is the room's own; removals carry `-status`; MAM
+  full-text search (XEP-0431) is the backend's `text`; the domain's
+  disco#items keep the host's own items; the room vCard carries `url` and
+  `vcard` nodes.
 - A component may run as one of several instances for one domain:
   `tacky::xmpp::component new -standby 1` says `standby` until the host
   connects it and goes back to standby when closed, and the new package
@@ -59,6 +70,9 @@ Host-visible
   messages held up to `-warming-hold`, delivered once warming ends.
 
 Fixes
+- mucservice: `-max-occupants` counts every occupant shown without a
+  session (moderators too) and evicts non-moderators; a muc#admin role
+  item naming its occupant by `jid` alone finds it.
 - mucservice: the unavailable with `<destroy/>` carries 110 to the
   receiver's own occupant (XEP-0045 10.9); `<history seconds/>` or
   `since` without `maxstanzas` replays that time's messages up to
@@ -66,8 +80,9 @@ Fixes
   `-history-default 0`).
 
 Tests
-- test_mucservice, test_mucservice_admin and test_mucservice_hooks: the
-  service over fakepeer and the memory backend.
+- test_mucservice, test_mucservice_admin, test_mucservice_hooks and
+  test_mucservice_backend: the service over fakepeer and the memory
+  backend.
 test_component_warming.tcl and test_component_lease.tcl (the file and
   SQLite backends on a fake clock, two holders racing, the handle closed
   before `<Lost>` arrives); integration/test_component_lease.tcl: two
