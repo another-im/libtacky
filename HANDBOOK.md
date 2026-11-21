@@ -5995,9 +5995,11 @@ backend does not have answers `feature-not-implemented`.
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
 JID; MID a member id, the prepared bare JID for an XMPP member or any
 string the backend picks for a remote member (a gateway's "tg:42"); a
-*member dict* is `{mid nick jid affiliation role hats}` (any key may be
-left out: affiliation none, the role from the affiliation, hats a list of
-`{uri title ?hue?}`).
+*member dict* is `{mid nick jid affiliation role hats sees_jids}` (any key
+may be left out: affiliation none, the role from the affiliation, hats a
+list of `{uri title ?hue?}`; `sees_jids 1|0` whether this member, as a
+receiver, is shown other occupants' real JIDs, and when left out the room's
+rule decides: a moderator, or anyone in a non-anonymous room).
 
 | method | answers | used for |
 |---|---|---|
@@ -6008,7 +6010,7 @@ left out: affiliation none, the role from the affiliation, hats a list of
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
 | `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
 | `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), `{pending TOKEN}` (answered later by notify `posted`), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
-| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot |
+| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot; ID is an archive id or a client's id (which several members may have used: answer the asker's, CONTEXT `from`, when it is one of them) |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
@@ -6038,8 +6040,10 @@ backend's own for it).
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
-`affiliations`, and `{from FULLJID}` for `post`, `invite`, `moderate` and
-`author`: why the
+`affiliations`, and `{from FULLJID}` for `post`, `invite` and `author`, and
+`{from FULLJID author MID}` for `moderate` (MID the message's author as
+the recent messages or `author` say, "" unknown: the backend judges the
+moderator against it and refuses in its words): why the
 room is asked, and the resource that asked (empty for `refresh`, the
 service's own look after a configuration change).
 
@@ -6113,9 +6117,11 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
       set_affiliation outcast answers {status T}; list_extra NODES:
       affiliations answers {items .. extra NODES}; author_defer 1: an
       unknown id's author is {defer 1}; post_pending 1: a message's post
-      answers {pending TOKEN}, archived by nobody)
-  tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
-      an XMPP member's affiliation (none forgets it)
+      answers {pending TOKEN}, archived by nobody; lockwhois 1: configure
+      leaves the anonymity as it is)
+  tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
+      an XMPP member's affiliation (none forgets it); -sees-jids is its
+      member dict's sees_jids (unset: the room's rule)
   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
       a remote member shown as an occupant without a session; no dict: gone
   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}
@@ -6128,7 +6134,7 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
   tacky::xmpp::mucservice::mem delay M METHOD MS   answer METHOD after MS ms
 ```
 
-Every room's archive takes the kinds message, correct, retract, subject and reaction; a moderated message is replaced by its tombstone (the room's XEP-0425 retraction) and the moderation archived beside it.
+Every room's archive takes the kinds message, correct, retract, subject and reaction; a moderated message is replaced by its tombstone (the room's XEP-0425 retraction) and the moderation archived beside it; a moderation of a message whose author (CONTEXT, -context 1) has a higher affiliation than the moderator is forbidden.
 
 Commands: `tacky::xmpp::mucservice::mem`
 
