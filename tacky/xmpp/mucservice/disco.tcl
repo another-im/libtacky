@@ -1,7 +1,8 @@
 # disco.tcl - part of tacky::xmpp::mucservice (mucservice.tcl): XEP-0030 for
 # the service and its rooms. The service's own disco#info stays the
 # component's (serve adds conference/text and the muc feature to it); its
-# disco#items are the backend's public rooms, XEP-0059-paged. A room's
+# disco#items are the host's own items of the domain, then the backend's
+# public rooms, XEP-0059-paged. A room's
 # disco#info is the profile every client reads before it joins: identity
 # conference/text named by muc#roomconfig_roomname, the features in a
 # fixed order, the muc#roominfo form, and whatever the backend adds; its
@@ -221,7 +222,16 @@ proc ::tacky::xmpp::mucservice::ServiceItems {H req} {
                 set page [lrange $page 0 [expr {$max - 1}]]
             }
         }
+        # the host's own items of the domain first (disco H items), on the
+        # first page: a gateway's contacts node beside the rooms
+        set host [expr {$paged && ([xsearch $rsm after -get body] ne "" || [llength [xsearch $rsm before]]) ? {} : [HostItems $H $viewer]}]
         tacky::xmpp::component reply $H $req [j query -ns $NS_DISCO_ITEMS {
+            foreach it $host {
+                set a [list -jid [dict get $it jid]]
+                if {[Getd $it node] ne ""} { lappend a -node [dict get $it node] }
+                if {[Getd $it name] ne ""} { lappend a -name [dict get $it name] }
+                j item {*}$a
+            }
             foreach r $page {
                 lassign $r jid name
                 j item -jid $jid {*}[expr {$name ne "" ? [list -name $name] : {}}]
@@ -237,6 +247,20 @@ proc ::tacky::xmpp::mucservice::ServiceItems {H req} {
             }
         }]
     }
+}
+
+# The items the host registered for the domain's root (`tacky::xmpp::component
+# disco H items LIST|CMD`), {} for none or when its callback fails.
+proc ::tacky::xmpp::mucservice::HostItems {H from} {
+    if {[catch {::tacky::xmpp::component::disco::Mod $H} mod]} { return {} }
+    set nd [$mod NodeOf ""]
+    if {![dict exists $nd items]} { return {} }
+    lassign [dict get $nd items] kind value
+    if {[catch {expr {$kind eq "cmd" ? [{*}$value $from ""] : $value}} items]} {
+        Log $H warn "the domain's own disco items failed: $items"
+        return {}
+    }
+    lmap it $items { expr {[catch {dict get $it jid}] ? [continue] : $it} }
 }
 
 # disco#info of the service: the component's own (serve registered the

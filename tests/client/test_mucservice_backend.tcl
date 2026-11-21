@@ -127,4 +127,13 @@ test mucservice-configure-changes-the-options-after-serve {configure changes ser
         [catch {tacky::xmpp::mucservice configure $::H -scope user}] [catch {tacky::xmpp::mucservice configure $::H -max-occupants x}]
 } -result {2 7 1 1}
 
+test mucservice-the-domains-disco-items-keep-the-hosts-own {disco#items of the service lists the items the host registered for the domain (a node of its own) before the public rooms; a later RSM page has the rooms alone} {*}$common -body {
+    up
+    tacky::xmpp::component disco $::H items [list apply {{h from node} { list [dict create jid $::D node contacts name "Contacts"] }}]
+    set DT "<query xmlns='http://jabber.org/protocol/disco#items'/>"
+    set r [lindex [iq get $ROMEO $::D $DT] 0]
+    set p [lindex [iq get $ROMEO $::D "<query xmlns='http://jabber.org/protocol/disco#items'><set xmlns='http://jabber.org/protocol/rsm'><max>5</max><after>a@$::D</after></set></query>"] 0]
+    list [xsearch [q $r] item -gather {@jid @node}] [xsearch [q $p] item -gather @jid]
+} -result {{{muc.example.test contacts} {r1@muc.example.test {}}} r1@muc.example.test}
+
 cleanupTests
