@@ -3,6 +3,14 @@
 ## Unreleased
 
 Host-visible
+- Module `muc2` (tacky/xmpp/modules/muc2.tcl): the client of a MUC2
+  service (`https://ns.another.im/muc2/0`): services, rooms and channels
+  discovered, rooms and channels created, changed and removed, the native
+  join and leave, subscriptions, members, the per-channel summary, the
+  nick, permissions, overwrites, hats and invites; events `<RoomChanged>`,
+  `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
+  ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
+  join_by_link` joins a known MUC2 room natively.
 - Every namespace of ours moved from `urn:tacky:*` (an unregistered URN
   namespace) to `https://ns.another.im/*`: `urn:tacky:A:B:n` is
   `https://ns.another.im/A/B/n`, a `#fragment` stays, and every disco
