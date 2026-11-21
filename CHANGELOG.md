@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- Module `muc2` (tacky/xmpp/modules/muc2.tcl): the client of a MUC2
+  service (`https://ns.another.im/muc2/0`): services, rooms and channels
+  discovered, rooms and channels created, changed and removed, the native
+  join and leave, subscriptions, members, the per-channel summary, the
+  nick, permissions, overwrites, hats and invites; events `<RoomChanged>`,
+  `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
+  ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
+  join_by_link` joins a known MUC2 room natively.
+
 ## 1.3.0-beta4 — 2026-11-21
 
 The 1.3 line's fourth beta: our namespaces move to
@@ -21,14 +33,6 @@ Breaking
   `.../push-hint/0`).
 
 Host-visible
-- Module `muc2` (tacky/xmpp/modules/muc2.tcl): the client of a MUC2
-  service (`https://ns.another.im/muc2/0`): services, rooms and channels
-  discovered, rooms and channels created, changed and removed, the native
-  join and leave, subscriptions, members, the per-channel summary, the
-  nick, permissions, overwrites, hats and invites; events `<RoomChanged>`,
-  `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
-  ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
-  join_by_link` joins a known MUC2 room natively.
 - `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
   component's XEP-0045 rooms over a backend the host writes (a command
   prefix answering through a callback; `mucservice sync` wraps a
