@@ -16,7 +16,13 @@ Host-visible
 
 Tests
 - test_muc: the absent's caps for an owner, an admin and a member, an
-  owner's caps on occupants, `left`, a subscriber's `unsubscribe`.
+  owner's caps on occupants, `left`, a subscriber's `unsubscribe`; the
+  rig's test_mucsub reads the owner's caps on an absent subscriber.
+- The rig's test_pep_statuses and test_vcard4 have juliet send romeo her
+  presence again once subscribed both ways (server_resend_presence, as
+  test_mood_geoloc since 1.2.25): their first cases were red on ejabberd
+  every run, its mod_caps having skipped her caps when her presence
+  crossed the approvals, so no PEP +notify (mood, vCard4) reached her.
 
 ## 1.3.0-beta1 — 2026-11-21
 
