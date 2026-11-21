@@ -136,4 +136,16 @@ test mucservice-the-domains-disco-items-keep-the-hosts-own {disco#items of the s
     list [xsearch [q $r] item -gather {@jid @node}] [xsearch [q $p] item -gather @jid]
 } -result {{{muc.example.test contacts} {r1@muc.example.test {}}} r1@muc.example.test}
 
+test mucservice-mam-full-text-search-goes-to-the-backend {a room whose features name urn:xmpp:fulltext:0 offers the XEP-0431 field in its MAM form; a query with it (or withtext) is the backend's search, QUERY text} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {features urn:xmpp:fulltext:0}
+    enter $ROMEO Romeo
+    foreach b {apple banana apricot} { say $ROMEO $b }
+    set form [lindex [iq get $ROMEO $R1 "<query xmlns='urn:xmpp:mam:2'/>"] 0]
+    set out [iq set $ROMEO $R1 "<query xmlns='urn:xmpp:mam:2'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>urn:xmpp:mam:2</value></field><field var='{urn:xmpp:fulltext:0}fulltext'><value>AP</value></field></x></query>"]
+    set ids [lmap n $out { expr {[dict get $n tag] eq "message" ? [xsearch $n result -get @id] : [continue]} }]
+    list [expr {"{urn:xmpp:fulltext:0}fulltext" in [xsearch [q $form] x field -gather @var]}] $ids \
+        [dict get [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M history] end] 3] text]
+} -result {1 {1 3} AP}
+
 cleanupTests

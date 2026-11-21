@@ -314,6 +314,8 @@ proc ::tacky::xmpp::mucservice::mem::M_history {m room viewer q} {
         if {[dict exists $q ids] && $id ni $ids} continue
         if {[G $q start] ne "" && [dict get $a stamp] < [dict get $q start]} continue
         if {[G $q end] ne "" && [dict get $a stamp] > [dict get $q end]} continue
+        if {[G $q text] ne "" && [string first [string tolower [G $q text]] \
+                [string tolower [xsearch [dict get $a stanza] body -get body]]] < 0} continue
         if {[G $q with] ne "" && [Bare [G $q with]] ne [Bare [dict get $a from]]
                 && [G $q with] ne [dict get $a from]} continue
         lappend rows $a
