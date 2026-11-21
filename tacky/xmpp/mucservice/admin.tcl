@@ -71,7 +71,8 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
                 if {$j eq ""} {
                     dict for {f s} [RGet $k sessions] { if {[dict get $s mid] eq $mid} { set j $f; break } }
                 }
-                if {$j ne ""} { lappend it -jid $j }
+                # a real JID only to whom presence would show it
+                if {$j ne "" && [SeesJid $k $from $mid]} { lappend it -jid $j }
                 lappend items [list $it ""]
             }
         } else {
@@ -245,6 +246,10 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
     if {[dict get $r ok] && [dict get $r value] ne "" && [Getd [dict get $r value] role] ne ""} {
         set role [dict get [dict get $r value] role]
     }
+    # who sees real JIDs follows the new standing
+    set sees ""
+    if {[dict get $r ok] && [dict get $r value] ne ""} { set sees [SeesKey [dict get $r value]] }
+    RSet $k [list occ $mid seesjids] $sees
     RSet $k [list occ $mid affiliation] $aff
     RSet $k [list occ $mid role] $role
     Broadcast $H $k $mid -actor $actor -reason $reason

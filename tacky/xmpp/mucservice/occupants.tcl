@@ -31,7 +31,15 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     if {$role eq ""} { set role [DefaultRole $aff $info] }
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
         hats [Getd $m hats] last [clock milliseconds] virtual $virtual show "" status "" \
-        protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}]
+        protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
+        seesjids [SeesKey $m]
+}
+
+# A member dict's `sees_jids`: 1 or 0 as the backend says, "" when it says
+# nothing (the room's rule then: a moderator, or a non-anonymous room).
+proc ::tacky::xmpp::mucservice::SeesKey {m} {
+    if {![dict exists $m sees_jids]} { return "" }
+    expr {[string is true -strict [dict get $m sees_jids]] ? 1 : 0}
 }
 
 # The mid of session FULL in room K, "" for none.
@@ -42,10 +50,16 @@ proc ::tacky::xmpp::mucservice::MidOf {k full} {
 }
 
 # Whether the receiver TO (a session) may see occupant MID's real JID:
-# a non-anonymous room, a moderator, or its own.
+# its own always; else what the backend said of the receiver (its member
+# dict's sees_jids), and when it said nothing a non-anonymous room or a
+# moderator (XEP-0045's rule).
 proc ::tacky::xmpp::mucservice::SeesJid {k to mid} {
     set rmid [MidOf $k $to]
     if {$rmid eq $mid} { return 1 }
+    if {$rmid ne ""} {
+        set v [RGet $k [list occ $rmid seesjids]]
+        if {$v ne ""} { return $v }
+    }
     if {[Getd [RGet $k info] anonymity semi] eq "non"} { return 1 }
     if {$rmid ne "" && [RGet $k [list occ $rmid role]] eq "moderator"} { return 1 }
     return 0
@@ -626,6 +640,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             foreach f {jid affiliation role hats protected} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
+            if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }
             Broadcast $H $k $mid -codes [Getd $opts -codes]
         }
         affiliation_changed { AffiliationChanged $H $k {*}$pos $opts }

@@ -18,6 +18,11 @@ Security
   member's); a nick an occupant the backend shows holds is a conflict on
   the room's first join too; occupants and renames under nicks that are
   no resourcepart are not shown.
+- mucservice: who sees real JIDs (presence, muc#admin role lists) is the
+  backend's word per receiver, the member dict's new `sees_jids 1|0`, so
+  a moderator the backend withholds JIDs from no longer gets them; a
+  backend that says nothing keeps XEP-0045's rule. The memory backend's
+  `member -sees-jids`.
 
 ## 1.3.0-beta4 — 2026-11-21
 

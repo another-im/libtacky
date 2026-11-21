@@ -112,9 +112,11 @@ backend does not have answers `feature-not-implemented`.
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
 JID; MID a member id, the prepared bare JID for an XMPP member or any
 string the backend picks for a remote member (a gateway's "tg:42"); a
-*member dict* is `{mid nick jid affiliation role hats}` (any key may be
-left out: affiliation none, the role from the affiliation, hats a list of
-`{uri title ?hue?}`).
+*member dict* is `{mid nick jid affiliation role hats sees_jids}` (any key
+may be left out: affiliation none, the role from the affiliation, hats a
+list of `{uri title ?hue?}`; `sees_jids 1|0` whether this member, as a
+receiver, is shown other occupants' real JIDs, and when left out the room's
+rule decides: a moderator, or anyone in a non-anonymous room).
 
 | method | answers | used for |
 |---|---|---|
@@ -240,6 +242,13 @@ history → the subject (always, even empty) → live traffic.
   occupant-id, stanza-id by the room, muc#user, hats, nick and delay.
   Visitors may react, mark and type, not speak; a member without a session
   may post; anyone else not-acceptable.
+- Real JIDs (presence `<item jid/>`, the muc#admin role lists) go to a
+  receiver whose member dict said `sees_jids 1`, never to one that said
+  `sees_jids 0`, whatever its role; a backend that says nothing gets
+  XEP-0045's rule (moderators, or everyone in a non-anonymous room). A
+  backend whose permission to see JIDs is not the moderator role (a
+  projected moderator that may kick but not see JIDs) says it per member:
+  this deviates from XEP-0045's "moderators see JIDs" on purpose.
 - Corrections and XEP-0424 retractions must be the author's (occupant id,
   from the recent messages or the backend's `author`).
 - muc#admin: role changes need a moderator, moderator grants an admin, and

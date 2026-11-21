@@ -18,8 +18,9 @@
 #       affiliations answers {items .. extra NODES}; author_defer 1: an
 #       unknown id's author is {defer 1}; post_pending 1: a message's post
 #       answers {pending TOKEN}, archived by nobody)
-#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
-#       an XMPP member's affiliation (none forgets it)
+#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
+#       an XMPP member's affiliation (none forgets it); -sees-jids is its
+#       member dict's sees_jids (unset: the room's rule)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
 #       a remote member shown as an occupant without a session; no dict: gone
 #   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}
@@ -108,8 +109,15 @@ proc ::tacky::xmpp::mucservice::mem::MemberCmd {m room jid aff args} {
         dict unset M($m) rooms $room members $jid
         return
     }
-    dict set M($m) rooms $room members $jid [dict create affiliation $aff \
-        nick [G $args -nick] reason [G $args -reason]]
+    set e [dict create affiliation $aff nick [G $args -nick] reason [G $args -reason]]
+    if {[dict exists $args -sees-jids]} { dict set e sees_jids [dict get $args -sees-jids] }
+    dict set M($m) rooms $room members $jid $e
+}
+
+# The sees_jids of member record E, as a member dict's keys ({} unset).
+proc ::tacky::xmpp::mucservice::mem::Sees {e} {
+    if {[dict exists $e sees_jids]} { return [list sees_jids [dict get $e sees_jids]] }
+    return {}
 }
 
 proc ::tacky::xmpp::mucservice::mem::RemoteCmd {m room mid {info ""}} {
@@ -244,7 +252,7 @@ proc ::tacky::xmpp::mucservice::mem::M_admit {m room full nick x} {
     set e [G $r [list members $viewer]]
     set aff [G $e affiliation none]
     if {[G $e nick] ne ""} { set nick [dict get $e nick] }
-    dict create mid $viewer nick $nick affiliation $aff role [Role $r $viewer $aff] jid $full
+    dict create mid $viewer nick $nick affiliation $aff role [Role $r $viewer $aff] jid $full {*}[Sees $e]
 }
 
 proc ::tacky::xmpp::mucservice::mem::M_occupants {m room viewer} {
@@ -266,7 +274,7 @@ proc ::tacky::xmpp::mucservice::mem::M_member {m room viewer by key} {
         if {[dict exists $r members $key]} {
             set e [dict get $r members $key]
             return [dict create mid $key nick [G $e nick] jid $key affiliation [dict get $e affiliation] \
-                role [Role $r $key [dict get $e affiliation]]]
+                role [Role $r $key [dict get $e affiliation]] {*}[Sees $e]]
         }
         dict for {mid e} [dict get $r remote] {
             if {[Bare [G $e jid]] eq $key} { return [M_member $m $room $viewer mid $mid] }
@@ -387,7 +395,7 @@ proc ::tacky::xmpp::mucservice::mem::M_set_affiliation {m room actor jid aff rea
     if {$aff eq "none" && [G $e nick] eq ""} {
         dict unset M($m) rooms $room members $jid
     } else {
-        dict set M($m) rooms $room members $jid [dict create affiliation $aff nick [G $e nick] reason $reason]
+        dict set M($m) rooms $room members $jid [dict create affiliation $aff nick [G $e nick] reason $reason {*}[Sees $e]]
     }
     dict unset M($m) rooms $room roles $jid
     if {$aff eq "outcast" && [G $r {info ban_status}] ne ""} { return [dict create status [G $r {info ban_status}]] }

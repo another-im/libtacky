@@ -14,6 +14,7 @@ source [file join [file dirname [info script]] mucservice_rig.tcl]
 set R1 $::ROOM
 set ROMEO romeo@example.test/a
 set JULIET juliet@example.test/b
+set OWNER owner@example.test/o
 
 # -- the join --------------------------------------------------------------------------
 
@@ -111,6 +112,21 @@ test mucservice-a-non-anonymous-room-says-100-and-shows-real-jids {in a non-anon
     set out [enter $ROMEO Romeo]
     list [xsearch [item $semi] -get @jid] [xsearch [item [lindex $out 0]] -get @jid] [codes [lindex $out end-1]]
 } -result {{} juliet@example.test/b {110 100}}
+
+test mucservice-real-jids-follow-the-backends-sees-jids-not-the-role {a moderator the backend says sees no JIDs (sees_jids 0) gets the others' presence and the role list without real JIDs; a participant it says sees them (sees_jids 1) gets them; a moderator it says nothing of sees them (XEP-0045's rule)} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test admin -sees-jids 0
+    tacky::xmpp::mucservice::mem member $::M $R1 ann@example.test member -sees-jids 1
+    enter $JULIET Juliet
+    enter ann@example.test/c Ann
+    set out [enter $ROMEO Romeo]
+    set toJ [lindex [to $out $JULIET] 0]
+    set toA [lindex [to $out ann@example.test/c] 0]
+    set lj [lindex [iq get $JULIET $R1 "<query xmlns='http://jabber.org/protocol/muc#admin'><item role='participant'/></query>"] 0]
+    set lo [lindex [enter $OWNER Boss] 0]
+    list [xsearch [item $toJ] -get @jid] [xsearch [item $toA] -get @jid] \
+        [attr $lj type] [xsearch $lj query item -gather {@nick @jid}] [xsearch [item $lo] -get @jid]
+} -result {{} romeo@example.test/a result {{Ann {}} {Romeo {}}} juliet@example.test/b}
 
 test mucservice-two-sessions-share-one-nick-and-both-get-groupchat {a second session of a member joins under the same nick (the others see no new occupant), and a groupchat message reaches both sessions} {*}$common -body {
     up
