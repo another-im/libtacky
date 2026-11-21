@@ -1,0 +1,458 @@
+# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): a component on fakepeer
+# made a MUC service over the memory backend -- the join and its order
+# (occupants, self 110, history, subject), every join error with its type
+# and the id echoed, the nick the backend reserves (210), several sessions
+# under one nick, leaving and ghosts, nick changes (303), groupchat
+# reflection with the room's identity and the client's stripped, visitors
+# and outsiders refused, subject changes, corrections and retractions
+# checked by occupant id, private messages, invites, the self-ping, the
+# occupants shown without a session and their eviction, the notifies, the
+# loading state, user scope, and the stanzas not to a room left to the
+# handlers there were before serve.
+source [file join [file dirname [info script]] mucservice_rig.tcl]
+
+set R1 $::ROOM
+set ROMEO romeo@example.test/a
+set JULIET juliet@example.test/b
+
+# -- the join --------------------------------------------------------------------------
+
+test mucservice-a-join-sends-occupants-then-self-then-history-then-subject {a join to an open room gets the presences of the occupants the backend shows, then its own presence with 110 echoing the join's id, then the history, then the subject (always, even empty), in that order} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:7 {nick Bob jid 7@remote.example affiliation member}
+    enter $JULIET Juliet
+    say $JULIET hello
+    set out [to [enter $ROMEO Romeo] $ROMEO]
+    list [brief $out] [attr [lindex $out 2] id] [codes [lindex $out 2]]
+} -result {{{presence {} r1@muc.example.test/Bob romeo@example.test/a} {presence {} r1@muc.example.test/Juliet romeo@example.test/a} {presence {} r1@muc.example.test/Romeo romeo@example.test/a 110} {message groupchat r1@muc.example.test/Juliet romeo@example.test/a body} {message groupchat r1@muc.example.test romeo@example.test/a subject}} j1 110}
+
+test mucservice-the-others-see-the-newcomer-arrive {the occupants already in get the newcomer's presence, with its occupant id, and no 110} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set out [to [enter $ROMEO Romeo] $JULIET]
+    list [brief $out] [expr {[oid [lindex $out 0]] ne ""}]
+} -result {{{presence {} r1@muc.example.test/Romeo juliet@example.test/b}} 1}
+
+test mucservice-occupant-ids-are-stable-and-differ-by-member {every presence of a member carries the same occupant id, the service's occupant_id says it, and two members' differ} {*}$common -body {
+    up -occupant-key k1
+    set a [lindex [enter $JULIET Juliet] end-1]
+    set b [lindex [to [enter $ROMEO Romeo] $ROMEO] end-1]
+    list [expr {[oid $a] eq [tacky::xmpp::mucservice occupant_id $::H $R1 juliet@example.test]}] \
+        [expr {[oid $a] ne [oid $b]}] [string length [oid $a]]
+} -result {1 1 32}
+
+test mucservice-a-room-the-backend-does-not-have-is-item-not-found {a join to a room the backend does not have is a presence error item-not-found of type cancel, with <x muc/>, the join's id echoed and the error by the room} {*}$common -body {
+    up
+    set e [lindex [enter $ROMEO Romeo "" nosuch@muc.example.test] 0]
+    list [attr $e type] [attr $e id] [condition $e] [llength [xsearch $e x -ns http://jabber.org/protocol/muc]] \
+        [xsearch $e error -get @by]
+} -result {error j1 {cancel item-not-found} 1 nosuch@muc.example.test}
+
+test mucservice-every-join-error-has-its-xep-0045-type {banned is forbidden (auth), a members-only room's outsider registration-required (auth), a wrong password not-authorized (auth), a taken nick conflict (cancel), an empty nick jid-malformed (modify)} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 bad@example.test outcast
+    set out {}
+    lappend out [condition [lindex [enter bad@example.test/x Bad] 0]]
+    enter $JULIET Juliet
+    lappend out [condition [lindex [enter $ROMEO Juliet] 0]]
+    xml "<presence from='$ROMEO' to='$R1' id='j9'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    lappend out [condition [lindex [gather] 0]]
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 1}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    lappend out [condition [lindex [enter $ROMEO Romeo] 0]]
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 0 password s}
+    lappend out [condition [lindex [enter $ROMEO Romeo] 0]]
+    set out
+} -result {{auth forbidden} {cancel conflict} {modify jid-malformed} {auth registration-required} {auth not-authorized}}
+
+test mucservice-a-reserved-nick-is-given-with-210 {a member whose nick the backend reserves joins under it whatever nick it asked, its self-presence saying 110 and 210} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test member -nick Montague
+    set out [enter $ROMEO Romeo]
+    set self [lindex $out end-1]
+    list [attr $self from] [codes $self]
+} -result {r1@muc.example.test/Montague {110 210}}
+
+test mucservice-a-non-anonymous-room-says-100-and-shows-real-jids {in a non-anonymous room the self-presence carries 100 and every occupant's item its real JID; in a semi-anonymous one a participant sees no JID} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set semi [lindex [enter $ROMEO Romeo] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {anonymity non}
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    gather
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    set out [enter $ROMEO Romeo]
+    list [xsearch [item $semi] -get @jid] [xsearch [item [lindex $out 0]] -get @jid] [codes [lindex $out end-1]]
+} -result {{} juliet@example.test/b {110 100}}
+
+test mucservice-two-sessions-share-one-nick-and-both-get-groupchat {a second session of a member joins under the same nick (the others see no new occupant), and a groupchat message reaches both sessions} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set second [enter romeo@example.test/phone Romeo]
+    set out [say $JULIET hi]
+    list [llength [to $second $JULIET]] [lsort [lmap n $out { attr $n to }]]
+} -result {0 {juliet@example.test/b romeo@example.test/a romeo@example.test/phone}}
+
+test mucservice-a-join-again-is-a-full-resync {a join from a session already in the room gets the occupants, its own presence and the subject again, and the others hear nothing} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set out [enter $ROMEO Romeo "<history maxstanzas='0'/>" "" j2]
+    list [brief $out] [attr [lindex $out 1] id]
+} -result {{{presence {} r1@muc.example.test/Juliet romeo@example.test/a} {presence {} r1@muc.example.test/Romeo romeo@example.test/a 110} {message groupchat r1@muc.example.test romeo@example.test/a subject}} j2}
+
+test mucservice-history-honours-maxstanzas-and-the-default {no <history/> gives the default number of messages, maxstanzas fewer, maxchars 0 none; each carries a delay from the room and its stanza-id} {*}$common -body {
+    up -history-default 2
+    enter $JULIET Juliet
+    foreach i {1 2 3} { say $JULIET m$i m$i }
+    set d [to [enter $ROMEO Romeo] $ROMEO]
+    set dm [lmap n $d { expr {[llength [xsearch $n body]] ? [xsearch $n body -get body] : [continue]} }]
+    set h [lindex $d 2]
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    gather
+    set one [enter $ROMEO Romeo "<history maxstanzas='1'/>"]
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    gather
+    set none [enter $ROMEO Romeo "<history maxchars='0'/>"]
+    list $dm [xsearch $h delay -ns urn:xmpp:delay -get @from] [sid $h] \
+        [llength [lmap n $one { expr {[llength [xsearch $n body]] ? 1 : [continue]} }]] \
+        [llength [lmap n $none { expr {[llength [xsearch $n body]] ? 1 : [continue]} }]]
+} -result {{m2 m3} r1@muc.example.test 2 1 0}
+
+test mucservice-a-presence-without-x-muc-from-outside-is-kicked {an available presence to room/nick without <x muc/> from someone not in the room is answered unavailable with 110 307 333 and makes no occupant} {*}$common -body {
+    up
+    xml "<presence from='$ROMEO' to='$R1/Romeo'/>"
+    set out [gather]
+    list [brief $out] [tacky::xmpp::mucservice occupants $::H $R1]
+} -result {{{presence unavailable r1@muc.example.test/Romeo romeo@example.test/a {110 307 333}}} {}}
+
+test mucservice-a-join-while-loading-is-service-unavailable-wait {while the host says the rooms are loading a join is service-unavailable of type wait (never item-not-found), and joins work again once it is ready} {*}$common -body {
+    up
+    tacky::xmpp::mucservice state $::H loading -text "warming up"
+    set e [lindex [enter $ROMEO Romeo] 0]
+    tacky::xmpp::mucservice state $::H ready
+    set ok [lindex [enter $ROMEO Romeo] end-1]
+    list [condition $e] [xsearch $e error text -get body] [codes $ok]
+} -result {{wait service-unavailable} {warming up} 110}
+
+test mucservice-loading-for-one-viewer-holds-only-that-viewer {state loading -viewer holds that viewer's joins alone} {*}$common -body {
+    up
+    tacky::xmpp::mucservice state $::H loading -viewer romeo@example.test
+    set r [condition [lindex [enter $ROMEO Romeo] 0]]
+    set j [codes [lindex [enter $JULIET Juliet] end-1]]
+    list $r $j
+} -result {{wait service-unavailable} 110}
+
+# -- leaving, ghosts, nicks -------------------------------------------------------------------
+
+test mucservice-leaving-says-110-to-the-leaver-and-unavailable-to-the-others {an unavailable presence from a session: its own unavailable with 110, the others' unavailable for that occupant, the backend told it left} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    set out [gather]
+    list [brief $out] [llength [tacky::xmpp::mucservice::mem calls $::M left]]
+} -result {{{presence unavailable r1@muc.example.test/Romeo romeo@example.test/a 110} {presence unavailable r1@muc.example.test/Romeo juliet@example.test/b}} 1}
+
+test mucservice-a-bounced-stanza-removes-the-ghost-with-333 {an error bounced from a joined session (the user went away) takes it out of the room, the others hearing its unavailable with 333; a jid-malformed bounce leaves it in} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<message type='error' from='$ROMEO' to='$R1/Juliet' id='x'><error type='cancel'><jid-malformed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>"
+    set kept [gather]
+    xml "<message type='error' from='$ROMEO' to='$R1/Juliet' id='x'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>"
+    set out [gather]
+    list [llength $kept] [brief $out] [llength [tacky::xmpp::mucservice occupants $::H $R1]]
+} -result {0 {{presence unavailable r1@muc.example.test/Romeo juliet@example.test/b 333}} 1}
+
+test mucservice-a-nick-change-is-303-then-the-new-presence {a joined session asking for another nick: everyone gets unavailable 303 naming the new nick, then the presence under it (110 on its own, the id echoed there)} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<presence from='$ROMEO' to='$R1/Rom' id='n1'/>"
+    set out [gather]
+    set mine [to $out $ROMEO]
+    list [brief $mine] [xsearch [item [lindex $mine 0]] -get @nick] [attr [lindex $mine 1] id] \
+        [llength [to $out $JULIET]]
+} -result {{{presence unavailable r1@muc.example.test/Romeo romeo@example.test/a {110 303}} {presence {} r1@muc.example.test/Rom romeo@example.test/a 110}} Rom n1 2}
+
+test mucservice-a-nick-change-the-backend-refuses-is-not-acceptable {a backend that fixes nicks refuses the change: a presence error not-acceptable to that session, with the id, nothing to the others} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {locknicks 1}
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<presence from='$ROMEO' to='$R1/Rom' id='n2'/>"
+    set out [gather]
+    list [brief $out] [condition [lindex $out 0]] [attr [lindex $out 0] id]
+} -result {{{presence error r1@muc.example.test/Rom romeo@example.test/a}} {cancel not-acceptable} n2}
+
+test mucservice-a-nick-change-to-a-taken-nick-is-conflict {a nick another occupant holds (folded: case does not tell them apart) is conflict} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<presence from='$ROMEO' to='$R1/JULIET' id='n3'/>"
+    condition [lindex [gather] 0]
+} -result {cancel conflict}
+
+# -- groupchat ----------------------------------------------------------------------------
+
+test mucservice-groupchat-is-reflected-with-the-rooms-identity {a groupchat message goes to every session from room/nick, the client's id kept, the room's stanza-id (the archive id) and the sender's occupant id and nick added} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set out [say $ROMEO "hello all" c1]
+    set m [lindex [to $out $JULIET] 0]
+    list [llength $out] [attr $m from] [attr $m id] [sid $m] [xsearch $m stanza-id -ns urn:xmpp:sid:0 -get @by] \
+        [expr {[oid $m] eq [tacky::xmpp::mucservice occupant_id $::H $R1 romeo@example.test]}] \
+        [xsearch $m nick -ns http://jabber.org/protocol/nick -get body]
+} -result {2 r1@muc.example.test/Romeo c1 1 r1@muc.example.test 1 Romeo}
+
+test mucservice-what-a-client-writes-of-the-rooms-identity-is-stripped {a client's own occupant-id, stanza-id by the room, muc#user element, hats and nick are dropped before reflection; a stanza-id by someone else stays} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    set extra "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='forged'/><stanza-id xmlns='urn:xmpp:sid:0' by='$R1' id='999'/><stanza-id xmlns='urn:xmpp:sid:0' by='other@x' id='o1'/><x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='owner'/></x><hats xmlns='urn:xmpp:hats:0'><hat uri='x' title='Boss'/></hats><nick xmlns='http://jabber.org/protocol/nick'>Owner</nick>"
+    set m [lindex [say $ROMEO hi c2 $extra] 0]
+    list [llength [xsearch $m occupant-id -gather @id]] [xsearch $m stanza-id -gather @by] \
+        [llength [xsearch $m x -ns http://jabber.org/protocol/muc#user]] [llength [xsearch $m hats]] \
+        [xsearch $m nick -gather body] [expr {"forged" ni [xsearch $m occupant-id -gather @id]}]
+} -result {1 {other@x r1@muc.example.test} 0 0 Romeo 1}
+
+test mucservice-a-visitor-may-not-speak-but-may-react {in a moderated room a visitor's message is bounced forbidden from the room, its reaction and its chat state are reflected} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {moderated 1}
+    enter $ROMEO Romeo
+    set e [lindex [say $ROMEO hi v1] 0]
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='v2'><reactions xmlns='urn:xmpp:reactions:0' id='1'><reaction>👍</reaction></reactions></message>"
+    set r [lindex [gather] 0]
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='v3'><composing xmlns='http://jabber.org/protocol/chatstates'/></message>"
+    set c [lindex [gather] 0]
+    list [attr $e type] [condition $e] [attr $e id] [attr $r type] [attr $r from] [attr $c from]
+} -result {error {auth forbidden} v1 groupchat r1@muc.example.test/Romeo r1@muc.example.test/Romeo}
+
+test mucservice-an-outsider-may-not-post-a-member-without-a-session-may {a groupchat from someone neither joined nor a member is not-acceptable; a member with no session posts (MUC/Sub's rule) and the occupants get it} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set e [lindex [say $ROMEO hi o1] 0]
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test member -nick Romeo
+    set ok [say $ROMEO hi o2]
+    list [condition $e] [brief $ok]
+} -result {{modify not-acceptable} {{message groupchat r1@muc.example.test/Romeo juliet@example.test/b body}}}
+
+test mucservice-a-refused-post-bounces-with-the-backends-condition {the backend refusing a message (its post) bounces it to the sender with that condition, and nobody gets it} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem refuse $::M post policy-violation "too fast"
+    set out [say $ROMEO hi p1]
+    list [brief $out] [condition [lindex $out 0]] [xsearch [lindex $out 0] error text -get body]
+} -result {{{message error r1@muc.example.test romeo@example.test/a}} {modify policy-violation} {too fast}}
+
+test mucservice-the-subject-is-a-moderators-unless-the-room-lets-everyone {a participant's subject change is forbidden while changesubject is off; a moderator's is reflected to everyone and is the subject the next join gets} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter owner@example.test/o Boss
+    xml "<message type='groupchat' from='$JULIET' to='$R1' id='s1'><subject>mine</subject></message>"
+    set e [lindex [gather] 0]
+    xml "<message type='groupchat' from='owner@example.test/o' to='$R1' id='s2'><subject>News</subject></message>"
+    set out [gather]
+    set j [enter $ROMEO Romeo]
+    list [condition $e] [llength $out] [attr [lindex $j end] from] [xsearch [lindex $j end] subject -get body]
+} -result {{auth forbidden} 2 r1@muc.example.test/Boss News}
+
+test mucservice-a-correction-of-anothers-message-is-forbidden {an XEP-0308 correction is reflected for the author's own message (by its id) and forbidden for another's; an unknown id is item-not-found} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    say $JULIET original jm1
+    say $ROMEO mine rm1
+    set own [say $ROMEO fixed rm2 "<replace xmlns='urn:xmpp:message-correct:0' id='rm1'/>"]
+    set other [say $ROMEO hacked rm3 "<replace xmlns='urn:xmpp:message-correct:0' id='jm1'/>"]
+    set none [say $ROMEO what rm4 "<replace xmlns='urn:xmpp:message-correct:0' id='nope'/>"]
+    list [llength $own] [condition [lindex $other 0]] [condition [lindex $none 0]]
+} -result {2 {auth forbidden} {cancel item-not-found}}
+
+test mucservice-a-retraction-is-checked-by-occupant-id-even-after-a-restart {an XEP-0424 retraction of one's own message (by the room's stanza-id) is reflected, another's forbidden, and the author is found in the archive when the service has forgotten it} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set sj [sid [lindex [say $JULIET original jm1] 0]]
+    set sr [sid [lindex [say $ROMEO mine rm1] 0]]
+    # forget the recent authors: the backend's author answers
+    tacky::xmpp::mucservice::RSet [list $::H $R1] recent {}
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='x1'><retract xmlns='urn:xmpp:message-retract:1' id='$sr'/></message>"
+    set own [gather]
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='x2'><retract xmlns='urn:xmpp:message-retract:1' id='$sj'/></message>"
+    set other [gather]
+    list [llength $own] [condition [lindex $other 0]] [llength [tacky::xmpp::mucservice::mem calls $::M author]]
+} -result {2 {auth forbidden} 2}
+
+# -- private messages and invites -------------------------------------------------------------
+
+test mucservice-private-messages-follow-allowpm {a private message to room/nick is not-acceptable while the room allows none; with allowpm anyone it reaches the occupant's sessions from room/<sender's nick>} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    xml "<message type='chat' from='$ROMEO' to='$R1/Juliet' id='p1'><body>psst</body></message>"
+    set e [lindex [gather] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowpm anyone}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    xml "<message type='chat' from='$ROMEO' to='$R1/Juliet' id='p2'><body>psst</body></message>"
+    set out [gather]
+    list [condition $e] [brief $out] [llength [xsearch [lindex $out 0] x -ns http://jabber.org/protocol/muc#user]]
+} -result {{modify not-acceptable} {{message chat r1@muc.example.test/Romeo juliet@example.test/b body}} 1}
+
+test mucservice-a-mediated-invite-is-relayed-from-the-room {an occupant's <invite to/> (allowinvites on) goes to the invitee from the room's bare JID naming the inviter; with allowinvites off a participant's is forbidden} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    xml "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='juliet@example.test'><reason>come</reason></invite></x></message>"
+    set e [lindex [gather] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    xml "<message from='$ROMEO' to='$R1' id='i2'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='juliet@example.test'><reason>come</reason></invite></x></message>"
+    set m [lindex [gather] 0]
+    list [condition $e] [attr $m from] [attr $m to] \
+        [xsearch $m x -ns http://jabber.org/protocol/muc#user invite -get @from] \
+        [xsearch $m x -ns http://jabber.org/protocol/muc#user invite reason -get body]
+} -result {{auth forbidden} r1@muc.example.test juliet@example.test romeo@example.test come}
+
+# -- the self-ping --------------------------------------------------------------------------
+
+test mucservice-self-ping-is-answered-by-the-room {XEP-0410: a ping to one's own occupant JID is a result, to another occupant feature-not-implemented, from someone not joined not-acceptable, all at once without asking the backend} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set calls [llength [tacky::xmpp::mucservice::mem calls $::M]]
+    set own [lindex [iq get $ROMEO $R1/Romeo "<ping xmlns='urn:xmpp:ping'/>"] 0]
+    set other [lindex [iq get $ROMEO $R1/Juliet "<ping xmlns='urn:xmpp:ping'/>"] 0]
+    set out [lindex [iq get romeo@example.test/c $R1/Romeo "<ping xmlns='urn:xmpp:ping'/>"] 0]
+    list [attr $own type] [condition $other] [condition $out] \
+        [expr {[llength [tacky::xmpp::mucservice::mem calls $::M]] - $calls}]
+} -result {result {cancel feature-not-implemented} {modify not-acceptable} 0}
+
+# -- occupants shown without a session ---------------------------------------------------------
+
+test mucservice-occupants-past-the-cap-are-evicted-least-recent-first {with -max-occupants 2 a third occupant the backend shows pushes out the least recently active (unavailable, no status); a message from the evicted brings it back under its nick and id} {*}$common -body {
+    up -max-occupants 2
+    foreach i {1 2} { tacky::xmpp::mucservice::mem remote $::M $R1 tg:$i [list nick U$i jid $i@remote.example] }
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:3 {nick U3 jid 3@remote.example}
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 tg:3 {nick U3 jid 3@remote.example}
+    set ev [gather]
+    tacky::xmpp::mucservice notify $::H message $R1 tg:1 [j message { j body -body back }] -id 77
+    set back [gather]
+    list [brief $ev] [brief $back] [lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]]
+} -result {{{presence {} r1@muc.example.test/U3 romeo@example.test/a} {presence unavailable r1@muc.example.test/U1 romeo@example.test/a}} {{presence {} r1@muc.example.test/U1 romeo@example.test/a} {presence unavailable r1@muc.example.test/U2 romeo@example.test/a} {message groupchat r1@muc.example.test/U1 romeo@example.test/a body}} {Romeo U1 U3}}
+
+test mucservice-a-message-from-outside-carries-the-rooms-identity {notify message relays a remote member's stanza from room/<its nick> with its occupant id, the archive id as stanza-id, its nick, and nothing of the room's identity the stanza brought} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:9 {nick Ann jid 9@remote.example}
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H message $R1 tg:9 [j message -id e1 {
+        j body -body hey
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id forged
+    }] -id 41
+    set m [lindex [gather] 0]
+    list [attr $m from] [attr $m id] [sid $m] [expr {[oid $m] eq [tacky::xmpp::mucservice occupant_id $::H $R1 tg:9]}] \
+        [llength [xsearch $m occupant-id -gather @id]]
+} -result {r1@muc.example.test/Ann e1 41 1 1}
+
+test mucservice-an-occupant-gone-with-307-is-kicked {notify occupant_changed with no info and -codes 307 sends every session the occupant's unavailable with 307, the actor and the reason; for a member with sessions those sessions are out of the room (110 on theirs)} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test "" -codes 307 -actor Boss -reason spam
+    set out [gather]
+    set mine [lindex [to $out $ROMEO] 0]
+    list [brief $out] [xsearch [item $mine] actor -get @nick] [xsearch [item $mine] reason -get body] \
+        [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result {{{presence unavailable r1@muc.example.test/Romeo juliet@example.test/b 307} {presence unavailable r1@muc.example.test/Romeo romeo@example.test/a {110 307}}} Boss spam Juliet}
+
+test mucservice-a-remote-rename-is-a-nick-change {notify nick_changed renames an occupant: 303 under the old nick, then the presence under the new} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:9 {nick Ann jid 9@remote.example}
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H nick_changed $R1 tg:9 Anna
+    brief [gather]
+} -result {{presence unavailable r1@muc.example.test/Ann romeo@example.test/a 303} {presence {} r1@muc.example.test/Anna romeo@example.test/a}}
+
+# -- ordering with a slow backend ----------------------------------------------------------------
+
+test mucservice-a-slow-backend-keeps-the-joins-order {with the backend answering its history late, a message sent during the join reaches the joiner only after the subject that ends the join} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    tacky::xmpp::mucservice::mem delay $::M history 200
+    xml "<presence from='$ROMEO' to='$R1/Romeo' id='j1'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    settle 50
+    xml "<message type='groupchat' from='$JULIET' to='$R1' id='late'><body>during</body></message>"
+    set out [to [gather 500] $ROMEO]
+    brief $out
+} -result {{presence {} r1@muc.example.test/Juliet romeo@example.test/a} {presence {} r1@muc.example.test/Romeo romeo@example.test/a 110} {message groupchat r1@muc.example.test romeo@example.test/a subject} {message groupchat r1@muc.example.test/Juliet romeo@example.test/a body}}
+
+test mucservice-a-backend-that-never-answers-times-out-as-wait {a backend call unanswered within -backend-timeout answers the join remote-server-timeout of type wait, and the room takes the next join} {*}$common -body {
+    up -backend-timeout 150
+    tacky::xmpp::mucservice::mem delay $::M admit 10000
+    set e [lindex [enter $ROMEO Romeo] 0]
+    tacky::xmpp::mucservice::mem delay $::M admit 0
+    set ok [lindex [enter $JULIET Juliet] end-1]
+    list [condition $e] [codes $ok]
+} -result {{wait remote-server-timeout} 110}
+
+# -- user scope ------------------------------------------------------------------------------------
+
+test mucservice-user-scope-keeps-each-viewers-room-apart {with -scope user two users in one room JID are each alone with what the backend shows them: neither sees the other's presence or message, and notifies need a viewer} {*}$common -body {
+    up -scope user
+    enter $JULIET Juliet
+    set r [enter $ROMEO Romeo]
+    set m [say $ROMEO hi]
+    set c [catch {tacky::xmpp::mucservice notify $::H config_changed $R1} err]
+    tacky::xmpp::mucservice notify $::H config_changed $R1 -viewer romeo@example.test
+    set n [gather]
+    list [llength [to $r $JULIET]] [brief $m] $c [brief $n]
+} -result {0 {{message groupchat r1@muc.example.test/Romeo romeo@example.test/a body}} 1 {{message groupchat r1@muc.example.test romeo@example.test/a 104}}}
+
+# -- what is not to a room -----------------------------------------------------------------------
+
+test mucservice-stanzas-not-to-a-room-reach-the-handlers-there-were {the message, presence and iq handlers the host had before serve still get what is not to a room (-match says what is), and unserve puts them back} {*}$common -body {
+    set ::seen {}
+    fakepeer create ::peer -domain $::D -component-secret $::SECRET
+    set ::H [tacky::xmpp::component new -domain $::D -secret $::SECRET -host 127.0.0.1 \
+        -port [peer port] -command onEvent -backoff {50}]
+    tacky::xmpp::component handle $::H message [list apply {{h n} { lappend ::seen [list message [dict get $n attrs to]] }}]
+    tacky::xmpp::component handle $::H iq get vcard-temp [list apply {{h r} {
+        lappend ::seen [list vcard [dict get $r attrs to]]
+        tacky::xmpp::component reply $h $r
+    }}]
+    set ::M [tacky::xmpp::mucservice::mem new]
+    tacky::xmpp::mucservice::mem room $::M $R1
+    tacky::xmpp::mucservice serve $::H [tacky::xmpp::mucservice::mem backend $::M] \
+        -match [list apply {{j} { string match r* $j }}]
+    tacky::xmpp::component connect $::H
+    peer wait ready 2000
+    settle 50
+    peer forget
+    xml "<message from='$ROMEO' to='user1@$::D'><body>x</body></message>"
+    iq get $ROMEO user1@$::D "<vCard xmlns='vcard-temp'/>"
+    set room [enter $ROMEO Romeo]
+    tacky::xmpp::mucservice unserve $::H
+    xml "<message type='groupchat' from='$ROMEO' to='$R1'><body>x</body></message>"
+    settle 100
+    list $::seen [codes [lindex $room end-1]]
+} -result {{{message user1@muc.example.test} {vcard user1@muc.example.test} {message r1@muc.example.test}} 110}
+
+test mucservice-serve-checks-its-arguments {serve refuses an unknown option, a bad scope, a negative bound and a second serve on one handle} {*}$common -body {
+    up
+    tacky::xmpp::mucservice unserve $::H
+    set out {}
+    foreach a {{-nosuch 1} {-scope global} {-max-occupants -1}} {
+        lappend out [catch {tacky::xmpp::mucservice serve $::H b {*}$a}]
+    }
+    tacky::xmpp::mucservice serve $::H b
+    lappend out [catch {tacky::xmpp::mucservice serve $::H b} e] [string match "* already serves rooms" $e]
+} -result {1 1 1 1 1}
+
+cleanupTests

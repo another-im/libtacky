@@ -1,0 +1,179 @@
+# tacky/xmpp/mucservice: `tacky::xmpp::mucservice`, a MUC service on a component
+
+A component (`tacky::xmpp::component`) that serves multi-user chat rooms
+(XEP-0045) loads `package require tacky::xmpp::mucservice` and calls
+`tacky::xmpp::mucservice serve H BACKEND`. From then on the component
+answers as a MUC service for the rooms the *backend* describes: the join
+and its errors, occupants' presence, groupchat, private messages, invites,
+moderation, disco, muc#admin and muc#owner, the room's vCard and its
+archive. The backend is the truth about each room (who is a member, with
+which rights and nick, what the archive holds); the service asks it and
+puts the answer on the wire the way MUC clients expect it. A gateway
+(rooms projected per user from another network) and a native group
+service (rooms shared by XMPP users) are both backends.
+
+Nothing here is in the wire schema; this file and the header of
+mucservice.tcl are the contract. The wire behaviour follows XEP-0045 and
+the client-behaviour list of the MUC2 design's legacy surface (identity
+name = roomname, subject always, ids echoed on errors, self-ping answered
+by the room, occupant ids everywhere).
+
+## Files
+
+| file | holds |
+|---|---|
+| mucservice.tcl | the public ensemble, the room queues and their coroutines, the backend calls, routing (rooms vs. the rest), helpers |
+| occupants.tcl | occupant presence, the join (order and errors), leaving, ghosts, nick changes, occupants without a session and their eviction, XEP-0410 self-ping, the notifies |
+| messages.tcl | groupchat reflection and stripping, subject, corrections and XEP-0424 retractions, reactions/markers/chat states, private messages, invites and declines, XEP-0425 moderation |
+| admin.tcl | muc#admin lists and changes (hierarchy), muc#owner (form, configure, destroy), 104/172/173, XEP-0463, XEP-0486 vCard |
+| disco.tcl | disco#info and #items of the service and of the rooms, x-roomuser-item |
+| mam.tcl | XEP-0313 v2 (+ #extended) over the backend's history |
+| membackend.tcl | `tacky::xmpp::mucservice::mem`: an in-memory backend (tests, small hosts) |
+
+## Serving
+
+    tacky::xmpp::mucservice serve H BACKEND ?-scope shared|user? ?-match CMD?
+        ?-occupant-key BYTES? ?-occupant-id CMD? ?-history-default 20?
+        ?-history-max 50? ?-max-occupants 0? ?-backend-timeout 30000?
+        ?-name NAME? ?-mam-max 100?
+    tacky::xmpp::mucservice unserve H
+
+`serve` takes over H's message and presence handlers and its iq routes
+for muc#admin, muc#owner, `urn:xmpp:mam:2`, `urn:xmpp:ping`, `vcard-temp`,
+`urn:xmpp:message-moderate:1`, disco#info and disco#items. Whatever the
+host registered there *before* serve keeps getting every stanza that is
+not to a room (a gateway's 1:1 contacts, the component's own disco at D,
+ad-hoc command nodes, an occupant's vCard), and `unserve` puts it all back.
+Register your own handlers first, then serve. A room is a `local@D` that
+`{*}MATCH ROOMJID` accepts (default: every `local@D`); D's own disco#info
+stays the component's (serve adds `conference/text` and the MUC feature),
+D's disco#items are the backend's public rooms.
+
+- `-scope shared` (default): one room per JID, every XMPP session that
+  joins is an occupant all others see. `-scope user`: a gateway's
+  projection: each viewer (bare JID) has the room to itself, sees only
+  what the backend shows it, and notifies name the viewer (`-viewer`).
+- Occupant ids (XEP-0421) are HMAC-SHA256 under `-occupant-key` (random
+  per run when not given: pass a stable one) of `"<room>\0<mid>"`, 24
+  bytes, base64url, the same for every viewer; `-occupant-id CMD`
+  (`{*}CMD ROOM MID -> ID`) overrides them.
+- `-history-default` messages on a join that asks nothing, at most
+  `-history-max` (and the room's `maxhistory`); `-mam-max` per MAM page.
+- `-max-occupants N` (0: none) bounds the occupants shown *without* a
+  session (remote members); past it the least recently active that are no
+  moderator leave (unavailable, no status), and come back when they act.
+- `-backend-timeout` ms for any backend call: past it the request is
+  answered `remote-server-timeout` (type wait) and the room goes on.
+
+## The backend
+
+A command prefix, called `{*}BACKEND METHOD ARG.. CB`; it answers by
+calling `{*}CB RESULT` exactly once, now or later, with `{ok 1 value V}`
+or `{ok 0 condition C ?type T? ?text TEXT?}` (C an RFC 6120 condition: the
+service puts it on the wire as the stanza's error). `tacky::xmpp::mucservice
+sync CMD` turns a synchronous backend (`{*}CMD METHOD ARG..` returning V or
+raising `tacky::xmpp::component fail C ?-text T?`) into one. A method a
+backend does not have answers `feature-not-implemented`.
+
+Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
+JID; MID a member id, the prepared bare JID for an XMPP member or any
+string the backend picks for a remote member (a gateway's "tg:42"); a
+*member dict* is `{mid nick jid affiliation role hats}` (any key may be
+left out: affiliation none, the role from the affiliation, hats a list of
+`{uri title ?hue?}`).
+
+| method | answers | used for |
+|---|---|---|
+| `room ROOM VIEWER` | ROOMINFO, or fail item-not-found / gone / forbidden / wait | every request to a room |
+| `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets) | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
+| `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
+| `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
+| `affiliations ROOM VIEWER` | `{{jid affiliation nick reason} ..}` | muc#admin lists, XEP-0463 |
+| `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
+| `post ROOM MID KIND STANZA` | `{id ARCHIVE-ID}` (`""`: not archived), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
+| `author ROOM ID` | `{mid M}` or `{occupant_id O}`, `{}` unknown | correction and retraction checks after the service forgot |
+| `set_affiliation ROOM ACTOR JID AFF REASON` | anything | muc#admin |
+| `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
+| `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
+| `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values) |
+| `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy |
+| `invite ROOM ACTOR INVITEE REASON` | anything | mediated invites (a members-only room may add the invitee) |
+| `moderate ROOM ACTOR ID REASON` | `{id ARCHIVE-ID}` of the moderation | XEP-0425: the backend tombstones the message |
+| `avatar ROOM VIEWER` | `{type T data BASE64}` or `{}` | XEP-0486 vCard |
+| `set_avatar ROOM ACTOR TYPE DATA` | anything | an owner's vCard set |
+| `rooms VIEWER` | `{{jid J name N} ..}` | disco#items of the service |
+| `left ROOM FULLJID MID` | ignored | a session left or vanished |
+
+ROOMINFO keys (all optional): `name description subject subject_nick lang`,
+`public membersonly moderated changesubject allowinvites` (booleans),
+`anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
+`maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
+`features` (extra disco features), `roominfo` (extra roominfo fields, var →
+values), `forms` (extra disco forms, form dicts).
+
+QUERY keys: `max`, `last` (1: the last page), `start`/`end` (Unix seconds),
+`before`/`after` (RSM ids), `before_id`/`after_id`/`ids` (XEP-0313
+extended), `with`. Messages come back oldest first; each `stanza` is what
+`post` was given (the reflected stanza without `to` and stanza-id), or any
+stanza the backend made (a tombstone); the service adds the room's
+stanza-id from `id` and the delay from `stamp`.
+
+## Notifies
+
+    tacky::xmpp::mucservice notify H EVENT ROOM ARG.. ?-viewer JID? ?-opt v ..?
+    tacky::xmpp::mucservice state H ready|loading ?-viewer JID? ?-text TEXT?
+
+| EVENT | ARGs and options | what the sessions get |
+|---|---|---|
+| `occupant_changed` | MID INFO (member dict, or "" gone) `-codes -actor -reason` | its presence (a new one first), or its unavailable with the codes (307, 301, 321, 322, 333), its sessions out |
+| `affiliation_changed` | JID AFF `-actor -reason` | 301 for outcast, 321 out of a members-only room, else its presence again |
+| `config_changed` | `-codes {104}` | the status message; the room's info fetched again |
+| `destroyed` | `-alternate -reason` | one unavailable with `<destroy/>` each |
+| `message` | MID STANZA `-id ARCHIVE-ID -nick -stamp` | the stanza from room/<nick> with the room's identity (the author shown first) |
+| `nick_changed` | MID NICK | 303 then the new presence |
+| `subject_changed` | TEXT `-nick` | the subject message |
+| `retracted` | ID `-moderator MID` or `-mid MID`, `-reason` | XEP-0425 retraction by the room, or the author's XEP-0424 |
+
+`state loading` (for one viewer, or for all) answers joins, disco, MAM,
+admin and owner requests `service-unavailable` of type wait, never
+item-not-found: a gateway whose rooms are not loaded yet, a warm standby.
+
+## Order and concurrency
+
+Each room (each viewer's room in user scope) has a queue of tasks, run one
+at a time in a coroutine; a backend call inside a task waits for its
+answer. Presences, messages, admin and owner sets, moderation and notifies
+are tasks; disco, MAM, admin and owner gets and vCard gets run beside the
+queue (they change nothing), and the self-ping is answered at once from
+the service's state. So a join's answer is always, in order: XEP-0463 lists
+(when `<mav/>` asked and the version differs) → the other occupants'
+presences → its own presence (110, 100 when non-anonymous, 210 when the
+nick is not the one asked, the join's id echoed, `<mav until/>`) → the
+history → the subject (always, even empty) → live traffic.
+
+## Rules worth knowing
+
+- Join errors carry `<x xmlns='…/muc'/>`, `<error by=room>`, the join's id,
+  and XEP-0045's types (not-acceptable is cancel there). A presence without
+  `<x muc/>` from outside is kicked (110 307 333). A join again from a
+  joined session is a full resync.
+- Same bare JID, same nick, several sessions; groupchat goes to all.
+- Reflection keeps the client's id, adds `<stanza-id by=room>` (the archive
+  id), `<occupant-id/>` and XEP-0172 `<nick/>`; it strips the client's
+  occupant-id, stanza-id by the room, muc#user, hats, nick and delay.
+  Visitors may react, mark and type, not speak; a member without a session
+  may post; anyone else not-acceptable.
+- Corrections and XEP-0424 retractions must be the author's (occupant id,
+  from the recent messages or the backend's `author`).
+- muc#admin: role changes need a moderator, moderator grants an admin, and
+  nobody below an admin's or owner's affiliation touches their role;
+  affiliation changes need an admin, and owner/admin changes an owner.
+  Lists: affiliations to admins (members to members in a members-only
+  room), roles to moderators.
+- MAM is at the room's bare JID only, for anyone who is not an outcast (a
+  members-only room: its members).
+- Not here: MUC/Sub, XEP-0488 tokens, hats administration, registration,
+  voice requests, room creation by presence (a room the backend does not
+  have is item-not-found). A backend adds disco features and forms through
+  ROOMINFO, and answers other iqs through the component's own `handle`
+  (registered before serve).

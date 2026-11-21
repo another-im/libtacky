@@ -1,0 +1,147 @@
+# mam.tcl - part of tacky::xmpp::mucservice (mucservice.tcl): the room's
+# XEP-0313 archive (urn:xmpp:mam:2, and #extended), over the backend's
+# `history`. A query to the room's bare JID by anyone who may read it (a
+# members-only room: its members; never an outcast). Form fields: with,
+# start, end, before-id, after-id, ids (also in the {urn:xmpp:mam:2}
+# spelling) and <flip-page/>; RSM: max (default 50, at most -mam-max; 0
+# counts only), after, before (empty: the last page), no index. The
+# backend pages; an id it does not have is its item-not-found (XEP-0059
+# 2.6), never a bound to start from. Each result is the stanza as the room
+# sent it, its stanza-id the archive id; the fin carries first, last, and
+# the backend's count when it gives one.
+
+namespace eval ::tacky::xmpp::mucservice {
+    variable MAM_DEFAULT 50
+    variable MAM_MAX_IDS 100
+}
+
+proc ::tacky::xmpp::mucservice::MamFields {H req room} {
+    variable NS_MAM
+    variable NS_DATA
+    if {[jid resource [Attr $req to]] ne ""} {
+        tacky::xmpp::component error $H $req item-not-found -text "no archive here"
+        return
+    }
+    tacky::xmpp::component reply $H $req [j query -ns $NS_MAM {
+        j x -ns $NS_DATA -type form {
+            j field -var FORM_TYPE -type hidden { j value -body $NS_MAM }
+            j field -var with -type jid-single
+            j field -var start -type text-single
+            j field -var end -type text-single
+            j field -var before-id -type text-single
+            j field -var after-id -type text-single
+            j field -var ids -type text-multi
+        }
+    }]
+}
+
+proc ::tacky::xmpp::mucservice::MamQuery {H req room} {
+    Spawn [list ::tacky::xmpp::mucservice::MamQuerying $H $req $room]
+}
+
+proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
+    variable NS_MAM
+    variable NS_RSM
+    variable NS_DATA
+    variable MAM_DEFAULT
+    variable MAM_MAX_IDS
+    IqGuard $H $req {
+        if {[jid resource [Attr $req to]] ne ""} { Fail item-not-found -text "no archive here" }
+        set from [Full [Attr $req from]]
+        set viewer [Bare $from]
+        CheckHold $H $viewer
+        set k [K $H $room $viewer]
+        set info [V $H room $room $viewer]
+        set me [Standing $H $k $from]
+        set aff [dict get $me affiliation]
+        if {$aff eq "outcast"} { Fail forbidden -text "You are banned from this room." }
+        if {[Getd $info membersonly 0] && $aff ni {owner admin member}} {
+            Fail forbidden -text "This room's archive is for its members."
+        }
+        set q [lindex [xsearch $req query -ns $NS_MAM] 0]
+        set qid [Attr $q queryid]
+        set f [dict create]
+        foreach fld [xsearch $q x -ns $NS_DATA field] {
+            set var [Attr $fld var]
+            regsub "^\\{$NS_MAM\\}(before-id|after-id|ids)\$" $var {\1} var
+            dict set f $var [xsearch $fld value -gather body]
+        }
+        set one {{f var} { expr {[dict exists $f $var] ? [lindex [dict get $f $var] 0] : ""} }}
+        if {[apply $one $f FORM_TYPE] ni [list "" $NS_MAM]} { Fail bad-request -text "FORM_TYPE is not $NS_MAM" }
+        if {[catch {
+            set start [Seconds [apply $one $f start] up]
+            set end [Seconds [apply $one $f end] down]
+        }]} { Fail bad-request -text "start or end is not an XEP-0082 date-time" }
+        set rsm [lindex [xsearch $q set -ns $NS_RSM] 0]
+        if {$rsm ne "" && [llength [xsearch $rsm index]]} { Fail feature-not-implemented -text "no RSM index" }
+        set max [expr {$rsm eq "" ? "" : [xsearch $rsm max -get body]}]
+        if {$max eq ""} { set max $MAM_DEFAULT }
+        if {![string is entier -strict $max] || $max < 0} { Fail bad-request -text "max" }
+        set max [expr {min($max, [Opt $H -mam-max])}]
+        set query [dict create max $max last 0]
+        if {$start ne ""} { dict set query start $start }
+        if {$end ne ""} { dict set query end $end }
+        if {$rsm ne ""} {
+            if {[llength [xsearch $rsm before]]} {
+                dict set query last 1
+                set b [xsearch $rsm before -get body]
+                if {$b ne ""} { dict set query before $b }
+            }
+            set a [xsearch $rsm after -get body]
+            if {$a ne ""} { dict set query after $a }
+        }
+        foreach {fv qk} {before-id before_id after-id after_id with with} {
+            set v [apply $one $f $fv]
+            if {$v ne ""} { dict set query $qk $v }
+        }
+        if {[dict exists $f ids]} {
+            set ids [dict get $f ids]
+            if {[llength $ids] > $MAM_MAX_IDS} { Fail policy-violation -text "at most $MAM_MAX_IDS ids" }
+            dict set query ids $ids
+        }
+        set bounded [expr {$start ne "" || $end ne "" || [dict exists $query before_id]
+            || [dict exists $query after_id] || [dict exists $query ids] || [dict exists $query with]}]
+        set flip [expr {[llength [xsearch $q flip-page]] > 0}]
+        set page [V $H history $room $viewer $query]
+        set msgs [expr {$max == 0 ? {} : [Getd $page messages]}]
+        MamAnswer $H $k $req $from $qid $msgs $page $flip $bounded
+    }
+}
+
+proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded} {
+    variable NS_MAM
+    variable NS_RSM
+    variable NS_FORWARD
+    variable NS_DELAY
+    set room [RoomOf $k]
+    set first [expr {[llength $msgs] ? [Getd [lindex $msgs 0] id] : ""}]
+    set last [expr {[llength $msgs] ? [Getd [lindex $msgs end] id] : ""}]
+    set order [expr {$flip ? [lreverse $msgs] : $msgs}]
+    foreach m $order {
+        set inner [Archived $H $k $m $to]
+        if {$inner eq ""} continue
+        dict unset inner attrs to
+        dict set inner ns jabber:client
+        set rattrs [list -id [Getd $m id]]
+        if {$qid ne ""} { lappend rattrs -queryid $qid }
+        set stamp [Stamp [Getd $m stamp [clock seconds]]]
+        Send $H [j message -to $to -from $room {
+            j result -ns $NS_MAM {*}$rattrs {
+                j forwarded -ns $NS_FORWARD {
+                    j delay -ns $NS_DELAY -stamp $stamp
+                    j #as-is $inner
+                }
+            }
+        }]
+    }
+    set complete [string is true -strict [Getd $page complete 0]]
+    set count [Getd $page count]
+    if {$bounded || ![string is entier -strict $count]} { set count "" }
+    set fattrs [expr {$complete ? {-complete true} : {}}]
+    tacky::xmpp::component reply $H $req [j fin -ns $NS_MAM {*}$fattrs {
+        j set -ns $NS_RSM {
+            if {$first ne ""} { j first -body $first; j last -body $last }
+            if {$count ne ""} { j count -body $count }
+        }
+    }]
+}
