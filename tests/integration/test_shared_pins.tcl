@@ -1,4 +1,4 @@
-# Shared pins, "pin for everyone" (urn:tacky:pin:0, chats.tcl), against a
+# Shared pins, "pin for everyone" (https://ns.another.im/pin/0, chats.tcl), against a
 # real server: spina and spinb are mutual contacts, spinc a stranger to
 # spina; all three are in a room spina owns, spinb and spinc participants.
 # A 1:1 pin reaches the peer in the clear and under OMEMO and the peer
@@ -191,7 +191,7 @@ namespace eval ::test::sharedpins_int {
             set refused [catch {tacky chats pin_shared -acc $A -jid $C -id whatever} err]
             [c $C] write [j message -to $A -type chat -id hand-1 {
                 j origin-id -ns urn:xmpp:sid:0 -id hand-1
-                j pin -ns urn:tacky:pin:0 -id some-message -action pin
+                j pin -ns https://ns.another.im/pin/0 -id some-message -action pin
                 j body -body "pinned a message"
                 j store -ns urn:xmpp:hints
             }]
@@ -226,7 +226,7 @@ namespace eval ::test::sharedpins_int {
                 [string match "not allowed:*" $err]
             [c $C] write [j message -to $ROOM -type groupchat -id hand-2 {
                 j origin-id -ns urn:xmpp:sid:0 -id hand-2
-                j pin -ns urn:tacky:pin:0 -id [dict get $r server_id] -action unpin
+                j pin -ns https://ns.another.im/pin/0 -id [dict get $r server_id] -action unpin
                 j body -body "unpinned a message"
             }]
             set after "after [clock microseconds]"
@@ -277,7 +277,7 @@ namespace eval ::test::sharedpins_int {
 
     # Since 1.3.0 the marker has no body (pin-0.md section 3): the peer's
     # store gets no row for it, and a device that was away reads it from
-    # the archive. The account's own pins (urn:tacky:pins:0, PEP) are
+    # the archive. The account's own pins (https://ns.another.im/pins/0, PEP) are
     # private: nothing of them reaches the peer.
     test sharedpins-int-1to1-two-kinds-and-a-reconnect \
         {spina pins two of spinb's messages for both and two for herself: spinb, signed out meanwhile, reads the two shared from the archive on signing in again, none of spina's own, no row for any marker, and the markers have no body} \
@@ -300,7 +300,7 @@ namespace eval ::test::sharedpins_int {
             set ctag [tacky listen account <XmlConsole> -acc $A {apply {{ev} {
                 set x [dict get $ev -xml]
                 if {[dict get $ev -dir] eq "out" && [string match {<message*} [string trimleft $x]]
-                        && [string match {*urn:tacky:pin:0*} $x]} {
+                        && [string match {*https://ns.another.im/pin/0*} $x]} {
                     lappend ::test::sharedpins_int::out $x
                 }
             }}}]

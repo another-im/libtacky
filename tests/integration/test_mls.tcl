@@ -1,4 +1,4 @@
-# MLS for rooms (mls.tcl, urn:tacky:mls:0, a build with WITH_MLS=1) against
+# MLS for rooms (mls.tcl, https://ns.another.im/mls/0, a build with WITH_MLS=1) against
 # a real server: htdev owns a members-only, non-anonymous room, mlsb is a
 # member (tests/servers/_lib.sh); `enable` sends a bodyless commit the room
 # relays, a welcome reaches mlsb, both read each other's sealed messages,
@@ -21,7 +21,7 @@ namespace eval ::test::mls_int {
     variable TIMEOUT 30000
     variable A htdev@example.local
     variable B mlsb@example.local
-    variable NS urn:tacky:mls:0
+    variable NS https://ns.another.im/mls/0
     variable ROOM ""
     variable C ""
     variable Seq 0
@@ -92,7 +92,7 @@ namespace eval ::test::mls_int {
             foreach m [dict getdef $r messages {}] {
                 set xml [::tacky::core::xml::write $m]
                 foreach tag [regexp -all -inline {<mls [^>]*>} $xml] {
-                    if {[string match *urn:tacky:mls:0* $tag] && [regexp {type=.([a-z]+).} $tag -> type]} {
+                    if {[string match *https://ns.another.im/mls/0* $tag] && [regexp {type=.([a-z]+).} $tag -> type]} {
                         lappend out $type
                     }
                 }

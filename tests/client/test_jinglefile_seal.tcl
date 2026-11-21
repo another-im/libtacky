@@ -1,6 +1,6 @@
 # The security of a direct file transfer (jinglefile.tcl, "Sealed DTLS
 # fingerprints" and the JET header): the data channel's DTLS fingerprint
-# sealed with OMEMO both ways, and JET-OMEMO 2 (urn:tacky:jingle:jet-omemo:2,
+# sealed with OMEMO both ways, and JET-OMEMO 2 (https://ns.another.im/jingle/jet-omemo/2,
 # docs/proposals/jet-omemo-2.md), the file's key in an OMEMO 2 envelope.
 # Two real tacky_clients -- juliet (c) and romeo (c2) -- each on a mock conn,
 # with real ratchets on both ends over the harness's fake PEP service, so
@@ -27,8 +27,8 @@ namespace eval ::fs {
     variable NS_DTLS urn:xmpp:jingle:apps:dtls:0
     variable NS_SEALED http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
     variable NS_JET urn:xmpp:jingle:jet:0
-    variable NS_JET2 urn:tacky:jingle:jet-omemo:2
-    variable NS_SEAL urn:tacky:jingle:dtls-omemo:0
+    variable NS_JET2 https://ns.another.im/jingle/jet-omemo/2
+    variable NS_SEAL https://ns.another.im/jingle/dtls-omemo/0
     variable NS_V2 urn:xmpp:omemo:2
     variable NS_LEGACY eu.siacs.conversations.axolotl
     variable AES128 urn:xmpp:ciphers:aes-128-gcm-nopadding:0
@@ -607,7 +607,7 @@ test jinglefile-legacy-announcement-merges-only-its-fallback-body {under OMEMO 0
     fs_settle
     c message send -chat $::fs::RBARE -body [p2p_fallback_body pic.bin]
     fs_settle
-    fs_graft c [list [j p2p -ns urn:tacky:p2p:0 -sid $sid] \
+    fs_graft c [list [j p2p -ns https://ns.another.im/p2p/0 -sid $sid] \
         [j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
             j file -ns urn:xmpp:file:metadata:0 { j name -body pic.bin; j size -body 3000 }
         }] \

@@ -21,7 +21,7 @@ namespace eval ::test::component_lease_int {
     variable HOST "example.local"
     variable TIMEOUT 10000
     variable ROMEO "romeo@example.local"
-    variable NS "urn:tacky:test:who"
+    variable NS "https://ns.another.im/test/who"
     variable Events {}
     variable LeaseEvents {}
     variable Handles {}

@@ -533,7 +533,7 @@ test gateway-translate-error-goes-to-onerror {a gateway that refuses reaches -on
         set ::err
     } -result {The gateway could not translate the address (service-unavailable)}
 
-# -- listing oneself in a people directory (urn:tacky:directory:0) --------
+# -- listing oneself in a people directory (https://ns.another.im/directory/0) --------
 
 test search-listing-sends-the-filled-fields {listing is an iq set of <listing/> with only the fields given, and answers {}} \
     {*}$search_common \
@@ -543,7 +543,7 @@ test search-listing-sends-the-filled-fields {listing is an iq set of <listing/> 
         c search listing -service people.test.example.com -name "Riho Moisaar" -phone " " \
             -code 38001011234 -command {apply {{r} { set ::listed $r }}}
         set iq [lindex [c.conn get_written] end]
-        set el [xsearch $iq listing -ns urn:tacky:directory:0 -get node]
+        set el [xsearch $iq listing -ns https://ns.another.im/directory/0 -get node]
         set sent [lmap ch [dict get $el children] {list [dict get $ch tag] [dict get $ch body]}]
         c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
         update idletasks
@@ -575,7 +575,7 @@ test search-unlist-sends-unlist {unlist is an iq set of an empty <unlist/>, and 
         c.conn clear
         c search unlist -service people.test.example.com -command {apply {{r} { set ::unlisted $r }}}
         set iq [lindex [c.conn get_written] end]
-        set el [xsearch $iq unlist -ns urn:tacky:directory:0 -get node]
+        set el [xsearch $iq unlist -ns https://ns.another.im/directory/0 -get node]
         c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
         update idletasks
         list [xsearch $iq -get @type] [dict get $el children] $::unlisted

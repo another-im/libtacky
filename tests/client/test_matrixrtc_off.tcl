@@ -1,6 +1,6 @@
 # A build without MatrixRTC (protocols.mk WITH_MATRIXRTC=0, with Olm on;
 # design 1.3 section 4.1a, since 1.3.0): the client has no matrixrtc module,
-# advertises no urn:tacky:matrix-rtc:0 even with Matrix on and the gateway
+# advertises no https://ns.another.im/matrix-rtc/0 even with Matrix on and the gateway
 # carrying it, and groupcall's start and join on a Matrix chat answer
 # {TACKY NOT_BUILT matrixrtc} instead of making a Muji call there. Every
 # test holds only where MatrixRTC is left out (matrixrtcOff); a build with
@@ -16,7 +16,7 @@ package require tacky::olm
 package require tacky::xmpp::matrix
 
 namespace eval ::mxo {
-    variable NS urn:tacky:matrix-rtc:0
+    variable NS https://ns.another.im/matrix-rtc/0
     variable env [::mxg::makeEnv {} {
         mockmedia::reset
         ::tacky::media open mock
@@ -25,7 +25,7 @@ namespace eval ::mxo {
 }
 
 test matrixrtc-off-no-module-and-nothing-advertised \
-    {without MatrixRTC the client has no matrixrtc module and no urn:tacky:matrix-rtc:0 in caps, Matrix on} \
+    {without MatrixRTC the client has no matrixrtc module and no https://ns.another.im/matrix-rtc/0 in caps, Matrix on} \
     -constraints matrixrtcOff {*}$::mxo::env -body {
         ::mxg::up c
         list [c has matrixrtc] [c matrix Enabled] \

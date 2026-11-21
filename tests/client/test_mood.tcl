@@ -393,9 +393,9 @@ test mood-old-stored-form-still-reads {a mood kept by 1.0 ({mood text}) reads wi
         list [dict get $g mood] [dict get $g text] [dict get $g expires] [llength [c mood list]]
     } -result {happy hi 0 1}
 
-# -- expiry (urn:tacky:pep-expiry:0) ---------------------------------------
+# -- expiry (https://ns.another.im/pep-expiry/0) ---------------------------------------
 
-test mood-expires-goes-out-in-the-payload {-expires adds <expires xmlns='urn:tacky:pep-expiry:0' at=.../> after the value and text; get answers it} \
+test mood-expires-goes-out-in-the-payload {-expires adds <expires xmlns='https://ns.another.im/pep-expiry/0' at=.../> after the value and text; get answers it} \
     {*}$mood_common -body {
         set secs [expr {[clock seconds] + 3600}]
         set at [expr {$secs * 1000000}]
@@ -403,7 +403,7 @@ test mood-expires-goes-out-in-the-payload {-expires adds <expires xmlns='urn:tac
         set iq [mood_last_publish]
         set m [lindex [xsearch $iq pubsub publish item mood -ns $::NS_MOOD] 0]
         mood_answer $iq result
-        list [expr {[::tacky::core::xml::write $m] eq "<mood xmlns='http://jabber.org/protocol/mood'><tired/><text>back in an hour</text><expires xmlns='urn:tacky:pep-expiry:0' at='[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1]Z'/></mood>"}] \
+        list [expr {[::tacky::core::xml::write $m] eq "<mood xmlns='http://jabber.org/protocol/mood'><tired/><text>back in an hour</text><expires xmlns='https://ns.another.im/pep-expiry/0' at='[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1]Z'/></mood>"}] \
             [expr {[dict get [c mood get -jid user@test.example.com] expires] == $at}] \
             [expr {[c setting get -key mood_expiry_pending] == $at}]
     } -result {1 1 1}
@@ -437,7 +437,7 @@ test mood-arriving-expired-is-no-mood {a contact's mood whose expiry has passed 
     {*}$mood_common -body {
         c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
             j happy
-            j expires -ns urn:tacky:pep-expiry:0 -at 2001-01-01T00:00:00Z
+            j expires -ns https://ns.another.im/pep-expiry/0 -at 2001-01-01T00:00:00Z
         }]]
         list [dict get [c mood get -jid alice@example.com] mood] [c mood list] $::mood_events
     } -result {{} {} {}}
@@ -446,7 +446,7 @@ test mood-malformed-expiry-is-no-expiry {an <expires/> whose at is no DateTime i
     {*}$mood_common -body {
         c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
             j happy
-            j expires -ns urn:tacky:pep-expiry:0 -at tomorrow
+            j expires -ns https://ns.another.im/pep-expiry/0 -at tomorrow
         }]]
         set g [c mood get -jid alice@example.com]
         list [dict get $g mood] [dict get $g expires]
@@ -458,7 +458,7 @@ test mood-contact-expiry-fires-changed {a contact's mood with an expiry reads as
         c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
             j happy
             j text -body "for a moment"
-            j expires -ns urn:tacky:pep-expiry:0 -at $at
+            j expires -ns https://ns.another.im/pep-expiry/0 -at $at
         }]]
         set before [dict get [c mood get -jid alice@example.com] mood]
         mood_wait 500
@@ -477,7 +477,7 @@ test mood-expired-while-down-reads-as-none {a kept mood whose expiry passed whil
         set at [FormatTimestampISO [expr {[clock microseconds] + 200000}]]
         x1.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
             j happy
-            j expires -ns urn:tacky:pep-expiry:0 -at $at
+            j expires -ns https://ns.another.im/pep-expiry/0 -at $at
         }]]
         set kept [dict get [x1 mood get -jid alice@example.com] mood]
         x1 destroy

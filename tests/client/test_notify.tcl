@@ -66,8 +66,8 @@ test notify-service-notice-is-no-alert {a service message from the chat (service
         notify_incoming "see you at 8" s0
         $::_client conn feed [j message -type chat -id s1 -from alice@example.com {
             j body -body {Alice pinned "see you at 8"}
-            j service -ns urn:tacky:service:0 -kind pin -actor alice@example.com
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0
+            j service -ns https://ns.another.im/service/0 -kind pin -actor alice@example.com
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/service/0
         }]
         list [lmap a $::alerts {lindex $a 4}] \
              [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] content type]

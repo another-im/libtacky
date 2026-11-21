@@ -1,6 +1,6 @@
 # Tests for the sync of the user's OMEMO trust decisions (omemo trust /
 # accept_identity, pte_seal.tcl): each decision published to the
-# account's private node urn:tacky:omemo-trust:0, sealed and signed as a
+# account's private node https://ns.another.im/omemo-trust/0, sealed and signed as a
 # draft is, bound to the key's fingerprint, never a blind trust; a decision
 # from another own device applied here when this device holds the same key
 # (a verification ending blind trust, an accepted key accepted), waiting
@@ -14,7 +14,7 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set ROMEO romeo@montague.lit
-set NS_OT urn:tacky:omemo-trust:0
+set NS_OT https://ns.another.im/omemo-trust/0
 
 proc ot_log {record} { lappend ::ot_log [dict get $record -text] }
 
@@ -140,7 +140,7 @@ test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device a
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [expr {[ot_opened $other] eq [list [list $ROMEO 4242 [$h1 fingerprint] trusted] \
                 [list $ROMEO 5151 [$h2 fingerprint] untrusted]]}]
-    } -result {urn:tacky:sealed:1 0 1 1}
+    } -result {https://ns.another.im/sealed/1 0 1 1}
 
 # -- reading ------------------------------------------------------------------
 

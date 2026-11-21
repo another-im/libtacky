@@ -416,7 +416,7 @@ test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (
         lappend r [list c2 [dict get [frt_last_update c2] -state] [dict get [frt_last_update c2] -encrypted]]
         if {!$ok} { lappend r [frt_diag] }
         set r
-    } -result {{waited 1 warm 1} {jet urn:tacky:jingle:jet-omemo:2 urn:xmpp:ciphers:aes-256-gcm-nopadding:0 1} {initiate plain 0 sealed 1} {accept plain 0 sealed 1} {read-same 1} {c2 done 1}}
+    } -result {{waited 1 warm 1} {jet https://ns.another.im/jingle/jet-omemo/2 urn:xmpp:ciphers:aes-256-gcm-nopadding:0 1} {initiate plain 0 sealed 1} {accept plain 0 sealed 1} {read-same 1} {c2 done 1}}
 
 test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates and fails the sender's row} \
     -constraints nativeMedia {*}$frt_env -body {

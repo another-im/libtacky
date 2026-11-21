@@ -1,6 +1,6 @@
 # tacky_mtproto's direct mode (tacky/xmpp/modules/mtproto.tcl, rule 11):
-# Telegram-style secret chats between two XMPP devices, urn:tacky:mtproto-
-# direct:0 (docs/protocol/mtproto-direct-0.md). Three clients on mock
+# Telegram-style secret chats between two XMPP devices, https://ns.another.im/mtproto-
+# direct/0 (docs/protocol/mtproto-direct-0.md). Three clients on mock
 # connections -- juliet's c (balcony) and e (tomb), romeo's d (garden) --
 # and this file playing the servers: it routes every iq from one device's
 # full JID to the other's, answers service-unavailable for a device that is
@@ -13,7 +13,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 namespace eval ::mtd {
-    variable NS urn:tacky:mtproto-direct:0
+    variable NS https://ns.another.im/mtproto-direct/0
     variable Dev {
         c juliet@capulet.lit/balcony
         e juliet@capulet.lit/tomb
@@ -317,11 +317,11 @@ set ::mtd::common [tacky_env -mock conn -capture-emit 1 -backend-args {-transfer
 # ---- discovery and start ---------------------------------------------------
 
 test mtdirect-a-contact-with-the-feature-is-capable \
-    {both devices advertise urn:tacky:mtproto-direct:0; romeo's row on juliet's side is mtproto_direct_capable (not mtproto_capable, the gateway's flag), `devices` lists garden} \
+    {both devices advertise https://ns.another.im/mtproto-direct/0; romeo's row on juliet's side is mtproto_direct_capable (not mtproto_capable, the gateway's flag), `devices` lists garden} \
     {*}$::mtd::common -body {
         set e [::mtd::entry c romeo@montague.lit]
         set dv [c mtproto devices -jid romeo@montague.lit]
-        list [expr {"urn:tacky:mtproto-direct:0" in [set [lindex [c.caps info vars features] 0]]}] \
+        list [expr {"https://ns.another.im/mtproto-direct/0" in [set [lindex [c.caps info vars features] 0]]}] \
             [dict get $e mtproto_direct_capable] [dict get $e mtproto_capable] \
             [llength $dv] [dict get [lindex $dv 0] jid] [dict get [lindex $dv 0] resource] \
             [dict get [lindex $dv 0] show]
@@ -398,7 +398,7 @@ test mtdirect-a-request-from-no-contact-is-refused \
         ::mtd::pump
         lappend out [xsearch $::mtd::Answers($id3) error not-acceptable -get tag] \
             [xsearch $::mtd::Answers($id3) error disabled -get tag] \
-            [expr {"urn:tacky:mtproto-direct:0" in [set [lindex [d.caps info vars features] 0]]}]
+            [expr {"https://ns.another.im/mtproto-direct/0" in [set [lindex [d.caps info vars features] 0]]}]
     } -result {forbidden bad-request 0 0 not-acceptable disabled 0}
 
 test mtdirect-decline-ends-the-request \

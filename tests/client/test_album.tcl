@@ -81,7 +81,7 @@ test album-plain-goes-in-the-desktops-form \
              [lmap s [list $s1 $s2] { expr {[xsearch $s attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid} }] \
              [expr {[lmap s [list $s1 $s2] { xsearch $s sources -ns urn:xmpp:sfs:0 -get @id }]
                     eq [lmap f $fs { xsearch $f -get @id }]}] \
-             [lmap s [list $s1 $s2] { xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind }] \
+             [lmap s [list $s1 $s2] { xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind }] \
              [dict get $row server_status] [llength [dict get $row content attachments]] \
              [dict get $row content caption] [llength [album_rows bob@example.com]]
     } -result [list 3 0 2 0 [list $::H1 $::H2] 1 1 \
@@ -90,7 +90,7 @@ test album-plain-goes-in-the-desktops-form \
         pending 2 {} 1]
 
 test album-animation-file-carries-the-hint \
-    {a file with animation 1 (since 1.3.0): its share in the announcement carries urn:tacky:animation:0, the other's not; the row's attachment is kind animation} \
+    {a file with animation 1 (since 1.3.0): its share in the announcement carries https://ns.another.im/animation/0, the other's not; the row's attachment is kind animation} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear
@@ -101,7 +101,7 @@ test album-animation-file-carries-the-hint \
         set a [lindex [album_messages] 0]
         set row [album_row bob@example.com]
         list [lmap fs [xsearch $a file-sharing -ns urn:xmpp:sfs:0] {
-                llength [xsearch $fs file animation -ns urn:tacky:animation:0] }] \
+                llength [xsearch $fs file animation -ns https://ns.another.im/animation/0] }] \
              [lmap att [dict get $row content attachments] { dict get $att kind }]
     } -result {{0 1} {{} animation}}
 

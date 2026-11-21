@@ -23,7 +23,7 @@ package require tacky::fakepeer
 
 set ::D people.example.test
 set ::SECRET s3cret
-set ::NS urn:tacky:directory:0
+set ::NS https://ns.another.im/directory/0
 set ::NS_COMMANDS http://jabber.org/protocol/commands
 set ::Dir [file join [file tempdir] people-directory-[pid]]
 file mkdir $::Dir

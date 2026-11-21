@@ -337,7 +337,7 @@ proc st_views {n {prefix v} {base 3600}} {
     return $out
 }
 proc st_viewed_xml {views} {
-    ::tacky::core::xml::write [j stories -ns urn:tacky:stories-viewed:0 {
+    ::tacky::core::xml::write [j stories -ns https://ns.another.im/stories-viewed/0 {
         dict for {key at} $views {
             lassign $key jid id
             j story -jid $jid -id $id -expires $at

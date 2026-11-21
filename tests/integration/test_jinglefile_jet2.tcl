@@ -2,9 +2,9 @@
 # this build (romeo and juliet, contacts of each other) in one process, their
 # Jingle relayed by the server, the data channel the build's real one over
 # the loopback. In an OMEMO 2 chat the file goes under JET-OMEMO 2
-# (urn:tacky:jingle:jet-omemo:2) with AES-256-GCM, and in every chat between
+# (https://ns.another.im/jingle/jet-omemo/2) with AES-256-GCM, and in every chat between
 # the two the data channel's DTLS fingerprints cross sealed with OMEMO
-# (urn:tacky:jingle:dtls-omemo:0): jinglefile.tcl's JET header and "Sealed
+# (https://ns.another.im/jingle/dtls-omemo/0): jinglefile.tcl's JET header and "Sealed
 # DTLS fingerprints". The unit suite test_jinglefile_seal.tcl has the
 # refusals; this one shows the two ends agree over a server's real caps,
 # PEP and routing.
@@ -20,8 +20,8 @@ namespace eval ::test::jet2_int {
     variable TIMEOUT 30000
     variable ROMEO "jeta@example.local"
     variable JULIET "jetb@example.local"
-    variable NS_JET2 urn:tacky:jingle:jet-omemo:2
-    variable NS_SEAL urn:tacky:jingle:dtls-omemo:0
+    variable NS_JET2 https://ns.another.im/jingle/jet-omemo/2
+    variable NS_SEAL https://ns.another.im/jingle/dtls-omemo/0
     variable AES256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
     variable Done {}
     variable Seen {}

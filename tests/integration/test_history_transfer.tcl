@@ -1,5 +1,5 @@
 # The end-to-end encrypted history handed from one device of an account to
-# another (historytransfer.tcl, urn:tacky:history-transfer:0) against a real
+# another (historytransfer.tcl, https://ns.another.im/history-transfer/0) against a real
 # server: the two devices find each other through caps, run the key
 # exchange over the server's iq routing, show the same code, and the parts
 # go through the server's XEP-0363 service.

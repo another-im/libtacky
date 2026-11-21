@@ -1181,11 +1181,11 @@ test chatlist-json-bot-and-channel-typed {bot and channel go over the wire as bo
             jid a@b unread 0 last_activity 0 bot 1 channel 0]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"bot":true,"channel":false}}}
 
-# --- channel: a room whose urn:tacky:room:1 form says kind channel ----------
+# --- channel: a room whose https://ns.another.im/room/1 form says kind channel ----------
 
 # Join $room and answer the disco#info the join asks with a gateway's
 # room answer: the muc#roominfo form, and when $kind is not "" a second
-# form urn:tacky:room:1 with that kind (tackygram's, component/muc.tcl).
+# form https://ns.another.im/room/1 with that kind (tackygram's, component/muc.tcl).
 proc room_answers_kind {room kind} {
     c muc join -jid $room -nick me
     set q ""
@@ -1204,7 +1204,7 @@ proc room_answers_kind {room kind} {
             }
             if {$kind ne ""} {
                 j x -ns jabber:x:data -type result {
-                    j field -var FORM_TYPE -type hidden { j value -body urn:tacky:room:1 }
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/room/1 }
                     j field -var kind { j value -body $kind }
                     j field -var admin { j value -body 0 }
                     j field -var username { j value -body news }
@@ -1245,7 +1245,7 @@ test chatlist-room-name-kept-across-a-restart {the room's disco#info name is kep
             [by_jid [c chatlist get] name]
     } -result {News {news@tg.example.com?join News}}
 
-test chatlist-channel-from-the-rooms-form {a room whose disco#info names kind channel in a urn:tacky:room:1 form is a channel; a group, a plain room and a contact are not} \
+test chatlist-channel-from-the-rooms-form {a room whose disco#info names kind channel in a https://ns.another.im/room/1 form is a channel; a group, a plain room and a contact are not} \
     {*}$chatlist_common \
     -body {
         bookmark_insert news@tg.example.com name News
@@ -1295,7 +1295,7 @@ test chatlist-channel-of-a-subscribed-room {a room followed without a join (MUC/
             j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category conference -type text
                 j x -ns jabber:x:data -type result {
-                    j field -var FORM_TYPE -type hidden { j value -body urn:tacky:room:1 }
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/room/1 }
                     j field -var kind { j value -body channel }
                 }
             }

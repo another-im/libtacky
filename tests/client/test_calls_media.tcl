@@ -1931,7 +1931,7 @@ test media-terminate-without-a-fault-is-not-a-failure {a session-terminate namin
 set MEDIA_GW_EMOJI [list \U0001f40c \U0001f536 \U0001f30a \U0001f474]
 
 proc media_gw_sas {sid emoji} {
-    set sas [j sas -ns urn:tacky:jingle:gateway-sas:0 -network telegram {
+    set sas [j sas -ns https://ns.another.im/jingle/gateway-sas/0 -network telegram {
         foreach e $emoji { j emoji -body $e }
     }]
     media_action session-info $sid $::MEDIA_PEER [list j #as-is $sas]

@@ -27,7 +27,7 @@ namespace eval ::test::component_int {
     variable ROMEO "romeo@example.local"
     # The component's JID the user talks to, and the command it offers.
     variable BOT "bot@$::test::server::COMPONENT_DOMAIN"
-    variable NODE "urn:tacky:test:greet"
+    variable NODE "https://ns.another.im/test/greet"
 
     # The suite's component: its handle ("" until the first test brings it
     # up), and every event it has emitted, in order.
@@ -242,7 +242,7 @@ namespace eval ::test::component_int {
             list $listed [dict get $first status] $fields [dict get $first actions] \
                 [dict get $last status] [lmap n [dict get $last notes] { dict get $n text }] \
                 [expr {[dict get $last sessionid] eq [dict get $first sessionid]}]
-        } -result {{{urn:tacky:test:greet {Greet me}}} executing name complete completed {{Hello, Romeo}} 1}
+        } -result {{{https://ns.another.im/test/greet {Greet me}}} executing name complete completed {{Hello, Romeo}} 1}
 
     test component-int-a-message-is-echoed-back-to-the-user \
         {a message from a user to bot@component.example.local reaches the component, which answers from that address, and the answer arrives at the user} \

@@ -1,6 +1,6 @@
 # tacky_ox and tacky_chatmail (tacky/xmpp/modules/ox.tcl, chatmail.tcl): the
 # account's OpenPGP key in PEP (XEP-0373) and its backup, and Delta Chat
-# through a mail gateway (urn:tacky:mail:0, docs/protocol/mail-0.md), on the
+# through a mail gateway (https://ns.another.im/mail/0, docs/protocol/mail-0.md), on the
 # fixture of mail_fixture.tcl: ann@example.net (c) and bob@example.org (e),
 # two scripted servers and gateways relaying each other's mail. The first
 # contact in the clear with Autocrypt, encrypted mail both ways into the
@@ -121,13 +121,13 @@ test ox-backup-and-restore {
 # ---- discovery and the gateway rule ------------------------------------------
 
 test chatmail-advertises-and-finds-the-gateway {
-    urn:tacky:mail:0 in our caps (mail_enabled unset), out at 0; the server's gateway is found; its contacts are mail chats, other JIDs not
+    https://ns.another.im/mail/0 in our caps (mail_enabled unset), out at 0; the server's gateway is found; its contacts are mail chats, other JIDs not
 } {*}$::mf::common -body {
     ::mf::up c
-    set on [expr {"urn:tacky:mail:0" in [dict get [c caps own] features]}]
+    set on [expr {"https://ns.another.im/mail/0" in [dict get [c caps own] features]}]
     [c cget -owner] setting set -key mail_enabled -value 0
     c chatmail OnSetting mail_enabled 0
-    set off [expr {"urn:tacky:mail:0" in [dict get [c caps own] features]}]
+    set off [expr {"https://ns.another.im/mail/0" in [dict get [c caps own] features]}]
     [c cget -owner] setting set -key mail_enabled -value ""
     c chatmail OnSetting mail_enabled ""
     list $on $off [c chatmail IsMailChat [::mf::bobJid]] [c chatmail IsMailChat juliet@capulet.lit] \
@@ -140,7 +140,7 @@ test chatmail-a-mail-from-no-gateway-is-an-ordinary-message {
     ::mf::up
     ::mf::keys
     c conn feed [j message -type chat -from mallory@evil.example -to ann@example.net -id x1 {
-        j mail -ns urn:tacky:mail:0 -id x1 -from bob@example.org { j encrypted -body QUJD }
+        j mail -ns https://ns.another.im/mail/0 -id x1 -from bob@example.org { j encrypted -body QUJD }
         j body -body "Encrypted message from Delta Chat"
     }]
     ::mf::pump
@@ -265,7 +265,7 @@ test chatmail-a-url-mail-past-its-size-is-not-taken {
     ::mf::hello
     set ::mf::Blobs(https://upload.example.org/get/99/x.pgp) [string repeat A 300000]
     c conn feed [j message -type chat -from [::mf::bobJid] -to ann@example.net -id Mr.bigbigbigbig1@example.org {
-        j mail -ns urn:tacky:mail:0 -id Mr.bigbigbigbig1@example.org -from bob@example.org {
+        j mail -ns https://ns.another.im/mail/0 -id Mr.bigbigbigbig1@example.org -from bob@example.org {
             j encrypted -url https://upload.example.org/get/99/x.pgp -size 100
         }
         j body -body "Encrypted message from Delta Chat"
@@ -283,7 +283,7 @@ test chatmail-a-mail-before-the-key-is-an-unreadable-notice {
 } {*}$::mf::common -body {
     ::mf::up
     c conn feed [j message -type chat -from [::mf::bobJid] -to ann@example.net -id Mr.nokeynokey1@example.org {
-        j mail -ns urn:tacky:mail:0 -id Mr.nokeynokey1@example.org -from bob@example.org {
+        j mail -ns https://ns.another.im/mail/0 -id Mr.nokeynokey1@example.org -from bob@example.org {
             j encrypted -body [binary encode base64 "-----BEGIN PGP MESSAGE-----"]
         }
         j body -body "Encrypted message from Delta Chat"
@@ -311,7 +311,7 @@ test chatmail-an-archived-url-mail-is-history {
         j forwarded -ns urn:xmpp:forward:0 {
             j delay -ns urn:xmpp:delay -stamp 2026-01-02T03:04:05Z
             j message -ns jabber:client -type chat -from [::mf::bobJid]/gw -to ann@another.im -id $msgid {
-                j mail -ns urn:tacky:mail:0 -id $msgid -from bob@example.org {
+                j mail -ns https://ns.another.im/mail/0 -id $msgid -from bob@example.org {
                     j to -body ann@another.im
                     j encrypted -url $url -size [string length $ct]
                 }
@@ -455,7 +455,7 @@ test chatmail-untrusted-sender-until-securejoin {
         msgid Mr.unsigned0000001@example.net text "unsigned"]]
     set ct [::tacky::crypto::openpgp encrypt [dict get $c message] -to [list [e ox public]]]
     e conn feed [j message -type chat -from [::mf::annJid] -to bob@example.org -id Mr.unsigned0000001@example.net {
-        j mail -ns urn:tacky:mail:0 -id Mr.unsigned0000001@example.net -from ann@example.net {
+        j mail -ns https://ns.another.im/mail/0 -id Mr.unsigned0000001@example.net -from ann@example.net {
             j encrypted -body [binary encode base64 $ct]
         }
     }]

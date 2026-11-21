@@ -1,6 +1,6 @@
 # Tests for the sync of the chat list's pinned chats (chatlist.tcl pin /
 # unpin / move, pte_seal.tcl): the pin order published to the account's private
-# node urn:tacky:chatpins:0 sealed and signed as a draft is, on every change
+# node https://ns.another.im/chatpins/0 sealed and signed as a draft is, on every change
 # and never in clear; a newer list from another own device replacing the
 # pins here and re-emitting the rows it moves, an older, unsigned, foreign
 # or malformed one not, nor one not sealed to this device, which is not
@@ -14,7 +14,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_PINS urn:tacky:chatpins:0
+set NS_PINS https://ns.another.im/chatpins/0
 
 proc chatpins_log {record} { lappend ::chatpins_log [dict get $record -text] }
 
@@ -113,7 +113,7 @@ test chatpins-change-is-published-sealed {a pin goes to the node as one private 
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [chatpins_opened $other] \
             [expr {[::drafts_h::stamp $item] == [chatpins_ts]}]
-    } -result {urn:tacky:sealed:1 0 1 {chats urn:tacky:chatpins:0 {secret-friend@hidden.example alice@example.com}} 1}
+    } -result {https://ns.another.im/sealed/1 0 1 {chats https://ns.another.im/chatpins/0 {secret-friend@hidden.example alice@example.com}} 1}
 
 test chatpins-publish-is-private {the item goes with XEP-0223's publish-options: whitelist, persistent, one item} \
     {*}$chatpins_env -body {
@@ -370,10 +370,10 @@ test chatpins-malformed-remote-list-is-not-read {a signed, newer item whose text
         $::_client chatlist pin -jid alice@example.com
         set ::chatpins_events {}
         set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [chatpins_from_other $other $ts {} {<chats xmlns='urn:tacky:chatpins:0'><chat jid=}]
+        chatpins_event [chatpins_from_other $other $ts {} {<chats xmlns='https://ns.another.im/chatpins/0'><chat jid=}]
         chatpins_event [chatpins_from_other $other [incr ts] {} {<chats xmlns='urn:other:0'><chat jid='zed@example.com'/></chats>}]
         list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was not read: not a list of urn:tacky:chatpins:0"] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was not read: not a list of https://ns.another.im/chatpins/0"] \
             [chatpins_logged "*zed@example.com*"]
     } -result {alice@example.com {} 2 0}
 
@@ -385,7 +385,7 @@ test chatpins-remote-list-junk-is-left-out {from another device: an entry whose 
         ::drafts_h::settle $acc
         set ts [expr {[clock microseconds] + 60000000}]
         chatpins_event [chatpins_from_other $other $ts {
-            alice@example.com {} urn:tacky:tags:0 room@muc.example.com?join
+            alice@example.com {} https://ns.another.im/tags/0 room@muc.example.com?join
             alice@example.com {bad jid@x} room@muc.example.com/nick
         }]
         $::_client setting get -key chatlist_pinned
@@ -533,9 +533,9 @@ test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer lis
         ::drafts_h::settle $acc
         set ts [expr {[chatpins_ts] + 5000000}]
         set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
-        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc urn:tacky:sealed:1 \
+        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
             [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
-                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] urn:tacky:sealed:1]]
+                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
         $::_client conn clear
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
@@ -560,9 +560,9 @@ test chatpins-unreadable-list-is-opened-again-not-fetched-again {a list on the n
         ::drafts_h::settle $acc
         set ts [expr {[chatpins_ts] + 5000000}]
         set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
-        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc urn:tacky:sealed:1 \
+        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
             [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
-                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] urn:tacky:sealed:1]]
+                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
         set before [chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"]

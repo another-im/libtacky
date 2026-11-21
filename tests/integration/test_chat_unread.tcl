@@ -1,6 +1,6 @@
 # A chat marked unread (chatlist mark_unread, since 1.2.4) travels between
 # two devices of one account through a real server's private PEP node
-# urn:tacky:chatunread:0 (docs/protocol/chatunread-0.md), sealed and read
+# https://ns.another.im/chatunread/0 (docs/protocol/chatunread-0.md), sealed and read
 # only when signed by a device of ours the user verified. Device B comes
 # up first so its seal key is there; device A (a store on disk, as a
 # phone's) verifies B, writes in the chat with the contact and marks it

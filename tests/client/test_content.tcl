@@ -1,8 +1,8 @@
 # libtacky's own content (1.1.5, content-spec.md): contact cards
-# (urn:tacky:contact:0),
-# service messages (urn:tacky:service:0), hidden links and spoilers
-# (urn:tacky:spans:0), venues and live locations (XEP-0080 with
-# urn:tacky:live-location:0), and the push hint (urn:tacky:push-hint:0).
+# (https://ns.another.im/contact/0),
+# service messages (https://ns.another.im/service/0), hidden links and spoilers
+# (https://ns.another.im/spans/0), venues and live locations (XEP-0080 with
+# https://ns.another.im/live-location/0), and the push hint (https://ns.another.im/push-hint/0).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -33,12 +33,12 @@ test content-contact-send-and-row \
             -contact_jid 4711@telegram.example.org -name "Reed Bauer" -tel {{+49 30 1234567}}
         set st [lindex [ct_written] end]
         set c [dict get [ct_last bob@example.com] content]
-        list [xsearch $st contact -ns urn:tacky:contact:0 -get @jid] \
-             [xsearch $st contact -ns urn:tacky:contact:0 tel -gather body] \
+        list [xsearch $st contact -ns https://ns.another.im/contact/0 -get @jid] \
+             [xsearch $st contact -ns https://ns.another.im/contact/0 tel -gather body] \
              [xsearch $st fallback -ns urn:xmpp:fallback:0 -get @for] \
              [xsearch $st body -get body] \
              [dict get $c type] [dict get $c jid] [dict get $c name] [dict get $c tel]
-    } -result [list 4711@telegram.example.org {{+49 30 1234567}} urn:tacky:contact:0 \
+    } -result [list 4711@telegram.example.org {{+49 30 1234567}} https://ns.another.im/contact/0 \
         "\U0001F464 Reed Bauer\n+49 30 1234567\nxmpp:4711@telegram.example.org" \
         contact 4711@telegram.example.org {Reed Bauer} {{+49 30 1234567}}]
 
@@ -56,8 +56,8 @@ test content-contact-received \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id k1 -from bob@example.com/pc {
             j body -body "card"
-            j contact -ns urn:tacky:contact:0 -jid "not a jid@" -name Ann { j tel -body 555 }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:contact:0
+            j contact -ns https://ns.another.im/contact/0 -jid "not a jid@" -name Ann { j tel -body 555 }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/contact/0
         }]
         set c [dict get [ct_last bob@example.com] content]
         list [dict get $c type] [dict get $c jid] [dict get $c name] [dict get $c tel] [dict get $c body]
@@ -65,21 +65,21 @@ test content-contact-received \
 
 # --- dice, gone ------------------------------------------------------------------
 
-# urn:tacky:dice:0 was 1.1.5-rc1's and is gone: no method sends one, the
+# https://ns.another.im/dice/0 was 1.1.5-rc1's and is gone: no method sends one, the
 # feature is not advertised, and a received <dice/> is its body's text.
 
 test content-dice-is-gone \
-    {no send_dice, no urn:tacky:dice:0 feature, and a received die is a text row of its body} \
+    {no send_dice, no https://ns.another.im/dice/0 feature, and a received die is a text row of its body} \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id d1 -from bob@example.com/pc {
             j body -body "🎲 4"
-            j dice -ns urn:tacky:dice:0 -emoji 🎲 -value 4
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:dice:0
+            j dice -ns https://ns.another.im/dice/0 -emoji 🎲 -value 4
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/dice/0
         }]
         set c [dict get [ct_last bob@example.com] content]
         list [catch {tacky message send_dice -acc $acc -jid bob@example.com -emoji 🎲}] \
-             [expr {"urn:tacky:dice:0" in [dict get [$::_client caps own] features]}] \
-             [expr {"urn:tacky:contact:0" in [dict get [$::_client caps own] features]}] \
+             [expr {"https://ns.another.im/dice/0" in [dict get [$::_client caps own] features]}] \
+             [expr {"https://ns.another.im/contact/0" in [dict get [$::_client caps own] features]}] \
              [dict get $c type] [dict get $c body] [dict exists $c emoji] [dict exists $c value]
     } -result {1 0 1 text {🎲 4} 0 0}
 
@@ -95,9 +95,9 @@ test content-service-pin-from-the-peer \
         }]
         $::_client conn feed [j message -type chat -id tg-2 -from 4711@gw.example.org {
             j body -body {Reed pinned "see you at 8"}
-            j service -ns urn:tacky:service:0 -kind pin -actor 4711@gw.example.org
+            j service -ns https://ns.another.im/service/0 -kind pin -actor 4711@gw.example.org
             j reply -ns urn:xmpp:reply:0 -id tg-1 -to 4711@gw.example.org
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/service/0
         }]
         set row [ct_last 4711@gw.example.org]
         set c [dict get $row content]
@@ -111,7 +111,7 @@ test content-service-from-someone-else-is-text \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id s1 -from bob@example.com/pc {
             j body -body "fake"
-            j service -ns urn:tacky:service:0 -kind pin
+            j service -ns https://ns.another.im/service/0 -kind pin
         }]
         $::_client message ServiceFromChat room@muc.example.com?join room@muc.example.com/mallory
     } -result 0
@@ -121,12 +121,12 @@ test content-service-call-is-a-call-record \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id c1 -from 4711@gw.example.org {
             j body -body "Missed call"
-            j service -ns urn:tacky:service:0 -kind call -reason missed
+            j service -ns https://ns.another.im/service/0 -kind call -reason missed
         }]
         set a [dict get [ct_last 4711@gw.example.org] content]
         $::_client conn feed [j message -type chat -id c2 -from 4711@gw.example.org {
             j body -body "Call, 2 min"
-            j service -ns urn:tacky:service:0 -kind call -reason hangup -duration 120 -video 1
+            j service -ns https://ns.another.im/service/0 -kind call -reason hangup -duration 120 -video 1
         }]
         set b [dict get [ct_last 4711@gw.example.org] content]
         list [dict get $a type] [dict get $a state] [dict get $b state] [dict get $b duration_ms] [dict get $b video]
@@ -145,12 +145,12 @@ test content-service-joined-keeps-the-gateways-words \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id j1 -from 4711@gw.example.org {
             j body -body "Reed joined the network"
-            j service -ns urn:tacky:service:0 -kind joined -actor 4711@gw.example.org
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0
+            j service -ns https://ns.another.im/service/0 -kind joined -actor 4711@gw.example.org
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/service/0
         }]
         set a [dict get [ct_last 4711@gw.example.org] content]
         $::_client conn feed [j message -type chat -id j2 -from 4711@gw.example.org {
-            j service -ns urn:tacky:service:0 -kind joined -actor 4711@gw.example.org
+            j service -ns https://ns.another.im/service/0 -kind joined -actor 4711@gw.example.org
         }]
         set b [dict get [ct_last 4711@gw.example.org] content]
         list [dict get $a kind] [dict get $a body] [dict get $b kind] [dict get $b body]
@@ -163,12 +163,12 @@ test content-spans-link-and-spoiler \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id sp1 -from bob@example.com/pc {
             j body -body "Read the docs (https://ex.org/d) now, ending: the butler did it"
-            j spans -ns urn:tacky:spans:0 {
+            j spans -ns https://ns.another.im/spans/0 {
                 j link -start 0 -end 13 -href https://ex.org/d
                 j spoiler -start 46 -end 63
                 j link -start 0 -end 4 -href javascript:alert(1)
             }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 { j body -start 13 -end 32 }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0 { j body -start 13 -end 32 }
         }]
         set row [ct_last bob@example.com]
         list [dict get $row content body] [dict get $row spans]
@@ -179,21 +179,21 @@ test content-spans-a-fallback-that-is-not-a-links-url-stays \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id sp2 -from bob@example.com/pc {
             j body -body "Read the docs (https://ex.org/d) PS: wire the money to 1234"
-            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 {
+            j spans -ns https://ns.another.im/spans/0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0 {
                 j body -start 13 -end 32
                 j body -start 32 -end 59
             }
         }]
         $::_client conn feed [j message -type chat -id sp3 -from bob@example.com/pc {
             j body -body "Read the docs (https://evil.example/d) now"
-            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 { j body -start 13 -end 38 }
+            j spans -ns https://ns.another.im/spans/0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0 { j body -start 13 -end 38 }
         }]
         $::_client conn feed [j message -type chat -id sp4 -from bob@example.com/pc {
             j body -body "Read the docs (https://ex.org/d)"
-            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 { j body -start 13 -end 99 }
+            j spans -ns https://ns.another.im/spans/0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0 { j body -start 13 -end 99 }
         }]
         lmap row [lrange [ct_rows bob@example.com] end-2 end] { dict get $row content body }
     } -result {{Read the docs PS: wire the money to 1234} {Read the docs (https://evil.example/d) now} {Read the docs (https://ex.org/d)}}
@@ -203,8 +203,8 @@ test content-spans-a-fallback-naming-no-range-keeps-the-message \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id sp5 -from bob@example.com/pc {
             j body -body "Meet at the gate at nine"
-            j spans -ns urn:tacky:spans:0 { j spoiler -start 8 -end 16 }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0
+            j spans -ns https://ns.another.im/spans/0 { j spoiler -start 8 -end 16 }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0
         }]
         set row [ct_last bob@example.com]
         list [dict get $row content body] [dict get $row spans]
@@ -233,14 +233,14 @@ test content-location-live-moves-keep-no-revision \
         $::_client conn feed [j message -type chat -id L1 -from bob@example.com/pc {
             j body -body geo:1,2
             j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 1; j lon -body 2 }
-            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z -heading 90
+            j live -ns https://ns.another.im/live-location/0 -until 2099-01-01T00:00:00Z -heading 90
         }]
         set a [dict get [ct_last bob@example.com] content]
         $::_client conn feed [j message -type chat -id L2 -from bob@example.com/pc {
             j body -body geo:3,4
             j replace -ns urn:xmpp:message-correct:0 -id L1
             j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 3; j lon -body 4 }
-            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z -stopped 1
+            j live -ns https://ns.another.im/live-location/0 -until 2099-01-01T00:00:00Z -stopped 1
         }]
         set row [ct_last bob@example.com]
         set b [dict get $row content]
@@ -254,13 +254,13 @@ test content-location-live-move-to-no-place-is-dropped {M25: a live location's c
         $::_client conn feed [j message -type chat -id L5 -from bob@example.com/pc {
             j body -body geo:1,2
             j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 1; j lon -body 2 }
-            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+            j live -ns https://ns.another.im/live-location/0 -until 2099-01-01T00:00:00Z
         }]
         $::_client conn feed [j message -type chat -id L6 -from bob@example.com/pc {
             j body -body geo:123.456,200.5
             j replace -ns urn:xmpp:message-correct:0 -id L5
             j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 123.456; j lon -body 200.5 }
-            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+            j live -ns https://ns.another.im/live-location/0 -until 2099-01-01T00:00:00Z
         }]
         set row [ct_last bob@example.com]
         set c [dict get $row content]
@@ -287,7 +287,7 @@ test content-correction-to-a-poll-or-live-place-keeps-a-revision \
             j body -body geo:3,4
             j replace -ns urn:xmpp:message-correct:0 -id T3
             j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 3; j lon -body 4 }
-            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+            j live -ns https://ns.another.im/live-location/0 -until 2099-01-01T00:00:00Z
         }]
         set b [dict getdef [ct_last bob@example.com] has_history 0]
         $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {

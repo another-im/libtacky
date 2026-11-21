@@ -6,7 +6,7 @@
 # verified the other. A's contact B has a device both of A's know, with
 # blind trust off on both, so it waits for the user on each. A1 verifies
 # B's device while A2 is away; A1's decision reaches A2 through the
-# account's private trust list (urn:tacky:omemo-trust:0). A2 starts again
+# account's private trust list (https://ns.another.im/omemo-trust/0). A2 starts again
 # and, as the app does, pulls the waiting devices (omemo pull -event
 # <NewDevice>) as soon as its account says connected: B's device must not
 # be told, since the start's own read of the trust list decides it.

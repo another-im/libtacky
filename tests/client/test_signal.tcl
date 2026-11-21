@@ -1,6 +1,6 @@
 # The signal module (tacky/xmpp/modules/signal.tcl), a skeleton since 1.2.0:
 # Signal chats through a gateway, end to end on the device
-# (urn:tacky:signal-e2e:0). Every method is reserved and answers one error;
+# (https://ns.another.im/signal-e2e/0). Every method is reserved and answers one error;
 # the module sends nothing, stores nothing and advertises nothing. The
 # session layer is to come (WIP, docs/protocol/signal-e2e-0.md).
 package require tcltest
@@ -11,7 +11,7 @@ set acc user@test.example.com
 set common [tacky_env -mock conn -account $acc]
 
 proc sig_reserved {what} {
-    return "not implemented: $what (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)"
+    return "not implemented: $what (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)"
 }
 
 set ::sig_calls [list \
@@ -23,7 +23,7 @@ set ::sig_calls [list \
     {signal verify} {-jid 5b8fc1a2-0000-4000-8000-000000000001@signal.example.com -verified 1}]
 
 test signal-every-method-is-reserved \
-    {each method, called plainly or with -command/-onerror, fails with the reserved error naming urn:tacky:signal-e2e:0 and 1.2.0; -command never runs} \
+    {each method, called plainly or with -command/-onerror, fails with the reserved error naming https://ns.another.im/signal-e2e/0 and 1.2.0; -command never runs} \
     {*}$common -body {
         set bad {}
         foreach {call opts} $::sig_calls {
@@ -40,7 +40,7 @@ test signal-every-method-is-reserved \
     } -result {6 {} 1}
 
 test signal-the-skeleton-sends-and-advertises-nothing \
-    {the reserved calls write no stanza and leave caps as it was: urn:tacky:signal-e2e:0 is not advertised} \
+    {the reserved calls write no stanza and leave caps as it was: https://ns.another.im/signal-e2e/0 is not advertised} \
     {*}$common -body {
         $::_client conn configure -bound-jid user@test.example.com/res
         $::_client conn fire_ready 0

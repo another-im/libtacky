@@ -1,4 +1,4 @@
-# MatrixRTC calls (tacky/xmpp/modules/matrixrtc.tcl, urn:tacky:matrix-rtc:0,
+# MatrixRTC calls (tacky/xmpp/modules/matrixrtc.tcl, https://ns.another.im/matrix-rtc/0,
 # docs/protocol/matrix-rtc-0.md): the membership model of both
 # generations, the focus, the token, the ring, the keys and the groupcall
 # verbs on a Matrix chat. On matrix_fixture.tcl's fake gateway (here also
@@ -27,7 +27,7 @@ package require tacky::xmpp::matrix
 # ---- the native stubs -------------------------------------------------------------
 
 namespace eval ::mxr {
-    variable NS urn:tacky:matrix-rtc:0
+    variable NS https://ns.another.im/matrix-rtc/0
     variable A org.matrix.msc3401.call.member
     variable FrameCap 1
 }
@@ -484,7 +484,7 @@ test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
 # ---- the wire ----------------------------------------------------------------------
 
 test matrixrtc-the-feature-is-advertised-while-matrix-is-on \
-    {urn:tacky:matrix-rtc:0 is in our caps while matrix_e2e_enabled is 1 and a Matrix gateway is found (none before, since 1.3.0), and withdrawn at 0} \
+    {https://ns.another.im/matrix-rtc/0 is in our caps while matrix_e2e_enabled is 1 and a Matrix gateway is found (none before, since 1.3.0), and withdrawn at 0} \
     {*}$::mxr::env -body {
         set before [expr {$::mxr::NS in [dict get [c caps own] features]}]
         ::mxg::up c

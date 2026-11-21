@@ -1,6 +1,6 @@
 # Tests for the sync of the per-chat OMEMO choice (omemo set_enabled /
 # set_mode, pte_seal.tcl): the chats with an explicit choice published
-# to the account's private node urn:tacky:omemo-chats:0, sealed and signed
+# to the account's private node https://ns.another.im/omemo-chats/0, sealed and signed
 # as a draft is, on every change and never in clear; a newer list from
 # another own device replacing the choices here and telling the hosts, an
 # older, unsigned, foreign or clear one not; and nothing published without
@@ -12,7 +12,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_OC urn:tacky:omemo-chats:0
+set NS_OC https://ns.another.im/omemo-chats/0
 
 proc oc_log {record} { lappend ::oc_log [dict get $record -text] }
 
@@ -109,7 +109,7 @@ test omemo-chatsync-choice-is-published-sealed {a switch or a mode set goes to t
         list [dict get [::drafts_h::inner $item] ns] [oc_on_wire secret-friend] \
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [oc_opened $other] [expr {[::drafts_h::stamp $item] == [oc_ts]}]
-    } -result {urn:tacky:sealed:1 0 1 {{bob@example.com {} modern} {secret-friend@hidden.example 0 auto}} 1}
+    } -result {https://ns.another.im/sealed/1 0 1 {{bob@example.com {} modern} {secret-friend@hidden.example 0 auto}} 1}
 
 test omemo-chatsync-stays-local-without-an-identity {without an OMEMO identity nothing is published, said once, and the choice is kept here} \
     {*}$oc_env -body {
@@ -206,7 +206,7 @@ test omemo-chatsync-junk-entries-are-left-out {from another device: an entry who
             j chat -jid alice@example.com -enabled 0 -mode legacy
             j chat -jid alice@example.com -enabled 1 -mode modern
             j chat -jid room@muc.example.com?join -enabled 0
-            j chat -jid urn:tacky:tags:0 -enabled 0
+            j chat -jid https://ns.another.im/tags/0 -enabled 0
             j chat -jid bob@example.com -enabled maybe
             j chat -jid cy@example.com -mode fancy
         }]]]

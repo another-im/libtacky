@@ -610,14 +610,14 @@ if {$relay eq ""} {
     check "the exporter and end-point bindings are 32 bytes each" {[string length $ex] == 32 && [string length $ep] == 32}
     check "TLS 1.3 has no TLS 1.2 exporter: UNAVAILABLE" {[errname {tacky::core::stream binding $h tls12-exporter}] eq "UNAVAILABLE"}
     check "no event carried them" {[string first [hexof $ex] $::evs] < 0 && [string first [hexof $ep] $::evs] < 0}
-    tacky::core::stream send $h {tag binding ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag binding ns https://ns.another.im/relay/0}
     set b [wait_kind $h element 1]
     check "and they are the bytes the server sees" {[dict get $b attrs exporter] eq [hexof $ex] && [dict get $b attrs end-point] eq [hexof $ep]}
     set msg {tag message ns jabber:client body {} tail {} attrs {to a@b id m1} children {{tag body ns jabber:client body {hé \U0001F600} tail {} attrs {} children {}}}}
     set msg [subst -nocommands -novariables $msg]
     tacky::core::stream send $h $msg
     check "an element echoed through TLS comes back the same node" {[node_canon [wait_kind $h element 2]] eq [node_canon $msg]}
-    tacky::core::stream send $h {tag burst ns urn:tacky:relay:0 attrs {n 300}}
+    tacky::core::stream send $h {tag burst ns https://ns.another.im/relay/0 attrs {n 300}}
     wait_for [format {[llength [lsearch -all -index 0 [evs_of %s] element]] >= 303} $h]
     set ids [lmap e [lrange [lmap e [evs_of $h] {if {[lindex $e 0] ne "element"} continue; set e}] 3 end] {dict get [lindex $e 1] attrs id}]
     check "a burst of 300 in one write arrives whole, in order" {[llength $ids] == 300 && [lindex $ids 0] eq "b0" && [lindex $ids end] eq "b299"}
@@ -629,7 +629,7 @@ if {$relay eq ""} {
             tacky::core::stream open $h {to localhost version 1.0 xmlns jabber:client}
         }
     }} $h]
-    tacky::core::stream send $h {tag restart ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag restart ns https://ns.another.im/relay/0}
     check "<restart/>: <restarted/> comes first" {[dict get [wait_kind $h element 303] tag] eq "restarted"}
     check "and a restart from its callback reads the header behind it as the new stream's" {[dict get [wait_kind $h header 1] attrs id] eq "r2" && [dict get [wait_kind $h element 304] tag] eq "features"}
     unset ::hook
@@ -644,13 +644,13 @@ if {$relay eq ""} {
 
     lassign [relay_stream t2 $direct] h link
     open_header $h
-    tacky::core::stream send $h {tag drop ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag drop ns https://ns.another.im/relay/0}
     check "<drop/>: the server's EOF is CLOSED eof (or io)" {[dict get [wait_kind $h closed] reason] in {eof io}}
     tacky::core::stream destroy $h
     lassign [relay_stream t3 $direct] h link
     open_header $h
     set seen [llength [lsearch -all -index 0 [evs_of $h] element]]
-    tacky::core::stream send $h {tag bottomless ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag bottomless ns https://ns.another.im/relay/0}
     # Since the reader skips an over-cap stanza to its foot (189faf37's
     # series): 200 levels that never close are counted, not built, and the
     # stream waits for the foot, held to the skip ceiling (16 MiB, CLOSED
@@ -659,7 +659,7 @@ if {$relay eq ""} {
     tacky::core::stream destroy $h
     lassign [relay_stream t4 $direct] h link
     open_header $h
-    tacky::core::stream send $h {tag garbage ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag garbage ns https://ns.another.im/relay/0}
     check "bytes that are not XML are CLOSED io" {[dict get [wait_kind $h closed] reason] eq "io"}
     tacky::core::stream destroy $h
 
@@ -736,7 +736,7 @@ if {$relay eq ""} {
     check "the header is RFC 7395's <open/>" {[dict get $sh tag] eq "open" && [dict get $sh attrs id] eq "r1"}
     tacky::core::stream send $h {tag message ns jabber:client attrs {id ws1}}
     check "an element is a frame each way" {[dict get [wait_kind $h element 1] attrs id] eq "ws1"}
-    tacky::core::stream send $h {tag footer ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag footer ns https://ns.another.im/relay/0}
     set ft [wait_kind $h footer]
     check "the server's <close/> is FOOTER with its node" {$ft ne "" && [dict get $ft tag] eq "close" && [dict get $ft ns] eq "urn:ietf:params:xml:ns:xmpp-framing"}
     tacky::core::stream close $h
@@ -760,7 +760,7 @@ if {$relay eq ""} {
     wait_kind $h element
     check "it has no RFC 9266 exporter" {[errname {tacky::core::stream binding $h exporter}] eq "UNAVAILABLE"}
     set e12 [tacky::core::stream binding $h tls12-exporter]
-    tacky::core::stream send $h {tag binding ns urn:tacky:relay:0}
+    tacky::core::stream send $h {tag binding ns https://ns.another.im/relay/0}
     check "the TLS 1.2 exporter (extended master secret) is the server's" {[string length $e12] == 32 && [dict get [wait_kind $h element 1] attrs tls12-exporter] eq [hexof $e12]}
     tacky::core::stream destroy $h
     close $r12

@@ -15,13 +15,13 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_MUTE urn:tacky:mute:0
-set NS_PINS urn:tacky:pins:0
-set NS_DRAFT urn:tacky:drafts:0
-set NS_CHATPINS urn:tacky:chatpins:0
-set NS_CHATS urn:tacky:omemo-chats:0
-set NS_KEYS urn:tacky:drafts-keys:0
-set NS_SEALED1 urn:tacky:sealed:1
+set NS_MUTE https://ns.another.im/mute/0
+set NS_PINS https://ns.another.im/pins/0
+set NS_DRAFT https://ns.another.im/drafts/0
+set NS_CHATPINS https://ns.another.im/chatpins/0
+set NS_CHATS https://ns.another.im/omemo-chats/0
+set NS_KEYS https://ns.another.im/drafts-keys/0
+set NS_SEALED1 https://ns.another.im/sealed/1
 
 set rs_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::rs_savedJitter $::xmpp::client::pte_seal::RESEAL_JITTER_MS
@@ -36,7 +36,7 @@ set rs_env [tacky_env -mock conn -account $acc -extra-setup {
     unset -nocomplain ::rs_savedJitter ::rs_trust
 }]
 
-# $text sealed under urn:tacky:sealed:1 as item $itemId of $node, stamped
+# $text sealed under https://ns.another.im/sealed/1 as item $itemId of $node, stamped
 # $ts, by the other device $o, to each device of $os ({dev pub ...} dicts,
 # this client's own as drafts_h::self gives it).
 proc rs_sealed {o os node itemId ts text} {
@@ -64,7 +64,7 @@ proc rs_seed {o os ts} {
     ::drafts_srv put $::acc $::NS_MUTE current [rs_sealed $o $os $::NS_MUTE current $ts [rs_mutes bob@example.com]]
     ::drafts_srv put $::acc $::NS_PINS current [rs_sealed $o $os $::NS_PINS current $ts [rs_pins alice@example.com sid-1]]
     ::drafts_srv put $::acc $::NS_CHATPINS current [rs_sealed $o $os $::NS_CHATPINS current $ts \
-        "<chats xmlns='urn:tacky:chatpins:0'><chat jid='carol@example.com'/></chats>"]
+        "<chats xmlns='https://ns.another.im/chatpins/0'><chat jid='carol@example.com'/></chats>"]
     ::drafts_srv put $::acc $::NS_DRAFT bob@example.com [rs_sealed $o $os $::NS_DRAFT bob@example.com $ts \
         [::drafts_h::draftXml $ts "from the phone"]]
 }
@@ -330,7 +330,7 @@ test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat list ignore
         ::drafts_h::up $::_client $acc laptop
         set me [::drafts_h::self $::_client]
         set item [rs_sealed $phone [list $me $phone] $NS_CHATS current [clock microseconds] \
-            "<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='bob@example.com' mode='legacy'/></chats>"]
+            "<chats xmlns='https://ns.another.im/omemo-chats/0'><chat jid='bob@example.com' mode='legacy'/></chats>"]
         ::drafts_srv put $acc $NS_CHATS current $item
         ::drafts_h::event $::_client $acc $NS_CHATS current $item
         ::drafts_h::settle $acc

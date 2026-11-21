@@ -26,7 +26,7 @@ namespace eval ::storm {
     variable GW tg.example
     variable N 6
     variable M 12
-    # What the gateway is: telegram, or matrix (speaking urn:tacky:matrix-e2e:0).
+    # What the gateway is: telegram, or matrix (speaking https://ns.another.im/matrix-e2e/0).
     variable GwType telegram
     # How many written stanzas serve has answered.
     variable Seen 0
@@ -67,7 +67,7 @@ proc ::storm::info {to} {
             j identity -category gateway -type $::storm::GwType
             j identity -category conference -type text
             j feature -var jabber:iq:register
-            if {$::storm::GwType eq "matrix"} { j feature -var urn:tacky:matrix-e2e:0 }
+            if {$::storm::GwType eq "matrix"} { j feature -var https://ns.another.im/matrix-e2e/0 }
         } elseif {[string match *@* $to]} {
             j identity -category conference -type text
             foreach f {http://jabber.org/protocol/muc muc_public muc_open muc_semianonymous
@@ -156,7 +156,7 @@ proc ::storm::answer {} {
                     }
                 }]
             }
-            urn:tacky:matrix-e2e:0 {
+            https://ns.another.im/matrix-e2e/0 {
                 # The gateway's own protocol is not played here.
                 ::storm::conn feed [j iq -type error -id $id -from $from -to $ME {
                     j error -type cancel {
@@ -325,7 +325,7 @@ test storm-the-same-push-target-is-not-enabled-twice \
 # nodes, whose answers (an OMEMO trust list of 47 KB in a dump of
 # 2026-11-06) would otherwise stand in front of the page.
 test storm-the-peek-goes-ahead-of-the-account-nodes \
-    {with an archive position, the account's catch-up query is written before any of the account's own urn:tacky nodes is asked for} \
+    {with an archive position, the account's catch-up query is written before any of the account's own ns.another.im nodes is asked for} \
     {*}$storm_env -body {
         $::_client message messagestore store [list [dict create timestamp 1000000 \
             chat_jid alice@example.com from_jid alice@example.com/phone body hello \
@@ -338,7 +338,7 @@ test storm-the-peek-goes-ahead-of-the-account-nodes \
             if {$mam < 0 && [xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} {
                 set mam $i
             }
-            if {$tacky < 0 && [string match urn:tacky:* [xsearch $st pubsub items -get @node]]} {
+            if {$tacky < 0 && [string match https://ns.another.im/* [xsearch $st pubsub items -get @node]]} {
                 set tacky $i
             }
             incr i
@@ -352,9 +352,9 @@ test storm-no-matrix-lists-without-a-matrix-gateway \
         set first [::storm::own_nodes [::storm::connect]]
         ::storm::conn fire_disconnect "gone"
         set second [::storm::own_nodes [::storm::connect]]
-        list [lsearch -all -inline -glob $first urn:tacky:matrix-*] \
-            [lsearch -all -inline -glob $second urn:tacky:matrix-*] \
-            [expr {"urn:tacky:omemo-trust:0" in $first}]
+        list [lsearch -all -inline -glob $first https://ns.another.im/matrix-*] \
+            [lsearch -all -inline -glob $second https://ns.another.im/matrix-*] \
+            [expr {"https://ns.another.im/omemo-trust/0" in $first}]
     } -result {{} {} 1}
 
 test storm-matrix-lists-once-a-matrix-gateway-is-seen \
@@ -367,9 +367,9 @@ test storm-matrix-lists-once-a-matrix-gateway-is-seen \
         set first [::storm::own_nodes [::storm::connect]]
         ::storm::conn fire_disconnect "gone"
         set second [::storm::own_nodes [::storm::connect]]
-        list [lsearch -all -inline -glob $first urn:tacky:matrix-*] \
-            [lsearch -all -inline -glob $second urn:tacky:matrix-*]
-    } -result {{urn:tacky:matrix-secrets:0 urn:tacky:matrix-verified:0} {urn:tacky:matrix-secrets:0 urn:tacky:matrix-verified:0}}
+        list [lsearch -all -inline -glob $first https://ns.another.im/matrix-*] \
+            [lsearch -all -inline -glob $second https://ns.another.im/matrix-*]
+    } -result {{https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0} {https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0}}
 
 test storm-a-lazy-list-is-read-on-its-first-use \
     {a Matrix list not read at the <Ready> is asked for once, at its first publish of the session, and nothing goes up over a node not read} \
@@ -382,6 +382,6 @@ test storm-a-lazy-list-is-read-on-its-first-use \
         set out [lrange [::storm::conn get_written] $from end]
         list [::storm::own_nodes $out] \
             [llength [lmap st $out { expr {[xsearch $st pubsub publish -get @node] ne "" ? $st : [continue]} }]]
-    } -result {urn:tacky:matrix-verified:0 0}
+    } -result {https://ns.another.im/matrix-verified/0 0}
 
 cleanupTests

@@ -1,6 +1,6 @@
 # XEP-0501 stories' viewed state kept in step with the account's other
 # devices (stories.tcl, since 1.3.0): mark_viewed publishes the sealed list
-# urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md) as the
+# https://ns.another.im/stories-viewed/0 (docs/protocol/stories-viewed-0.md) as the
 # chat list's marks go (test_chatunread.tcl), a newer list from another own
 # device joined to ours by union, an expired or junk entry left out, ours
 # sent back up when it holds one the list lacks, and the node read once
@@ -12,7 +12,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_VIEWED urn:tacky:stories-viewed:0
+set NS_VIEWED https://ns.another.im/stories-viewed/0
 set SN urn:xmpp:pubsub-social-feed:stories:0
 
 set sv_env [tacky_env -mock conn -account $acc -extra-setup {
@@ -48,7 +48,7 @@ proc sv_publishes {} {
 
 proc sv_viewed {} { set [$::_client.stories info vars Viewed] }
 
-test stories-viewed-the-node-is-advertised {our caps name urn:tacky:stories-viewed:0+notify, so our other devices' lists come} \
+test stories-viewed-the-node-is-advertised {our caps name https://ns.another.im/stories-viewed/0+notify, so our other devices' lists come} \
     {*}$sv_env -body {
         expr {"$::NS_VIEWED+notify" in [xsearch [$::_client caps BuildQueryNode] feature -gather @var]}
     } -result 1
@@ -67,7 +67,7 @@ test stories-viewed-a-view-is-published-sealed {mark_viewed puts the view on the
         set at [dict get [sv_viewed] {alice@example.com s1}]
         list [dict get [::drafts_h::inner $item] ns] [sv_opened $other] \
             [expr {$at > [clock seconds]}] [expr {[sv_publishes] == $n}]
-    } -result {urn:tacky:sealed:1 {stories urn:tacky:stories-viewed:0 {alice@example.com s1}} 1 1}
+    } -result {https://ns.another.im/sealed/1 {stories https://ns.another.im/stories-viewed/0 {alice@example.com s1}} 1 1}
 
 test stories-viewed-another-devices-list-is-joined-to-ours {a newer list another own device sealed and signed adds its views here (a story kept here shows viewed), leaves out an expired entry and one that is no bare JID, keeps ours, and sends ours back up since the list lacked it} \
     {*}$sv_env -body {

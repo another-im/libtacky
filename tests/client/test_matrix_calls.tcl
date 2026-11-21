@@ -143,7 +143,7 @@ proc ::mxc::plainDm {} {
 # ---- discovery -------------------------------------------------------------------
 
 test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
-    {the chat list's callable is 1 for a Matrix 1:1 chat whose gateway advertises urn:tacky:matrix-e2e:0#calls, and 0 (with start refused) when it does not} \
+    {the chat list's callable is 1 for a Matrix 1:1 chat whose gateway advertises https://ns.another.im/matrix-e2e/0#calls, and 0 (with start refused) when it does not} \
     {*}$::mxc::env -body {
         ::mxg::up c
         set with [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]

@@ -246,7 +246,7 @@ if [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; then
   export LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-e XMPP_CLIENT_ACCESS=1"
 fi
 
-# Scheduled messages (urn:tacky:schedule:0, tests/integration/
+# Scheduled messages (https://ns.another.im/schedule/0, tests/integration/
 # test_schedule.tcl): EJABBERD_MOD_SCHEDULE names the mod_schedule beams
 # built by anotherim-server (ejabberd/modules/mod_schedule: mod_schedule,
 # and since feat/schedule a41fe22 its stores mod_schedule_mnesia, the

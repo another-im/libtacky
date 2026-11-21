@@ -1,5 +1,5 @@
 # tacky_matrix (tacky/xmpp/modules/matrix.tcl): Matrix end-to-end encryption
-# through a gateway speaking urn:tacky:matrix-e2e:0
+# through a gateway speaking https://ns.another.im/matrix-e2e/0
 # (docs/protocol/matrix-e2e-0.md), on the fixture of matrix_fixture.tcl: two
 # clients on mock connections -- juliet's devices c (balcony) and e (tomb) --
 # a fake gateway at mx.example and a scripted Matrix user @bob:matrix.org
@@ -569,15 +569,15 @@ test matrix-unset-is-on \
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
         set feats {set [lindex [c.caps info vars features] 0]}
-        set before [list [expr {$::mxg::NS in [eval $feats]}] [expr {"urn:tacky:matrix-rtc:0" in [eval $feats]}]]
+        set before [list [expr {$::mxg::NS in [eval $feats]}] [expr {"https://ns.another.im/matrix-rtc/0" in [eval $feats]}]]
         ::mxg::up c
         list [c matrix Enabled] $before [expr {$::mxg::NS in [eval $feats]}] \
-            [expr {![c has matrixrtc] || "urn:tacky:matrix-rtc:0" in [eval $feats]}] \
+            [expr {![c has matrixrtc] || "https://ns.another.im/matrix-rtc/0" in [eval $feats]}] \
             [llength [::mxg::sent c device]] [expr {[llength [::mxg::sent c keys-upload]] > 0}] [c matrix Routes $::mxg::BOBJID]
     } -result {1 {0 0} 1 1 1 1 1}
 
 test matrix-on-with-no-gateway-does-nothing \
-    {on (unset), and the server's item and the roster's transport answer no urn:tacky:matrix-e2e:0: one disco#info of the transport, nothing registered, no keys, no timer, nothing of Matrix in our caps, a send goes the ordinary way; the same at the next connect} \
+    {on (unset), and the server's item and the roster's transport answer no https://ns.another.im/matrix-e2e/0: one disco#info of the transport, nothing registered, no keys, no timer, nothing of Matrix in our caps, a send goes the ordinary way; the same at the next connect} \
     {*}$::mxg::common -body {
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
@@ -589,7 +589,7 @@ test matrix-on-with-no-gateway-does-nothing \
         set feats [set [lindex [c.caps info vars features] 0]]
         set tags [lmap g $::mxg::Got { dict getdef [lindex [dict get [lindex $g 1] children] 0] ns "" }]
         list [c matrix Enabled] [lsort -unique $tags] [expr {[llength $tags] <= 4}] \
-            [expr {$::mxg::NS in $feats}] [expr {"urn:tacky:matrix-rtc:0" in $feats}] \
+            [expr {$::mxg::NS in $feats}] [expr {"https://ns.another.im/matrix-rtc/0" in $feats}] \
             [set [lindex [c.matrix info vars TickTimer] 0]] [c matrix A device_id] [c matrix Routes $::mxg::BOBJID] \
             [c matrix InUse]
     } -result {1 http://jabber.org/protocol/disco#info 1 0 0 {} {} 0 0}
@@ -748,7 +748,7 @@ test matrix-a-joined-room-is-asked-its-room-info \
     } -result {0 1 ROOM 0 0}
 
 test matrix-a-synced-verification-verifies-the-users-devices \
-    {the verified users list from another of our devices (urn:tacky:matrix-verified:0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it; a device not cross-signed and a blocked one stay as they are} \
+    {the verified users list from another of our devices (https://ns.another.im/matrix-verified/0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it; a device not cross-signed and a blocked one stay as they are} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c message send -chat $::mxg::BOBJID -body "hi"
@@ -761,7 +761,7 @@ test matrix-a-synced-verification-verifies-the-users-devices \
         dict set r1 signed_by_ssk 1
         c matrix Put device/$::mxg::BOB/$d1 $r1
         set ts [clock microseconds]
-        set xml [::tacky::core::xml::write [j verified -ns urn:tacky:matrix-verified:0 {
+        set xml [::tacky::core::xml::write [j verified -ns https://ns.another.im/matrix-verified/0 {
             j user -id $::mxg::BOB -master $m -ts $ts -body ""
         }]]
         c matrix ApplyVerified $ts $xml juliet@capulet.lit/tomb

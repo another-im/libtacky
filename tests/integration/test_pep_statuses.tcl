@@ -1,5 +1,5 @@
 # The personal-eventing statuses against a real server's PEP: XEP-0107 mood
-# with a specific mood and an expiry (urn:tacky:pep-expiry:0), XEP-0108
+# with a specific mood and an expiry (https://ns.another.im/pep-expiry/0), XEP-0108
 # activity (heard, followed by the presence status, cleared, expired) and
 # XEP-0118 tune (heard, rate-limited, cleared). Two accounts subscribed both
 # ways: romeo publishes, juliet hears. The default access model (presence)

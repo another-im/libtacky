@@ -2,7 +2,7 @@
 # against a real server's stock XEP-0357: ejabberd's mod_push and Prosody's
 # mod_cloud_notify, both in the rigs. The rig's external component
 # (component.example.local, helpers.tcl server_component) stands in for
-# apushd's public path: it offers the ad-hoc command urn:tacky:push:register:0
+# apushd's public path: it offers the ad-hoc command https://ns.another.im/push/register/0
 # and answers a secret bound to the module, node, tag and the requester's
 # domain, as apushd does (AP-PROGRESS: "<keyid>.<HMAC>"), and it takes the
 # publishes the server sends it (XEP-0357 §7). The account registers, its
@@ -27,7 +27,7 @@ namespace eval ::test::push_public_int {
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"
     variable JULIET "juliet@example.local"
-    variable NODE_CMD "urn:tacky:push:register:0"
+    variable NODE_CMD "https://ns.another.im/push/register/0"
     variable C ""
     variable Events {}
     # Every publish the stand-in App Server took: {from node fields} each,

@@ -7,7 +7,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@example.com
-set NS_PINS urn:tacky:pins:0
+set NS_PINS https://ns.another.im/pins/0
 
 set pins_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::pinEvents {}

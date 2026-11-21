@@ -1395,7 +1395,7 @@ test sm-serr-over-a-console-element-drops-no-stanza {a stream error over a conso
 # The stub of a skipped stanza: what tacky-core's new_stream reader hands
 # back for a stanza over a cap (stream/xml.rs NS_REFUSED).
 proc stub {id {cap depth}} {
-    rig::el "<message from='you@example.test/p' id='$id'><refused xmlns='urn:tacky:refused:0' cap='$cap'/></message>"
+    rig::el "<message from='you@example.test/p' id='$id'><refused xmlns='https://ns.another.im/refused/0' cap='$cap'/></message>"
 }
 
 test sm-skip-a-stub-is-counted-acked-and-not-delivered {a stub the core hands back for an over-cap stanza is no stanza for the host: counted, taken as handled and durable when all before it is, so an <r/> is answered past it; the stanza behind it is delivered with the count that includes it} -body {

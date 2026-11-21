@@ -45,7 +45,7 @@
 //! **`--echo`**: the relay is the server: it answers each header with a
 //! header (`id` r1, r2, ...) and `<stream:features/>`, answers the client's
 //! footer with its own and hangs up, and echoes every element back as it
-//! read it, except these, in `urn:tacky:relay:0`:
+//! read it, except these, in `https://ns.another.im/relay/0`:
 //!
 //! | element | what the relay does |
 //! |---|---|
@@ -74,7 +74,7 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use tacky_core::stream::xml::{Framing, Incoming, NS_FRAMING, NS_STREAM, Reader};
 
 /// The relay's own commands, in echo mode.
-pub const NS_RELAY: &str = "urn:tacky:relay:0";
+pub const NS_RELAY: &str = "https://ns.another.im/relay/0";
 const NS_TLS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
 
 /// How the client's side is set up.

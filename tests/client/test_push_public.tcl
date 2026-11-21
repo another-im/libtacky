@@ -43,10 +43,10 @@ proc pub_enables {} {
 
 proc pub_answer {iq secret} {
     $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from push.another.im {
-        j command -ns http://jabber.org/protocol/commands -node urn:tacky:push:register:0 \
+        j command -ns http://jabber.org/protocol/commands -node https://ns.another.im/push/register/0 \
             -status completed -sessionid s1 {
             j x -ns jabber:x:data -type result {
-                j field -var FORM_TYPE -type hidden { j value -body urn:tacky:push:register:0 }
+                j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/push/register/0 }
                 if {$secret ne ""} { j field -var secret { j value -body $secret } }
             }
         }
@@ -95,7 +95,7 @@ proc pub_disco_answer {features} {
 }
 
 test push-public-runs-the-register-command-with-module-node-tag \
-    {set_public_target executes urn:tacky:push:register:0 at the App Server with a submitted form of FORM_TYPE, push-module, node and tag, and sends no enable before its answer} \
+    {set_public_target executes https://ns.another.im/push/register/0 at the App Server with a submitted form of FORM_TYPE, push-module, node and tag, and sends no enable before its answer} \
     {*}$public_common -body {
         $::_client conn clear
         pub_set -tag t-1_A
@@ -107,7 +107,7 @@ test push-public-runs-the-register-command-with-module-node-tag \
         }
         list [xsearch $iq -get @type] [xsearch $iq -get @to] [xsearch $cmd -get @node] \
             [xsearch $cmd -get @action] [xsearch $cmd x -get @type] $fields [llength [pub_enables]]
-    } -result {set push.another.im urn:tacky:push:register:0 execute submit {FORM_TYPE urn:tacky:push:register:0 push-module webpush node TOKEN tag t-1_A} 0}
+    } -result {set push.another.im https://ns.another.im/push/register/0 execute submit {FORM_TYPE https://ns.another.im/push/register/0 push-module webpush node TOKEN tag t-1_A} 0}
 
 test push-public-enable-carries-only-module-secret-tag \
     {the answer's secret goes into the enable at our own server with pushModule and apushTag and nothing else: no mute lists although chats are muted and rooms are on mentions} \
@@ -302,7 +302,7 @@ proc pub_iq_to {to ns} {
 }
 
 test push-support-standard-apart-from-our-services \
-    {push support answers the XEP-0357 probe apart from the server's urn:tacky:push:* services (search's sweep), each with those features alone} \
+    {push support answers the XEP-0357 probe apart from the server's https://ns.another.im/push/* services (search's sweep), each with those features alone} \
     {*}$public_common -body {
         set before [$::_client push support]
         pub_disco_answer {urn:xmpp:push:0}
@@ -315,7 +315,7 @@ test push-support-standard-apart-from-our-services \
         }]
         update idletasks
         foreach {svc features} {
-            push.test.example.com {http://jabber.org/protocol/commands urn:tacky:push:webpush:0 urn:tacky:push:fcm:0 urn:tacky:push-hint:0}
+            push.test.example.com {http://jabber.org/protocol/commands https://ns.another.im/push/webpush/0 https://ns.another.im/push/fcm/0 https://ns.another.im/push-hint/0}
             muc.test.example.com {http://jabber.org/protocol/muc}
         } {
             set iq [pub_iq_to $svc http://jabber.org/protocol/disco#info]
@@ -331,7 +331,7 @@ test push-support-standard-apart-from-our-services \
         list $before [dict get $after standard] [lmap s [dict get $after tacky] {
             list [dict get $s jid] [lsort [dict get $s features]]
         }]
-    } -result {{standard unknown tacky {}} supported {{push.test.example.com {urn:tacky:push:fcm:0 urn:tacky:push:webpush:0}}}}
+    } -result {{standard unknown tacky {}} supported {{push.test.example.com {https://ns.another.im/push/fcm/0 https://ns.another.im/push/webpush/0}}}}
 
 test push-support-no-xep0357 \
     {a server whose account answers without urn:xmpp:push:0 is unsupported} \

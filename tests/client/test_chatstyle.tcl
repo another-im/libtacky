@@ -3,7 +3,7 @@
 # accent, dim and blur set, merged, cleared and listed, the account's
 # default under no -jid, Chat.style on the row; the refusals in words
 # (values, a picture's type and size, the 500 chats, the item that must
-# fit a stanza); the list published to urn:tacky:chatstyle:0 sealed and
+# fit a stanza); the list published to https://ns.another.im/chatstyle/0 sealed and
 # signed, a newer list from another own device applied and told
 # (<ChatStyles>), an older one not; the picture encrypted to the personal
 # storage, its key only in the sealed item, fetched back, checked against
@@ -20,7 +20,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_STYLE urn:tacky:chatstyle:0
+set NS_STYLE https://ns.another.im/chatstyle/0
 set ::png8 [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC]
 
 proc cs_log {record} { lappend ::cs_log [dict get $record -text] }
@@ -153,7 +153,7 @@ proc cs_services {{storage 1}} {
         $::_client file OnDiscoInfo storage.example.com {} [j iq -type result {
             j query -ns http://jabber.org/protocol/disco#info {
                 j feature -var urn:xmpp:http:upload:0
-                j feature -var urn:tacky:storage:0
+                j feature -var https://ns.another.im/storage/0
             }
         }]
     }
@@ -303,7 +303,7 @@ test chatstyle-refusals {a wallpaper, accent, dim or blur out of its values, a p
             {-jid alice@example.com -dim 2}
             {-jid alice@example.com -blur -0.1}
             {-jid alice@example.com -wallpaper image}
-            {-jid urn:tacky:chatstyle:0 -accent #fff}
+            {-jid https://ns.another.im/chatstyle/0 -accent #fff}
         } {
             catch {$::_client chats set_style {*}$call} e
             lappend out $e
@@ -311,7 +311,7 @@ test chatstyle-refusals {a wallpaper, accent, dim or blur out of its values, a p
         set pic [cs_picture p.png]
         catch {$::_client chats set_style -jid alice@example.com -wallpaper plain -image $pic} e
         lappend out $e [$::_client chats styles]
-    } -result {{the wallpaper is pattern, plain, image or none, not "tiles"} {the accent is a colour as #rrggbb, or auto, not "red"} {the accent is a colour as #rrggbb, or auto, not "#12345"} {dim is a number from 0 to 1, not "2"} {blur is a number from 0 to 1, not "-0.1"} {the wallpaper image needs a picture: give -image PATH} {not a chat: urn:tacky:chatstyle:0} {a picture (-image) goes with the wallpaper image, not plain} {}}
+    } -result {{the wallpaper is pattern, plain, image or none, not "tiles"} {the accent is a colour as #rrggbb, or auto, not "red"} {the accent is a colour as #rrggbb, or auto, not "#12345"} {dim is a number from 0 to 1, not "2"} {blur is a number from 0 to 1, not "-0.1"} {the wallpaper image needs a picture: give -image PATH} {not a chat: https://ns.another.im/chatstyle/0} {a picture (-image) goes with the wallpaper image, not plain} {}}
 
 test chatstyle-picture-refusals {a picture that is no JPEG, PNG or WebP by its own bytes, one over 4 MiB, an empty one and a missing one are refused in words before anything goes up} \
     {*}$cs_env -body {
@@ -369,7 +369,7 @@ test chatstyle-published-sealed {a style goes to the node as one private item se
         $::_client chats set_style -jid bob@example.com -accent #FFF
         ::drafts_h::settle $acc
         lappend facts [cs_publishes]
-    } -result {urn:tacky:sealed:1 styles urn:tacky:chatstyle:0 {{alice@example.com dim=0.3} {bob@example.com wallpaper=plain accent=#fff} {{} wallpaper=pattern}} 1 0 0}
+    } -result {https://ns.another.im/sealed/1 styles https://ns.another.im/chatstyle/0 {{alice@example.com dim=0.3} {bob@example.com wallpaper=plain accent=#fff} {{} wallpaper=pattern}} 1 0 0}
 
 test chatstyle-newer-list-applied {a newer list another own device sealed and signed replaces the styles here, takes its stamp, re-emits the rows whose style moved, says the list as <ChatStyles>, and is not published back; an entry that is no chat, a repeated one and an attribute out of bounds are left out} \
     {*}$cs_env -body {
@@ -453,9 +453,9 @@ test chatstyle-no-identity-reads-and-writes-nothing {without an OMEMO identity a
         set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE { j chat -jid bob@example.com -wallpaper none }]]
         # Sealed to a device key this client does not have: nothing opens it.
         set me [dict create dev 4242 pub [lindex [tacky::crypto::generate_keypair] 1]]
-        set payload [::xmpp::client::pte::wrap $acc urn:tacky:sealed:1 \
+        set payload [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
             [::xmpp::client::pte_seal::seal [list $NS_STYLE current] [expr {[clock microseconds] + 1000000}] $xml \
-                [list [list 4242 [dict get $me pub]] [list 777 [dict get $other pub]]] [dict get $other h] urn:tacky:sealed:1]]
+                [list [list 4242 [dict get $me pub]] [list 777 [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
         cs_event $payload
         update
         list [cs_publishes] [$::_client chats styles] \

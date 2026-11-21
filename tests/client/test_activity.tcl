@@ -1,6 +1,6 @@
 # Tests for tacky_activity (XEP-0108 User Activity over PEP): publishing and
 # clearing our activity, receiving contacts' and our other devices', the
-# store across restarts, expiry (urn:tacky:pep-expiry:0), and our presence
+# store across restarts, expiry (https://ns.another.im/pep-expiry/0), and our presence
 # status following the activity when there is no mood.
 package require tcltest
 namespace import ::tcltest::*
@@ -234,19 +234,19 @@ test activity-survives-a-restart {the activities kept are read back by a fresh c
 
 # -- expiry -------------------------------------------------------------------
 
-test activity-expires-goes-out-in-the-payload {-expires adds the urn:tacky:pep-expiry:0 element after the text} \
+test activity-expires-goes-out-in-the-payload {-expires adds the https://ns.another.im/pep-expiry/0 element after the text} \
     {*}$act_common -body {
         set secs [expr {[clock seconds] + 600}]
         c activity set -activity working -specific in_a_meeting -expires [expr {$secs * 1000000}]
         set a [lindex [xsearch [act_last_publish] pubsub publish item activity] 0]
-        expr {[::tacky::core::xml::write $a] eq "<activity xmlns='http://jabber.org/protocol/activity'><working><in_a_meeting/></working><expires xmlns='urn:tacky:pep-expiry:0' at='[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1]Z'/></activity>"}
+        expr {[::tacky::core::xml::write $a] eq "<activity xmlns='http://jabber.org/protocol/activity'><working><in_a_meeting/></working><expires xmlns='https://ns.another.im/pep-expiry/0' at='[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1]Z'/></activity>"}
     } -result 1
 
 test activity-arriving-expired-is-none {a contact's activity past its expiry is no activity} \
     {*}$act_common -body {
         c.conn feed [act_push alice@example.com [j activity -ns $::NS_ACT {
             j working
-            j expires -ns urn:tacky:pep-expiry:0 -at 2001-01-01T00:00:00Z
+            j expires -ns https://ns.another.im/pep-expiry/0 -at 2001-01-01T00:00:00Z
         }]]
         list [c activity list] $::act_events
     } -result {{} {}}
@@ -256,7 +256,7 @@ test activity-contact-expiry-fires-changed {a contact's activity reads as none a
         set at [FormatTimestampISO [expr {[clock microseconds] + 300000}]]
         c.conn feed [act_push alice@example.com [j activity -ns $::NS_ACT {
             j eating { j having_lunch }
-            j expires -ns urn:tacky:pep-expiry:0 -at $at
+            j expires -ns https://ns.another.im/pep-expiry/0 -at $at
         }]]
         set before [dict get [c activity get -jid alice@example.com] activity]
         act_wait 500

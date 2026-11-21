@@ -21,7 +21,7 @@ package require tacky::xmpp::matrix
 
 namespace eval ::test::mxb_int {
 
-    variable NS urn:tacky:matrix-e2e:0
+    variable NS https://ns.another.im/matrix-e2e/0
     variable HOST "example.local"
     variable TIMEOUT 20000
     variable ROMEO "romeo@example.local"

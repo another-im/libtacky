@@ -1153,13 +1153,13 @@ test closemain-a-sealed-otr-message-is-a-secret-notice \
         {chat room@muc.example.com nick Ann kind groupchat encrypted 1 silent 0 id {} server_id {}}]
 
 test closemain-a-sealed-silent-message-says-so \
-    {notify <Sealed> says a message came with the silent marker, urn:tacky:silent:0 or XEP-0334's proposed <no-notify/>, beside its payload} \
+    {notify <Sealed> says a message came with the silent marker, https://ns.another.im/silent/0 or XEP-0334's proposed <no-notify/>, beside its payload} \
     -body {
         set own alice@example.com/res
         lmap m [list \
             [j message -from bob@example.com/phone -type chat {
                 j body -body hush
-                j silent -ns urn:tacky:silent:0
+                j silent -ns https://ns.another.im/silent/0
             }] \
             [j message -from room@muc.example.com/Ann -type groupchat {
                 j body -body hush

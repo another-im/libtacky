@@ -1,5 +1,5 @@
 # Tests for the history handed from one device of an account to another
-# (historytransfer.tcl, urn:tacky:history-transfer:0): the request and the
+# (historytransfer.tcl, https://ns.another.im/history-transfer/0): the request and the
 # code both screens show, the confirmation on each side, the sender's
 # export into sealed parts and its ticket, the receiver's checks of the
 # ticket and its merge into the store. The other device is played with an
@@ -13,8 +13,8 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_HT urn:tacky:history-transfer:0
-set NS_S1 urn:tacky:sealed:1
+set NS_HT https://ns.another.im/history-transfer/0
+set NS_S1 https://ns.another.im/sealed/1
 set ht_peer $acc/laptop
 
 snit::method tacky_historytransfer FileUpload {id path command onerror} {

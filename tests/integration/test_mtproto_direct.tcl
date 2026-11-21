@@ -1,5 +1,5 @@
 # Telegram-style secret chats directly between two XMPP devices (module
-# mtproto, urn:tacky:mtproto-direct:0, docs/protocol/mtproto-direct-0.md)
+# mtproto, https://ns.another.im/mtproto-direct/0, docs/protocol/mtproto-direct-0.md)
 # on a real server: romeo and juliet, roster contacts both ways, each with
 # one device. juliet starts, romeo accepts, the DH exchange and the sealed
 # messages run iq by iq through the server, text goes both ways, a re-key
@@ -19,7 +19,7 @@ namespace eval ::test::mtd_int {
     variable TIMEOUT 15000
     variable ROMEO "mtpa@example.local"
     variable JULIET "mtpb@example.local"
-    variable NS urn:tacky:mtproto-direct:0
+    variable NS https://ns.another.im/mtproto-direct/0
     variable N 0
     variable START ""
 

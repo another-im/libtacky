@@ -161,7 +161,7 @@ test ox374-malformed-and-unsafe {
     set other [::tacky::crypto::openpgp encrypt abc -to [list [e ox public]]]
     catch {c ox opencrypt [j openpgp -ns urn:xmpp:openpgp:0 -body [binary encode base64 $other]]} e o
     lappend out [dict get $o -errorcode]
-    set xml "<signcrypt xmlns='urn:xmpp:openpgp:0'><to jid='ann@example.net'/><time stamp='$t'/><payload><body xmlns='jabber:client'>ok</body><delay xmlns='urn:xmpp:delay' stamp='2001-01-01T00:00:00Z'/><stanza-id xmlns='urn:xmpp:sid:0' id='forged' by='ann@example.net'/><mail xmlns='urn:tacky:mail:0'/><openpgp xmlns='urn:xmpp:openpgp:0'>QQ==</openpgp></payload></signcrypt>"
+    set xml "<signcrypt xmlns='urn:xmpp:openpgp:0'><to jid='ann@example.net'/><time stamp='$t'/><payload><body xmlns='jabber:client'>ok</body><delay xmlns='urn:xmpp:delay' stamp='2001-01-01T00:00:00Z'/><stanza-id xmlns='urn:xmpp:sid:0' id='forged' by='ann@example.net'/><mail xmlns='https://ns.another.im/mail/0'/><openpgp xmlns='urn:xmpp:openpgp:0'>QQ==</openpgp></payload></signcrypt>"
     lappend out [lmap n [dict get [c ox opencrypt [::mf::sealed c $xml]] payload] { dict get $n tag }]
 } -result {{OX MALFORMED} {OX MALFORMED} {OX MALFORMED} {OX MALFORMED} {OX DECRYPT} body}
 

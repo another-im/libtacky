@@ -221,7 +221,7 @@ test muc-membership-not-in-an-open-room \
     } -result {}
 
 test muc-membership-not-in-a-gateway-room \
-    {a members-only room a gateway marks (urn:tacky:room:1) has none: its network tells these itself} \
+    {a members-only room a gateway marks (https://ns.another.im/room/1) has none: its network tells these itself} \
     {*}$mn_env -body {
         mn_join $MN_PRIVATE {bob bob@example.com/b}
         c muc LearnKind $ROOM {kind group}

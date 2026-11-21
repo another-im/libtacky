@@ -5,7 +5,7 @@
 # server replayed the unacked stanza, and the stream died again -- a lasting
 # reconnect loop on every device of the account (and, past the resume
 # window, at every login through offline storage and MAM). After the fix the
-# core hands the host a flagged stub (a <refused xmlns='urn:tacky:refused:0'/>
+# core hands the host a flagged stub (a <refused xmlns='https://ns.another.im/refused/0'/>
 # child), which the session counts for XEP-0198, acks and drops: the stream
 # stays up and the next message arrives.
 #
@@ -136,7 +136,7 @@ namespace eval ::test::streamcaps {
         variable VICTIM; variable HOST
         set open [string repeat "<a>" $depth]
         set close [string repeat "</a>" $depth]
-        return "<message to='$VICTIM@$HOST' id='$id' type='chat'><body>poison</body><x xmlns='urn:tacky:test:deep'>$open$close</x></message>"
+        return "<message to='$VICTIM@$HOST' id='$id' type='chat'><body>poison</body><x xmlns='https://ns.another.im/test/deep'>$open$close</x></message>"
     }
 
     proc cleanup {} {

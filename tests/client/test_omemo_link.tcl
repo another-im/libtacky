@@ -2,7 +2,7 @@
 # the scanning device verifies the showing device when the key its server
 # serves for that device id is the one the link vouched for, and publishes
 # its claim (its id and key under an HMAC keyed by the link's one-time
-# secret) on urn:tacky:omemo-link:0; the showing device verifies the
+# secret) on https://ns.another.im/omemo-link/0; the showing device verifies the
 # claiming device when the MAC is one of its offers' and the key it pinned
 # is the one claimed. A wrong MAC, a replay, an expired offer and a key
 # that differs from the one vouched for verify nothing.
@@ -13,7 +13,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_OL urn:tacky:omemo-link:0
+set NS_OL https://ns.another.im/omemo-link/0
 
 proc ol_log {record} { lappend ::ol_log [dict get $record -text] }
 

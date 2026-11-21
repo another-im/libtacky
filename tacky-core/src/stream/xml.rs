@@ -109,7 +109,7 @@ pub const MAX_ATTRIBUTES: usize = 256;
 
 /// The namespace of the marker a skipped (over-cap) stanza's stub carries
 /// (see [`Reader::new_stream`]). The host keys the drop on it.
-pub const NS_REFUSED: &str = "urn:tacky:refused:0";
+pub const NS_REFUSED: &str = "https://ns.another.im/refused/0";
 /// The hard byte ceiling for a stanza the stream reader is *skipping* past
 /// (over a per-stanza cap but still being counted to its foot): past this,
 /// the stream still dies, since counting a single top-level entity this

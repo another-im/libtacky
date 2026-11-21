@@ -627,7 +627,7 @@ proc file_seed_two_services {} {
     $::_client file OnDiscoInfo storage.test.example.com {} [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#info {
             j feature -var urn:xmpp:http:upload:0
-            j feature -var urn:tacky:storage:0
+            j feature -var https://ns.another.im/storage/0
             j x -ns jabber:x:data -type result {
                 j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:http:upload:0 }
                 j field -var max-file-size { j value -body 4294967296 }
@@ -1399,7 +1399,7 @@ test file-autofetch-old-host-list-ignored {an autofetch_hosts setting left by an
     {*}$file_env -body {
         af_policy never
         tacky setting set -key autofetch_hosts \
-            -value "<hosts xmlns='urn:tacky:autofetch:0'><host name='cdn.elsewhere.example'/></hosts>"
+            -value "<hosts xmlns='https://ns.another.im/autofetch/0'><host name='cdn.elsewhere.example'/></hosts>"
         tacky setting set -key autofetch_hosts_ts -value [clock microseconds]
         set out {}
         lappend out never=[$::_client file AutofetchRefusal \
@@ -4008,7 +4008,7 @@ test file-sims-audio-with-length-is-a-note {a SIMS share has no disposition: aud
          [dict get [MergeMediaKind [dict create kind video_note mime video/mp4 duration 0] 7 attachment] kind]
 } -result {{kind voice mime audio/ogg duration 1500} {} {} video_note}
 
-# --- an animation (urn:tacky:animation:0 in the <file/>) ------------------------
+# --- an animation (https://ns.another.im/animation/0 in the <file/>) ------------------------
 #
 # A GIF that is a silent MP4 (Telegram's, through tackygram) is shared as a
 # video attachment; the hint in its XEP-0446 <file/> makes it `animation`,
@@ -4029,7 +4029,7 @@ proc anim_stanza {shares} {
                     j width -body 480
                     j height -body 854
                     j length -body 2400
-                    if {$hint} { j animation -ns urn:tacky:animation:0 }
+                    if {$hint} { j animation -ns https://ns.another.im/animation/0 }
                 }
                 j sources -ns urn:xmpp:sfs:0 {
                     j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/$name
@@ -4039,7 +4039,7 @@ proc anim_stanza {shares} {
     }
 }
 
-test file-sfs-animation-hint {an SFS share with urn:tacky:animation:0 is an animation (a video or a GIF), with its pixels and length; without it a clip; on audio (a voice note by its length, as without it) or a PDF the hint is ignored} -body {
+test file-sfs-animation-hint {an SFS share with https://ns.another.im/animation/0 is an animation (a video or a GIF), with its pixels and length; without it a clip; on audio (a voice note by its length, as without it) or a PDF the hint is ignored} -body {
     set stanza [anim_stanza [list \
         [anim_share attachment video/mp4 IMG_5649.MOV] \
         [anim_share attachment image/gif a.gif] \
@@ -4064,7 +4064,7 @@ test file-sims-animation-hint {a SIMS share's <file/> with the hint is an animat
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
                     j media-type -body video/mp4
                     j name -body g.mp4
-                    j animation -ns urn:tacky:animation:0
+                    j animation -ns https://ns.another.im/animation/0
                 }
                 j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://dl.example/GET/g.mp4 }
             }
@@ -4085,7 +4085,7 @@ proc anim_newest {client chat} {
     lindex [dict get $row content attachments] 0
 }
 
-test file-send-animation-is-read-back-as-one {a WebM sent with -animation 1 carries urn:tacky:animation:0 in its XEP-0447 and XEP-0385 <file/>s; our row and a second client's row of the same stanza are kind animation, the media type and name unchanged} \
+test file-send-animation-is-read-back-as-one {a WebM sent with -animation 1 carries https://ns.another.im/animation/0 in its XEP-0447 and XEP-0385 <file/>s; our row and a second client's row of the same stanza are kind animation, the media type and name unchanged} \
     {*}$file_env -body {
         $::_client omemo set_enabled -jid bob@test.example.com -value 0
         $::_client conn clear
@@ -4093,8 +4093,8 @@ test file-send-animation-is-read-back-as-one {a WebM sent with -animation 1 carr
             -url https://dl.example/GET/cat.webm -name cat.webm -size 4096 -width 320 -height 240
         set st [lindex [$::_client conn get_written] end]
         set res [list \
-            [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0 file animation -ns urn:tacky:animation:0]] \
-            [llength [xsearch $st reference media-sharing file animation -ns urn:tacky:animation:0]]]
+            [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0 file animation -ns https://ns.another.im/animation/0]] \
+            [llength [xsearch $st reference media-sharing file animation -ns https://ns.another.im/animation/0]]]
         set mine [anim_newest $::_client bob@test.example.com]
         lappend res [dict get $mine kind] [dict get $mine mime]
         tacky account add -acc bob@test.example.com
@@ -4141,8 +4141,8 @@ test file-share-nodes-carry-the-animation-hint {SfsNode (in the clear, the OMEMO
         set a [dict create url https://dl.example/GET/g.mp4 name g.mp4 mime video/mp4 size 9 kind animation]
         set v [dict replace $a kind ""]
         lmap share [list $a $v] {
-            list [llength [xsearch [$::_client message SfsNode $share] file animation -ns urn:tacky:animation:0]] \
-                [llength [xsearch [$::_client message LegacySimsNode $share] media-sharing file animation -ns urn:tacky:animation:0]]
+            list [llength [xsearch [$::_client message SfsNode $share] file animation -ns https://ns.another.im/animation/0]] \
+                [llength [xsearch [$::_client message LegacySimsNode $share] media-sharing file animation -ns https://ns.another.im/animation/0]]
         }
     } -result {{1 1} {0 0}}
 

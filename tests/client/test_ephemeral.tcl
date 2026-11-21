@@ -592,8 +592,8 @@ test ephemeral-a-gateways-change-with-its-words-is-a-negotiation \
         eph_from_tg t1 "Alice set messages to auto-delete after 1 day" 86400 [list \
             [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:ephemeral:0] \
             [j store -ns urn:xmpp:hints] \
-            [j service -ns urn:tacky:service:0 -kind ttl -period 86400] \
-            [j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0]]
+            [j service -ns https://ns.another.im/service/0 -kind ttl -period 86400] \
+            [j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/service/0]]
         list [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com] \
             [lmap r [eph_rows 42@tg.example.com] { dict get $r content type }]
     } -result {86400 ephemeral_timer}

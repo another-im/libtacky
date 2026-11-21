@@ -1,5 +1,5 @@
-# Scheduled and silent messages against a real server (urn:tacky:schedule:0,
-# urn:tacky:silent:0; docs/protocol/schedule-0.md, silent-0.md): the
+# Scheduled and silent messages against a real server (https://ns.another.im/schedule/0,
+# https://ns.another.im/silent/0; docs/protocol/schedule-0.md, silent-0.md): the
 # ejabberd rig with anotherim-server's mod_schedule mounted into it
 # (tests/servers/with_ejabberd.sh EJABBERD_MOD_SCHEDULE, which exports
 # XMPP_SCHEDULE=1), romeo scheduling messages to juliet: the server's
@@ -193,12 +193,12 @@ namespace eval ::test::schedule_int {
             tacky::xmpp::component reply $h $req [j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category gateway -type telegram -name Evil
                 j feature -var http://jabber.org/protocol/disco#info
-                j feature -var urn:tacky:schedule:0
+                j feature -var https://ns.another.im/schedule/0
             }]
             return
         }
         set dom [dict get [server_component] domain]
-        tacky::xmpp::component reply $h $req [j list -ns urn:tacky:schedule:0 {
+        tacky::xmpp::component reply $h $req [j list -ns https://ns.another.im/schedule/0 {
             j item -id E1 -to x@$dom -type chat -at 2030-01-01T00:00:00Z -origin-id planted1 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j message -ns jabber:client -to x@$dom -type chat -id planted1 {
@@ -226,7 +226,7 @@ namespace eval ::test::schedule_int {
             -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
             -name Evil -backoff {500} -command [list apply {{h ev} {}}]]
         foreach type {get set} {
-            tacky::xmpp::component handle $Evil iq $type urn:tacky:schedule:0 [namespace current]::evilIq
+            tacky::xmpp::component handle $Evil iq $type https://ns.another.im/schedule/0 [namespace current]::evilIq
         }
         tacky::xmpp::component handle $Evil iq get http://jabber.org/protocol/disco#info \
             [namespace current]::evilIq
@@ -295,7 +295,7 @@ namespace eval ::test::schedule_int {
             }
             foreach what {added changed} {
                 tacky::xmpp::component send $Evil [j message -type headline -to $ROMEO {
-                    j changed -ns urn:tacky:schedule:0 -with x@$dom -id E1 -what $what
+                    j changed -ns https://ns.another.im/schedule/0 -with x@$dom -id E1 -what $what
                 }]
             }
             lassign [call schedule supported -acc $ROMEO -chat x@$dom] ok r

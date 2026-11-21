@@ -1,5 +1,5 @@
 # Tests for the messages a device asks another device of the account for
-# (historyrelay.tcl, urn:tacky:history-relay:0): who is answered and who is
+# (historyrelay.tcl, https://ns.another.im/history-relay/0): who is answered and who is
 # not, what an answer holds, what the asking device asks for and what it
 # keeps of an answer. The other device is played with an omemo_test_peer
 # and a seal keypair (drafts_harness.tcl); which devices are online is the
@@ -12,8 +12,8 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_HR urn:tacky:history-relay:0
-set NS_S1 urn:tacky:sealed:1
+set NS_HR https://ns.another.im/history-relay/0
+set NS_S1 https://ns.another.im/sealed/1
 set hr_peer $acc/laptop
 
 snit::method tacky_historyrelay OnlineDevices {} {

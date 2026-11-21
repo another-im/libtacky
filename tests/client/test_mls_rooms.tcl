@@ -1,4 +1,4 @@
-# Tests for MLS in a group chat (mls.tcl, urn:tacky:mls:0, over tacky::mls):
+# Tests for MLS in a group chat (mls.tcl, https://ns.another.im/mls/0, over tacky::mls):
 # the group a device makes for a room and the members it adds or removes,
 # the welcome it joins by, what it seals on the way out (a XEP-0420
 # envelope) and opens on the way in, two commits for one epoch, the
@@ -16,7 +16,7 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set bob bob@example.com
-set NS_MLS urn:tacky:mls:0
+set NS_MLS https://ns.another.im/mls/0
 set NS_SCE urn:xmpp:sce:1
 set room den@conference.example.com
 
@@ -536,7 +536,7 @@ test mls-a-room-member's-welcome-passes-the-stranger-rule {with messages_from_st
             j message -from stranger@other.example/pc -to user@example.com/phone -type chat -id w-[clock microseconds] {
                 j archived -ns urn:xmpp:mam:tmp -by user@example.com -id a[clock microseconds]
                 j stanza-id -ns urn:xmpp:sid:0 -by user@example.com -id a[clock microseconds]
-                j mls -ns urn:tacky:mls:0 -type welcome -room $r -body [binary encode base64 $w]
+                j mls -ns https://ns.another.im/mls/0 -type welcome -room $r -body [binary encode base64 $w]
                 j store -ns urn:xmpp:hints
                 if {$extra} { j body -body "hello there" }
             }
@@ -1567,7 +1567,7 @@ test mls-a-room-message-from-no-room-of-ours-is-not-acted-on {an MLS message tha
         }]]
         mls_settle
         list [llength [mls_written hello]] [dict get $app unreadable] [dict get $commit unreadable]
-    } -result {0 unreadable:urn:tacky:mls:0 unreadable:urn:tacky:mls:0}
+    } -result {0 unreadable:https://ns.another.im/mls/0 unreadable:https://ns.another.im/mls/0}
 
 test mls-a-wiped-device's-key-packages-are-retracted {omemo wiping a device of ours off every list (omemo:<Wiped>) retracts every key-package item of that device on the account's node, its kp-last by name and its one-time ones by their device id; another device's items stay} \
     -constraints mls {*}$mls_env -body {
@@ -1589,13 +1589,13 @@ test mls-key-package-items-are-read-from-the-node's-xml {the items a key-package
     -constraints mls -body {
         set kp [binary encode base64 "not checked here"]
         set result [dict create items [list \
-            [dict create id kp-0123456789abcdef payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>$kp</kp><kp>$kp</kp></device>"] \
-            [dict create id kp-last-77 payload "<device xmlns='urn:tacky:mls:0' id='77' last='1'><kp>$kp</kp></device>"] \
+            [dict create id kp-0123456789abcdef payload "<device xmlns='https://ns.another.im/mls/0' id='77'><kp>$kp</kp><kp>$kp</kp></device>"] \
+            [dict create id kp-last-77 payload "<device xmlns='https://ns.another.im/mls/0' id='77' last='1'><kp>$kp</kp></device>"] \
             [dict create id a payload "<device xmlns='urn:other' id='77'><kp>$kp</kp></device>"] \
-            [dict create id b payload "<device xmlns='urn:tacky:mls:0' id='x7'><kp>$kp</kp></device>"] \
-            [dict create id c payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>!!</kp></device>"] \
+            [dict create id b payload "<device xmlns='https://ns.another.im/mls/0' id='x7'><kp>$kp</kp></device>"] \
+            [dict create id c payload "<device xmlns='https://ns.another.im/mls/0' id='77'><kp>!!</kp></device>"] \
             [dict create id d payload "not xml"] \
-            [dict create id e payload "<device xmlns='urn:tacky:mls:0' id='77'><kp>[string repeat A 70000]</kp></device>"]]]
+            [dict create id e payload "<device xmlns='https://ns.another.im/mls/0' id='77'><kp>[string repeat A 70000]</kp></device>"]]]
         lmap it [::tacky_mls::ItemsOf $result] { list [dict get $it id] [dict get $it dev] [dict get $it last] [dict get $it kp] }
     } -result {{kp-0123456789abcdef 77 0 {not checked here}} {kp-last-77 77 1 {not checked here}}}
 

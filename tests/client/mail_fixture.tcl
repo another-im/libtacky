@@ -3,7 +3,7 @@
 # bob@example.org (client e), each its domain's user -- and this file
 # playing both servers (PEP, disco, the upload service) and both domains'
 # Delta Chat gateways (delta.example.net, delta.example.org) as couriers of
-# urn:tacky:mail:0 (docs/protocol/mail-0.md): a <mail/> c writes to a
+# https://ns.another.im/mail/0 (docs/protocol/mail-0.md): a <mail/> c writes to a
 # contact of delta.example.net is the mail the other gateway hands e, with
 # the envelope, the sender's Autocrypt header from its PEP and the
 # ciphertext or the cleartext MIME, and the other way round. The OpenPGP is
@@ -17,7 +17,7 @@ package require tacky::openpgpstandin
 package require tacky::xmpp::chatmail
 
 namespace eval ::mf {
-    variable NS urn:tacky:mail:0
+    variable NS https://ns.another.im/mail/0
     variable Dev {
         c ann@example.net/phone
         e bob@example.org/laptop

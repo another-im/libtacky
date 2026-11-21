@@ -2882,7 +2882,7 @@ test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "
 # ---- sealed receipts, markers and reactions, gated on the servers (S15) -------
 
 # Answer the disco#info the client asked of $domain since the last clear,
-# naming urn:tacky:push:sealed-signals:0 when $yes.
+# naming https://ns.another.im/push/sealed-signals/0 when $yes.
 proc ::test::omemoclient::answerDisco {domain yes} {
     update
     foreach w [c conn get_written] {
@@ -2892,7 +2892,7 @@ proc ::test::omemoclient::answerDisco {domain yes} {
                 -id [xsearch $w -get @id] {
             j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category server -type im
-                if {$yes} { j feature -var urn:tacky:push:sealed-signals:0 }
+                if {$yes} { j feature -var https://ns.another.im/push/sealed-signals/0 }
             }
         }]
     }
@@ -2934,7 +2934,7 @@ proc ::test::omemoclient::signalsUp {ours theirs} {
     return $first
 }
 
-test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming urn:tacky:push:sealed-signals:0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/push/sealed-signals/0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 1]
         set sent [lmap s [c conn get_written] {

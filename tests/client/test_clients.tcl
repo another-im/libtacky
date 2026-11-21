@@ -183,22 +183,22 @@ proc clients_cam_reply {id} {
                 j auth { j fast; j password }
                 j permission -status unrestricted
                 j user-agent { j software -body another.im; j device -body "Pixel 8" }
-                j session -ns urn:tacky:client-access:0 -resource another.im.Ab3dE \
+                j session -ns https://ns.another.im/client-access/0 -resource another.im.Ab3dE \
                     -ip 203.0.113.9 -state hibernated -since 2026-10-27T07:58:41Z -conn c2s_tls
-                j push -ns urn:tacky:client-access:0 -service push.another.im
+                j push -ns https://ns.another.im/client-access/0 -service push.another.im
             }
             j client -connected false -id cQ7z -type access {
                 j last-seen -body 2026-10-25T18:02:11Z
                 j auth { j fast }
                 j permission -status unrestricted
-                j last-address -ns urn:tacky:client-access:0 -ip 198.51.100.4
+                j last-address -ns https://ns.another.im/client-access/0 -ip 198.51.100.4
             }
             j client -connected true -id cR2 -type session {
-                j session -ns urn:tacky:client-access:0 -resource res -ip 2001:db8::1 \
+                j session -ns https://ns.another.im/client-access/0 -resource res -ip 2001:db8::1 \
                     -state online -since 2026-10-27T09:00:00Z -conn websocket
-                j session -ns urn:tacky:client-access:0 -resource other -state online
-                j push -ns urn:tacky:client-access:0 -service push.another.im
-                j push -ns urn:tacky:client-access:0 -service fcm.example.net
+                j session -ns https://ns.another.im/client-access/0 -resource other -state online
+                j push -ns https://ns.another.im/client-access/0 -service push.another.im
+                j push -ns https://ns.another.im/client-access/0 -service fcm.example.net
                 j session -ns urn:xmpp:cam:0 -resource wrongns -state online
             }
         }
@@ -409,7 +409,7 @@ test clients-self-2-outranks-the-guess \
         selves [clients_list_of {
             j client -connected true -id guess -type session { j user-agent { j software -body libtacky } }
             j client -connected true -id sure -type session {
-                j session -ns urn:tacky:client-access:0 -resource res -state online
+                j session -ns https://ns.another.im/client-access/0 -resource res -state online
             }
         }]
     } -result {{guess 0} {sure 2}}
@@ -528,8 +528,8 @@ test clients-list-is-bounded \
                     j user-agent { j software -body [string repeat s 2000] }
                     j auth { for {set k 0} {$k < 20} {incr k} { j a$k; j a$k } }
                     for {set k 0} {$k < 70} {incr k} {
-                        j session -ns urn:tacky:client-access:0 -resource r$k
-                        j push -ns urn:tacky:client-access:0 -service p$k
+                        j session -ns https://ns.another.im/client-access/0 -resource r$k
+                        j push -ns https://ns.another.im/client-access/0 -service p$k
                     }
                 }
             }

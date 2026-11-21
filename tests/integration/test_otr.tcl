@@ -120,7 +120,7 @@ namespace eval ::test::otr_int {
             if {![llength [xsearch $s $tag -ns $ns]]} { lappend out no-$tag }
         }
         if {[xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] ne "urn:xmpp:otr:0"} { lappend out eme }
-        if {[xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind] ne "otr"} { lappend out no-push }
+        if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "otr"} { lappend out no-push }
         foreach {tag ns} {
             request urn:xmpp:receipts  received urn:xmpp:receipts
             markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0
@@ -367,7 +367,7 @@ namespace eval ::test::otr_int {
         } -result {{} 1 0 0 0 0}
 
     test otr-int-announced-by-caps-and-by-the-whitespace-tag \
-        {romeo's disco#info to juliet's device lists urn:tacky:otr:0; romeo's plaintext with OTR's v3 whitespace tag marks him otr_tagged on juliet's side, beside the request it makes} \
+        {romeo's disco#info to juliet's device lists https://ns.another.im/otr/0; romeo's plaintext with OTR's v3 whitespace tag marks him otr_tagged on juliet's side, beside the request it makes} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -391,7 +391,7 @@ namespace eval ::test::otr_int {
             foreach e [[tacky client $JULIET] chatlist get] {
                 if {[dict get $e jid] eq $ROMEO} { set entry $e }
             }
-            list [expr {"urn:tacky:otr:0" in [dict get $info features]}] $before \
+            list [expr {"https://ns.another.im/otr/0" in [dict get $info features]}] $before \
                 [[tacky client $JULIET] otr tagged $ROMEO] [dict get $entry otr_tagged]
         } -result {1 0 1 1}
 

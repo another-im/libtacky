@@ -21,7 +21,7 @@ set ::tacky_backup::Argon2 {m 8 t 1 p 1}
 # Tcl; the module-level flow (when storage lets a backup run, the handle it
 # closes and reopens) is test_storage_backup.tcl's.
 
-set bf_NS_AIM urn:tacky:pie:0
+set bf_NS_AIM https://ns.another.im/pie/0
 set bf_NS_PIE urn:xmpp:pie:0
 set bf_NS_BOOKMARKS urn:xmpp:bookmarks:1
 set bf_NS_NICK http://jabber.org/protocol/nick
@@ -923,7 +923,7 @@ test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore 
     } -body {
         set results {}
         foreach {tag result} [list \
-            row "<result xmlns='urn:xmpp:mam:2' id='r1'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded><row xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' from='romeo@montague.lit'/></result>" \
+            row "<result xmlns='urn:xmpp:mam:2' id='r1'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded><row xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' from='romeo@montague.lit'/></result>" \
             delay "<result xmlns='urn:xmpp:mam:2' id='r2'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded></result>"] {
             set file [file join $root $tag.xml]
             bf_write_text $file [bf_doc "<host jid='capulet.lit'><user name='juliet'><archive xmlns='urn:xmpp:pie:0#mam'>$result</archive></user></host>"]
@@ -937,7 +937,7 @@ test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore 
 
 set bf_SLOPPY {<?xml version='1.0' encoding='UTF-8'?>
 <server-data xmlns='urn:xmpp:pie:0'>
-  <installation xmlns='urn:tacky:pie:0'>
+  <installation xmlns='https://ns.another.im/pie/0'>
     <app-state module='setting' key='theme'>ZGFyaw==</app-state>
     <app-state module='' key='orphan'>eA==</app-state>
   </installation>
@@ -971,11 +971,11 @@ set bf_SLOPPY {<?xml version='1.0' encoding='UTF-8'?>
           <forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>
             <message xmlns='jabber:client' from='romeo@montague.lit/orchard' to='juliet@capulet.lit' type='chat'><body>second</body></message></forwarded>
         </result>
-        <hole xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='0'/>
-        <call xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='0'>state ended</call>
-        <sticker xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='5'/>
+        <hole xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='0'/>
+        <call xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='0'>state ended</call>
+        <sticker xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='5'/>
       </archive>
-      <client xmlns='urn:tacky:pie:0'>
+      <client xmlns='https://ns.another.im/pie/0'>
         <pep-item node='' id='x'>eA==</pep-item>
         <pep-item node='urn:xmpp:omemo:2:devices' id='current'>eA==</pep-item>
         <otr-key created='1'/>
@@ -1167,7 +1167,7 @@ set bf_MIXED {<?xml version='1.0' encoding='UTF-8'?>
               <body>sent as Juliet</body>
             </message>
           </forwarded>
-          <row xmlns='urn:tacky:pie:0' chat='Romeo@Montague.lit' ts='1278803305000000' from='Juliet@Capulet.com' own-id='m1' origin-id='m1' server-id='1a'/>
+          <row xmlns='https://ns.another.im/pie/0' chat='Romeo@Montague.lit' ts='1278803305000000' from='Juliet@Capulet.com' own-id='m1' origin-id='m1' server-id='1a'/>
         </result>
         <result xmlns='urn:xmpp:mam:2' id='2b'>
           <forwarded xmlns='urn:xmpp:forward:0'>
@@ -1271,12 +1271,12 @@ test backup-format-every-facet-of-a-stored-row-survives \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
 test backup-format-content-travels-and-tacky-votes-stay-behind \
-    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, spans, a notice, a place, the silent mark -- are in the document and back after a restore; a 1.1.5-rc1 store's die stays behind and its row comes back as its body; the urn:tacky:poll:0 votes of a 1.1.x store go with its poll_vote table, which 1.2.0 drops (a poll's votes are its reactions since)} \
+    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, spans, a notice, a place, the silent mark -- are in the document and back after a restore; a 1.1.5-rc1 store's die stays behind and its row comes back as its body; the https://ns.another.im/poll/0 votes of a 1.1.x store go with its poll_vote table, which 1.2.0 drops (a poll's votes are its reactions since)} \
     -setup {
         lassign [bf_dirs] root cfg data
         set files [bf_small_installation $root pw0]
         bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
-            # 1.1.5-rc1's `dice` column (urn:tacky:dice:0, gone since).
+            # 1.1.5-rc1's `dice` column (https://ns.another.im/dice/0, gone since).
             $db eval {ALTER TABLE chat_message ADD COLUMN dice TEXT NOT NULL DEFAULT ''}
             $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
                     attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent)
@@ -1619,7 +1619,7 @@ test backup-format-certificate-exception-is-clamped-on-import \
             append states "<app-state module='certificate' key='$host'>[binary encode base64 [bf_utf8 $rec]]</app-state>"
         }
         set file [file join $root cert.xml]
-        bf_write_text $file [bf_doc "<installation xmlns='urn:tacky:pie:0'>$states</installation><host jid='capulet.lit'><user name='juliet'/></host>"]
+        bf_write_text $file [bf_doc "<installation xmlns='https://ns.another.im/pie/0'>$states</installation><host jid='capulet.lit'><user name='juliet'/></host>"]
         set t [bf_fresh $root restored]
         set secret [dict create kind passphrase secret pw]
         tacky_backup import $file "" {*}$t [list $secret]

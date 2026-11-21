@@ -759,7 +759,7 @@ fn identities_convert_between_the_profiles() {
 #[test]
 fn signing_and_verifying_under_either_profile() {
     let store = new_store();
-    let message = b"urn:tacky:drafts-keys:0\0me@example.org\0\0\0\0\x07 and a key";
+    let message = b"https://ns.another.im/drafts-keys/0\0me@example.org\0\0\0\0\x07 and a key";
     let mut signature = [0; 64];
     unsafe {
         assert_eq!(tacky_omemo_store_sign_profile(V2, store, message.as_ptr(), message.len(), &mut signature), 0);

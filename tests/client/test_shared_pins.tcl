@@ -1,4 +1,4 @@
-# Tests for shared pins, "pin for everyone" (urn:tacky:pin:0, chats.tcl,
+# Tests for shared pins, "pin for everyone" (https://ns.another.im/pin/0, chats.tcl,
 # docs/protocol/pin-0.md; the user, 2026-11-08): the marker sent bodiless
 # (since 1.3.0) in the clear and under OMEMO (inside the OMEMO 2 envelope,
 # in the clear where a 0.3 device is reached), 1.2.x's form with its
@@ -12,7 +12,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@test.example.com
-set NS_PIN urn:tacky:pin:0
+set NS_PIN https://ns.another.im/pin/0
 set ROOM room@muc.example.com
 set RCHAT room@muc.example.com?join
 
@@ -398,9 +398,9 @@ test sharedpin-room-own-send-as-moderator \
     } -result {room@muc.example.com groupchat s1 {{s1 me 1}} 1 1}
 
 test sharedpin-disco-feature \
-    {the client advertises urn:tacky:pin:0} \
+    {the client advertises https://ns.another.im/pin/0} \
     {*}$sp_env -body {
-        expr {"urn:tacky:pin:0" in [dict get [$::_client caps own] features]}
+        expr {"https://ns.another.im/pin/0" in [dict get [$::_client caps own] features]}
     } -result 1
 
 # --- audit fixes (AUDIT-SHARED S1-S10) -----------------------------------------

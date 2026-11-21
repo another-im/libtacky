@@ -58,7 +58,7 @@
 #   - ejabberd's OAuth (test_oauth.tcl's oauth-int-ejabberd-*): its own
 #     token commands and page; Prosody's mod_http_oauth2 has cases of its
 #     own in the suite, which run.
-#   - Scheduled messages (test_schedule.tcl): urn:tacky ejabberd module.
+#   - Scheduled messages (test_schedule.tcl): the ns.another.im/schedule ejabberd module.
 #   - An account set aside by any user (test_register_invite.tcl): Prosody
 #     keeps XEP-0401 create-account to its admins (a case asserts that).
 #   - An invite the room refuses (test_muc_invite.tcl): Prosody lets any

@@ -1,4 +1,4 @@
-# Matrix end-to-end encryption (urn:tacky:matrix-e2e:0, docs/protocol/
+# Matrix end-to-end encryption (https://ns.another.im/matrix-e2e/0, docs/protocol/
 # matrix-e2e-0.md) against a real server: a gateway in the test itself
 # serves on the rig's component listener as component.example.local
 # (helpers.tcl: server_component), identity gateway/matrix, and stands in
@@ -31,7 +31,7 @@ package require tacky::mockmedia
 
 namespace eval ::test::mx_int {
 
-    variable NS urn:tacky:matrix-e2e:0
+    variable NS https://ns.another.im/matrix-e2e/0
     variable HOST "example.local"
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"

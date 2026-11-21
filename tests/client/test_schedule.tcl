@@ -1,5 +1,5 @@
 # tacky_schedule (tacky/xmpp/modules/schedule.tcl): scheduled messages,
-# urn:tacky:schedule:0 (docs/protocol/schedule-0.md), and the sends' -at
+# https://ns.another.im/schedule/0 (docs/protocol/schedule-0.md), and the sends' -at
 # (message.tcl). One client on a mock connection; this file plays the
 # account's server as a scheduler (::fs below): it answers disco#info with
 # the feature and its limits, holds what is submitted, lists, replaces,
@@ -10,10 +10,10 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@test.example.com
-set NS urn:tacky:schedule:0
+set NS https://ns.another.im/schedule/0
 
 namespace eval ::fs {
-    variable NS urn:tacky:schedule:0
+    variable NS https://ns.another.im/schedule/0
     variable Domain test.example.com
     variable Me user@test.example.com/res
     # id -> {to T type Y at US msg NODE status scheduled|failed error E}
@@ -101,9 +101,9 @@ proc ::fs::info_of {entity} {
             j identity -category gateway -type telegram
         }
         if {[dict exists $::fs::Schedulers $entity]} {
-            j feature -var urn:tacky:schedule:0
+            j feature -var https://ns.another.im/schedule/0
             j x -ns jabber:x:data -type result {
-                j field -var FORM_TYPE -type hidden { j value -body urn:tacky:schedule:0 }
+                j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/schedule/0 }
                 j field -var max-horizon { j value -body [dict get $::fs::Schedulers $entity] }
                 j field -var max-per-chat { j value -body 100 }
                 j field -var max-total { j value -body 500 }
@@ -152,7 +152,7 @@ proc ::fs::handle {iq el entity} {
                         -at [FormatTimestampISO [dict get $it at]]]
                     set oid [xsearch $m origin-id -ns urn:xmpp:sid:0 -get @id]
                     if {$oid ne ""} { lappend attrs -origin-id $oid }
-                    if {[xsearch $m silent -ns urn:tacky:silent:0 -get node] ne ""} {
+                    if {[xsearch $m silent -ns https://ns.another.im/silent/0 -get node] ne ""} {
                         lappend attrs -silent true
                     }
                     if {[dict get $it status] eq "failed"} {
@@ -213,7 +213,7 @@ proc ::fs::release {sid {how carbon}} {
 
 proc ::fs::headline {with sid what {from test.example.com}} {
     $::_client conn feed [j message -type headline -from $from -to user@test.example.com {
-        j changed -ns urn:tacky:schedule:0 -with $with -id $sid -what $what
+        j changed -ns https://ns.another.im/schedule/0 -with $with -id $sid -what $what
     }]
     serve
 }
@@ -434,7 +434,7 @@ test schedule-another-devices-item-is-listed-on-its-headline {an item another de
         dict set ::fs::Items S9 [dict create to alice@example.com type chat at $at status scheduled error "" \
             msg [j message -ns jabber:client -to alice@example.com -type chat -id 777 {
                 j origin-id -ns urn:xmpp:sid:0 -id 777
-                j silent -ns urn:tacky:silent:0
+                j silent -ns https://ns.another.im/silent/0
                 j body -body "from the phone"
             }]]
         ::fs::headline alice@example.com S9 added
@@ -545,7 +545,7 @@ test schedule-a-failed-release-shows-as-failed {an item the server failed to rel
 test schedule-a-refused-submit-fails-the-row-with-the-reason {a submit the scheduler refuses (too many) leaves the row failed with the refusal's words} \
     {*}$sch_env -body {
         sch_ready
-        set ::fs::RefuseNext [list resource-constraint [j too-many -ns urn:tacky:schedule:0] ""]
+        set ::fs::RefuseNext [list resource-constraint [j too-many -ns https://ns.another.im/schedule/0] ""]
         tacky message send -acc $acc -chat alice@example.com -body x -at [expr {[clock microseconds] + $hour}]
         ::fs::serve
         set row [lindex [sch_list] 0]
@@ -768,7 +768,7 @@ test schedule-a-redirect-to-a-gateway-we-are-not-registered-with-fails {a redire
 test schedule-send-now-retries-a-refused-submit {send_now on a row the scheduler refused submits it again (Resubmit writes the msg column), and it is scheduled (#3)} \
     {*}$sch_env -body {
         sch_ready
-        set ::fs::RefuseNext [list resource-constraint [j too-many -ns urn:tacky:schedule:0] ""]
+        set ::fs::RefuseNext [list resource-constraint [j too-many -ns https://ns.another.im/schedule/0] ""]
         set ts [tacky message send -acc $acc -chat alice@example.com -body retry \
             -at [expr {[clock microseconds] + $hour}]]
         ::fs::serve

@@ -10,8 +10,8 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_DRAFT urn:tacky:drafts:0
-set NS_MUTE urn:tacky:mute:0
+set NS_DRAFT https://ns.another.im/drafts/0
+set NS_MUTE https://ns.another.im/mute/0
 
 proc csp_log {record} {
     lappend ::csp_log [dict get $record -text]
@@ -91,7 +91,7 @@ test chatsync-mute-publish-refused-is-logged {a refused mute-list publish is log
         csp_answer $iq error forbidden
         list [xsearch $iq pubsub publish item encrypted -get @type] \
              [csp_logged "chatsync: could not publish mutes: forbidden"]
-    } -result {urn:tacky:sealed:1 1}
+    } -result {https://ns.another.im/sealed/1 1}
 
 test chatsync-publish-refused-without-condition {an error answer naming no condition is logged as unknown} \
     {*}$csp_env \

@@ -1031,7 +1031,7 @@ test jinglefile-other-device-row {an older build's announcement (a sourceless sh
                 j size -body 4321
             }
         }
-        j p2p -ns urn:tacky:p2p:0 -sid ft-elsewhere -to romeo@montague.lit/tablet
+        j p2p -ns https://ns.another.im/p2p/0 -sid ft-elsewhere -to romeo@montague.lit/tablet
         j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
     }]
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
@@ -2274,7 +2274,7 @@ test jinglefile-jet-xep0396-is-aes128-only {an OMEMO 0.3 key transport under AES
         lappend out [::ftt::romeo_said]
         d conn clear
         ::ftt::hand_jet_offer ft-t2 100 {} file urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
-            urn:tacky:jingle:jet-omemo:2
+            https://ns.another.im/jingle/jet-omemo/2
         lappend out [::ftt::romeo_said]
     }
     list {*}$out [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
@@ -3121,7 +3121,7 @@ test jinglefile-stale-offer-expires-at-start {an offer row from a previous run i
         j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
             j file -ns urn:xmpp:file:metadata:0 { j name -body other.png }
         }
-        j p2p -ns urn:tacky:p2p:0 -sid ft-x -to romeo@montague.lit/tablet
+        j p2p -ns https://ns.another.im/p2p/0 -sid ft-x -to romeo@montague.lit/tablet
     }]
     c message messagestore failStaleP2pOffers
     set rows [::ftt::rows c $::ftt::RBARE]

@@ -129,17 +129,17 @@ test build-advertised-features-follow-the-build \
         set f [::bp::features c]
         list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
              [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
-             [expr {"urn:tacky:otr:0" in $f}] \
-             [expr {"urn:tacky:mtproto-e2e:0" in $f}] \
+             [expr {"https://ns.another.im/otr/0" in $f}] \
+             [expr {"https://ns.another.im/mtproto-e2e/0" in $f}] \
              [c has mtproto] [c has matrixrtc]
     } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
                    [::bp::built matrixrtc]]
 
 test build-openpgp-advertised-and-refused-by-the-build \
-    {urn:tacky:mail:0 and the XEP-0373 key list's +notify are advertised only where OpenPGP is built; without it ox's and chatmail's verbs that need it answer {TACKY NOT_BUILT openpgp}, and their status says built 0 (review13 INTEROP-7)} \
+    {https://ns.another.im/mail/0 and the XEP-0373 key list's +notify are advertised only where OpenPGP is built; without it ox's and chatmail's verbs that need it answer {TACKY NOT_BUILT openpgp}, and their status says built 0 (review13 INTEROP-7)} \
     {*}$::bp::client -body {
         set f [::bp::features c]
-        set out [list [expr {"urn:tacky:mail:0" in $f}] \
+        set out [list [expr {"https://ns.another.im/mail/0" in $f}] \
             [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
             [dict get [c ox status] built] [dict get [c chatmail status] built]]
         foreach call {
@@ -168,8 +168,8 @@ test build-a-setting-does-not-turn-on-a-protocol-not-built \
             [c cget -owner] setting set -key $k -value 1
         }
         set f [::bp::features c]
-        list [expr {[::bp::built otr] || "urn:tacky:otr:0" ni $f}] \
-             [expr {[::bp::built mtproto] || "urn:tacky:mtproto-e2e:0" ni $f}] \
+        list [expr {[::bp::built otr] || "https://ns.another.im/otr/0" ni $f}] \
+             [expr {[::bp::built mtproto] || "https://ns.another.im/mtproto-e2e/0" ni $f}] \
              [expr {[::bp::built olm] || ![c matrix Enabled]}]
     } -result {1 1 1}
 
@@ -229,7 +229,7 @@ test build-an-mtproto-direct-iq-without-mtproto-is-not-understood \
         c conn fire_ready 0
         c conn clear
         c conn feed [j iq -from $::bp::RFULL -to $::bp::JFULL -type set -id mt1 {
-            j e2e -ns urn:tacky:mtproto-direct:0 -chat 7 { j request }
+            j e2e -ns https://ns.another.im/mtproto-direct/0 -chat 7 { j request }
         }]
         update
         set iq [lindex [c conn get_written] end]
@@ -241,9 +241,9 @@ test build-mls-without-mls-answers-as-a-client-without-it {where MLS is not buil
         c conn fire_ready 0
         set refused [list [catch {c mls enable -jid den@conference.capulet.lit} err] $err]
         set node [c mls decryptForwarded [j message -from den@conference.capulet.lit/romeo -type groupchat -id ml1 {
-            j mls -ns urn:tacky:mls:0 -type application -body [binary encode base64 sealed]
+            j mls -ns https://ns.another.im/mls/0 -type application -body [binary encode base64 sealed]
             j body -body "This message is encrypted with MLS, which this app cannot read."
         }]]
-        list [c mls available] $refused [expr {"urn:tacky:mls:0" in [::bp::features c]}] \
-            [dict get $node unreadable] [xsearch $node body -get body] [llength [xsearch $node mls -ns urn:tacky:mls:0]]
-    } -result {0 {1 not_available} 0 unreadable:urn:tacky:mls:0 {This message is encrypted with MLS, which this app cannot read.} 0}
+        list [c mls available] $refused [expr {"https://ns.another.im/mls/0" in [::bp::features c]}] \
+            [dict get $node unreadable] [xsearch $node body -get body] [llength [xsearch $node mls -ns https://ns.another.im/mls/0]]
+    } -result {0 {1 not_available} 0 unreadable:https://ns.another.im/mls/0 {This message is encrypted with MLS, which this app cannot read.} 0}

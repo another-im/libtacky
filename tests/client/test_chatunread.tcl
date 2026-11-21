@@ -5,7 +5,7 @@
 # of the mark (a XEP-0490 read point from another device of ours), and by
 # mark_unread -on 0, but not by a read point short of it nor by a new
 # message from the contact; the marks published to the account's private
-# node urn:tacky:chatunread:0 sealed and signed as the pins are, a newer
+# node https://ns.another.im/chatunread/0 sealed and signed as the pins are, a newer
 # list from another own device replacing them and re-emitting the rows it
 # changes, an older one not, the node read at a connect. A secret chat's
 # mark staying here is in test_otr.tcl.
@@ -16,7 +16,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_UNREAD urn:tacky:chatunread:0
+set NS_UNREAD https://ns.another.im/chatunread/0
 
 set chatunread_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::chatunread_events {}
@@ -207,7 +207,7 @@ test chatunread-mark-is-published-sealed {a mark goes to the node as one private
         $::_client chatlist mark_unread -jid alice@example.com -on 0
         ::drafts_h::settle $acc
         list $one [lindex [chatunread_opened $other] 2]
-    } -result {{urn:tacky:sealed:1 {chats urn:tacky:chatunread:0 {alice@example.com bob@example.com}} 1} bob@example.com}
+    } -result {{https://ns.another.im/sealed/1 {chats https://ns.another.im/chatunread/0 {alice@example.com bob@example.com}} 1} bob@example.com}
 
 test chatunread-no-change-publishes-nothing {marking a marked chat or unmarking one that is not marked publishes nothing} \
     {*}$chatunread_env -body {

@@ -23,7 +23,7 @@ namespace eval ::test::pte_reseal_int {
 
     variable HOST "example.local"
     variable TIMEOUT 30000
-    variable NS_DRAFT urn:tacky:drafts:0
+    variable NS_DRAFT https://ns.another.im/drafts/0
     variable NS_PUBSUB http://jabber.org/protocol/pubsub
 
     proc device {dir} {

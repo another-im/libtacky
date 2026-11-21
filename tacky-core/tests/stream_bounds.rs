@@ -30,7 +30,7 @@ fn skipped(c: &Client, id: &str, cap: &str) {
     assert_eq!((stub.tag.as_str(), attr(&stub, "id")), ("message", Some(id)), "{stub:?}");
     assert_eq!(stub.children.len(), 1, "{stub:?}");
     let refused = &stub.children[0];
-    assert_eq!((refused.tag.as_str(), refused.ns.as_str()), ("refused", "urn:tacky:refused:0"));
+    assert_eq!((refused.tag.as_str(), refused.ns.as_str()), ("refused", "https://ns.another.im/refused/0"));
     assert_eq!(attr(refused, "cap"), Some(cap));
     c.send_ok(&cmd("big").attr("n", "10"));
     let next = c.expect_element();

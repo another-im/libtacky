@@ -1,4 +1,4 @@
-# Silent messages, urn:tacky:silent:0 (docs/protocol/silent-0.md): the
+# Silent messages, https://ns.another.im/silent/0 (docs/protocol/silent-0.md): the
 # sends' -silent (message.tcl SilentEl, WriteOrFail), what a received
 # marker (or XEP-0334's proposed <no-notify/>) makes of a row and its alert
 # (Classify, notify.tcl), and the marker's place outside the encryption
@@ -8,7 +8,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@test.example.com
-set NS_SILENT urn:tacky:silent:0
+set NS_SILENT https://ns.another.im/silent/0
 
 set silent_env [tacky_env -mock conn -account $acc -extra-setup {
     $::_client omemo set_enabled -jid alice@example.com -value 0
@@ -40,7 +40,7 @@ proc si_marker {st} {
     }
 }
 
-test silent-a-silent-send-carries-the-marker-and-keeps-it {send -silent 1 writes <silent xmlns='urn:tacky:silent:0'/> as a direct child, and the row says silent; an ordinary send has neither} \
+test silent-a-silent-send-carries-the-marker-and-keeps-it {send -silent 1 writes <silent xmlns='https://ns.another.im/silent/0'/> as a direct child, and the row says silent; an ordinary send has neither} \
     {*}$silent_env -body {
         tacky message send -acc $acc -chat alice@example.com -body "good night" -silent 1
         set quiet [si_last_message]
@@ -74,7 +74,7 @@ test silent-a-received-marker-makes-a-silent-row-and-a-quiet-alert {a message wi
     {*}$silent_env -body {
         $::_client conn feed [j message -type chat -id s1 -from alice@example.com/phone {
             j body -body "sleep well"
-            j silent -ns urn:tacky:silent:0
+            j silent -ns https://ns.another.im/silent/0
         }]
         list [dict get [si_latest alice@example.com] silent] [dict get [si_latest alice@example.com] content body] \
             $::alerts
@@ -102,7 +102,7 @@ test silent-a-muted-chat-stays-muted {a silent message to a muted chat does not 
         tacky notify set -acc $acc -chat alice@example.com -muted 1
         $::_client conn feed [j message -type chat -id s4 -from alice@example.com/phone {
             j body -body "quiet anyway"
-            j silent -ns urn:tacky:silent:0
+            j silent -ns https://ns.another.im/silent/0
         }]
         set ::alerts
     } -result {}
@@ -114,7 +114,7 @@ test silent-a-carbon-of-our-own-silent-send-is-silent {our other device's silent
                 j forwarded -ns urn:xmpp:forward:0 {
                     j message -type chat -id c9 -from user@test.example.com/phone -to alice@example.com {
                         j body -body "from the phone, quietly"
-                        j silent -ns urn:tacky:silent:0
+                        j silent -ns https://ns.another.im/silent/0
                     }
                 }
             }
@@ -127,12 +127,12 @@ test silent-the-marker-is-read-outside-the-encryption-only {a decrypted OMEMO me
     {*}$silent_env -body {
         set outside [j message -type chat -from alice@example.com/phone -id e1 {
             j encrypted -ns urn:xmpp:omemo:2 { j header -sid 7 }
-            j silent -ns urn:tacky:silent:0
+            j silent -ns https://ns.another.im/silent/0
         }]
         set inside [j message -type chat -from alice@example.com/phone -id e2 {
             j encrypted -ns urn:xmpp:omemo:2 { j header -sid 7 }
         }]
         set a [$::_client omemo SynthesisePlain $outside "text" fp v2]
-        set b [$::_client omemo SynthesisePlain $inside "text" fp v2 [list [j silent -ns urn:tacky:silent:0]]]
+        set b [$::_client omemo SynthesisePlain $inside "text" fp v2 [list [j silent -ns https://ns.another.im/silent/0]]]
         list [IsSilent $a] [IsSilent $b]
     } -result {1 0}

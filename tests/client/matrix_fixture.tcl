@@ -1,7 +1,7 @@
 # The fixture of the Matrix suites (test_matrix.tcl, test_matrix_calls.tcl):
 # two clients on mock connections -- juliet's devices c (balcony) and e
 # (tomb) -- and this file playing the account's server and a fake gateway at
-# mx.example (urn:tacky:matrix-e2e:0, docs/protocol/matrix-e2e-0.md), behind
+# mx.example (https://ns.another.im/matrix-e2e/0, docs/protocol/matrix-e2e-0.md), behind
 # which a scripted Matrix user @bob:matrix.org has two devices whose crypto
 # is tacky::olm itself (the binding when built, else matrix_olm_standin.tcl)
 # and the protocol package: every key, signature, Olm message and Megolm
@@ -16,7 +16,7 @@ package require tacky::olm
 package require tacky::xmpp::matrix
 
 namespace eval ::mxg {
-    variable NS urn:tacky:matrix-e2e:0
+    variable NS https://ns.another.im/matrix-e2e/0
     variable GW mx.example
     variable ME @juliet:capulet.lit
     variable BOB @bob:matrix.org
@@ -62,7 +62,7 @@ proc ::mxg::reset {} {
     set ::mxg::NextBlob 0
     set ::mxg::Calls 1
     # More features the gateway advertises (test_matrixrtc.tcl's
-    # urn:tacky:matrix-rtc:0).
+    # https://ns.another.im/matrix-rtc/0).
     set ::mxg::ExtraFeatures {}
     # Users the gateway answers as it does when it cannot refresh them:
     # fresh='0', no device keys, no master key.

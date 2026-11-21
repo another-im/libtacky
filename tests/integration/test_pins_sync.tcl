@@ -1,4 +1,4 @@
-# The account's own pinned messages (urn:tacky:pins:0, chatsync.tcl) between
+# The account's own pinned messages (https://ns.another.im/pins/0, chatsync.tcl) between
 # two devices of one account through a real server: a pin made on device A
 # shows on device B live and after B was away, and a pin names its message
 # by every id it has, so a message B sent itself (no stanza-id there in a

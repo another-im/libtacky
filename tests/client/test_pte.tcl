@@ -1,14 +1,14 @@
 # XEP-0477 (Pubsub Targeted Encryption) on the account's own state nodes
 # (chatsync.tcl, pte_seal.tcl, pte.tcl): the mute list, the pins, the tags
 # list and the drafts go out as <encrypted xmlns='urn:xmpp:pte:0'
-# by='<account>' type='urn:tacky:sealed:1'> around the drafts' seal, and
+# by='<account>' type='https://ns.another.im/sealed/1'> around the drafts' seal, and
 # are read back from another own device; an item naming another account,
 # another mechanism, or sealed for another node is refused; a device
 # without an OMEMO identity still publishes its mute list and pins in
 # clear; the wrapper itself refuses what is malformed; disco#info says
 # urn:xmpp:pte:0; pubsub's internal openItem / encryptItem round-trip.
 # The forms of v0.9.9-alpha3 and alpha4 still read (plaintext mutes and
-# pins, urn:tacky:drafts:1 drafts and tags) are test_mute.tcl's,
+# pins, https://ns.another.im/drafts/1 drafts and tags) are test_mute.tcl's,
 # test_pins.tcl's, test_drafts_sealed.tcl's and test_tags.tcl's; OMEMO 2 as
 # the mechanism is test_pte_omemo.tcl's.
 # protocols: omemo
@@ -18,12 +18,12 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_MUTE urn:tacky:mute:0
-set NS_PINS urn:tacky:pins:0
-set NS_TAGS urn:tacky:tags:0
-set NS_DRAFT urn:tacky:drafts:0
+set NS_MUTE https://ns.another.im/mute/0
+set NS_PINS https://ns.another.im/pins/0
+set NS_TAGS https://ns.another.im/tags/0
+set NS_DRAFT https://ns.another.im/drafts/0
 set NS_PTE urn:xmpp:pte:0
-set NS_SEALED1 urn:tacky:sealed:1
+set NS_SEALED1 https://ns.another.im/sealed/1
 
 proc pte_log {record} { lappend ::pte_log [dict get $record -text] }
 
@@ -59,7 +59,7 @@ proc pte_later {} { expr {([clock seconds] + 60) * 1000000} }
 
 # -- what goes out ------------------------------------------------------------
 
-test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this account under urn:tacky:sealed:1, sealed to this device and a trusted own device, which opens it to the <chats/> list; nothing of it in clear} \
+test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this account under https://ns.another.im/sealed/1, sealed to this device and a trusted own device, which opens it to the <chats/> list; nothing of it in clear} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -73,7 +73,7 @@ test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this a
             [dict get [dict get $w inner] tag] [expr {777 in [::drafts_h::rids $item]}] [llength [::drafts_h::rids $item]] \
             [dict get $list ns] [xsearch $list chat -get @jid] [xsearch $list chat -get @muted] \
             [string first bob@ [::tacky::core::xml::write $item]]
-    } -result {urn:xmpp:pte:0 user@example.com urn:tacky:sealed:1 sealed 1 2 urn:tacky:mute:0 bob@example.com 1 -1}
+    } -result {urn:xmpp:pte:0 user@example.com https://ns.another.im/sealed/1 sealed 1 2 https://ns.another.im/mute/0 bob@example.com 1 -1}
 
 test pte-pins-go-out-sealed {the pins are published as a PTE item the other own device opens to the <pins/> list} \
     {*}$pte_env -body {
@@ -89,7 +89,7 @@ test pte-pins-go-out-sealed {the pins are published as a PTE item the other own 
         set item [::drafts_srv item $acc $NS_PINS current]
         set list [::tacky::core::xml::parse [pte_open $NS_PINS current $item $other]]
         list [xsearch $item -get @type] [dict get $list tag] [xsearch $list chat message -get @id]
-    } -result {urn:tacky:sealed:1 pins sid-1}
+    } -result {https://ns.another.im/sealed/1 pins sid-1}
 
 test pte-mutes-and-pins-go-out-in-clear-without-an-identity {a device without an OMEMO identity publishes its mute list and pins in clear, as before, and says so once} \
     {*}$pte_env -body {
@@ -127,7 +127,7 @@ test pte-tags-from-another-device-are-applied {a newer PTE tags list another own
         ::drafts_h::verify $::_client $acc $other
         ::drafts_h::settle $acc
         ::drafts_h::event $::_client $acc $NS_TAGS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_TAGS current [pte_later] "<tags xmlns='urn:tacky:tags:0'><tag id='tphone001' name='Phone'/></tags>"]
+            $NS_TAGS current [pte_later] "<tags xmlns='https://ns.another.im/tags/0'><tag id='tphone001' name='Phone'/></tags>"]
         lmap t [tacky tags list] {dict get $t id}
     } -result {all unread groupchats tphone001}
 
@@ -140,8 +140,8 @@ test pte-tags-go-out-sealed {a tags change is published as a PTE item whose cont
         ::drafts_h::settle $acc
         set item [::drafts_srv item $acc $NS_TAGS current]
         list [xsearch $item -get @by] [xsearch $item -get @type] \
-            [string match "<tags xmlns=?urn:tacky:tags:0?>*Club*" [pte_open $NS_TAGS current $item $other]]
-    } -result {user@example.com urn:tacky:sealed:1 1}
+            [string match "<tags xmlns=?https://ns.another.im/tags/0?>*Club*" [pte_open $NS_TAGS current $item $other]]
+    } -result {user@example.com https://ns.another.im/sealed/1 1}
 
 test pte-draft-from-another-device-is-applied {a PTE draft opens to the <draft/> of drafts:0 and its body is the draft} \
     {*}$pte_env -body {
@@ -179,12 +179,12 @@ test pte-item-by-another-account-is-refused {an item sealed and signed by a devi
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com [::drafts_h::pteFromOther $::_client $other \
             $NS_DRAFT bob@example.com $ts [::drafts_h::draftXml $ts planted] mallory@example.com]
         ::drafts_h::event $::_client $acc $NS_TAGS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_TAGS current $ts "<tags xmlns='urn:tacky:tags:0'/>" mallory@example.com]
+            $NS_TAGS current $ts "<tags xmlns='https://ns.another.im/tags/0'/>" mallory@example.com]
         list [pte_muted bob@example.com] [tacky chats drafts -acc $acc] \
             [pte_logged "*refused: published by another account"]
     } -result {0 {} {{chatsync: the mute list on the server was refused: published by another account} {chatsync: draft for bob@example.com refused: published by another account} {pte_seal: a tags list on the server was refused: published by another account}}}
 
-test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not urn:tacky:sealed:1 -- OMEMO 2, which opens once per device -- is refused and logged, and changes nothing} \
+test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not https://ns.another.im/sealed/1 -- OMEMO 2, which opens once per device -- is refused and logged, and changes nothing} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
@@ -518,7 +518,7 @@ test pte-malformed-item-is-refused {a mute-node item whose PTE element is malfor
 
 # -- disco and pubsub ---------------------------------------------------------
 
-test pte-disco-advertises-the-wrapper-and-our-mechanism {disco#info names urn:xmpp:pte:0 and urn:tacky:sealed:1} \
+test pte-disco-advertises-the-wrapper-and-our-mechanism {disco#info names urn:xmpp:pte:0 and https://ns.another.im/sealed/1} \
     {*}$pte_env -body {
         $::_client conn configure -bound-jid $acc/laptop
         $::_client conn clear
@@ -532,7 +532,7 @@ test pte-disco-advertises-the-wrapper-and-our-mechanism {disco#info names urn:xm
                 set features [xsearch $st query feature -gather @var]
             }
         }
-        list [expr {"urn:xmpp:pte:0" in $features}] [expr {"urn:tacky:sealed:1" in $features}]
+        list [expr {"urn:xmpp:pte:0" in $features}] [expr {"https://ns.another.im/sealed/1" in $features}]
     } -result {1 1}
 
 test pte-pubsub-sealed-item-round-trip {pubsub encryptItem seals a payload for item and node, openItem opens it there, and refuses it under another id or without an identity} \
@@ -545,7 +545,7 @@ test pte-pubsub-sealed-item-round-trip {pubsub encryptItem seals a payload for i
         set moved [catch {$::_client pubsub openItem urn:example:n [j item -id i2 { j #as-is $enc }]} m]
         list $noIdentity [dict get $r type] [dict get $r by] [xsearch [dict get $r payload] y -get body] $moved $m \
             [catch {$::_client pubsub openItem urn:example:n [j item -id i1 { j x }]} m2] $m2
-    } -result {{TACKY_PTE NO_IDENTITY} urn:tacky:sealed:1 user@example.com 7 1 {the signature does not verify under a device of ours} 1 {the item is no PTE item}}
+    } -result {{TACKY_PTE NO_IDENTITY} https://ns.another.im/sealed/1 user@example.com 7 1 {the signature does not verify under a device of ours} 1 {the item is no PTE item}}
 
 # The mute list, the pins and a draft the read could not open are kept and
 # opened again when our own devices change, never fetched again: the server

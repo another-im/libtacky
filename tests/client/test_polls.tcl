@@ -1,5 +1,5 @@
 # Polls, ProcessOne's protocol (urn:fluux:poll:0, docs/protocol/poll-fluux-0.md;
-# since 1.2.0, in place of urn:tacky:poll:0): the poll and its fallback, votes
+# since 1.2.0, in place of https://ns.another.im/poll/0): the poll and its fallback, votes
 # as XEP-0444 reactions tallied by §7, <poll-closed/> checked by §5.6 and,
 # for a poll not stored, by the archive (§5.7), and the <poll-results/> IQ
 # (§6) in both roles. The cases follow the intent of Fluux Messenger's own
@@ -270,7 +270,7 @@ test polls-tally-a-vote-withdrawn-after-the-creators-answer-ends-the-answer \
     } -result {1 {5 0} 0 {0 0}}
 
 test polls-tally-a-1-1-poll-of-1-1-x-gets-numbered-emojis \
-    {a urn:tacky:poll:0 poll stored before 1.2.0 (no emojis) is tallied with the numbered set, its closed results read} \
+    {a https://ns.another.im/poll/0 poll stored before 1.2.0 (no emojis) is tallied with the numbered set, its closed results read} \
     -body {
         set v [pl_view {question Q options {a b} multiple 0 closed 1
             results {total 7 options {{id 0 voters 2} {id 1 voters 5}}}} {}]
@@ -682,18 +682,18 @@ test polls-results-refused-in-a-1-1-chat-and-without-a-real-jid \
 # --- the protocol's presence ----------------------------------------------------
 
 test polls-feature-is-fluux-only \
-    {urn:fluux:poll:0 is advertised and urn:tacky:poll:0 is not; a urn:tacky:poll:0 poll or vote is read as its body alone} \
+    {urn:fluux:poll:0 is advertised and https://ns.another.im/poll/0 is not; a https://ns.another.im/poll/0 poll or vote is read as its body alone} \
     {*}$common -body {
         set f [dict get [$::_client caps own] features]
         $::_client conn feed [j message -type chat -id T1 -from bob@example.com/pc {
             j body -body "📊 Lunch?"
-            j poll -ns urn:tacky:poll:0 { j question -body Lunch?; j option -id 0 -body a; j option -id 1 -body b }
+            j poll -ns https://ns.another.im/poll/0 { j question -body Lunch?; j option -id 0 -body a; j option -id 1 -body b }
         }]
         $::_client conn feed [j message -type chat -id T2 -from bob@example.com/pc {
-            j vote -ns urn:tacky:poll:0 -poll T1 { j choice -body 0 }
+            j vote -ns https://ns.another.im/poll/0 -poll T1 { j choice -body 0 }
         }]
         set rows [pl_rows bob@example.com]
-        list [expr {$NS in $f}] [expr {"urn:tacky:poll:0" in $f}] [llength $rows] \
+        list [expr {$NS in $f}] [expr {"https://ns.another.im/poll/0" in $f}] [llength $rows] \
             [dict get [lindex $rows 0] content type]
     } -result {1 0 1 text}
 

@@ -1,5 +1,5 @@
 # Messages a device cannot read, asked of another device of the account
-# that the user verified (historyrelay.tcl, urn:tacky:history-relay:0),
+# that the user verified (historyrelay.tcl, https://ns.another.im/history-relay/0),
 # against a real server: the two devices find each other through caps, the
 # request and the answer go as iqs between the two full JIDs over the
 # server's routing, sealed.
@@ -120,7 +120,7 @@ namespace eval ::test::history_relay_int {
         variable ME
         set res [jid resource $full]
         set entry [dict getdef [$c presence resources -jid $ME] $res {}]
-        expr {"urn:tacky:history-relay:0" in [dict getdef [dict getdef $entry client {}] features {}]}
+        expr {"https://ns.another.im/history-relay/0" in [dict getdef [dict getdef $entry client {}] features {}]}
     }
 
     # The messages of $chat in client $c whose text starts with $prefix:
@@ -197,7 +197,7 @@ namespace eval ::test::history_relay_int {
             set relayStanzas 0
             foreach line $Console {
                 lassign $line dir xml
-                if {[string first urn:tacky:history-relay:0 $xml] < 0} continue
+                if {[string first https://ns.another.im/history-relay/0 $xml] < 0} continue
                 incr relayStanzas
                 if {[string first "burst " $xml] >= 0} { incr clear }
             }

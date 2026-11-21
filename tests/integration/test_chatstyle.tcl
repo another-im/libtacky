@@ -1,13 +1,13 @@
 # A chat's style (chats set_style, since 1.3.0) travels between two devices
 # of one account through a real server's private PEP node
-# urn:tacky:chatstyle:0 (docs/protocol/chatstyle-0.md), sealed and read
+# https://ns.another.im/chatstyle/0 (docs/protocol/chatstyle-0.md), sealed and read
 # only when signed by a device of ours the user verified. Device B comes up
 # first so its seal key is there; device A verifies B and sets a chat's
 # style and the account's default; B, back up, verifies A and has both,
 # then clears the chat's style; A, back up, has only the default. One
 # device online at a time, as test_chat_unread.tcl runs them.
 #
-# The picture: with a personal storage service (urn:tacky:storage:0) on
+# The picture: with a personal storage service (https://ns.another.im/storage/0) on
 # the server, A's picture goes up encrypted and B fetches and decrypts it;
 # without one (the rigs today), A's call fails "no personal storage" and
 # the rest of the style still reaches B, and the picture case is skipped

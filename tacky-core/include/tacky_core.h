@@ -338,8 +338,8 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
                                          * value) over 1 MiB. One over a
                                          * per-stanza cap short of that is
                                          * skipped: an ELEMENT stub with a
-                                         * <refused xmlns='urn:tacky:
-                                         * refused:0'/> child. Not to be
+                                         * <refused xmlns='https://ns.another.im/
+                                         * refused/0'/> child. Not to be
                                          * resumed: the server would replay
                                          * it */
 

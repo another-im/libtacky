@@ -242,14 +242,14 @@ test otr-messages-both-ways-are-rows-of-the-secret-chat \
     } -result {1 {{meet me at the balcony} {at midnight ✓}} {{meet me at the balcony} {at midnight ✓}} otr juliet@capulet.lit otr juliet@capulet.lit balcony {chat romeo@montague.lit/garden 1 1 1 1 urn:xmpp:otr:0 1} 0 0 0}
 
 test otr-a-silent-send-carries-the-marker-beside-the-otr-body \
-    {send -silent 1 in a secret chat puts <silent xmlns='urn:tacky:silent:0'/> beside the OTR body (silent-0.md), and both rows say silent} \
+    {send -silent 1 in a secret chat puts <silent xmlns='https://ns.another.im/silent/0'/> beside the OTR body (silent-0.md), and both rows say silent} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set ::otrt::Wire(c) {}
         c message send -chat $::otrt::RFULL -body "psst" -silent 1
         ::otrt::pump
         set wire [lindex $::otrt::Wire(c) 0]
-        list [llength [xsearch $wire silent -ns urn:tacky:silent:0]] \
+        list [llength [xsearch $wire silent -ns https://ns.another.im/silent/0]] \
             [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] silent] \
             [dict get [lindex [d message messagestore rows $::otrt::JFULL] 0] silent]
     } -result {1 1 1}
@@ -627,7 +627,7 @@ test otr-a-move-of-a-secret-pin-alone-is-kept-here \
         lappend kept [expr {[c setting get -key chatlist_pinned_ts] == $ts}]
         set pub 0
         foreach st [c conn get_written] {
-            if {[xsearch $st pubsub publish -get @node] eq "urn:tacky:chatpins:0"} { incr pub }
+            if {[xsearch $st pubsub publish -get @node] eq "https://ns.another.im/chatpins/0"} { incr pub }
         }
         # Two synced pins: moving one of them is a change of the synced list.
         [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] tybalt@capulet.lit \
@@ -669,7 +669,7 @@ test otr-a-secret-chat-mark-unread-stays-here \
         lassign [c chatlist MarksItem] _ xml
         set pub 0
         foreach st [c conn get_written] {
-            if {[xsearch $st pubsub publish -get @node] eq "urn:tacky:chatunread:0"} { incr pub }
+            if {[xsearch $st pubsub publish -get @node] eq "https://ns.another.im/chatunread/0"} { incr pub }
         }
         set marked [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
         c chatlist applyRemoteMarks [expr {[clock microseconds] + 60000000}] [list a@x.lit 5]
@@ -1155,7 +1155,7 @@ proc ::otrt::breaches {s} {
         if {!$flag} { lappend out no-$name }
     }
     if {$eme ne "urn:xmpp:otr:0"} { lappend out eme=$eme }
-    if {[xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind] ne "otr"} { lappend out no-push }
+    if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "otr"} { lappend out no-push }
     foreach {tag ns} {
         request urn:xmpp:receipts  received urn:xmpp:receipts
         markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0
@@ -1262,7 +1262,7 @@ test otr-state-says-where-smp-stands \
             [dict get $entry otr_fingerprint_changed]
     } -result {none running {} asked {whose balcony?} asked {whose balcony?} none none none 0}
 
-# ---- urn:tacky:otr:0 and the whitespace tag (otr-0.md) ------------------------------
+# ---- https://ns.another.im/otr/0 and the whitespace tag (otr-0.md) ------------------------------
 
 # Whether a client's own caps carry FEAT.
 proc ::otrt::advertises {cl feat} {
@@ -1296,19 +1296,19 @@ proc ::otrt::online {full} {
 }
 
 test otr-advertises-urn-tacky-otr-0-while-enabled \
-    {the account's caps carry urn:tacky:otr:0; otr_enabled 0 withdraws it, back to 1 advertises it again} \
+    {the account's caps carry https://ns.another.im/otr/0; otr_enabled 0 withdraws it, back to 1 advertises it again} \
     {*}$::otrt::common -body {
-        set out [list [::otrt::advertises c urn:tacky:otr:0]]
+        set out [list [::otrt::advertises c https://ns.another.im/otr/0]]
         [c cget -owner] setting set -key otr_enabled -value 0
         c otr OnSetting otr_enabled 0
-        lappend out [::otrt::advertises c urn:tacky:otr:0]
+        lappend out [::otrt::advertises c https://ns.another.im/otr/0]
         [c cget -owner] setting set -key otr_enabled -value 1
         c otr OnSetting otr_enabled 1
-        lappend out [::otrt::advertises c urn:tacky:otr:0]
+        lappend out [::otrt::advertises c https://ns.another.im/otr/0]
     } -result {1 0 1}
 
 test otr-a-contact-announcing-otr-is-capable-and-start-asks-that-device \
-    {romeo's garden announces urn:tacky:otr:0: his row is otr_capable (not otr_tagged), and a bare start asks garden over a device with a better priority that announces nothing} \
+    {romeo's garden announces https://ns.another.im/otr/0: his row is otr_capable (not otr_tagged), and a bare start asks garden over a device with a better priority that announces nothing} \
     {*}$::otrt::common -body {
         set before [dict get [::otrt::entry c $::otrt::RBARE] otr_capable]
         c conn feed [j presence -from $::otrt::RBARE/phone -to $::otrt::JFULL { j priority -body 9 }]

@@ -6,7 +6,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@example.com
-set NS_MUTE urn:tacky:mute:0
+set NS_MUTE https://ns.another.im/mute/0
 
 set mute_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::settings {}
