@@ -12,7 +12,8 @@
 #       merged into its info: name description subject lang public membersonly
 #       moderated anonymity allowpm allowinvites changesubject maxhistory
 #       features forms roominfo password locknicks undiscoverable: a room
-#       refused to disco when serve's -context 1 says the purpose)
+#       refused to disco when serve's -context 1 says the purpose; invite_relay 0
+#       and invite_to J: the invite answer {relay 0} or {to J})
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
 #       an XMPP member's affiliation (none forgets it)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
@@ -435,10 +436,13 @@ proc ::tacky::xmpp::mucservice::mem::M_destroy {m room actor alt reason} {
 proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason {ctx {}}} {
     variable M
     set r [R $m $room]
+    set answer {}
+    if {[G $r {info invite_relay} 1] eq "0"} { set answer {relay 0} }
+    if {[G $r {info invite_to}] ne ""} { set answer [dict create to [G $r {info invite_to}]] }
     if {[G $r {info membersonly} 0] && ![dict exists $r members [Bare $invitee]]} {
         dict set M($m) rooms $room members [Bare $invitee] [dict create affiliation member nick "" reason ""]
     }
-    return
+    return $answer
 }
 
 proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}} {

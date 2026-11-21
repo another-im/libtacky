@@ -229,4 +229,17 @@ test mucservice-unserve-and-serve-again-leave-nothing-behind {unserve with a bac
     list $busy [llength $sent] $left [codes [lindex [enter $ROMEO Romeo] end-1]]
 } -result {1 0 {0 0} 110}
 
+test mucservice-the-backend-may-deliver-an-invite-itself-or-redirect-it {a mediated invite the backend answers {relay 0} is not relayed by the service; one answered {to JID} is relayed to that JID instead of the one named} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1 invite_relay 0}
+    enter $ROMEO Romeo
+    set inv "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='juliet@example.test'/></x></message>"
+    xml $inv
+    set a [gather]
+    tacky::xmpp::mucservice::mem room $::M $R1 {invite_relay 1 invite_to juliet@other.example}
+    xml $inv
+    set b [gather]
+    list [llength $a] [lmap n $b { attr $n to }] [llength [tacky::xmpp::mucservice::mem calls $::M invite]]
+} -result {0 juliet@other.example 2}
+
 cleanupTests
