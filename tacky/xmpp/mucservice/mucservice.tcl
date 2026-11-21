@@ -313,10 +313,11 @@ proc ::tacky::xmpp::mucservice::Cx {H args} {
     list $args
 }
 
-# The room's key: the room (shared scope) or {viewer room} (user scope).
+# The room's key: {room} (shared scope) or {viewer room} (user scope),
+# a proper list either way (a localpart may hold a backslash or a brace).
 proc ::tacky::xmpp::mucservice::Ctx {H room viewer} {
     if {[Opt $H -scope] eq "user"} { return [list $viewer $room] }
-    return $room
+    return [list $room]
 }
 proc ::tacky::xmpp::mucservice::K {H room viewer} { list $H [Ctx $H $room $viewer] }
 proc ::tacky::xmpp::mucservice::RoomOf {k} { lindex [lindex $k 1] end }

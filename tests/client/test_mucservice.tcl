@@ -170,6 +170,18 @@ test mucservice-a-presence-without-x-muc-from-outside-is-kicked {an available pr
     list [brief $out] [tacky::xmpp::mucservice occupants $::H $R1]
 } -result {{{presence unavailable r1@muc.example.test/Romeo romeo@example.test/a {110 307 333}}} {}}
 
+test mucservice-a-room-whose-localpart-has-a-backslash-is-that-room {a join to a room whose localpart holds a backslash (RFC 7622 allows it) or a brace is answered for that room, the backend asked of it and not of another} {*}$common -body {
+    up
+    set R2 {a\x41@muc.example.test}
+    set R3 "b\{@muc.example.test"
+    tacky::xmpp::mucservice::mem room $::M $R2 {name Two}
+    tacky::xmpp::mucservice::mem room $::M $R3 {name Three}
+    set a [lindex [to [enter $ROMEO Romeo "" $R2] $ROMEO] end-1]
+    set b [lindex [to [enter $ROMEO Romeo "" $R3] $ROMEO] end-1]
+    list [attr $a from] [codes $a] [attr $b from] [codes $b] \
+        [lsort -unique [lmap c [tacky::xmpp::mucservice::mem calls $::M admit] { lindex $c 1 }]]
+} -result [list {a\x41@muc.example.test/Romeo} 110 "b\{@muc.example.test/Romeo" 110 [lsort [list {a\x41@muc.example.test} "b\{@muc.example.test"]]]
+
 test mucservice-a-join-while-loading-is-service-unavailable-wait {while the host says the rooms are loading a join is service-unavailable of type wait (never item-not-found), and joins work again once it is ready} {*}$common -body {
     up
     tacky::xmpp::mucservice state $::H loading -text "warming up"

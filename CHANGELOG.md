@@ -46,6 +46,9 @@ Security
   its own `<retract/>`, and a `<subject/>` beside a body is dropped, where
   a self-retraction could claim an owner's moderation and a member without
   the subject right could reflect a subject.
+- mucservice: a shared-scope room whose localpart holds a backslash or a
+  brace is that room, where the service read its JID as a Tcl list and
+  asked the backend of another (or failed).
 
 ## 1.3.0-beta4 — 2026-11-21
 
