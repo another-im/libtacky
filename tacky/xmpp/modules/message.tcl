@@ -13760,8 +13760,20 @@ snit::type tacky_message {
         set body [xsearch $plainNode body -get body]
         set wireBody $body
         lassign [reply::parse $plainNode] replyId replyTo
+        # Whether the corrected words hold no quote of the reply's left for
+        # a host to strip (Message.reply_fallback, anotherim-js #131): a
+        # correction with no <reply/> carries no reply fallback at all
+        # (ours never does: its words are what the composer held), so a
+        # quote at its start is the sender's own; one with <reply/> holds
+        # none only when its marked range went (ReplyBody), and an unmarked
+        # quote stays the host's to strip.
+        set replyFallback 1
         if {$replyId ne ""} {
             set body [ReplyBody $plainNode $body]
+            if {$body eq $wireBody
+                    || ![llength [reply::fallback_ranges $plainNode $wireBody urn:xmpp:reply:0]]} {
+                set replyFallback 0
+            }
         }
         # What the correction carries besides words (since 1.1.5): a
         # place (a live location's move), a card, a poll (its close, a gateway's results), spans; each replaces the
@@ -13835,7 +13847,7 @@ snit::type tacky_message {
         set senderFp [expr {[dict exists $plainNode sender_fp] \
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
-            columns $columns norevision $norevision \
+            columns $columns norevision $norevision reply_fallback $replyFallback \
             encryption $enc sender_fp $senderFp sender $sender \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
@@ -14080,6 +14092,7 @@ snit::type tacky_message {
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
                     columns $columns norevision [dict getdef $verdict norevision 0] \
+                    reply_fallback [dict getdef $verdict reply_fallback 1] \
                     tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
             if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }

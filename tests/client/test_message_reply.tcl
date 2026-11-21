@@ -161,6 +161,74 @@ test reply-fallback-flags-the-row-whose-marked-quote-went \
         }
     } -result [list [list "> quoting Carol\nmine" 1] [list "> asked\nmine" 0] [list "> asked" 0] {plain 0} [list "> mine too" 1]]
 
+# anotherim-js #131: a quote line the author puts first when correcting a
+# reply is theirs; the correction decides reply_fallback for its own words.
+proc rf_reply {id body fb} {
+    $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+        j body -body $body
+        j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1
+        if {$fb ne ""} {
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                j body -start [lindex $fb 0] -end [lindex $fb 1]
+            }
+        }
+    }]
+}
+proc rf_correct {id target body {reply 0} {fb ""}} {
+    $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+        j body -body $body
+        j replace -ns urn:xmpp:message-correct:0 -id $target
+        if {$reply} { j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1 }
+        if {$fb ne ""} {
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                j body -start [lindex $fb 0] -end [lindex $fb 1]
+            }
+        }
+    }]
+}
+proc rf_rows {} {
+    lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+        list [dict get $m content body] [dict getdef $m reply_fallback 0]
+    }
+}
+
+test reply-fallback-a-correction-decides-it-for-its-words \
+    {a correction with no <reply/> holds no reply fallback, so a quote put first is kept and flagged, also on a reply that quoted unmarked; one with <reply/> and its quote marked is cut and flagged; one with an unmarked quote leaves it to the host} \
+    {*}$common -body {
+        rf_reply r1 "> asked\nmine" {0 8}
+        rf_reply r2 "> asked\nmine" ""
+        rf_reply r3 "> asked\nmine" ""
+        rf_reply r4 "> asked\nmine" {0 8}
+        rf_correct c1 r1 "> my own quote\nmine"
+        rf_correct c2 r2 "> my own quote\nmine"
+        rf_correct c3 r3 "> asked\n> my own quote\nmine" 1 {0 8}
+        rf_correct c4 r4 "> asked\nmine, edited" 1
+        rf_rows
+    } -result [list [list "> my own quote\nmine" 1] [list "> my own quote\nmine" 1] \
+        [list "> my own quote\nmine" 1] [list "> asked\nmine, edited" 0]]
+
+test reply-fallback-our-correction-keeps-a-quote-put-first \
+    {our own correction of a reply, one stored before 1.3.0 with the flag unset included, keeps the quote line its author put first; a bounce of it puts the flag back with the words} \
+    {*}$common -body {
+        rf_reply r1 "> asked\nmine" {0 8}
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] timestamp]
+        tacky message send -acc $acc -chat alice@example.com -body "my answer" -reply_to_ts $ts
+        set ownRow [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
+        set own [dict get $ownRow timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET reply_fallback=0 WHERE chat_jid='alice@example.com' AND timestamp=$own
+        }
+        set before [lindex [rf_rows] end]
+        tacky message edit -acc $acc -chat alice@example.com -id [dict get $ownRow id] -body "> a line of mine\nmy answer"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        set after [lindex [rf_rows] end]
+        $::_client conn feed [j message -type error -id $cid -from alice@example.com {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $before $after [lindex [rf_rows] end]
+    } -result [list {{my answer} 0} [list "> a line of mine\nmy answer" 1] {{my answer} 0}]
+
 test reply-fallback-naming-only-a-subject-keeps-the-body \
     {a <fallback for=reply/> whose only child is a <subject/> covers none of the body (XEP-0428 §2: only a childless one covers it all), and the live reply is stored} \
     {*}$common -body {

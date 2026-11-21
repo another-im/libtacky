@@ -2422,6 +2422,18 @@ snit::type tacky_messagestore {
                     edited_clock=$clock, edited_after=$after,
                     encryption=$encryption, sender_fp=$senderFp, omemo_profiles=$profiles
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            # A reply's words as corrected: whether they hold a quote left
+            # for the host to strip (Message.reply_fallback) is the
+            # correction's, not the first form's (anotherim-js #131: a
+            # quote line the author put first in an edit hid on both
+            # sides). Unless the stamp says otherwise (a correction with an
+            # unmarked quote, message.tcl ParseCorrection), a correction's
+            # words hold none: ours, a Matrix m.new_content, an OTR or a
+            # mail edit never carry a reply fallback.
+            set rf [expr {[string is true -strict [dict getdef $stamp reply_fallback 1]] ? 1 : 0}]
+            $db eval {UPDATE chat_message SET reply_fallback=$rf
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND reply_id != ''}
             # The content a correction carries (message.tcl ParseCorrection).
             dict for {col val} [dict getdef $stamp columns {}] {
                 if {$col ni {location contact poll spans quick}} continue
@@ -2441,12 +2453,13 @@ snit::type tacky_messagestore {
         set targetTs [Int $targetTs]
         set out ""
         $db eval {SELECT body, raw_xml, edited_ts, edited_clock, edited_after,
-                encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick
+                encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick,
+                reply_fallback
             FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
               AND timestamp=$targetTs AND kind='message'} r {
             set out [dict create]
             foreach c {body raw_xml edited_ts edited_clock edited_after encryption
-                    sender_fp omemo_profiles location contact poll spans quick} {
+                    sender_fp omemo_profiles location contact poll spans quick reply_fallback} {
                 dict set out $c $r($c)
             }
         }
@@ -2483,7 +2496,7 @@ snit::type tacky_messagestore {
                     edited_after=$v(edited_after), encryption=$v(encryption),
                     sender_fp=$v(sender_fp), omemo_profiles=$v(omemo_profiles),
                     location=$v(location), contact=$v(contact), poll=$v(poll),
-                    spans=$v(spans), quick=$v(quick)
+                    spans=$v(spans), quick=$v(quick), reply_fallback=$v(reply_fallback)
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             set out $targetTs
         }

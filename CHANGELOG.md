@@ -12,6 +12,13 @@ Host-visible
   occupant and absent member here at once: ejabberd 26.09 sends no new
   presence for a wearer whose only hat it was. The same hat twice in one
   presence (its title in two xml:lang) is one hat. Since 1.3.0.
+- `Message.reply_fallback` follows a correction (anotherim-js #131): a
+  reply's corrected words decide it anew, so a `>` line its author puts
+  first in an edit is kept and shown, on both sides. True after any
+  correction (ours, a peer's with no `<reply/>` or with its quote marked,
+  a Matrix, OTR or mail edit) but one carrying `<reply/>` with an
+  unmarked quote; a refused correction of ours puts it back with the
+  words.
 
 Tests
 - test_muc_hats: the above, ejabberd's hue='' as no hue; the rig's
