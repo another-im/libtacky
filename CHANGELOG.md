@@ -1,5 +1,31 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- A component may run as one of several instances for one domain:
+  `tacky::xmpp::component new -standby 1` says `standby` until the host
+  connects it and goes back to standby when closed, and the new package
+  `tacky::xmpp::component::lease` (component/lease.tcl) decides which
+  instance holds the connection, over a lock file or a SQLite row taken by
+  compare-and-set (`<Acquired>` connects the handle, `<Lost>` closes it at
+  once; a holder late by half the lease's ttl gives it up). ejabberd shares
+  a domain's traffic between every stream connected for it, so the standby
+  must not be connected.
+- `tacky::xmpp::component warming H 1|0` (and `new -warming 1`): while a new
+  instance loads its state, requests are answered `wait`
+  resource-constraint (unless their handler is `handle ... -while-warming
+  1` or the namespace is passed), presences dropped or, under
+  `-warming-presence refuse`, refused as a MUC join's passing error, and
+  messages held up to `-warming-hold`, delivered once warming ends.
+
+Tests
+- test_component_warming.tcl and test_component_lease.tcl (the file and
+  SQLite backends on a fake clock, two holders racing, the handle closed
+  before `<Lost>` arrives); integration/test_component_lease.tcl: two
+  instances of the rig's component, without a lease (ejabberd shares the
+  traffic) and under one (the standby takes over after a release).
+
 ## 1.3.0-beta2 — 2026-11-21
 
 The 1.3 line's second beta: room management for members not in the

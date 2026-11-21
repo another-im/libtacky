@@ -86,7 +86,7 @@ status. Our own extensions (`urn:tacky:*`) are specified under
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
- tacky/xmpp/component      an XEP-0114 component, no client loaded
+ tacky/xmpp/component      an XEP-0114 component, no client loaded; its lease for standby instances
 ```
 
 - Rust reads untrusted bytes and holds keys: the stream, TLS, parsers,
