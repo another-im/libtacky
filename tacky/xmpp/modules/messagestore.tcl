@@ -2292,6 +2292,26 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # A room's row holding archive id $serverId that was filed as another
+    # occupant's, made ours (message.tcl RemarkArchivedOwn): own id $ownId
+    # and, where it has none, occupant id $occ. Its stamp, or "" when no
+    # such row is another's or a row of the chat has $ownId already.
+    method markArchivedOwn {chatJid serverId ownId occ} {
+        if {$serverId eq "" || $ownId eq ""} { return "" }
+        if {[Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId LIMIT 1}]} { return "" }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND server_id=$serverId AND own_id=''
+            ORDER BY +timestamp LIMIT 1}]
+        if {$ts eq ""} { return "" }
+        $db eval {UPDATE chat_message SET own_id=$ownId,
+                occupant_id=CASE WHEN occupant_id='' THEN $occ ELSE occupant_id END
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND own_id=''}
+        return $ts
+    }
+
     # {origin_id from_jid} of the row of $chatJid holding the stanza-id
     # $serverId, "" for none: whether a live copy naming that id is that
     # message (message.tcl Classify).
