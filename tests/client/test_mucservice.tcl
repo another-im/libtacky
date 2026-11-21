@@ -398,6 +398,18 @@ test mucservice-a-decline-goes-only-to-the-inviter-of-who-declines {a decline is
     list $a $b $c $d
 } -result {{} {} {{r1@muc.example.test romeo@example.test juliet@example.test}} {}}
 
+test mucservice-one-message-carries-at-most-five-invites {a message with six <invite/>s is policy-violation and nobody is invited; one with two invites both} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1}
+    enter $ROMEO Romeo
+    set six [join [lmap i {1 2 3 4 5 6} { string cat "<invite to='u$i@example.test'/>" }] ""]
+    xml "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'>$six</x></message>"
+    set a [gather]
+    xml "<message from='$ROMEO' to='$R1' id='i2'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='u1@example.test'/><invite to='u2@example.test'/></x></message>"
+    set b [gather]
+    list [brief $a] [condition [lindex $a 0]] [lmap n $b { attr $n to }] [llength [tacky::xmpp::mucservice::mem calls $::M invite]]
+} -result {{{message error r1@muc.example.test romeo@example.test/a}} {modify policy-violation} {u1@example.test u2@example.test} 2}
+
 test mucservice-a-mediated-invite-is-relayed-from-the-room {an occupant's <invite to/> (allowinvites on) goes to the invitee from the room's bare JID naming the inviter; with allowinvites off a participant's is forbidden} {*}$common -body {
     up
     enter $ROMEO Romeo

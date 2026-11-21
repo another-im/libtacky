@@ -40,6 +40,8 @@ Security
 - mucservice: a `<decline/>` is relayed only from someone the room
   invited to their inviter, once, where any JID could make a room send
   a decline with any text to any JID.
+- mucservice: a message carries at most 5 invites (more is
+  policy-violation), where one stanza made the room send any number.
 
 ## 1.3.0-beta4 — 2026-11-21
 

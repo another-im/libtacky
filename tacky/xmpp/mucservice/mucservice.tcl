@@ -170,6 +170,8 @@ namespace eval ::tacky::xmpp::mucservice {
     # The invitations a room keeps for their declines, and for how long (s).
     variable INVITED_MAX 500
     variable INVITE_TTL 604800
+    # The invites one message may carry.
+    variable INVITES_MAX 5
 
     # H -> {backend B opts O saved {..} holds {viewer text ..}}
     variable Svc

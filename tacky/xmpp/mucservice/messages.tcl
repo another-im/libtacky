@@ -486,7 +486,11 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
             && [dict get $who role] ne "moderator"} {
         Fail forbidden -text "Only moderators may invite to this room."
     }
+    variable INVITES_MAX
     set invites [xsearch $node x -ns $NS_USER invite]
+    if {[llength $invites] > $INVITES_MAX} {
+        Fail policy-violation -text "At most $INVITES_MAX invites in one message."
+    }
     foreach i $invites {
         set to [Bare [Attr $i to]]
         if {$to eq ""} { Fail jid-malformed -text "Invite someone by JID." }
