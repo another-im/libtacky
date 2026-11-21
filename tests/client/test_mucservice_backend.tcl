@@ -57,4 +57,15 @@ test mucservice-a-removal-carries-the-backends-status-text {a ban's unavailable 
         [xsearch [lindex $b 0] status -get body] [xsearch $c status -get body] [xsearch [item $c] -get @affiliation] [codes $c]
 } -result {{{Banned until 2030-01-01 00:00 UTC}} {Until Monday} {For a week} outcast 301}
 
+test mucservice-a-muc-admin-list-carries-the-backends-extra-children {an affiliations answer {items LIST extra NODES} gives the muc#admin result its items and the backend's nodes beside them (a list that says it is partial); XEP-0463 reads the items alike} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice::mem room $::M $R1 [list list_extra [list [j x -ns https://ns.another.im/room/1 -total 2000 -listed 1]]]
+    set mav [lindex [enter owner@example.test/o Boss "<mav xmlns='urn:xmpp:muc:affiliations:1' since='x'/>"] 0]
+    set r [lindex [iq get owner@example.test/o $R1 "<query xmlns='$ADM'><item affiliation='member'/></query>"] 0]
+    list [xsearch [q $r] item -gather @jid] [xsearch [q $r] x -ns https://ns.another.im/room/1 -get {@total @listed}] \
+        [xsearch $mav x item -gather @jid]
+} -result {juliet@example.test {2000 1} {juliet@example.test owner@example.test}}
+
 cleanupTests

@@ -47,13 +47,15 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
         set aff [Attr $item affiliation]
         set role [Attr $item role]
         set items {}
+        set extra {}
         if {$aff ne ""} {
             if {$aff ni {owner admin member outcast}} { Fail bad-request -text "No such affiliation." }
             set mine [dict get $me affiliation]
             set may [expr {$mine in {owner admin}
                 || ($aff eq "member" && $mine eq "member" && [Getd $info membersonly 0])}]
             if {!$may} { Fail forbidden -text "Only the room's admins see that list." }
-            foreach a [V $H affiliations $room $viewer] {
+            lassign [AffAnswer [V $H affiliations $room $viewer {*}[Cx $H purpose admin from $from affiliation $aff]]] list extra
+            foreach a $list {
                 if {[Getd $a affiliation] ne $aff} continue
                 set it [list -affiliation $aff -jid [Getd $a jid]]
                 if {[Getd $a nick] ne ""} { lappend it -nick [Getd $a nick] }
@@ -80,6 +82,8 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
                 lassign $it attrs reason
                 j item {*}$attrs { if {$reason ne ""} { j reason -body $reason } }
             }
+            # the backend's own children (a list that says it is partial)
+            foreach n $extra { j #as-is $n }
         }]
     }
 }
@@ -163,6 +167,17 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
     Tidy $k
 }
 
+# {list extra} of an affiliations answer: the list as it is, or
+# {items LIST extra NODES} with the nodes the muc#admin result carries.
+proc ::tacky::xmpp::mucservice::AffAnswer {v} {
+    if {[llength $v] % 2 == 0 && [lindex $v 0] eq "items" && ![catch {dict get $v items} items]} {
+        set extra [expr {[dict exists $v extra] ? [dict get $v extra] : {}}]
+        set extra [lmap n $extra { expr {[catch {dict get $n tag}] ? [continue] : $n} }]
+        return [list $items $extra]
+    }
+    list $v {}
+}
+
 # KEY of a backend's answer V when V is a dict, else "".
 proc ::tacky::xmpp::mucservice::AnswerKey {v key} {
     if {[catch {dict exists $v $key} has] || !$has} { return "" }
@@ -228,10 +243,10 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
 proc ::tacky::xmpp::mucservice::Mav {H k to since} {
     variable NS_USER
     variable NS_MAV
-    set r [Call $H affiliations [RoomOf $k] [Bare $to]]
+    set r [Call $H affiliations [RoomOf $k] [Bare $to] {*}[Cx $H purpose mav from $to affiliation ""]]
     set list {}
     if {[dict get $r ok]} {
-        foreach a [dict get $r value] {
+        foreach a [lindex [AffAnswer [dict get $r value]] 0] {
             if {[Getd $a affiliation] in {owner admin member}} {
                 lappend list [list [Bare [Getd $a jid]] [Getd $a affiliation]]
             }

@@ -14,7 +14,8 @@
 #       features forms roominfo password locknicks undiscoverable: a room
 #       refused to disco when serve's -context 1 says the purpose; invite_relay 0
 #       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
-#       set_affiliation outcast answers {status T})
+#       set_affiliation outcast answers {status T}; list_extra NODES:
+#       affiliations answers {items .. extra NODES})
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
 #       an XMPP member's affiliation (none forgets it)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
@@ -280,7 +281,7 @@ proc ::tacky::xmpp::mucservice::mem::M_member {m room viewer by key} {
     return {}
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_affiliations {m room viewer} {
+proc ::tacky::xmpp::mucservice::mem::M_affiliations {m room viewer {ctx {}}} {
     set r [R $m $room]
     set out {}
     dict for {jid e} [dict get $r members] {
@@ -291,6 +292,7 @@ proc ::tacky::xmpp::mucservice::mem::M_affiliations {m room viewer} {
         if {[G $e jid] eq "" || [G $e affiliation none] eq "none"} continue
         lappend out [dict create jid [G $e jid] affiliation [G $e affiliation] nick [G $e nick] reason ""]
     }
+    if {[G $r {info list_extra}] ne ""} { return [dict create items $out extra [G $r {info list_extra}]] }
     return $out
 }
 
