@@ -164,17 +164,19 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     set role [dict get $who role]
     set mid [dict get $who mid]
     set oid [OccupantId $H $room $mid]
+    # with -judge backend the rights are post's to say, in its words
+    set judge [Judge $H]
     switch -- $kind {
         subject {
-            if {$role eq "visitor" || ($role ne "moderator" && ![Getd $info changesubject 0])} {
+            if {!$judge && ($role eq "visitor" || ($role ne "moderator" && ![Getd $info changesubject 0]))} {
                 Fail forbidden -text "Only moderators may change the subject here."
             }
         }
         message {
-            if {$role eq "visitor"} { Fail forbidden -text "Visitors may not speak in this room." }
+            if {!$judge && $role eq "visitor"} { Fail forbidden -text "Visitors may not speak in this room." }
         }
         correct - retract {
-            if {$role eq "visitor" && $kind eq "correct"} { Fail forbidden -text "Visitors may not speak in this room." }
+            if {!$judge && $role eq "visitor" && $kind eq "correct"} { Fail forbidden -text "Visitors may not speak in this room." }
             set target [expr {$kind eq "correct"
                 ? [xsearch $node replace -ns $NS_CORRECT -get @id]
                 : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
@@ -388,7 +390,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
         moderators { expr {$role eq "moderator"} }
         default { expr 0 }
     }]
-    if {!$ok} { Fail not-acceptable -text "Private messages are not allowed in this room." }
+    if {!$ok && ![Judge $H]} { Fail not-acceptable -text "Private messages are not allowed in this room." }
     set target [RGet $k [list nicks [Fold $nick]]]
     if {$target eq ""} { Fail item-not-found -text "No such occupant." }
     set kids [Strip $room [dict get $node children]]
@@ -416,7 +418,7 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     set room [RoomOf $k]
     set who [Sender $H $k $from]
     set info [Info $H $k [Bare $from] message $from]
-    if {![Getd $info allowinvites 0] && [dict get $who affiliation] ni {owner admin}
+    if {![Judge $H] && ![Getd $info allowinvites 0] && [dict get $who affiliation] ni {owner admin}
             && [dict get $who role] ne "moderator"} {
         Fail forbidden -text "Only moderators may invite to this room."
     }
@@ -482,7 +484,7 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
         set from [Full [Attr $req from]]
         set s [RGet $k [list sessions $from]]
         if {$s ne ""} {
-            if {[RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
+            if {![Judge $H] && [RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
                 Fail forbidden -text "Only a moderator in the room may moderate."
             }
             set mid [dict get $s mid]

@@ -51,7 +51,7 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
         if {$aff ne ""} {
             if {$aff ni {owner admin member outcast}} { Fail bad-request -text "No such affiliation." }
             set mine [dict get $me affiliation]
-            set may [expr {$mine in {owner admin}
+            set may [expr {[Judge $H] || $mine in {owner admin}
                 || ($aff eq "member" && $mine eq "member" && [Getd $info membersonly 0])}]
             if {!$may} { Fail forbidden -text "Only the room's admins see that list." }
             lassign [AffAnswer [V $H affiliations $room $viewer {*}[Cx $H purpose admin from $from affiliation $aff]]] list extra
@@ -63,7 +63,7 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
             }
         } elseif {$role ne ""} {
             if {$role ni {moderator participant visitor}} { Fail bad-request -text "No such role." }
-            if {[dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators see that list." }
+            if {![Judge $H] && [dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators see that list." }
             dict for {mid e} [RGet $k occ] {
                 if {[dict get $e role] ne $role} continue
                 set it [list -role $role -affiliation [dict get $e affiliation] -nick [dict get $e nick]]
@@ -116,16 +116,29 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
             set reason [xsearch $item reason -get body]
             if {$role ne "" && $aff eq ""} {
                 if {$role ni {none visitor participant moderator}} { Fail bad-request -text "No such role." }
-                set target [RGet $k [list nicks [Fold $nick]]]
-                if {$nick eq "" || $target eq ""} { Fail item-not-found -text "No such occupant." }
-                if {[dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators change roles." }
-                set te [RGet $k [list occ $target]]
-                set taff [dict get $te affiliation]
-                if {$role eq "moderator" || [dict get $te role] eq "moderator" && $role ne "none"} {
-                    if {$mine ni {owner admin}} { Fail forbidden -text "Only admins grant or revoke moderation." }
+                # the occupant by its nick, else by its JID (as affiliation
+                # items are), else (the backend judging) the member by JID
+                set target ""
+                if {$nick ne ""} {
+                    set target [RGet $k [list nicks [Fold $nick]]]
+                } elseif {$jid ne ""} {
+                    set target [OccupantOf $k $jid]
+                    if {$target eq "" && [Judge $H] && [Bare $jid] ne ""} {
+                        set t [Call $H member $room $viewer jid [Bare $jid]]
+                        if {[dict get $t ok] && [dict get $t value] ne ""} { set target [Getd [dict get $t value] mid] }
+                    }
                 }
-                if {$taff in {owner admin} && [AffRank $mine] <= [AffRank $taff]} {
-                    Fail not-allowed -text "An admin's or owner's role is theirs."
+                if {$target eq ""} { Fail item-not-found -text "No such occupant." }
+                set te [RGet $k [list occ $target]]
+                if {![Judge $H]} {
+                    if {[dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators change roles." }
+                    set taff [dict get $te affiliation]
+                    if {$role eq "moderator" || [dict get $te role] eq "moderator" && $role ne "none"} {
+                        if {$mine ni {owner admin}} { Fail forbidden -text "Only admins grant or revoke moderation." }
+                    }
+                    if {$taff in {owner admin} && [AffRank $mine] <= [AffRank $taff]} {
+                        Fail not-allowed -text "An admin's or owner's role is theirs."
+                    }
                 }
                 lappend acts [list role $target $role $reason]
             } elseif {$aff ne ""} {
@@ -138,12 +151,14 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
                 }
                 set bare [Bare $jid]
                 if {$bare eq ""} { Fail bad-request -text "Name the JID." }
-                if {$mine ni {owner admin}} { Fail forbidden -text "Only admins change affiliations." }
-                set t [Call $H member $room $viewer jid $bare]
-                set taff none
-                if {[dict get $t ok] && [dict get $t value] ne ""} { set taff [Getd [dict get $t value] affiliation none] }
-                if {$mine ne "owner" && ($aff in {owner admin} || $taff in {owner admin})} {
-                    Fail not-allowed -text "Only an owner changes an admin or an owner."
+                if {![Judge $H]} {
+                    if {$mine ni {owner admin}} { Fail forbidden -text "Only admins change affiliations." }
+                    set t [Call $H member $room $viewer jid $bare]
+                    set taff none
+                    if {[dict get $t ok] && [dict get $t value] ne ""} { set taff [Getd [dict get $t value] affiliation none] }
+                    if {$mine ne "owner" && ($aff in {owner admin} || $taff in {owner admin})} {
+                        Fail not-allowed -text "Only an owner changes an admin or an owner."
+                    }
                 }
                 lappend acts [list affiliation $bare $aff $reason]
             } else {

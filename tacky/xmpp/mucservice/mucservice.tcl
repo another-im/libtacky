@@ -16,7 +16,7 @@
 #   tacky::xmpp::mucservice serve H BACKEND ?-scope shared|user? ?-match CMD?
 #           ?-occupant-key BYTES? ?-history-default 20? ?-history-max 50?
 #           ?-max-occupants 0? ?-backend-timeout 30000? ?-name NAME?
-#           ?-mam-max 100? ?-occupant-id CMD? ?-context 0?
+#           ?-mam-max 100? ?-occupant-id CMD? ?-context 0? ?-judge service|backend?
 #       makes H a MUC service: takes H's message and presence handlers and
 #       its iq routes for muc#admin, muc#owner, mam:2, ping, vcard-temp,
 #       message-moderate:1, disco#info and disco#items, keeping what was
@@ -28,7 +28,10 @@
 #       bound), the least recently active going first; -context 1 gives
 #       the backend's room, post, invite and moderate one more argument,
 #       a dict: {purpose join|disco|items|message|admin|owner|mam|vcard|refresh
-#       from FULLJID} for room, {from FULLJID} for the others
+#       from FULLJID} for room, {from FULLJID} for the others; -judge
+#       backend leaves the rights of speaking, the subject, private messages,
+#       invites, moderation and muc#admin (lists and changes) to the
+#       backend's verdict, its refusal in its words
 #   tacky::xmpp::mucservice unserve H
 #       the handlers and routes as they were before serve; every room's state
 #       forgotten (nothing sent), the tasks under way ended
@@ -146,7 +149,7 @@ namespace eval ::tacky::xmpp::mucservice {
     variable Defaults {
         -scope shared -match "" -occupant-key "" -history-default 20 -history-max 50
         -max-occupants 0 -backend-timeout 30000 -name "" -mam-max 100 -occupant-id ""
-        -context 0
+        -context 0 -judge service
     }
     # The recent messages' authors a room keeps (corrections, retractions).
     variable RECENT_MAX 500
@@ -278,6 +281,10 @@ proc ::tacky::xmpp::mucservice::IsRoom {H room} {
     }
     return [expr {$ok ? 1 : 0}]
 }
+
+# 1 when the backend's verdict replaces the service's own rights checks
+# (-judge backend): the room's rules are the backend's to apply and word.
+proc ::tacky::xmpp::mucservice::Judge {H} { expr {[Opt $H -judge] eq "backend"} }
 
 # The CONTEXT argument a -context 1 backend gets last on room, post,
 # invite and moderate: {} (no argument) for an older backend.
@@ -653,6 +660,7 @@ proc ::tacky::xmpp::mucservice::api::Serve {H backend args} {
         dict set o $kk $v
     }
     if {[dict get $o -scope] ni {shared user}} { Arg "-scope must be shared or user" }
+    if {[dict get $o -judge] ni {service backend}} { Arg "-judge must be service or backend" }
     if {![string is boolean -strict [dict get $o -context]]} { Arg "-context: expected boolean" }
     dict set o -context [expr {[dict get $o -context] ? 1 : 0}]
     foreach kk {-history-default -history-max -max-occupants -backend-timeout -mam-max} {

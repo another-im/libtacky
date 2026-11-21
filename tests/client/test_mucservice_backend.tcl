@@ -68,4 +68,29 @@ test mucservice-a-muc-admin-list-carries-the-backends-extra-children {an affilia
         [xsearch $mav x item -gather @jid]
 } -result {juliet@example.test {2000 1} {juliet@example.test owner@example.test}}
 
+test mucservice-judge-backend-lets-the-backend-refuse-in-its-words {with -judge backend a visitor's message, a participant's member list and a participant's kick go to the backend, whose refusal (or yes) is the answer; with the default the service refuses first} {*}$common -body {
+    up -judge backend
+    tacky::xmpp::mucservice::mem room $::M $R1 {moderated 1}
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $ROMEO Romeo
+    enter $JULIET Juliet
+    tacky::xmpp::mucservice::mem refuse $::M post forbidden "CHAT_WRITE_FORBIDDEN: you may not write"
+    set a [lindex [say $ROMEO hi v1] 0]
+    tacky::xmpp::mucservice::mem refuse $::M post
+    set b [say $ROMEO hi v2]
+    set l [lindex [iq get $JULIET $R1 "<query xmlns='$ADM'><item affiliation='member'/></query>"] 0]
+    tacky::xmpp::mucservice::mem refuse $::M set_role forbidden "needs the right ban_users"
+    set kick [lindex [iq set $JULIET $R1 "<query xmlns='$ADM'><item nick='Romeo' role='none'/></query>"] 0]
+    list [xsearch $a error text -get body] [llength $b] [attr $l type] [xsearch $kick error text -get body]
+} -result {{CHAT_WRITE_FORBIDDEN: you may not write} 2 result {needs the right ban_users}}
+
+test mucservice-a-role-change-names-its-occupant-by-jid {a muc#admin role item with a jid and no nick names the occupant of that JID, as affiliation items do: a moderator's role none by JID kicks it} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner
+    enter owner@example.test/o Boss
+    enter $ROMEO Romeo
+    set out [iq set owner@example.test/o $R1 "<query xmlns='$ADM'><item jid='romeo@example.test' role='none'/></query>"]
+    lsort [lmap n $out { codes $n }]
+} -result {{} {110 307} 307}
+
 cleanupTests
