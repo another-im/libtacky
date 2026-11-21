@@ -474,10 +474,16 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
         set reason [xsearch $m reason -get body]
         set from [Full [Attr $req from]]
         set s [RGet $k [list sessions $from]]
-        if {$s eq "" || [RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
-            Fail forbidden -text "Only a moderator in the room may moderate."
+        if {$s ne ""} {
+            if {[RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
+                Fail forbidden -text "Only a moderator in the room may moderate."
+            }
+            set mid [dict get $s mid]
+        } else {
+            # a member with no session here: the backend's verdict decides
+            # (a right it gives outside presence)
+            set mid [dict get [Standing $H $k $from] mid]
         }
-        set mid [dict get $s mid]
         set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from]]
         tacky::xmpp::component reply $H $req
         Tombstone $H $k $id $mid $reason [Getd $r id]

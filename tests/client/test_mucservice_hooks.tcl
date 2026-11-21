@@ -174,4 +174,16 @@ test mucservice-joined-tells-the-backend-after-the-burst {after a join's burst (
     list $n0 [tacky::xmpp::mucservice::mem calls $::M joined]
 } -result {0 {{joined r1@muc.example.test romeo@example.test/a romeo@example.test} {joined r1@muc.example.test romeo@example.test/a romeo@example.test}}}
 
+test mucservice-a-member-with-no-session-moderates-when-the-backend-says-so {an XEP-0425 moderate from a member with no session is the backend's to decide: the owner's is answered and the room's retraction reaches the sessions, an outsider's is the backend's forbidden} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner
+    enter $ROMEO Romeo
+    set id [sid [lindex [say $ROMEO spam s1] 0]]
+    set mod "<moderate xmlns='urn:xmpp:message-moderate:1' id='$id'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"
+    set no [lindex [iq set stranger@example.test/x $R1 $mod] 0]
+    set ok [iq set owner@example.test/elsewhere $R1 $mod]
+    list [condition $no] [lsort [lmap n $ok { list [dict get $n tag] [attr $n type] }]] \
+        [xsearch [lindex [to $ok $ROMEO] 0] retract moderated -get @by]
+} -result {{auth forbidden} {{iq result} {message groupchat}} r1@muc.example.test}
+
 cleanupTests

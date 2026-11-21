@@ -444,6 +444,10 @@ proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason {ctx 
 proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}} {
     variable M
     set r [R $m $room]
+    # a moderator: an owner's or admin's affiliation, or the role given
+    if {[G $r [list members $actor affiliation]] ni {owner admin} && [G $r [list roles $actor]] ne "moderator"} {
+        Fail forbidden "Only a moderator may moderate."
+    }
     set all [dict get $r archive]
     set i [Index $all $id]
     if {$i < 0} { Fail item-not-found "No such message." }
