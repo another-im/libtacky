@@ -37,6 +37,8 @@
 #   tacky::xmpp::mucservice unserve H
 #       the handlers and routes as they were before serve; every room's state
 #       forgotten (nothing sent), the tasks under way ended
+#   tacky::xmpp::mucservice configure H ?-option value ..? -> the options (none given)
+#       serve's options changed once served, -scope and -occupant-key apart
 #   tacky::xmpp::mucservice reset H -> the number of sessions dropped
 #       for a stream that went (the server took every occupant with it):
 #       every room forgotten with nothing sent, the backend's left told for
@@ -707,20 +709,7 @@ proc ::tacky::xmpp::mucservice::api::Serve {H backend args} {
     if {[info exists Svc($H)]} { Arg "$H already serves rooms" }
     if {[catch {llength $backend} n] || $n == 0} { Arg "BACKEND must be a command prefix" }
     if {[llength $args] % 2} { Arg "wrong # args: should be \"serve H BACKEND ?-option value ..?\"" }
-    set o $Defaults
-    foreach {kk v} $args {
-        if {![dict exists $Defaults $kk]} { Arg "unknown option $kk" }
-        dict set o $kk $v
-    }
-    if {[dict get $o -scope] ni {shared user}} { Arg "-scope must be shared or user" }
-    if {[dict get $o -judge] ni {service backend}} { Arg "-judge must be service or backend" }
-    if {![string is boolean -strict [dict get $o -context]]} { Arg "-context: expected boolean" }
-    dict set o -context [expr {[dict get $o -context] ? 1 : 0}]
-    foreach kk {-history-default -history-max -max-occupants -backend-timeout -mam-max} {
-        set v [dict get $o $kk]
-        if {![string is entier -strict $v] || $v < 0} { Arg "$kk: expected a non-negative integer but got \"$v\"" }
-    }
-    if {[dict get $o -backend-timeout] < 1} { Arg "-backend-timeout must be >= 1" }
+    set o [Options $Defaults $args]
     set key [dict get $o -occupant-key]
     if {$key eq ""} { set key [::tacky::crypto::random 32] }
     # What was there before: kept for the stanzas that are not to a room.
@@ -739,6 +728,55 @@ proc ::tacky::xmpp::mucservice::api::Serve {H backend args} {
     set name [dict get $o -name]
     tacky::xmpp::component disco $H identity conference text {*}[expr {$name ne "" ? [list -name $name] : {}}]
     tacky::xmpp::component disco $H feature http://jabber.org/protocol/muc
+    return
+}
+
+# The options O (serve's defaults, or a service's) with ARGS applied and
+# checked; an ARG error for a bad one.
+proc ::tacky::xmpp::mucservice::api::Options {o argv} {
+    variable ::tacky::xmpp::mucservice::Defaults
+    foreach {kk v} $argv {
+        if {![dict exists $Defaults $kk]} { Arg "unknown option $kk" }
+        dict set o $kk $v
+    }
+    if {[dict get $o -scope] ni {shared user}} { Arg "-scope must be shared or user" }
+    if {[dict get $o -judge] ni {service backend}} { Arg "-judge must be service or backend" }
+    if {![string is boolean -strict [dict get $o -context]]} { Arg "-context: expected boolean" }
+    dict set o -context [expr {[dict get $o -context] ? 1 : 0}]
+    foreach kk {-history-default -history-max -max-occupants -backend-timeout -mam-max} {
+        set v [dict get $o $kk]
+        if {![string is entier -strict $v] || $v < 0} { Arg "$kk: expected a non-negative integer but got \"$v\"" }
+    }
+    if {[dict get $o -backend-timeout] < 1} { Arg "-backend-timeout must be >= 1" }
+    return $o
+}
+
+# configure H ?-option value ..?: serve's options changed on a served
+# handle (a gateway learns its bounds after serve), but -scope and
+# -occupant-key, which the rooms' state and ids hang on; with no
+# arguments the options as they are.
+proc ::tacky::xmpp::mucservice::api::Configure {H args} {
+    variable ::tacky::xmpp::mucservice::Svc
+    Check $H
+    if {![llength $args]} { return [dict get $Svc($H) opts] }
+    if {[llength $args] % 2} { Arg "wrong # args: should be \"configure H ?-option value ..?\"" }
+    foreach {kk v} $args {
+        if {$kk in {-scope -occupant-key}} { Arg "$kk is fixed once served" }
+    }
+    set old [dict get $Svc($H) opts]
+    set o [Options $old $args]
+    dict set Svc($H) opts $o
+    if {[dict get $o -name] ne [dict get $old -name]} {
+        catch {::tacky::xmpp::component::disco::RemoveIdentity $H "" conference text}
+        set name [dict get $o -name]
+        tacky::xmpp::component disco $H identity conference text {*}[expr {$name ne "" ? [list -name $name] : {}}]
+    }
+    # a lower cap applies to the rooms now
+    if {[dict get $o -max-occupants] != [dict get $old -max-occupants]} {
+        foreach k [array names ::tacky::xmpp::mucservice::R] {
+            if {[lindex $k 0] eq $H} { ::tacky::xmpp::mucservice::Enqueue $k [list ::tacky::xmpp::mucservice::Evict $H $k 1] }
+        }
+    }
     return
 }
 
@@ -896,6 +934,7 @@ namespace eval ::tacky::xmpp::mucservice [list namespace ensemble create \
         serve ::tacky::xmpp::mucservice::api::Serve
         unserve ::tacky::xmpp::mucservice::api::Unserve
         reset ::tacky::xmpp::mucservice::api::Reset
+        configure ::tacky::xmpp::mucservice::api::Configure
         state ::tacky::xmpp::mucservice::api::State
         notify ::tacky::xmpp::mucservice::api::Notify
         occupants ::tacky::xmpp::mucservice::api::Occupants

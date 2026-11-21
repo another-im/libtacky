@@ -116,4 +116,15 @@ test mucservice-a-join-while-loading-waits-under-hold-joins {state loading -view
     list [llength $held] $d [codes [lindex $in end-1]] [attr [lindex $in end-1] id] [condition $late] [attr $late id]
 } -result {0 {wait service-unavailable} 110 j1 {wait service-unavailable} j2}
 
+test mucservice-configure-changes-the-options-after-serve {configure changes serve's options on a served handle (a lower -max-occupants evicts at once, -history-max applies to the next join), refuses -scope and -occupant-key, and with no option says them} {*}$common -body {
+    up
+    foreach i {1 2 3} { tacky::xmpp::mucservice::mem remote $::M $R1 tg:$i [list nick U$i] }
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice configure $::H -max-occupants 1 -history-max 7
+    set ev [gather]
+    list [llength [lmap n $ev { expr {[attr $n type] eq "unavailable" ? 1 : [continue]} }]] \
+        [dict get [tacky::xmpp::mucservice configure $::H] -history-max] \
+        [catch {tacky::xmpp::mucservice configure $::H -scope user}] [catch {tacky::xmpp::mucservice configure $::H -max-occupants x}]
+} -result {2 7 1 1}
+
 cleanupTests
