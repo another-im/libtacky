@@ -30,7 +30,8 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     set role [Getd $m role]
     if {$role eq ""} { set role [DefaultRole $aff $info] }
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
-        hats [Getd $m hats] last [clock milliseconds] virtual $virtual show "" status ""
+        hats [Getd $m hats] last [clock milliseconds] virtual $virtual show "" status "" \
+        protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}]
 }
 
 # The mid of session FULL in room K, "" for none.
@@ -507,18 +508,25 @@ proc ::tacky::xmpp::mucservice::Ensure {H k mid {m ""}} {
     return 1
 }
 
-# Past -max-occupants occupants without a session, the least recently
-# active that are no moderator leave (unavailable, no status). SAY 0: the
+# Past -max-occupants occupants without a session (every one counts), the
+# least recently active that are no moderator (the role the backend gave)
+# and not protected (member dict `protected 1`) leave (unavailable, no
+# status). SAY 0: the
 # room has nobody to tell yet.
 proc ::tacky::xmpp::mucservice::Evict {H k say} {
     set max [Opt $H -max-occupants]
     if {$max <= 0} return
+    # Every occupant without a session counts; the ones that may go are the
+    # non-moderators (as the backend gave their roles) it did not protect.
+    set shown 0
     set rows {}
     dict for {mid e} [RGet $k occ] {
-        if {![Getd $e virtual 0] || [dict get $e role] eq "moderator"} continue
+        if {![Getd $e virtual 0]} continue
+        incr shown
+        if {[dict get $e role] eq "moderator" || [Getd $e protected 0]} continue
         lappend rows [list $mid [dict get $e last]]
     }
-    set over [expr {[llength $rows] - $max}]
+    set over [expr {min($shown - $max, [llength $rows])}]
     if {$over <= 0} return
     foreach row [lrange [lsort -integer -index 1 $rows] 0 [expr {$over - 1}]] {
         set mid [lindex $row 0]
@@ -574,7 +582,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             if {[Getd $info nick] ne "" && [Getd $info nick] ne [dict get $e nick]} {
                 Renamed $H $k $mid [dict get $info nick]
             }
-            foreach f {jid affiliation role hats} {
+            foreach f {jid affiliation role hats protected} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
             Broadcast $H $k $mid -codes [Getd $opts -codes]
