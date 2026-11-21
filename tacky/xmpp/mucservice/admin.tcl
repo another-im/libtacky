@@ -392,26 +392,27 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         }
         tacky::xmpp::component reply $H $req
         if {[dict size $values]} {
-            set codes {104}
-            if {[dict exists $values muc#roomconfig_whois]} {
-                set was [Getd $info anonymity semi]
-                set now [expr {[lindex [dict get $values muc#roomconfig_whois] 0] eq "anyone" ? "non" : "semi"}]
-                if {$was ne $now} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
-            }
-            ConfigChanged $H $k $codes
+            # 172/173 from what the room is now, not from what was asked
+            ConfigChanged $H $k {104} [Getd $info anonymity semi]
         }
     }
     Tidy $k
 }
 
 # The room's configuration changed: its info fetched again, and the status
-# message with CODES (104, 172, 173) to every session.
-proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes} {
+# message with CODES (104, 172, 173) to every session; WAS the anonymity
+# before the change, when known: 172 or 173 added when the new info's
+# differs.
+proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes {was ""}} {
     variable NS_USER
     if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
     set room [RoomOf $k]
     set r [Call $H room $room [ViewerOf $k] {*}[Cx $H purpose refresh from ""]]
-    if {[dict get $r ok]} { RSet $k info [dict get $r value] }
+    if {[dict get $r ok]} {
+        RSet $k info [dict get $r value]
+        set now [Getd [dict get $r value] anonymity semi]
+        if {$was ne "" && $now ne $was} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
+    }
     foreach to [Sessions $k] {
         Send $H [j message -type groupchat -from $room -to $to {
             j x -ns $NS_USER { foreach c $codes { j status -code $c } }

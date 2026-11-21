@@ -17,7 +17,8 @@
 #       set_affiliation outcast answers {status T}; list_extra NODES:
 #       affiliations answers {items .. extra NODES}; author_defer 1: an
 #       unknown id's author is {defer 1}; post_pending 1: a message's post
-#       answers {pending TOKEN}, archived by nobody)
+#       answers {pending TOKEN}, archived by nobody; lockwhois 1: configure
+#       leaves the anonymity as it is)
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
 #       an XMPP member's affiliation (none forgets it); -sees-jids is its
 #       member dict's sees_jids (unset: the room's rule)
@@ -447,6 +448,7 @@ proc ::tacky::xmpp::mucservice::mem::M_configure {m room actor values} {
     dict for {var v} $values {
         set v [join $v \n]
         if {$var eq "muc#roomconfig_whois"} {
+            if {[G $M($m) [list rooms $room info lockwhois] 0]} continue
             dict set M($m) rooms $room info anonymity [expr {$v eq "anyone" ? "non" : "semi"}]
         } elseif {[dict exists $map $var]} {
             if {$var in {muc#roomconfig_publicroom muc#roomconfig_membersonly muc#roomconfig_moderatedroom

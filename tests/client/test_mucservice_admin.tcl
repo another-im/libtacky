@@ -172,6 +172,14 @@ test mucservice-owner-the-form-is-the-owners {muc#owner get gives the owner the 
     list [dict get $vals FORM_TYPE] [dict get $vals muc#roomconfig_roomname] [condition $e]
 } -result {http://jabber.org/protocol/muc#roomconfig {{Room One}} {auth forbidden}}
 
+test mucservice-owner-172-and-173-follow-what-the-room-became {a submitted whois the backend does not take changes no anonymity, so the status message is 104 alone, not 173} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {anonymity non lockwhois 1}
+    enter $OWNER Boss
+    set out [iq set $OWNER $R1 "<query xmlns='$OWN'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field><field var='muc#roomconfig_whois'><value>moderators</value></field></x></query>"]
+    lmap n $out { expr {[dict get $n tag] eq "message" ? [codes $n] : [continue]} }
+} -result 104
+
 test mucservice-owner-a-configuration-change-is-104-and-172 {a submitted form goes to the backend; every session gets the status message 104, with 172 when the room became non-anonymous, and the next disco says the new name} {*}$common -body {
     up
     enter $OWNER Boss

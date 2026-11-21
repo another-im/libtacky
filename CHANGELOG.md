@@ -52,6 +52,10 @@ Security
 - mucservice: under `-judge backend` the muc#admin role lists go to the
   room's occupants and members only, with real JIDs as presence shows
   them, where anyone got every occupant's nick and JID.
+- mucservice: 172 and 173 follow the room's anonymity after a
+  configuration (the backend's info), not the submitted whois, so a
+  backend that ignores whois no longer has the room tell everyone a false
+  "now semi-anonymous".
 
 ## 1.3.0-beta4 — 2026-11-21
 
