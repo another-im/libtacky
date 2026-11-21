@@ -1,0 +1,111 @@
+# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): what a backend adds to
+# the service and gets from it -- extra disco identities of a room, the
+# requests the service does not own (a disco node, jabber:iq:register, any
+# other namespace) left to the handlers there were before serve, the
+# `reflected` notification after each groupchat with the final stanza, the
+# sessions that got it and the mentions read from it (XEP-0513 0.1.1 and
+# 0.1.0, XEP-0372), gone and redirect carrying the new address in the
+# condition element, and occupants a backend shows without a session.
+source [file join [file dirname [info script]] mucservice_rig.tcl]
+
+set R1 $::ROOM
+set ROMEO romeo@example.test/a
+set JULIET juliet@example.test/b
+set DI "<query xmlns='http://jabber.org/protocol/disco#info'/>"
+
+proc q {node} { lindex [dict get $node children] 0 }
+
+# up, with handlers of the host's registered before serve: disco#info,
+# disco#items and jabber:iq:register, each answering with a marker.
+proc upWithHost {args} {
+    set ::events {}
+    set ::hostSaw {}
+    fakepeer create ::peer -domain $::D -component-secret $::SECRET
+    set ::H [tacky::xmpp::component new -domain $::D -secret $::SECRET -host 127.0.0.1 \
+        -port [peer port] -command onEvent -backoff {50}]
+    foreach {type ns tag} {get http://jabber.org/protocol/disco#info info
+            get http://jabber.org/protocol/disco#items items get jabber:iq:register register
+            set jabber:iq:register register get urn:test:other other} {
+        tacky::xmpp::component handle $::H iq $type $ns [list apply {{tag h r} {
+            lappend ::hostSaw [list $tag [dict get $r attrs to]]
+            tacky::xmpp::component reply $h $r [j query -ns urn:test:host -mark $tag]
+        }} $tag]
+    }
+    set ::M [tacky::xmpp::mucservice::mem new]
+    tacky::xmpp::mucservice::mem room $::M $::ROOM {name "Room One"}
+    tacky::xmpp::mucservice serve $::H [tacky::xmpp::mucservice::mem backend $::M] {*}$args
+    tacky::xmpp::component connect $::H
+    peer wait ready 2000
+    settle 50
+    peer forget
+}
+
+test mucservice-hooks-a-room-carries-the-backends-extra-identities {ROOMINFO identities are listed beside the room's conference/text identity} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {identities {{category pubsub type service} {category x type y name Z}}}
+    set r [lindex [iq get $ROMEO $R1 $DI] 0]
+    xsearch [q $r] identity -gather {@category @type @name}
+} -result {{conference text {Room One}} {pubsub service {}} {x y Z}}
+
+test mucservice-hooks-what-the-service-does-not-own-reaches-the-hosts-handlers {a room's disco#info and disco#items with a node the service does not own, jabber:iq:register and any other namespace to the room reach the handlers registered before serve; the room's own disco#info stays the service's} {*}$common -body {
+    upWithHost
+    set a [lindex [iq get $ROMEO $R1 "<query xmlns='http://jabber.org/protocol/disco#info' node='urn:xmpp:spaces:0'/>"] 0]
+    set b [lindex [iq get $ROMEO $R1 "<query xmlns='http://jabber.org/protocol/disco#items' node='urn:xmpp:spaces:0'/>"] 0]
+    set c [lindex [iq get $ROMEO $R1 "<query xmlns='jabber:iq:register'/>"] 0]
+    set d [lindex [iq set $ROMEO $R1 "<query xmlns='jabber:iq:register'><username>x</username></query>"] 0]
+    set e [lindex [iq get $ROMEO $R1 "<query xmlns='urn:test:other'/>"] 0]
+    set own [lindex [iq get $ROMEO $R1 $DI] 0]
+    list [lmap n [list $a $b $c $d $e] { xsearch [q $n] -get @mark }] [lsort -unique [lmap s $::hostSaw { lindex $s 1 }]] \
+        [xsearch [q $own] identity -get @category]
+} -result {{info items register register other} r1@muc.example.test conference}
+
+test mucservice-hooks-reflected-tells-the-backend-the-final-stanza-and-who-got-it {after a groupchat is reflected the backend's reflected gets the stanza as it went out (room's stanza-id, occupant id, nick, no `to`) and the full JIDs that got it live} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    say $ROMEO hello c1
+    settle 50
+    lassign [lindex [tacky::xmpp::mucservice::mem calls $::M reflected] 0] - room stanza live mentions
+    list $room [attr $stanza from] [attr $stanza to] [sid $stanza] [expr {[oid $stanza] ne ""}] \
+        [xsearch $stanza nick -get body] [lsort $live] $mentions
+} -result {r1@muc.example.test r1@muc.example.test/Romeo {} 1 1 Romeo {juliet@example.test/b romeo@example.test/a} {}}
+
+test mucservice-hooks-reflected-names-the-mentions-the-service-read {the mentions of a reflected message: an XEP-0513 0.1.1 occupant mention resolved to the member, #channel as everyone, a 0.1.0 role group with noping, and an XEP-0372 reference to room/nick that names the same member merged into one} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set joid [tacky::xmpp::mucservice occupant_id $::H $R1 juliet@example.test]
+    set extra "<markup xmlns='urn:xmpp:markup:0'><span start='0' end='6'><mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='$joid'/></span><span start='7' end='11'><mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#channel'/></span></markup><mention xmlns='urn:xmpp:mentions:0' mentions='urn:xmpp:mentions:0#moderators'><noping/></mention><reference xmlns='urn:xmpp:reference:0' type='mention' uri='xmpp:$R1/Juliet' begin='0' end='6'/>"
+    say $ROMEO "Juliet all" c2 $extra
+    settle 50
+    set ms [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M reflected] 0] end]
+    lmap m $ms { list [dict get $m kind] [dict getdef $m mid ""] [expr {[dict getdef $m occupant_id ""] eq $joid}] \
+        [dict getdef $m role ""] [dict getdef $m noping 0] }
+} -result {{user juliet@example.test 1 {} 0} {everyone {} 0 {} 0} {role {} 0 moderator 1}}
+
+test mucservice-hooks-gone-and-redirect-carry-the-address-in-the-condition {a room the backend says is gone (text the new address) answers a join with <gone>URI</gone> and no <text/>, and disco#info the same; a redirect with a URI and a separate text carries both} {*}$common -body {
+    up
+    set uri "xmpp:new@$::D?join"
+    tacky::xmpp::mucservice::mem refuse $::M room gone $uri
+    set p [lindex [enter $ROMEO Romeo] 0]
+    set i [lindex [iq get $ROMEO $R1 $DI] 0]
+    tacky::xmpp::mucservice::mem refuse $::M room redirect "It moved." $uri
+    set r [lindex [enter $ROMEO Romeo] 0]
+    set ns urn:ietf:params:xml:ns:xmpp-stanzas
+    list [xsearch $p error gone -ns $ns -get body] [llength [xsearch $p error text]] \
+        [xsearch $i error gone -ns $ns -get body] [llength [xsearch $i error text]] [xsearch $i error -get @type] \
+        [xsearch $r error redirect -ns $ns -get body] [xsearch $r error text -get body]
+} -result [list "xmpp:new@muc.example.test?join" 0 "xmpp:new@muc.example.test?join" 0 cancel "xmpp:new@muc.example.test?join" "It moved."]
+
+test mucservice-hooks-a-member-without-a-session-can-be-shown-and-taken-away {notify occupant_changed for a member with no session (active in another channel) shows its presence to every session with its occupant id and no 110; with no info it leaves with an unavailable} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 juliet@example.test {nick Juliet affiliation member}
+    set a [gather]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 juliet@example.test ""
+    set b [gather]
+    list [brief $a] [expr {[oid [lindex $a 0]] eq [tacky::xmpp::mucservice occupant_id $::H $R1 juliet@example.test]}] \
+        [xsearch [item [lindex $a 0]] -get @affiliation] [brief $b]
+} -result {{{presence {} r1@muc.example.test/Juliet romeo@example.test/a}} 1 member {{presence unavailable r1@muc.example.test/Juliet romeo@example.test/a}}}
+
+cleanupTests

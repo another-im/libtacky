@@ -17,10 +17,19 @@ Host-visible
   vCard and a MAM v2 archive with RSM and the extended fields; a loading
   state answered wait; `-scope user` for a gateway's per-account rooms.
   `tacky::xmpp::mucservice::mem` is an in-memory backend.
+- mucservice for a backend's own protocol beside the MUC face: a room's
+  ROOMINFO may add disco `identities`; a disco node the service does not
+  own, and every namespace it does not route (jabber:iq:register), stay the
+  handlers' the host had before `serve`; after every reflected groupchat
+  the backend's `reflected ROOM STANZA LIVE MENTIONS` gets the stanza as
+  sent, the sessions that got it and the mentions the service read
+  (XEP-0513 0.1.1 and 0.1.0, XEP-0372), for its own MUC/Sub or XEP-0452
+  delivery; `gone` and `redirect` carry the new address as the condition
+  element's text (RFC 6120 8.3.3.5, 8.3.3.14), a `<text/>` only beside it.
 
 Tests
-- test_mucservice and test_mucservice_admin: the service over fakepeer
-  and the memory backend.
+- test_mucservice, test_mucservice_admin and test_mucservice_hooks: the
+  service over fakepeer and the memory backend.
 
 ## 1.3.0-beta2 — 2026-11-21
 
