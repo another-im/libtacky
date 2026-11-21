@@ -172,7 +172,10 @@ $(WEBRTC_CLANG): $(WEBRTC_DL)/$(WEBRTC_CLANG_PKG)
 # and not stable, so there is no checksum: the commit is the pin, and the
 # check is that the files webrtc/ needs came out. Every package carries the
 # same VERSIONS; whichever is unpacked is read, else the host's own is
-# fetched for it.
+# fetched for it. Order-only: the trees live under the release's own
+# directory, so a VERSIONS unpacked again later (an offline build over
+# libtacky's vendor tarball, which carries these trees and not the unpacked
+# archive) is no reason to fetch them again.
 WEBRTC_VERSIONS := $(firstword $(wildcard $(WEBRTC_LINUX_DIR)/VERSIONS $(WEBRTC_ANDROID_DIR)/VERSIONS \
                      $(WEBRTC_MACOS_DIR)/VERSIONS) $(if $(filter Darwin,$(HOST_OS)),$(WEBRTC_MACOS_DIR),$(WEBRTC_LINUX_DIR))/VERSIONS)
 $(WEBRTC_LINUX_DIR)/VERSIONS: $(WEBRTC_LINUX_LIB)
@@ -190,12 +193,12 @@ define webrtc_gitiles
 	test -e $@ || { echo "tacky-media: $@ did not come out of that archive"; exit 1; }
 endef
 
-$(WEBRTC_LIBCXX_DIR)/include/__config: $(WEBRTC_VERSIONS)
+$(WEBRTC_LIBCXX_DIR)/include/__config: | $(WEBRTC_VERSIONS)
 	$(call webrtc_gitiles,WEBRTC_SRC_THIRD_PARTY_LIBCXX_SRC_URL,WEBRTC_SRC_THIRD_PARTY_LIBCXX_SRC_COMMIT,$(WEBRTC_LIBCXX_DIR))
-$(WEBRTC_LIBCXXABI_DIR)/include/cxxabi.h: $(WEBRTC_VERSIONS)
+$(WEBRTC_LIBCXXABI_DIR)/include/cxxabi.h: | $(WEBRTC_VERSIONS)
 	$(call webrtc_gitiles,WEBRTC_SRC_THIRD_PARTY_LIBCXXABI_SRC_URL,WEBRTC_SRC_THIRD_PARTY_LIBCXXABI_SRC_COMMIT,$(WEBRTC_LIBCXXABI_DIR))
 # Only buildtools' third_party/libc++ (the __config_site), URL-escaped.
-$(WEBRTC_BTLIBCXX_DIR)/__config_site: $(WEBRTC_VERSIONS)
+$(WEBRTC_BTLIBCXX_DIR)/__config_site: | $(WEBRTC_VERSIONS)
 	$(call webrtc_gitiles,WEBRTC_SRC_BUILDTOOLS_URL,WEBRTC_SRC_BUILDTOOLS_COMMIT,$(WEBRTC_BTLIBCXX_DIR),/third_party/libc%2B%2B)
 
 WEBRTC_TOOLCHAIN := $(WEBRTC_CLANG) $(WEBRTC_LIBCXX_DIR)/include/__config \
