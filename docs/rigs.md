@@ -138,12 +138,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-21 at commit `ead82f3a` (the merge of develop into integ/1.3; test_calls' two invite cases pass after their test fix e6f1ae91, test_otr and ejabberd's test_mucsub pass alone); MongooseIM 2 rigs and Openfire 2 rigs on 1.2.14, their room suites and test_oauth again on `ead82f3a` (test_muc_membership after 5a3ee0f4).
+Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-21 at commit `787ab5e4` (1.3.0-beta2; test_catchup_history, test_otr and test_matrix_key_backup pass alone); MongooseIM 2 rigs and Openfire 2 rigs on 1.2.14, their room suites and test_oauth again on `787ab5e4`.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
 | Prosody | 535 | 3 | 61 |
-| ejabberd | 561 | 5 | 33 |
+| ejabberd | 565 | 1 | 33 |
 | MongooseIM | 408 | 1 | 110 |
 | Openfire | 404 | 1 | 114 |
 
@@ -158,12 +158,12 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_calls.tcl | 9 / 2 / 1 (turnRig 1) | 10 / 2 / 0 | 9 / 0 / 1 (turnRig 1) | 9 / 0 / 1 (turnRig 1) |
+| test_calls.tcl | 11 / 0 / 1 (turnRig 1) | 12 / 0 / 0 | 9 / 0 / 1 (turnRig 1) | 9 / 0 / 1 (turnRig 1) |
 | test_calls_elsewhere.tcl | 5 / 0 / 0 | 5 / 0 / 0 | -- | -- |
 | test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 4 / 0 / 1 (notProsody 1) | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup_history.tcl | 19 / 0 / 0 | 19 / 0 / 0 | 19 / 0 / 0 | 17 / 1 / 1 (notOpenfire 1) |
+| test_catchup_history.tcl | 18 / 1 / 0 | 18 / 1 / 0 | 19 / 0 / 0 | 17 / 1 / 1 (notOpenfire 1) |
 | test_catchup_rooms.tcl | 5 / 0 / 1 (notProsody 1) | 6 / 0 / 0 | 5 / 0 / 1 (notMongoose 1) | 1 / 0 / 5 (notOpenfire 5) |
 | test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_chatstates.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -190,7 +190,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 | 4 / 0 / 1 (turnRig 1) | 4 / 0 / 1 (turnRig 1) |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (proxy65 3) | 0 / 0 / 3 (proxy65 3) |
 | test_matrix_gateway.tcl | 13 / 0 / 0 | 13 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
-| test_matrix_key_backup.tcl | 2 / 0 / 0 | 2 / 0 / 0 | -- | -- |
+| test_matrix_key_backup.tcl | 1 / 1 / 0 | 2 / 0 / 0 | -- | -- |
 | test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 1 / 0 / 4 (notMongoose 4) | 1 / 0 / 4 (notOpenfire 4) |
 | test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 11 / 0 / 3 (notOpenfire 3) |
 | test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notOpenfire 1) |
@@ -215,17 +215,17 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_rejoin.tcl | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) | 0 / 0 / 15 (notMongoose 15) | 0 / 0 / 15 (notOpenfire 15) |
-| test_mucsub.tcl | 0 / 0 / 10 (notProsody 10) | 9 / 1 / 0 | 0 / 0 / 9 (notMongoose 9) | 0 / 0 / 9 (notOpenfire 9) |
+| test_mucsub.tcl | 0 / 0 / 10 (notProsody 10) | 10 / 0 / 0 | 0 / 0 / 9 (notMongoose 9) | 0 / 0 / 9 (notOpenfire 9) |
 | test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) | 0 / 0 / 11 (notMongoose 11) | 0 / 0 / 11 (notOpenfire 11) |
 | test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 21 / 0 / 0 | 21 / 0 / 0 | 19 / 0 / 0 | 19 / 0 / 0 |
 | test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notMongoose 1) | 0 / 0 / 1 (notOpenfire 1) |
 | test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_omemo_trust_start.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_otr.tcl | 6 / 1 / 0 | 6 / 1 / 0 | 6 / 1 / 0 | 5 / 0 / 2 (notOpenfire 2) |
+| test_otr.tcl | 6 / 1 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 5 / 0 / 2 (notOpenfire 2) |
 | test_people_directory.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
-| test_pep_statuses.tcl | 8 / 0 / 0 | 7 / 1 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_pins_sync.tcl | 4 / 0 / 0 | 4 / 0 / 0 | -- | -- |
 | test_polls.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 0 / 3 (withServer 3) | 3 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -262,14 +262,10 @@ Skipped on every rig measured (2):
 
 Failed in this run:
 
-- Prosody `test_calls.tcl` calls-int-jingle-invite-rings-and-is-declined
-- Prosody `test_calls.tcl` calls-int-jingle-invite-retracted
+- Prosody `test_catchup_history.tcl` catchup-hist-drop-after-first-page
+- Prosody `test_matrix_key_backup.tcl` matrix-int-backup-made-filled-and-read-by-a-new-installation
 - Prosody `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- ejabberd `test_calls.tcl` calls-int-jingle-invite-rings-and-is-declined
-- ejabberd `test_calls.tcl` calls-int-jingle-invite-retracted
-- ejabberd `test_mucsub.tcl` mucsub-int-offline-subscriber-catches-up-once
-- ejabberd `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- ejabberd `test_pep_statuses.tcl` pep-int-specific-mood-is-heard
+- ejabberd `test_catchup_history.tcl` catchup-hist-whole-omemo
 - MongooseIM `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
 - Openfire `test_catchup_history.tcl` catchup-hist-drop-mid-walk
 <!-- /stats:rigs-measured -->

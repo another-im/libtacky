@@ -1,6 +1,9 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta2 — 2026-11-21
+
+The 1.3 line's second beta: room management for members not in the
+room (absent members' caps, an owner's make_* verbs, `left`).
 
 Host-visible
 - `muc people` says what we may do to someone not in the room: an absent
