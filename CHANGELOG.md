@@ -12,6 +12,13 @@ Host-visible
   ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
   join_by_link` joins a known MUC2 room natively.
 
+Security
+- mucservice: a join whose nick the backend gives is not a valid nick is
+  refused not-acceptable instead of taking the nick asked (another
+  member's); a nick an occupant the backend shows holds is a conflict on
+  the room's first join too; occupants and renames under nicks that are
+  no resourcepart are not shown.
+
 ## 1.3.0-beta4 — 2026-11-21
 
 The 1.3 line's fourth beta: our namespaces move to

@@ -230,6 +230,10 @@ history → the subject (always, even empty) → live traffic.
   and XEP-0045's types (not-acceptable is cancel there). A presence without
   `<x muc/>` from outside is kicked (110 307 333). A join again from a
   joined session is a full resync.
+- The nick the backend's `admit` gives is the occupant's; when it is no
+  valid nick (a resourcepart) the join is refused not-acceptable, never
+  taken under the nick asked. Nicks of occupants shown without a session,
+  of `set_nick` answers and of renames must be valid nicks too.
 - Same bare JID, same nick, several sessions; groupchat goes to all.
 - Reflection keeps the client's id, adds `<stanza-id by=room>` (the archive
   id), `<occupant-id/>` and XEP-0172 `<nick/>`; it strips the client's

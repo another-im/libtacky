@@ -74,6 +74,31 @@ test mucservice-a-reserved-nick-is-given-with-210 {a member whose nick the backe
     list [attr $self from] [codes $self]
 } -result {r1@muc.example.test/Montague {110 210}}
 
+test mucservice-a-reserved-nick-that-is-no-resourcepart-refuses-the-join {a member whose reserved nick is not a valid nick (an unassigned code point) is refused not-acceptable whatever nick it asks, and never takes the nick it asked (another member's)} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test member -nick [format "M%c" 0x378]
+    set e [lindex [enter $ROMEO Juliet] 0]
+    set ok [lindex [enter $JULIET Juliet] end-1]
+    list [condition $e] [attr $e type] [codes $ok] [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result {{cancel not-acceptable} error 110 Juliet}
+
+test mucservice-a-join-under-a-nick-an-occupant-shown-holds-is-a-conflict {the first join of a room under the nick of an occupant the backend shows without a session is a conflict, not a second occupant under that nick} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:7 {nick Bob jid 7@remote.example affiliation member}
+    set e [lindex [enter $ROMEO bob] 0]
+    list [condition $e] [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result {{cancel conflict} {}}
+
+test mucservice-an-occupant-shown-under-an-invalid-nick-is-left-out {an occupant the backend shows (on the first join or by a notify) under a nick that is no resourcepart is not shown, and a rename to one is not taken} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:7 [list nick [format "B%c" 0x378] jid 7@remote.example]
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:8 {nick Ann jid 8@remote.example}
+    set a [brief [enter $ROMEO Romeo]]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 tg:9 [list nick [format "C%c" 0x1100]]
+    tacky::xmpp::mucservice notify $::H nick_changed $R1 tg:8 [format "A%c" 0x378]
+    list $a [gather] [lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]]
+} -result {{{presence {} r1@muc.example.test/Ann romeo@example.test/a} {presence {} r1@muc.example.test/Romeo romeo@example.test/a 110} {message groupchat r1@muc.example.test romeo@example.test/a subject}} {} {Ann Romeo}}
+
 test mucservice-a-non-anonymous-room-says-100-and-shows-real-jids {in a non-anonymous room the self-presence carries 100 and every occupant's item its real JID; in a semi-anonymous one a participant sees no JID} {*}$common -body {
     up
     enter $JULIET Juliet
