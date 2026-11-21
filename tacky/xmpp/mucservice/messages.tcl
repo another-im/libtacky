@@ -58,8 +58,8 @@ proc ::tacky::xmpp::mucservice::MessageGuard {H node script} {
     set code [catch {uplevel 1 $script} msg opts]
     if {$code != 1} return
     if {[::tacky::xmpp::fail::is $opts]} {
-        lassign [::tacky::xmpp::fail::args $opts] cond type text
-        Bounce $H $node $cond $text $type
+        lassign [FailArgs $opts] cond type text app uri
+        Bounce $H $node $cond $text $type $uri
         return
     }
     return -options $opts $msg

@@ -180,7 +180,7 @@ proc ::tacky::xmpp::mucservice::Getd {d key {default ""}} {
 
 proc ::tacky::xmpp::mucservice::Fail {cond args} {
     return -code error -errorcode [list TACKY XMPP FAIL $cond \
-        [Getd $args -type] [Getd $args -text] [Getd $args -app]] \
+        [Getd $args -type] [Getd $args -text] [Getd $args -app] [Getd $args -uri]] \
         [expr {[Getd $args -text] ne "" ? [Getd $args -text] : $cond}]
 }
 
@@ -285,14 +285,31 @@ proc ::tacky::xmpp::mucservice::Seconds {s round} {
 }
 
 # The <error/> of a stanza answer.
-proc ::tacky::xmpp::mucservice::ErrorNode {cond type text {by ""}} {
+# The <error/> of a stanza answer. gone and redirect carry the new address
+# as the condition element's own text (RFC 6120 8.3.3.5, 8.3.3.14): URI,
+# or TEXT when no URI is given (then no <text/>).
+proc ::tacky::xmpp::mucservice::ErrorNode {cond type text {by ""} {uri ""}} {
     variable NS_STANZAS
+    if {$cond in {gone redirect} && $uri eq ""} {
+        set uri $text
+        set text ""
+    }
     set attrs [list -type $type]
     if {$by ne ""} { lappend attrs -by $by }
     j error {*}$attrs {
-        j $cond -ns $NS_STANZAS
+        if {$cond in {gone redirect} && $uri ne ""} {
+            j $cond -ns $NS_STANZAS -body $uri
+        } else {
+            j $cond -ns $NS_STANZAS
+        }
         if {$text ne ""} { j text -ns $NS_STANZAS -body $text }
     }
+}
+
+# {condition type text app uri} of a caught `fail` (OPTS its options).
+proc ::tacky::xmpp::mucservice::FailArgs {opts} {
+    set ec [dict get $opts -errorcode]
+    list [lindex $ec 3] [lindex $ec 4] [lindex $ec 5] [lindex $ec 6] [lindex $ec 7]
 }
 
 proc ::tacky::xmpp::mucservice::TypeOf {cond {type ""}} {
@@ -303,11 +320,11 @@ proc ::tacky::xmpp::mucservice::TypeOf {cond {type ""}} {
 
 # A message NODE refused: an error message back to its sender, from where
 # it went, with its id (XEP-0045 7.4 and RFC 6120 8.3).
-proc ::tacky::xmpp::mucservice::Bounce {H node cond {text ""} {type ""}} {
+proc ::tacky::xmpp::mucservice::Bounce {H node cond {text ""} {type ""} {uri ""}} {
     if {[Attr $node type] eq "error"} return
     set attrs [list -type error -to [Attr $node from] -from [Attr $node to]]
     if {[Attr $node id] ne ""} { lappend attrs -id [Attr $node id] }
-    set e [ErrorNode $cond [TypeOf $cond $type] $text [jid bare [Attr $node to]]]
+    set e [ErrorNode $cond [TypeOf $cond $type] $text [jid bare [Attr $node to]] $uri]
     Send $H [j [dict get $node tag] {*}$attrs { j #as-is $e }]
 }
 
@@ -359,7 +376,7 @@ proc ::tacky::xmpp::mucservice::Norm {r} {
         if {![dict exists $r value]} { dict set r value "" }
         return $r
     }
-    foreach k {condition type text} { if {![dict exists $r $k]} { dict set r $k "" } }
+    foreach k {condition type text uri} { if {![dict exists $r $k]} { dict set r $k "" } }
     if {![dict exists $::tacky::xmpp::fail::Conditions [dict get $r condition]]} { dict set r condition undefined-condition }
     return $r
 }
@@ -383,7 +400,7 @@ proc ::tacky::xmpp::mucservice::Answer {t res} {
 proc ::tacky::xmpp::mucservice::V {H method args} {
     set r [Call $H $method {*}$args]
     if {[dict get $r ok]} { return [dict get $r value] }
-    Fail [dict get $r condition] -type [dict get $r type] -text [dict get $r text]
+    Fail [dict get $r condition] -type [dict get $r type] -text [dict get $r text] -uri [dict get $r uri]
 }
 
 # A synchronous backend made a BACKEND prefix (`sync`).
@@ -394,8 +411,8 @@ proc ::tacky::xmpp::mucservice::Sync {cmd method args} {
     if {$code == 0} {
         set r [dict create ok 1 value $v]
     } elseif {[::tacky::xmpp::fail::is $opts]} {
-        lassign [::tacky::xmpp::fail::args $opts] cond type text
-        set r [dict create ok 0 condition $cond type $type text $text]
+        lassign [FailArgs $opts] cond type text app uri
+        set r [dict create ok 0 condition $cond type $type text $text uri $uri]
     } elseif {[lrange [Getd $opts -errorcode] 0 2] eq {TACKY COMPONENT FAIL}} {
         lassign [lrange [dict get $opts -errorcode] 3 5] cond type text
         set r [dict create ok 0 condition $cond type $type text $text]
@@ -451,7 +468,11 @@ proc ::tacky::xmpp::mucservice::IqGuard {H req script} {
     if {$code != 1} return
     if {![Live $H]} return
     if {[::tacky::xmpp::fail::is $opts]} {
-        lassign [::tacky::xmpp::fail::args $opts] cond type text app
+        lassign [FailArgs $opts] cond type text app uri
+        if {$cond in {gone redirect}} {
+            catch {::tacky::xmpp::component::Respond $H $req error [ErrorNode $cond [TypeOf $cond $type] $text "" $uri]}
+            return
+        }
         set o [list -text $text]
         if {$type ne ""} { lappend o -type $type }
         if {$app ne ""} { lappend o -app $app }
