@@ -42,6 +42,10 @@ Security
   a decline with any text to any JID.
 - mucservice: a message carries at most 5 invites (more is
   policy-violation), where one stanza made the room send any number.
+- mucservice: a client's XEP-0425 `<moderated/>` is stripped, also inside
+  its own `<retract/>`, and a `<subject/>` beside a body is dropped, where
+  a self-retraction could claim an owner's moderation and a member without
+  the subject right could reflect a subject.
 
 ## 1.3.0-beta4 — 2026-11-21
 

@@ -10,6 +10,9 @@
 namespace eval ::tacky::xmpp::mucservice {}
 
 # What a client may not say for the room: removed before reflection.
+# KEEPNICK 1: the backend's own stanza, whose XEP-0172 nick and XEP-0425
+# moderation are its word; a client's are never taken (a moderation is the
+# room's, also inside a <retract/>).
 proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_SID
     variable NS_OCC
@@ -17,6 +20,8 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_HATS
     variable NS_NICK
     variable NS_DELAY
+    variable NS_MODERATE
+    variable NS_RETRACT
     set out {}
     foreach c $kids {
         set ns [dict get $c ns]
@@ -25,6 +30,14 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
         if {$ns in [list $NS_OCC $NS_USER $NS_HATS]} continue
         if {$ns eq $NS_NICK && !$keepnick} continue
         if {$tag eq "delay" && $ns eq $NS_DELAY} continue
+        if {!$keepnick} {
+            if {$ns eq $NS_MODERATE} continue
+            if {$tag eq "retract" && $ns eq $NS_RETRACT} {
+                dict set c children [lmap g [dict get $c children] {
+                    expr {[dict get $g ns] eq $NS_MODERATE ? [continue] : $g}
+                }]
+            }
+        }
         lappend out $c
     }
     return $out
@@ -69,8 +82,9 @@ proc ::tacky::xmpp::mucservice::RetractFallback {node} {
 }
 
 # The children KIDS of a groupchat of KIND as the room reflects them: a
-# <retract/> only in a retraction, and a retraction's body (a fallback
-# for clients without XEP-0424) the room's own words, never the client's.
+# <retract/> only in a retraction, a <subject/> only in a subject change,
+# and a retraction's body (a fallback for clients without XEP-0424) the
+# room's own words, never the client's.
 proc ::tacky::xmpp::mucservice::KindStrip {kind kids} {
     variable NS_RETRACT
     variable NS_FALLBACK
@@ -80,6 +94,7 @@ proc ::tacky::xmpp::mucservice::KindStrip {kind kids} {
         set ns [dict get $c ns]
         set tag [dict get $c tag]
         if {$tag eq "retract" && $ns eq $NS_RETRACT && $kind ne "retract"} continue
+        if {$tag eq "subject" && $ns in {"" jabber:client jabber:component:accept} && $kind ne "subject"} continue
         if {$kind eq "retract"} {
             if {$tag eq "body" && $ns in {"" jabber:client jabber:component:accept}} { set body 1; continue }
             if {$tag eq "fallback" && $ns eq $NS_FALLBACK && [Attr $c for] eq $NS_RETRACT} continue

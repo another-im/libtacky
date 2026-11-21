@@ -365,6 +365,20 @@ test mucservice-a-body-beside-a-retract-needs-the-right-to-speak {a visitor's gr
         [lmap a [tacky::xmpp::mucservice::mem archive $::M $R1] { dict get $a kind }]
 } -result [list {{message error r1@muc.example.test romeo@example.test/a}} {auth forbidden} SPAM 0 1 {{This message was retracted.}} {message message retract}]
 
+test mucservice-a-client-claims-no-moderation-and-no-subject-beside-a-body {a self-retraction carrying <moderated by=room/owner/> is reflected without it, as is a top-level one; a participant's body with a <subject/> is a message reflected without the subject, and the room's subject stays} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set sj [sid [lindex [say $JULIET mine j1] 0]]
+    set mod "<moderated xmlns='urn:xmpp:message-moderate:1' by='$R1/Boss'/>"
+    xml "<message type='groupchat' from='$JULIET' to='$R1' id='x1'><retract xmlns='urn:xmpp:message-retract:1' id='$sj'>$mod</retract>$mod</message>"
+    set r [lindex [to [gather] $ROMEO] 0]
+    set m [lindex [to [say $JULIET hello j2 "<subject>Hijacked</subject>"] $ROMEO] 0]
+    set j [enter ann@example.test/c Ann]
+    list [xsearch $r retract -get @id] [llength [xsearch $r retract moderated]] [llength [xsearch $r moderated]] \
+        [xsearch $m body -get body] [llength [xsearch $m subject]] [xsearch [lindex $j end] subject -get body]
+} -result {1 0 0 hello 0 {}}
+
 # -- private messages and invites -------------------------------------------------------------
 
 test mucservice-private-messages-follow-allowpm {a private message to room/nick is not-acceptable while the room allows none; with allowpm anyone it reaches the occupant's sessions from room/<sender's nick>} {*}$common -body {

@@ -241,7 +241,9 @@ history → the subject (always, even empty) → live traffic.
 - Same bare JID, same nick, several sessions; groupchat goes to all.
 - Reflection keeps the client's id, adds `<stanza-id by=room>` (the archive
   id), `<occupant-id/>` and XEP-0172 `<nick/>`; it strips the client's
-  occupant-id, stanza-id by the room, muc#user, hats, nick and delay.
+  occupant-id, stanza-id by the room, muc#user, hats, nick, delay and any
+  XEP-0425 `<moderated/>` (also inside a `<retract/>`: a moderation is the
+  room's), and a `<subject/>` beside a body (a subject change has none).
   Visitors may react, mark and type, not speak; a member without a session
   may post; anyone else not-acceptable.
 - Real JIDs (presence `<item jid/>`, the muc#admin role lists) go to a
