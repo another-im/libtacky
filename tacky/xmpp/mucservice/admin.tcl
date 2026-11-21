@@ -442,6 +442,9 @@ proc ::tacky::xmpp::mucservice::VCardGetting {H req room} {
         tacky::xmpp::component reply $H $req [j vCard -ns $NS_VCARD {
             if {[Getd $info name] ne ""} { j FN -body [Getd $info name] }
             if {[Getd $info description] ne ""} { j DESC -body [Getd $info description] }
+            if {[Getd $info url] ne ""} { j URL -body [Getd $info url] }
+            # the backend's own vCard fields
+            foreach n [Getd $info vcard] { if {![catch {dict get $n tag}]} { j #as-is $n } }
             if {[Getd $av data] ne ""} {
                 j PHOTO { j TYPE -body [Getd $av type image/png]; j BINVAL -body [Getd $av data] }
             }
