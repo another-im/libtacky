@@ -33,7 +33,7 @@
 # manifest.json says what the tree is: version, commit, describe, platform,
 # abi (embed/tacky.h's TACKY_ABI_VERSION), wire (schema/tacky.schema.json's
 # version), the build switches (MEDIA_BACKEND, CARGO_PROFILE, WITH_*, the
-# protocols) and where each part lies. A front-end pins version, abi and
+# protocols, the rustc) and where each part lies. A front-end pins version, abi and
 # wire (anotherim-js: LIBTACKY_VERSION, LIBTACKY_PREBUILT).
 #
 # `dist` stays what it has always been, the archive alone (dist/libtacky.a,
@@ -72,10 +72,14 @@ RELEASE_LIBS_PRIVATE_linux   := -lpthread -ldl -lz -lm -lrt
 RELEASE_LIBS_PRIVATE_windows := -lws2_32 -ladvapi32 -lcrypt32 -lnetapi32 -luserenv -liphlpapi -lbcrypt -lncrypt -lwinpthread -lssp -lntdll
 RELEASE_LIBS_PRIVATE_android := -ldl -lz -lm -llog
 
+# The Rust that built the archive's crates: a Linux host written in Rust
+# links its own std beside the archive's, which works when both are the one
+# toolchain (anotherim-js's build.rs says why), so the manifest says which.
+RELEASE_RUSTC := $(shell rustc --version 2>/dev/null)
 # The build switches the manifest records.
 RELEASE_SWITCHES = --build MEDIA_BACKEND=$(MEDIA_BACKEND) --build CARGO_PROFILE=release \
     $(foreach w,OMEMO OLM OTR MTPROTO MATRIXRTC OPENPGP MLS,--build WITH_$(w)=$(WITH_$(w))) \
-    --build 'PROTOCOLS=$(PROTOCOLS_REPORTED)'
+    --build 'PROTOCOLS=$(PROTOCOLS_REPORTED)' --build 'RUSTC=$(RELEASE_RUSTC)'
 RELEASE_STAGE_ARGS = --version '$(RELEASE_VERSION)' --commit '$(RELEASE_COMMIT)' \
     --describe '$(RELEASE_DESCRIBE)' --abi '$(RELEASE_ABI)' --wire '$(RELEASE_WIRE)'
 STAGE_PY = $(PYTHON3) $(TACKY_DIR)/tools/release/stage.py
