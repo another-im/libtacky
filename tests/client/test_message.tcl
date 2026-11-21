@@ -11291,6 +11291,42 @@ test message-forward-aesgcm-into-omemo-reuses-the-url \
             [dict get $row content caption]
     } -result {1 -1 0 omemo 1 {}}
 
+# A sealed file whose caption came as an encrypted message of its own,
+# folded into it (XEP-0367; anotherim-js #133): forwarded into an OMEMO chat
+# the caption rides inside the envelope as the original's words.
+test message-forward-omemo-file-folded-caption-goes-inside \
+    {an OMEMO file with a folded OMEMO caption forwards into an OMEMO chat with the caption as the inner body, inside the envelope} -constraints omemoBuilt \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo origin_id F1 \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]] \
+            [msg_msg timestamp 2100000 body "sealed words" encryption omemo \
+                attach_to F1 attached_ts 2000000]]
+        set ::_enc_seen {}
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+        }
+        fwd_stub_files
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
+        } finally {
+            fwd_unstub_files
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        }
+        set stanza [lindex [$::_client conn get_written] end]
+        set row [fwd_row bob@example.com]
+        lassign $::_enc_seen plain extra
+        set fwd [lsearch -inline -index 1 [lmap n $extra {list $n [dict get $n tag]}] forwarded]
+        list [string first "sealed words" [::tacky::core::xml::write $stanza]] \
+            [xsearch [lindex $fwd 0] message body -get body] \
+            [dict get $row content caption] [llength $::_fwd_up]
+    } -result {-1 {sealed words} {sealed words} 0}
+
 test message-forward-plain-body-drops-the-key \
     {ForwardPlainBody drops the share's aesgcm:// url and any other, keeps the words, and leaves a body without one alone} \
     {*}$msg_common -body {

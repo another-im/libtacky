@@ -18,6 +18,20 @@ Tests
   test_muc_hats checks the hue on the wearer's presence, a hat changed
   under its URI (title and hue on the presence again) and the destroy of
   a wearer's only hat.
+- `message forward` of a file keeps its caption: a caption attached to
+  the file (XEP-0367, folded into its row; ours too, from `send_file
+  -caption`) is what goes as the original's words inside <forwarded/>,
+  in the clear and inside an OMEMO envelope, and what the target row
+  shows under the file. Before, only the file went (anotherim-js #133).
+- `message forward` of an album (one row, several files) sends one
+  forward per file in their order, the caption with the last and the
+  original's ids on the first; before, only the first file went.
+
+Tests
+- Forwards of captioned files: a received file with its folded caption,
+  our own `send_file -caption`, a received album, and an OMEMO file whose
+  sealed caption goes inside the envelope (test_caption, test_message).
+
 - Calls across releases (tests/servers/crossversion.sh): another
   release's checkout runs a call peer (tests/servers/crossversion/peer.tcl
   in its own image, on its own library) and this tree's

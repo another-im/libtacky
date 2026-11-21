@@ -10535,7 +10535,41 @@ snit::type tacky_message {
         # A forward of a forward names the original's author, date and ids,
         # not whoever forwarded it last (ForwardOfForward).
         set header [$self ForwardOfForward $row $header]
-        set share [ForwardShare $row]
+        # A file's caption is the row's words when one is attached to it
+        # (XEP-0367, folded by FoldCaption; or ours still waiting to go),
+        # as the view shows it (messagestore RowToDict): the row's own body
+        # is then the share's url or nothing (since 1.3.0; before, a
+        # captioned file forwarded without its caption, anotherim-js #133).
+        set caption [$messagestore captionText $opts(-chat) $row]
+        if {$caption ne ""} { set origBody $caption }
+        # An album, one row holding several files (since 1.3.0; before,
+        # only its first file went): one forward per file, in their order,
+        # the caption with the last, as send_album sends one file by one.
+        # The original's ids go with the first only, so a gateway forwarding
+        # natively forwards the original once.
+        set shares [ForwardShares $row]
+        if {[llength $shares] < 2} {
+            return [$self ForwardOne $target $header $origBody \
+                [lindex $shares 0] $intoMatrix]
+        }
+        set n [llength $shares]
+        set i 0
+        set ts ""
+        foreach share $shares {
+            incr i
+            set ts [$self ForwardOne $target $header \
+                [expr {$i == $n ? $origBody : ""}] $share $intoMatrix]
+            dict set header orig_id ""
+            dict set header orig_sid ""
+            dict set header orig_by ""
+        }
+        return $ts
+    }
+
+    # One forward of `forward`: $origBody with $share (a ForwardShares
+    # element, or {} for none) under $header, into $target. Answers the
+    # forwarded row's stamp.
+    method ForwardOne {target header origBody share intoMatrix} {
         if {$intoMatrix} {
             return [$client matrix Forward $target $header $origBody $share]
         }
@@ -17262,20 +17296,22 @@ proc ShareAttachments {att url} {
     return [list [dict replace $att url $url]]
 }
 
-# The share a forward carries on: the row's first attachment that has a url,
-# with every key a share dict is read by, or {} when the row has none. `kind`
-# and `duration` go with it, so a voice note forwards as a voice note, and so
+# The shares a forward carries on, one forward each (an album's files):
+# the row's attachments that have a url, in their order, each with every
+# key a share dict is read by; {} when the row has none. `kind` and
+# `duration` go with it, so a voice note forwards as a voice note, and so
 # does `path`: the local copy the target chat draws without fetching, and
 # what a forward re-uploads when the url cannot be reused.
-proc ForwardShare {row} {
+proc ForwardShares {row} {
     if {![dict exists $row attachments]} { return {} }
+    set out {}
     foreach att [dict get $row attachments] {
         if {[dict exists $att url] && [dict get $att url] ne ""} {
-            return [dict merge {url "" path "" type file name "" size "" mime "" \
+            lappend out [dict merge {url "" path "" type file name "" size "" mime "" \
                 thumb "" thumb_width 0 thumb_height 0 kind "" duration 0} $att]
         }
     }
-    return {}
+    return $out
 }
 
 # A forwarded body as it may go out in the clear: without the share's url

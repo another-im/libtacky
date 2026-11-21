@@ -176,6 +176,64 @@ namespace eval ::test::album_int {
             list [llength $texts] [llength [dict get [latest $JULIET $ROMEO] content attachments]]
         } -result {0 1}
 
+    # Forwarding a captioned file (anotherim-js #133): juliet forwards
+    # romeo's captioned picture back to him, in the clear and under OMEMO,
+    # and his album; romeo's forwarded rows carry the caption under the
+    # file, an album as one row per file with the caption under the last.
+    proc forwardAfter {acc chat mark} {
+        lmap m [dict get [[tacky client $acc] message messagestore get latest $chat] messages] {
+            if {[dict get $m timestamp] <= $mark || [dict getdef $m forward_from ""] eq ""} continue
+            if {[dict getdef $m content type ""] ne "media"} continue
+            if {[dict get [lindex [dict get $m content attachments] 0] url] eq ""} continue
+            set m
+        }
+    }
+    test album-int-forward-keeps-the-caption \
+        {juliet forwards romeo's captioned picture back, in the clear and under OMEMO, and his album: his forwarded rows carry the caption, an album one row per file with the caption under the last} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            lassign [files 2] a b
+            set out {}
+            foreach omemo {0 1} {
+                [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
+                [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
+                set ::test::album_int::mark [expr {[clock microseconds] - 200000}]
+                tacky message send_file -acc $ROMEO -chat $JULIET -path $a -caption "fwd words $omemo"
+                set ::test::album_int::cap "fwd words $omemo"
+                until {[albumAfter $::test::album_int::JULIET $::test::album_int::ROMEO \
+                    $::test::album_int::mark $::test::album_int::cap] ne ""} 60000
+                set src [albumAfter $JULIET $ROMEO $::test::album_int::mark "fwd words $omemo"]
+                set ::test::album_int::mark [clock microseconds]
+                tacky message forward -acc $JULIET -chat $ROMEO \
+                    -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $src timestamp]] -to $ROMEO
+                until {[llength [forwardAfter $::test::album_int::ROMEO $::test::album_int::JULIET \
+                    $::test::album_int::mark]] > 0} 60000
+                set r [lindex [forwardAfter $ROMEO $JULIET $::test::album_int::mark] 0]
+                lappend out [list [dict get $r encryption] [dict get $r content caption] [dict get $r forward_from]]
+            }
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+            [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+            set ::test::album_int::mark [expr {[clock microseconds] - 200000}]
+            tacky message send_album -acc $ROMEO -chat $JULIET \
+                -files [list [dict create path $a] [dict create path $b]] -caption "fwd album"
+            until {[set r [albumAfter $::test::album_int::JULIET $::test::album_int::ROMEO \
+                        $::test::album_int::mark "fwd album"]] ne ""
+                && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
+                    dict get $x url }] ""]] == 2} 60000
+            set src [albumAfter $JULIET $ROMEO $::test::album_int::mark "fwd album"]
+            set ::test::album_int::mark [clock microseconds]
+            tacky message forward -acc $JULIET -chat $ROMEO \
+                -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $src timestamp]] -to $ROMEO
+            until {[llength [forwardAfter $::test::album_int::ROMEO $::test::album_int::JULIET \
+                $::test::album_int::mark]] == 2} 60000
+            set rows [lsort -integer -index 0 [lmap m [forwardAfter $ROMEO $JULIET $::test::album_int::mark] {
+                list [dict get $m timestamp] [dict get $m content caption] [llength [dict get $m content attachments]]
+            }]]
+            lappend out [lmap x $rows { lrange $x 1 end }]
+        } -result [list [list {} {fwd words 0} $::test::album_int::ROMEO] \
+            [list omemo {fwd words 1} $::test::album_int::ROMEO] {{{} 1} {{fwd album} 1}}]
+
     # The picture's thumbnail inline as a data: URI as well (since 1.2.5,
     # what Dino and Kaidan draw): in the clear beside the cid: one, and
     # inside the OMEMO 2 envelope with nothing of it beside the ciphertext;

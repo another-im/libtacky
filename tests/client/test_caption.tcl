@@ -301,3 +301,83 @@ test caption-reply-kind-album \
         ReplyMedia [dict create retracted 0 body "" sticker 0 attachments [list \
             [dict create mime image/jpeg url u1] [dict create mime video/mp4 url u2]]] trip
     } -result {album trip}
+
+# Forwarding a captioned file (anotherim-js #133): the caption is a row of
+# its own folded into the file's, so the file's own body is its url or
+# nothing; the forward takes the caption, as the view shows it, inside
+# <forwarded/>, and the target row shows it under the file.
+proc cap_fwd_inner {stanza} {
+    xsearch $stanza forwarded -ns urn:xmpp:forward:0 message body -get body
+}
+
+test caption-forward-received-file-keeps-its-caption \
+    {a received file with a folded caption forwards with the caption inside <forwarded/> and under the target row's file} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid carol@example.com -value 0
+        $::_client conn feed [cap_announce F10 S10]
+        $::_client conn feed [cap_source F10 S10 https://up.example/IMG_10.jpg]
+        $::_client conn feed [cap_caption C10 F10 "the roof at dawn"]
+        set ts [dict get [lindex [cap_rows bob@example.com] 0] timestamp]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -to carol@example.com
+        set out [cap_written]
+        set row [lindex [cap_rows carol@example.com] 0]
+        set back [$::_client message ParseMessage [dict replace [lindex $out 0] attrs \
+            [dict merge [dict get [lindex $out 0] attrs] [list from $acc/res]]] \
+            -chat_jid $acc -timestamp 9000000 -server_id ""]
+        list [llength $out] [cap_fwd_inner [lindex $out 0]] [xsearch [lindex $out 0] body -get body] \
+             [dict get $row content caption] \
+             [dict get [lindex [dict get $row content attachments] 0] url] \
+             [dict get $back body]
+    } -result {1 {the roof at dawn} https://up.example/IMG_10.jpg {the roof at dawn} https://up.example/IMG_10.jpg {the roof at dawn}}
+
+test caption-forward-own-file-keeps-its-caption \
+    {our own file sent with -caption forwards with that caption} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client omemo set_enabled -jid carol@example.com -value 0
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/own.jpg -name own.jpg -mime image/jpeg -caption "mine, with words"]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -to carol@example.com
+        set out [cap_written]
+        list [llength $out] [cap_fwd_inner [lindex $out 0]] \
+             [dict get [lindex [cap_rows carol@example.com] 0] content caption]
+    } -result {1 {mine, with words} {mine, with words}}
+
+test caption-forward-album-sends-every-file \
+    {a received album (one row, two files, a folded caption) forwards as one forward per file, the caption with the last, the original's id on the first only} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid carol@example.com -value 0
+        $::_client conn feed [j message -type chat -id A11 -from bob@example.com/pc {
+            foreach {fsid name} {S11a one.jpg S11b two.jpg} {
+                j file-sharing -ns urn:xmpp:sfs:0 -id $fsid {
+                    j file -ns urn:xmpp:file:metadata:0 {
+                        j name -body $name
+                        j media-type -body image/jpeg
+                        j size -body 1234
+                        j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $::HASH
+                    }
+                }
+            }
+            j store -ns urn:xmpp:hints
+        }]
+        $::_client conn feed [cap_source A11 S11a https://up.example/one.jpg]
+        $::_client conn feed [cap_source A11 S11b https://up.example/two.jpg]
+        $::_client conn feed [cap_caption C11 A11 "two of them"]
+        set src [lindex [cap_rows bob@example.com] 0]
+        $::_client conn clear
+        set ts [tacky message forward -acc $acc -chat bob@example.com \
+            -id [row_id $acc bob@example.com [dict get $src timestamp]] -to carol@example.com]
+        lassign [cap_written] f1 f2
+        set rows [lsort -integer -index 0 [lmap r [cap_rows carol@example.com] {
+            list [dict get $r timestamp] [dict get $r content caption] \
+                [lmap a [dict get $r content attachments] { dict get $a url }]
+        }]]
+        list [llength [dict get $src content attachments]] [llength [cap_written]] \
+             [cap_fwd_inner $f1] [cap_fwd_inner $f2] \
+             [xsearch $f1 forwarded -ns urn:xmpp:forward:0 message -get @id] \
+             [xsearch $f2 forwarded -ns urn:xmpp:forward:0 message -get @id] \
+             [lmap r $rows { lrange $r 1 end }] \
+             [expr {$ts == [lindex $rows end 0]}]
+    } -result {2 2 https://up.example/one.jpg {two of them} A11 {} {{{} https://up.example/one.jpg} {{two of them} https://up.example/two.jpg}} 1}
