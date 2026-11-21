@@ -1379,16 +1379,22 @@ tacky-media-testnull: tacky-media
 ##   afresh as `tacky-media` makes it. libtacky.a merges the same binding
 ##   (the Makefile). Nothing on another build, where it would put this
 ##   binding in place of the one linked against libtackymedia.
+## webrtc-lib: the library alone, WEBRTC_SO, without the binding for the
+##   machine's Tcl 9 (release.mk's release-build: a package needs no system
+##   Tcl)
 WEBRTC_SO ?= $(TACKY_DIR)/dist/libtackymedia_webrtc.so
+.PHONY: webrtc-lib
 ifeq ($(MEDIA_WEBRTC),)
-webrtc:
-	@echo "webrtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not webrtc"
+webrtc webrtc-lib:
+	@echo "$@: MEDIA_BACKEND is $(MEDIA_BACKEND), not webrtc"
 else
-webrtc:
+webrtc-lib:
 	$(TACKY_MEDIA_MAKE) webrtc
 	mkdir -p $(dir $(WEBRTC_SO))
 	cp -f $(TACKY_MEDIA_BUILD)/webrtc/libtackymedia_webrtc.so $(WEBRTC_SO).new && mv -f $(WEBRTC_SO).new $(WEBRTC_SO)
 	$(TACKY_MEDIA_MAKE) webrtc-verify
+
+webrtc: webrtc-lib
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(TACKY_MEDIA_DIR)/include \
 	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/media.c -ldl $(TCL9_STUB)

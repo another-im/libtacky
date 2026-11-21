@@ -105,7 +105,7 @@ release-build:
 	$(MAKE) $(TACKYD_OBJ)
 	$(CXX) -o $(RELEASE_TACKYD) $(TACKYD_OBJ) $(RELEASE_LIB) -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
 	strip -s $(RELEASE_TACKYD)
-	$(if $(MEDIA_WEBRTC),$(MAKE) webrtc)
+	$(if $(MEDIA_WEBRTC),$(MAKE) webrtc-lib)
 	$(if $(filter 1,$(WASM)),$(MAKE) -f $(TACKY_DIR)/platforms/wasm.mk TACKY_DIR=$(TACKY_DIR) WASM_OUT=$(RELEASE_WASM) WASM_PROFILE=release wasm)
 
 ## release: the release packages and their SHA256SUMS in dist/release/ (the
