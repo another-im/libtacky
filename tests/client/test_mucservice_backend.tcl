@@ -148,4 +148,12 @@ test mucservice-mam-full-text-search-goes-to-the-backend {a room whose features 
         [dict get [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M history] end] 3] text]
 } -result {1 {1 3} AP}
 
+test mucservice-an-invite-the-backend-delivered-is-not-relayed {an invite answer {delivered 1} (the backend reached the invitee itself) keeps the service from relaying it, as {relay 0} does} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1 invite_delivered 1}
+    enter $ROMEO Romeo
+    xml "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='9@$::D'/></x></message>"
+    list [llength [gather]] [llength [tacky::xmpp::mucservice::mem calls $::M invite]]
+} -result {0 1}
+
 cleanupTests

@@ -446,6 +446,7 @@ proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason {ctx 
     set r [R $m $room]
     set answer {}
     if {[G $r {info invite_relay} 1] eq "0"} { set answer {relay 0} }
+    if {[G $r {info invite_delivered} 0]} { set answer {delivered 1} }
     if {[G $r {info invite_to}] ne ""} { set answer [dict create to [G $r {info invite_to}]] }
     if {[G $r {info membersonly} 0] && ![dict exists $r members [Bare $invitee]]} {
         dict set M($m) rooms $room members [Bare $invitee] [dict create affiliation member nick "" reason ""]

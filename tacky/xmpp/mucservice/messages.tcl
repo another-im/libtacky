@@ -433,9 +433,10 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
         set to [Bare [Attr $i to]]
         set reason [xsearch $i reason -get body]
         set v [V $H invite $room [dict get $who mid] $to $reason {*}[Cx $H from $from]]
-        # the backend may deliver it itself ({relay 0}) or name where it goes ({to JID})
+        # the backend may deliver it itself ({relay 0}, {delivered 1}) or name where it goes ({to JID})
         if {[catch {dict size $v}]} { set v {} }
         if {[dict exists $v relay] && [string is false -strict [dict get $v relay]]} continue
+        if {[string is true -strict [AnswerKey $v delivered]]} continue
         if {[Bare [Getd $v to]] ne ""} { set to [Bare [dict get $v to]] }
         set pw [xsearch $node x -ns $NS_USER password -get body]
         Send $H [j message -from $room -to $to {
