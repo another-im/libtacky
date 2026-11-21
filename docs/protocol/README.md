@@ -89,6 +89,9 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/storage/0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
 | `https://ns.another.im/pie/0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
 | `https://ns.another.im/client-access/0` | A XEP-0494 client's sessions (resource, address, online or hibernated, since), push registrations and last address, from anotherim-server's mod_client_access | Implemented, client side (MOSTLY, under XEP-0494) | v1.1.8 | [client-access-0.md](client-access-0.md) |
+| `https://ns.another.im/muc2/0` | MUC2 rooms and channels: creation, update, destruction, the native join and leave, subscriptions, participants, summary, the space node's channel extension, invite extensions and preview (module `muc2`) | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's own docs/protocol/muc2-0.md (the service defines it; not copied here) |
+| `https://ns.another.im/muc2/perm/0` | A MUC2 room's permissions: the catalogue, a member's own permissions, a channel's overwrites (module `muc2`) | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's docs/protocol/muc2-perm-0.md |
+| `https://ns.another.im/muc2/policy/0` | A MUC2 service's creation policy form, read by `muc2 services` | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's docs/protocol/muc2-policy-0.md |
 
 ## Test-only
 
