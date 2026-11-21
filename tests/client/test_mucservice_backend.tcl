@@ -84,6 +84,16 @@ test mucservice-judge-backend-lets-the-backend-refuse-in-its-words {with -judge 
     list [xsearch $a error text -get body] [llength $b] [attr $l type] [xsearch $kick error text -get body]
 } -result {{CHAT_WRITE_FORBIDDEN: you may not write} 2 result {needs the right ban_users}}
 
+test mucservice-judge-backend-role-lists-are-for-the-room {with -judge backend a role list asked from outside the room (no session, no affiliation) is forbidden; an occupant's carries the nicks and no real JID in a semi-anonymous room} {*}$common -body {
+    up -judge backend
+    enter $ROMEO Romeo
+    enter $JULIET Juliet
+    set q "<query xmlns='$ADM'><item role='participant'/></query>"
+    set e [lindex [iq get stranger@evil.test/x $R1 $q] 0]
+    set l [lindex [iq get $JULIET $R1 $q] 0]
+    list [condition $e] [attr $l type] [xsearch [q $l] item -gather {@nick @jid}]
+} -result {{auth forbidden} result {{Romeo {}} {Juliet juliet@example.test/b}}}
+
 test mucservice-a-role-change-names-its-occupant-by-jid {a muc#admin role item with a jid and no nick names the occupant of that JID, as affiliation items do: a moderator's role none by JID kicks it} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner

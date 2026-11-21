@@ -167,6 +167,11 @@ namespace eval ::tacky::xmpp::mucservice {
     }
     # The recent messages' authors a room keeps (corrections, retractions).
     variable RECENT_MAX 500
+    # The invitations a room keeps for their declines, and for how long (s).
+    variable INVITED_MAX 500
+    variable INVITE_TTL 604800
+    # The invites one message may carry.
+    variable INVITES_MAX 5
 
     # H -> {backend B opts O saved {..} holds {viewer text ..}}
     variable Svc
@@ -308,10 +313,11 @@ proc ::tacky::xmpp::mucservice::Cx {H args} {
     list $args
 }
 
-# The room's key: the room (shared scope) or {viewer room} (user scope).
+# The room's key: {room} (shared scope) or {viewer room} (user scope),
+# a proper list either way (a localpart may hold a backslash or a brace).
 proc ::tacky::xmpp::mucservice::Ctx {H room viewer} {
     if {[Opt $H -scope] eq "user"} { return [list $viewer $room] }
-    return $room
+    return [list $room]
 }
 proc ::tacky::xmpp::mucservice::K {H room viewer} { list $H [Ctx $H $room $viewer] }
 proc ::tacky::xmpp::mucservice::RoomOf {k} { lindex [lindex $k 1] end }

@@ -12,6 +12,51 @@ Host-visible
   ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
   join_by_link` joins a known MUC2 room natively.
 
+Security
+- mucservice: a join whose nick the backend gives is not a valid nick is
+  refused not-acceptable instead of taking the nick asked (another
+  member's); a nick an occupant the backend shows holds is a conflict on
+  the room's first join too; occupants and renames under nicks that are
+  no resourcepart are not shown.
+- mucservice: who sees real JIDs (presence, muc#admin role lists) is the
+  backend's word per receiver, the member dict's new `sees_jids 1|0`, so
+  a moderator the backend withholds JIDs from no longer gets them; a
+  backend that says nothing keeps XEP-0045's rule. The memory backend's
+  `member -sees-jids`.
+- mucservice: XEP-0463's lists (every owner's, admin's and member's real
+  JID) go on a join to owners and admins only, not to any joiner that
+  asked with `<mav/>`; others get no `<mav until/>`.
+- mucservice: a groupchat with a body and a `<retract/>` is a message
+  that needs the right to speak (its `<retract/>` dropped), where a
+  visitor or a muted member spoke through it as a retraction; a
+  retraction's XEP-0424 fallback body is the room's own words.
+- mucservice: the authors of recent messages are kept by archive id and
+  by sender and client id, so a member that reuses another's message id
+  (or archive id) no longer blocks that member's corrections nor passes
+  the room's check for its own retraction of them.
+- mucservice: a `-context 1` backend's `moderate` hears the message's
+  author (CONTEXT `author`), so it can refuse a moderator's moderation
+  of a member who outranks it.
+- mucservice: a `<decline/>` is relayed only from someone the room
+  invited to their inviter, once, where any JID could make a room send
+  a decline with any text to any JID.
+- mucservice: a message carries at most 5 invites (more is
+  policy-violation), where one stanza made the room send any number.
+- mucservice: a client's XEP-0425 `<moderated/>` is stripped, also inside
+  its own `<retract/>`, and a `<subject/>` beside a body is dropped, where
+  a self-retraction could claim an owner's moderation and a member without
+  the subject right could reflect a subject.
+- mucservice: a shared-scope room whose localpart holds a backslash or a
+  brace is that room, where the service read its JID as a Tcl list and
+  asked the backend of another (or failed).
+- mucservice: under `-judge backend` the muc#admin role lists go to the
+  room's occupants and members only, with real JIDs as presence shows
+  them, where anyone got every occupant's nick and JID.
+- mucservice: 172 and 173 follow the room's anonymity after a
+  configuration (the backend's info), not the submitted whois, so a
+  backend that ignores whois no longer has the room tell everyone a false
+  "now semi-anonymous".
+
 ## 1.3.0-beta4 — 2026-11-21
 
 The 1.3 line's fourth beta: our namespaces move to

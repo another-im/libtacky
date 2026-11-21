@@ -172,6 +172,14 @@ test mucservice-owner-the-form-is-the-owners {muc#owner get gives the owner the 
     list [dict get $vals FORM_TYPE] [dict get $vals muc#roomconfig_roomname] [condition $e]
 } -result {http://jabber.org/protocol/muc#roomconfig {{Room One}} {auth forbidden}}
 
+test mucservice-owner-172-and-173-follow-what-the-room-became {a submitted whois the backend does not take changes no anonymity, so the status message is 104 alone, not 173} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {anonymity non lockwhois 1}
+    enter $OWNER Boss
+    set out [iq set $OWNER $R1 "<query xmlns='$OWN'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field><field var='muc#roomconfig_whois'><value>moderators</value></field></x></query>"]
+    lmap n $out { expr {[dict get $n tag] eq "message" ? [codes $n] : [continue]} }
+} -result 104
+
 test mucservice-owner-a-configuration-change-is-104-and-172 {a submitted form goes to the backend; every session gets the status message 104, with 172 when the room became non-anonymous, and the next disco says the new name} {*}$common -body {
     up
     enter $OWNER Boss
@@ -247,6 +255,21 @@ test mucservice-moderation-is-a-moderators-and-tombstones-the-message {a moderat
         [xsearch $r reason -get body] [dict get [lindex [tacky::xmpp::mucservice::mem archive $::M $R1] 0] kind]
 } -result [list {auth forbidden} {iq message message} 1 r1@muc.example.test/Boss 1 spam tombstone]
 
+test mucservice-moderation-tells-the-backend-the-author {with -context 1 the backend's moderate hears the message's author (from the recent messages, else its own author answer), and refuses in its words a moderator's moderation of a member who outranks it} {*}$common -body {
+    up -context 1
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $OWNER Boss
+    enter $JULIET Juliet
+    iq set $OWNER $R1 "<query xmlns='http://jabber.org/protocol/muc#admin'><item nick='Juliet' role='moderator'/></query>"
+    set so [sid [lindex [say $OWNER mine o1] 0]]
+    set sj [sid [lindex [say $JULIET hers j1] 0]]
+    set e [lindex [iq set $JULIET $R1 "<moderate xmlns='urn:xmpp:message-moderate:1' id='$so'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"] 0]
+    tacky::xmpp::mucservice::RSet [list $::H $R1] recent {}
+    set ok [iq set $OWNER $R1 "<moderate xmlns='urn:xmpp:message-moderate:1' id='$sj'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"]
+    list [condition $e] [xsearch $e error text -get body] [attr [lindex $ok 0] type] \
+        [lmap c [tacky::xmpp::mucservice::mem calls $::M moderate] { dict get [lindex $c end] author }]
+} -result {{auth forbidden} {That member outranks you.} result {owner@example.test juliet@example.test}}
+
 test mucservice-a-retraction-from-outside-is-the-rooms {notify retracted with -moderator sends the room's XEP-0425 retraction; with -mid the author's own XEP-0424 retraction from its occupant JID} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem remote $::M $R1 tg:9 {nick Ann jid 9@remote.example}
@@ -261,9 +284,10 @@ test mucservice-a-retraction-from-outside-is-the-rooms {notify retracted with -m
 
 # -- XEP-0463 -------------------------------------------------------------------------------------
 
-test mucservice-mav-sends-the-lists-when-the-version-is-another {a join with <mav since='old'/> gets the lists (owner, admin, member) with their version first and the version again in its self-presence's <mav until/>; asking with that version gets no lists} {*}$common -body {
+test mucservice-mav-sends-the-lists-when-the-version-is-another {an admin's join with <mav since='old'/> gets the lists (owner, admin, member) with their version first and the version again in its self-presence's <mav until/>; asking with that version gets no lists} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test admin
     set out [enter $ROMEO Romeo "<mav xmlns='urn:xmpp:muc:affiliations:1' since='old'/>"]
     set lists [lindex $out 0]
     set v [xsearch $lists x mav -get @until]
@@ -273,7 +297,18 @@ test mucservice-mav-sends-the-lists-when-the-version-is-another {a join with <ma
     set again [enter $ROMEO Romeo "<mav xmlns='urn:xmpp:muc:affiliations:1' since='$v'/>"]
     list [dict get $lists tag] [xsearch $lists x item -gather {@jid @affiliation}] \
         [expr {[xsearch $self x mav -get @until] eq $v}] [lsort -unique [lmap n $again { dict get $n tag }]]
-} -result {message {{juliet@example.test member} {owner@example.test owner}} 1 {message presence}}
+} -result {message {{juliet@example.test member} {owner@example.test owner} {romeo@example.test admin}} 1 {message presence}}
+
+test mucservice-mav-lists-go-only-to-who-may-read-them {a join with <mav/> by someone with no affiliation, by a member, or by an admin the backend says sees no JIDs gets no lists and no <mav until/> in its self-presence: the lists are real JIDs} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice::mem member $::M $R1 ann@example.test admin -sees-jids 0
+    set mav "<mav xmlns='urn:xmpp:muc:affiliations:1' since='old'/>"
+    lmap {full nick} [list $ROMEO Romeo $JULIET Juliet ann@example.test/c Ann] {
+        set out [to [enter $full $nick $mav] $full]
+        list [codes [lindex $out end-1]] [llength [lmap n $out { expr {[llength [xsearch $n x mav]] ? 1 : [continue]} }]]
+    }
+} -result {{110 0} {110 0} {110 0}}
 
 # -- XEP-0486 ---------------------------------------------------------------------------------------
 

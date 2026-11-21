@@ -64,6 +64,10 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
         } elseif {$role ne ""} {
             if {$role ni {moderator participant visitor}} { Fail bad-request -text "No such role." }
             if {![Judge $H] && [dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators see that list." }
+            # the backend judging: still nobody's from outside the room
+            if {[Judge $H] && ![dict get $me joined] && [dict get $me affiliation] in {none outcast}} {
+                Fail forbidden -text "Only the room's occupants see that list."
+            }
             dict for {mid e} [RGet $k occ] {
                 if {[dict get $e role] ne $role} continue
                 set it [list -role $role -affiliation [dict get $e affiliation] -nick [dict get $e nick]]
@@ -71,7 +75,8 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
                 if {$j eq ""} {
                     dict for {f s} [RGet $k sessions] { if {[dict get $s mid] eq $mid} { set j $f; break } }
                 }
-                if {$j ne ""} { lappend it -jid $j }
+                # a real JID only to whom presence would show it
+                if {$j ne "" && [SeesJid $k $from $mid]} { lappend it -jid $j }
                 lappend items [list $it ""]
             }
         } else {
@@ -245,6 +250,10 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
     if {[dict get $r ok] && [dict get $r value] ne "" && [Getd [dict get $r value] role] ne ""} {
         set role [dict get [dict get $r value] role]
     }
+    # who sees real JIDs follows the new standing
+    set sees ""
+    if {[dict get $r ok] && [dict get $r value] ne ""} { set sees [SeesKey [dict get $r value]] }
+    RSet $k [list occ $mid seesjids] $sees
     RSet $k [list occ $mid affiliation] $aff
     RSet $k [list occ $mid role] $role
     Broadcast $H $k $mid -actor $actor -reason $reason
@@ -254,10 +263,16 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
 
 # The version of the owner, admin and member lists (SHA-256 over the sorted
 # "jid NUL affiliation" lines, 16 hex digits); when SINCE is another, the
-# lists to TO first. Returns the version.
+# lists to TO first. Returns the version, "" when TO may not read the lists
+# (they are real JIDs): only an owner or an admin may (the backend's
+# affiliations answer under -judge backend), and none the backend said
+# sees no JIDs.
 proc ::tacky::xmpp::mucservice::Mav {H k to since} {
     variable NS_USER
     variable NS_MAV
+    set e [RGet $k [list occ [MidOf $k $to]]]
+    if {[Getd $e seesjids] eq "0"} { return "" }
+    if {![Judge $H] && [Getd $e affiliation] ni {owner admin}} { return "" }
     set r [Call $H affiliations [RoomOf $k] [Bare $to] {*}[Cx $H purpose mav from $to affiliation ""]]
     set list {}
     if {[dict get $r ok]} {
@@ -377,26 +392,27 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         }
         tacky::xmpp::component reply $H $req
         if {[dict size $values]} {
-            set codes {104}
-            if {[dict exists $values muc#roomconfig_whois]} {
-                set was [Getd $info anonymity semi]
-                set now [expr {[lindex [dict get $values muc#roomconfig_whois] 0] eq "anyone" ? "non" : "semi"}]
-                if {$was ne $now} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
-            }
-            ConfigChanged $H $k $codes
+            # 172/173 from what the room is now, not from what was asked
+            ConfigChanged $H $k {104} [Getd $info anonymity semi]
         }
     }
     Tidy $k
 }
 
 # The room's configuration changed: its info fetched again, and the status
-# message with CODES (104, 172, 173) to every session.
-proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes} {
+# message with CODES (104, 172, 173) to every session; WAS the anonymity
+# before the change, when known: 172 or 173 added when the new info's
+# differs.
+proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes {was ""}} {
     variable NS_USER
     if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
     set room [RoomOf $k]
     set r [Call $H room $room [ViewerOf $k] {*}[Cx $H purpose refresh from ""]]
-    if {[dict get $r ok]} { RSet $k info [dict get $r value] }
+    if {[dict get $r ok]} {
+        RSet $k info [dict get $r value]
+        set now [Getd [dict get $r value] anonymity semi]
+        if {$was ne "" && $now ne $was} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
+    }
     foreach to [Sessions $k] {
         Send $H [j message -type groupchat -from $room -to $to {
             j x -ns $NS_USER { foreach c $codes { j status -code $c } }

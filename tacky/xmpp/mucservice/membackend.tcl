@@ -17,9 +17,11 @@
 #       set_affiliation outcast answers {status T}; list_extra NODES:
 #       affiliations answers {items .. extra NODES}; author_defer 1: an
 #       unknown id's author is {defer 1}; post_pending 1: a message's post
-#       answers {pending TOKEN}, archived by nobody)
-#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
-#       an XMPP member's affiliation (none forgets it)
+#       answers {pending TOKEN}, archived by nobody; lockwhois 1: configure
+#       leaves the anonymity as it is)
+#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
+#       an XMPP member's affiliation (none forgets it); -sees-jids is its
+#       member dict's sees_jids (unset: the room's rule)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
 #       a remote member shown as an occupant without a session; no dict: gone
 #   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}
@@ -33,7 +35,9 @@
 #
 # Every room's archive takes the kinds message, correct, retract, subject
 # and reaction; a moderated message is replaced by its tombstone (the
-# room's XEP-0425 retraction) and the moderation archived beside it.
+# room's XEP-0425 retraction) and the moderation archived beside it; a
+# moderation of a message whose author (CONTEXT, -context 1) has a higher
+# affiliation than the moderator is forbidden.
 
 package require tacky::xmpp
 package require tacky::crypto
@@ -108,8 +112,15 @@ proc ::tacky::xmpp::mucservice::mem::MemberCmd {m room jid aff args} {
         dict unset M($m) rooms $room members $jid
         return
     }
-    dict set M($m) rooms $room members $jid [dict create affiliation $aff \
-        nick [G $args -nick] reason [G $args -reason]]
+    set e [dict create affiliation $aff nick [G $args -nick] reason [G $args -reason]]
+    if {[dict exists $args -sees-jids]} { dict set e sees_jids [dict get $args -sees-jids] }
+    dict set M($m) rooms $room members $jid $e
+}
+
+# The sees_jids of member record E, as a member dict's keys ({} unset).
+proc ::tacky::xmpp::mucservice::mem::Sees {e} {
+    if {[dict exists $e sees_jids]} { return [list sees_jids [dict get $e sees_jids]] }
+    return {}
 }
 
 proc ::tacky::xmpp::mucservice::mem::RemoteCmd {m room mid {info ""}} {
@@ -244,7 +255,7 @@ proc ::tacky::xmpp::mucservice::mem::M_admit {m room full nick x} {
     set e [G $r [list members $viewer]]
     set aff [G $e affiliation none]
     if {[G $e nick] ne ""} { set nick [dict get $e nick] }
-    dict create mid $viewer nick $nick affiliation $aff role [Role $r $viewer $aff] jid $full
+    dict create mid $viewer nick $nick affiliation $aff role [Role $r $viewer $aff] jid $full {*}[Sees $e]
 }
 
 proc ::tacky::xmpp::mucservice::mem::M_occupants {m room viewer} {
@@ -266,7 +277,7 @@ proc ::tacky::xmpp::mucservice::mem::M_member {m room viewer by key} {
         if {[dict exists $r members $key]} {
             set e [dict get $r members $key]
             return [dict create mid $key nick [G $e nick] jid $key affiliation [dict get $e affiliation] \
-                role [Role $r $key [dict get $e affiliation]]]
+                role [Role $r $key [dict get $e affiliation]] {*}[Sees $e]]
         }
         dict for {mid e} [dict get $r remote] {
             if {[Bare [G $e jid]] eq $key} { return [M_member $m $room $viewer mid $mid] }
@@ -367,14 +378,25 @@ proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
     dict create id $id
 }
 
+# The author of archive id ID, else of the latest message whose client id
+# (or origin-id) is ID, the asker's own first when CONTEXT names it.
 proc ::tacky::xmpp::mucservice::mem::M_author {m room id {ctx {}}} {
     set r [R $m $room]
-    foreach a [lreverse [dict get $r archive]] {
-        if {[dict get $a id] eq $id || [dict get $a cid] eq $id} { return [dict create mid [dict get $a mid]] }
-        foreach c [G [dict get $a stanza] children] {
-            if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { return [dict create mid [dict get $a mid]] }
-        }
+    foreach a [dict get $r archive] {
+        if {[dict get $a id] eq $id} { return [dict create mid [dict get $a mid]] }
     }
+    set asker [Bare [G $ctx from]]
+    set any ""
+    foreach a [lreverse [dict get $r archive]] {
+        set hit [expr {[dict get $a cid] eq $id}]
+        foreach c [G [dict get $a stanza] children] {
+            if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { set hit 1 }
+        }
+        if {!$hit} continue
+        if {$asker eq "" || [dict get $a mid] eq $asker} { return [dict create mid [dict get $a mid]] }
+        if {$any eq ""} { set any [dict get $a mid] }
+    }
+    if {$any ne ""} { return [dict create mid $any] }
     if {[G $r {info author_defer} 0]} { return {defer 1} }
     return {}
 }
@@ -387,7 +409,7 @@ proc ::tacky::xmpp::mucservice::mem::M_set_affiliation {m room actor jid aff rea
     if {$aff eq "none" && [G $e nick] eq ""} {
         dict unset M($m) rooms $room members $jid
     } else {
-        dict set M($m) rooms $room members $jid [dict create affiliation $aff nick [G $e nick] reason $reason]
+        dict set M($m) rooms $room members $jid [dict create affiliation $aff nick [G $e nick] reason $reason {*}[Sees $e]]
     }
     dict unset M($m) rooms $room roles $jid
     if {$aff eq "outcast" && [G $r {info ban_status}] ne ""} { return [dict create status [G $r {info ban_status}]] }
@@ -426,6 +448,7 @@ proc ::tacky::xmpp::mucservice::mem::M_configure {m room actor values} {
     dict for {var v} $values {
         set v [join $v \n]
         if {$var eq "muc#roomconfig_whois"} {
+            if {[G $M($m) [list rooms $room info lockwhois] 0]} continue
             dict set M($m) rooms $room info anonymity [expr {$v eq "anyone" ? "non" : "semi"}]
         } elseif {[dict exists $map $var]} {
             if {$var in {muc#roomconfig_publicroom muc#roomconfig_membersonly muc#roomconfig_moderatedroom
@@ -465,6 +488,13 @@ proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}
     # a moderator: an owner's or admin's affiliation, or the role given
     if {[G $r [list members $actor affiliation]] ni {owner admin} && [G $r [list roles $actor]] ne "moderator"} {
         Fail forbidden "Only a moderator may moderate."
+    }
+    # the author (CONTEXT, -context 1) may outrank the moderator
+    set author [G $ctx author]
+    set rank {owner 4 admin 3 member 2}
+    if {$author ne "" && $author ne $actor
+            && [dict getdef $rank [G $r [list members $author affiliation]] 1] > [dict getdef $rank [G $r [list members $actor affiliation]] 1]} {
+        Fail forbidden "That member outranks you."
     }
     set all [dict get $r archive]
     set i [Index $all $id]

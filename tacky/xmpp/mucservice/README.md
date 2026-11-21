@@ -112,9 +112,11 @@ backend does not have answers `feature-not-implemented`.
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
 JID; MID a member id, the prepared bare JID for an XMPP member or any
 string the backend picks for a remote member (a gateway's "tg:42"); a
-*member dict* is `{mid nick jid affiliation role hats}` (any key may be
-left out: affiliation none, the role from the affiliation, hats a list of
-`{uri title ?hue?}`).
+*member dict* is `{mid nick jid affiliation role hats sees_jids}` (any key
+may be left out: affiliation none, the role from the affiliation, hats a
+list of `{uri title ?hue?}`; `sees_jids 1|0` whether this member, as a
+receiver, is shown other occupants' real JIDs, and when left out the room's
+rule decides: a moderator, or anyone in a non-anonymous room).
 
 | method | answers | used for |
 |---|---|---|
@@ -125,7 +127,7 @@ left out: affiliation none, the role from the affiliation, hats a list of
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
 | `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
 | `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), `{pending TOKEN}` (answered later by notify `posted`), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
-| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot |
+| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot; ID is an archive id or a client's id (which several members may have used: answer the asker's, CONTEXT `from`, when it is one of them) |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
@@ -155,8 +157,10 @@ backend's own for it).
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
-`affiliations`, and `{from FULLJID}` for `post`, `invite`, `moderate` and
-`author`: why the
+`affiliations`, and `{from FULLJID}` for `post`, `invite` and `author`, and
+`{from FULLJID author MID}` for `moderate` (MID the message's author as
+the recent messages or `author` say, "" unknown: the backend judges the
+moderator against it and refuses in its words): why the
 room is asked, and the resource that asked (empty for `refresh`, the
 service's own look after a configuration change).
 
@@ -230,19 +234,48 @@ history → the subject (always, even empty) → live traffic.
   and XEP-0045's types (not-acceptable is cancel there). A presence without
   `<x muc/>` from outside is kicked (110 307 333). A join again from a
   joined session is a full resync.
+- The nick the backend's `admit` gives is the occupant's; when it is no
+  valid nick (a resourcepart) the join is refused not-acceptable, never
+  taken under the nick asked. Nicks of occupants shown without a session,
+  of `set_nick` answers and of renames must be valid nicks too.
 - Same bare JID, same nick, several sessions; groupchat goes to all.
 - Reflection keeps the client's id, adds `<stanza-id by=room>` (the archive
   id), `<occupant-id/>` and XEP-0172 `<nick/>`; it strips the client's
-  occupant-id, stanza-id by the room, muc#user, hats, nick and delay.
+  occupant-id, stanza-id by the room, muc#user, hats, nick, delay and any
+  XEP-0425 `<moderated/>` (also inside a `<retract/>`: a moderation is the
+  room's), and a `<subject/>` beside a body (a subject change has none).
   Visitors may react, mark and type, not speak; a member without a session
   may post; anyone else not-acceptable.
+- Real JIDs (presence `<item jid/>`, the muc#admin role lists) go to a
+  receiver whose member dict said `sees_jids 1`, never to one that said
+  `sees_jids 0`, whatever its role; a backend that says nothing gets
+  XEP-0045's rule (moderators, or everyone in a non-anonymous room). A
+  backend whose permission to see JIDs is not the moderator role (a
+  projected moderator that may kick but not see JIDs) says it per member:
+  this deviates from XEP-0045's "moderators see JIDs" on purpose.
+- A groupchat with a body is a message (or a correction) whatever else it
+  carries, and needs the right to speak; a `<retract/>` in it is dropped.
+  A retraction may carry XEP-0424's fallback body (marked `<fallback
+  for='urn:xmpp:message-retract:1'/>`), which the room replaces with its
+  own words.
 - Corrections and XEP-0424 retractions must be the author's (occupant id,
-  from the recent messages or the backend's `author`).
+  from the recent messages or the backend's `author`). The room's archive
+  id names its author; a client's id names only the sender's own
+  messages, since any member may pick the same id.
 - muc#admin: role changes need a moderator, moderator grants an admin, and
   nobody below an admin's or owner's affiliation touches their role;
   affiliation changes need an admin, and owner/admin changes an owner.
   Lists: affiliations to admins (members to members in a members-only
-  room), roles to moderators.
+  room), roles to moderators (under `-judge backend` to the room's
+  occupants and members, the JIDs in them as presence shows them). XEP-0463's lists on a join go to owners and
+  admins only (under `-judge backend`, as `affiliations` with purpose `mav`
+  answers), never to a receiver that said `sees_jids 0`; anyone else's
+  self-presence carries no `<mav until/>`, so its client asks muc#admin.
+- One message carries at most 5 `<invite/>`s (more: policy-violation,
+  none relayed).
+- A `<decline/>` is relayed only from a JID the room invited (an invite
+  the backend took, whoever delivered it) to the one who invited it, once
+  and within a week; any other is dropped without an answer.
 - MAM is at the room's bare JID only, for anyone who is not an outcast (a
   members-only room: its members).
 - Not here: MUC/Sub, XEP-0488 tokens, hats administration, registration,

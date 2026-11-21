@@ -31,7 +31,15 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     if {$role eq ""} { set role [DefaultRole $aff $info] }
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
         hats [Getd $m hats] last [clock milliseconds] virtual $virtual show "" status "" \
-        protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}]
+        protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
+        seesjids [SeesKey $m]
+}
+
+# A member dict's `sees_jids`: 1 or 0 as the backend says, "" when it says
+# nothing (the room's rule then: a moderator, or a non-anonymous room).
+proc ::tacky::xmpp::mucservice::SeesKey {m} {
+    if {![dict exists $m sees_jids]} { return "" }
+    expr {[string is true -strict [dict get $m sees_jids]] ? 1 : 0}
 }
 
 # The mid of session FULL in room K, "" for none.
@@ -42,10 +50,16 @@ proc ::tacky::xmpp::mucservice::MidOf {k full} {
 }
 
 # Whether the receiver TO (a session) may see occupant MID's real JID:
-# a non-anonymous room, a moderator, or its own.
+# its own always; else what the backend said of the receiver (its member
+# dict's sees_jids), and when it said nothing a non-anonymous room or a
+# moderator (XEP-0045's rule).
 proc ::tacky::xmpp::mucservice::SeesJid {k to mid} {
     set rmid [MidOf $k $to]
     if {$rmid eq $mid} { return 1 }
+    if {$rmid ne ""} {
+        set v [RGet $k [list occ $rmid seesjids]]
+        if {$v ne ""} { return $v }
+    }
     if {[Getd [RGet $k info] anonymity semi] eq "non"} { return 1 }
     if {$rmid ne "" && [RGet $k [list occ $rmid role]] eq "moderator"} { return 1 }
     return 0
@@ -245,8 +259,14 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     set a [V $H admit $room $from $nick [dict create password $password]]
     set mid [Getd $a mid $viewer]
     if {$mid eq ""} { set mid $viewer }
+    # the nick the backend gives is the member's, never the one asked
+    # instead: a reserved nick that is no resourcepart refuses the join
     set got [Getd $a nick $nick]
-    if {$got eq "" || ![NickOk $room $got]} { set got $nick }
+    if {$got eq ""} { set got $nick }
+    if {![NickOk $room $got]} {
+        Log $H warn "$room: the nick the backend gives $mid is not a valid nick; the join of $from refused"
+        Fail not-acceptable -text "Your nick in this room is not a valid nick."
+    }
     set e [Entry $a $info 0]
     dict set e nick $got
     set aff [dict get $e affiliation]
@@ -266,7 +286,7 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
                 set m2 [Getd $m mid]
                 if {$m2 eq "" || $m2 eq $mid || [Getd $m nick] eq ""} continue
                 if {[RGet $k [list occ $m2]] ne ""} continue
-                if {[Getd $m affiliation] eq "outcast"} continue
+                if {[Getd $m affiliation] eq "outcast" || ![NickOk $room [Getd $m nick]]} continue
                 set f [Fold [Getd $m nick]]
                 if {[RGet $k [list nicks $f]] ne ""} continue
                 RSet $k [list occ $m2] [Entry $m $info 1]
@@ -276,6 +296,9 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
         } else {
             Log $H info "occupants of $room: [dict get $r condition] [dict get $r text]"
         }
+        # an occupant the backend shows may hold the nick
+        set holder [RGet $k [list nicks [Fold $got]]]
+        if {$holder ne "" && $holder ne $mid} { Fail conflict -text "That nick is taken in this room." }
     }
     set resync [expr {[RGet $k [list sessions $from]] ne ""}]
     set old [RGet $k [list occ $mid]]
@@ -476,6 +499,9 @@ proc ::tacky::xmpp::mucservice::NickChange {H k from node new} {
     set r [V $H set_nick $room $mid $new]
     set got [Getd $r nick $new]
     if {$got eq ""} { set got $new }
+    if {![NickOk $room $got]} { Fail not-acceptable -text "That nick is not allowed here." }
+    set holder [RGet $k [list nicks [Fold $got]]]
+    if {$holder ne "" && $holder ne $mid} { Fail conflict -text "That nick is taken in this room." }
     Renamed $H $k $mid $got [expr {$got ne $new ? $from : ""}] [Attr $node id]
 }
 
@@ -487,6 +513,12 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
     if {$e eq ""} return
     set old [dict get $e nick]
     if {$old eq $new} return
+    # a nick that is no resourcepart, or another's, is not taken
+    set holder [RGet $k [list nicks [Fold $new]]]
+    if {![NickOk [RoomOf $k] $new] || ($holder ne "" && $holder ne $mid)} {
+        Log $H warn "[RoomOf $k]: $mid cannot be renamed to an invalid or taken nick"
+        return
+    }
     foreach to [Sessions $k] {
         set own [expr {[MidOf $k $to] eq $mid}]
         Send $H [OccPresence $H $k $mid $to -type unavailable -newnick $new \
@@ -518,7 +550,7 @@ proc ::tacky::xmpp::mucservice::Ensure {H k mid {m ""}} {
         if {![dict get $r ok] || [dict get $r value] eq ""} { return 0 }
         set m [dict get $r value]
     }
-    if {[Getd $m nick] eq "" || [Getd $m affiliation] eq "outcast"} { return 0 }
+    if {[Getd $m affiliation] eq "outcast" || ![NickOk [RoomOf $k] [Getd $m nick]]} { return 0 }
     set nick [Getd $m nick]
     set holder [RGet $k [list nicks [Fold $nick]]]
     if {$holder ne "" && $holder ne $mid} { return 0 }
@@ -608,6 +640,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             foreach f {jid affiliation role hats protected} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
+            if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }
             Broadcast $H $k $mid -codes [Getd $opts -codes]
         }
         affiliation_changed { AffiliationChanged $H $k {*}$pos $opts }

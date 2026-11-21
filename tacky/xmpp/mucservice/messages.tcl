@@ -10,6 +10,9 @@
 namespace eval ::tacky::xmpp::mucservice {}
 
 # What a client may not say for the room: removed before reflection.
+# KEEPNICK 1: the backend's own stanza, whose XEP-0172 nick and XEP-0425
+# moderation are its word; a client's are never taken (a moderation is the
+# room's, also inside a <retract/>).
 proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_SID
     variable NS_OCC
@@ -17,6 +20,8 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_HATS
     variable NS_NICK
     variable NS_DELAY
+    variable NS_MODERATE
+    variable NS_RETRACT
     set out {}
     foreach c $kids {
         set ns [dict get $c ns]
@@ -25,13 +30,23 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
         if {$ns in [list $NS_OCC $NS_USER $NS_HATS]} continue
         if {$ns eq $NS_NICK && !$keepnick} continue
         if {$tag eq "delay" && $ns eq $NS_DELAY} continue
+        if {!$keepnick} {
+            if {$ns eq $NS_MODERATE} continue
+            if {$tag eq "retract" && $ns eq $NS_RETRACT} {
+                dict set c children [lmap g [dict get $c children] {
+                    expr {[dict get $g ns] eq $NS_MODERATE ? [continue] : $g}
+                }]
+            }
+        }
         lappend out $c
     }
     return $out
 }
 
 # What a groupchat NODE is, for the rights it needs: subject, retract,
-# correct, reaction, marker, chatstate or message.
+# correct, reaction, marker, chatstate or message. A body makes it a
+# message (or a correction) whatever else it carries, but for XEP-0424's
+# own fallback body (marked <fallback for=retract/>) beside a <retract/>.
 proc ::tacky::xmpp::mucservice::Kind {node} {
     variable NS_RETRACT
     variable NS_CORRECT
@@ -40,7 +55,9 @@ proc ::tacky::xmpp::mucservice::Kind {node} {
     variable NS_STATES
     set body [xsearch $node body]
     if {[llength [xsearch $node subject]] && ![llength $body]} { return subject }
-    if {[llength [xsearch $node retract -ns $NS_RETRACT]]} { return retract }
+    if {[llength [xsearch $node retract -ns $NS_RETRACT]] && (![llength $body] || [RetractFallback $node])} {
+        return retract
+    }
     if {[llength [xsearch $node replace -ns $NS_CORRECT]]} { return correct }
     if {![llength $body]} {
         if {[llength [xsearch $node reactions -ns $NS_REACTIONS]]} { return reaction }
@@ -52,6 +69,42 @@ proc ::tacky::xmpp::mucservice::Kind {node} {
         }
     }
     return message
+}
+
+# 1 when NODE's body is marked XEP-0424's fallback (XEP-0428).
+proc ::tacky::xmpp::mucservice::RetractFallback {node} {
+    variable NS_FALLBACK
+    variable NS_RETRACT
+    foreach f [xsearch $node fallback -ns $NS_FALLBACK] {
+        if {[Attr $f for] eq $NS_RETRACT} { return 1 }
+    }
+    return 0
+}
+
+# The children KIDS of a groupchat of KIND as the room reflects them: a
+# <retract/> only in a retraction, a <subject/> only in a subject change,
+# and a retraction's body (a fallback for clients without XEP-0424) the
+# room's own words, never the client's.
+proc ::tacky::xmpp::mucservice::KindStrip {kind kids} {
+    variable NS_RETRACT
+    variable NS_FALLBACK
+    set out {}
+    set body 0
+    foreach c $kids {
+        set ns [dict get $c ns]
+        set tag [dict get $c tag]
+        if {$tag eq "retract" && $ns eq $NS_RETRACT && $kind ne "retract"} continue
+        if {$tag eq "subject" && $ns in {"" jabber:client jabber:component:accept} && $kind ne "subject"} continue
+        if {$kind eq "retract"} {
+            if {$tag eq "body" && $ns in {"" jabber:client jabber:component:accept}} { set body 1; continue }
+            if {$tag eq "fallback" && $ns eq $NS_FALLBACK && [Attr $c for] eq $NS_RETRACT} continue
+        }
+        lappend out $c
+    }
+    if {$body} {
+        lappend out [j fallback -ns $NS_FALLBACK -for $NS_RETRACT] [j body -body "This message was retracted."]
+    }
+    return $out
 }
 
 # Runs SCRIPT in the caller's frame: a `fail` raised in it bounces NODE.
@@ -128,10 +181,15 @@ proc ::tacky::xmpp::mucservice::Sender {H k from} {
         affiliation [dict get $e affiliation] joined 0
 }
 
-# The occupant-id that wrote message ID of the room, "" unknown, or
-# {defer} when the backend leaves the check to its post.
-proc ::tacky::xmpp::mucservice::AuthorOf {H k id {from ""}} {
-    set r [RGet $k [list recent $id]]
+# The occupant-id that wrote message ID of the room, as MID (the sender)
+# asks: the author of the room's archive id ID, else MID's own when MID
+# sent a message with the client id ID, else the backend's word; "" unknown,
+# or {defer} when the backend leaves the check to its post. A client id is
+# the sender's to choose, so it only ever names the sender's own messages.
+proc ::tacky::xmpp::mucservice::AuthorOf {H k id mid {from ""}} {
+    set r [RGet $k [list recent [list s $id]]]
+    if {$r ne ""} { return [dict get $r oid] }
+    set r [RGet $k [list recent [list c $mid $id]]]
     if {$r ne ""} { return [dict get $r oid] }
     set a [Call $H author [RoomOf $k] $id {*}[Cx $H from $from]]
     if {![dict get $a ok] || [dict get $a value] eq ""} { return "" }
@@ -142,11 +200,15 @@ proc ::tacky::xmpp::mucservice::AuthorOf {H k id {from ""}} {
     return ""
 }
 
-proc ::tacky::xmpp::mucservice::Recent {k id mid oid} {
+# Message ID of MID (occupant id OID) remembered: SIDE s for the room's
+# archive id, c for a client's id (kept under its sender: two members may
+# use one).
+proc ::tacky::xmpp::mucservice::Recent {k side id mid oid} {
     variable RECENT_MAX
     if {$id eq ""} return
-    RUnset $k [list recent $id]
-    RSet $k [list recent $id] [dict create mid $mid oid $oid]
+    set key [expr {$side eq "s" ? [list s $id] : [list c $mid $id]}]
+    RUnset $k [list recent $key]
+    RSet $k [list recent $key] [dict create mid $mid oid $oid]
     set r [RGet $k recent]
     if {[dict size $r] > $RECENT_MAX} {
         RSet $k recent [dict remove $r {*}[lrange [dict keys $r] 0 [expr {$RECENT_MAX / 10}]]]
@@ -183,13 +245,13 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
                 ? [xsearch $node replace -ns $NS_CORRECT -get @id]
                 : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
             if {$target eq ""} { Fail bad-request -text "Name the message." }
-            set author [AuthorOf $H $k $target $from]
+            set author [AuthorOf $H $k $target $mid $from]
             if {$author eq ""} { Fail item-not-found -text "No such message in this room." }
             if {$author ne "{defer}" && $author ne $oid} { Fail forbidden -text "That message is not yours." }
         }
     }
     # The room's own identity elements, never the client's.
-    set kids [Strip $room [dict get $node children]]
+    set kids [KindStrip $kind [Strip $room [dict get $node children]]]
     set out [dict create tag message ns "" body "" tail "" \
         attrs [dict create type groupchat from $room/[dict get $who nick]] children $kids]
     if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }
@@ -214,10 +276,10 @@ proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
     set room [RoomOf $k]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     if {$kind in {message correct}} {
-        Recent $k [Attr $node id] $mid $oid
-        Recent $k $sid $mid $oid
+        Recent $k c [Attr $node id] $mid $oid
+        Recent $k s $sid $mid $oid
         set origin [xsearch $node origin-id -ns $NS_SID -get @id]
-        if {$origin ne ""} { Recent $k $origin $mid $oid }
+        if {$origin ne ""} { Recent $k c $origin $mid $oid }
     }
     if {$kind eq "subject"} {
         RSet $k [list info subject] [xsearch $node subject -get body]
@@ -439,7 +501,11 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
             && [dict get $who role] ne "moderator"} {
         Fail forbidden -text "Only moderators may invite to this room."
     }
+    variable INVITES_MAX
     set invites [xsearch $node x -ns $NS_USER invite]
+    if {[llength $invites] > $INVITES_MAX} {
+        Fail policy-violation -text "At most $INVITES_MAX invites in one message."
+    }
     foreach i $invites {
         set to [Bare [Attr $i to]]
         if {$to eq ""} { Fail jid-malformed -text "Invite someone by JID." }
@@ -450,9 +516,11 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
         set v [V $H invite $room [dict get $who mid] $to $reason {*}[Cx $H from $from]]
         # the backend may deliver it itself ({relay 0}, {delivered 1}) or name where it goes ({to JID})
         if {[catch {dict size $v}]} { set v {} }
+        if {[Bare [AnswerKey $v to]] ne ""} { set to [Bare [dict get $v to]] }
+        # the invitee may decline it through the room (to this inviter only)
+        Invited $H $room $to [Bare $from]
         if {[dict exists $v relay] && [string is false -strict [dict get $v relay]]} continue
         if {[string is true -strict [AnswerKey $v delivered]]} continue
-        if {[Bare [Getd $v to]] ne ""} { set to [Bare [dict get $v to]] }
         set pw [xsearch $node x -ns $NS_USER password -get body]
         Send $H [j message -from $room -to $to {
             j x -ns $NS_USER {
@@ -466,13 +534,37 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     }
 }
 
-# A declined invitation (XEP-0045 7.8.2): to the inviter, from the room.
+# INVITEE was invited to ROOM by INVITER (bare JIDs): a decline from it to
+# that inviter is relayed, once, within INVITE_TTL seconds; a room keeps the
+# INVITED_MAX latest.
+proc ::tacky::xmpp::mucservice::Invited {H room invitee inviter} {
+    variable Svc
+    variable INVITED_MAX
+    if {$invitee eq "" || $inviter eq ""} return
+    dict set Svc($H) invited $room [list $invitee $inviter] [clock seconds]
+    set d [dict get $Svc($H) invited $room]
+    if {[dict size $d] > $INVITED_MAX} {
+        dict set Svc($H) invited $room [dict remove $d {*}[lrange [dict keys $d] 0 [expr {[dict size $d] - $INVITED_MAX - 1}]]]
+    }
+}
+
+# A declined invitation (XEP-0045 7.8.2): to the inviter, from the room,
+# only from someone the room invited and to whoever invited them; any other
+# is dropped (the room is nobody's relay).
 proc ::tacky::xmpp::mucservice::Decline {H k from node} {
     variable NS_USER
+    variable Svc
+    variable INVITE_TTL
     set room [RoomOf $k]
     set d [lindex [xsearch $node x -ns $NS_USER decline] 0]
     set to [Bare [Attr $d to]]
     if {$to eq ""} { Fail jid-malformed -text "Decline to someone." }
+    set key [list invited $room [list [Bare $from] $to]]
+    if {![dict exists $Svc($H) {*}$key] || [clock seconds] - [dict get $Svc($H) {*}$key] > $INVITE_TTL} {
+        Log $H debug "$room: a decline from [Bare $from] to $to, who invited nobody of that JID: dropped"
+        return
+    }
+    dict unset Svc($H) {*}$key
     set reason [xsearch $d reason -get body]
     Send $H [j message -from $room -to $to {
         j x -ns $NS_USER {
@@ -511,11 +603,24 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
             # (a right it gives outside presence)
             set mid [dict get [Standing $H $k $from] mid]
         }
-        set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from]]
+        # the author, for the backend to judge the moderator against
+        set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from author [AuthorMid $H $k $id $from]]]
         tacky::xmpp::component reply $H $req
         Tombstone $H $k $id $mid $reason [Getd $r id]
     }
     Tidy $k
+}
+
+# The mid that wrote archive id ID, "" unknown: from the recent messages,
+# else the backend's `author` (asked only for a -context 1 backend, which
+# hears it).
+proc ::tacky::xmpp::mucservice::AuthorMid {H k id from} {
+    set r [RGet $k [list recent [list s $id]]]
+    if {$r ne ""} { return [dict get $r mid] }
+    if {![Opt $H -context]} { return "" }
+    set a [Call $H author [RoomOf $k] $id {*}[Cx $H from $from]]
+    if {![dict get $a ok]} { return "" }
+    return [AnswerKey [dict get $a value] mid]
 }
 
 # The room's XEP-0425 retraction of ID (by moderator MID, "" the room), to
@@ -543,11 +648,18 @@ proc ::tacky::xmpp::mucservice::Tombstone {H k id mid reason {arch ""}} {
         j body -body "This message was retracted by a moderator."
         if {$arch ne ""} { j stanza-id -ns $NS_SID -by $room -id $arch }
     }]
-    RUnset $k [list recent $id]
+    RecentForget $k $id
     foreach to [Sessions $k] {
         dict set m attrs to $to
         Send $H $m
     }
+}
+
+# Message ID (an archive or a client id) no longer remembered.
+proc ::tacky::xmpp::mucservice::RecentForget {k id} {
+    set r [RGet $k recent]
+    if {$r eq ""} return
+    RSet $k recent [dict filter $r script {key v} { expr {[lindex $key end] ne $id} }]
 }
 
 # -- notifies -------------------------------------------------------------------------
@@ -609,8 +721,8 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
         dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
     }
-    Recent $k [Attr $stanza id] $mid $oid
-    Recent $k $sid $mid $oid
+    Recent $k c [Attr $stanza id] $mid $oid
+    Recent $k s $sid $mid $oid
     foreach to [Sessions $k] {
         dict set out attrs to $to
         Send $H $out
@@ -669,7 +781,7 @@ proc ::tacky::xmpp::mucservice::Retracted {H k id opts} {
         j fallback -ns $NS_FALLBACK -for $NS_RETRACT
         j body -body "This message was retracted."
     }]
-    RUnset $k [list recent $id]
+    RecentForget $k $id
     foreach to [Sessions $k] {
         dict set m attrs to $to
         Send $H $m
